@@ -410,9 +410,9 @@ async fn door_call(
     };
     let heard = match DoorCall::of_module_call(&request, &call_key) {
         Some(call) => match keyed(seam, actor, call).await {
-            Ok(call) => DoorCall::heard_by_a_module(seam.send(call), seam.after(deadline)).await,
+            Some(call) => DoorCall::heard_by_a_module(seam.send(call), seam.after(deadline)).await,
             // Nothing was sent: a failure with no status, as a call that made no connection is.
-            Err(KeyNotRead) => DoorHeard::Failed { status: 0 },
+            None => DoorHeard::Failed { status: 0 },
         },
         None => DoorHeard::Refused,
     };
@@ -428,38 +428,27 @@ async fn door_call(
     }
 }
 
-/// A call that asks for a key can't go yet: what its app's tenant's log or vault holds of that key could not be read now,
-/// so nothing was sent, and the same call can go again.
-struct KeyNotRead;
-
 /// This call with the value of the key it asks for, if it asks for one (decision 173): its app's own key under that handle,
 /// at the version its tenant's log names, read from this node's vault (S-DOOR-03), for the door to attach only where the
 /// app's bundle binds that handle to the call's destination (S-DOOR-10). The app's deployed bundle is the only permission:
 /// its declared destination and that binding (decision 191 (q)). Only a key scoped to the app is read, never a user's. A call whose key the log
 /// or the vault holds no value for, or none that opens, goes on with none, which the door refuses `no_key` with nothing
-/// sent; a call that asks for none goes as it is.
-async fn keyed(seam: &dyn NodeSeam, actor: &str, call: DoorCall) -> Result<DoorCall, KeyNotRead> {
-    let Some(handle) = call.handle().cloned() else {
-        return Ok(call);
+/// sent; a call that asks for none goes as it is. `None` is a call that can't go yet: what its app's tenant's log or
+/// vault holds of that key could not be read now, so nothing was sent, and the same call can go again.
+async fn keyed(seam: &dyn NodeSeam, actor: &str, call: DoorCall) -> Option<DoorCall> {
+    let (Some(handle), Some(app)) = (call.handle().cloned(), seam.app_of(actor)) else {
+        return Some(call);
     };
-    let Some(app) = seam.app_of(actor) else {
-        return Ok(call);
-    };
-    let ask = vault_entry_ask(app.scope().app(), &handle).map_err(|_| KeyNotRead)?;
-    let said = seam
-        .ask(&app.tenant().platform_log_name(), ask)
-        .await
-        .map_err(|_| KeyNotRead)?;
-    let Some(version) = vault_entry_version(&said).ok_or(KeyNotRead)? else {
-        return Ok(call);
-    };
-    let Some(key) = VaultKey::of_app(&KeyId::of_app(&app), handle) else {
-        return Ok(call);
+    let ask = vault_entry_ask(app.scope().app(), &handle).ok()?;
+    let said = seam.ask(&app.tenant().platform_log_name(), ask).await.ok()?;
+    let version = vault_entry_version(&said)?;
+    let (Some(version), Some(key)) = (version, VaultKey::of_app(&KeyId::of_app(&app), handle)) else {
+        return Some(call);
     };
     match seam.read_key(&key, version).await {
-        Ok(secret) => Ok(call.with_key(secret)),
-        Err(VaultFailed::Store(_)) => Err(KeyNotRead),
-        Err(VaultFailed::NoSuchValue | VaultFailed::DoesNotOpen | VaultFailed::NotWhatWasJournaled) => Ok(call),
+        Ok(secret) => Some(call.with_key(secret)),
+        Err(VaultFailed::Store(_)) => None,
+        Err(VaultFailed::NoSuchValue | VaultFailed::DoesNotOpen | VaultFailed::NotWhatWasJournaled) => Some(call),
     }
 }
 
@@ -504,9 +493,9 @@ async fn attempt_once(
     };
     let heard = match DoorCall::of_attempt((&destination, &request), &key) {
         Some(call) => match keyed(seam, actor, call).await {
-            Ok(call) => attempt_heard(seam.send(call), refused_path.as_ref(), seam.after(deadline)).await,
+            Some(call) => attempt_heard(seam.send(call), refused_path.as_ref(), seam.after(deadline)).await,
             // Nothing was sent, and the same attempt can go again.
-            Err(KeyNotRead) => AttemptHeard::Transient,
+            None => AttemptHeard::Transient,
         },
         None => AttemptHeard::Failed,
     };

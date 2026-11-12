@@ -267,14 +267,8 @@ impl DoorRequest {
             put_text(value, out)?;
         }
         put_text(&self.body, out)?;
-        match &self.key {
-            None => out.push(b'-'),
-            Some(handle) => {
-                out.push(b'k');
-                put_text(handle.as_str(), out)?;
-            }
-        }
-        Ok(())
+        out.push(u8::from(self.key.is_some()));
+        self.key.as_ref().map_or(Ok(()), |handle| put_text(handle.as_str(), out))
     }
 
     pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
@@ -285,23 +279,13 @@ impl DoorRequest {
         for _ in 0..reader.number()? {
             headers.push((reader.text()?, reader.text()?));
         }
-        let body = reader.text()?;
-        let key = match reader.byte()? {
-            b'-' => None,
-            b'k' => Some(reader.name()?),
-            _ => {
-                return Err(InputError::Malformed {
-                    reading: "a door call's key handle",
-                });
-            }
-        };
         Ok(Self {
             destination,
             method,
             path,
             headers,
-            body,
-            key,
+            body: reader.text()?,
+            key: reader.present()?.then(|| reader.name()).transpose()?,
         })
     }
 
@@ -320,9 +304,7 @@ impl DoorRequest {
             feed(value.as_bytes(), &mut fed);
         }
         feed(self.body.as_bytes(), &mut fed);
-        if let Some(handle) = &self.key {
-            feed(handle.as_str().as_bytes(), &mut fed);
-        }
+        self.key.iter().for_each(|handle| feed(handle.as_str().as_bytes(), &mut fed));
         sha256(&fed).0.to_vec()
     }
 }

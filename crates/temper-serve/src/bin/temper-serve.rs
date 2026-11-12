@@ -1338,9 +1338,11 @@ mod outside {
         /// `--vault-store` keeps no vault, and holds no value.
         fn read_key<'a>(&'a self, key: &'a VaultKey, version: u64) -> Keying<'a> {
             let (held, key) = (self.held.clone(), key.clone());
-            Box::pin(on_a_thread(move || match vault_of(held.vault.as_ref(), (0, 0), &held.trusted) {
-                Ok(Some(vault)) => run_here(Box::pin(async move { vault.read(&key, version).await })),
-                Ok(None) | Err(_) => Err(VaultFailed::NoSuchValue),
+            Box::pin(on_a_thread(move || {
+                let Ok(Some(vault)) = vault_of(held.vault.as_ref(), (0, 0), &held.trusted) else {
+                    return Err(VaultFailed::NoSuchValue);
+                };
+                run_here(Box::pin(async move { vault.read(&key, version).await }))
             }))
         }
     }

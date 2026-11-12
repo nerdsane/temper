@@ -133,10 +133,7 @@ fn is_string_pairs(ty: &Type) -> bool {
 }
 
 fn is_optional_text(ty: &Type) -> bool {
-    let Part::Optional(optional) = part_of(ty) else {
-        return false;
-    };
-    is_text(&optional.ty())
+    matches!(part_of(ty), Part::Optional(optional) if is_text(&optional.ty()))
 }
 
 fn is_request(ty: &Type, destinations: &[String]) -> bool {
@@ -215,10 +212,7 @@ fn handle_of(value: &Val) -> Option<Option<Name>> {
     let Val::Option(held) = value else {
         return None;
     };
-    match held {
-        None => Some(None),
-        Some(held) => Name::parse(&text_of(held)?).ok().map(Some),
-    }
+    held.as_deref().map_or(Some(None), |held| Name::parse(&text_of(held)?).ok().map(Some))
 }
 
 fn text_of(value: &Val) -> Option<String> {

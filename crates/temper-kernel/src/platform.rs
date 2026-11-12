@@ -961,18 +961,17 @@ pub(crate) fn a_position(value: &Value) -> Result<u64, PlatformRefusal> {
     Ok(number.magnitude().iter().fold(0, shifted))
 }
 
+/// A read of a log that only the platform may make, as a node asks it.
+fn platform_ask(action: PlatformAction, input: Vec<(String, Value)>) -> Result<Vec<u8>, MachineError> {
+    let platform = OpaqueId::parse("platform").map_err(|_| MachineError(String::from("the platform's own id")))?;
+    let principal = Principal::verified(CallerKind::Platform, platform, None);
+    PlatformRequest { key: 0, action, input, principal, verified_under: None }.to_bytes()
+}
+
 /// What a node asks a log it just heard a move's commit from, to carry out what that commit changed outside every
 /// actor: only the platform may read it.
 pub fn commit_ask(position: u64) -> Result<Vec<u8>, MachineError> {
-    let platform = OpaqueId::parse("platform").map_err(|_| MachineError(String::from("the platform's own id")))?;
-    PlatformRequest {
-        key: 0,
-        action: PlatformAction::ReadCommit,
-        input: alloc::vec![(String::from(field::POSITION), position_value(position))],
-        principal: Principal::verified(CallerKind::Platform, platform, None),
-        verified_under: None,
-    }
-    .to_bytes()
+    platform_ask(PlatformAction::ReadCommit, alloc::vec![(String::from(field::POSITION), position_value(position))])
 }
 
 /// What the answer to [`commit_ask`] says that commit changed outside every actor.
@@ -993,18 +992,8 @@ pub fn changes_in_commit(reply: &[u8]) -> Option<Vec<Journaled>> {
 /// names to go out with (S-DOOR-03, S-DOOR-10, decision 173): only the platform may read it, and it names no user, so it
 /// finds only a key scoped to the app.
 pub fn vault_entry_ask(app: AppId, handle: &Name) -> Result<Vec<u8>, MachineError> {
-    let platform = OpaqueId::parse("platform").map_err(|_| MachineError(String::from("the platform's own id")))?;
-    PlatformRequest {
-        key: 0,
-        action: PlatformAction::ReadVaultEntry,
-        input: alloc::vec![
-            (String::from(field::APP), app_value(app)),
-            (String::from(field::HANDLE), Value::Text(handle.as_str().into())),
-        ],
-        principal: Principal::verified(CallerKind::Platform, platform, None),
-        verified_under: None,
-    }
-    .to_bytes()
+    let handle = (String::from(field::HANDLE), Value::Text(handle.as_str().into()));
+    platform_ask(PlatformAction::ReadVaultEntry, alloc::vec![(String::from(field::APP), app_value(app)), handle])
 }
 
 /// What the answer to [`vault_entry_ask`] says: the version the key's value was sealed at, or that the log holds no value

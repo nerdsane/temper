@@ -71,19 +71,6 @@ fn field<'a>(request: &'a Value, name: &str) -> Option<&'a str> {
     }
 }
 
-/// The key handle a request names: `Some(None)` for a request with no such field, and `None` for one whose field is not
-/// a handle's name, which is no request a door can send.
-fn handle_named(request: &Value) -> Option<Option<Name>> {
-    let Value::Record(fields) = request else {
-        return None;
-    };
-    match fields.iter().find(|(held, _)| held.as_str() == KEY_HANDLE_FIELD) {
-        None => Some(None),
-        Some((_, Value::Text(text))) => Name::parse(text.as_str()).ok().map(Some),
-        Some(_) => None,
-    }
-}
-
 /// How the far side's answer reads: a 2xx is its body undecoded, a 429 or a 503 means nothing was performed, another
 /// 5xx is not known, and any other is a typed failure.
 fn heard_of_status(status: u16, body: Vec<u8>) -> AttemptHeard {
@@ -126,10 +113,9 @@ pub struct DoorCall {
     /// What a calling module's call adds to the key's header. An effect's attempt and a status query add nothing.
     headers: Vec<(String, String)>,
     body: String,
-    /// The key this call asks to go with, by its handle, if it asks for one (decision 173).
-    handle: Option<Name>,
-    /// That key's value, once its node has read it from the app's vault.
-    secret: Option<Secret>,
+    /// The key this call asks to go with, by its handle, if it asks for one (decision 173), with that key's value once
+    /// its node has read it from the app's vault.
+    key_asked: Option<(Name, Option<Secret>)>,
 }
 
 /// A call of the door still under way.
@@ -146,8 +132,8 @@ impl DoorCall {
             key: key.to_owned(),
             headers: Vec::new(),
             body: field(request, "body")?.to_owned(),
-            handle: handle_named(request)?,
-            secret: None,
+            // A handle that is no handle's name is no request a door can send; a field of no text names none.
+            key_asked: field(request, KEY_HANDLE_FIELD).map(Name::parse).transpose().ok()?.map(|handle| (handle, None)),
         })
     }
 
@@ -169,8 +155,7 @@ impl DoorCall {
             key: key.to_owned(),
             headers: request.headers.clone(),
             body: request.body.clone(),
-            handle: request.key.clone(),
-            secret: None,
+            key_asked: request.key.clone().map(|handle| (handle, None)),
         })
     }
 
@@ -208,22 +193,21 @@ impl DoorCall {
             key: key.to_owned(),
             headers: Vec::new(),
             body: String::new(),
-            handle: None,
-            secret: None,
+            key_asked: None,
         }
     }
 
     /// The key this call asks to go with, by its handle, if it asks for one.
     pub fn handle(&self) -> Option<&Name> {
-        self.handle.as_ref()
+        self.key_asked.as_ref().map(|(handle, _)| handle)
     }
 
     /// This call, handed the value of the key it asks for. A value under another handle, or for a call that asks for
     /// none, is not this call's, and it goes as it was.
     #[must_use]
     pub fn with_key(mut self, secret: Secret) -> Self {
-        if self.handle.as_ref() == Some(secret.handle()) {
-            self.secret = Some(secret);
+        if self.handle() == Some(secret.handle()) {
+            self.key_asked = self.key_asked.map(|(handle, _)| (handle, Some(secret)));
         }
         self
     }
@@ -240,10 +224,10 @@ impl DoorCall {
             headers: &headers,
             body: self.body.as_bytes(),
         };
-        match (&self.handle, &self.secret) {
-            (None, _) => door.call(&descriptor).await,
-            (Some(_), Some(secret)) => door.call_with_key(&descriptor, secret).await,
-            (Some(_), None) => Outcome::Refused(Refused {
+        match &self.key_asked {
+            None => door.call(&descriptor).await,
+            Some((_, Some(secret))) => door.call_with_key(&descriptor, secret).await,
+            Some((_, None)) => Outcome::Refused(Refused {
                 hop: 0,
                 cause: RefusedFor::NoKey,
             }),
