@@ -512,7 +512,7 @@ struct Shell {
     started_with: StartedWith,
     /// Where admission keeps each app's store, by the app's key prefix.
     stores: Option<String>,
-    vault: Option<Arc<Vault<RootKey, ShellDraws>>>,
+    vault: Option<Vault<RootKey, ShellDraws>>,
     /// What this life of the node follows of its apps' grants, which a machine may be waiting on.
     grants: NodeGrants,
     /// What makes each request's nonce its own: a digest of the root key's file, this node, this boot, and how many came
@@ -616,7 +616,7 @@ fn vault_of(
     seed: KeyBytes,
     (node, boot): (u64, u64),
     trusted: &Authorities,
-) -> Result<Option<Arc<Vault<RootKey, ShellDraws>>>, WillNotServe> {
+) -> Result<Option<Vault<RootKey, ShellDraws>>, WillNotServe> {
     let Some(store) = &settings.vault_store else {
         return Ok(None);
     };
@@ -634,7 +634,7 @@ fn vault_of(
     let client = Client::on_this_host(trusted);
     let vault = Vault::new(client, store, table, draw)
         .map_err(|_| WillNotServe::Malformed("--vault-store is no URL the one parse takes"))?;
-    Ok(Some(Arc::new(vault)))
+    Ok(Some(vault))
 }
 
 /// This node as its shell meets it while it answers a request, the one answer loop a simulated node's runs too
@@ -660,9 +660,10 @@ impl ShellsNode for Shell {
         self.vault.is_some()
     }
     fn carry_out(&self, change: Journaled, value: &[u8]) -> impl Future<Output = bool> {
+        // The vault goes out over this host's network, whose every future is ready when it is made, so its change runs to
+        // its end here, on this connection's thread, over the shell's own vault: nothing needs it beyond this call.
         let carried = self.vault.as_ref().is_some_and(|vault| {
-            let (vault, value) = (Arc::clone(vault), value.to_vec());
-            run_here(Box::pin(async move { vault.carry_out(&change, &value).await })).is_ok()
+            temper_io::listen::on_this_thread(vault.carry_out(&change, value)).is_ok()
         });
         core::future::ready(carried)
     }
