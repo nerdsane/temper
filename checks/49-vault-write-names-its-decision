@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Every vault write is decided by a move of the app's control actor, and the tenant's platform log takes WriteVaultKey only
+# from the platform naming that actor's position that decided it (`decided_at`), as it takes RenameApp and DeleteApp
+# (S-DOOR-03, S-LOG-11). This runs the real platform machine on a tenant's log with an app in it, made by the log's own
+# moves, and asks it, as the platform, to write a key of the app and a key of one user of it with no decided_at: each
+# must be refused and leave the log's rows as they were. The same asks with a decided_at, on the log as it stood before
+# them, must commit, so what refused the first is the missing position and nothing else of the ask. Exit 1 means a
+# promise is broken, and exit 2 that this could not run.
+# covers = ["S-DOOR-03"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/vault-write-names-its-decision", "crate:temper-ir", "crate:temper-kernel", ".cargo"]
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+mkdir -p "$libs" || exit 2
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-ir -p temper-kernel || exit 2
+debug="$libs/debug"
+rustc --edition 2024 --cap-lints allow -o "$built/decided" -L "dependency=$shared/debug/deps" \
+    --extern "temper_ir=$debug/libtemper_ir.rlib" \
+    --extern "temper_kernel=$debug/libtemper_kernel.rlib" \
+    checks/vault-write-names-its-decision/decided.rs || exit 2
+"$built/decided"
+said=$?
+# A program that ends any other way than its own 0 or 1, a panic or a signal, said nothing of the promise.
+case "$said" in
+    0 | 1) exit "$said" ;;
+    *) exit 2 ;;
+esac
