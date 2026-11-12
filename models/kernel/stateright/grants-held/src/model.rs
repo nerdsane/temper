@@ -7,7 +7,7 @@
 //!
 //! This was `../grants` with what the second plant round found it doesn't read (its findings G-1 to G-6). Since decision
 //! 191 (l) it has no owners: what an owner could do is what a version's statements permit, and the last-owner rules went
-//! with them. `../grants` stays as it was, as C-11's default keeps an existing model, until its own change.
+//! with them. `../grants` was deleted with its owners (decision 192 (d)), and `models/grants-tie` walks this model.
 
 use small::{Rule, Small};
 use stateright::{Model, Property};

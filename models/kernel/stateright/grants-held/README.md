@@ -6,7 +6,7 @@ stated size and proves nothing for any size.
 
 It began as `../grants` with what the second independent plant round found that model doesn't read (`../plant-round-2/RESULTS.md`,
 G-1 to G-6), and the third round's F1 and F2. Since decision 191 (l) ("the owner needs to be taken out of the kernel") it has
-no owners. `../grants` is as it was until its own change, and its rows and its tie are unchanged.
+no owners. `../grants` was deleted on 11 November (decision 192 (d)), and its tie walks this model now.
 
 ## What it models now
 

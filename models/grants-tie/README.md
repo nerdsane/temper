@@ -53,7 +53,7 @@ another, 8,004 roles the platform gave, 8,647 refusals of what the version doesn
 role called owner where the version gives it nothing, 304 tails lost, 269 older answers heard and 12,412 answers decided
 under. Each floor is about half of that.
 
-Before decision 191 (l) this walked `../kernel/stateright/grants`, an owner model, and held the code to six rules. Four of them
+Before decision 191 (l) this walked `../kernel/stateright/grants`, an owner model since deleted (decision 192 (d)), and held the code to six rules. Four of them
 were owner rules that went with owners: `only_an_owner_changes_the_owners`, `the_last_owner_is_never_taken` and
 `the_platform_records_an_owner_only_then`. `a_role_is_given_only_by_who_may_give_it` is now part of
 `the_door_asks_the_served_policy`. `no_kernel_rule_keys_on_a_role_called_owner` is walked again, at `second`, and the
