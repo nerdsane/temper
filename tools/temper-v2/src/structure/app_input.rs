@@ -3604,6 +3604,8 @@ fn reply_mir(lines: &str) -> String {
     let _17: [u8; 1];
     let _18: std::string::String;
     let _19: usize;
+    let mut _20: &mut std::vec::Vec<u8>;
+    let _21: usize;
 
     bb0: {{
         _3 = Reply::read(copy _2) -> [return: bb1, unwind continue];
@@ -3739,6 +3741,22 @@ fn number_key_cases() -> Vec<Case> {
     }}
 
     bb2: {{
+        {BORROWED_KEY}"
+            ),
+            true,
+        ),
+        case(
+            "a key of a buffer a call returning a number wrote the text into",
+            format!(
+                "_6 = Vec::<u8>::new() -> [return: bb2, unwind continue];
+    }}
+
+    bb2: {{
+        _20 = &mut _6;
+        _21 = outside::write_into(move _20, copy _2) -> [return: bb4, unwind continue];
+    }}
+
+    bb4: {{
         {BORROWED_KEY}"
             ),
             true,
