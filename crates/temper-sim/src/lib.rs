@@ -1191,8 +1191,17 @@ impl NodeView<'_> {
     /// (S-CLUSTER-07).
     #[must_use]
     pub fn actor_reports(&self) -> Vec<ActorReport> {
-        let placed = self.actors().into_iter();
-        let placed = placed.filter_map(|actor| self.placed(&actor, self.earliest_timer_ms(&actor)));
+        // Each actor this node has a slot for is told as production's rule tells it. One with no view here, which an
+        // execution never lists, would be told as held by no one, as before.
+        let placed = self.actors().into_iter().map(|actor| {
+            let next_due_ms = self.earliest_timer_ms(&actor);
+            self.placed(&actor, next_due_ms).unwrap_or_else(|| Placed {
+                actor: runtime_name(&actor),
+                holding: Holding::NotHeld,
+                epoch: None,
+                next_due_ms,
+            })
+        });
         self.starts
             .map_or_else(Vec::new, |starts| starts.actor_reports(placed.collect()))
     }
