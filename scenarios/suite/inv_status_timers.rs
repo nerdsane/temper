@@ -10,12 +10,12 @@
 //! status before is unknown, and that commit is not judged. Between steps it keeps only the logs it could not read
 //! (`Unread`).
 //!
-//! `fires_only_live_armings`, beside it, holds every timer of every app, on a status or not: a commit that ends an arming
-//! (a fire, or a give-up, each naming the timer in `fired` and the arming's commit in `caused_by`) finds that arming live,
-//! with no commit of the log between the two that cancels the timer or arms it again (S-WORK-02: a fire applies only while
-//! its arming is live, not yet fired, cancelled or replaced). A move out of a timed status cancels its timer, so a wait
-//! settled and then fired on its first arming breaks this. What armed it may be gone from the log, which compaction takes,
-//! and then that end is not judged.
+//! `fires_only_live_armings`, beside it, holds every timer of every app, on a status or not: a commit that ends an
+//! arming (a fire, or a give-up, each naming the timer in `fired` and the arming's commit in `caused_by`) finds
+//! that arming live, with no commit of the log between the two that cancels the timer or arms it again (S-WORK-02:
+//! a fire applies only while its arming is live, not yet fired, cancelled or replaced). A move out of a timed
+//! status cancels its timer, so a wait settled and then fired on its first arming breaks this. What armed it may be
+//! gone from the log, which compaction takes, and then that end is not judged.
 use std::collections::BTreeMap;
 
 use super::invariant::{Broken, Invariant, Observed, Sees, Snapshot, SpecId};
@@ -106,8 +106,9 @@ fn ends_only_live_armings(log: &[CommitRecord]) -> Result<(), String> {
             .iter()
             .filter(|one| armed_at < one.position && one.position < end.position && one.refused.is_none());
         for one in between {
-            let touches = one.follow_ons.iter().any(|planned| {
-                matches!(planned, Planned::ArmTimer { timer: named, .. } | Planned::CancelTimer { timer: named } if named == timer)
+            let touches = one.follow_ons.iter().any(|planned| match planned {
+                Planned::ArmTimer { timer: named, .. } | Planned::CancelTimer { timer: named } => named == timer,
+                _ => false,
             });
             if touches {
                 return Err(format!(
@@ -124,8 +125,8 @@ fn ends_only_live_armings(log: &[CommitRecord]) -> Result<(), String> {
 }
 
 impl StatusTimersFollowTheirStatus {
-    /// One look: each log that reads now, and each kept from an earlier look, of an actor whose app declares a timer on a
-    /// status, judged.
+    /// One look: each log that reads now, and each kept from an earlier look, of an actor whose app declares a
+    /// timer on a status, judged.
     fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
         for (node, actor, rows) in self
             .unread
@@ -230,10 +231,12 @@ fn judge(
     }
     match (was, after) {
         (false, true) if !arms || cancels => Err(format!(
-            "the commit at {at} moved {id} into {status} and did not arm {timer} alone (armed: {arms}, cancelled: {cancels})"
+            "the commit at {at} moved {id} into {status} and did not arm {timer} alone \
+             (armed: {arms}, cancelled: {cancels})"
         )),
         (true, false) if !cancels || arms => Err(format!(
-            "the commit at {at} moved {id} out of {status} and did not cancel {timer} alone (armed: {arms}, cancelled: {cancels})"
+            "the commit at {at} moved {id} out of {status} and did not cancel {timer} alone \
+             (armed: {arms}, cancelled: {cancels})"
         )),
         (true, true) | (false, false) if arms || cancels => Err(format!(
             "the commit at {at} kept {id} where it was as to {status}, and armed or cancelled {timer}"

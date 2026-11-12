@@ -367,9 +367,10 @@ fn scans(root: &Path, member: &Member, reads: Option<&Reads>) -> Vec<(String, cr
     }
     let mut out = Vec::new();
     for (path, shown, mut one) in scanned {
-        // A file no Rust source names but as data, by a literal `include_str!` or `include_bytes!` path, is none rustc
-        // parses, so a literal of Rust's that never closes there is no file it would refuse: Quint's primed variables in
-        // a fixture's marked part read so. A Rust file, and one any source names in `include!`, stay refused.
+        // A file no Rust source names but as data, by a literal `include_str!` or `include_bytes!` path, is none
+        // rustc parses, so a literal of Rust's that never closes there is no file it would refuse: Quint's primed
+        // variables in a fixture's marked part read so. A Rust file, and one any source names in `include!`, stay
+        // refused.
         if !is_rust(path) && data.contains(path) && !code.contains(path) {
             one.unterminated = false;
         }
