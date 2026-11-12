@@ -1,7 +1,3 @@
-//! Unbounded integers, as the IR keeps them: a sign and big-endian magnitude bytes with no leading zero
-//! byte (S-IR-04). Division truncates towards zero and a remainder takes its dividend's sign, as the
-//! integers of Quint's TypeScript backend do, which S-VERIFY-05's comparison runs against.
-
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
@@ -116,7 +112,6 @@ proof fn lemma_a_leading_zero_says_nothing(bytes: Seq<u8>)
 
 @*/
 
-/// The byte this far from the end of these, or a zero past the front of them.
 fn byte_at_from_the_end(bytes: &[u8], at: usize) -> u8 /*@ named byte @*/
 /*@ ensures byte as nat == byte_from_the_end(bytes@, at as nat), @*/
 {
@@ -228,7 +223,6 @@ fn add_magnitudes(one: &[u8], two: &[u8]) -> Vec<u8> /*@ named sum @*/
     without_leading_zeros(bytes.as_slice())
 }
 
-/// `larger` less `smaller`, which is no larger than it.
 fn subtract_magnitudes(larger: &[u8], smaller: &[u8]) -> Vec<u8> /*@ named left @*/
 /*@
     requires
@@ -298,7 +292,6 @@ fn subtract_magnitudes(larger: &[u8], smaller: &[u8]) -> Vec<u8> /*@ named left 
     without_leading_zeros(bytes.as_slice())
 }
 
-/// One list of bytes times one digit.
 fn times_one_digit(one: &[u8], digit: u8) -> Vec<u8> /*@ named row @*/
 /*@ ensures magnitude_of(row@) == magnitude_of(one@) * digit, @*/
 {
@@ -400,7 +393,6 @@ fn multiply_magnitudes(one: &[u8], two: &[u8]) -> Vec<u8> /*@ named product @*/
     without_leading_zeros(total.as_slice())
 }
 
-/// One more than these say.
 fn one_more(magnitude: &[u8]) -> Vec<u8> /*@ named more @*/
 /*@
     ensures
@@ -421,7 +413,6 @@ fn one_more(magnitude: &[u8]) -> Vec<u8> /*@ named more @*/
     add_magnitudes(magnitude, &one)
 }
 
-/// The quotient and remainder of two magnitudes, the divisor not being zero, one bit at a time.
 fn divide_magnitudes(dividend: &[u8], divisor: &[u8]) -> (Vec<u8>, Vec<u8>) /*@ named divided @*/
 /*@
     requires
@@ -762,7 +753,6 @@ pub fn multiply(one: &Int, two: &Int) -> Result<Int, InputError> /*@ named made 
     Ok(signed(one.is_negative() != two.is_negative(), product))
 }
 
-/// The quotient and the remainder, or nothing if the divisor is zero.
 pub fn divide(one: &Int, two: &Int) -> Result<Option<(Int, Int)>, InputError> /*@ named made @*/
 /*@
     requires
@@ -809,7 +799,6 @@ pub fn divide(one: &Int, two: &Int) -> Result<Option<(Int, Int)>, InputError> /*
 
 /*@ } @*/
 
-/// The number in decimal, for the library's format function.
 pub fn decimal(one: &Int) -> String {
     one.to_decimal()
 }

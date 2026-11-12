@@ -46,6 +46,7 @@ pub fn plan(tour: &str, code: &str, venue: &str, seats: i128) -> Request {
     scripted_on(
         &actor("Tour", tour),
         tour,
+        "Tour",
         "plan",
         input,
         &format!("script-plan-{tour}"),
@@ -57,6 +58,7 @@ pub fn book(tour: &str) -> Request {
     scripted_on(
         &actor("Tour", tour),
         tour,
+        "Tour",
         "book",
         vec![],
         &format!("script-book-{tour}"),
@@ -88,6 +90,7 @@ pub fn wake(record: &str, id: &str) -> Request {
     scripted_on(
         &actor(record, id),
         id,
+        record,
         action,
         input,
         &format!("script-wake-{record}-{id}"),

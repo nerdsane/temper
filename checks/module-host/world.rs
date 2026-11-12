@@ -218,6 +218,7 @@ impl World {
             rows: Rows::default(),
         };
         let asked = MoveRequest {
+            set: name(ORDER),
             action: name(OPEN),
             record: id(A_RECORD),
             input: vec![

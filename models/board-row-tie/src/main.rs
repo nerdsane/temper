@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitCode;
 use temper_host::pointers::{Asked, BoardApp, NodeFacts, NodeWork, OpenWork, Pointers, Standing, barrier_key, board_key};
 use temper_ir::kinds::App;
-use temper_ir::kinds::policy::Policy;
+use temper_ir::kinds::policy::{AppChange, Decision, Policy, Statement, What, Who};
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::values::OpaqueId;
 use temper_ir::verdict_record::THIS_RELEASE;
@@ -157,7 +157,22 @@ fn row_of(value: &[u8]) -> Result<(Position, u8), String> {
     }
 }
 
-/// An app with nothing in it: only its control actor's requests and its actors' start hooks run here.
+/// Who may propose and deploy is the policy's, of the version the pointer names (S-POLICY-09, decision 191 (l)): each
+/// version here lets a person do both, as the app before owners went let its one person through. The kernel still takes
+/// a proposal and a deploy only from a person or an agent for one (S-EVOLVE-01).
+fn a_person_proposes_and_deploys() -> Vec<Statement> {
+    [AppChange::Propose, AppChange::Deploy]
+        .into_iter()
+        .map(|change| Statement {
+            decision: Decision::Permit,
+            who: Who::Caller(CallerKind::Person),
+            what: What::ChangesOfApp(change),
+            condition: None,
+        })
+        .collect()
+}
+
+/// An app with nothing in it but that policy: only its control actor's requests and its actors' start hooks run here.
 fn held() -> HeldBundle {
     let app = App {
         records: vec![],
@@ -168,7 +183,7 @@ fn held() -> HeldBundle {
         doors: vec![],
         module_contracts: vec![],
         converters: vec![],
-        policy: Policy { groups: vec![], roles: vec![], statements: vec![] },
+        policy: Policy { groups: vec![], roles: vec![], statements: a_person_proposes_and_deploys() },
         limits: vec![],
     };
     let serving = Serving { bundle: bundle(0), control_position: 0 };

@@ -179,6 +179,8 @@ impl Actor {
         self.moves += 1;
         let before = self.seam.rows.clone();
         let request = MoveRequest {
+            // Every move of waits.qnt is the one record type's, Wait's (S-IR-05).
+            set: name("Wait")?,
             action: name(called)?,
             record: OpaqueId::new(self.record.clone()),
             input: Vec::new(),

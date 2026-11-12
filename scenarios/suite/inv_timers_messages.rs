@@ -13,8 +13,11 @@
 //! not cancelled or replaced since, is not read here.
 //!
 //! Each node's log of each actor it holds is read, as that node serves it (`Observed::held`), so a receiver no client
-//! asked of is judged too; a read the storm's own disk fault failed shows nothing to judge (`Observed::log_rows`), and
-//! any other failed read, or a row that does not decode, breaks the run.
+//! asked of is judged too, and a row that does not decode breaks the run. A log a look can't read, whatever failed, is
+//! deferred, never skipped (scenarios/suite/unread.rs): read again at every later look and judged whole, beside every
+//! log that look reads, at the first that reads it; at the run's end, after the quiet phase, one still unread breaks
+//! each invariant here that kept it, a log that left its node before a read of it there succeeded among them. Known gap:
+//! a commit compaction takes from a log before any look reads it is never seen.
 //! A fire and a give-up each name the arming they spend, by the position of the commit that armed it (`caused_by`) and
 //! the timer (`fired`), and a `GiveUp` commit names it in its cause as well, so two commits of one log that name one
 //! arming are two ends of it. A message is decided in its receiver under the key its sender's commit stored for it at
@@ -23,18 +26,25 @@
 //! receiver its next message only once the earlier one's outcome is in its log (S-WORK-05), so of its messages to one
 //! receiver, whose follow-ons name it by one value (a message, a make, or a key's give-up), one whose outcome its log
 //! journals has every earlier one's outcome journaled before it. A message not yet decided or ended is not judged:
-//! delivery is at least once and takes its time. This keeps nothing between steps.
+//! delivery is at least once and takes its time. Between steps each keeps only the logs it could not read (`Unread`).
 use std::collections::BTreeMap;
 
-use super::invariant::{Broken, Invariant, Observed, SpecId};
+use super::invariant::{Broken, Invariant, Observed, Sees, Snapshot, SpecId};
+use super::unread::Unread;
 use temper_ir::kinds::principal::Cause;
 use temper_ir::values::Value;
 use temper_kernel::commit::{CommitCause, CommitKey, CommitRecord, KernelCause};
 use temper_step::Planned;
 
-pub struct EachArmingEndsOnce;
+#[derive(Debug, Default)]
+pub struct EachArmingEndsOnce {
+    unread: Unread,
+}
 
-pub struct MessagesInTheirSendersOrder;
+#[derive(Debug, Default)]
+pub struct MessagesInTheirSendersOrder {
+    unread: Unread,
+}
 
 impl Invariant for EachArmingEndsOnce {
     fn name(&self) -> &'static str {
@@ -44,7 +54,18 @@ impl Invariant for EachArmingEndsOnce {
         &[]
     }
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
-        for (node, actor, log) in served(seen).map_err(|what| broken(self.name(), what))? {
+        self.look(seen)
+    }
+    fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
+        self.look(seen)?;
+        self.unread.none_left().map_err(|what| broken(self.name(), what))
+    }
+}
+
+impl EachArmingEndsOnce {
+    /// One look: each log that reads now, and each kept from an earlier look, judged.
+    fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
+        for (node, actor, log) in served(seen, &self.unread).map_err(|what| broken(self.name(), what))? {
             armings_end_once(&actor, &log).map_err(|what| broken(self.name(), format!("{what}, on node {node}")))?;
         }
         Ok(())
@@ -59,7 +80,18 @@ impl Invariant for MessagesInTheirSendersOrder {
         &[]
     }
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
-        let logs = served(seen).map_err(|what| broken(self.name(), what))?;
+        self.look(seen)
+    }
+    fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
+        self.look(seen)?;
+        self.unread.none_left().map_err(|what| broken(self.name(), what))
+    }
+}
+
+impl MessagesInTheirSendersOrder {
+    /// One look: each log that reads now, and each kept from an earlier look, judged.
+    fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
+        let logs = served(seen, &self.unread).map_err(|what| broken(self.name(), what))?;
         for (node, receiver, log) in &logs {
             let decided =
                 decisions(receiver, log).map_err(|what| broken(self.name(), format!("{what}, on node {node}")))?;
@@ -78,25 +110,19 @@ const fn broken(invariant: &'static str, what: String) -> Broken {
     Broken { invariant, what }
 }
 
-/// Each node's log of each actor it holds, as that node serves it, read as `Observed::log_rows` reads one: a read the
-/// storm's own disk fault failed shows nothing to judge, and any other failed read, or a row that does not decode, is
-/// broken.
-fn served(seen: &Observed<'_>) -> Result<Vec<(u64, String, Vec<CommitRecord>)>, String> {
+/// Each node's log of each actor it holds, as that node serves it, and each one an earlier look could not read: a read
+/// that fails, whatever failed, is kept for a later look (`Unread::look`), and a row that does not decode is broken.
+fn served(seen: &dyn Sees, unread: &Unread) -> Result<Vec<(u64, String, Vec<CommitRecord>)>, String> {
     let mut logs = vec![];
-    for node in seen.nodes() {
-        for actor in seen.held(node) {
-            let Some(rows) = seen.log_rows(node, &actor)? else {
-                continue;
-            };
-            let mut log = Vec::with_capacity(rows.len());
-            for (at, (_, row)) in rows.iter().enumerate() {
-                log.push(
-                    CommitRecord::from_row(row)
-                        .map_err(|why| format!("{actor} on node {node}: row {at} does not decode: {why:?}"))?,
-                );
-            }
-            logs.push((node, actor, log));
+    for (node, actor, rows) in unread.look(seen, |_| None)? {
+        let mut log = Vec::with_capacity(rows.len());
+        for (at, (_, row)) in rows.iter().enumerate() {
+            log.push(
+                CommitRecord::from_row(row)
+                    .map_err(|why| format!("{actor} on node {node}: row {at} does not decode: {why:?}"))?,
+            );
         }
+        logs.push((node, actor, log));
     }
     Ok(logs)
 }

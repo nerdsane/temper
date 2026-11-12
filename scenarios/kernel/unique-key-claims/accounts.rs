@@ -277,9 +277,19 @@ pub fn person(called: &str) -> Principal {
     Principal::verified(CallerKind::Person, OpaqueId::new(called.to_owned()), None)
 }
 
+/// The record type of this app's one action of this name, which a move of it names.
+fn set_of(app: &App, action: &str) -> Name {
+    app.actions
+        .iter()
+        .find(|one| one.name == name(action))
+        .map(|one| one.record.clone())
+        .expect("a move here is of this app's action")
+}
+
 /// A move of this action on this record, under this key, with this email if it gives one.
 pub fn move_of(called: &str, record: &str, key: &str, email: Option<&str>) -> MoveRequest {
     MoveRequest {
+        set: set_of(&app(), called),
         action: name(called),
         record: OpaqueId::new(record.to_owned()),
         input: email
