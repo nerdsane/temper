@@ -83,7 +83,9 @@ impl Txn for Seam {
         let under = self.rows.iter().filter(|(key, _)| key.starts_with(prefix) && key.as_slice() >= start);
         Ok(under.take(most).map(|(key, value)| (key.clone(), value.clone())).collect())
     }
-    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) {}
+    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) -> Result<(), MachineError> {
+        Ok(())
+    }
     fn set_timer(&mut self, name: &str, deadline_ms: u64, payload: &[u8], _retries: u32) -> Result<(), MachineError> {
         self.heard.push(Heard::Set {
             name: name.to_string(),

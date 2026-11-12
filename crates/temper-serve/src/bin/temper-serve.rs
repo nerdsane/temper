@@ -14,6 +14,7 @@
 //! What is thin here is in `docs/NOT-WIRED.md` and `docs/FIRST-RUN.md`. It says what it was built from (C-13) as it starts,
 //! and `temper-serve --built-from` says only that.
 
+use core::future::Future;
 use core::sync::atomic::{AtomicU64, Ordering};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -577,7 +578,9 @@ impl Shell {
         for ask in self.grants.before_a_request(now_ms) {
             adopt_grants(&self.node, &self.grants, &ask);
         }
-        shell::answer(&self.api, self, request)
+        // This node blocks where its shell waits (`ShellsNode for Shell`), so the shell's future is ready when it is
+        // polled, on this connection's own thread, as it always ran here.
+        temper_io::listen::on_this_thread(shell::answer(&self.api, self, request))
     }
 }
 
@@ -643,27 +646,28 @@ impl ShellsNode for Shell {
     fn now_ms(&self) -> u64 {
         Node::<Hosted<PlatformMachine>>::now_ms()
     }
-    fn wait_ms(&self, ms: u64) {
+    fn wait_ms(&self, ms: u64) -> impl Future<Output = ()> {
         Node::<Hosted<PlatformMachine>>::wait_ms(ms);
+        core::future::ready(())
     }
     fn nonce(&self) -> Nonce {
         Self::nonce(self)
     }
-    fn ask(&self, actor: &str, body: &[u8]) -> AskEnded {
-        asked_ended(Self::ask(self, actor, body))
+    fn ask(&self, actor: &str, body: &[u8]) -> impl Future<Output = AskEnded> {
+        core::future::ready(asked_ended(Self::ask(self, actor, body)))
     }
-    fn ask_the_log(&self, log: &str, body: &[u8]) -> AskEnded {
-        asked_ended(self.node.ask(log, body))
+    fn ask_the_log(&self, log: &str, body: &[u8]) -> impl Future<Output = AskEnded> {
+        core::future::ready(asked_ended(self.node.ask(log, body)))
     }
     fn keeps_a_vault(&self) -> bool {
         self.vault.is_some()
     }
-    fn carry_out(&self, change: Journaled, value: &[u8]) -> bool {
-        let Some(vault) = &self.vault else {
-            return false;
-        };
-        let (vault, value) = (Arc::clone(vault), value.to_vec());
-        run_here(Box::pin(async move { vault.carry_out(&change, &value).await })).is_ok()
+    fn carry_out(&self, change: Journaled, value: &[u8]) -> impl Future<Output = bool> {
+        let carried = self.vault.as_ref().is_some_and(|vault| {
+            let (vault, value) = (Arc::clone(vault), value.to_vec());
+            run_here(Box::pin(async move { vault.carry_out(&change, &value).await })).is_ok()
+        });
+        core::future::ready(carried)
     }
     /// What admission, a program of its own, wrote of this bundle in this app's store, under the verdicts directory the
     /// operator named for it or else under the stores'. None is somewhere this node can't read from.
@@ -717,8 +721,9 @@ impl ShellsNode for Shell {
             apps: served_on_board(&self.node.board_rows()),
         }])
     }
-    fn hold_until(&self, moved: &dyn Fn(&NodeHeard<'_>) -> bool) {
+    fn hold_until(&self, moved: &dyn Fn(&NodeHeard<'_>) -> bool) -> impl Future<Output = ()> {
         self.status.hold_until(moved);
+        core::future::ready(())
     }
     fn heard_a_move(&self, actor: &str, ended: CallEnded<'_>) {
         tell_a_moves_end(actor, ended);

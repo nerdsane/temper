@@ -88,11 +88,11 @@ pub trait Sees {
     fn actors(&self) -> &[String];
     /// Each ask the one client has finished.
     fn heard(&self) -> &[Heard];
-    /// Every request the one client has sent, the one it is asking now last.
+    /// Every request the one client has sent: those that ended, in the order their ends were heard, then those going on.
     fn sent(&self) -> Vec<&Heard>;
-    /// The ask the one client is making now, with nothing heard of it yet, if it is making one: what `sent` holds past
+    /// The asks the one client is making now, with nothing heard of them yet, in the order sent: what `sent` holds past
     /// `heard`.
-    fn asking(&self) -> Option<&Heard>;
+    fn asking(&self) -> &[Heard];
     /// The app a bundle of this hash is, as the storm loaded it.
     fn app_of(&self, bundle: &str) -> Option<&App>;
     /// The app this actor is one of, as the storm loaded it at its app's place.
@@ -134,9 +134,63 @@ pub struct Heard {
     pub is: Asks,
     pub to: To,
     pub ended: Option<Event>,
+    /// Which ask of the run's it is, by the order its shell made it in: several are in flight at once, from the
+    /// requests at the nodes' fronts, so one sent before another may end after it.
+    pub id: u64,
+    /// The moment it was sent, among the client's sends and ends, each its own moment, in the order they happened: an
+    /// ask sent after another ended has a later `sent_at` than that one's `ended_at`, which a count of transitions
+    /// alone can't say (a send between two transitions and an end in the first carry one number).
+    pub sent_at: usize,
+    /// The moment its end was heard, or its time ran out with none heard; `None` while it goes on.
+    pub ended_at: Option<usize>,
+    /// The caller at a node's front it was asked for, by that caller's number (`Front::begin_tries`), or none.
+    pub front_request: Option<u64>,
+}
+
+/// Each ask the one client has finished, in the order their ends were heard, each as it was when it finished: rows are
+/// only ever added, never changed or taken out, so what a look read of one before reads the same at every later look.
+#[derive(Clone, Debug, Default)]
+pub struct HeardLog(Vec<Heard>);
+
+impl HeardLog {
+    /// One more finished ask.
+    pub fn push(&mut self, heard: Heard) {
+        self.0.push(heard);
+    }
+
+    /// How many asks have finished.
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether none has.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Every finished ask, in order.
+    #[must_use]
+    pub fn as_slice(&self) -> &[Heard] {
+        &self.0
+    }
+}
+
+impl core::ops::Deref for HeardLog {
+    type Target = [Heard];
+    fn deref(&self) -> &[Heard] {
+        &self.0
+    }
 }
 
 impl Heard {
+    /// Whether this ask was sent after that one's end was heard, so after all it did.
+    #[must_use]
+    pub fn sent_after_the_end_of(&self, other: &Self) -> bool {
+        other.ended_at.is_some_and(|ended| self.sent_at > ended)
+    }
+
     /// The request it was, to ask again under its own key.
     #[must_use]
     pub fn request(&self) -> Request {
@@ -177,28 +231,22 @@ pub fn plain_move(body: &[u8]) -> Option<MoveRequest> {
         .and_then(|asked| plain_move(&asked.asked))
 }
 
-/// The client's finished asks as an invariant has read them so far, each kept whole, so that a look reads only the asks
-/// after them once it has found every one of them still there and the same, at its place. If one is not, none counts as
-/// read, and every ask is read afresh: what an invariant judged of the asks it read stands only while they stand.
+/// The client's finished asks as an invariant has read them so far, each kept whole. What the client heard is only ever
+/// added to, each ask as it finished (`HeardLog`, the one thing an observer's look is given them by), so the asks past
+/// those read before are the new ones, and what an invariant judged of the asks it read stands.
 #[derive(Debug, Default)]
 pub struct HeardSoFar {
     read: Vec<Heard>,
 }
 
 impl HeardSoFar {
-    /// How many of these asks, from the first, are the asks read before, each the same now (`Some`), the rest being new;
-    /// or `None` when one read before is not there as it was. Either way, these are the asks read from now on.
-    pub fn read(&mut self, heard: &[Heard]) -> Option<usize> {
+    /// How many of these asks, from the first, are the asks read before, the rest being new; these are the asks read
+    /// from now on.
+    pub fn read(&mut self, heard: &[Heard]) -> usize {
         let before = self.read.len();
-        let same = heard.len() >= before && heard.iter().zip(&self.read).all(|(now, then)| same_ask(now, then));
-        if same {
-            self.read
-                .extend(heard.get(before..).unwrap_or_default().iter().cloned());
-            Some(before)
-        } else {
-            self.read = heard.to_vec();
-            None
-        }
+        self.read
+            .extend(heard.get(before..).unwrap_or_default().iter().cloned());
+        before
     }
 
     /// The asks read so far, in order.
@@ -206,68 +254,6 @@ impl HeardSoFar {
     pub fn asks(&self) -> &[Heard] {
         &self.read
     }
-}
-
-/// Two asks are the same: each field of each, and how each ended, field by field. An ask that ended any way but answered
-/// or not answered is never the same as another here, so an invariant reads it, and every ask after it, again at every
-/// look.
-fn same_ask(now: &Heard, then: &Heard) -> bool {
-    let Heard {
-        actor,
-        body,
-        is,
-        to,
-        ended,
-    } = now;
-    let same_end = match (ended, &then.ended) {
-        (None, None) => true,
-        (
-            Some(Event::Answered {
-                node,
-                call,
-                actor,
-                body,
-                reply,
-            }),
-            Some(Event::Answered {
-                node: was_node,
-                call: was_call,
-                actor: was_actor,
-                body: was_body,
-                reply: was_reply,
-            }),
-        ) => node == was_node && call == was_call && actor == was_actor && body == was_body && reply == was_reply,
-        (
-            Some(Event::NotAnswered {
-                node,
-                call,
-                actor,
-                body,
-                may_have_run,
-                error,
-                told,
-            }),
-            Some(Event::NotAnswered {
-                node: was_node,
-                call: was_call,
-                actor: was_actor,
-                body: was_body,
-                may_have_run: was_may_have_run,
-                error: was_error,
-                told: was_told,
-            }),
-        ) => {
-            node == was_node
-                && call == was_call
-                && actor == was_actor
-                && body == was_body
-                && may_have_run == was_may_have_run
-                && error == was_error
-                && told == was_told
-        }
-        _ => false,
-    };
-    *actor == then.actor && *body == then.body && *is == then.is && *to == then.to && same_end
 }
 
 /// An answer came back to an ask that ended so: its actor replied, whatever the reply said.
@@ -285,8 +271,8 @@ pub type ServedAt = [(String, String)];
 /// What a real observer of the run can see at one moment.
 pub struct Observed<'a> {
     world: &'a World<'a>,
-    heard: &'a [Heard],
-    asking: Option<&'a Heard>,
+    heard: &'a HeardLog,
+    asking: &'a [Heard],
     actors: &'a [String],
     apps: &'a Loaded,
     served: &'a ServedAt,
@@ -296,7 +282,7 @@ impl<'a> Observed<'a> {
     #[must_use]
     pub const fn of(
         world: &'a World<'a>,
-        (heard, asking): (&'a [Heard], Option<&'a Heard>),
+        (heard, asking): (&'a HeardLog, &'a [Heard]),
         actors: &'a [String],
         (apps, served): (&'a Loaded, &'a ServedAt),
     ) -> Self {
@@ -348,12 +334,12 @@ impl<'a> Observed<'a> {
 
     /// Each ask the one client has finished, and how its last try ended.
     #[must_use]
-    pub const fn heard(&self) -> &[Heard] {
-        self.heard
+    pub fn heard(&self) -> &[Heard] {
+        self.heard.as_slice()
     }
 
-    /// Every request the one client has sent, in order, the one it is asking now last, with nothing heard of it yet:
-    /// what an observer of the client sees, answered or not.
+    /// Every request the one client has sent: those that ended, in the order their ends were heard, then those going on,
+    /// with nothing heard of them yet: what an observer of the client sees, answered or not.
     #[must_use]
     pub fn sent(&self) -> Vec<&Heard> {
         self.heard.iter().chain(self.asking).collect()
@@ -534,7 +520,7 @@ impl Sees for Observed<'_> {
     fn sent(&self) -> Vec<&Heard> {
         Observed::sent(self)
     }
-    fn asking(&self) -> Option<&Heard> {
+    fn asking(&self) -> &[Heard] {
         self.asking
     }
     fn app_of(&self, bundle: &str) -> Option<&App> {
@@ -605,8 +591,8 @@ pub type BucketRows = Result<Option<Vec<(Vec<u8>, Vec<u8>)>>, String>;
 pub struct Snapshot {
     each_node: Vec<NodeSeen>,
     actors: Vec<String>,
-    heard: Vec<Heard>,
-    asking: Option<Heard>,
+    heard: HeardLog,
+    asking: Vec<Heard>,
     apps: Vec<(String, App)>,
     served: Vec<(String, String)>,
     /// Each actor it can name whose change files the bucket holds some of.
@@ -703,8 +689,8 @@ impl Snapshot {
             stored,
             rebuilt: BTreeMap::new(),
             actors: seen.actors().to_vec(),
-            heard: seen.heard.to_vec(),
-            asking: seen.asking.cloned(),
+            heard: seen.heard.clone(),
+            asking: seen.asking.to_vec(),
             apps: seen.apps.to_vec(),
             served: seen.served.to_vec(),
             wall_ms: seen.wall_ms(),
@@ -764,10 +750,10 @@ impl Sees for Snapshot {
         &self.heard
     }
     fn sent(&self) -> Vec<&Heard> {
-        self.heard.iter().chain(self.asking.as_ref()).collect()
+        self.heard.iter().chain(&self.asking).collect()
     }
-    fn asking(&self) -> Option<&Heard> {
-        self.asking.as_ref()
+    fn asking(&self) -> &[Heard] {
+        &self.asking
     }
     fn app_of(&self, bundle: &str) -> Option<&App> {
         app_of(&self.apps, bundle)

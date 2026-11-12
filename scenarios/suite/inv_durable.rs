@@ -15,20 +15,21 @@
 //! covers = ["S-COMMIT-02"] owner = "triage-t1"
 //! route = "dst"
 //!
-//! It reads only the answers the one client heard, which asks one thing at a time, so an ask after another in what it
-//! heard began after that one ended. A receipt is an `Applied` or `Replayed` reply to a move of a record, at the position
-//! it names.
+//! It reads only the answers the one client heard. Many of its asks go on at once, from the requests in flight at the
+//! nodes' fronts, so an answer is held to the receipts whose ends were heard before its ask was sent (`Heard::sent_at`
+//! and `ended_at`), and to none heard while it went on: those were not confirmed to its caller when it asked. A receipt
+//! is an `Applied` or `Replayed` reply to a move of a record, at the position it names.
 //! A read told failed claims it read nothing, so it is held to nothing. A read said absent at no position claims its
 //! actor's log holds nothing, which after a receipt there breaks this: a request that reads at all names an id a record
 //! can have (`ReadRequest::from_bytes` takes no other), so no answer to one is absent at none for any other cause. What
 //! others hold already is left to them: that a receipt names a commit the bucket holds (scenarios/suite/audit.rs), and
 //! that answers about one position name one commit there (inv_holder).
 //!
-//! Each answer is judged once, at the first look that sees it: an answer is judged by the receipts heard before it alone,
-//! so a later look that finds every answer judged before still there and the same (`HeardSoFar`) would judge each of
-//! them the same, and judges only those after them. What a look carries to the next is what judging those needs: how
-//! many have been judged, and the furthest position a receipt among them names of each actor. If an answer judged before
-//! is not there as it was, every answer is judged again from the first.
+//! Each answer is judged once, at the first look that sees it: an answer is judged by the receipts heard before its ask
+//! was sent alone, and what the client heard is only ever added to, each ask as it finished (`HeardLog`), in the order
+//! their ends were heard, so a later look would judge each of them the same, and judges only those after them. What a
+//! look carries to the next is what judging those needs: how many have been judged, and for each actor, the furthest
+//! position a receipt among them names as of each receipt's end.
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
@@ -37,20 +38,28 @@ use temper_kernel::commit::{AskedOfASet, Conditional, MoveReply, MoveRequest, Re
 use temper_kernel::outcome::{ReadOutcome, ReadRequest};
 use temper_sim::Event;
 
-use super::invariant::{Broken, Heard, HeardSoFar, Invariant, Observed, Sees, Snapshot, SpecId};
+use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId};
 
 #[derive(Debug, Default)]
 pub struct LaterAnswersSeeAReceipt {
     judged: Mutex<Furthest>,
 }
 
-/// The answers judged so far, from the first: the asks read, how many of them are judged, and the furthest position of
-/// each actor a receipt among those names.
+/// The answers judged so far, from the first: how many of them are judged, and for each actor, each receipt among those
+/// as the moment its end was heard and the furthest position any receipt heard by then names, in the order heard.
 #[derive(Debug, Default)]
 struct Furthest {
-    asks: HeardSoFar,
     judged: usize,
-    confirmed: BTreeMap<String, u64>,
+    confirmed: BTreeMap<String, Vec<(usize, u64)>>,
+}
+
+impl Furthest {
+    /// The furthest position of this actor a receipt heard before this moment names, if one does.
+    fn before(&self, actor: &str, moment: usize) -> Option<u64> {
+        let heard = self.confirmed.get(actor)?;
+        let by_then = heard.partition_point(|(ended, _)| *ended < moment);
+        heard.get(by_then.checked_sub(1)?).map(|(_, furthest)| *furthest)
+    }
 }
 
 impl Invariant for LaterAnswersSeeAReceipt {
@@ -70,8 +79,8 @@ impl Invariant for LaterAnswersSeeAReceipt {
 }
 
 impl LaterAnswersSeeAReceipt {
-    /// Every answer the client has heard, in order, held to every receipt heard before it: each one no look has judged
-    /// yet, held to what the answers before it left.
+    /// Every answer the client has heard, held to every receipt heard before its ask was sent: each one no look has
+    /// judged yet, held to what the answers before it left.
     fn judge(&self, seen: &dyn Sees) -> Result<(), Broken> {
         let broken = |what: String| Broken {
             invariant: self.name(),
@@ -82,19 +91,10 @@ impl LaterAnswersSeeAReceipt {
             .lock()
             .map_err(|_| broken("a check before this one panicked".to_owned()))?;
         let heard = seen.heard();
-        let Furthest {
-            asks,
-            judged: so_far,
-            confirmed,
-        } = &mut *judged;
-        // An answer judged before that is not there as it was: every answer is judged again.
-        if asks.read(heard).is_none() {
-            *so_far = 0;
-            confirmed.clear();
-        }
-        for heard in heard.get(*so_far..).unwrap_or_default() {
+        let so_far = judged.judged;
+        for heard in heard.get(so_far..).unwrap_or_default() {
             let reply = reply_to_a_move(heard).map_err(broken)?;
-            if let Some(&past) = confirmed.get(heard.actor.as_str()) {
+            if let Some(past) = judged.before(&heard.actor, heard.sent_at) {
                 match read_reflects(heard) {
                     Some(Some(reflects)) if reflects < past => {
                         return Err(broken(format!(
@@ -133,11 +133,22 @@ impl LaterAnswersSeeAReceipt {
                     Some(_) | None => {}
                 }
             }
-            if let Some((MoveReply::Applied { position } | MoveReply::Replayed { position }, _)) = reply {
-                let furthest = confirmed.entry(heard.actor.clone()).or_insert(position);
-                *furthest = position.max(*furthest);
+            // What the client heard is in the order its ends were heard, so each actor's receipts are kept in that order.
+            if let (Some((MoveReply::Applied { position } | MoveReply::Replayed { position }, _)), Some(ended)) =
+                (reply, heard.ended_at)
+            {
+                let kept = judged.confirmed.entry(heard.actor.clone()).or_default();
+                if kept.last().is_some_and(|(last, _)| *last > ended) {
+                    return Err(broken(format!(
+                        "the client's finished asks are not in the order their ends were heard: a receipt of {} \
+                         heard at moment {ended} comes after one heard later",
+                        heard.actor
+                    )));
+                }
+                let furthest = kept.last().map_or(position, |(_, past)| position.max(*past));
+                kept.push((ended, furthest));
             }
-            *so_far = so_far.saturating_add(1);
+            judged.judged = judged.judged.saturating_add(1);
         }
         Ok(())
     }

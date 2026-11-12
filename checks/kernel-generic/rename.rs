@@ -610,8 +610,9 @@ impl Txn for Rows<'_> {
         Ok(under.take(most).map(|(key, value)| (key.clone(), value.clone())).collect())
     }
 
-    fn send(&mut self, to: &str, id: u64, body: Vec<u8>) {
+    fn send(&mut self, to: &str, id: u64, body: Vec<u8>) -> Result<(), MachineError> {
         self.said.push(format!("send {} {id} {}", word_by_word(to, self.names), bag_of_words(&body, self.names)));
+        Ok(())
     }
 
     fn set_timer(&mut self, name: &str, deadline_ms: u64, payload: &[u8], retries: u32) -> Result<(), MachineError> {
