@@ -1,5 +1,5 @@
 check: 49-quint-skin
-why: S-IR-02: the entry's variant: v2's typechecker accepts an ill-typed expression Quint's refuses, a sum with text on its right. The cross-check over the tree's ill-typed files must fail the gate.
+why: S-IR-02: the entry's variant: v2's typechecker accepts an ill-typed expression Quint's refuses, a sum with text on its right. The cross-check over the tree's ill-typed files must fail the checks.
 
 diff --git a/crates/temper-quint/src/typecheck.rs b/crates/temper-quint/src/typecheck.rs
 index 108b1541..9901a218 100644

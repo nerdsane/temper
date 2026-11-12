@@ -5,8 +5,8 @@
 //! - `build`: the rehearsal. The kernel binaries built twice, at two paths, with the locked set and the pinned toolchain,
 //!   come out byte for byte the same, and each, stamped, says what it was built from and is tried.
 //! - `advisories`: no package in either lock has a security advisory, unless Sesh approved an exception.
-//! - `release <directory>`: all of it for a commit the gate landed on main, from a clean checkout of it on the machine
-//!   holding the gate's results, leaving there the binaries and a manifest of their hashes.
+//! - `release <directory>`: all of it for a commit on main where every check passed, from a clean checkout of it on the
+//!   machine holding those results, leaving there the binaries and a manifest of their hashes.
 //!
 //! No step publishes: until Sesh answers (SPEC C-13), no public release exists, the pinned runtime stays in the private
 //! repo, and so there is nothing to sign yet. What a publish would sign is the manifest's build hash.
@@ -111,7 +111,7 @@ const MODULE_BUILD_OWN_BYTES: (&str, [&str; 3]) = (
     ],
 );
 
-/// Files that hosted machines run, none of which the gate would stand behind.
+/// Files that hosted machines run, none of which the checks would stand behind.
 const HOSTED: [&str; 7] = [
     ".github/workflows/",
     ".gitlab-ci",
@@ -246,19 +246,47 @@ fn scratch(root: &Path) -> Result<PathBuf> {
 // ---- the tree ----
 
 fn whole_tree(root: &Path) -> Result<Vec<String>> {
-    let mut broken = Vec::new();
-    let mut unknown = None;
     let parts: [fn(&Path) -> Result<Vec<String>>; 4] = [licences, built_things, pins, ways_to_publish];
-    for part in parts {
-        match part(root) {
+    let mut broken = gathered(parts.iter().map(|part| part(root)).collect())?;
+    broken.extend(gathered_refuses());
+    Ok(broken)
+}
+
+/// What the parts found, together. A part that could not run is a finding of its own, "could not run: ...", beside
+/// what the others found, so that no finding hides it; with nothing else found, this could not tell.
+fn gathered(answers: Vec<Result<Vec<String>>>) -> Result<Vec<String>> {
+    let mut broken = Vec::new();
+    let mut unknown = Vec::new();
+    for answer in answers {
+        match answer {
             Ok(found) => broken.extend(found),
-            Err(message) => unknown = unknown.or(Some(message)),
+            Err(message) => unknown.push(message),
         }
     }
-    match unknown {
-        Some(message) if broken.is_empty() => Err(message),
-        _ => Ok(broken),
+    if broken.is_empty() && !unknown.is_empty() {
+        return Err(unknown.join("; "));
     }
+    broken.extend(unknown.iter().map(|message| format!("could not run: {message}")));
+    Ok(broken)
+}
+
+/// `gathered` on a part that could not run, beside one that found something and beside one that found nothing.
+fn gathered_refuses() -> Vec<String> {
+    let found = || Ok(vec!["found".to_string()]);
+    let failed = || Err("no history".to_string());
+    let cases: [(Vec<Result<Vec<String>>>, Result<Vec<String>>); 3] = [
+        (vec![found(), failed()], Ok(vec!["found".to_string(), "could not run: no history".to_string()])),
+        (vec![Ok(Vec::new()), failed()], Err("no history".to_string())),
+        (vec![found(), Ok(Vec::new())], Ok(vec!["found".to_string()])),
+    ];
+    let mut broken = Vec::new();
+    for (answers, wanted) in cases {
+        let said = gathered(answers);
+        if said != wanted {
+            broken.push(format!("the tree's parts, gathered, say {said:?}, not {wanted:?}"));
+        }
+    }
+    broken
 }
 
 // ---- licences ----
@@ -793,25 +821,67 @@ fn pins(root: &Path) -> Result<Vec<String>> {
 
 // ---- ways to publish ----
 
-/// Was this commit landed by the gate? A green gate's record is written only for main's tip, and that is the only record
-/// taken, so a `check` of someone's tree does not count, nor does a commit main doesn't hold. Why not, if not.
+/// The files of `checks/` that are no check, as `tools/temper-v2`'s `CHECK_DATA` names them.
+const CHECK_DATA: [&str; 2] = ["crates.txt", "dst-seeds"];
+
+/// Every check in `checks/` at this commit, by name.
+fn checks_at(root: &Path, commit: &str) -> Result<Vec<String>> {
+    let listed = git(root, &["ls-tree", commit, "--", "checks/"])?;
+    let files = listed.lines().filter_map(|entry| entry.split_once('\t'));
+    let files = files.filter(|(what, _)| what.split_whitespace().nth(1) == Some("blob"));
+    let names = files.filter_map(|(_, path)| path.strip_prefix("checks/"));
+    Ok(names.filter(|name| !CHECK_DATA.contains(name)).map(str::to_string).collect())
+}
+
+/// Did every check pass at this commit, which main stood at? Each check in `checks/` at that very commit has an answer
+/// in the commit's records here, whole runs' and every part run's together, and each answer passed, so a run of some of
+/// the checks does not count, nor does a commit main's first-parent line doesn't hold. Why not, if not.
 fn landed(root: &Path, results: &Path, main: &str, commit: &str) -> std::result::Result<(), String> {
-    let record = fs::read_to_string(results.join(commit)).map_err(|_| format!("{commit} has no gate record here"))?;
-    let lines: Vec<&str> = record.lines().collect();
-    if !lines.contains(&format!("commit={commit}").as_str()) {
-        return Err(format!("the record for {commit} is another commit's"));
+    let mut answers: BTreeMap<String, bool> = BTreeMap::new();
+    let mut found = false;
+    let (whole, check, part) = (commit.to_string(), format!("{commit}.check"), format!("{commit}.part"));
+    let of_it = |name: &str| name == whole || name == check || name == part || name.starts_with(&format!("{part}."));
+    let entries = fs::read_dir(results).into_iter().flatten().filter_map(|entry| entry.ok());
+    let named = entries.filter(|entry| of_it(&*entry.file_name().to_string_lossy()));
+    let mut files: Vec<PathBuf> = named.map(|entry| entry.path()).collect();
+    files.sort();
+    for file in files {
+        let Ok(record) = fs::read_to_string(file) else {
+            continue;
+        };
+        found = true;
+        let lines: Vec<&str> = record.lines().collect();
+        if !lines.contains(&format!("commit={commit}").as_str()) {
+            return Err(format!("the record for {commit} is another commit's"));
+        }
+        if !lines.contains(&"ok=true") {
+            return Err(format!("the checks did not all pass at {commit}"));
+        }
+        for said in lines.iter().filter_map(|line| line.strip_prefix("check=")) {
+            let (name, verdict) = said.split_once(' ').unwrap_or((said, ""));
+            let passed = verdict.split(' ').next() == Some("ok");
+            *answers.entry(name.to_string()).or_insert(true) &= passed;
+        }
     }
-    if !lines.contains(&"gate=true") {
-        return Err(format!("{commit} was checked, and not by the gate"));
+    if !found {
+        return Err(format!("{commit} has no record here"));
     }
-    if !lines.contains(&"ok=true") {
-        return Err(format!("the gate was not green at {commit}"));
+    if let Some((name, _)) = answers.iter().find(|(_, passed)| !**passed) {
+        return Err(format!("{name} failed at {commit}"));
     }
-    git(root, &["merge-base", "--is-ancestor", commit, main]).map_err(|_| format!("main does not hold {commit}"))?;
+    for name in checks_at(root, commit)? {
+        if !answers.contains_key(&name) {
+            return Err(format!("{name} has no answer at {commit}"));
+        }
+    }
+    let line = git(root, &["rev-list", "--first-parent", main]).map_err(|_| format!("main does not hold {commit}"))?;
+    if !line.lines().any(|stood| stood == commit) {
+        return Err(format!("main's first-parent line does not hold {commit}"));
+    }
     Ok(())
 }
 
-/// `landed` on what a real history gives: a commit with a green record on main, and each way of not being one.
+/// `landed` on what a real history gives: a commit on main where every check passed, and each way of not being one.
 fn landed_refuses(root: &Path) -> Result<Vec<String>> {
     let mut broken = Vec::new();
     let head = git(root, &["rev-parse", "HEAD"])?;
@@ -821,10 +891,19 @@ fn landed_refuses(root: &Path) -> Result<Vec<String>> {
     let results = scratch(root)?.join("results");
     fs::remove_dir_all(&results).ok();
     fs::create_dir_all(&results).map_err(|e| e.to_string())?;
-    let record = |commit: &str, ok: bool, gate: bool| -> Result<()> {
-        let text = format!("commit={commit}\ntime=1\nok={ok}\ngate={gate}\n");
-        fs::write(results.join(commit), text).map_err(|e| e.to_string())
+    let (of_parent, of_head) = (checks_at(root, &parent)?, checks_at(root, &head)?);
+    let Some((one, rest)) = of_parent.split_first() else {
+        return Err(format!("{parent} has no checks, so a landing can't be tried"));
     };
+    let one = std::slice::from_ref(one);
+    let answers = |checks: &[String], verdict: &str| -> String {
+        checks.iter().map(|name| format!("check={name} {verdict} 1.0\n")).collect()
+    };
+    let record = |commit: &str, file: &str, ok: bool, checks: &[String], verdict: &str| -> Result<()> {
+        let text = format!("commit={commit}\ntime=1\nok={ok}\n{}", answers(checks, verdict));
+        fs::write(results.join(file), text).map_err(|e| e.to_string())
+    };
+    let (whole, part) = (format!("{parent}.check"), format!("{parent}.part"));
     let mut says = |what: &str, wanted: bool, answer: std::result::Result<(), String>| {
         if answer.is_ok() != wanted {
             broken.push(format!(
@@ -834,13 +913,13 @@ fn landed_refuses(root: &Path) -> Result<Vec<String>> {
         }
     };
     says(
-        "no gate ran at the commit",
+        "no check ran at the commit",
         false,
         landed(root, &results, &head, &parent),
     );
-    record(&parent, true, true)?;
+    record(&parent, &whole, true, &of_parent, "ok")?;
     says(
-        "the gate was green and main holds the commit",
+        "every check passed and main holds the commit",
         true,
         landed(root, &results, &head, &parent),
     );
@@ -849,25 +928,73 @@ fn landed_refuses(root: &Path) -> Result<Vec<String>> {
         false,
         landed(root, &results, &parent, &head),
     );
-    record(&head, true, true)?;
+    record(&head, &format!("{head}.check"), true, &of_head, "ok")?;
     says(
         "main does not hold the commit, whatever its record",
         false,
         landed(root, &results, &parent, &head),
     );
-    record(&parent, false, true)?;
+    record(&parent, &part, true, one, "FAIL")?;
     says(
-        "the gate was red at the commit",
+        "a part's record says a check failed at the commit",
         false,
         landed(root, &results, &head, &parent),
     );
-    record(&parent, true, false)?;
+    fs::remove_file(results.join(&part)).map_err(|e| e.to_string())?;
+    record(&parent, &whole, false, &of_parent, "ok")?;
     says(
-        "the commit was checked by no gate",
+        "a record of the commit does not say ok",
         false,
         landed(root, &results, &head, &parent),
     );
-    fs::write(results.join(&parent), format!("commit={head}\nok=true\ngate=true\n")).map_err(|e| e.to_string())?;
+    record(&parent, &whole, true, rest, "ok")?;
+    says(
+        "the checks that ran at the commit leave one out",
+        false,
+        landed(root, &results, &head, &parent),
+    );
+    record(&parent, &part, true, one, "ok")?;
+    says(
+        "a part's record answers for the check the whole run left out",
+        true,
+        landed(root, &results, &head, &parent),
+    );
+    fs::remove_file(results.join(&whole)).map_err(|e| e.to_string())?;
+    let before = format!("commit={parent}\ntime=1\nok=true\ngate=true\n{}", answers(rest, "ok"));
+    fs::write(results.join(&parent), before).map_err(|e| e.to_string())?;
+    says(
+        "a record written before, with its gate= line, answers with a part's",
+        true,
+        landed(root, &results, &head, &parent),
+    );
+    fs::remove_file(results.join(&part)).map_err(|e| e.to_string())?;
+    record(&parent, &format!("{part}.1"), true, one, "FAIL")?;
+    record(&parent, &format!("{part}.2"), true, one, "ok")?;
+    says(
+        "two part runs at the commit answer one check, and one of them is red",
+        false,
+        landed(root, &results, &head, &parent),
+    );
+    fs::remove_file(results.join(format!("{part}.1"))).map_err(|e| e.to_string())?;
+    says(
+        "a part run's own record answers for the check the rest left out",
+        true,
+        landed(root, &results, &head, &parent),
+    );
+    let line = git(root, &["rev-list", "--first-parent", &head])?;
+    let line: BTreeSet<&str> = line.lines().collect();
+    let merges = git(root, &["rev-list", "--first-parent", "--merges", &head])?;
+    let mut seconds = merges.lines().filter_map(|merge| git(root, &["rev-parse", &format!("{merge}^2")]).ok());
+    let Some(second) = seconds.find(|second| !line.contains(second.as_str())) else {
+        return Err("main's first-parent line has no merge, so a second parent can't be tried".to_string());
+    };
+    record(&second, &format!("{second}.check"), true, &checks_at(root, &second)?, "ok")?;
+    says(
+        "every check passed at a commit that reached main only as a merge's second parent",
+        false,
+        landed(root, &results, &head, &second),
+    );
+    fs::write(results.join(&parent), format!("commit={head}\nok=true\n")).map_err(|e| e.to_string())?;
     says(
         "the record is another commit's",
         false,
@@ -877,13 +1004,13 @@ fn landed_refuses(root: &Path) -> Result<Vec<String>> {
 }
 
 /// Nothing but `release` could publish: no hosted workflow, no command in a script or a crate, no package cargo would
-/// send, and `release` itself takes only a commit the gate landed.
+/// send, and `release` itself takes only a commit on main where every check passed.
 fn ways_to_publish(root: &Path) -> Result<Vec<String>> {
     let mut broken = landed_refuses(root)?;
     for file in files_here(root)? {
         if HOSTED.iter().any(|hosted| file.starts_with(hosted)) {
             broken.push(format!(
-                "{file} is run by a hosted machine, and a release runs only from what the gate landed"
+                "{file} is run by a hosted machine, and a release runs only from a commit where every check passed"
             ));
         }
         if NOT_READ_FOR_PUBLISHING.iter().any(|spoken| file.starts_with(spoken)) || file.ends_with(".md") {
@@ -899,7 +1026,7 @@ fn ways_to_publish(root: &Path) -> Result<Vec<String>> {
                 .any(|(first, second)| words.contains(first) && words.contains(second))
             {
                 broken.push(format!(
-                    "{file} publishes outside what the gate landed: {}",
+                    "{file} publishes outside a commit where every check passed: {}",
                     line.trim()
                 ));
             }
@@ -1403,7 +1530,8 @@ fn advisories(root: &Path) -> Result<Vec<String>> {
 
 // ---- the release ----
 
-/// Everything, from a clean checkout of a commit the gate landed. It leaves the binaries and their manifest.
+/// Everything, from a clean checkout of a commit on main where every check passed. It leaves the binaries and their
+/// manifest.
 fn release(root: &Path, into: &Path) -> Result<Vec<String>> {
     let work = scratch(root)?;
     git(
@@ -1427,7 +1555,7 @@ fn release(root: &Path, into: &Path) -> Result<Vec<String>> {
     let results = common.join("temper-v2/results");
     if let Err(why) = landed(root, &results, &main, &commit) {
         return Ok(vec![format!(
-            "a release runs only from a commit the gate landed on main: {why}"
+            "a release runs only from a commit on main where every check passed: {why}"
         )]);
     }
     let mut broken = whole_tree(root)?;

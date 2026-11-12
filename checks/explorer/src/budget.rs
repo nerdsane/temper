@@ -526,7 +526,7 @@ pub fn instructions_during<T>(work: impl FnOnce() -> T) -> Result<(T, u64), Stri
     Ok((result, u64::from_ne_bytes(count)))
 }
 
-/// B-04's measure, on the gate: the explorer must beat Stateright on the same protocol, and both must
+/// B-04's measure, in the checks: the explorer must beat Stateright on the same protocol, and both must
 /// reach the same states, so neither gets there by doing less.
 pub fn compare_instructions(log: &mut Log) -> Result<(), String> {
     let instance = count_instance();

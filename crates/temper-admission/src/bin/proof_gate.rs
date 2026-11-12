@@ -1,4 +1,4 @@
-//! `proof-gate`: the gate's run of the small checker on real solver proofs (S-VERIFY-03).
+//! `proof-gate`: the checks' run of the small checker on real solver proofs (S-VERIFY-03).
 //!
 //! `checks/43-small-checker` runs it with the pinned tools. For every question in the manifest it asks
 //! cvc5, translates the proof it wrote, has the checker judge it, has Ethos and Logos judge what the

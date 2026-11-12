@@ -1,6 +1,5 @@
 mod determinism;
 mod dst;
-mod gate;
 mod json;
 mod kept;
 mod ledger;
@@ -30,10 +29,9 @@ usage: temper-v2 <command>
 
   check [--only a,b | --skip a,b]
                              run every check in checks/ on this tree, or part of them; a name ending
-                             in * is every check it starts; a part is feedback and counts for nothing
+                             in * is every check it starts; on main's line a part's answers count as a whole run's
   push [--approved <text>]   check what the commits touch, merge main in, and move main
-  gate --watch               the whole check on main's tip, one run at a time; a row counts only here
-  status [--json]            the promise ledger as of the last green gate, how the gate stands
+  status [--json]            the promise ledger at main's tip, each check by its newest answer on main's line
   dst <scenario|a,b|all> [--seeds N] [--seed S] [--twice | --twice-first N] [--shard i/n]
                              run DST and print each trace hash; --twice checks each seed repeats;
                              --twice-first N runs each seed once and repeats only the first N and
@@ -132,7 +130,6 @@ fn main() -> ExitCode {
     let outcome = match args.first().map(String::as_str) {
         Some("check") => check_cmd(rest),
         Some("push") => push::push_cmd(rest),
-        Some("gate") => gate::gate_cmd(rest),
         Some("status") => status_cmd(rest),
         Some("dst") => dst::dst_cmd(rest),
         Some("plant") => plant::plant_cmd(rest),
@@ -275,7 +272,6 @@ pub struct CheckRun {
     name: String,
     ok: bool,
     secs: f64,
-    said: String,
 }
 
 pub fn check_scripts(tree: &Path) -> Result<Vec<PathBuf>> {
@@ -360,10 +356,6 @@ fn run_in_box() -> Result<()> {
     std::process::exit(status.code().unwrap_or(2));
 }
 
-fn run_checks(tree: &Path, stop_at_red: bool) -> Result<Vec<CheckRun>> {
-    run_part(tree, stop_at_red, &Part::Every)
-}
-
 const SCENARIOS_BUILT_FROM: [&str; 8] = [
     "crates/",
     "vendor/",
@@ -437,16 +429,7 @@ impl Part {
         let base = git(tree, &["rev-parse", "--verify", &format!("{base}^{{commit}}")])?;
         let head = git(tree, &["rev-parse", "HEAD"])?;
         let changed = git_paths(tree, &["diff", "--name-only", &base, &head])?;
-        let runner = |at: &str| -> Option<String> {
-            let main = git(tree, &["show", &format!("{at}:tools/temper-v2/src/main.rs")]).ok()?;
-            let from = main.find("pub(crate) const RUNNER")?;
-            let to = from + main[from..].find("pub(crate) const INHERITED")?;
-            let end = to + main[to..].find("];")?;
-            Some(main[from..end].to_string())
-        };
-        let everything = changed.iter().any(|path| path == "tools/temper-v2/src/kept.rs")
-            || runner(&base).is_none()
-            || runner(&base) != runner(&head);
+        let everything = starts_otherwise(tree, &base, &head, &changed);
         println!(
             "touched-by {}: {} file(s) changed from it to {}",
             &base[..12],
@@ -487,12 +470,26 @@ impl Part {
     }
 }
 
+fn runner(tree: &Path, at: &str) -> Option<String> {
+    let main = git(tree, &["show", &format!("{at}:tools/temper-v2/src/main.rs")]).ok()?;
+    let from = main.find("pub(crate) const RUNNER")?;
+    let to = from + main[from..].find("pub(crate) const INHERITED")?;
+    let end = to + main[to..].find("];")?;
+    Some(main[from..end].to_string())
+}
+
+/// Whether how a check is started or kept changed from `base` to `head`, which every check with a reads line reads.
+fn starts_otherwise(tree: &Path, base: &str, head: &str, changed: &[String]) -> bool {
+    changed.iter().any(|path| path == "tools/temper-v2/src/kept.rs")
+        || runner(tree, base).is_none()
+        || runner(tree, base) != runner(tree, head)
+}
+
 fn run_part(tree: &Path, stop_at_red: bool, part: &Part) -> Result<Vec<CheckRun>> {
     let stopped = |name: &str| CheckRun {
         name: name.to_string(),
         ok: false,
         secs: 0.0,
-        said: String::new(),
     };
     let found = structure::build_time_code(tree).unwrap_or_else(|error| vec![error]);
     if !found.is_empty() {
@@ -689,7 +686,6 @@ fn run_one_check(tree: &Path, script: &Path, boxed: bool, alone: bool, commit: O
             name: name.clone(),
             ok: false,
             secs: 0.0,
-            said: String::new(),
         }
     };
     if name != file_name {
@@ -712,7 +708,6 @@ fn run_one_check(tree: &Path, script: &Path, boxed: bool, alone: bool, commit: O
             name,
             ok: true,
             secs: 0.0,
-            said,
         });
     }
     if alone {
@@ -752,12 +747,7 @@ fn run_one_check(tree: &Path, script: &Path, boxed: bool, alone: bool, commit: O
     if let (true, Some(kept), Some(commit)) = (ok, &kept, commit) {
         kept.record(commit);
     }
-    Ok(CheckRun {
-        name,
-        ok,
-        secs,
-        said: text,
-    })
+    Ok(CheckRun { name, ok, secs })
 }
 
 fn keep_whole_output(tree: &Path, name: &str, text: &str) -> Option<PathBuf> {
@@ -791,7 +781,6 @@ struct Record {
     commit: String,
     time: u64,
     ok: bool,
-    gate: bool,
     checks: Vec<(String, bool, f64)>,
 }
 
@@ -807,11 +796,25 @@ fn write_record(state: &Path, file: &str, r: &Record) -> Result<()> {
 }
 
 fn record_text(r: &Record) -> String {
-    let mut text = format!("commit={}\ntime={}\nok={}\ngate={}\n", r.commit, r.time, r.ok, r.gate);
+    let mut text = format!("commit={}\ntime={}\nok={}\n", r.commit, r.time, r.ok);
     for (name, ok, secs) in &r.checks {
         text.push_str(&format!("check={name} {} {secs:.1}\n", if *ok { "ok" } else { "FAIL" }));
     }
     text
+}
+
+/// A part run's record, in a file of its own, `<commit>.part.<n>`, so that no part run at a commit replaces another's.
+fn write_part(state: &Path, commit: &str, record: &Record, word: &str) -> Result<()> {
+    let text = format!("{}part={word}\n", record_text(record));
+    for n in 1..=100_000_u32 {
+        let file = state.join("results").join(format!("{commit}.part.{n}"));
+        match fs::OpenOptions::new().write(true).create_new(true).open(&file) {
+            Ok(mut new) => return new.write_all(text.as_bytes()).map_err(|e| e.to_string()),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("{}: {e}", file.display())),
+        }
+    }
+    Err(format!("{commit} has too many part records to add one"))
 }
 
 fn read_record(path: &Path) -> Option<Record> {
@@ -820,7 +823,6 @@ fn read_record(path: &Path) -> Option<Record> {
         commit: String::new(),
         time: 0,
         ok: false,
-        gate: false,
         checks: Vec::new(),
     };
     for line in text.lines() {
@@ -829,7 +831,6 @@ fn read_record(path: &Path) -> Option<Record> {
             "commit" => r.commit = value.to_string(),
             "time" => r.time = value.parse().unwrap_or(0),
             "ok" => r.ok = value == "true",
-            "gate" => r.gate = value == "true",
             "check" => {
                 let parts: Vec<&str> = value.split(' ').collect();
                 if let [name, verdict, secs] = parts[..] {
@@ -894,6 +895,25 @@ fn touches(name: &str, inputs: &kept::Inputs, changed: &[String], everything: bo
         }
     };
     why.map_or(Touched::Not, Touched::Take)
+}
+
+/// Whether a check's answer from before `changed` is stale, by what `touches` reads of it: a check with no reads line
+/// is stale after any change, and 60-dst after a change to what the scenarios binary is built from, to itself, to the
+/// tool it runs, or to how a check is started or kept.
+fn stale_by(name: &str, inputs: &kept::Inputs, changed: &[String], everything: bool) -> bool {
+    if changed.is_empty() {
+        return false;
+    }
+    let own = format!("checks/{name}");
+    let runs_it = |file: &String| *file == own || file.starts_with("tools/temper-v2/");
+    match touches(name, inputs, changed, everything) {
+        Touched::Take(_) => true,
+        Touched::Not => false,
+        Touched::Background if name == "60-dst" && matches!(inputs, kept::Inputs::NoLine) => {
+            everything || changed.iter().any(runs_it)
+        }
+        Touched::Background => true,
+    }
 }
 
 const BACKGROUND_ONLY: &str = include_str!("background-only.txt");
@@ -998,7 +1018,6 @@ fn check_cmd(args: &[String]) -> Result<bool> {
         commit: commit.clone(),
         time: now(),
         ok,
-        gate: false,
         checks: runs.iter().map(|r| (r.name.clone(), r.ok, r.secs)).collect(),
     };
     if matches!(part, Part::Every) {
@@ -1009,12 +1028,10 @@ fn check_cmd(args: &[String]) -> Result<bool> {
         return Ok(ok);
     }
     if !dirty {
-        let text = format!("{}part={}\n", record_text(&record), part.word());
-        let file = state.join("results").join(format!("{commit}.part"));
-        fs::write(file, text).map_err(|e| e.to_string())?;
+        write_part(&state, &commit, &record, &part.word())?;
     }
     println!(
-        "part of the checks, {}: {}. This is feedback, not the gate",
+        "part of the checks, {}: {}",
         part.word(),
         if ok { "none failed" } else { "some failed" }
     );
@@ -1044,17 +1061,12 @@ fn status_cmd(args: &[String]) -> Result<bool> {
     } else {
         "origin/main moved past this checkout"
     };
-    let green = gate::last_green(&root, &state, &main);
-    let promises = ledger::compute(&root, &state, green.as_deref().unwrap_or_default())?;
-    let red = gate::Red::read(&state);
+    let promises = ledger::compute(&root, &state, &main)?;
     if json {
-        let or_null = |value: &Option<String>| value.as_deref().map_or("null".to_string(), quote);
         println!(
-            "{{\"main\":{},\"sync\":{},\"gate\":{{\"green\":{},\"red\":{}}},{}}}",
+            "{{\"main\":{},\"sync\":{},{}}}",
             quote(&main),
             quote(sync),
-            or_null(&green),
-            or_null(&red.as_ref().map(gate::Red::line)),
             promises.json()
         );
         return Ok(true);
@@ -1066,19 +1078,6 @@ fn status_cmd(args: &[String]) -> Result<bool> {
     }
     let subject = git(&root, &["log", "-1", "--format=%s", &main])?;
     println!("main {} {subject}\n  {sync}", &main[..12]);
-    match &green {
-        Some(commit) if *commit == main => println!("  the gate is green at main's tip"),
-        Some(commit) => println!("  rows count as of the last green gate, {}", &commit[..12]),
-        None => println!("  no green gate yet"),
-    }
-    if let Some(red) = &red {
-        println!("  {}", red.line());
-    }
-    for r in all_records(&state).iter().rev().filter(|r| r.gate).take(5) {
-        let secs: f64 = r.checks.iter().map(|c| c.2).sum();
-        let verdict = if r.ok { "green" } else { "red" };
-        println!("  gate {} {verdict}, {secs:.0}s", &r.commit[..12]);
-    }
     println!("recent pushes:");
     println!(
         "{}",

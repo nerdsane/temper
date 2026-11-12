@@ -2,7 +2,7 @@
 
 Sesh's bar: the small checker as accurate as Ethos and faster than Bend, single-core and multi-core. Ethos and Logos
 read the same proofs, so they have a direct number. Bend doesn't: it checks dependent types, and our checker checks the
-steps of a refutation. This folder is what gives it one. No check in the gate runs it, and it judges nothing.
+steps of a refutation. This folder is what gives it one. None of the checks runs it, and it judges nothing.
 
 ## What is compared
 

@@ -189,7 +189,7 @@ passed on as a parameter. Ours and Stateright search the Rust model and stop at 
 
 ### Accuracy
 
-- **The same states.** `same_states.rs`, on every gate run: the real step reaches TLC's count of states and depth on
+- **The same states.** `same_states.rs`, on every run of the checks: the real step reaches TLC's count of states and depth on
   `shop_exact.tla`, at 2 and 2, 3 and 2, and 2 and 3 records, and each rule's first bad run is as long as TLC's. By hand on
   `shop:3:3`, `shop:4:2`, `calls` up to 1,291,266 and `registry:8`, all six tools count the same distinct states, but for
   ours with renaming and the first-bad-run stops.

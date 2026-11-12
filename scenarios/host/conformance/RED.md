@@ -278,8 +278,8 @@ scenario=wake_to_a_stopped_owner seed=2 commit=ae22277df065b329cf5f46c01e4f827de
 
 Since a5a8b009a, a scenario's own `Sim::drive` draws the seed's faults between its steps, and every tick of a pass draws
 with its Advance and its Timer, both only while the run's faults are on. Before that, a drive drew none, and a pass drew
-one only after a work step. At the gate's seeds these scenarios fail at a5a8b009a, and they did not fail on main just
-before it (ba3c1e147). They stay in the gate, red where they fail; no scenario, assertion or bound here changed for it.
+one only after a work step. At the checks' seeds these scenarios fail at a5a8b009a, and they did not fail on main just
+before it (ba3c1e147). They stay in the checks, red where they fail; no scenario, assertion or bound here changed for it.
 Each line says what it said and why, as far as that is known:
 
 - `timer_is_delivered_through_network_faults` seeds 0,1: "only {"t1", "t3"} had a timer's setting answered: nothing te". Cause: a floor or a window the faults in waits now keep from being met (D: more workload; C: the weight).
