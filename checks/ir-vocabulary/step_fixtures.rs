@@ -1229,6 +1229,7 @@ fn through_the_machine(broken: &mut Vec<String>) -> Result<(), String> {
         previous_hash: Vec::new(),
         asked_modules: Vec::new(),
         module_journal: Vec::new(),
+        door_journal: Vec::new(),
     };
     let row = arming.to_row().map_err(|why| format!("{why:?}"))?;
     rows.put(&log_key(3), &row).map_err(|why| format!("{why:?}"))?;

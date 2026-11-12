@@ -119,6 +119,9 @@ pub fn every() -> Vec<Box<dyn Invariant>> {
         Box::new(super::inv_tenant::NoTenantCrossed::default()),
         Box::new(super::inv_policy::PolicyHolds::default()),
         Box::new(super::inv_durable::LaterAnswersSeeAReceipt::default()),
+        Box::new(super::inv_modules::DoorCallsJournaledOnce::default()),
+        Box::new(super::inv_modules::EachCallEndsOnce::default()),
+        Box::new(super::inv_modules::SendsOnceAJournaledStart::default()),
     ]
 }
 
@@ -470,6 +473,13 @@ impl<'a> Observed<'a> {
     #[must_use]
     pub fn disk_damaged(&self, node: u64) -> bool {
         self.world.disk_damaged(node)
+    }
+
+    /// Every whole request the outside world's services read, in the order they read them: what each service's own log
+    /// would show of what reached it, below the I/O boundary (`World::outside_heard`). None in a run with no outside world.
+    #[must_use]
+    pub fn outside_heard(&self) -> Vec<temper_sim::outside::Heard> {
+        self.world.outside_heard()
     }
 
     /// The key a log keeps the commit at this position under.
