@@ -137,6 +137,19 @@ pub fn say(line: &str) {
     drop(written);
 }
 
+pub fn hand_on(bytes: &[u8]) -> Result<(), IoFailure> {
+    let mut out = io::stdout().lock();
+    out.write_all(bytes)
+        .and_then(|()| out.flush())
+        .map_err(failed("handing bytes on"))
+}
+
+pub fn say_aside(line: &str) {
+    let mut out = io::stderr().lock();
+    let written = out.write_all(line.as_bytes()).and_then(|()| out.write_all(b"\n"));
+    drop(written);
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Finished {
     pub code: Option<i32>,
