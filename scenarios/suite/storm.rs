@@ -407,7 +407,8 @@ const APP_NAMES: [&str; 5] = ["counter", "relay", "pager", "waits", "keyed"];
 const PAGER: usize = 2;
 /// The waits, among `APP_NAMES`.
 const WAITS: usize = 3;
-/// The keyed app, among `APP_NAMES`: made and deployed after the first pass, as the pager is.
+/// The keyed app, among `APP_NAMES`: made in the first pass, after the waits, so its key is written and its jobs asked
+/// within the storm, and not only once the faults stop.
 const KEYED: usize = 4;
 /// The handle of each person's own per-user key in each app: a name, not a bound.
 const OWN_KEY: &str = "token";
@@ -675,7 +676,6 @@ impl Run {
         self.first_pass_over = true;
         for tenant in std::mem::take(&mut self.pagers_after_the_first_pass) {
             self.pending_install(Install::App(tenant, PAGER));
-            self.pending_install(Install::App(tenant, KEYED));
         }
         while at < self.pending.len() {
             if !self.install(at)? {
@@ -850,15 +850,13 @@ impl Run {
                 self.pending_install(Install::Issuer(self.made.len().saturating_sub(1)));
             }
             Install::Issuer(tenant) => {
-                // The first tenant made installs a written schedule's own apps too. The pager and the keyed app come
-                // after the first pass, below, and only there: each is made once.
+                // The first tenant made installs a written schedule's own apps too.
                 let more = if tenant == 0 { self.more_names.len() } else { 0 };
-                for app in (0..APP_NAMES.len().saturating_add(more)).filter(|app| *app != PAGER && *app != KEYED) {
+                for app in (0..APP_NAMES.len().saturating_add(more)).filter(|app| *app != PAGER) {
                     self.pending_install(Install::App(tenant, app));
                 }
                 if self.first_pass_over {
                     self.pending_install(Install::App(tenant, PAGER));
-                    self.pending_install(Install::App(tenant, KEYED));
                 } else {
                     self.pagers_after_the_first_pass.push(tenant);
                 }
