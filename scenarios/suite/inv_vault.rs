@@ -417,7 +417,12 @@ impl ValuesSealedAtTheirVersion {
                     return Err(Self::broken(format!(
                         "{} committed at {} a write of a vault key scoped to {:?} for {:?}, which the {} table does \
                          not permit ({}), and nor do the built-ins",
-                        decision.control, decision.position, decision.user, decision.principal, table.name, table.because
+                        decision.control,
+                        decision.position,
+                        decision.user,
+                        decision.principal,
+                        table.name,
+                        table.because
                     )));
                 }
                 continue;
