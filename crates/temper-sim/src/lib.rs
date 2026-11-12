@@ -977,6 +977,11 @@ pub type Rows = Result<Option<Vec<Row>>, String>;
 /// As [`Rows`], with the storage's own failure, whose kind says whether the disk refused the read.
 pub type RowsOrFailure = Result<Option<Vec<Row>>, ReadFailed>;
 
+/// The name this actor's files sit under in the bucket, whichever machine a run serves (`Sim::bucket_prefix`).
+fn bucket_prefix(actor: &str) -> String {
+    format!("{}/", temperd_ownership::actor_prefix(&runtime_name(actor)))
+}
+
 /// What checks may read of a cluster, whichever actor it runs.
 trait Peek {
     fn booted(&self, node: u64) -> bool;
@@ -1075,7 +1080,7 @@ impl<A: SimActor> Peek for Cluster<A> {
         Self::stored_keys(self, &runtime_name(actor))
     }
     fn rebuilt_rows(&self, actor: &str) -> Rows {
-        let prefix = Sim::<A>::bucket_prefix(actor);
+        let prefix = bucket_prefix(actor);
         temperd_dst::replay::restorable_rows(prefix.trim_end_matches('/'), self.stored_objects(&prefix))
     }
 }
@@ -3319,7 +3324,7 @@ impl<M: MakesMachine> Sim<M> {
     /// The name this actor's files sit under in the bucket.
     #[must_use]
     pub fn bucket_prefix(actor: &str) -> String {
-        format!("{}/", temperd_ownership::actor_prefix(&runtime_name(actor)))
+        bucket_prefix(actor)
     }
     /// The name the runtime holds this actor under, as a step that names an actor whole takes it (`Step::Load`), for a
     /// named schedule that loads an actor with no one asking, as a host does on a wake.
