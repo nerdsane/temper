@@ -1868,7 +1868,9 @@ impl Api {
             At::KeyToWrite { writing } => Self::heard_key_to_write(platform_reply(reply), writing),
             At::KeyWriteDecided { writing } => Self::heard_key_write_decided(control_reply(reply), *writing),
             At::WritingVaultKey => Self::heard_vault_write(platform_reply(reply)),
-            At::TenantOfKey { writing, tenant, app } => Self::heard_tenant_of_key(platform_reply(reply), writing, (tenant, app)),
+            At::TenantOfKey { writing, tenant, app } => {
+                Self::heard_tenant_of_key(platform_reply(reply), writing, (tenant, app))
+            }
             At::MakingApp { caller, key, nonce } => {
                 Self::heard_app(platform_reply(reply), platform_head(reply).as_ref(), caller, key, nonce)
             }
