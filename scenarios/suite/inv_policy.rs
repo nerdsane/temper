@@ -16,8 +16,9 @@
 //!   lag, and a take may have come between. A write breaks it only if the table refuses it under every one, and a
 //!   refusal only if the table permits it under every one. So a write by a caller no grant the client asked for gave
 //!   the role breaks it, and a refusal of a move only a role permits is never judged here: whether a grant reached the
-//!   node in time is S-POLICY-04's, which inv_grants holds for the moves its client heard. An agent's roles are its
-//!   person's (decision 134), which this file doesn't work out, so an agent may have held any role.
+//!   node in time is S-POLICY-04's, which inv_grants holds for the moves its client heard. An agent acting for a
+//!   person holds that person's grants and none by its own id (S-AUTH-08, S-POLICY-03, decision 134), so its roles are
+//!   read from the grants the client asked for naming that person.
 //! - The record's state: a commit's, the record as the log's commits before it left it. A refusal a client heard
 //!   doesn't say how far the log had come (Sesh, decision 99), so its record may have stood in any state from the log
 //!   as the last look before its ask saw it to the log as served now, and it is judged under each.
@@ -711,15 +712,6 @@ impl Table {
         Ok(said)
     }
 
-    /// Every role a row of this table turns on.
-    fn roles(&self) -> BTreeSet<String> {
-        let named = self.rows.iter().filter_map(|row| match row.holding {
-            Holding::Holds(role) | Holding::Lacks(role) => Some(role.to_owned()),
-            Holding::Any => None,
-        });
-        named.collect()
-    }
-
     /// Who the permits of this action let through, as a policy refusal of it says would pass.
     fn would_pass(&self, action: &str) -> Result<Vec<LetThrough>, String> {
         let mut who = vec![];
@@ -1071,7 +1063,7 @@ fn judge_commit(
         if !table.turns_on(who, record, action).0 {
             return Ok(vec![BTreeSet::new()]);
         }
-        Ok(roles_seen(seen, actor, principal, table)?)
+        Ok(roles_seen(seen, actor, principal)?)
     };
     match &commit.refused {
         Some(reason @ (RefusedFor::PolicyRefused | RefusedFor::EngineError { .. })) => {
@@ -1233,13 +1225,21 @@ fn states_since(
 /// log: at most every role a grant the client asked for gave this caller, whether or not its answer came back, and at
 /// least none, since a node decides under the grants it has adopted, which S-POLICY-04 lets lag the control log, and a
 /// take may have come between. A role no grant the client asked for gave this caller, it can't have held, since a role
-/// comes only from a grant (S-POLICY-03). A caller who is an agent acting for a person holds its person's roles
-/// (decision 134), which this file doesn't work out, so it may have held any role the table names: no write of an
-/// agent's breaks it here, a gap the storm's agents (one caller in four, an agent or no one) leave open.
-fn roles_seen(seen: &dyn Sees, actor: &str, who: &Principal, table: &Table) -> Result<Vec<BTreeSet<String>>, String> {
-    if who.kind() == CallerKind::AgentForPerson {
-        return Ok(vec![BTreeSet::new(), table.roles()]);
-    }
+/// comes only from a grant (S-POLICY-03).
+///
+/// Whose grants those are is SPEC's rule, applied to what the client saw: "an agent acting for a person holds that
+/// person's grants (roles and groups) at the policy door, and none by its own id" (S-AUTH-08 and S-POLICY-03, Sesh's
+/// decision 134, "I think it gets the person's roles."). Any other caller holds the grants that name it. An agent
+/// acting for no one holds none.
+fn roles_seen(seen: &dyn Sees, actor: &str, who: &Principal) -> Result<Vec<BTreeSet<String>>, String> {
+    let named = if who.kind() == CallerKind::AgentForPerson {
+        who.person()
+    } else {
+        Some(who.id())
+    };
+    let Some(named) = named else {
+        return Ok(vec![BTreeSet::new()]);
+    };
     let Ok(RunningScope::Actor(handle)) = mint_running(actor) else {
         return Err(format!("{actor} is no actor of an app"));
     };
@@ -1247,7 +1247,7 @@ fn roles_seen(seen: &dyn Sees, actor: &str, who: &Principal, table: &Table) -> R
     let mut given = BTreeSet::new();
     for ask in seen.sent().into_iter().filter(|ask| ask.actor == control) {
         if let Ok(ControlRequest::Give { grant, .. }) = ControlRequest::from_bytes(&ask.body)
-            && grant.holder == *who.id()
+            && grant.holder == *named
             && let Grantable::Role(RoleRef(role)) = &grant.gives
         {
             given.insert(role.as_str().to_owned());
@@ -1337,7 +1337,7 @@ fn judge_heard(seen: &dyn Sees, bundles: &[Bundle], heard: &Heard, floor: usize)
     // where a row turns on them.
     let (on_roles, on_state) = table.turns_on(who, &record, action);
     let held = if on_roles {
-        roles_seen(seen, &heard.actor, &request.principal, table)?
+        roles_seen(seen, &heard.actor, &request.principal)?
     } else {
         vec![BTreeSet::new()]
     };
