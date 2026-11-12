@@ -8,7 +8,7 @@
 # covers = ["B-10"]
 # route = "budget"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["crate:temper-sim", "crate:temper-kernel", "crate:temper-ir", "crate:temper-step", "checks/overdue-timers"]
+# reads = ["crate:temper-sim", "crate:temper-kernel", "crate:temper-ir", "crate:temper-step", "checks/overdue-timers", "scenarios/kernel/quint-apps/table_workload.rs", "scenarios/kernel/quint-apps/watching.rs"]
 set -uo pipefail
 built="$(mktemp -d)" || exit 2
 trap 'rm -rf "$built"' EXIT

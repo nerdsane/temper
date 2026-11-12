@@ -8,7 +8,7 @@
 # covers = ["C-11"]
 # route = "proven"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["models/trace-tie", "models/kernel/stateright/log", "crate:temper-scenarios", "scenarios", "tracked::(glob)**/RED.md", ".cargo"]
+# reads = ["models/trace-tie", "models/kernel/stateright/log", "crate:temper-scenarios", "scenarios", "tracked::(glob)**/RED.md", ".cargo", "checks/admission-binary/app.qnt"]
 set -euo pipefail
 
 root="$PWD"

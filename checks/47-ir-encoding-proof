@@ -6,7 +6,7 @@
 # covers = ["S-IR-03"]
 # route = "proven"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["crates/temper-ir", "crates/temper-quint", "version:verus"]
+# reads = ["crates/temper-ir", "crates/temper-quint", "version:verus", "tools/temper-v2/src/source.rs"]
 set -euo pipefail
 root="$(git rev-parse --show-toplevel)"
 built="$(mktemp -d)"
