@@ -1,7 +1,3 @@
-//! What a request's method and path ask for. Anything else is an undeclared route, which is a typed refusal
-//! (S-READ-03). No text from a path goes further than the checks here let it: an app's id is read as one, and a
-//! record's id stays one segment of an actor's name, so a slash or a dot segment reaches no other scope.
-
 use temper_ir::scope::{ActorId, AppId, TenantId};
 use temper_ir::values::{Name, OpaqueId, Value};
 use temper_kernel::claims::name_at_the_door;
@@ -12,7 +8,6 @@ use crate::described::UNDER_THE_ALIAS;
 const POST: &str = "POST";
 const GET: &str = "GET";
 const PUT: &str = "PUT";
-/// What a tenant's route starts with, and what follows its id.
 const TENANTS: &str = "tenants";
 const ISSUERS: &str = "issuers";
 const APPS: &str = "apps";
@@ -22,7 +17,6 @@ const DECISIONS: &str = "decisions";
 const VAULT: &str = "vault";
 const GRANTS: &str = "grants";
 const TAKE: &str = "take";
-/// What the platform's read of the cluster is called, and what asks it for a change from a version it has seen.
 const STATUS: &str = "status";
 const STATUS_PATH: &str = "/status";
 const AFTER: &str = "after=";
@@ -40,7 +34,6 @@ const VALUE: &str = "$value";
 const HISTORY: &str = "$history";
 const OFFERED: &str = "$offered";
 
-/// What a generated route under an app's path answers from what the app serves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Describing {
     Metadata,
@@ -49,7 +42,6 @@ pub enum Describing {
     Sheet,
 }
 
-/// One of the routes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Route {
     MakeTenant,
@@ -60,41 +52,29 @@ pub enum Route {
     ProposeBundle {
         app: AppId,
     },
-    /// A caller's own ask for a pending decision (S-POLICY-06).
     AskDecision {
         app: AppId,
     },
-    /// A person's write of one of the app's vault keys, whose body is the value (S-DOOR-03). The handle is the path's
-    /// segment as it came, since a handle that names no key is this route's `no_such`, told only to a verified caller,
-    /// and no undeclared route.
     WriteVaultKey {
         app: AppId,
         handle: String,
     },
-    /// A caller the policy permits gives a grant, or takes one away (S-POLICY-03, S-POLICY-09); under a tenant's path,
-    /// the platform, by the library's built-in statements.
     ChangeGrant {
         app: AppId,
         gives: bool,
         tenant: Option<TenantId>,
     },
-    /// Where a proposal's admission stands.
     ProposalOf {
         app: AppId,
         proposal: u64,
     },
     Move {
         app: AppId,
-        /// The set its path names.
         set: Name,
-        /// A record's id, as a move names it.
         record: String,
-        /// What its actor is called under its app.
         actor: ActorId,
         action: Name,
     },
-    /// A first move whose path names no id: its caller and its key name it, so a repeat reaches the same actor
-    /// (S-COMMIT-04).
     Create {
         app: AppId,
         set: Name,
@@ -104,53 +84,41 @@ pub enum Route {
         app: AppId,
         what: Describing,
     },
-    /// A range of one record's commits, its actor's, for an owner's tool (S-LOG-07).
     Commits {
         app: AppId,
         actor: ActorId,
     },
-    /// One set's records.
     List {
         app: AppId,
         set: Name,
     },
-    /// A route of the subset whose kernel part has not landed, which says so with a typed refusal: `docs/NOT-WIRED.md`
-    /// says which unit brings it.
     NotServedYet {
         app: AppId,
         what: &'static str,
     },
     Authorize,
-    /// The kernel's own list by route.
     KernelRoutes,
     KernelOpenApi,
     KernelClient,
-    /// An app's readable name under its owner, and what follows it, which is redirected to the path with its id.
     Named {
         owner: String,
         readable: String,
         rest: String,
     },
-    /// What the platform reads of the cluster, or of this app, or a wait for that to be other than this version.
     Status {
         app: Option<AppId>,
         after: Option<String>,
     },
-    /// The same of one app, for a caller of its tenant whom the app's policy lets read its status (S-CLUSTER-07).
     AppStatus {
         app: AppId,
         after: Option<String>,
     },
-    /// One record, read through its actor.
     Read {
         app: AppId,
         set: Name,
-        /// A record's id, as a read names it.
         record: String,
-        /// What its actor is called under its app.
         actor: ActorId,
     },
-    /// One page of one record's history, read through its actor (S-READ-05).
     History {
         app: AppId,
         set: Name,
@@ -160,7 +128,6 @@ pub enum Route {
 }
 
 impl Route {
-    /// The app this route names, if it names one.
     pub const fn app(&self) -> Option<AppId> {
         match self {
             Self::ProposeBundle { app }
@@ -190,7 +157,6 @@ impl Route {
     }
 }
 
-/// What a path's segment says once its percent-encoding is read, if it reads as text.
 pub fn decoded(segment: &str) -> Option<String> {
     let bytes = segment.as_bytes();
     let mut out = Vec::new();
@@ -220,8 +186,6 @@ fn tenant_named(id: &str) -> Option<TenantId> {
     tenant_in(&Value::Text(id.into()))
 }
 
-/// `<Set>('<id>')`: the record's declared name and its id. What is no id, empty, past `RECORD_ID` or holding a control
-/// character, names no record, so its path is an undeclared route and no store is asked (S-IR-05).
 fn record_of(segment: &str) -> Option<(Name, String)> {
     let (set, rest) = segment.split_once('(')?;
     let id = rest.strip_suffix(')')?.strip_prefix('\'')?.strip_suffix('\'')?;
@@ -229,19 +193,16 @@ fn record_of(segment: &str) -> Option<(Name, String)> {
     Some((Name::parse(set).ok()?, id.to_string()))
 }
 
-/// What a bound action's segment names, in the namespace of its app: its id, or the alias its `$metadata` gives that.
 fn action_named(id_of_app: &str, segment: &str) -> Option<Name> {
     let segment = decoded(segment)?;
     let under_id = || segment.strip_prefix(id_of_app)?.strip_prefix('.');
     Name::parse(segment.strip_prefix(UNDER_THE_ALIAS).or_else(under_id)?).ok()
 }
 
-/// What a record's actor is called under its app, by the name the kernel knows it by.
 pub fn actor_of(set: &Name, id: &str) -> Option<ActorId> {
     ActorId::new(&name_at_the_door(set, id)).ok()
 }
 
-/// A move's route.
 fn move_route(id_of_app: &str, record_segment: &str, action_segment: &str) -> Option<Route> {
     let segment = decoded(record_segment)?;
     if !segment.contains('(') {
@@ -262,7 +223,6 @@ fn move_route(id_of_app: &str, record_segment: &str, action_segment: &str) -> Op
     })
 }
 
-/// A read's route, whose actor is named as a move's is.
 fn read_route(app: AppId, record_segment: &str) -> Option<Route> {
     let (set, id) = record_of(record_segment)?;
     let actor = actor_of(&set, &id)?;
@@ -274,7 +234,6 @@ fn read_route(app: AppId, record_segment: &str) -> Option<Route> {
     })
 }
 
-/// What a GET of one thing under a record's path asks, each of which has its own unit to come.
 const fn under_a_record(segment: &str) -> Option<&'static str> {
     if segment.eq_ignore_ascii_case(OFFERED) {
         return Some("a record's offered moves");
@@ -341,7 +300,6 @@ fn get_route(segments: &[&str]) -> Option<Route> {
     }
 }
 
-/// A readable name's route, whose owner and name are one segment each.
 fn named_route(segments: &[&str]) -> Option<Route> {
     let [_, owner, readable, rest @ ..] = segments else {
         return None;
@@ -393,8 +351,6 @@ fn post_route(segments: &[&str]) -> Option<Route> {
     }
 }
 
-/// A status's route. A version is what an answer wrote, in hex, and a request that names one no answer wrote is
-/// answered at once, as a status that has moved from it.
 fn status_route(path: &str) -> Option<Route> {
     let (path, after) = match path.split_once('?') {
         Some((path, query)) => (path, Some(query.strip_prefix(AFTER)?)),
@@ -419,8 +375,6 @@ fn status_route(path: &str) -> Option<Route> {
     Some(Route::Status { app, after })
 }
 
-/// The route of this method and whole path, if it is one: a query of its own is a status's, and any other is read as a
-/// request's options.
 pub fn route_of(method: &str, whole: &str) -> Option<Route> {
     let path = whole.split_once('?').map_or(whole, |(path, _)| path);
     let segments: Vec<&str> = path.strip_prefix('/')?.split('/').collect();

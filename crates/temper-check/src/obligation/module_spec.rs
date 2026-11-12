@@ -1,7 +1,3 @@
-//! A module contract's constraints in Verus's own terms (S-MODULE-08): the specification the module step generates and its
-//! author can't edit, so what an operator means for that proof is read here, in the obligation builder
-//! (`checks/49-one-owner`), and the module step only writes the text around it.
-
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -12,8 +8,6 @@ use temper_ir::values::Value;
 
 use crate::gate::ModuleStepFailed;
 
-/// Rust's own words, which a field or a case may be named too. Verus reads a raw name on a field and not on a case, so
-/// only what must be raw is.
 const RUST_WORDS: &[&str] = &[
     "abstract", "as", "async", "await", "become", "box", "break", "const", "continue", "do", "dyn", "else", "enum",
     "extern", "false", "final", "fn", "for", "gen", "if", "impl", "in", "let", "loop", "macro", "match", "mod", "move",
@@ -21,7 +15,6 @@ const RUST_WORDS: &[&str] = &[
     "unsafe", "unsized", "use", "virtual", "where", "while", "yield",
 ];
 
-/// A declared name as Rust's.
 pub fn rust_name(name: &str) -> String {
     if RUST_WORDS.contains(&name) {
         format!("r#{name}")
@@ -30,7 +23,6 @@ pub fn rust_name(name: &str) -> String {
     }
 }
 
-/// The symbol Verus writes for this operator, of those a contract's constraint can say here.
 const fn verus_operator(op: BinaryOp) -> Option<&'static str> {
     Some(match op {
         BinaryOp::Implies => "==>",
@@ -60,8 +52,6 @@ const fn verus_operator(op: BinaryOp) -> Option<&'static str> {
     })
 }
 
-/// A constraint in Verus's own terms, or why it can't be stated: only what this prints can be proved, and a contract
-/// states little (S-MODULE-08).
 pub fn verus_spec_of(expr: &Expr, depth: DepthLeft) -> Result<String, ModuleStepFailed> {
     let below = depth.deeper()?;
     if let Expr::Bound(name) = expr {
@@ -127,6 +117,5 @@ pub fn verus_spec_of(expr: &Expr, depth: DepthLeft) -> Result<String, ModuleStep
     Err(ModuleStepFailed::NoForm(SPEC_FORMS.to_string()))
 }
 
-/// What a constraint can say and be proved, which is all a refused one is told.
 const SPEC_FORMS: &str = "this constraint has no form Verus reads here: a constraint reads names, fields, true and false, \
     whole numbers, !, -, the comparisons, +, -, *, ==>, && and ||, and if";
