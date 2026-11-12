@@ -3,10 +3,13 @@
 //! routes' outcomes (temper-api's `GRANT_OUTCOMES`): a grant given is held until it is taken; a give of one its holder
 //! already holds changes nothing and is refused as no change (S-POLICY-03, Sesh's reading, decision 157); a take of one
 //! held goes through, and a take of one not held is refused as no such grant; and a role the app's bundle does not
-//! declare is refused as no grant it can give, and its take as no such grant. An ask told nothing of, which may have
-//! run, leaves a grant held after a give and not held after a take, and unknown otherwise, until the next answer; one
-//! told it never ran changes nothing. A commit under a key the actor committed before is that move's repeat, its first
-//! receipt (S-COMMIT-03), and no second give or take.
+//! declare, or an ownership, which no app gives (decision 191 (l)), is refused as no grant it can give, and its take as
+//! no such grant. An ask told nothing of, which may have run, leaves a grant held after a give and not held after a
+//! take, and unknown otherwise, until the next answer; one told it never ran changes nothing, and so does one refused
+//! because the policy could not decide or the machine could not run it: a refusal changes nothing (the kernel's
+//! `ControlRefusal`), and an undecided policy is never a permit (S-AUTH-11), so neither says what the grant is. A commit
+//! under a key the actor committed before is that move's repeat, its first receipt (S-COMMIT-03), and no second give or
+//! take, so it names the first commit's position.
 //!
 //! It names no SPEC promise in `covers` until a plant registered against it is caught within the seeds the background
 //! checks run (run/unit-notes/new-dst-design.md): its covers line, S-COMMIT-02 by route dst with owner B, lands with
@@ -18,14 +21,16 @@
 //! production's own mapping of a refusal to its answer (`temper_api::refusal::of_control`, code `no_change`), so the
 //! kernel's no-change refusal (DST-FINDINGS 204's fix) counts here when it lands, and before then no refusal does. No
 //! grant changes a decision of the storm's apps until the ledger's roles join; this holds the grants themselves.
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use temper_ir::kinds::policy::Grantable;
-use temper_kernel::control::{ControlRefusal, ControlReply, ControlRequest, GrantAsked};
+use temper_kernel::control::{CONTROL_ACTOR, ControlRefusal, ControlReply, ControlRequest, GrantAsked};
 use temper_kernel::outcome::CallEnded;
+use temper_kernel::scope::{RunningScope, mint_running};
 use temper_sim::Event;
 
+use super::front;
 use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId};
 
 #[derive(Debug, Default)]
@@ -34,12 +39,12 @@ pub struct GrantsHeldAsTold {
 }
 
 /// What the looks so far carry: how many finished asks they read, what each grant is as told, and each key a give or
-/// take committed under, by its control actor.
+/// take committed under, by its control actor, with the position of that first commit.
 #[derive(Debug, Default)]
 struct Kept {
     looked: usize,
     held: BTreeMap<(String, String), Held>,
-    committed: BTreeSet<(String, String)>,
+    committed: BTreeMap<(String, String), u64>,
 }
 
 /// What the control actor has told of a grant.
@@ -55,7 +60,8 @@ enum Held {
 
 /// How one ask of a give or take ended, as its client heard it.
 enum Told {
-    Committed,
+    /// Committed at this position of the control actor's log.
+    Committed(u64),
     Refused(ControlRefusal),
     /// It never ran.
     NeverRan,
@@ -93,7 +99,7 @@ impl GrantsHeldAsTold {
             .map_err(|_| broken("a check before this one panicked".to_owned()))?;
         let heard = seen.heard();
         let from = kept.looked;
-        for one in heard.get(from..).unwrap_or_default() {
+        for one in heard.get(from..).unwrap_or_default().iter().filter(|one| is_control(&one.actor)) {
             let Ok(asked @ (ControlRequest::Give { .. } | ControlRequest::Take { .. })) =
                 ControlRequest::from_bytes(&one.body)
             else {
@@ -105,11 +111,26 @@ impl GrantsHeldAsTold {
                 _ => continue,
             };
             let told = told(one);
-            if matches!(told, Told::Committed) && !kept.committed.insert((one.actor.clone(), key.clone())) {
-                // A repeat under its key: its first receipt, not a second give or take.
-                continue;
-            }
             let what = if gives { "give" } else { "take" };
+            if let &Told::Committed(position) = &told {
+                match kept.committed.get(&(one.actor.clone(), key.clone())) {
+                    // A repeat under its key: its first receipt, not a second give or take.
+                    Some(first) if *first == position => continue,
+                    Some(first) => {
+                        return Err(broken(format!(
+                            "{}: a {what} of {:?} to {} under key {key} was committed at position {position}, where \
+                             that key's first commit was at {first}: a repeat under a key is its first receipt, at its \
+                             position, and no second give or take (S-COMMIT-03)",
+                            one.actor,
+                            grant.gives,
+                            grant.holder.as_str()
+                        )));
+                    }
+                    None => {
+                        kept.committed.insert((one.actor.clone(), key.clone()), position);
+                    }
+                }
+            }
             let declared = declares(seen, &one.actor, grant);
             let at = (one.actor.clone(), grant_key(grant));
             let was = kept.held.get(&at).copied().unwrap_or(Held::No);
@@ -129,13 +150,18 @@ impl GrantsHeldAsTold {
                     )));
                 }
                 (_, _, Told::NeverRan, held) => held,
-                // A role the bundle does not declare is never given, and so never there to take.
+                // A refusal changes nothing (`ControlRefusal`), and one because the policy could not decide (S-AUTH-11)
+                // or the machine could not run it says nothing of what the grant is.
+                (_, _, Told::Refused(ControlRefusal::Undecided | ControlRefusal::CouldNotRun { .. }), held) => held,
+                // A grant the app can't give is never given, and so never there to take.
                 (_, false, Told::Nothing, held) => held,
                 (true, false, Told::Refused(ControlRefusal::BadGrant), held)
                 | (false, false, Told::Refused(ControlRefusal::NoSuchGrant), held) => held,
                 (_, false, ..) => {
                     return Err(wrong(
-                        "the app's bundle declares no such role, so it is no grant to give or take".to_owned(),
+                        "it is no grant the app can give (a role or group its bundle does not declare, or an \
+                         ownership), so no grant to give or take"
+                            .to_owned(),
                     ));
                 }
                 // Told nothing, a give may have gone through and a take may have: neither takes away what a give
@@ -143,8 +169,8 @@ impl GrantsHeldAsTold {
                 (true, true, Told::Nothing, Held::Yes) => Held::Yes,
                 (false, true, Told::Nothing, Held::No) => Held::No,
                 (_, true, Told::Nothing, _) => Held::Unknown,
-                (true, true, Told::Committed, Held::No | Held::Unknown) => Held::Yes,
-                (true, true, Told::Committed, Held::Yes) => {
+                (true, true, Told::Committed(_), Held::No | Held::Unknown) => Held::Yes,
+                (true, true, Told::Committed(_), Held::Yes) => {
                     return Err(wrong(
                         "its holder held that grant already, as told before: a give of a grant its holder holds \
                          changes nothing and is refused as no change (S-POLICY-03, decision 157; DST-FINDINGS 204)"
@@ -152,7 +178,7 @@ impl GrantsHeldAsTold {
                     ));
                 }
                 (true, true, Told::Refused(reason), Held::Yes | Held::Unknown) if is_no_change(reason) => Held::Yes,
-                (false, true, Told::Committed, Held::Yes | Held::Unknown) => Held::No,
+                (false, true, Told::Committed(_), Held::Yes | Held::Unknown) => Held::No,
                 (false, true, Told::Refused(ControlRefusal::NoSuchGrant), Held::No | Held::Unknown) => Held::No,
                 (_, true, _, _) => return Err(wrong(format!("it had been told that grant was {was:?}"))),
             };
@@ -167,7 +193,7 @@ impl GrantsHeldAsTold {
 fn told(one: &Heard) -> Told {
     match one.ended.as_ref() {
         Some(Event::Answered { reply, .. }) => match ControlReply::from_bytes(reply) {
-            Ok(ControlReply::Committed { .. }) => Told::Committed,
+            Ok(ControlReply::Committed { position }) => Told::Committed(position),
             Ok(ControlReply::Refused { reason }) => Told::Refused(reason),
             Ok(other) => Told::Other(format!("{other:?}")),
             Err(why) => Told::Other(format!("a reply that does not read: {why:?}")),
@@ -183,7 +209,7 @@ fn told(one: &Heard) -> Told {
 /// The words for how an ask ended.
 fn told_words(told: &Told) -> String {
     match told {
-        Told::Committed => "committed".to_owned(),
+        Told::Committed(position) => format!("committed at position {position}"),
         Told::Refused(reason) => format!("refused, {reason:?}"),
         Told::NeverRan => "told it never ran".to_owned(),
         Told::Nothing => "told nothing".to_owned(),
@@ -191,15 +217,24 @@ fn told_words(told: &Told) -> String {
     }
 }
 
-/// Whether this grant is one the bundle of the control actor's app can give: a role or a group only if that bundle, as
-/// the storm loaded it, declares it; any other grant always.
+/// Whether this grant is one the control actor's app can give: a role or a group only if its bundle, as the storm loaded
+/// it, declares it; an ownership never, since no app gives one (decision 191 (l)); any other always. An expiry or a
+/// budget of the wrong type can't be given either (S-POLICY-03), and the storm asks for neither, so neither is read
+/// here.
 fn declares(seen: &dyn Sees, control: &str, grant: &GrantAsked) -> bool {
     let app = seen.app_served(control);
     match &grant.gives {
         Grantable::Role(role) => app.is_some_and(|app| app.policy.roles.contains(&role.0)),
         Grantable::Group(group) => app.is_some_and(|app| app.policy.groups.contains(&group.0)),
-        Grantable::ConsequenceClass(_) | Grantable::KeyUse { .. } | Grantable::Ownership | Grantable::Approver => true,
+        Grantable::Ownership => false,
+        Grantable::ConsequenceClass(_) | Grantable::KeyUse { .. } | Grantable::Approver => true,
     }
+}
+
+/// Whether this actor is its app's control actor, by its runtime name.
+fn is_control(actor: &str) -> bool {
+    matches!(mint_running(actor), Ok(RunningScope::Actor(handle))
+        if actor == format!("{}{CONTROL_ACTOR}", handle.app().app_key_prefix()))
 }
 
 /// Which grant this is, by its holder, what it gives and how far it reaches.
@@ -209,6 +244,5 @@ fn grant_key(grant: &GrantAsked) -> String {
 
 /// Whether production answers this refusal as no change (`no_change`), by its own mapping of a refusal to its answer.
 fn is_no_change(reason: &ControlRefusal) -> bool {
-    let answer = temper_api::refusal::of_control(reason);
-    std::str::from_utf8(&answer.body).is_ok_and(|body| body.contains(r#""code":"no_change""#))
+    front::said(&temper_api::refusal::of_control(reason), "code").as_deref() == Some("no_change")
 }

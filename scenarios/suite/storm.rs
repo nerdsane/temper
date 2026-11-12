@@ -1659,13 +1659,11 @@ impl Run {
     /// a node's front (`POST /tenants/<tenant>/apps/<app>/grants`, and its `/take`; S-POLICY-03, S-POLICY-09,
     /// S-POLICY-10), its choices on a stream of its own. It asks for an approver, which a bundle need not declare, or now
     /// and then for a role no app of the storm's declares, which is refused as no grant its bundle can give, and its take
-    /// as no such grant. What the front tells it is held to what it told before: an approver given is held until it is
-    /// taken; a give of one already held changes nothing and is refused as no change (Sesh's reading, decision 157); a
-    /// take of one held goes through, and of one not held is refused as no such grant; and a give or take the front told
-    /// nothing of leaves a held one held after a give and one not held not held after a take, and is unknown otherwise,
-    /// until the next answer. No grant changes a decision of the storm's apps, whose policies let every person move: this
-    /// holds the grants themselves, written and answered under the seed's faults, and nothing of their effect until the
-    /// ledger's roles join the storm.
+    /// as no such grant. What the app's control actor answers, grant by grant, is held to what it told before by
+    /// `grants_held_as_told` (inv_grants_told.rs); this step holds the front's answer to the platform to that actor's reply,
+    /// as production answers it. No grant changes a decision of the storm's apps, whose policies let every person move:
+    /// this holds the grants themselves, written and answered under the seed's faults, and nothing of their effect until
+    /// the ledger's roles join the storm.
     fn a_grant(&mut self) -> Result<(), Failure> {
         let at = self.grants_draw.choose(self.places.len().max(1));
         let installed: Vec<Place> = self
@@ -1712,8 +1710,10 @@ impl Run {
         let Some(answer) = heard.as_ref().filter(|answer| !front::unavailable(answer)) else {
             return Ok(());
         };
+        let control = place.control();
         let asked = self.judge.heard.iter().rev().find(|one| {
             one.front_request == Some(caller)
+                && one.actor == control
                 && matches!(
                     ControlRequest::from_bytes(&one.body),
                     Ok(ControlRequest::Give { .. } | ControlRequest::Take { .. })
