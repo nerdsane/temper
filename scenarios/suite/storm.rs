@@ -10,7 +10,7 @@
 //! seed draws, as it draws the storm's length; a setup that installs nothing in that many fails the seed. Every
 //! invariant (`invariant::every`) is checked after every transition of the run,
 //! whatever took it.
-use std::net::{IpAddr, Ipv4Addr};
+use core::net::{IpAddr, Ipv4Addr};
 
 use temper_ir::kinds::App;
 use temper_kernel::commit::MoveReply;
