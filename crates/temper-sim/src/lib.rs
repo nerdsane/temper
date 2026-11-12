@@ -47,7 +47,7 @@ use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::grants::{GrantsAsk, NodeGrants};
 use temper_host::node_task;
 use temper_host::pointers::{
-    BoardApp, FactsOf, NodeFacts, NodeWork, PointerTurns, barrier_key, waiting_key, waits_for_grants,
+    BoardApp, FactsOf, NodeFacts, NodeWork, PointerTurns, barrier_key, unheard_key, waiting_key, waits_for_grants,
 };
 use temper_host::store_said;
 use temper_io::listen::{Held, Ready};
@@ -3374,14 +3374,22 @@ impl<M: MakesMachine> Sim<M> {
         }
     }
     /// A node's executor steps. A start hook that waits for its app's pointer is not woken until its node has it, as a
-    /// real waker does not fire, so a wait does not read as work to do.
+    /// real waker does not fire, so a wait does not read as work to do. One that waits for its app's grants is not woken
+    /// until what adopted them woke it (`temper_host::grants`), which is the wake serve's runtime hears, so a start here
+    /// goes on only as production's adoption lets it.
     fn executor_steps(&self, node: u64) -> Vec<Step> {
         let mut steps = self.cluster.executor_steps(node);
         let now_ms = self.cluster.elapsed_ms();
         steps.retain(|step| match step {
             Step::Wake(on, work) => {
                 let actor = self.cluster.task_actor(*on, *work).unwrap_or_default();
+                let unwoken = || {
+                    let grants = self.grants.get(on);
+                    let running = mint_running(&actor).ok();
+                    grants.zip(running).is_some_and(|(grants, running)| grants.holds_a_start_of(&running))
+                };
                 !self.cluster.board_has(*on, &waiting_key(&actor))
+                    && !(self.cluster.board_has(*on, &unheard_key(&actor)) && unwoken())
             }
             // A handler a fault holds keeps its thread until its time.
             Step::Unblock(on, work) => {
@@ -4681,10 +4689,12 @@ impl<M: MakesMachine> Sim<M> {
                     let held = FactsOf(&facts).held_under("");
                     held.iter().filter_map(|actor| mint_running(actor).ok()).collect()
                 };
-                let rows = self.cluster.board_rows(*node);
-                let waiting = waits_for_grants(&rows)
-                    .filter_map(|name| mint_running(name).ok())
-                    .collect();
+                let waiting = || {
+                    let rows = facts.cluster.board_rows(facts.node);
+                    waits_for_grants(&rows)
+                        .filter_map(|name| mint_running(name).ok())
+                        .collect()
+                };
                 asks.extend(grants.wanted(held, waiting).into_iter().map(|ask| (*node, ask)));
             }
         }

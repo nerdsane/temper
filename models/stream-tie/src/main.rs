@@ -16,6 +16,7 @@ use stateright::Model;
 use std::collections::{BTreeMap, VecDeque};
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
+use std::task::Waker;
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Effect, Sources, Target};
 use temper_ir::kinds::expr::Expr;
@@ -124,9 +125,10 @@ impl Rows {
 }
 
 /// Where this node keeps what it has adopted of the app's grants, as a node's program keeps it (`temper-serve`'s `GrantsHere`): a
-/// core crate holds no lock, so the place is the program's, and all it does is hold what it is told.
+/// core crate holds no lock, so the place is the program's, and all it does is hold what it is told, and wake each start
+/// that waits once it adopts any, as `temper_host::grants` does.
 #[derive(Clone, Debug, Default)]
-struct GrantsHere(Arc<Mutex<(Option<AdoptedGrants>, bool)>>);
+struct GrantsHere(Arc<Mutex<(Option<AdoptedGrants>, bool, Vec<Waker>)>>);
 
 impl HeldGrants for GrantsHere {
     fn again(&self) -> Box<dyn HeldGrants> {
@@ -136,9 +138,14 @@ impl HeldGrants for GrantsHere {
         self.0.lock().ok()?.0.clone()
     }
     fn adopt(&self, grants: AdoptedGrants) {
-        if let Ok(mut held) = self.0.lock() {
-            held.0 = Some(grants);
-        }
+        let starts = match self.0.lock() {
+            Ok(mut held) => {
+                held.0 = Some(grants);
+                std::mem::take(&mut held.2)
+            }
+            Err(_) => Vec::new(),
+        };
+        starts.into_iter().for_each(Waker::wake);
     }
     fn need(&self) {
         if let Ok(mut held) = self.0.lock() {
@@ -147,6 +154,21 @@ impl HeldGrants for GrantsHere {
     }
     fn needed(&self) -> bool {
         self.0.lock().is_ok_and(|held| held.1)
+    }
+    fn wake_when_adopted(&self, waker: &Waker) -> bool {
+        let Ok(mut held) = self.0.lock() else {
+            return false;
+        };
+        let new = !held.2.iter().any(|one| one.will_wake(waker));
+        if new {
+            held.2.push(waker.clone());
+        }
+        new
+    }
+    fn stop_waking(&self, waker: &Waker) {
+        if let Ok(mut held) = self.0.lock() {
+            held.2.retain(|one| !one.will_wake(waker));
+        }
     }
 }
 

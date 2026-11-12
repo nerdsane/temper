@@ -166,6 +166,8 @@ pub trait ActorMachine {
     fn hears_its_grants(&mut self, _txn: &mut impl OnNode, _waiting: &core::task::Waker) -> bool {
         true
     }
+    /// The start that waited for its app's grants ended, as at the runtime's limit on a hook, so nothing is to wake it.
+    fn stops_waiting_for_grants(&mut self, _waiting: &core::task::Waker) {}
     /// From here on this runs under what its node has adopted of its app's pointer, given as that row of the node's
     /// board, before it decides anything. Most machines serve one bundle for good. One that wraps another hands this on
     /// to it, or a deploy never reaches its moves.

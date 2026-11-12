@@ -57,9 +57,12 @@ pub trait HeldGrants: Debug + Send + Sync {
     fn need(&self);
     /// Has a machine here needed these?
     fn needed(&self) -> bool;
-    /// Wake this once this life adopts any, whatever asked: a start that waits for them (S-CLUSTER-03) goes on then. A
-    /// place no start waits on has no use for it.
-    fn wake_when_adopted(&self, _waker: &Waker) {}
+    /// Wake this once this life adopts any, whatever asked: a start that waits for them (S-CLUSTER-03) goes on then.
+    /// Says whether this waker is new here, so a start marks its need once, and not each time it is looked at.
+    fn wake_when_adopted(&self, waker: &Waker) -> bool;
+    /// A start that waited for them ended first (the runtime's limit on a hook, a fence, a let-go), so nothing keeps its
+    /// waker.
+    fn stop_waking(&self, waker: &Waker);
 }
 
 impl Clone for Box<dyn HeldGrants> {

@@ -38,12 +38,14 @@ use crate::FollowsGrants;
 use crate::program::{asks_before_a_request, asks_on_a_commit};
 
 /// What one life holds of one app's grants: what it has adopted, whether a machine here has needed them, whether one
-/// was asked something since with none adopted, and the starts that wait for any to be adopted.
+/// was asked something since with none adopted, whether an ask that mark sent is out, and the starts that wait for any
+/// to be adopted.
 #[derive(Debug, Default)]
 struct Place {
     adopted: Option<AdoptedGrants>,
     needed: bool,
     wanted: bool,
+    asking: bool,
     starts: Vec<Waker>,
 }
 
@@ -96,8 +98,20 @@ impl GrantsHere {
     }
 
     /// Whether a machine asked something found none adopted since this was last looked at: what it looks at ends.
+    /// At most one such ask is out for an app at a time: a mark found while one is out is that ask's to answer, since its
+    /// answer wakes every start that waits. The ask's end lets the next one go ([`NodeGrants::heard`]).
     fn wanted_now(&self) -> bool {
-        self.change(|place| std::mem::take(&mut place.wanted) && place.adopted.is_none())
+        self.change(|place| {
+            let sends = std::mem::take(&mut place.wanted) && place.adopted.is_none() && !place.asking;
+            place.asking |= sends;
+            sends
+        })
+    }
+
+    /// Whether a start of one of this app's actors waits for its grants and nothing has woken it yet: only an adoption's
+    /// wake takes a start out, but for one that ended first.
+    fn holds_a_start(&self) -> bool {
+        locked(&self.kept).get(&self.app).is_some_and(|place| !place.starts.is_empty())
     }
 }
 
@@ -119,12 +133,17 @@ impl HeldGrants for GrantsHere {
         starts.into_iter().for_each(Waker::wake);
     }
     /// A start of one of this app's actors waits for any to be adopted. One start is kept once, however often it looks.
-    fn wake_when_adopted(&self, waker: &Waker) {
+    fn wake_when_adopted(&self, waker: &Waker) -> bool {
         self.change(|place| {
-            if !place.starts.iter().any(|one| one.will_wake(waker)) {
+            let new = !place.starts.iter().any(|one| one.will_wake(waker));
+            if new {
                 place.starts.push(waker.clone());
             }
-        });
+            new
+        })
+    }
+    fn stop_waking(&self, waker: &Waker) {
+        self.change(|place| place.starts.retain(|one| !one.will_wake(waker)));
     }
     /// A machine of this app was asked something: from now on this life needs the app's grants, and if it has adopted
     /// none, its node is to ask for them at its program's next turn ([`NodeGrants::wanted`]), since this is it being
@@ -391,12 +410,17 @@ impl NodeGrants {
     /// answer in time or the actor was let go by then, leaves that app to its machine's next need, which a caller asking
     /// again or a timer's move brings: a turn never looks again on its own.
     ///
-    /// `waiting` is looked through with `held`: each actor whose start waits for its app's grants, which the node's board
-    /// names ([`crate::pointers::waits_for_grants`]) and the program mints through the one door as it does `held`, since
-    /// a start that waits may be one the runtime doesn't list as held yet. Such an app is asked once for each time a
-    /// start found it so, as any other is, and whatever adopts the answer wakes that start.
+    /// `waiting` is looked through with `held`, read after the mark as `held` is: each actor whose start waits for its
+    /// app's grants, which the node's board names ([`crate::pointers::waits_for_grants`]) and the program mints through
+    /// the one door as it does `held`, since a start that waits may be one the runtime doesn't list as held yet. Such an
+    /// app is asked once for each time a start found it so, as any other is, and whatever adopts the answer wakes that
+    /// start. At most one ask is out for an app at a time.
     #[must_use]
-    pub fn wanted(&self, held: impl FnOnce() -> Vec<RunningScope>, waiting: Vec<RunningScope>) -> Vec<GrantsAsk> {
+    pub fn wanted(
+        &self,
+        held: impl FnOnce() -> Vec<RunningScope>,
+        waiting: impl FnOnce() -> Vec<RunningScope>,
+    ) -> Vec<GrantsAsk> {
         let wanted = self.started.iter().filter(|(app, _)| self.place(app).wanted_now());
         let mut asks: Vec<GrantsAsk> = wanted
             .filter_map(|(app, followed)| {
@@ -411,7 +435,7 @@ impl NodeGrants {
             return asks;
         }
         let mut looked = BTreeSet::new();
-        for actor in held().into_iter().chain(waiting) {
+        for actor in held().into_iter().chain(waiting()) {
             let Some(app) = app_of(&actor).filter(|app| !self.started_with(app)) else {
                 continue;
             };
@@ -436,6 +460,7 @@ impl NodeGrants {
     /// What came of this ask: no answer changes nothing, and what is no older than what this life holds is what it
     /// decides under from here on. Says whether the control actor answered with its grants.
     pub fn heard(&self, ask: &GrantsAsk, reply: Option<&[u8]>) -> bool {
+        self.place(&ask.app).change(|place| place.asking = false);
         let prefix = ask.app.app_key_prefix();
         for (_, followed) in self.started.iter().filter(|(app, _)| app.app_key_prefix() == prefix) {
             followed.heard(reply);
@@ -445,6 +470,15 @@ impl NodeGrants {
         }
         let told = reply.and_then(|reply| ControlReply::from_bytes(reply).ok());
         matches!(told, Some(ControlReply::Grants { .. }))
+    }
+}
+
+impl NodeGrants {
+    /// Whether this actor's start waits for its app's grants and nothing has woken it: whatever drives the node holds
+    /// back a wake of it till then, as a real waker does not fire (the simulator's executor, which wakes by its schedule).
+    #[must_use]
+    pub fn holds_a_start_of(&self, actor: &RunningScope) -> bool {
+        app_of(actor).is_some_and(|app| self.place(&app).holds_a_start())
     }
 }
 

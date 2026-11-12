@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::task::Waker;
 use temper_ir::kinds::App;
 use temper_ir::kinds::policy::{AppPart, Decision, Grantable, Policy, RoleRef, Statement, What};
 use temper_ir::kinds::principal::{CallerKind, Principal};
@@ -92,10 +93,12 @@ impl Txn for Rows {
 }
 
 /// Where one life of a node keeps what it has adopted, as a node's program keeps it: `temper-serve` and the simulator each have one.
+/// It wakes each start that waits once it adopts any, as `temper_host::grants` does.
 #[derive(Clone, Debug, Default)]
 struct GrantsHere {
     adopted: Arc<Mutex<Option<AdoptedGrants>>>,
     needed: Arc<AtomicBool>,
+    starts: Arc<Mutex<Vec<Waker>>>,
 }
 
 impl HeldGrants for GrantsHere {
@@ -107,12 +110,25 @@ impl HeldGrants for GrantsHere {
     }
     fn adopt(&self, grants: AdoptedGrants) {
         *self.adopted.lock().unwrap_or_else(PoisonError::into_inner) = Some(grants);
+        let starts = std::mem::take(&mut *self.starts.lock().unwrap_or_else(PoisonError::into_inner));
+        starts.into_iter().for_each(Waker::wake);
     }
     fn need(&self) {
         self.needed.store(true, Ordering::Relaxed);
     }
     fn needed(&self) -> bool {
         self.needed.load(Ordering::Relaxed)
+    }
+    fn wake_when_adopted(&self, waker: &Waker) -> bool {
+        let mut starts = self.starts.lock().unwrap_or_else(PoisonError::into_inner);
+        let new = !starts.iter().any(|one| one.will_wake(waker));
+        if new {
+            starts.push(waker.clone());
+        }
+        new
+    }
+    fn stop_waking(&self, waker: &Waker) {
+        self.starts.lock().unwrap_or_else(PoisonError::into_inner).retain(|one| !one.will_wake(waker));
     }
 }
 

@@ -59,7 +59,7 @@ use temper_kernel::start::{ConfiguredIssuer, OperatorConfig, StartEnded, StartRe
 use temper_kernel::status::{ActorReport, AppServed, Durability, KernelCommit, NodeReport, Placed};
 use temper_wasm::{AppModules, DeadlineClock, ModuleHost, NamedArtefact};
 use temperd_runtime::node::{
-    Asked, Confirmed, FailedAs, Node, NodeMessaging, NodeSettings, StartHeard, file_under, run_here,
+    Asked, Confirmed, FailedAs, Node, NodeMessaging, NodeSettings, StartHeard, file_under, on_a_thread, run_here,
 };
 use temperd_s3::PlainSettings;
 
@@ -439,11 +439,12 @@ fn adopt_grants(node: &Node<Hosted<PlatformMachine>>, grants: &NodeGrants, ask: 
     grants.heard(ask, ended_of(&node.ask(&ask.control, &ask.body)).reply());
 }
 
-/// What a machine left wanting of its app's grants, asked something with none adopted (DST-FINDINGS 161), a turn at a
-/// time on a loop of its own: an app this node found as it ran among them, looked for among the actors it holds and the
-/// starts its board says wait for their grants, each by the runtime's own name. Each is asked once for each time it was
-/// found so, and never on a clock alone. Off the pointer turn, so an ask whose control actor doesn't answer holds back
-/// no app's pointer work.
+/// What a machine left wanting of its app's grants, asked something with none adopted (DST-FINDINGS 161), looked at a
+/// turn at a time on a loop of its own: an app this node found as it ran among them, looked for among the actors it
+/// holds and the starts its board says wait for their grants, each by the runtime's own name. Each is asked once for
+/// each time it was found so, never on a clock alone, and at most one ask is out for an app at a time. Each ask goes on
+/// a thread of its own, so an app whose control actor doesn't answer holds back no other app's ask, start or pointer
+/// work (S-TENANT-05).
 fn keep_asking_what_is_wanted(node: &Node<Hosted<PlatformMachine>>, grants: &NodeGrants) -> Result<(), WillNotServe> {
     let grants = grants.clone();
     node.keep_running(PointerTurns::every_ms(), move |node| {
@@ -451,12 +452,17 @@ fn keep_asking_what_is_wanted(node: &Node<Hosted<PlatformMachine>>, grants: &Nod
             let held = node.held_under("");
             held.iter().filter_map(|actor| mint_running(actor).ok()).collect()
         };
-        let rows = node.board_rows();
-        let waiting = waits_for_grants(&rows)
-            .filter_map(|name| mint_running(name).ok())
-            .collect();
+        let waiting = || {
+            let rows = node.board_rows();
+            waits_for_grants(&rows)
+                .filter_map(|name| mint_running(name).ok())
+                .collect()
+        };
         for ask in grants.wanted(held, waiting) {
-            adopt_grants(node, &grants, &ask);
+            let (asking, following) = (node.clone(), grants.clone());
+            // Its first look starts its thread, and what is dropped then runs on to its end (`on_a_thread`).
+            let mut on_its_own = Box::pin(on_a_thread(move || adopt_grants(&asking, &following, &ask)));
+            let _started = on_its_own.as_mut().poll(&mut core::task::Context::from_waker(core::task::Waker::noop()));
         }
     })
     .map_err(node_failed("asking its apps' grants"))

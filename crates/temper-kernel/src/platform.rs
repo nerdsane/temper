@@ -1851,6 +1851,12 @@ impl ActorMachine for PlatformMachine {
         self.of_an_app().is_none_or(|app| app.hears_its_grants(txn, waiting))
     }
 
+    fn stops_waiting_for_grants(&mut self, waiting: &core::task::Waker) {
+        if let Some(app) = self.of_an_app() {
+            app.stops_waiting_for_grants(waiting);
+        }
+    }
+
     fn follow_the_pointer(
         &mut self,
         row: Option<&[u8]>,

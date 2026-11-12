@@ -108,6 +108,12 @@ pub fn waiting_key(actor: &str) -> Vec<u8> {
     key_of(NodeRow::Waiting, actor)
 }
 
+/// The row that says this actor's start waits for its app's grants.
+#[must_use]
+pub fn unheard_key(actor: &str) -> Vec<u8> {
+    key_of(NodeRow::WaitsForGrants, actor)
+}
+
 /// Each actor whose start waits for its app's grants, by the runtime's name for it, for the program to look through.
 pub fn waits_for_grants(board: &[Row]) -> impl Iterator<Item = &str> {
     let kind = kind_of(NodeRow::WaitsForGrants).as_bytes();
