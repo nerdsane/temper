@@ -86,11 +86,7 @@ fn tries(run: &mut Run) -> Result<(), Failure> {
             "nothing tested: the guarded counter was not installed".to_owned(),
         ));
     };
-    let until = run
-        .sim
-        .world()
-        .elapsed_ms()
-        .saturating_add(ACTOR_IDLE_PERIOD.value().0);
+    let until = run.sim.world().elapsed_ms().saturating_add(ACTOR_IDLE_PERIOD.value().0);
     let mut missed = vec![];
     let mut at = 0;
     loop {
@@ -135,13 +131,20 @@ fn placed(run: &mut Run, (place, at): (Place, usize)) -> Result<Result<(), Strin
     let tag = format!("cut-{at}");
     // A person no try before asked for, so each try's give is a grant of its own.
     let person = at + 1;
-    let given = grant(run, (place, person), (false, &format!("{tag}-give")), Via::Tries(To::Any))?;
+    let given = grant(
+        run,
+        (place, person),
+        (false, &format!("{tag}-give")),
+        Via::Tries(To::Any),
+    )?;
     if !given.as_ref().is_some_and(front::done) {
         return Ok(Err(format!("the give was told {}", said(given.as_ref()))));
     }
     let control = place.control();
     let Some(held_on) = holder(run, &control) else {
-        return Ok(Err("no node was seen to hold the control actor after the give".to_owned()));
+        return Ok(Err(
+            "no node was seen to hold the control actor after the give".to_owned()
+        ));
     };
     let doors: Vec<u64> = nodes(run).into_iter().filter(|node| *node != held_on).collect();
     let mut draw = Schedule::stream(run.swarm.seed, &format!("grants cut off {at}"));
@@ -355,7 +358,11 @@ fn grant(
     via: Via,
 ) -> Result<Option<ApiAnswer>, Failure> {
     let hex = |id: &str| u128::from_str_radix(id, 16).ok();
-    let made = run.made.iter().find(|made| hex(&made.tenant) == Some(place.tenant)).cloned();
+    let made = run
+        .made
+        .iter()
+        .find(|made| hex(&made.tenant) == Some(place.tenant))
+        .cloned();
     let app = made.as_ref().and_then(|made| {
         let app = made.apps.iter().find(|(_, id)| hex(id) == Some(place.app));
         app.map(|(_, id)| id.clone())
@@ -445,7 +452,11 @@ impl Came {
 
     /// Something decided it: let through, or refused.
     fn decided(&self) -> bool {
-        self.permitted() || self.replies.iter().any(|reply| matches!(reply, MoveReply::Refused { .. }))
+        self.permitted()
+            || self
+                .replies
+                .iter()
+                .any(|reply| matches!(reply, MoveReply::Refused { .. }))
     }
 
     /// Its app's policy refused it, and nothing let it through.
