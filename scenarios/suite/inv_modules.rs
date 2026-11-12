@@ -4,14 +4,18 @@
 //! call's request at most once, and only one a log journaled as started. These name no SPEC promise in `covers` until a
 //! plant another hand writes shows each failing within the gate's seeds (run/unit-notes/suite-coverage.md).
 //!
-//! Each node's log of each actor it holds is read, as that node serves it (`Observed::held`), so a run's record that no
-//! client asked of is judged too. A read the storm's own disk fault failed shows nothing to judge at this step
-//! (`Observed::log_rows`) and is read again at a later one, so this defers it and never skips it: whatever needs every
-//! log, such as whether a request the outside world heard has a journaled start, waits for a step at which every log
-//! read. Any other failed read, or a row that does not decode, breaks the run. This keeps nothing between steps.
+//! Each node's log of each actor it holds is read, as that node serves it (`Sees::held`), so a run's record that no client
+//! asked of is judged too. A log a look can't read is deferred, never skipped (scenarios/suite/unread.rs): it is kept and
+//! read again at every later look, and at the run's end every log still kept must read. Whether a request the outside
+//! world heard has a journaled start is judged at a look that leaves no log kept, as it needs every log; the starts
+//! seen so far are kept between looks, since a journaled start stays in its log. A row that does not decode breaks the
+//! run. A resend under the same key is not built for a module's door call (docs/NOT-WIRED.md), so a call is heard at
+//! most once; once it is, this counts the starts journaled per key instead.
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Mutex, PoisonError};
 
-use super::invariant::{Broken, Invariant, Observed, SpecId};
+use super::invariant::{Broken, Invariant, LogUnread, Observed, Sees, Snapshot, SpecId};
+use super::unread::Unread;
 use temper_egress::effects::KEY_HEADER;
 use temper_ir::kinds::door::{Door, Reach};
 use temper_ir::kinds::module::ModuleForm;
@@ -21,16 +25,27 @@ use temper_kernel::module_call::{DoorEntry, door_call_key};
 
 /// Each door call a run makes is journaled as started at most once and ended at most once, its end after its start, and
 /// no start comes after its end: a run replayed from its journal is handed what the journal holds, and never sends again.
-pub struct DoorCallsJournaledOnce;
+#[derive(Debug, Default)]
+pub struct DoorCallsJournaledOnce {
+    unread: Unread,
+}
 
 /// Each module call comes to at most one outcome in its log: a run that ends twice, on two holders, journals the first.
-pub struct EachCallEndsOnce;
+#[derive(Debug, Default)]
+pub struct EachCallEndsOnce {
+    unread: Unread,
+}
 
 /// The outside world hears each door call of a calling module's run at most once, by the key it goes out under
 /// (`temper_kernel::module_call::door_call_key`), and only a call some log journaled as started: a destination that does
 /// not honour keys would see a second request as a second effect. It reads only requests to a destination a calling
 /// module of a held actor's app declares, as that app's bundle names its host.
-pub struct SendsOnceAJournaledStart;
+#[derive(Debug, Default)]
+pub struct SendsOnceAJournaledStart {
+    unread: Unread,
+    /// Each door call's key a look has seen journaled as started.
+    started: Mutex<BTreeSet<String>>,
+}
 
 impl Invariant for DoorCallsJournaledOnce {
     fn name(&self) -> &'static str {
@@ -40,9 +55,19 @@ impl Invariant for DoorCallsJournaledOnce {
         &[]
     }
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
-        let (logs, _) = served(seen).map_err(|what| broken(self.name(), what))?;
-        for Log { node, actor, commits } in &logs {
-            door_calls_once(commits).map_err(|what| broken(self.name(), format!("{actor} on node {node}: {what}")))?;
+        self.look(seen)
+    }
+    fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
+        self.look(seen)?;
+        self.unread.none_left().map_err(|what| broken(self.name(), what))
+    }
+}
+
+impl DoorCallsJournaledOnce {
+    /// One look: each log that reads now, and each kept from an earlier look, judged.
+    fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
+        for Log { node, actor, commits } in served(seen, &self.unread).map_err(|what| broken(self.name(), what))? {
+            door_calls_once(&commits).map_err(|what| broken(self.name(), format!("{actor} on node {node}: {what}")))?;
         }
         Ok(())
     }
@@ -56,9 +81,19 @@ impl Invariant for EachCallEndsOnce {
         &[]
     }
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
-        let (logs, _) = served(seen).map_err(|what| broken(self.name(), what))?;
-        for Log { node, actor, commits } in &logs {
-            calls_end_once(commits).map_err(|what| broken(self.name(), format!("{actor} on node {node}: {what}")))?;
+        self.look(seen)
+    }
+    fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
+        self.look(seen)?;
+        self.unread.none_left().map_err(|what| broken(self.name(), what))
+    }
+}
+
+impl EachCallEndsOnce {
+    /// One look: each log that reads now, and each kept from an earlier look, judged.
+    fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
+        for Log { node, actor, commits } in served(seen, &self.unread).map_err(|what| broken(self.name(), what))? {
+            calls_end_once(&commits).map_err(|what| broken(self.name(), format!("{actor} on node {node}: {what}")))?;
         }
         Ok(())
     }
@@ -72,8 +107,8 @@ impl Invariant for SendsOnceAJournaledStart {
         &[]
     }
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
-        let (logs, deferred) = served(seen).map_err(|what| broken(self.name(), what))?;
-        let mut started: BTreeSet<String> = BTreeSet::new();
+        let logs = served(seen, &self.unread).map_err(|what| broken(self.name(), what))?;
+        let mut started = self.started.lock().unwrap_or_else(PoisonError::into_inner);
         let mut hosts: BTreeSet<String> = BTreeSet::new();
         for Log { actor, commits, .. } in &logs {
             hosts.extend(calling_hosts(seen, actor));
@@ -87,6 +122,8 @@ impl Invariant for SendsOnceAJournaledStart {
                 }
             }
         }
+        // Whether every log has been read: a start a kept log holds may be what a request heard came from.
+        let all_read = self.unread.none_left().is_ok();
         let mut heard: BTreeMap<String, usize> = BTreeMap::new();
         for request in seen.outside_heard() {
             let to_a_calling_module = request.tls_name.as_ref().is_some_and(|host| hosts.contains(host));
@@ -104,8 +141,7 @@ impl Invariant for SendsOnceAJournaledStart {
                     format!("the outside world heard door call {key} {times} times"),
                 ));
             }
-            // A start not read at this step, its log's read deferred, may hold it: that waits for a step that reads all.
-            if !deferred && !started.contains(key) {
+            if all_read && !started.contains(key) {
                 return Err(broken(
                     self.name(),
                     format!("the outside world heard door call {key}, which no log journals as started"),
@@ -114,10 +150,14 @@ impl Invariant for SendsOnceAJournaledStart {
         }
         Ok(())
     }
+    fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
+        served(seen, &self.unread).map_err(|what| broken(self.name(), what))?;
+        self.unread.none_left().map_err(|what| broken(self.name(), what))
+    }
 }
 
 /// The hosts of the destinations a calling module of this actor's app declares, as its bundle names them.
-fn calling_hosts(seen: &Observed<'_>, actor: &str) -> Vec<String> {
+fn calling_hosts(seen: &dyn Sees, actor: &str) -> Vec<String> {
     let Some(app) = seen.app_served(actor) else {
         return vec![];
     };
@@ -154,31 +194,21 @@ struct Log {
     commits: Vec<CommitRecord>,
 }
 
-/// Each node's log of each actor it holds, as it serves it, and whether any read was deferred.
-fn served(seen: &Observed<'_>) -> Result<(Vec<Log>, bool), String> {
+/// Each node's log of each actor it holds, as that node serves it, and each one an earlier look could not read: a read
+/// that fails, whatever failed, is kept for a later look (`Unread::look`), and a row that does not decode is broken.
+fn served(seen: &dyn Sees, unread: &Unread) -> Result<Vec<Log>, String> {
     let mut logs = vec![];
-    let mut deferred = false;
-    for node in seen.nodes() {
-        for actor in seen.held(node) {
-            let Some(rows) = seen.log_rows(node, &actor)? else {
-                deferred = true;
-                continue;
-            };
-            let mut log = Vec::with_capacity(rows.len());
-            for (at, (_, row)) in rows.iter().enumerate() {
-                log.push(
-                    CommitRecord::from_row(row)
-                        .map_err(|why| format!("{actor} on node {node}: row {at} does not decode: {why:?}"))?,
-                );
-            }
-            logs.push(Log {
-                node,
-                actor,
-                commits: log,
-            });
+    for (node, actor, rows) in unread.look(seen, |_| None)? {
+        let mut commits = Vec::with_capacity(rows.len());
+        for (at, (_, row)) in rows.iter().enumerate() {
+            commits.push(
+                CommitRecord::from_row(row)
+                    .map_err(|why| format!("{actor} on node {node}: row {at} does not decode: {why:?}"))?,
+            );
         }
+        logs.push(Log { node, actor, commits });
     }
-    Ok((logs, deferred))
+    Ok(logs)
 }
 
 /// Where one door call stands in a log read so far: the position of its start and of its end, if journaled.
@@ -261,14 +291,17 @@ fn calls_end_once(log: &[CommitRecord]) -> Result<(), String> {
 
 /// Whether every module call that the log of an actor a node holds now asked has its outcome journaled there, as what
 /// S-WORK-09 says comes in the end: a call's outcome, answered, failed or refused, is a commit of its log. It reads what
-/// an observer sees at this one step and takes no time, so the quiet phase asks it again as its bound allows. A read the
-/// storm's own disk fault failed is "not yet", never skipped; any other failed read, or a row that does not decode, is
-/// an error.
+/// an observer sees at this one step and takes no time, so the quiet phase asks it again as its bound allows. A read
+/// that fails, or a log not shown now, is "not yet", never skipped; a read that fails on a lock a handler's panic
+/// poisoned, or a row that does not decode, is an error.
 pub fn every_call_has_an_outcome(seen: &Observed<'_>) -> Result<bool, String> {
     for node in seen.nodes() {
         for actor in seen.holding(node) {
-            let Some(rows) = seen.log_rows(node, &actor)? else {
-                return Ok(false);
+            let rows = match seen.log_rows(node, &actor) {
+                Ok(Some(rows)) => rows,
+                // Not shown now, or a read that failed: not yet, never skipped, as the quiet phase asks again.
+                Ok(None) | Err(LogUnread::Failed(_)) => return Ok(false),
+                Err(LogUnread::Poisoned(why)) => return Err(why),
             };
             let mut asked: BTreeSet<String> = BTreeSet::new();
             for (at, (_, row)) in rows.iter().enumerate() {
