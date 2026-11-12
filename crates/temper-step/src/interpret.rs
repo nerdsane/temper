@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 
 use temper_ir::kinds::App;
 use temper_ir::kinds::Sentence;
-use temper_ir::kinds::action::{Action, Effect, FollowOn, OutcomePaths, Sources, Target};
+use temper_ir::kinds::action::{Action, Effect, FollowOn, ModulePaths, OutcomePaths, Sources, Target};
 /*@ use temper_ir::kinds::action::Require; @*/
 /*@ use temper_ir::kinds::first_record; @*/
 /*@ use temper_ir::kinds::record::Field; @*/
@@ -1558,7 +1558,7 @@ pub enum Planned<T> {
     ModuleCall {
         module: Name,
         input: T,
-        paths: OutcomePaths,
+        paths: ModulePaths,
     },
     Grant {
         gives: bool,
@@ -2188,7 +2188,10 @@ pub closed spec fn plan_means<S: ValueSide>(
         (FollowOn::ModuleCall { module, input, paths }, Planned::ModuleCall { module: named, input: given, paths: on_paths }) => {
             &&& named == module
             &&& means::<S>(answers, input, frame, levels) == Some(given)
-            &&& on_paths == paths
+            &&& on_paths.applied@ == paths.applied@
+            &&& on_paths.failed@ == paths.failed@
+            &&& on_paths.unknown@ == paths.unknown@
+            &&& on_paths.refused@ == paths.refused@
         },
         (FollowOn::Grant(change), Planned::Grant { gives, holder, what, scope, expiry, budget, paths: on_paths }) => {
             &&& gives == change.gives
@@ -4123,8 +4126,11 @@ pub fn names_of_a_follow_on<'a>(sender: &'a Action, follow_on: &'a FollowOn) -> 
             named.push(FollowOnName::Action(record, action));
             name_the_paths(&sender.record, paths, &mut named);
         }
-        FollowOn::OutsideCall { paths, .. } | FollowOn::ModuleCall { paths, .. } => {
+        FollowOn::OutsideCall { paths, .. } => {
             name_the_paths(&sender.record, paths, &mut named);
+        }
+        FollowOn::ModuleCall { paths, .. } => {
+            named.extend(paths.named().map(|path| FollowOnName::Action(&sender.record, path)));
         }
         FollowOn::ArmTimer { timer, .. } => named.push(FollowOnName::Timer(timer)),
         FollowOn::ToOtherApp(_)

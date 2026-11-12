@@ -14,7 +14,7 @@ use std::{env, fs};
 
 use temper_ir::encoding::value_to_ir_bytes;
 use temper_ir::hash::bundle_hash;
-use temper_ir::kinds::action::{Action, Effect, FollowOn, OutcomePaths, Sources, Target};
+use temper_ir::kinds::action::{Action, Effect, FollowOn, ModulePaths, Sources, Target};
 use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{ActionRef, Decision, Policy, ReadFields, RecordRef, Statement, What, Who};
@@ -92,11 +92,11 @@ fn action(called: &str, sources: Sources, input: InputSchema, effects: Vec<Effec
 fn the_app() -> App {
     let statuses = ["Asked", "Answered", "Failed"];
     let any = || Sources::Statuses(statuses.iter().map(|one| name(one)).collect());
-    let paths = || OutcomePaths {
-        applied: Some(name("took_answer")),
-        failed: Some(name("call_failed")),
-        unknown: None,
-        refused: None,
+    let paths = || ModulePaths {
+        applied: vec![name("took_answer")],
+        failed: vec![name("call_failed")],
+        unknown: vec![],
+        refused: vec![],
     };
     let mut actions = vec![
         action(

@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePaths, Require, Sources, Target};
+use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, ModulePaths, OutcomePaths, Require, Sources, Target};
 use temper_ir::kinds::expr::{BinaryOp, BindOp, CalendarPart, Context, Expr, ManyOp, MatchArm, UnaryOp};
 use temper_ir::kinds::message::{AppMessage, Import};
 use temper_ir::kinds::policy::{Grantable, Policy};
@@ -562,7 +562,10 @@ fn following() -> Vec<(&'static str, FollowOn)> {
             FollowOn::ModuleCall {
                 module: name("computes"),
                 input: field("n"),
-                paths: paths(),
+                paths: ModulePaths {
+                    applied: vec![name("add")],
+                    ..ModulePaths::default()
+                },
             },
         ),
         (
