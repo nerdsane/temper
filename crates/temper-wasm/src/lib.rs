@@ -7,17 +7,26 @@
 //! next. Values cross only as the component's typed interface: `call: func(input: I) -> option<A>`, with `I` and `A`
 //! what [`values`] makes of the contract's types. This crate decides nothing about what an answer means: the spec does
 //! (S-MODULE-06), and a failed call is only a [`FailedCall`] for its caller to journal.
+//!
+//! A calling module's run (S-MODULE-11) is one instance too, on an engine of its own that can wait: its one door function,
+//! in [`door`]'s form, hands each request to the [`ModuleDoor`] its runner gave it, and the instance waits, kept while that
+//! call is in flight (S-MODULE-09), for the reply the run's journal holds. A run its runner is told not to go on is dropped
+//! where it waits.
 
 #![forbid(unsafe_code)]
 
+pub mod door;
 pub mod imports;
 pub mod values;
 
 use std::collections::BTreeMap;
+use std::future::Future;
+use std::pin::Pin;
 
 use temper_ir::hash::Hash;
 use temper_ir::kinds::App;
 use temper_ir::kinds::module::ModuleContract;
+use temper_ir::kinds::module::ModuleForm;
 use temper_ir::limits::{
     Bytes, Count, DepthLeft, MODULE_CALL_DEADLINE, MODULE_CALL_MEMORY_CEILING, MODULE_CALL_TABLE_CEILING,
     MODULE_DEADLINE_TICK, MODULE_DEBUG_BYTES_PER_CALL, MODULE_DEBUG_MESSAGE_BYTES, MODULE_DEBUG_MESSAGES_PER_CALL,
@@ -25,17 +34,26 @@ use temper_ir::limits::{
 };
 use temper_ir::values::{Name, Type, Value};
 pub use temper_kernel::module_call::FailedCall;
-use temper_kernel::module_call::{CallLimits, DeclaredInputs, ModuleEnded};
+use temper_kernel::module_call::{CallLimits, DeclaredInputs, DoorReply, DoorRequest, ModuleEnded, RunStopped};
 use temper_kernel::scope::{AppScope, InputError, RunningScope, Scoped, ScopedMap};
 pub use temper_module_engine::ENGINE_PIN;
 use temper_module_load::{NotLoaded, load_what_was_named};
 use wasmtime::component::{InstancePre, Linker, Val, WasmList};
 use wasmtime::{Config, Engine, ResourceLimiter, Store, StoreContextMut, Trap};
 
-use crate::imports::{DEBUG_MESSAGE, ImportRefused};
+use crate::imports::{DEBUG_MESSAGE, DOOR_CALL, ImportRefused};
 
 /// What a component exports for the kernel to call.
 pub const THE_CALL: &str = "call";
+
+/// A door call under way, which owns all it says, and comes to what the module is handed or to the run's stop.
+pub type DoorAsked = Pin<Box<dyn Future<Output = Result<DoorReply, RunStopped>> + Send>>;
+
+/// What a calling module's run calls the door through, given each call's place, its request and the instructions the run
+/// has run so far, charged if the kernel ends the run there: the node-local runner that asks its actor through the seam to
+/// journal each call's start, takes the gated reply as its go-ahead, sends it through the one egress door, and journals its
+/// end, or hands back a reply the journal already holds (S-MODULE-11). A pure module never calls it.
+pub type ModuleDoor = Box<dyn FnMut(u32, DoorRequest, Count) -> DoorAsked + Send>;
 
 /// Why a host could not be made, a component not read, or not linked. Each is a refusal of the module, never a call.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -151,6 +169,22 @@ impl ResourceLimiter for Held {
 struct CallState {
     held: Held,
     debug: DebugMessages,
+    /// A calling module's run's way to the door, which a pure module's call has none of.
+    door: Option<RunsDoor>,
+}
+
+/// What a calling module's run calls the door through, and how far it has got.
+struct RunsDoor {
+    /// The runner's door.
+    door: ModuleDoor,
+    /// The destinations its contract declares, by which its requests name one.
+    destinations: Vec<Name>,
+    /// The place of its next door call.
+    place: u32,
+    /// The instructions it started with, from which what it has run so far is told.
+    instructions: u64,
+    /// Its runner was told it is not to go on.
+    stopped: bool,
 }
 
 /// The kernel's debug-message function, a module's one import: it takes a message and says whether it was kept. A
@@ -164,16 +198,61 @@ fn debug_message(mut call: StoreContextMut<'_, CallState>, (message,): (WasmList
     Ok((true,))
 }
 
+/// What the door's function comes to for the engine: its reply written, or the error that ends the run where it waits.
+type DoorCallEnded = Result<(), wasmtime::Error>;
+
+/// The door's one call function, a calling module's other import (S-MODULE-01): it hands the request to the run's door and
+/// waits for the reply, which is what the run's journal holds of that call. A run told not to go on ends here, and so does
+/// a request its form can't say, which the form checked at load leaves none of. The deadline counts again from each reply,
+/// since it stops what a module computes and not the time a destination takes.
+fn door_call<'a>(
+    mut call: StoreContextMut<'a, CallState>,
+    parameters: &'a [Val],
+    results: &'a mut [Val],
+) -> Box<dyn Future<Output = DoorCallEnded> + Send + 'a> {
+    Box::new(async move {
+        let left = call.get_fuel().unwrap_or(0);
+        let Some(runs) = call.data_mut().door.as_mut() else {
+            return Err(wasmtime::Error::msg("a pure module has no door"));
+        };
+        let request = match parameters {
+            [request] => door::request_of(request, &runs.destinations),
+            _ => None,
+        };
+        let (Some(request), [reply]) = (request, results) else {
+            runs.stopped = true;
+            return Err(wasmtime::Error::msg("a door call the run can't make"));
+        };
+        let place = runs.place;
+        runs.place = place.saturating_add(1);
+        let spent = Count(runs.instructions.saturating_sub(left));
+        let asked = (runs.door)(place, request, spent);
+        match asked.await {
+            Ok(heard) => *reply = door::reply_to_val(&heard),
+            Err(RunStopped) => {
+                if let Some(runs) = call.data_mut().door.as_mut() {
+                    runs.stopped = true;
+                }
+                return Err(wasmtime::Error::msg("the run is not to go on"));
+            }
+        }
+        call.set_epoch_deadline(deadline_in_ticks());
+        Ok(())
+    })
+}
+
 /// Tells the host's calls that time has passed. A real-time stop for a node's `main` to drive from its clock, every
 /// `MODULE_DEADLINE_TICK`, since this crate reads no clock. A simulated node has none and stops by instructions alone.
 #[derive(Clone)]
 pub struct DeadlineClock {
     engine: Engine,
+    calling: Engine,
 }
 
 impl DeadlineClock {
     pub fn tick(&self) {
         self.engine.increment_epoch();
+        self.calling.increment_epoch();
     }
 }
 
@@ -182,26 +261,61 @@ pub fn engine_settings() -> Result<Config, LoadRefused> {
     temper_module_engine::engine_settings().map_err(LoadRefused::Engine)
 }
 
-/// The one engine and the one linker. What a module may import is the same for every app.
+/// The engines and their linkers, one for pure modules and one for calling modules. What a module may import is the same
+/// for every app.
 pub struct ModuleHost {
     engine: Engine,
     linker: Linker<CallState>,
+    /// The engine a calling module's run waits on its door calls under, which shares every setting a compiled module
+    /// depends on with the other, and the linker that holds its door.
+    calling: Engine,
+    calling_linker: Linker<CallState>,
 }
 
 impl ModuleHost {
-    /// An engine that runs what admission compiled, and has no compiler to compile anything else (`no-serve`).
+    /// Engines that run what admission compiled, and have no compiler to compile anything else (`no-serve`).
     pub fn new() -> Result<Self, LoadRefused> {
         let refused = |error: wasmtime::Error| LoadRefused::Engine(error.to_string());
         let engine = Engine::new(&engine_settings()?).map_err(refused)?;
+        let mut waits = engine_settings()?;
+        waits.async_support(true);
+        let calling = Engine::new(&waits).map_err(refused)?;
+        Self::over(engine, calling)
+    }
+
+    /// Engines that tick by this clock, so a module loaded by this host stops at the same deadlines as one its first host
+    /// loaded: for an app a node finds as it runs (DST findings 184).
+    pub fn ticking_by(clock: &DeadlineClock) -> Result<Self, LoadRefused> {
+        Self::over(clock.engine.clone(), clock.calling.clone())
+    }
+
+    /// The linkers over these two engines: what a module may import, the same for every app.
+    fn over(engine: Engine, calling: Engine) -> Result<Self, LoadRefused> {
+        let refused = |error: wasmtime::Error| LoadRefused::Engine(error.to_string());
         let mut linker = Linker::new(&engine);
         linker.root().func_wrap(DEBUG_MESSAGE, debug_message).map_err(refused)?;
-        Ok(Self { engine, linker })
+        let mut calling_linker = Linker::new(&calling);
+        calling_linker
+            .root()
+            .func_wrap(DEBUG_MESSAGE, debug_message)
+            .map_err(refused)?;
+        calling_linker
+            .root()
+            .func_new_async(DOOR_CALL, door_call)
+            .map_err(refused)?;
+        Ok(Self {
+            engine,
+            linker,
+            calling,
+            calling_linker,
+        })
     }
 
     /// What a node's `main` ticks.
     pub fn deadline_clock(&self) -> DeadlineClock {
         DeadlineClock {
             engine: self.engine.clone(),
+            calling: self.calling.clone(),
         }
     }
 
@@ -215,20 +329,29 @@ impl ModuleHost {
         named: &Hash,
         artefact: &[u8],
     ) -> Result<LoadedModule, LoadRefused> {
-        let read = load_what_was_named(&self.engine, named, artefact).map_err(|not_loaded| match not_loaded {
+        let (engine, linker, destinations) = match &contract.form {
+            ModuleForm::Pure => (&self.engine, &self.linker, None),
+            ModuleForm::Calling { destinations } => (&self.calling, &self.calling_linker, Some(destinations.clone())),
+        };
+        let read = load_what_was_named(engine, named, artefact).map_err(|not_loaded| match not_loaded {
             NotLoaded::NotWhatWasNamed => LoadRefused::NotWhatWasNamed,
             NotLoaded::EngineRefused(why) => LoadRefused::WrongEngine(why),
         })?;
-        imports::allowed(&self.engine, &contract.form, &read).map_err(LoadRefused::Import)?;
-        let pre = self
-            .linker
+        imports::allowed(engine, &contract.form, &read).map_err(LoadRefused::Import)?;
+        if !door::is_of_the_door_form(engine, &contract.form, &read) {
+            return Err(LoadRefused::NotLinked(format!(
+                "its {DOOR_CALL} is not of the door's one form for its contract's destinations"
+            )));
+        }
+        let pre = linker
             .instantiate_pre(&read)
             .map_err(|error| LoadRefused::NotLinked(error.to_string()))?;
         Ok(LoadedModule {
-            engine: self.engine.clone(),
+            engine: engine.clone(),
             pre,
             limits: CallLimits::for_module(app, &contract.name),
             answer: contract.answer.clone(),
+            destinations,
         })
     }
 }
@@ -239,12 +362,13 @@ pub struct LoadedModule {
     pre: InstancePre<CallState>,
     limits: CallLimits,
     answer: Type,
+    /// A calling module's destinations, which a pure module has none of.
+    destinations: Option<Vec<Name>>,
 }
 
 impl LoadedModule {
-    /// One call, in a new store and a new instance, both dropped when it ends.
-    pub fn call(&self, inputs: &DeclaredInputs) -> CallReport {
-        let Count(instructions) = self.limits.instructions;
+    /// A store for one call or one run, under this module's limits, with the run's door if it has one.
+    fn store(&self, door: Option<RunsDoor>) -> Store<CallState> {
         let state = CallState {
             held: Held {
                 memory_allowed: self.limits.memory,
@@ -253,12 +377,20 @@ impl LoadedModule {
                 over: false,
             },
             debug: DebugMessages::default(),
+            door,
         };
         let mut store = Store::new(&self.engine, state);
         store.limiter(|state| &mut state.held);
         store.epoch_deadline_trap();
         store.set_epoch_deadline(deadline_in_ticks());
         store.set_hostcall_fuel(most_an_answer_holds());
+        store
+    }
+
+    /// One call, in a new store and a new instance, both dropped when it ends.
+    pub fn call(&self, inputs: &DeclaredInputs) -> CallReport {
+        let Count(instructions) = self.limits.instructions;
+        let mut store = self.store(None);
         let ran = store
             .set_fuel(instructions)
             .map_err(|_| FailedCall::CouldNotCall)
@@ -270,6 +402,67 @@ impl LoadedModule {
             instructions: Count(instructions.saturating_sub(left)),
             debug,
         }
+    }
+
+    /// One run of a calling module, in a new store and a new instance, both dropped when it ends, kept while each of its
+    /// door calls is in flight. Its limits count from its first line, a replay's included (S-MODULE-09). A run its door
+    /// was told not to go on comes to no report: what it came to is what its journal says.
+    pub async fn run_calling(&self, inputs: &DeclaredInputs, door: ModuleDoor) -> Result<CallReport, RunStopped> {
+        let Count(instructions) = self.limits.instructions;
+        let runs = RunsDoor {
+            door,
+            destinations: self.destinations.clone().unwrap_or_default(),
+            place: 0,
+            instructions,
+            stopped: false,
+        };
+        let mut store = self.store(Some(runs));
+        let ran = match store.set_fuel(instructions) {
+            Ok(()) => self.run_waiting(&mut store, inputs).await,
+            Err(_) => Err(FailedCall::CouldNotCall),
+        };
+        let left = store.get_fuel().unwrap_or(0);
+        let CallState { debug, door, .. } = store.into_data();
+        if door.is_none_or(|runs| runs.stopped) {
+            return Err(RunStopped);
+        }
+        Ok(CallReport {
+            ended: ran,
+            instructions: Count(instructions.saturating_sub(left)),
+            debug,
+        })
+    }
+
+    async fn run_waiting(
+        &self,
+        store: &mut Store<CallState>,
+        inputs: &DeclaredInputs,
+    ) -> Result<Option<Value>, FailedCall> {
+        let instance = self
+            .pre
+            .instantiate_async(&mut *store)
+            .await
+            .map_err(|error| failure(store, &error))?;
+        let call = instance
+            .get_func(&mut *store, THE_CALL)
+            .ok_or(FailedCall::CouldNotCall)?;
+        let input = values::to_val(inputs.value(), DepthLeft::of(RECURSION)).map_err(|_| FailedCall::CouldNotCall)?;
+        let mut answer = [Val::Bool(false)];
+        let before = store.get_fuel().map_err(|_| FailedCall::CouldNotCall)?;
+        let called = call.call_async(&mut *store, &[input], &mut answer).await;
+        called.map_err(
+            |error| match (failure(store, &error), store.get_fuel().map(|left| left < before)) {
+                (FailedCall::CouldNotCall, Ok(true)) => FailedCall::AnswerDidNotDecode,
+                (failed, _) => failed,
+            },
+        )?;
+        let [answer] = &answer;
+        values::answer_of(answer, &self.answer).map_err(|_| FailedCall::AnswerDidNotDecode)
+    }
+
+    /// Whether this is a calling module's.
+    pub const fn is_calling(&self) -> bool {
+        self.destinations.is_some()
     }
 
     fn run(&self, store: &mut Store<CallState>, inputs: &DeclaredInputs) -> Result<Option<Value>, FailedCall> {
@@ -350,22 +543,32 @@ impl AppModules {
     }
 
     /// One call of this module on what its asking commit stored, and what it ran. Its inputs are gathered here, so a call
-    /// that can't start from them is refused by name and nothing runs (S-MODULE-04).
-    pub fn run(&self, module: &Name, stored: &Value) -> (ModuleEnded, Count) {
+    /// that can't start from them is refused by name and nothing runs (S-MODULE-04). A calling module's run calls the door
+    /// through `door`, and a pure module's call never does.
+    pub async fn run(
+        &self,
+        module: &Name,
+        stored: &Value,
+        door: ModuleDoor,
+    ) -> Result<(ModuleEnded, Count), RunStopped> {
         let contract = self.contracts.iter().find(|contract| contract.name == *module);
         let (Some(contract), Some(loaded)) = (contract, self.loaded.get(module)) else {
-            return (ModuleEnded::Failed(FailedCall::CouldNotCall), Count(0));
+            return Ok((ModuleEnded::Failed(FailedCall::CouldNotCall), Count(0)));
         };
         let inputs = match DeclaredInputs::of_stored(contract, stored) {
             Ok(inputs) => inputs,
-            Err(refused) => return (ModuleEnded::Refused(refused), Count(0)),
+            Err(refused) => return Ok((ModuleEnded::Refused(refused), Count(0))),
         };
-        let report = loaded.call(&inputs);
+        let report = if loaded.is_calling() {
+            loaded.run_calling(&inputs, door).await?
+        } else {
+            loaded.call(&inputs)
+        };
         let ended = match report.ended {
             Ok(answer) => ModuleEnded::Answered(answer),
             Err(failed) => ModuleEnded::Failed(failed),
         };
-        (ended, report.instructions)
+        Ok((ended, report.instructions))
     }
 }
 
@@ -398,20 +601,21 @@ fn deadline_in_ticks() -> u64 {
 
 /// A call of a module of this actor's own app (S-MODULE-04): the modules of the app the actor is of, its name read by the
 /// one door (`mint_running`, which the caller makes), so a call reaches only its own app's modules, or none, and then fails
-/// as a call that could not be made. A node's program and the simulator's node each call this.
-#[must_use]
-pub fn run_in_its_app(
+/// as a call that could not be made. A calling module's run calls the door through `door` (S-MODULE-11). A node's program
+/// and the simulator's node each call this.
+pub async fn run_in_its_app(
     held: &ScopedMap<AppModules>,
     actor: Result<RunningScope, InputError>,
     module: &Name,
     stored: &Value,
-) -> (ModuleEnded, Count) {
+    door: ModuleDoor,
+) -> Result<(ModuleEnded, Count), RunStopped> {
     let app = match actor {
         Ok(RunningScope::Actor(running)) => Some(running.app()),
         Ok(RunningScope::PlatformLog(_)) | Err(_) => None,
     };
     match app.and_then(|app| held.get(&app)) {
-        Some(modules) => modules.run(module, stored),
-        None => (ModuleEnded::Failed(FailedCall::CouldNotCall), Count(0)),
+        Some(modules) => modules.run(module, stored, door).await,
+        None => Ok((ModuleEnded::Failed(FailedCall::CouldNotCall), Count(0))),
     }
 }

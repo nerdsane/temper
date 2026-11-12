@@ -1,6 +1,3 @@
-//! What one search runs over: S-VERIFY-04's bounds, worked out from a rule and shared with the
-//! reference checkers.
-
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -127,7 +124,6 @@ spec fn holds_just_those(held: Seq<usize>, list: Seq<usize>, count: int) -> bool
 }
 @*/
 
-/// Where the first of these that isn't below this is.
 fn first_not_below(sorted: &[usize], item: usize) -> usize /*@ named place @*/
 /*@
     ensures
@@ -156,7 +152,6 @@ fn first_not_below(sorted: &[usize], item: usize) -> usize /*@ named place @*/
     at
 }
 
-/// These, each once, in order.
 fn in_order(list: &[usize]) -> Vec<usize> /*@ named sorted @*/
 /*@
     ensures
@@ -273,7 +268,6 @@ fn in_order(list: &[usize]) -> Vec<usize> /*@ named sorted @*/
     sorted
 }
 
-/// Adds each of these that isn't there.
 fn add_missing(types: &mut Vec<usize>, list: &[usize])
 /*@
     ensures
@@ -356,7 +350,6 @@ proof fn lemma_more_on_the_end_holds_more(types: Seq<usize>, more: usize, one: u
 }
 @*/
 
-/// Follows every message from each of these types, both ways, adding what it reaches to them.
 fn follow_messages(messages: &[(usize, usize)], types: &mut Vec<usize>)
 /*@
     ensures
@@ -508,8 +501,6 @@ fn follow_messages(messages: &[(usize, usize)], types: &mut Vec<usize>)
     @*/
 }
 
-/// The types a search holds that starts from these two lists: what they name, and every other type messages connect
-/// to those, followed both ways.
 fn reach_from(messages: &[(usize, usize)], starts: &[usize], also: &[usize]) -> Vec<usize> /*@ named types @*/
 /*@ ensures is_reach_of(messages@, starts@, also@, types@), @*/
 {
@@ -539,7 +530,6 @@ fn reach_from(messages: &[(usize, usize)], starts: &[usize], also: &[usize]) -> 
     sorted
 }
 
-/// The types a rule names, and every other type messages connect to them, followed both ways.
 fn types_of<V>(facts: &AppFacts<V>, rule: &RuleFacts) -> Vec<usize> /*@ named types @*/
 /*@ ensures is_reach_of(facts.messages@, rule.mentions@, rule.compares@, types@), @*/
 {
@@ -601,7 +591,6 @@ pub open spec fn ids_are<V: InputValue>(values: Seq<V>, first: usize, past: usiz
 }
 @*/
 
-/// Puts this among these, unless one of them is it, at the place its order gives it.
 fn place_in_order<V: Ord>(values: &mut Vec<V>, item: V)
 /*@
     ensures
@@ -657,8 +646,6 @@ fn place_in_order<V: Ord>(values: &mut Vec<V>, item: V)
     @*/
 }
 
-/// For an unbounded input: the constants that guards and rules compare it with, each plus and minus one, and one fresh
-/// value, in order. The fresh value is one that nothing compares it with.
 pub fn input_candidates<V: InputValue>(constants: &[V]) -> Vec<V> /*@ named values @*/
 /*@
     ensures
@@ -774,8 +761,6 @@ pub fn input_candidates<V: InputValue>(constants: &[V]) -> Vec<V> /*@ named valu
     values
 }
 
-/// Every id an input may name: each of the type's records here, one id no record has and, for a first move, one more
-/// that no record has yet.
 fn id_candidates<V: InputValue>(slots: core::ops::Range<usize>, slot_count: usize, first_move: bool) -> Vec<V> /*@ named values @*/
 /*@ ensures ids_are(values@, slots.start, slots.end, slot_count, first_move), @*/
 {
@@ -850,7 +835,6 @@ pub open spec fn are_reaches_of_senders<V>(facts: AppFacts<V>, sets: Seq<Vec<usi
 }
 @*/
 
-/// Each set of types that messages connect and that no rule's search holds.
 fn sends_left_over<V>(facts: &AppFacts<V>) -> Vec<Vec<usize>> /*@ named sets @*/
 /*@
     ensures
@@ -968,9 +952,6 @@ fn sends_left_over<V>(facts: &AppFacts<V>) -> Vec<Vec<usize>> /*@ named sets @*/
 
 /*@ } @*/
 
-/// A send with no path claims its receiver never refuses it, whether or not any rule's search gets to it
-/// (S-WORK-12). So each set of types that messages connect and that no rule's search holds is searched
-/// as a rule naming them all would be, named for them.
 pub fn sends_no_rule_reaches<V>(facts: &AppFacts<V>) -> Vec<RuleFacts> {
     let mut unreached = Vec::new();
     for mentions in sends_left_over(facts) {
@@ -991,7 +972,6 @@ pub fn sends_no_rule_reaches<V>(facts: &AppFacts<V>) -> Vec<RuleFacts> {
 
 /*@ data { @*/
 
-/// How many records of a type one search holds, by what its rule says of that type.
 pub struct RecordsEach {
     pub compares: usize,
     pub mentions: usize,
@@ -1064,7 +1044,6 @@ pub open spec fn instance_is<V: InputValue>(facts: AppFacts<V>, rule: RuleFacts,
 }
 @*/
 
-/// A copy of each of these.
 fn copies_of<V: Clone>(items: &[V]) -> Vec<V> /*@ named made @*/
 /*@ ensures copies_are_the_term::<V>() ==> made@ == items@, @*/
 {
@@ -1090,7 +1069,6 @@ fn copies_of<V: Clone>(items: &[V]) -> Vec<V> /*@ named made @*/
     made
 }
 
-/// The records of one rule's search.
 fn slots_for(rule: &RuleFacts, each: &RecordsEach, types: &[usize]) -> (Vec<RecordSlots>, usize) /*@ named made @*/
 /*@
     ensures
@@ -1145,9 +1123,6 @@ fn slots_for(rule: &RuleFacts, each: &RecordsEach, types: &[usize]) -> (Vec<Reco
     (records, first_slot)
 }
 
-/// The records and input values of one rule's search: at least 2 records of each type it mentions, 3
-/// when it compares records of that type and 1 of every other type connected by messages, and for each
-/// input the values it tries.
 fn instance_with<V: InputValue>(facts: &AppFacts<V>, rule: &RuleFacts, each: &RecordsEach) -> Instance<V> /*@ named instance @*/
 /*@ ensures instance_is(*facts, *rule, *each, instance), @*/
 {
@@ -1214,13 +1189,11 @@ fn instance_with<V: InputValue>(facts: &AppFacts<V>, rule: &RuleFacts, each: &Re
 
 /*@ } @*/
 
-/// The records and input values of one rule's search, by what S-VERIFY-04's limits say of its records.
 pub fn instance_for<V: InputValue>(facts: &AppFacts<V>, rule: &RuleFacts) -> Instance<V> {
     let each = |limit: Limit<Count>| usize::try_from(limit.value().0).unwrap_or(usize::MAX);
     instance_with(
         facts,
         rule,
-        // A rule that compares a count with a number takes more than that number to break, of what it names.
         &RecordsEach {
             compares: each(RECORDS_A_RULE_COMPARES).max(rule.at_least),
             mentions: each(RECORDS_A_RULE_MENTIONS).max(rule.at_least),
@@ -1231,10 +1204,8 @@ pub fn instance_for<V: InputValue>(facts: &AppFacts<V>, rule: &RuleFacts) -> Ins
 
 /*@ data { @*/
 
-/// The renamings a search tries on each state, and the record types it had to leave out.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Renamings {
-    /// The identity comes first.
     pub all: Vec<Renaming>,
     pub not_renamed: Vec<usize>,
 }
@@ -1253,7 +1224,6 @@ pub open spec fn are_orders_of(orders: Seq<Vec<usize>>, first: int, count: int) 
 }
 @*/
 
-/// Every order of one type's slots, with their own order first.
 fn orders_of(records: &RecordSlots) -> Vec<Vec<usize>> /*@ named orders @*/
 /*@
     ensures
@@ -1338,7 +1308,6 @@ fn orders_of(records: &RecordSlots) -> Vec<Vec<usize>> /*@ named orders @*/
     orders
 }
 
-/// This order with this slot put in at this place.
 fn with_slot_at(order: &[usize], at: usize, slot: usize) -> Vec<usize> /*@ named made @*/
 /*@
     requires
@@ -1369,7 +1338,6 @@ fn with_slot_at(order: &[usize], at: usize, slot: usize) -> Vec<usize> /*@ named
     made
 }
 
-/// This goes as `forward` does, but for one type's slots, which go as `order` says.
 fn with_order(forward: &[usize], first: usize, order: &[usize]) -> Vec<usize> /*@ named made @*/
 /*@
     requires
@@ -1420,7 +1388,6 @@ fn with_order(forward: &[usize], first: usize, order: &[usize]) -> Vec<usize> /*
     made
 }
 
-/// The slots of an instance, each where it is.
 fn own_slots(count: usize) -> Vec<usize> /*@ named slots @*/
 /*@
     ensures
@@ -1455,7 +1422,6 @@ fn own_slots(count: usize) -> Vec<usize> /*@ named slots @*/
     slots
 }
 
-/// A copy of these numbers, which are their own copies.
 fn numbers_again(numbers: &[usize]) -> Vec<usize> /*@ named made @*/
 /*@ ensures made@ == numbers@, @*/
 {
@@ -1470,7 +1436,6 @@ fn numbers_again(numbers: &[usize]) -> Vec<usize> /*@ named made @*/
     made
 }
 
-/// How many orders this many records have, times how many renamings there are so far, if that fits under this most.
 fn fits_with(count: usize, so_far: usize, most: usize) -> bool {
     let mut total = so_far;
     let mut n: usize = 1;
@@ -1489,8 +1454,6 @@ fn fits_with(count: usize, so_far: usize, most: usize) -> bool {
     total <= most
 }
 
-/// Every renaming of records within their types, as far as this most allows. Renaming fewer types is as sound as
-/// renaming them all and only costs states, so the types past it stay as they are.
 fn renamings_up_to<V>(instance: &Instance<V>, most: usize) -> Renamings /*@ named made @*/
 /*@
     ensures
@@ -1542,7 +1505,6 @@ fn renamings_up_to<V>(instance: &Instance<V>, most: usize) -> Renamings /*@ name
 
 /*@ } @*/
 
-/// Every renaming of records within their types, as far as `RENAMINGS_PER_STATE` allows.
 pub fn renamings<V>(instance: &Instance<V>) -> Renamings {
     renamings_up_to(
         instance,

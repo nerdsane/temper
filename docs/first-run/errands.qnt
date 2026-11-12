@@ -185,7 +185,12 @@ module errands {
   import desk_record as desk_record
   import errand_record as errand_record
 
+  pure val roles: List[str] = ["owner"]
   pure val statements: List[Statement] = [
+    { decide: Permit, who: HasRole("owner"), what: ChangesOfApp(AppPropose), when: Always },
+    { decide: Permit, who: HasRole("owner"), what: ChangesOfApp(AppDeploy), when: Always },
+    { decide: Permit, who: HasRole("owner"), what: ChangesOfApp(AppGiveGrant), when: Always },
+    { decide: Permit, who: HasRole("owner"), what: ChangesOfApp(AppTakeGrant), when: Always },
     { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Desk", moves: ["open_desk", "take", "tidy", "shut"] }), when: Always },
     { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Errand", moves: ["send", "landed", "turned"] }), when: Always },
     { decide: Permit, who: CallerPerson, what: ReadsOf({ record: "Desk", fields: AllFields }), when: Always },

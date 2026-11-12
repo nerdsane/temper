@@ -1,7 +1,3 @@
-//! What a caller hears when a request goes no further: a status and a typed code, and for a move's refusal what the
-//! kernel's typed outcome says of it, as its fields (S-POLICY-06). Nothing here comes from a backend's text
-//! (S-COMMIT-02).
-
 use temper_ir::kinds::policy::Who;
 use temper_ir::kinds::principal::CallerKind;
 use temper_ir::limits::{Amount, Limit, Unit};
@@ -18,13 +14,10 @@ use temper_kernel::refusal::{
 use crate::ApiAnswer;
 use crate::json::{object, quoted, written_list, written_object};
 
-/// HTTP's words for how an answer went.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
     Done,
-    /// It is under way, and its caller's wait is over.
     Accepted,
-    /// The same request belongs at the path this names.
     Elsewhere,
     Malformed,
     NotVerified,
@@ -62,10 +55,8 @@ impl Status {
 }
 
 const JSON_TYPE: (&str, &str) = ("content-type", "application/json");
-/// What an answer's body is, as a header says it.
 const CONTENT_TYPE: &str = "content-type";
 
-/// An answer with these fields.
 pub fn answer(status: Status, fields: &[(&str, String)]) -> ApiAnswer {
     ApiAnswer {
         status: status.http_status(),
@@ -74,7 +65,6 @@ pub fn answer(status: Status, fields: &[(&str, String)]) -> ApiAnswer {
     }
 }
 
-/// A generated document, which is no JSON object of ours, as this kind says.
 pub fn document(kind: &str, body: String) -> ApiAnswer {
     ApiAnswer {
         status: Status::Done.http_status(),
@@ -83,36 +73,28 @@ pub fn document(kind: &str, body: String) -> ApiAnswer {
     }
 }
 
-/// A refusal with this typed code.
 pub fn refused(status: Status, code: &str) -> ApiAnswer {
     answer(status, &[("code", quoted(code))])
 }
 
-/// A refusal with this typed code, naming what it refused, which may be the caller's own text, shown back to that caller.
 pub fn refused_naming(status: Status, code: &str, names: &str) -> ApiAnswer {
     answer(status, &[("code", quoted(code)), ("names", quoted(names))])
 }
 
-/// A refusal of a request past this limit, with this typed code, naming what went past it if the request named it, and
-/// the limit in its own words as a refusal's fields (S-POLICY-06, C-04).
 pub fn refused_past<A: Amount>(status: Status, code: &str, names: Option<&str>, limit: Limit<A>) -> ApiAnswer {
     let mut fields = vec![("code", quoted(code))];
     fields.extend(names.map(|names| ("names", quoted(names))));
     telling(status, fields, Some(&TypedRefusal::of_limit(limit)))
 }
 
-/// A refusal with this typed code and what the kernel said of it, in its own fixed words.
 pub fn refused_for(status: Status, code: &str, why: &str) -> ApiAnswer {
     answer(status, &[("code", quoted(code)), ("why", quoted(why))])
 }
 
-/// That nothing can say yet, which is no verdict on what was asked (S-AUTH-02).
 pub fn unavailable() -> ApiAnswer {
     refused(Status::Unavailable, "unavailable")
 }
 
-/// What a call failed on, in that code's one sentence and none of what failed: nothing of it committed, so it may be
-/// asked again (S-COMMIT-02).
 pub fn failed(code: FailureCode) -> ApiAnswer {
     answer(
         Status::Unavailable,
@@ -124,7 +106,6 @@ pub fn failed(code: FailureCode) -> ApiAnswer {
     )
 }
 
-/// What a caller hears of a credential the door refused.
 pub fn of_caller(refusal: CallerRefusal) -> ApiAnswer {
     let (status, code) = match refusal {
         CallerRefusal::BadSignature => (Status::NotVerified, "bad_signature"),
@@ -142,7 +123,6 @@ pub fn of_caller(refusal: CallerRefusal) -> ApiAnswer {
     refused(status, code)
 }
 
-/// What a caller hears of a platform log's refusal.
 pub fn of_platform(reason: &PlatformRefusal) -> ApiAnswer {
     match reason {
         PlatformRefusal::NotAllowed => refused(Status::NotAllowed, "not_allowed"),
@@ -157,7 +137,6 @@ pub fn of_platform(reason: &PlatformRefusal) -> ApiAnswer {
     }
 }
 
-/// A move's typed code, its status, and the spec's own words for it, if it has some. They hold no value.
 fn code_of_move(reason: &RefusedFor) -> (Status, &'static str, Option<&str>) {
     match reason {
         RefusedFor::UndeclaredAction => (Status::NotFound, "undeclared_action", None),
@@ -179,7 +158,6 @@ fn code_of_move(reason: &RefusedFor) -> (Status, &'static str, Option<&str>) {
         RefusedFor::RecordMoved => (Status::MovedPast, "record_moved", None),
         RefusedFor::PolicyRefused => (Status::NotAllowed, NOT_ALLOWED, None),
         RefusedFor::EngineError { .. } => (Status::Unavailable, "unavailable", None),
-        // A task hears this and goes on, so an answer that says it is a task that could not.
         RefusedFor::NeedsClaims { .. } => (Status::Unavailable, "unavailable", None),
         RefusedFor::DispatchTransient => (Status::Unavailable, "DispatchTransient", None),
         RefusedFor::KeyHeld { .. } => (Status::Conflict, "key_held", None),
@@ -188,14 +166,10 @@ fn code_of_move(reason: &RefusedFor) -> (Status, &'static str, Option<&str>) {
 
 const NOT_ALLOWED: &str = "not_allowed";
 
-/// Is this what the policy refused, which a caller hears whatever else stopped the step?
 pub fn by_policy(told: Option<&TypedRefusal>) -> bool {
     told.is_some_and(|told| matches!(told.refused_by, RefusedBy::NoStatement | RefusedBy::Statement { .. }))
 }
 
-/// What a caller hears of a move the kernel refused: a typed code, and what the machine says this caller may read of
-/// it. A caller the policy would not let make the move hears that it may not, whatever else stopped the step, so its
-/// code says no more of a record than its fields do.
 pub fn of_move(reason: &RefusedFor, told: Option<&TypedRefusal>) -> ApiAnswer {
     let (status, code, why) = if by_policy(told) {
         (Status::NotAllowed, NOT_ALLOWED, None)
@@ -204,7 +178,6 @@ pub fn of_move(reason: &RefusedFor, told: Option<&TypedRefusal>) -> ApiAnswer {
     };
     let mut fields = vec![("code", quoted(code))];
     fields.extend(why.map(|why| ("why", quoted(why))));
-    // The task read the holder under the caller's own door, so it names one only if the caller may read it.
     let held = if let RefusedFor::KeyHeld { key, by } = reason {
         fields.push(("key", quoted(key.as_str())));
         fields.extend(by.as_ref().map(|by| ("by", quoted(by.as_str()))));
@@ -215,7 +188,6 @@ pub fn of_move(reason: &RefusedFor, told: Option<&TypedRefusal>) -> ApiAnswer {
     telling(status, fields, told.or(held.as_ref()))
 }
 
-/// What a caller hears of a control actor's refusal.
 pub fn of_control(reason: &ControlRefusal) -> ApiAnswer {
     match reason {
         ControlRefusal::Caller | ControlRefusal::PolicyRefused => refused(Status::NotAllowed, NOT_ALLOWED),
@@ -237,7 +209,6 @@ pub fn of_control(reason: &ControlRefusal) -> ApiAnswer {
     }
 }
 
-/// An answer with these fields and what the machine says a refused caller may read.
 pub fn telling(status: Status, mut fields: Vec<(&str, String)>, told: Option<&TypedRefusal>) -> ApiAnswer {
     if let Some(told) = told {
         fields.push(("refused_by", refused_by(&told.refused_by)));
@@ -386,7 +357,6 @@ fn would_pass(pass: &WouldLetThrough) -> String {
     }
 }
 
-/// How to ask: what to post to the app's `decisions` route, as its body.
 fn how_to_ask(how: &HowToAsk) -> String {
     match how {
         HowToAsk::FileDecision { asked, record } => {

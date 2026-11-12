@@ -71,7 +71,7 @@ pub enum Reading<R> {
     Answer(Vec<u8>),
 }
 
-pub type Reads<R> = Arc<dyn Fn(&[u8]) -> Reading<R> + Send + Sync>;
+pub type Reads<R> = fn(&[u8]) -> Reading<R>;
 
 #[derive(Clone, Debug, Default)]
 pub struct Ready(Arc<(Mutex<bool>, Condvar)>);
@@ -129,7 +129,7 @@ pub type Answers<R> = Arc<dyn Fn(R) -> Pin<Box<dyn Future<Output = Vec<u8>> + Se
 async fn one_request<R>(
     connection: &mut dyn Connection,
     turns: &dyn Turns,
-    reading: &Reads<R>,
+    reading: Reads<R>,
     answering: &Answers<R>,
     (ready, not_ready): (&Ready, &[u8]),
 ) {
@@ -181,9 +181,9 @@ async fn drain_until(connection: &mut dyn Connection, turns: &dyn Turns, until: 
     }
 }
 
-pub async fn take_connections<R: Send + 'static>(
+pub async fn take_connections<R: Send + 'static, T: Turns + Clone + 'static>(
     listener: &dyn Listener,
-    turns: Arc<dyn Turns>,
+    turns: T,
     (busy, not_ready): (Arc<Vec<u8>>, Arc<Vec<u8>>),
     reading: Reads<R>,
     answering: Answers<R>,
@@ -201,11 +201,11 @@ pub async fn take_connections<R: Send + 'static>(
             continue;
         }
         out.fetch_add(1, Ordering::SeqCst);
-        let (runs_on, reading, answering, done) = (turns.clone(), reading.clone(), answering.clone(), out.clone());
+        let (runs_on, answering, done) = (turns.clone(), answering.clone(), out.clone());
         let (ready, not_ready) = (ready.clone(), not_ready.clone());
         let work = Box::pin(async move {
             let held = (&ready, not_ready.as_slice());
-            one_request(connection.as_mut(), runs_on.as_ref(), &reading, &answering, held).await;
+            one_request(connection.as_mut(), &runs_on, reading, &answering, held).await;
             connection.close();
             done.fetch_sub(1, Ordering::SeqCst);
         });
@@ -218,7 +218,7 @@ pub async fn take_connections<R: Send + 'static>(
 pub fn take_requests<R: Send + 'static>(
     address: &str,
     busy: Vec<u8>,
-    reading: impl Fn(&[u8]) -> Reading<R> + Send + Sync + 'static,
+    reading: Reads<R>,
     answering: impl Fn(R) -> Vec<u8> + Send + Sync + 'static,
 ) -> Result<(), IoFailure> {
     let listener = OsListener(TcpListener::bind(bind_address(address)).map_err(failed("binding a listener"))?);
@@ -228,7 +228,7 @@ pub fn take_requests<R: Send + 'static>(
 pub fn listen_from_now<R: Send + 'static>(
     address: &str,
     (busy, not_ready): (Vec<u8>, Vec<u8>),
-    reading: impl Fn(&[u8]) -> Reading<R> + Send + Sync + 'static,
+    reading: Reads<R>,
     answering: impl Fn(R) -> Vec<u8> + Send + Sync + 'static,
     ready: Ready,
 ) -> Result<Listening, IoFailure> {
@@ -255,11 +255,11 @@ impl Listening {
 fn take_on<R: Send + 'static>(
     listener: &OsListener,
     (busy, not_ready): (Vec<u8>, Vec<u8>),
-    reading: impl Fn(&[u8]) -> Reading<R> + Send + Sync + 'static,
+    reading: Reads<R>,
     answering: impl Fn(R) -> Vec<u8> + Send + Sync + 'static,
     ready: Ready,
 ) -> Result<(), IoFailure> {
-    let turns: Arc<dyn Turns> = Arc::new(OsTurns { began: Instant::now() });
+    let turns = OsTurns { began: Instant::now() };
     let answering = Arc::new(answering);
     let answers: Answers<R> = Arc::new(move |request| {
         let answer = answering(request);
@@ -269,7 +269,7 @@ fn take_on<R: Send + 'static>(
         listener,
         turns,
         (Arc::new(busy), Arc::new(not_ready)),
-        Arc::new(reading),
+        reading,
         answers,
         ready,
     )));
@@ -385,7 +385,7 @@ impl Connection for OsConnection {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct OsTurns {
     began: Instant,
 }
@@ -410,6 +410,21 @@ struct Unpark(Thread);
 impl Wake for Unpark {
     fn wake(self: Arc<Self>) {
         self.0.unpark();
+    }
+}
+
+/// A future run to its end on this thread, which parks between polls until its waker unparks it, as `run_here` runs
+/// one, for a future that borrows what this thread holds: a connection's shell, whose node's waits block this thread, so
+/// it is ready when polled.
+pub fn on_this_thread<T>(work: impl Future<Output = T>) -> T {
+    let mut work = core::pin::pin!(work);
+    let waker = Waker::from(Arc::new(Unpark(thread::current())));
+    let mut context = Context::from_waker(&waker);
+    loop {
+        if let Poll::Ready(done) = work.as_mut().poll(&mut context) {
+            return done;
+        }
+        thread::park();
     }
 }
 

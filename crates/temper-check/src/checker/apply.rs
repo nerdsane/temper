@@ -1,7 +1,3 @@
-//! The computed rows of the rule table: logic over clauses, equalities, quantifiers and datatypes. Each
-//! function is one row, and what the row says is what it does. Any shape it does not expect fails the
-//! step.
-
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
@@ -14,11 +10,8 @@ use super::{Arg, Why};
 
 /*@ verus! { @*/
 
-/// What a rule can read of where the step stands, besides its premises and arguments.
 pub struct Context<'a> {
-    /// The assumptions of the scopes open at this step.
     pub open_assumptions: &'a [TermId],
-    /// The facts of each lemma this step may cite, by the text of its hash.
     pub lemmas: &'a BTreeMap<alloc::string::String, Vec<TermId>>,
 }
 
@@ -26,7 +19,6 @@ pub struct Context<'a> {
 
 /*@ verus! { @*/
 
-/// The conclusion of a computed rule whose proof stands, as Lean's `Rule.conclude` gives it.
 pub fn apply_proved(
     terms: &mut Terms,
     rule: Computed,
@@ -98,8 +90,6 @@ pub fn apply_proved(
 
 /*@ } @*/
 
-// ---- clauses ----
-
 /*@ verus! { @*/
 
 /*@
@@ -109,8 +99,6 @@ use super::lean::{args_held, arg_tree, arg_trees, gives, may_run};
 use temper_step::terms::{Head, Tm, V, all_vars, distinct_vars, free_vars, has_free, sort_of, tm_and, tm_eq, tm_list, tm_not, tm_or, tm_purify, vars_of};
 @*/
 
-/// A formula's literals as a clause: `false` holds none, an `or` holds its items, and anything else is
-/// one literal.
 fn literals(terms: &Terms, clause: TermId) -> Result<Vec<TermId>, Why> /*@ named read @*/
 /*@
     requires
@@ -134,7 +122,6 @@ fn literals(terms: &Terms, clause: TermId) -> Result<Vec<TermId>, Why> /*@ named
     }
 }
 
-/// A clause from its literals: none is `false`, one is itself, and more are an `or`.
 fn clause_of(terms: &mut Terms, literals: Vec<TermId>) -> Result<TermId, Why> /*@ named made @*/
 /*@
     requires
@@ -153,7 +140,6 @@ fn clause_of(terms: &mut Terms, literals: Vec<TermId>) -> Result<TermId, Why> /*
     }
 }
 
-/// Whether this name is at this place of a list.
 fn is_name_at(names: &[NameId], at: usize, name: NameId) -> bool /*@ named found @*/
 /*@
     ensures
@@ -166,7 +152,6 @@ fn is_name_at(names: &[NameId], at: usize, name: NameId) -> bool /*@ named found
     }
 }
 
-/// The sides at this place of a list of them, which its caller has shown the list has.
 fn side_at(sides: &[(TermId, TermId)], at: usize) -> (TermId, TermId) /*@ named side @*/
 /*@
     requires
@@ -180,7 +165,6 @@ fn side_at(sides: &[(TermId, TermId)], at: usize) -> (TermId, TermId) /*@ named 
     }
 }
 
-/// The literal a clause on the polarity's side holds, and the one on the other side.
 fn pivot_sides(terms: &mut Terms, polarity_term: TermId, pivot: TermId) -> Result<(TermId, TermId), Why> /*@ named made @*/
 /*@
     requires
@@ -256,7 +240,6 @@ proof fn lemma_erase_none(ls: Seq<Tm>, l: Tm)
 }
 @*/
 
-/// A clause without one literal. A clause that is that literal, an `or` included, is left with nothing.
 fn without(terms: &Terms, clause: TermId, literal: TermId) -> Result<Vec<TermId>, Why> /*@ named left @*/
 /*@
     requires
@@ -574,7 +557,6 @@ proof fn lemma_chain_step_matches(
 }
 @*/
 
-/// A clause's literals, a clause that is the pivot itself being one literal.
 fn reading(terms: &Terms, clause: TermId, pivot: Option<TermId>) -> Result<Vec<TermId>, Why> /*@ named read @*/
 /*@
     requires
@@ -599,7 +581,6 @@ fn reading(terms: &Terms, clause: TermId, pivot: Option<TermId>) -> Result<Vec<T
     }
 }
 
-/// These ids as a set.
 fn set_of(items: &[TermId]) -> BTreeSet<TermId> /*@ named set @*/
 /*@
     ensures
@@ -646,7 +627,6 @@ fn set_of(items: &[TermId]) -> BTreeSet<TermId> /*@ named set @*/
     set
 }
 
-/// Puts these in the set, but for the one left out, and keeps a list of each that went in.
 fn gather(set: &mut BTreeSet<TermId>, added: &mut Vec<TermId>, items: &[TermId], left_out: Option<TermId>)
 /*@
     ensures
@@ -940,7 +920,6 @@ fn chain_m_resolution(terms: &mut Terms, premises: &[TermId], args: &[Arg]) -> R
         assert(whole == Some(left));
     }
     @*/
-    // The given clause must hold every literal left, read as a clause or as the one literal it is.
     let held_items = literals(terms, *concluded)?;
     let held = set_of(held_items.as_slice());
     let mut any_other = false;
@@ -1062,7 +1041,6 @@ fn and_intro(terms: &mut Terms, premises: &[TermId]) -> Result<TermId, Why> /*@ 
     Ok(terms.op(Op::And, Terms::list_of(premises))?)
 }
 
-/// `(not l0) .. (not ln)` for the items of an `and`.
 fn each_negated(terms: &mut Terms, conjunction: TermId) -> Result<Vec<TermId>, Why> /*@ named made @*/
 /*@
     requires
@@ -1151,8 +1129,6 @@ fn cnf_and_neg(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*@ named
 }
 
 /*@ } @*/
-
-// ---- equalities ----
 
 /*@ verus! { @*/
 
@@ -1271,7 +1247,6 @@ proof fn lemma_right_sides(lefts: Seq<Tm>, eqs: Seq<Tm>, rights: Seq<Tm>)
 }
 @*/
 
-/// `children` with its last items replaced by the right sides of `premises`, whose left sides they are.
 fn with_last_replaced(terms: &Terms, children: &[TermId], premises: &[TermId]) -> Result<Vec<TermId>, Why> /*@ named replaced @*/
 /*@
     requires
@@ -1452,7 +1427,6 @@ fn cong(terms: &mut Terms, premises: &[TermId], args: &[Arg], context: &Context<
     }
     @*/
     let replaced = match terms.node(*term)? {
-        // An n-ary list has `nary_cong`, and `distinct` compares all its items with each other.
         Node::Op {
             op: Op::And | Op::Or | Op::Add | Op::Mul | Op::Distinct,
             ..
@@ -1496,8 +1470,6 @@ fn cong(terms: &mut Terms, premises: &[TermId], args: &[Arg], context: &Context<
                 }
             }
             @*/
-            // An equality under a binder must hold for every value of its variables, and one that
-            // rests on an assumption about a variable holds only for the values that assumption allows.
             let mut at_var: usize = 0;
             while at_var < vars.len()
             /*@
@@ -1711,7 +1683,6 @@ fn process_scope(terms: &mut Terms, premises: &[TermId], args: &[Arg]) -> Result
         assert(before.tms(antecedents@) + Seq::<Tm>::empty() =~= before.tms(antecedents@));
     }
     @*/
-    // One antecedent stands for itself; several are an `and`.
     if antecedents.is_empty() {
         return Err(Why::SideConditionFails);
     }
@@ -1734,7 +1705,6 @@ fn process_scope(terms: &mut Terms, premises: &[TermId], args: &[Arg]) -> Result
     Ok(terms.op(Op::Implies, parts)?)
 }
 
-/// A list of one is its item, and a longer list is an `and`.
 fn and_of(terms: &mut Terms, items: Vec<TermId>) -> Result<TermId, Why> /*@ named made @*/
 /*@
     requires
@@ -1937,7 +1907,6 @@ fn distinct_values(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*@ n
 
 /*@ verus! { @*/
 
-/// A term's items under an associative, idempotent operator with an identity, as a list: repeats mean nothing here.
 fn flattened(terms: &Terms, term: TermId, op: Op, identity: TermId, depth: DepthLeft) -> Result<Vec<TermId>, Why> /*@ named found @*/
 /*@
     requires
@@ -2068,7 +2037,6 @@ proof fn lemma_flatten_take(op: Op, side: bool, ts: Seq<Tm>, n: int)
 }
 @*/
 
-/// Every one of these is among those.
 fn all_among(items: &[TermId], among: &[TermId]) -> bool /*@ named all @*/
 /*@
     ensures
@@ -2095,7 +2063,6 @@ fn all_among(items: &[TermId], among: &[TermId]) -> bool /*@ named all @*/
     true
 }
 
-/// Whether two terms, flattened through this operator and dropping its identity, hold the same items.
 fn same_items(terms: &Terms, left: TermId, right: TermId, op: Op, identity: TermId) -> Result<bool, Why> /*@ named same @*/
 /*@
     requires
@@ -2179,7 +2146,6 @@ fn aci_norm(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*@ named ma
     if !is_and && !is_or {
         return Err(Why::ArgumentsDoNotFit);
     }
-    // One side may be an item of the other's list: `(or (and a b) false)` is `(and a b)` under the `or` alone.
     let under_and = is_and && same_items(terms, left, right, Op::And, TRUE)?;
     let under_or = is_or && same_items(terms, left, right, Op::Or, FALSE)?;
     if !under_and && !under_or {
@@ -2219,9 +2185,6 @@ proof fn lemma_formula_side(terms: Terms, left: TermId, right: TermId)
 }
 @*/
 
-// ---- quantifiers ----
-
-/// `forall`'s variables and body, if `term` is one.
 fn forall_parts(terms: &Terms, term: TermId) -> Result<Option<(Vec<TermId>, TermId)>, Why> /*@ named found @*/
 /*@
     requires
@@ -2280,7 +2243,6 @@ proof fn lemma_distinct_ids(terms: Terms, vars: Seq<TermId>)
 }
 @*/
 
-/// The map that gives each of these variables its value.
 fn zip_map(vars: &[TermId], values: &[TermId]) -> BTreeMap<TermId, TermId> /*@ named map @*/
 /*@
     requires
@@ -2616,8 +2578,6 @@ proof fn lemma_renamed_list(rho: Map<V, V>, ts: Seq<Tm>, rs: Seq<Tm>)
 }
 @*/
 
-/// `term` with each bound occurrence of the variables in `map` renamed, their binders too. Renaming to
-/// a variable bound anywhere inside `term` is refused, so nothing can be captured.
 fn renamed(
     terms: &mut Terms,
     term: TermId,
@@ -2649,7 +2609,6 @@ fn renamed(
     let below = depth.deeper()?;
     let node = terms.node(term)?.copied();
     /*@ proof { assert(node.same_as(start.node_at(term))); temper_step::terms::lemma_node_copy_lifts(start, node, term); } @*/
-    // What a head over a list of parts has of them, renamed.
     let mut changed: Vec<TermId> = Vec::new();
     if let Node::Op { args, .. } | Node::Call { args, .. } = &node {
         /*@ let ghost ts = start.tms(args@); @*/
@@ -3266,7 +3225,6 @@ fn quant_var_elim_eq(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*@
     Ok(*equality)
 }
 
-/// The variables under a term's own nesting of this quantifier, the outermost first, and what they bind.
 fn merged_prenex(
     terms: &Terms,
     term: TermId,
@@ -3584,9 +3542,6 @@ fn quant_unused_vars(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*@
     Ok(*equality)
 }
 
-// ---- datatypes ----
-
-/// A constructor's selectors, by its name.
 fn selectors_of(terms: &Terms, constructor: NameId) -> Result<Vec<NameId>, Why> /*@ named found @*/
 /*@
     ensures
@@ -3618,7 +3573,6 @@ fn selectors_of(terms: &Terms, constructor: NameId) -> Result<Vec<NameId>, Why> 
     }
 }
 
-/// The constructor at the head of a term and its arguments, if there is one.
 fn constructor_term(terms: &Terms, term: TermId) -> Result<Option<(NameId, Vec<TermId>)>, Why> /*@ named found @*/
 /*@
     requires
@@ -4066,8 +4020,6 @@ fn dt_cons_eq_clash(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*@ 
     }
     Ok(*equality)
 }
-
-// ---- lemmas ----
 
 fn lemma(terms: &mut Terms, args: &[Arg], context: &Context<'_>) -> Result<TermId, Why> /*@ named made @*/
 /*@

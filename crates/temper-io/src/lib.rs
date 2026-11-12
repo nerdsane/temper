@@ -169,7 +169,34 @@ pub fn run_verus_driver(
     )
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FinishedBytes {
+    pub code: Option<i32>,
+    pub output: Vec<u8>,
+    pub errors: String,
+}
+
+pub fn run_for_bytes(program: &str, args: &[String]) -> Result<FinishedBytes, IoFailure> {
+    let (code, output, errors) = ran_under(program, args, "", &[])?;
+    Ok(FinishedBytes {
+        code,
+        output,
+        errors: String::from_utf8_lossy(&errors).into_owned(),
+    })
+}
+
 fn run_under(program: &str, args: &[String], input: &str, settings: &[(&str, &str)]) -> Result<Finished, IoFailure> {
+    let (code, output, errors) = ran_under(program, args, input, settings)?;
+    Ok(Finished {
+        code,
+        output: String::from_utf8_lossy(&output).into_owned(),
+        errors: String::from_utf8_lossy(&errors).into_owned(),
+    })
+}
+
+type Ran = (Option<i32>, Vec<u8>, Vec<u8>);
+
+fn ran_under(program: &str, args: &[String], input: &str, settings: &[(&str, &str)]) -> Result<Ran, IoFailure> {
     let doing = "running a program";
     let mut child = Command::new(program)
         .args(args)
@@ -189,9 +216,5 @@ fn run_under(program: &str, args: &[String], input: &str, settings: &[(&str, &st
     });
     let finished = child.wait_with_output().map_err(failed(doing))?;
     drop(feeder.join());
-    Ok(Finished {
-        code: finished.status.code(),
-        output: String::from_utf8_lossy(&finished.stdout).into_owned(),
-        errors: String::from_utf8_lossy(&finished.stderr).into_owned(),
-    })
+    Ok((finished.status.code(), finished.stdout, finished.stderr))
 }

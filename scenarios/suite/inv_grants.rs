@@ -50,11 +50,12 @@
 //! It fails closed (the lead's ruling, 11 November): a move it takes up and can never judge breaks it. Each of these
 //! signals something wrong: a reply that doesn't read as a move's, an actor in no scope, an actor of no app the storm
 //! loaded, no look having seen when it was sent, a request of which production's `move_of` makes no move, a write in a
-//! form this file doesn't judge (a conditional move, or one with claims granted), or a control actor's request sent to
-//! an actor that is no app's control actor. One more breaks though it can be right: an actor's log holding a record
-//! other than the move's own, as an entity group's children share their parent's actor (a guard's read of another
-//! record is the kernel's own, as for inv_door); the storm's apps make none, and an app with child records joins the
-//! storm only with a way to judge them here. The classes it leaves out, and why:
+//! form this file doesn't judge (a move under an If-Match or pinned to a bundle, or one with claims granted; a move
+//! asked of its record's set, as a node's shell asks one, is judged as the move it asks, `Heard::the_move`), or a
+//! control actor's request sent to an actor that is no app's control actor. One more breaks though it can be right: an
+//! actor's log holding a record other than the move's own, as an entity group's children share their parent's actor (a
+//! guard's read of another record is the kernel's own, as for inv_door); the storm's apps make none, and an app with
+//! child records joins the storm only with a way to judge them here. The classes it leaves out, and why:
 //! - an ask with no answer: nothing was heard of a decision, so there is nothing to hold to the door;
 //! - a move that stopped before its key was looked up (`BeforeItsKey`: its node hadn't heard its app's grants, held no
 //!   bundle, or couldn't read the log; DST-FINDINGS 185): it decided nothing;
@@ -92,7 +93,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
 use super::inv_door::{Asked, WINDOW_MS, heard_committed};
-use super::invariant::{Broken, Heard, Invariant, LogUnread, Observed, Sees, Snapshot, SpecId};
+use super::invariant::{Broken, Heard, Invariant, LogUnread, Observed, Sees, Snapshot, SpecId, plain_move};
 
 use temper_kernel::asks::Asks;
 use temper_kernel::commit::{CommitKey, CommitRecord, MoveReply, MoveRequest, RefusedFor};
@@ -120,16 +121,16 @@ pub struct Reached {
 /// What this keeps between looks, each by the clock with no skew.
 #[derive(Debug, Default)]
 struct Watched {
-    /// How many of the client's finished asks have been looked at.
+    /// How many of the client's finished asks have been looked at: they are only ever added to (`HeardLog`).
     looked: usize,
-    /// For each ask, by its place among the client's: the time of the last look before any look saw it, which it was
-    /// sent no earlier than.
-    sent_after: Vec<u64>,
-    /// For each finished ask looked at: the time of the look that first saw it end, which it ended no later than.
-    ended_by: Vec<u64>,
-    /// For each ask: the nodes that held its actor, and those that held both it and its app's control actor, at every
-    /// look from the first that saw it going on; `None` before any look did.
-    steady: Vec<Option<Steady>>,
+    /// For each ask, by its id: the time of the last look before any look saw it, which it was sent no earlier than.
+    sent_after: BTreeMap<u64, u64>,
+    /// For each finished ask looked at, by its id: the time of the look that first saw it end, which it ended no later
+    /// than.
+    ended_by: BTreeMap<u64, u64>,
+    /// For each ask going on, by its id: the nodes that held its actor, and those that held both it and its app's
+    /// control actor, at every look from the first that saw it going on; none before any look did.
+    steady: BTreeMap<u64, Steady>,
     /// The time of the last look.
     last: Option<u64>,
     /// How many looks there have been.
@@ -254,27 +255,25 @@ impl GrantsReachInTime {
         // Before the first look nothing is known of when anything was sent.
         let before = watched.last.unwrap_or_default();
         let heard = seen.heard();
-        while watched.sent_after.len() < heard.len() {
-            watched.sent_after.push(before);
-        }
-        while watched.steady.len() < heard.len() {
-            watched.steady.push(None);
+        let sent = seen.sent();
+        // Each ask no look saw before was sent after the last look: several go on at once, and one may be first seen
+        // finished.
+        for one in &sent {
+            watched.sent_after.entry(one.id).or_insert(before);
         }
         let mut asked: Vec<(Decided, bool)> = std::mem::take(&mut watched.pending)
             .into_iter()
             .map(|(decided, wait)| (decided, wait.stuck))
             .collect();
-        for at in watched.looked..heard.len() {
-            watched.ended_by.push(now);
+        for one in heard.iter().skip(watched.looked) {
+            watched.ended_by.insert(one.id, now);
             // It was answered before this look, and decided before that.
-            if let (Some(one), Some(Some(so_far))) = (heard.get(at), watched.steady.get(at)) {
-                let steady = Steady::now(&holding, &one.actor, Some(so_far));
-                watched.steady[at] = Some(steady);
-            }
-            let steady = watched.steady.get(at).cloned().flatten().unwrap_or_default();
-            if let Some(one) = heard.get(at)
-                && let TakenUp::Yes(decided) = taken_up((at, now), one, heard, &steady)?
-            {
+            let steady = watched
+                .steady
+                .remove(&one.id)
+                .map(|so_far| Steady::now(&holding, &one.actor, Some(&so_far)))
+                .unwrap_or_default();
+            if let TakenUp::Yes(decided) = taken_up(now, one, heard, &steady)? {
                 let mut decided = *decided;
                 decided.taken_at = watched.looks;
                 asked.push((decided, false));
@@ -297,17 +296,10 @@ impl GrantsReachInTime {
                 }
             }
         }
-        // The ask going on now, if one is, was sent after the last look, and who holds what is kept for it.
-        if let Some(going) = seen.sent().get(heard.len()) {
-            if watched.sent_after.len() == heard.len() {
-                watched.sent_after.push(before);
-            }
-            if watched.steady.len() == heard.len() {
-                watched.steady.push(None);
-            }
-            let so_far = watched.steady.get(heard.len()).and_then(Option::as_ref);
-            let steady = Steady::now(&holding, &going.actor, so_far);
-            watched.steady[heard.len()] = Some(steady);
+        // For each ask going on now, who holds what is kept.
+        for going in sent.get(heard.len()..).unwrap_or_default() {
+            let steady = Steady::now(&holding, &going.actor, watched.steady.get(&going.id));
+            watched.steady.insert(going.id, steady);
         }
         watched.last = Some(now);
         Ok(())
@@ -326,10 +318,10 @@ enum Rule {
 /// A move its client heard decided by the policy, as it heard it, kept as plain data until it is judged.
 #[derive(Clone, Debug)]
 struct Decided {
-    /// Its place among the client's asks.
-    at: usize,
-    /// The place of the client's first ask under its key: its own, but for a receipt.
-    first: usize,
+    /// The moment its end was heard (`Heard::ended_at`).
+    ended_at: usize,
+    /// The client's first ask under its key, by its id and the moment it was sent: its own, but for a receipt.
+    first: (u64, usize),
     /// The node that answered it.
     node: u64,
     actor: String,
@@ -359,7 +351,7 @@ enum TakenUp {
 
 /// This ask, if it is a move its client heard committed, or refused by the policy, with the rule its ask's looks put it
 /// under; `Err` where it is a move this can never judge.
-fn taken_up((at, now_ms): (usize, u64), heard: &Heard, all: &[Heard], steady: &Steady) -> Result<TakenUp, String> {
+fn taken_up(now_ms: u64, heard: &Heard, all: &[Heard], steady: &Steady) -> Result<TakenUp, String> {
     let Some(Event::Answered { node, reply, .. }) = &heard.ended else {
         return Ok(TakenUp::No);
     };
@@ -388,7 +380,7 @@ fn taken_up((at, now_ms): (usize, u64), heard: &Heard, all: &[Heard], steady: &S
         Err(_) if heard.actor == CLUSTER_LOG => return Ok(TakenUp::No),
         Err(_) => return Err(never("its actor is in no scope")),
     }
-    let Ok(request) = MoveRequest::from_bytes(&heard.body) else {
+    let Some(request) = heard.the_move() else {
         return Err(never("it is a write in a form this file doesn't judge"));
     };
     let Ok(said) = MoveReply::reflecting(reply) else {
@@ -406,14 +398,21 @@ fn taken_up((at, now_ms): (usize, u64), heard: &Heard, all: &[Heard], steady: &S
         (MoveReply::BeforeItsKey { .. }, _) => return Ok(TakenUp::No),
     };
     // A receipt's commit came of some ask under its key, sent no earlier than the client's first under it.
+    let own = (heard.id, heard.sent_at);
     let first = if replayed {
-        let under_it = |one: &Heard| {
-            one.actor == heard.actor && MoveRequest::from_bytes(&one.body).is_ok_and(|asked| asked.key == request.key)
-        };
-        let earliest = all.iter().position(under_it);
-        earliest.unwrap_or(at).min(at)
+        let under_it =
+            |one: &&Heard| one.actor == heard.actor && one.the_move().is_some_and(|asked| asked.key == request.key);
+        let earliest = all
+            .iter()
+            .filter(under_it)
+            .map(|one| (one.id, one.sent_at))
+            .min_by_key(|(_, sent)| *sent);
+        earliest.filter(|(_, sent)| *sent < own.1).unwrap_or(own)
     } else {
-        at
+        own
+    };
+    let Some(ended_at) = heard.ended_at else {
+        return Err(never("it finished with no moment its end was heard"));
     };
     let decided_here = !replayed && steady.actor.contains(node);
     let rule = if decided_here && steady.both.contains(node) {
@@ -422,7 +421,7 @@ fn taken_up((at, now_ms): (usize, u64), heard: &Heard, all: &[Heard], steady: &S
         Rule::Elsewhere
     };
     Ok(TakenUp::Yes(Box::new(Decided {
-        at,
+        ended_at,
         first,
         node: *node,
         actor: heard.actor.clone(),
@@ -598,7 +597,7 @@ fn record_log(seen: &dyn Sees, decided: &Decided, held_now: &HeldAt, last: u64) 
 
 /// The key a client's ask was sent under, if it is a move or a control request that commits under one.
 fn key_of(body: &[u8]) -> Option<String> {
-    if let Ok(request) = MoveRequest::from_bytes(body) {
+    if let Some(request) = plain_move(body) {
         return Some(request.key);
     }
     let asked = ControlRequest::from_bytes(body).ok()?;
@@ -622,7 +621,7 @@ fn judge(seen: &dyn Sees, decided: &Decided, held_now: &HeldAt, watched: &Watche
     let (Some(app), Some(control)) = (seen.app_served(&decided.actor), control_of(&decided.actor)) else {
         return Err(never("the storm loaded no app at its place"));
     };
-    let Some(&sent_after) = watched.sent_after.get(decided.first) else {
+    let Some(&sent_after) = watched.sent_after.get(&decided.first.0) else {
         return Err(never("no look saw when it was sent"));
     };
     // On the holder, the holder's own log; where that shows none now, the log of the node holding the control actor
@@ -639,10 +638,15 @@ fn judge(seen: &dyn Sees, decided: &Decided, held_now: &HeldAt, watched: &Watche
         Err((kind, why)) => return Ok(Verdict::NotYet(kind, why)),
     };
     let heard = seen.heard();
-    let least = heard_committed(heard, &control, (decided.first, sent_after, window), &watched.ended_by);
+    let least = heard_committed(
+        heard,
+        &control,
+        (decided.first.1, sent_after, window),
+        &watched.ended_by,
+    );
     // Every change the client heard committed before the move was sent, whatever the window: a log shorter than that is
     // behind, so a state the move was decided under may be missing from it.
-    let committed = heard_committed(heard, &control, (decided.first, sent_after, None), &watched.ended_by);
+    let committed = heard_committed(heard, &control, (decided.first.1, sent_after, None), &watched.ended_by);
     if control_log.len() < committed {
         let why = format!(
             "the log of {control} as served holds {} commit(s), short of the {committed} its client heard committed",
@@ -667,10 +671,15 @@ fn judge(seen: &dyn Sees, decided: &Decided, held_now: &HeldAt, watched: &Watche
     // A control commit under a key first asked after this move ended came after it was decided, and so does every one
     // after that commit; a key asked again from before it, as the quiet phase asks, proves nothing either way.
     let sent = seen.sent();
-    let (before, after) = sent.split_at(decided.at.saturating_add(1).min(sent.len()));
-    let asked_before: BTreeSet<String> = before.iter().filter_map(|one| key_of(&one.body)).collect();
-    let asked_after: BTreeSet<String> = after
+    let after_it = |one: &&&Heard| one.sent_at > decided.ended_at;
+    let asked_before: BTreeSet<String> = sent
         .iter()
+        .filter(|one| !after_it(one))
+        .filter_map(|one| key_of(&one.body))
+        .collect();
+    let asked_after: BTreeSet<String> = sent
+        .iter()
+        .filter(after_it)
         .filter_map(|one| key_of(&one.body))
         .filter(|key| !asked_before.contains(key))
         .collect();

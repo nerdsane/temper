@@ -1,9 +1,3 @@
-//! A signature growing changes nothing a command said. A run here reads a lemma's question when a step first cites it
-//! and may add a map's sort when it reads a term, where Lean's run has one signature and one list of lemmas whole before
-//! it starts. So what follows is why a command that checks under what a run had read so far checks the same under all it
-//! went on to read, and `Ledger` can hold a run to Lean's `runCommands` as it stands. It holds no code: rustc reads this
-//! file as comments.
-
 /*@ verus! { @*/
 
 /*@

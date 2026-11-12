@@ -17,7 +17,9 @@ use temper_ir::hash::bundle_hash;
 use temper_ir::kinds::action::{Action, Effect, FollowOn, ModulePaths, Sources, Target};
 use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
-use temper_ir::kinds::policy::{ActionRef, Decision, Policy, ReadFields, RecordRef, Statement, What, Who};
+use temper_ir::kinds::policy::{
+    ActionRef, AppChange, Decision, Policy, ReadFields, RecordRef, RoleRef, Statement, What, Who,
+};
 use temper_ir::kinds::principal::CallerKind;
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::kinds::{App, BundleLimit};
@@ -127,6 +129,12 @@ fn the_app() -> App {
         what,
         condition: None,
     };
+    let owner = |change: AppChange| Statement {
+        decision: Decision::Permit,
+        who: Who::Role(RoleRef(name("owner"))),
+        what: What::ChangesOfApp(change),
+        condition: None,
+    };
     let zero = || Some(Value::Int(Int::from_i128(0)));
     App {
         records: vec![Record {
@@ -144,8 +152,12 @@ fn the_app() -> App {
         }],
         policy: Policy {
             groups: vec![],
-            roles: vec![],
+            roles: vec![name("owner")],
             statements: vec![
+                owner(AppChange::Propose),
+                owner(AppChange::Deploy),
+                owner(AppChange::GiveGrant),
+                owner(AppChange::TakeGrant),
                 person(What::Moves {
                     record: RecordRef(name("Order")),
                     actions: actions.iter().map(|one| ActionRef(one.name.clone())).collect(),
