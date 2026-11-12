@@ -56,7 +56,13 @@ pub enum SeedStepError {
     /// A rule no action can affect, with what it reads, none of which a move changes.
     Vacuous { rule: String, reads: String },
     /// An action no state within the explorer's bounds enables, by its name, and that search's lines.
-    NeverEnabled { action: Option<Name>, search: Vec<String> },
+    NeverEnabled {
+        action: Option<Name>,
+        /// Its record type, where another type declares a move of that name too, so the refusal names one move (decision
+        /// 191 (o); DST findings 197). Where its name names one move, none.
+        record: Option<Name>,
+        search: Vec<String>,
+    },
     /// The app has no canonical bytes to hand the seed program.
     NoCanonicalBytes,
     /// The seed program could not be started, or its output not read: what was being done, and the system's word for
@@ -111,12 +117,17 @@ impl fmt::Display for SeedStepError {
                 out,
                 "rule {rule} is vacuous: no action can affect it, since it reads only {reads}, which no action changes"
             ),
-            Self::NeverEnabled { action, search } => write!(
-                out,
-                "action {} has no enabling state within the explorer's bounds, and no witness was given: {}",
-                action.as_ref().map_or("", Name::as_str),
-                search.join("; ")
-            ),
+            Self::NeverEnabled { action, record, search } => {
+                write!(out, "action {}", action.as_ref().map_or("", Name::as_str))?;
+                if let Some(record) = record {
+                    write!(out, " of {}", record.as_str())?;
+                }
+                write!(
+                    out,
+                    " has no enabling state within the explorer's bounds, and no witness was given: {}",
+                    search.join("; ")
+                )
+            }
             Self::NoCanonicalBytes => out.write_str("the app has no canonical bytes, so no seed could run it"),
             Self::CouldNotStart { doing, kind } => write!(out, "the seed program could not run: {doing} ({kind})"),
             Self::EndedOtherwise { code, said } => {

@@ -1280,6 +1280,21 @@ fn caller_keys(input: &InputSchema) -> impl Iterator<Item = (&Name, &Type)> {
     from_caller.map(|key| (&key.name, &key.ty))
 }
 
+/// What the search names an action by, in its facts and so in every report and in what vacuity matches: its name, or
+/// where another record type declares a move of that name too, its name and its type, so that each names one action
+/// (decision 191 (o), S-IR-05; DST findings 197). An action is never matched by its name alone.
+pub fn action_label(app: &App, action: &Action) -> String {
+    let shared = app
+        .actions
+        .iter()
+        .any(|other| other.name == action.name && other.record != action.record);
+    if shared {
+        format!("{} of {}", action.name.as_str(), action.record.as_str())
+    } else {
+        action.name.as_str().to_string()
+    }
+}
+
 /// The search's reading of the app, worked out once.
 fn facts_of(
     app: &App,
@@ -1300,7 +1315,7 @@ fn facts_of(
             action_inputs.push((index, inputs.len()));
             inputs.push(InputFacts {
                 // Words for a report's reader: no code reads this back, so it is no identifier.
-                name: format!("{} of {}", key.as_str(), action.name.as_str()),
+                name: format!("{} of {}", key.as_str(), action_label(app, action)),
                 kind: match kind_of_key(app, &compared, action, key, ty, principal, widened) {
                     // An id picks a record, so it keeps every value an id may take.
                     kind @ InputKind::Id { .. } => kind,
@@ -1317,8 +1332,12 @@ fn facts_of(
                 },
             });
         }
-        branches.push(action.name.as_str().to_string());
-        branches.push(format!("{}_refused", action.name.as_str()));
+        let label = action_label(app, action);
+        branches.push(label.clone());
+        branches.push(match label.split_once(" of ") {
+            Some((name, record)) => format!("{name}_refused of {record}"),
+            None => format!("{label}_refused"),
+        });
     }
     // Inputs of no action, so they multiply nothing, and they print as bounds with the rest.
     let one = |name: &str, value: Value| InputFacts {
@@ -1336,11 +1355,7 @@ fn facts_of(
             .map(|record| record.name.as_str().to_string())
             .collect(),
         messages: messages_of(app),
-        actions: app
-            .actions
-            .iter()
-            .map(|action| action.name.as_str().to_string())
-            .collect(),
+        actions: app.actions.iter().map(|action| action_label(app, action)).collect(),
         action_inputs,
         branches,
         inputs,
@@ -2311,6 +2326,12 @@ impl ExploreStep for AppOnTheStep {
         let record = self.app().actions.get(action).map(|action| &action.record);
         let record_type = record.and_then(|record| type_index(self.app(), record));
         record_type.is_some_and(|record_type| !instance.slots_of(record_type).is_empty())
+    }
+
+    /// The action's name as the app declares it, from the list its facts' labels are made of (`action_label`), so that
+    /// a label is only ever printed.
+    fn action_name(&self, action: usize) -> Option<Name> {
+        self.app().actions.get(action).map(|one| one.name.clone())
     }
 
     fn step(&self, state: &AppState, one_move: &AppMove, taken: &mut Taken) -> Option<AppState> {

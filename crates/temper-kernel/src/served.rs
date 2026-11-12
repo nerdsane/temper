@@ -389,6 +389,39 @@ impl ActorMachine for ServedMachine {
         false
     }
 
+    /// A machine that decides under its app's grants serves nothing on a node that has adopted none, wherever the request
+    /// came in: its start waits, its row on the board names it to its node, and whatever adopts them wakes it. It marks
+    /// its need (DST-FINDINGS 161's mark) once, on its first look, so its node asks once for this start however often it
+    /// is looked at. It asks to be woken before it looks again, so an answer adopted in between still wakes it. A control
+    /// actor decides under none, and its own start is what an ask for them waits on.
+    fn hears_its_grants(&mut self, txn: &mut impl OnNode, waiting: &core::task::Waker) -> bool {
+        let Some(grants) = self.grants.as_ref().filter(|_| !is_control_actor(txn.running())) else {
+            return true;
+        };
+        let Some(RunningScope::Actor(start)) = txn.running() else {
+            return true;
+        };
+        let start = start.runtime_name();
+        if grants.adopted().is_some() {
+            return true;
+        }
+        txn.tell_node(NodeRow::WaitsForGrants, &[]);
+        let first_look = grants.wake_when_adopted(&start, waiting);
+        if grants.adopted().is_some() {
+            return true;
+        }
+        if first_look {
+            grants.need();
+        }
+        false
+    }
+
+    fn stops_waiting_for_grants(&mut self, txn: &mut impl OnNode) {
+        if let (Some(grants), Some(RunningScope::Actor(start))) = (&self.grants, txn.running()) {
+            grants.stop_waking(&start.runtime_name());
+        }
+    }
+
     /// From here on this runs under what its node has adopted, before it decides anything. A bundle its node can't find,
     /// or that reads as no bundle, fails this app's actors alone, typed (S-TENANT-05), and never goes on under the last.
     fn follow_the_pointer(
