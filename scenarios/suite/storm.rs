@@ -5,13 +5,13 @@
 //! install path the storm has not yet heard go through: the platform making a tenant or binding its issuer, a person
 //! making an app, or proposing its bundle, each by a caller who sends it again under its key after a `503`, as a real
 //! operator does, for as long as a node promises its caller of an ask; and the platform reading the status of an app
-//! whose deploy went through, at the node that holds its control actor, until it says the app is adopted through it,
-//! each read held until the status changes. What a fault kept from going through at the
-//! start is drawn again later. The storm's own steps count from its first app installed through the front, after a
-//! setup that draws the storm's own mix of steps under the same faults for as many requests of the install path as the
-//! seed draws, as it draws the storm's length; a setup that installs nothing in that many fails the seed. A seed also
-//! draws how many of its callers' requests are in flight at once at most (`FLYING`): with one, a request step's request
-//! is answered before the next step, as a caller who waits for each answer asks; with more, a request step begins its
+//! whose deploy went through, at the node that holds its control actor or else last held it, until it says the app is
+//! adopted through it, each read held until the status changes. What a fault kept from going through at the start is
+//! drawn again later. The storm's own steps count from its first app installed through the front, after a setup that
+//! draws the storm's own mix of steps under the same faults for as many requests of the install path as the seed draws,
+//! as it draws the storm's length; a setup that installs nothing in that many fails the seed. A seed also draws how
+//! many of its callers' requests are in flight at once at most (`FLYING`): with one, a request step's request is
+//! answered before the next step, as a caller who waits for each answer asks; with more, a request step begins its
 //! request and the storm goes on, every request in flight at the nodes' fronts going on with each transition the run
 //! takes (front.rs), until as many are in flight as the seed drew, and what is still in flight at the storm's end goes
 //! on to its end before anything looks at what the storm left. Every invariant (`invariant::every`) is checked after
@@ -35,6 +35,7 @@ use crate::Ending;
 use crate::client::{Asked, Asks, To};
 use temper_ir::kinds::principal::CallerKind;
 use temper_kernel::claims::GrantedMove;
+use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::commit::{AskedOfASet, Conditional, MoveRequest};
 use temper_kernel::outcome::{WriteOutcome, write_outcome};
 use temper_kernel::start::{ConfiguredIssuer, OperatorConfig};
@@ -200,6 +201,9 @@ pub struct Judge {
     /// them.
     moves: Vec<(u64, temper_api::StatusMoved)>,
     lives_ended: Vec<u64>,
+    /// Each app's control actor, by its runtime name, with the node that last held it: where a start of it last ran or
+    /// ended.
+    pub control_held_on: BTreeMap<String, u64>,
 }
 
 impl Judge {
@@ -270,6 +274,11 @@ impl Scenario for Judge {
         }
         if let Some(node) = front::life_ended_by(event) {
             self.lives_ended.push(node);
+        }
+        if let Event::Started { node, actor, .. } | Event::StartEnded { node, actor } = event
+            && actor.strip_suffix(CONTROL_ACTOR).is_some_and(|app| app.ends_with('-'))
+        {
+            self.control_held_on.insert(actor.clone(), *node);
         }
         let (Event::Answered { node, actor, body, .. } | Event::NotAnswered { node, actor, body, .. }) = event else {
             return Ok(());
@@ -506,6 +515,7 @@ impl Run {
             told_nothing: vec![],
             moves: vec![],
             lives_ended: vec![],
+            control_held_on: BTreeMap::new(),
         };
         let mut sim = Sim::<PlatformMachine>::start(seed, options, &mut judge)
             .map_err(|failure| Ending::failed(failure.trace, failure.message))?;
@@ -758,7 +768,7 @@ impl Run {
         Ok(())
     }
 
-    /// The node that holds this made app's control actor now, if one does.
+    /// The node that holds this made app's control actor now, or else the node that last held it, if one has.
     fn control_holder(&self, tenant: usize, app: usize) -> Result<Option<To>, Failure> {
         let Some(place) = self.place_of(tenant, app)? else {
             return Ok(None);
@@ -766,7 +776,10 @@ impl Run {
         let control = place.control();
         let world = self.sim.world();
         let holder = world.nodes().into_iter().find(|view| view.actors().contains(&control));
-        Ok(holder.map(|view| To::Prefer(view.id())))
+        let node = holder
+            .map(|view| view.id())
+            .or_else(|| self.judge.control_held_on.get(&control).copied());
+        Ok(node.map(To::Prefer))
     }
 
     /// The place the kernel minted for this made tenant's app, read from the ids its answers named.
