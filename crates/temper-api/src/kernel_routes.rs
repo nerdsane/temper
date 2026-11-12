@@ -37,6 +37,7 @@ const POST: &str = "POST";
 const GRANT_OUTCOMES: &[&str] = &[
     "position",
     "bad_grant",
+    "no_change",
     "erased",
     "no_such_grant",
     "key_conflict",
