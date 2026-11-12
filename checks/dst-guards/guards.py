@@ -79,6 +79,7 @@ SEAMS = {
     "temper_io::listen::Connection": "one caller's connection to the listener",
     "temper_io::listen::Turns": "how the listener's work takes its turns, which the run's scheduler gives it",
     "temper_host::program::ProgramSeam": "a node's program's I/O and threads as it starts: its clock, listings, asks, waits, and its long-running parts begun",
+    "temper_egress::vault::Draws": "the vault's randomness, which a node's shell gives it and the seed draws here",
     "temper_api::shell::ShellsNode": "what a node's shell meets of its node while it answers one request: its clock, a nonce, waits, asks through its door and past it, its vault, the verdicts admission wrote",
     "temperd_execution::facts::NodeReads": "what a node's pointer turn reads of its own node: its clock, what its execution holds, and its store's answer to a read; the rules over them are temperd_execution::facts'",
 }

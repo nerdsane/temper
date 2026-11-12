@@ -16,6 +16,7 @@ mod inv_no_panic;
 mod inv_policy;
 mod inv_tenant;
 mod inv_timers_messages;
+mod inv_vault;
 pub mod invariant;
 mod mbt;
 mod quiet;

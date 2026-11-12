@@ -101,6 +101,11 @@ pub trait Sees {
     fn stored(&self, actor: &str) -> bool;
     /// The time on a clock with no skew.
     fn wall_ms(&self) -> u64;
+    /// What the operator's object store holds, by each object's target, as someone with access to the store reads it.
+    fn store_objects(&self) -> BTreeMap<String, Vec<u8>>;
+    /// The cluster's name each node's key table is under and the root key each was configured with, if the run told its
+    /// nodes of a vault: the operator's configuration, which a restore of the store reads it by.
+    fn vault_configured(&self) -> Option<(String, temper_kernel::seal::KeyBytes)>;
 }
 
 /// Every invariant the suite holds a run to, beside the simulator's own assertion library, which judges a run's
@@ -122,6 +127,7 @@ pub fn every() -> Vec<Box<dyn Invariant>> {
         Box::new(super::inv_modules::DoorCallsJournaledOnce::default()),
         Box::new(super::inv_modules::EachCallEndsOnce::default()),
         Box::new(super::inv_modules::SendsOnceAJournaledStart::default()),
+        Box::new(super::inv_vault::MadeKeysInTheTable),
     ]
 }
 
@@ -535,6 +541,14 @@ impl Sees for Observed<'_> {
     fn wall_ms(&self) -> u64 {
         Observed::wall_ms(self)
     }
+    fn store_objects(&self) -> BTreeMap<String, Vec<u8>> {
+        self.world.store_objects()
+    }
+    fn vault_configured(&self) -> Option<(String, temper_kernel::seal::KeyBytes)> {
+        self.world
+            .vault_configured()
+            .map(|(cluster, root)| (cluster.to_owned(), root))
+    }
 }
 
 /// What an observer saw of one node, as plain data.
@@ -600,6 +614,9 @@ pub struct Snapshot {
     /// Each actor a client asked of, with its rows as the bucket's files rebuilt them when this was taken, for the
     /// audit's look after the quiet phase (audit.rs).
     rebuilt: BTreeMap<String, BucketRows>,
+    /// What the operator's object store held, by each object's target, and the vault's configuration, if any.
+    objects: BTreeMap<String, Vec<u8>>,
+    vault: Option<(String, temper_kernel::seal::KeyBytes)>,
     wall_ms: u64,
     /// The run's seed, the transition it was taken at, and the run's trace so far, for a failure it shows.
     pub seed: u64,
@@ -693,6 +710,8 @@ impl Snapshot {
             asking: seen.asking.to_vec(),
             apps: seen.apps.to_vec(),
             served: seen.served.to_vec(),
+            objects: Sees::store_objects(seen),
+            vault: Sees::vault_configured(seen),
             wall_ms: seen.wall_ms(),
             seed,
             transition,
@@ -766,6 +785,12 @@ impl Sees for Snapshot {
     }
     fn wall_ms(&self) -> u64 {
         self.wall_ms
+    }
+    fn store_objects(&self) -> BTreeMap<String, Vec<u8>> {
+        self.objects.clone()
+    }
+    fn vault_configured(&self) -> Option<(String, temper_kernel::seal::KeyBytes)> {
+        self.vault.clone()
     }
 }
 
