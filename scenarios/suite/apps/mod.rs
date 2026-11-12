@@ -8,7 +8,9 @@
 //! production reads it, so no solver and no compiler runs in a storm. A node reads a bundle it was not started with,
 //! and its modules, from what admission journaled for that app, as temper-serve's program reads its store. The ledger
 //! (ledger.qnt), whose policy turns on a role and a state, loads the same way for inv_policy's table; the storm installs
-//! it once its grant step does.
+//! it once its grant step does. A written schedule may install one more the same way, a guarded counter (guarded.qnt: a
+//! counter whose stop takes a role, so its policy reads a grant, its verdict `guarded.verdict`), which the storm's own
+//! mix never asks of.
 use std::cell::RefCell;
 
 use temper_check::gate::{bundle_hash, bundle_of_files};
@@ -47,6 +49,10 @@ const PAGER_ARTEFACT: &str = include_str!("pager.artefact");
 const LEDGER: &str = include_str!("ledger.qnt");
 /// What the real admission program journals on the ledger's bundle.
 const LEDGER_VERDICT: &str = include_str!("ledger.verdict");
+/// The guarded counter's text.
+const GUARDED: &str = include_str!("guarded.qnt");
+/// What the real admission program journals on the guarded counter's bundle.
+const GUARDED_VERDICT: &str = include_str!("guarded.verdict");
 
 /// An app a storm can install, as the one loader made it, with what admission journals on it.
 pub struct Loaded {
@@ -84,6 +90,11 @@ pub fn pager() -> Result<Loaded, String> {
 /// The ledger, through the real generator and the one loader.
 pub fn ledger() -> Result<Loaded, String> {
     loaded(("ledger.qnt", LEDGER), &[], (LEDGER_VERDICT, &[]))
+}
+
+/// The guarded counter, through the real generator and the one loader.
+pub fn guarded() -> Result<Loaded, String> {
+    loaded(("guarded.qnt", GUARDED), &[], (GUARDED_VERDICT, &[]))
 }
 
 /// An app's text and its modules' sources, one bundle as its author proposes it, through the real generator and the one
