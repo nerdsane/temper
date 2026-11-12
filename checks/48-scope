@@ -337,8 +337,9 @@ const TXN_FNS: [(&str, &str); 1] = [(
     "let now_ms = Now :: sample ( ) . wall_ms ; let scope = running_scope ( ctx ) ; Self { ctx , scope , now_ms }",
 )];
 const SEAM_HEADER: &str = "Txn for HandlerTxn < >";
-/// How the seam sends: under the handle, by name.
-const SEAM_SEND: &str = "if let Ok ( scope ) = & self . scope { self . ctx . send ( name_under ( scope , to ) , id , body ) ; }";
+/// How the seam sends: under the handle, by name, and a send that was not written fails the move (decision 164 (v)).
+const SEAM_SEND: &str = "if let Ok ( scope ) = & self . scope { self . ctx . send ( name_under ( scope , to ) , id , body ) \
+                         . map_err ( MachineError ) ? ; } Ok ( ( ) )";
 /// The runtime's send, named nowhere else: it takes any name, another tenant's actor's included.
 const CTX_SEND: &str = "ctx . send";
 /// All a move's transaction does with its `ctx`: this one actor's epoch, database and timers, the send above, and why
