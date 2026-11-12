@@ -895,6 +895,9 @@ impl Opaque {
 
     /// What a verdict says of it, after its path.
     pub fn why(&self) -> &'static str {
+        if STOPS.contains(&self.path.as_str()) {
+            return STOPS_WHY;
+        }
         match self.home {
             Home::Core => CORE_WHY,
             Home::Std => STD_WHY,
@@ -906,6 +909,16 @@ impl Opaque {
 const CORE_WHY: &str = "core's own, as the pinned toolchain builds it; Verus reads it as some value of its type and \
                         nothing more, and it is trusted only to give the same bits on every node, by WebAssembly and \
                         NaN canonicalisation (decision 175)";
+
+/// The functions of core's that stop on some inputs, rather than return: `clamp`, on crossed or NaN bounds.
+const STOPS: &[&str] = &["f64::clamp", "f32::clamp"];
+
+/// What a verdict says of one of [`STOPS`]: it is trusted, as every other, only to give the same bits on every node, and
+/// where it stops, the module's call ends failed, as any trap does (S-MODULE-09, decision 192 (e)), with nothing answered.
+const STOPS_WHY: &str = "core's own, as the pinned toolchain builds it; Verus reads it as some value of its type and \
+                         nothing more, though on crossed or NaN bounds it stops, and then the module's call ends failed \
+                         as any trap does; it is trusted only to give the same bits on every node, by WebAssembly and \
+                         NaN canonicalisation (decisions 175 and 192 (e))";
 
 /// What a verdict says of a function of the standard library's.
 const STD_WHY: &str = "the standard library's own, as the pinned toolchain builds it for wasm32-unknown-unknown; Verus \
