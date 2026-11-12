@@ -86,7 +86,7 @@ pub const OPERATORS: [&str; 85] = [
     "utc_weekday",
 ];
 
-pub const FORMS: [&str; 10] = [
+pub const FORMS: [&str; 12] = [
     "by_module_answer",
     "by_effect_answer",
     "minted_id",
