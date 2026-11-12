@@ -1,13 +1,9 @@
-//! Reading a declaration's literal syntax, with nothing evaluated (S-IR-02). The generator and the lowering
-//! both read a form through these, so a form means one thing to both.
-
 use alloc::vec::Vec;
 
 use temper_quint_parser::{Expr, ExprKind, OperatorDefinition, Signature, Type};
 
 use crate::program::Indexed;
 
-/// A definition's literal value: `pure val <name>: T = <this>`.
 pub fn value_of<'a>(module: &Indexed<'a>, name: &str) -> Option<&'a Expr<'a>> {
     module
         .definitions
@@ -15,7 +11,6 @@ pub fn value_of<'a>(module: &Indexed<'a>, name: &str) -> Option<&'a Expr<'a>> {
         .and_then(|definition| definition.body.as_ref())
 }
 
-/// The items of a literal list: `[a, b]` or `List(a, b)`.
 pub fn list_items<'a>(expr: &'a Expr<'a>) -> Option<&'a [Expr<'a>]> {
     if let ExprKind::List(items) = &expr.kind {
         return Some(items);
@@ -28,7 +23,6 @@ pub fn list_items<'a>(expr: &'a Expr<'a>) -> Option<&'a [Expr<'a>]> {
     None
 }
 
-/// One field of a literal record: `{ label: this }`.
 pub fn field_of<'a>(expr: &'a Expr<'a>, label: &str) -> Option<&'a Expr<'a>> {
     let ExprKind::Record { spread: None, fields } = &expr.kind else {
         return None;
@@ -39,7 +33,6 @@ pub fn field_of<'a>(expr: &'a Expr<'a>, label: &str) -> Option<&'a Expr<'a>> {
         .map(|field| &field.value)
 }
 
-/// Literal text.
 pub fn text_of<'a>(expr: &Expr<'a>) -> Option<&'a str> {
     if let ExprKind::Text(text) = &expr.kind {
         return Some(text.text);
@@ -47,7 +40,6 @@ pub fn text_of<'a>(expr: &Expr<'a>) -> Option<&'a str> {
     None
 }
 
-/// A literal constructor: `Name`, or `Name(payload)`.
 pub fn constructor_of<'a>(expr: &'a Expr<'a>) -> Option<(&'a str, Option<&'a Expr<'a>>)> {
     if let ExprKind::Name(name) = &expr.kind {
         return name.as_plain().map(|plain| (plain.text, None));
@@ -62,12 +54,10 @@ pub fn constructor_of<'a>(expr: &'a Expr<'a>) -> Option<(&'a str, Option<&'a Exp
     Some((plain.text, Some(payload)))
 }
 
-/// The items of a literal list of literal text.
 pub fn texts_of<'a>(expr: &'a Expr<'a>) -> Option<Vec<&'a str>> {
     list_items(expr)?.iter().map(text_of).collect()
 }
 
-/// A definition's parameter types, in order, with the type of its result.
 pub fn annotated<'a>(definition: &'a OperatorDefinition<'a>) -> Option<(Vec<&'a Type<'a>>, &'a Type<'a>)> {
     match &definition.signature {
         Signature::Annotated { parameters, result } => Some((
@@ -82,18 +72,13 @@ pub fn annotated<'a>(definition: &'a OperatorDefinition<'a>) -> Option<(Vec<&'a 
     }
 }
 
-/// One of a record's moves, as `moves` declares it.
 pub struct MoveForm<'a> {
     pub name: &'a str,
-    /// The statuses it may start from, or none for a first move.
     pub from: Option<&'a [Expr<'a>]>,
-    /// Is it declared opening: on an absent id a first move from the record's `initial`, and on a present id
-    /// a move from `from`?
     pub opening: bool,
     pub span: temper_quint_parser::Span,
 }
 
-/// A record module's declared moves.
 pub fn moves_of<'a>(module: &Indexed<'a>) -> Option<Vec<MoveForm<'a>>> {
     let Some(moves) = value_of(module, "moves") else {
         return Some(Vec::new());
@@ -117,7 +102,6 @@ pub fn moves_of<'a>(module: &Indexed<'a>) -> Option<Vec<MoveForm<'a>>> {
     Some(found)
 }
 
-/// One timer a record module declares on a status: its name, the status as written, and the move it fires.
 #[derive(Clone, Copy, Debug)]
 pub struct StatusTimerForm<'a> {
     pub name: &'a str,
@@ -125,7 +109,6 @@ pub struct StatusTimerForm<'a> {
     pub fires: &'a str,
 }
 
-/// A record module's timers on its statuses (S-WORK-01).
 pub fn status_timers_of<'a>(module: &Indexed<'a>) -> Option<Vec<StatusTimerForm<'a>>> {
     let Some(timers) = value_of(module, "status_timers") else {
         return Some(Vec::new());
@@ -141,7 +124,6 @@ pub fn status_timers_of<'a>(module: &Indexed<'a>) -> Option<Vec<StatusTimerForm<
     Some(found)
 }
 
-/// The wire name of a record module: `record.name`, and the field that is its status.
 pub fn record_of<'a>(module: &Indexed<'a>) -> Option<(&'a str, &'a str)> {
     let record = value_of(module, "record")?;
     Some((
@@ -150,7 +132,6 @@ pub fn record_of<'a>(module: &Indexed<'a>) -> Option<(&'a str, &'a str)> {
     ))
 }
 
-/// The record a module's `ChildOf` mark names: the parent that owns it.
 pub fn parent_of<'a>(module: &Indexed<'a>) -> Option<&'a str> {
     let marks = value_of(module, "marks")?;
     list_items(marks)?.iter().find_map(|mark| match constructor_of(mark)? {

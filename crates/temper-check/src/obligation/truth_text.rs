@@ -1,11 +1,3 @@
-//! The text of what is true and false, as `sorted_terms` writes a question: not this, all of these, one of these,
-//! one of two, and whether two things are equal. Each writes the operation in the fewest words a solver reads the
-//! same way, so a question that doesn't change keeps its hash.
-//!
-//! `checks/49-core-proofs` proves each function here gives exactly the text its mark states (`not_of`, `all_are`,
-//! `any_is`, `implies_of`, `chosen_truth`). What that text means is `text_means.rs`'s, which says of each that it means
-//! what its operation means, as the reader of `checker/text.rs` reads it.
-
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
@@ -137,7 +129,6 @@ pub open spec fn texts_of(items: Seq<&str>) -> Seq<Seq<char>> {
 }
 @*/
 
-/// How many letters this text holds, which is never all a `usize` can count in a text as short as an opening.
 fn letters_of(text: &str) -> usize /*@ named count @*/
 /*@
     requires
@@ -159,7 +150,6 @@ fn letters_of(text: &str) -> usize /*@ named count @*/
     count
 }
 
-/// What is between these letters and this text's end, if it opens with them and closes a list.
 fn inside(one: &str, opening: &str, letters: usize) -> Option<String> /*@ named under @*/
 /*@
     requires
@@ -224,7 +214,6 @@ fn inside(one: &str, opening: &str, letters: usize) -> Option<String> /*@ named 
     }
 }
 
-/// Not this.
 pub fn not_text(one: &str) -> String /*@ named text @*/
 /*@
     ensures
@@ -236,7 +225,6 @@ pub fn not_text(one: &str) -> String /*@ named text @*/
     if one == "false" {
         return "true".to_string();
     }
-    // What is under one `not` is one term, since `one` is.
     /*@ proof { reveal_strlit("(not "); } @*/
     if let Some(under) = inside(one, "(not ", letters_of("(not ")) {
         return under;
@@ -248,7 +236,6 @@ pub fn not_text(one: &str) -> String /*@ named text @*/
     text
 }
 
-/// Whether one of these is this text.
 fn holds_text(kept: &[&str], item: &str) -> bool /*@ named holds @*/
 /*@
     ensures
@@ -284,7 +271,6 @@ fn holds_text(kept: &[&str], item: &str) -> bool /*@ named holds @*/
     false
 }
 
-/// A list of truth values under one operator, with its identity left out, and what settles it standing for the whole.
 fn under_one_operator(items: &[&str], word: &str, identity: &str, settles: &str) -> String /*@ named text @*/
 /*@
     ensures
@@ -384,7 +370,6 @@ fn under_one_operator(items: &[&str], word: &str, identity: &str, settles: &str)
     text
 }
 
-/// All of these.
 pub fn all_of(items: &[&str]) -> String /*@ named text @*/
 /*@
     ensures
@@ -393,7 +378,6 @@ pub fn all_of(items: &[&str]) -> String /*@ named text @*/
     under_one_operator(items, "and", "true", "false")
 }
 
-/// One of these.
 pub fn any_of(items: &[&str]) -> String /*@ named text @*/
 /*@
     ensures
@@ -402,7 +386,6 @@ pub fn any_of(items: &[&str]) -> String /*@ named text @*/
     under_one_operator(items, "or", "false", "true")
 }
 
-/// If the first, the second.
 pub fn implies_text(when: &str, then: &str) -> String /*@ named text @*/
 /*@
     ensures
@@ -414,7 +397,6 @@ pub fn implies_text(when: &str, then: &str) -> String /*@ named text @*/
     any_of(items.as_slice())
 }
 
-/// `(ite c a b)` for truth values, in the fewest words.
 pub fn choose_truth(condition: &str, then: &str, otherwise: &str) -> String /*@ named text @*/
 /*@
     ensures
@@ -623,7 +605,6 @@ pub open spec fn ite_of(condition: Seq<char>, then: Seq<char>, otherwise: Seq<ch
 }
 @*/
 
-/// The number this word says, if it is one and the checker's arithmetic holds it.
 fn number_in_word_of(text: &str) -> Option<i128> /*@ named number @*/
 /*@
     ensures
@@ -638,7 +619,6 @@ fn number_in_word_of(text: &str) -> Option<i128> /*@ named number @*/
     number_of_this_word(text)
 }
 
-/// The number this text is, if it is a literal.
 pub fn literal_number(text: &str) -> Option<i128> /*@ named number @*/
 /*@
     ensures
@@ -655,7 +635,6 @@ pub fn literal_number(text: &str) -> Option<i128> /*@ named number @*/
     number_in_word_of(text)
 }
 
-/// A digit's character.
 fn digit_character(digit: u128) -> char /*@ named letter @*/
 /*@
     requires
@@ -677,8 +656,6 @@ fn digit_character(digit: u128) -> char /*@ named letter @*/
     }
 }
 
-/// Writes a number not below zero in decimal digits: the digits past the first gathered from the last, then all of them in
-/// order, with no call to itself.
 fn push_decimal(number: u128, out: &mut String)
 /*@
     ensures
@@ -733,7 +710,6 @@ fn push_decimal(number: u128, out: &mut String)
     /*@ proof { assert(after@.take(after@.len() as int) =~= after@); } @*/
 }
 
-/// A number as the text of a literal.
 pub fn number_text(number: i128) -> String /*@ named text @*/
 /*@
     ensures
@@ -741,7 +717,6 @@ pub fn number_text(number: i128) -> String /*@ named text @*/
 @*/ {
     let mut text = String::new();
     if number < 0 {
-        // Its magnitude, which is one past what `i128` holds for the least of them.
         let Some(below) = number.checked_add(1) else {
             return text;
         };
@@ -776,7 +751,6 @@ pub fn number_text(number: i128) -> String /*@ named text @*/
     text
 }
 
-/// Whether this text holds a space.
 fn holds_a_space(text: &str) -> bool /*@ named holds @*/
 /*@
     ensures
@@ -797,7 +771,6 @@ fn holds_a_space(text: &str) -> bool /*@ named holds @*/
     false
 }
 
-/// Is this text one literal of a sum with no payload or a text's, each of which differs from any other of its sort?
 fn is_a_distinct_literal(text: &str) -> bool /*@ named literal @*/
 /*@
     ensures
@@ -806,7 +779,6 @@ fn is_a_distinct_literal(text: &str) -> bool /*@ named literal @*/
     !holds_a_space(text) && (starts_with(text, "c_") || starts_with(text, "t_"))
 }
 
-/// A call of this word on two texts.
 pub fn two_call_text(word: &str, one: &str, two: &str) -> String /*@ named text @*/
 /*@
     ensures
@@ -824,7 +796,6 @@ pub fn two_call_text(word: &str, one: &str, two: &str) -> String /*@ named text 
     text
 }
 
-/// Are these two equal, in the fewest words? `truth_valued` says they are truth values.
 pub fn equal_words(one: &str, two: &str, truth_valued: bool) -> String /*@ named text @*/
 /*@
     ensures
@@ -864,7 +835,6 @@ pub fn equal_words(one: &str, two: &str, truth_valued: bool) -> String /*@ named
     text
 }
 
-/// The answer of an operation on two numbers, if there is one that fits.
 fn worked_out_of(word: &str, a: i128, b: i128) -> Option<i128> /*@ named answer @*/
 /*@
     ensures
@@ -884,7 +854,6 @@ fn worked_out_of(word: &str, a: i128, b: i128) -> Option<i128> /*@ named answer 
     }
 }
 
-/// An operation on two numbers, as text.
 pub fn arithmetic_text(word: &str, one: &str, two: &str) -> String /*@ named text @*/
 /*@
     ensures
@@ -900,7 +869,6 @@ pub fn arithmetic_text(word: &str, one: &str, two: &str) -> String /*@ named tex
     }
 }
 
-/// A comparison of two numbers, as text.
 pub fn comparison_text(less: bool, one: &str, two: &str) -> String /*@ named text @*/
 /*@
     ensures
@@ -913,7 +881,6 @@ pub fn comparison_text(less: bool, one: &str, two: &str) -> String /*@ named tex
     two_call_text(if less { "<" } else { "<=" }, one, two)
 }
 
-/// That a count is not below zero.
 pub fn at_least_none_text(count: &str) -> String /*@ named text @*/
 /*@
     ensures
@@ -931,7 +898,6 @@ pub fn at_least_none_text(count: &str) -> String /*@ named text @*/
     }
 }
 
-/// A word on one text.
 pub fn one_call_text(word: &str, one: &str) -> String /*@ named text @*/
 /*@
     ensures
@@ -947,7 +913,6 @@ pub fn one_call_text(word: &str, one: &str) -> String /*@ named text @*/
     text
 }
 
-/// A word on these texts: alone, if there are none.
 pub fn call_text_of(word: &str, args: &[&str]) -> String /*@ named text @*/
 /*@
     ensures
@@ -1003,7 +968,6 @@ pub fn call_text_of(word: &str, args: &[&str]) -> String /*@ named text @*/
     text
 }
 
-/// Whether a value was made by this constructor.
 pub fn tester_text(constructor: &str, of: &str) -> String /*@ named text @*/
 /*@
     ensures
@@ -1024,7 +988,6 @@ pub fn tester_text(constructor: &str, of: &str) -> String /*@ named text @*/
     text
 }
 
-/// That this holds of every value of this sort, or of some value of it.
 pub fn bound_text(every: bool, name: &str, sort: &str, body: &str) -> String /*@ named text @*/
 /*@
     ensures
@@ -1052,7 +1015,6 @@ pub fn bound_text(every: bool, name: &str, sort: &str, body: &str) -> String /*@
     text
 }
 
-/// One of two values, by a condition.
 pub fn ite_text(condition: &str, then: &str, otherwise: &str) -> String /*@ named text @*/
 /*@
     ensures
@@ -1075,7 +1037,6 @@ pub fn ite_text(condition: &str, then: &str, otherwise: &str) -> String /*@ name
     text
 }
 
-/// How far apart two moments are.
 pub fn between_text(one: &str, two: &str) -> String /*@ named text @*/
 /*@
     ensures
@@ -1103,7 +1064,6 @@ pub fn between_text(one: &str, two: &str) -> String /*@ named text @*/
 
 /*@ } @*/
 
-/// Each of these, as text to read.
 pub fn as_texts(items: &[String]) -> Vec<&str> {
     items.iter().map(String::as_str).collect()
 }
