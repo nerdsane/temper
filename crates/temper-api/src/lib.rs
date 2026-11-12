@@ -90,7 +90,8 @@ use crate::refusal::{
     Status, answer, by_policy, document, failed, of_caller, of_control, of_move, of_platform, refused, refused_for,
     refused_naming, refused_past, telling, unavailable,
 };
-use crate::route::{Describing, Route, actor_of, route_of};
+use crate::route::{Describing, actor_of};
+pub use crate::route::{Route, route_of};
 pub use crate::status::{NodeAsk, NodeHeard};
 use crate::status::{StatusAsked, StatusAt};
 
@@ -2577,11 +2578,13 @@ impl Api {
     fn refused_by_version(&self, actors: &str, bundle: &str, moving: &Moving) -> Option<&'static str> {
         let held = self.held_of(actors, bundle)?;
         let app = &held.app;
-        let declared = app.action(&moving.action)?;
-        if declared.record != moving.set {
-            return Some("action_of_another_set");
+        // An action is named by its set and its name, as the path names both (S-IR-05), so a name this set doesn't
+        // declare is no move of it. One that only other sets declare is told so, and one no set does the machine refuses.
+        if app.action(&moving.set, &moving.action).is_none() {
+            let elsewhere = app.actions.iter().any(|one| one.name == moving.action);
+            return elsewhere.then_some("action_of_another_set");
         }
-        is_internal(&app.policy, &moving.action).then_some("internal_action")
+        is_internal(&app.policy, (&moving.set, &moving.action)).then_some("internal_action")
     }
 
     /// The actor a record of this set and id is in, under the version serving. A set's parents are that version's to say, and
@@ -2629,6 +2632,7 @@ impl Api {
         } = *moving;
         let made = made.then(|| record.clone());
         let asked = MoveRequest {
+            set: set.clone(),
             action: action.clone(),
             record: OpaqueId::new(record),
             input: request,
@@ -3096,6 +3100,7 @@ impl Api {
             ));
         };
         let request = MoveRequest {
+            set: asked.set.clone(),
             action: asked.action.clone(),
             record: OpaqueId::new(asked.id.clone()),
             input: asked.input.clone(),

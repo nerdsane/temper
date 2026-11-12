@@ -1,17 +1,3 @@
-//! The network at the I/O boundary: how an outbound connection is opened and carried (S-DOOR-01).
-//!
-//! In kernel code only `temper_egress::client` names this module, and `checks/43-one-way-out` holds
-//! that, so a request can't leave the kernel without passing that client's checks. The simulator stands
-//! in its own [`Network`] here, and the code above this file is the same in both. So no scenario runs
-//! [`OsNetwork`], and that check holds its `open` word for word. What takes a connection is not here:
-//! `listen.rs` in this crate is where that goes.
-//!
-//! A connection here is bytes and nothing guards them. TLS is the client's, which puts rustls on a connection
-//! this opened, so the simulator runs the same TLS over its own network (decision 143, item 12).
-//!
-//! The steps return futures so that a simulated network can leave one pending and let the seeded
-//! scheduler run other work while a call is in flight.
-
 use core::net::SocketAddr;
 use std::future::{Future, ready};
 use std::io::{BufRead, BufReader, Error, ErrorKind, Write};
@@ -21,64 +7,40 @@ use std::time::Duration;
 
 use temper_ir::limits::{Amount, Milliseconds};
 
-/// One step of a connection, still under way.
 pub type Pending<'a, T> = Pin<Box<dyn Future<Output = Result<T, NetError>> + Send + 'a>>;
 
-/// Where outbound connections go.
 pub trait Network: Send + Sync {
-    /// Every address `host` names at this moment.
     fn resolve<'a>(&'a self, host: &'a str, port: u16) -> Pending<'a, Vec<SocketAddr>>;
 
-    /// A connection to exactly this address, with nothing on it. It takes an address and not a name, so
-    /// what the caller checked is what gets dialled.
     fn open<'a>(&'a self, address: SocketAddr, within: Milliseconds) -> Pending<'a, Box<dyn Stream>>;
 }
 
-/// One open connection.
 pub trait Stream: Send {
-    /// The address this connection really reached.
     fn peer(&self) -> Result<SocketAddr, NetError>;
 
-    /// Sends all of these bytes.
     fn send<'a>(&'a mut self, bytes: &'a [u8], within: Milliseconds) -> Pending<'a, ()>;
 
-    /// The next bytes the far side sent. None at all means it has closed.
     fn receive(&mut self, within: Milliseconds) -> Pending<'_, Vec<u8>>;
 }
 
-/// Why the network did not do what was asked. This holds nothing the far side sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NetError {
-    /// The name resolves to nothing.
     NoSuchName,
-    /// Nothing took the connection.
     Refused,
-    /// A step took longer than it was given.
     TimedOut,
-    /// The connection ended under way.
     Closed,
-    /// The far side's certificate is not one this connection's trust takes for the name it asked for, so nothing
-    /// was sent on it.
     Certificate(CertificateRefused),
-    /// The far side broke TLS's rules, or ended the handshake with an alert, so nothing was sent on it.
     Handshake,
-    /// Any other failure, as the operating system names it.
     Failed(ErrorKind),
 }
 
-/// Why a far side's certificate was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CertificateRefused {
-    /// No root this connection trusts signed it, or a signature on the way there does not hold.
     Untrusted,
-    /// Its time has ended, or not yet begun, by the clock this connection reads.
     Expired,
-    /// It names other servers than the one asked for.
     OtherName,
 }
 
-/// The real network: this host's resolver and sockets. Each step is done by the time it returns, so it
-/// holds its thread until then, and whatever runs outside calls gives them a thread of their own.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct OsNetwork;
 
@@ -103,7 +65,6 @@ fn open_socket(address: SocketAddr, within: Milliseconds) -> Result<Box<dyn Stre
     }))
 }
 
-/// A socket, read through a buffer of the standard library's size.
 struct OsStream {
     reader: BufReader<TcpStream>,
 }

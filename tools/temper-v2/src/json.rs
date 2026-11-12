@@ -1,5 +1,3 @@
-//! Just enough JSON to read `cargo metadata` and write `status --json`, with std only.
-
 pub enum Json {
     Null,
     Bool,
@@ -26,7 +24,6 @@ impl Json {
         }
     }
 
-    /// The value under `key`, or null when it is missing or this is not an object.
     pub fn get(&self, key: &str) -> &Json {
         match self {
             Json::Obj(fields) => fields.iter().find(|(k, _)| k == key).map_or(&NULL, |(_, v)| v),
@@ -56,7 +53,6 @@ impl Json {
     }
 }
 
-/// `text` as a JSON string, quotes included.
 pub fn quote(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push('"');

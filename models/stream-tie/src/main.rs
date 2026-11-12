@@ -386,6 +386,8 @@ impl Real {
     /// A move of the writer's, on its holder: it sees the writes on their way, and its own goes on its way behind them.
     fn commit(&mut self, number: u8) -> Result<MoveReply, MachineError> {
         let request = MoveRequest {
+            // Open and Rename are the order's own moves (S-IR-05).
+            set: name(ORDER),
             action: name(if number == 0 { OPEN } else { RENAME }),
             record: id(THE_ORDER),
             input: vec![(TITLE.to_owned(), Value::Text(format!("title {number}").into()))],

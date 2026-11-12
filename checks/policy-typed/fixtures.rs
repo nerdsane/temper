@@ -532,6 +532,7 @@ fn request(who: &Principal, groups: &[&str], roles: &[&str], action: &str, input
         acting_for: who.acting_for().map_or(ActingFor::NoPerson, |one| ActingFor::Person(one.clone())),
         cause: Cause::Request,
         now: at_noon(),
+        set: name(NOTE),
         action: ActionRef(name(action)),
         resource: note(),
         input: input.into_iter().map(|(key, value)| (name(key), value)).collect(),

@@ -19,9 +19,10 @@ use super::orders::{
 };
 use crate::Ending;
 use std::collections::BTreeMap;
+use temper_ir::kinds::App;
 use temper_ir::kinds::principal::Cause;
 use temper_ir::schema::ServerValues;
-use temper_ir::values::{OpaqueId, Value};
+use temper_ir::values::{Name, OpaqueId, Value};
 use temper_kernel::claims::name_at_the_door;
 use temper_kernel::commit::{CommitRecord, MoveReply, MoveRequest, RefusedFor, WrittenRecord};
 use temper_sim::{Event, Failure, Request, Schedule, Sim, Step};
@@ -101,6 +102,14 @@ fn what_it_wrote(moved: &Moved) -> Vec<WrittenRecord> {
     each.collect()
 }
 
+/// The record type of this app's one action of this name, as a commit names its action by its name alone.
+fn set_of(app: &App, action: &Name) -> Option<Name> {
+    app.actions
+        .iter()
+        .find(|one| one.name == *action)
+        .map(|one| one.record.clone())
+}
+
 #[derive(Debug)]
 struct FireCheckedAtItsPosition {
     table: TransitionTable,
@@ -125,7 +134,8 @@ impl FireCheckedAtItsPosition {
 
     /// The one step for this commit, on the records the log held before it.
     fn judge(&self, actor: &str, before: &ActorRecords, commit: &CommitRecord, cause: Cause) -> Result<(), String> {
-        let Some(declared) = self.table.app().action(&commit.action) else {
+        let set = set_of(self.table.app(), &commit.action);
+        let Some(declared) = set.and_then(|set| self.table.app().action(&set, &commit.action)) else {
             return Err("its action is not this app's".to_owned());
         };
         let server = ServerValues {
@@ -141,6 +151,7 @@ impl FireCheckedAtItsPosition {
             return Err(format!("no record this run asks or tells is named {actor} at the door"));
         };
         let one = Move {
+            set: declared.record.clone(),
             action: commit.action.clone(),
             record: record.clone(),
             input,

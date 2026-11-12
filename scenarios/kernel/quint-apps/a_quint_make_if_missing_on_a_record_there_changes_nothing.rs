@@ -54,6 +54,7 @@ fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), 
     let close = scripted_on(
         &actor("Venue", VENUE),
         VENUE,
+        "Venue",
         "close_venue",
         vec![],
         "script-close-hall",

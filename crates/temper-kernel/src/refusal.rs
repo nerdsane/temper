@@ -771,8 +771,9 @@ fn who_it_lets_through(app: &App, covers: impl Fn(&What) -> bool) -> Vec<LetThro
     who
 }
 
-fn permits_this_move(what: &What, action: &Name) -> bool {
-    matches!(what, What::Moves { actions, .. } if actions.iter().any(|one| one.0 == *action))
+/// A statement names a move by its record type and its name (S-IR-05).
+fn permits_this_move(what: &What, (set, action): (&Name, &Name)) -> bool {
+    matches!(what, What::Moves { record, actions } if record.0 == *set && actions.iter().any(|one| one.0 == *action))
 }
 
 fn permits_this_read(what: &What, record: &Name) -> bool {
@@ -897,7 +898,7 @@ pub(crate) fn of_move(
     input: Option<&InputRefusal>,
 ) -> Option<TypedRefusal> {
     let action = &asked.action;
-    let declared = app.action(action);
+    let declared = app.action(&asked.set, action);
     let statuses = || match declared.map(|one| &one.sources) {
         Some(Sources::Statuses(statuses) | Sources::Opening(statuses)) => statuses.clone(),
         Some(Sources::Absent) | None => Vec::new(),
@@ -909,7 +910,7 @@ pub(crate) fn of_move(
     let may_not_make_it = said.is_some_and(|said| *said != DecidedBy::Permit);
     if tells_of_the_record(reason) && may_not_make_it {
         return Some(on_policy(who_it_lets_through(app, |what| {
-            permits_this_move(what, action)
+            permits_this_move(what, (&asked.set, action))
         })));
     }
     let effect = |effect: &Name| RefusedBy::Effect {
@@ -924,7 +925,9 @@ pub(crate) fn of_move(
         RefusedFor::PolicyRefused if said == Some(&DecidedBy::Permit) => {
             on_policy(who_may_read_its_guard(app, declared))
         }
-        RefusedFor::PolicyRefused => on_policy(who_it_lets_through(app, |what| permits_this_move(what, action))),
+        RefusedFor::PolicyRefused => on_policy(who_it_lets_through(app, |what| {
+            permits_this_move(what, (&asked.set, action))
+        })),
         RefusedFor::UndeclaredAction => by_a_declaration(
             RefusedBy::Undeclared { action: action.clone() },
             WouldLetThrough::Nothing,

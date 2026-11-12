@@ -362,7 +362,7 @@ impl CedarDoor {
             input: Some(&request.input),
         };
         let values = asked.values()?;
-        let action = compiled.types.action(&request.action.0);
+        let action = compiled.types.action(&request.set, &request.action.0);
         self.afford(compiled.work(&action, values))?;
         let (principal, context, entities) = asked.parts(&compiled.types).ok_or(Undecided::RequestUnbuilt)?;
         let resource = compiled.types.record(&request.resource.record, &request.resource.id);

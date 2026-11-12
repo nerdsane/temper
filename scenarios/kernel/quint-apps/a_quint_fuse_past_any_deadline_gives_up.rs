@@ -24,7 +24,13 @@ const MOST_MINUTES: u64 = 180;
 
 fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), Failure> {
     let length = Value::Milliseconds(Int::from_i128(PAST_ANY_DEADLINE_MS));
-    let light = scripted(FUSE, "light", vec![("length".to_owned(), length)], "script-light");
+    let light = scripted(
+        FUSE,
+        "Fuse",
+        "light",
+        vec![("length".to_owned(), length)],
+        "script-light",
+    );
     let reply = ask(sim, run, seed, &light)?;
     committed(sim, seed, "light", &reply)?;
     let up: Vec<u64> = sim.world().nodes().iter().map(NodeView::id).collect();
