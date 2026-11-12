@@ -87,12 +87,27 @@ pub fn settle(run: &mut Run) -> Result<(), Failure> {
             ),
         ));
     }
-    within(
-        run,
-        bound,
-        "a request of the install path the storm left with no answer had not gone through",
-        Run::install_the_rest,
-    )?;
+    // Each request of the install path the storm left goes through within its own bound, one at a time in its order, as
+    // its caller sends it again under its key. One that goes through may bring the next (an app's deploy after its make),
+    // which has its own bound in turn. The whole of it is held to one bound for each request it waited on, so it can
+    // take no longer than its requests' bounds together.
+    let began = run.sim.world().elapsed_ms();
+    let mut waited_on: u64 = 0;
+    while run.installs_pending() > 0 {
+        within(
+            run,
+            bound,
+            "a request of the install path the storm left with no answer had not gone through",
+            Run::install_the_first,
+        )?;
+        waited_on = waited_on.saturating_add(1);
+        if run.sim.world().elapsed_ms() > began.saturating_add(bound.saturating_mul(waited_on)) {
+            return Err(broke(
+                run,
+                format!("the install path's {waited_on} requests took longer than {bound} ms each, the faults stopped"),
+            ));
+        }
+    }
     for heard in run.open() {
         let request = heard.request();
         let said = format!(

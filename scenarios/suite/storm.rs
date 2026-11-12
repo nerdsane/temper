@@ -225,7 +225,7 @@ pub struct Judge {
     /// Each app's control actor, by its runtime name, with the hash of the bundle its app was loaded under there.
     pub served: Vec<(String, String)>,
     /// Which of `heard` a node's shell asked, for a request at its front (front.rs): its caller asks again by sending its
-    /// request again under its key, as the install path does (`Run::install_the_rest`), not by the shell's ask.
+    /// request again under its key, as the install path does (`Run::install_the_first`), not by the shell's ask.
     pub by_a_shell: Vec<usize>,
     /// Which of `heard` are a storm move's own asks whose caller the front told nothing (a 503, or no answer): the move
     /// is open to its caller whatever the shell heard of it, so the quiet phase asks it again under its key.
@@ -1435,7 +1435,7 @@ impl Run {
     /// Each keyed ask a caller made at a node's door whose last try ended with no answer, or with one that stopped before
     /// its key was looked up: it may have run, or nothing was heard of it (DST findings 185); and each storm move's ask
     /// whose caller the front told nothing (`told_nothing`). A node's shell's ask for a request at its front is its
-    /// caller's request's, which that caller sends again under its key (`install_the_rest`).
+    /// caller's request's, which that caller sends again under its key (`install_the_first`).
     #[must_use]
     pub fn open(&self) -> Vec<Heard> {
         let (by_a_shell, told_nothing) = (&self.judge.by_a_shell, &self.judge.told_nothing);
@@ -1447,11 +1447,19 @@ impl Run {
         open.map(|(_, heard)| heard.clone()).collect()
     }
 
-    /// Each request of the install path not yet gone through, sent again under its key, once each, in its order: whether
-    /// none is left. Its caller asks again by its request, as a real operator does.
-    pub fn install_the_rest(&mut self) -> Result<bool, Failure> {
-        self.found()?;
-        Ok(self.pending.is_empty())
+    /// The first request of the install path not yet gone through, sent again under its key, once: whether it went
+    /// through, or none is left. Its caller asks again by its request, as a real operator does.
+    pub fn install_the_first(&mut self) -> Result<bool, Failure> {
+        if self.pending.is_empty() {
+            return Ok(true);
+        }
+        self.install(0)
+    }
+
+    /// How many requests of the install path have not yet gone through.
+    #[must_use]
+    pub const fn installs_pending(&self) -> usize {
+        self.pending.len()
     }
 
     /// A keyed write this actor's app takes, under a key of its own: its own rules may refuse it, which is an answer.
@@ -1481,7 +1489,7 @@ impl Run {
 
     /// Each actor one of the storm's callers has asked of at a node's door, each of which decides a write once the
     /// faults stop (quiet.rs). A node's shell's asks for a request at its front are its caller's request's, which goes
-    /// through once the faults stop (`install_the_rest`).
+    /// through once the faults stop (`install_the_first`).
     #[must_use]
     pub fn actors(&self) -> &[String] {
         &self.callers
