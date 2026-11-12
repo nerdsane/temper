@@ -995,29 +995,24 @@ pub struct ModuleToolPaths {
 }
 
 impl ModuleToolPaths {
-    /// The paths of the tools beside these: Verus's macro, driver and solver in its directory, and the toolchain's
-    /// libraries beside rustc's `bin`.
-    pub fn beside(verus: &str, rustc: &str, module_compile: &str) -> Self {
-        let (verus_directory, rustc_directory) = (directory_of(verus), directory_of(rustc));
+    /// The paths of the tools beside these, each of Verus and rustc as the search path found it, its file and the
+    /// directory that holds it: Verus's macro, driver and solver in its directory, and the toolchain's libraries beside
+    /// rustc's `bin`.
+    pub fn beside(
+        (verus, verus_directory): (&str, &str),
+        (rustc, rustc_directory): (&str, &str),
+        module_compile: &str,
+    ) -> Self {
         Self {
             verus: verus.to_string(),
             rustc: rustc.to_string(),
-            verus_macros: macros_beside(&verus_directory),
+            verus_macros: macros_beside(verus_directory),
             rust_verify: format!("{verus_directory}/rust_verify"),
             verus_z3: format!("{verus_directory}/z3"),
             toolchain_libraries: format!("{rustc_directory}/../lib"),
             module_compile: module_compile.to_string(),
         }
     }
-}
-
-/// The directory a tool's file is in, `.` for a bare name: what runs beside the tool is there. Only the I/O crate may
-/// name `std::path` (41-crate-graph), and a directory that comes with each tool's path waits on a check's file that
-/// only Sesh's words change (48-typed-ids, `work/admission-tools-held`), so this is main's split for now.
-fn directory_of(file: &str) -> String {
-    file.rsplit_once('/')
-        .map_or(".", |(directory, _)| directory)
-        .to_string()
 }
 
 /// The macro in the directory of a Verus.
