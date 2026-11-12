@@ -1,6 +1,6 @@
 # Results of grants-held
 
-Every run below ran on workspace-temper-v2-7 through `ws-run`, on 11 November 2026 on the evening of 11 November New York (after the platform's built-in grants, decision 192 (d)),
+Every run below ran on workspace-temper-v2-7 through `ws-run`, on 11 November 2026 on 11 November 2026, finishing at 7:45 pm New York (the log's time, by `TZ=America/New_York`),
 at commit `7955324fe` on `work/owners-spec-tie` (this model as committed, with only `README.md` and this file changed
 since), with an address-space cap (`ulimit -v 12000000`) on a machine other work was sharing, so the seconds are only a guide.
 Every search ran to its end; none stopped. `checks/models-of-the-rest/results.txt`'s rows for this model were taken from the
