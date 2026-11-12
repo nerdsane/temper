@@ -4982,8 +4982,8 @@ impl<M: MakesMachine> Sim<M> {
                         .filter_map(|name| mint_running(name).ok())
                         .collect()
                 };
-                let mono_ms = self.cluster.mono_ms(*node);
-                asks.extend(grants.wanted(mono_ms, held, waiting).into_iter().map(|ask| (*node, ask)));
+                let wanted = grants.wanted(self.cluster.mono_ms(*node), held, waiting);
+                asks.extend(wanted.into_iter().map(|ask| (*node, ask)));
             }
         }
         for (node, ask) in asks {

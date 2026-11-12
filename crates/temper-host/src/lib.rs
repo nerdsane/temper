@@ -209,7 +209,8 @@ impl FindsTables for AtItsTime<'_> {
         self.0.grants_of(app, wants)
     }
     fn grants_in_their_window(&self, app: &ScopeHandle<AppScope>) -> bool {
-        self.0.grants.as_ref().is_none_or(|grants| grants.in_window(app, self.1))
+        let grants = self.0.grants.as_ref();
+        grants.is_none_or(|grants| grants.in_window(app, self.1))
     }
 }
 
