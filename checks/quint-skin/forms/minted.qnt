@@ -1,7 +1,8 @@
 // What `checks/49-quint-forms` works out of a make's id, through the real loader, the real step and the kernel's own
 // delivery: the maker's own id, and an id it leaves to the kernel by `minted_id`, called and as a method, which the step
 // plans by the type it makes and the sender's commit mints from that make's stored key (decisions 174 and 191 (p)). A
-// shelf under a desk's id makes a note under a minted id too, which its type keeps apart from the desk's.
+// shelf under a desk's id makes a note under its own id and one under a minted id, at the steps the desk's are, so only its
+// type keeps its minted id apart from the desk's. A note may be written again once it is there.
 module note_record {
   import temper.* from "./temper"
 
@@ -12,9 +13,11 @@ module note_record {
   type Ask = NoAsks
   type WriteIn = { line: int }
   pure val record: RecordDecl = { name: "Note", status: "status" }
-  pure val moves: List[MoveDecl[NoteStatus]] = [{ name: "write", from: FirstMove }]
+  pure val moves: List[MoveDecl[NoteStatus]] = [{ name: "write", from: FirstMove }, { name: "rewrite", from: Statuses([Written]) }]
   pure def write_guard(i: WriteIn, c: Ctx): bool = true
   pure def write_apply(i: WriteIn, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { status: Written, line: i.line }, follow: [] }
+  pure def rewrite_guard(t: Row, i: WriteIn, c: Ctx): bool = true
+  pure def rewrite_apply(t: Row, i: WriteIn, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, line: i.line }, follow: [] }
 }
 
 module desk_record {
@@ -53,7 +56,10 @@ module shelf_record {
   pure def stock_guard(i: NoInput, c: Ctx): bool = true
   pure def stock_apply(i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = {
     next: { status: Stocked },
-    follow: [Make({ record: "Note", id: minted_id(c), msg: DoWrite({ line: 4 }), paths: no_paths })],
+    follow: [
+      Make({ record: "Note", id: own_id(c), msg: DoWrite({ line: 4 }), paths: no_paths }),
+      Make({ record: "Note", id: minted_id(c), msg: DoWrite({ line: 5 }), paths: no_paths }),
+    ],
   }
 }
 

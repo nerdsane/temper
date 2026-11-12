@@ -554,9 +554,10 @@ impl MoveWatch for BothReadings {
 /// the position and the step, worked out here apart from the commit. Its wake-up sends each to the id that make's stored
 /// key mints, of the type its commit stored, the two apart and apart from the own id's, and a second holder reading the
 /// same log, under a bundle that calls the note a card, sends them to the same notes. A shelf under the desk's id, asked
-/// under the same key at the same position, mints apart from the desk. A caller's first move under an id of the minted
-/// form is refused as an id no record can have, and one under a plain id, or under an id that starts as the minted form
-/// does and isn't one, is not.
+/// under the same key at the same position, mints at the same step apart from the desk, by its type alone. A caller's
+/// first move under an id of the minted form is refused as an id no record can have, and one under a plain id, or under
+/// an id that starts as the minted form does and isn't one (too short, or upper-case hex), is not; a later move on an
+/// absent id of the minted form is not found, as any later move on an absent record is.
 fn the_minted_id(dir: &Path, answered: &mut BTreeSet<&'static str>, broken: &mut Vec<String>) {
     let read = fs::read_to_string(dir.join("forms/minted.qnt")).map_err(|why| why.to_string());
     let written = read.and_then(|text| generate_marked_part(&text).map_err(|why| format!("{why:?}")));
@@ -690,10 +691,16 @@ fn the_minted_ids_delivered(table: &TransitionTable, another: &TransitionTable) 
     let stocked = shelf.handle(&request("stock", "d-1", Vec::new()).to_bytes().map_err(|why| why.0)?, &mut shelves);
     let stocked = MoveReply::from_bytes(&stocked.map_err(|why| why.0)?).map_err(|why| why.0)?;
     let shelved = shelves.commit_at(0).map_err(|why| why.0)?;
-    let shelf_minted = shelved.follow_on_keys.first().map(minted_id).transpose().map_err(|why| format!("{why:?}"))?;
-    if !matches!(stocked, MoveReply::Applied { .. }) || shelf_minted.is_none() || shelf_minted.as_ref() == Some(&minted[0]) {
+    // The shelf's minted make is its step 1, as the desk's first is, so only the sender's type tells the two apart.
+    let shelf_minted = shelved.follow_on_keys.get(1).map(minted_id).transpose().map_err(|why| format!("{why:?}"))?;
+    let shelf_is_minted = matches!(shelved.follow_ons.get(1), Some(Planned::MakeMinted { .. }));
+    if !matches!(stocked, MoveReply::Applied { .. })
+        || !shelf_is_minted
+        || shelf_minted.is_none()
+        || shelf_minted.as_ref() == Some(&minted[0])
+    {
         return Err(format!(
-            "the shelf d-1's first move, under the desk's key at the desk's position, answered {stocked:?} and minted {shelf_minted:?}, and the desk minted {:?}: one id of two types must mint apart",
+            "the shelf d-1's first move, under the desk's key at the desk's position, answered {stocked:?} and minted {shelf_minted:?} at step 1, and the desk minted {:?} at step 1: one id of two types must mint apart",
             minted[0]
         ));
     }
@@ -705,13 +712,31 @@ fn the_minted_ids_delivered(table: &TransitionTable, another: &TransitionTable) 
     let refused = MoveReply::from_bytes(&note.handle(&asked, &mut notes).map_err(|why| why.0)?).map_err(|why| why.0)?;
     let asked = request("write", "n-plain", line.clone()).to_bytes().map_err(|why| why.0)?;
     let taken = MoveReply::from_bytes(&note.handle(&asked, &mut notes).map_err(|why| why.0)?).map_err(|why| why.0)?;
-    let mut tildes = Rows::default();
-    let asked = request("write", "~ab", line).to_bytes().map_err(|why| why.0)?;
-    let short = MoveReply::from_bytes(&note.handle(&asked, &mut tildes).map_err(|why| why.0)?).map_err(|why| why.0)?;
-    match (&refused, &taken, &short) {
-        (MoveReply::Refused { reason: RefusedFor::InvalidId }, MoveReply::Applied { .. }, MoveReply::Applied { .. }) => Ok(()),
+    let hex = minted[0].as_str().len().saturating_sub(1);
+    let not_the_form = [
+        "~ab".to_string(),
+        format!("~{}", "a".repeat(hex.saturating_sub(1))),
+        format!("~{}", "a".repeat(hex.saturating_add(1))),
+        format!("~{}", "AB".repeat(hex / 2)),
+    ];
+    let mut others = Vec::new();
+    for id in &not_the_form {
+        let mut rows = Rows::default();
+        let asked = request("write", id, line.clone()).to_bytes().map_err(|why| why.0)?;
+        others.push(MoveReply::from_bytes(&note.handle(&asked, &mut rows).map_err(|why| why.0)?).map_err(|why| why.0)?);
+    }
+    let mut absent = Rows::default();
+    let asked = request("rewrite", &forged, line).to_bytes().map_err(|why| why.0)?;
+    let later = MoveReply::from_bytes(&note.handle(&asked, &mut absent).map_err(|why| why.0)?).map_err(|why| why.0)?;
+    let others_applied = others.iter().all(|one| matches!(one, MoveReply::Applied { .. }));
+    match (&refused, &taken, &later) {
+        (MoveReply::Refused { reason: RefusedFor::InvalidId }, MoveReply::Applied { .. }, MoveReply::Refused { reason: RefusedFor::NoSuchRecord })
+            if others_applied =>
+        {
+            Ok(())
+        }
         _ => Err(format!(
-            "a caller's first move under {forged}, of the minted form, answered {refused:?}, one under a plain id {taken:?}, and one under ~ab, which is not of that form, {short:?}; by hand the first is refused as an invalid id and the others applied"
+            "a caller's first move under {forged}, of the minted form, answered {refused:?}, one under a plain id {taken:?}, ones under {not_the_form:?}, which are not of that form, {others:?}, and a later move on the absent {forged} {later:?}; by hand the first is refused as an invalid id, the plain and the not-the-form ones applied and the later one not found"
         )),
     }
 }
