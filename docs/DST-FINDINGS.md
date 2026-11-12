@@ -893,6 +893,16 @@ This record starts from what was written down by 9 November, so some details are
   - **An ask with no answer.** `due()` moves the time when the ask goes out, so an ask that finds no answer leaves its node on the older grants for another 10 s. Under message loss the bound is not kept.
   - **Apps found as the node runs.** Once one has been heard, it is asked before a request no more, the same fault as this one. In serve its mark of a confirmed commit is lost too, since a new following is made each call.
 
+## 184. A node started no outside work for an app it found in its store as it ran, so that app's module calls and destination calls never ran
+
+- **Scenario:** the suite's `a_storm_holds_every_invariant`, its quiet phase's wait for every module call a held actor's log asked (scenarios/suite/quiet.rs, `inv_modules::every_call_has_an_outcome`), with the calling-module fixture `scenarios/suite/apps/pager.qnt` installed through the front after the nodes boot. RED-SEEDS at RED-SHA.
+- **Found at:** 81c29172d, by reading, while wiring the suite's module seam (DST findings 184 was reserved then). The code is older: outside work has taken its app list once, at a node's start, since it was built.
+- **Found by:** (b) reading; then shown by DST, the quiet phase's wait failing on main.
+- **Wrong:** S-WORK-07 and S-MODULE-11 say a node runs the outside work of the actors it holds: a module call after its commit, a destination call by its journaled attempt. `temper-serve` loaded an app's modules (`AppModules::load`) and started its outside work (`OutsideWork::new`) only for the apps named on its command line (`bundles_of`). An app a node found in its store as it ran (`stored_in`, `BundleStore.read`) was served IR alone: its actors moved, its commits asked calls and effects, and nothing on any node ran them, so each record waited where its move left it. The simulator's nodes did the same, from `Options::modules` and `Options::outside`'s doors. Every app installed through the front after boot was such an app.
+- **Where:** our code: `temper-serve`'s `bundles_of` and `outside::start`; `temper_host::node_task::OutsideWork::new`.
+- **Fixed:** this push. A node's program keeps, for this life, the bundle it found of each app in its store (`temper_host::modules::FoundBundles`, kept by the app's handle in `Given`, written by `table_in`). Its outside work, on a confirmed commit of an actor of an app it has no work for, reads that app's verdict's module lines and artefacts beside it (`temper_host::modules::found_app`, `artefacts_named`, `ModulesStore`), and if it has outside work, loads its modules through the seam (`NodeSeam::load_app`) and starts its work (`OutsideWork::finding_others_by`), once a life for each bundle. Serve and the simulated node both take this one path; serve's own `artefacts_named` is the shared one. GREEN-SEEDS.
+- **Still open:** a newer bundle of an app whose work has started here does not replace its doors or modules until the node's next life (NOT-WIRED).
+
 ## 185. A write under its caller's key whose try never ran, or stopped before its key was looked up, was answered failed, though an earlier try under its key had committed
 
 - **Scenario:** the suite's storm, `a_storm_holds_every_invariant`, under the suite's audit (scenarios/suite/audit.rs, rule B: "a refused or failed write committed nothing").
