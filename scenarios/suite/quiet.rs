@@ -15,9 +15,11 @@
 //! - every node's start of each actor it holds has ended, ready or failed for a reason it states (S-CLUSTER-03);
 //! - last, every arming live in its holder's log that is due by then and the longest timer an app the storm loaded
 //!   declares (its widest skew past it) fires or is cancelled (S-WORK-02: since 7 November the runtime delivers a due
-//!   timer at least once, section 0), so the run's clock passes each arming's due time, within that timer and the
-//!   bound. A timer whose length the loader did not leave as a count of milliseconds, a cron's, has no such bound, and
-//!   fails here. An arming live in a log no node holds is not seen, nor one compaction took.
+//!   timer at least once, section 0), and the run's clock passes each such arming's due time, live or not, by a lease
+//!   and the widest skew, so an arming cancelled or replaced comes due before the run's end too, and a fire of it is
+//!   seen (fires_only_live_armings), within that timer and the bound. A timer whose length the loader did not leave as
+//!   a count of milliseconds, a cron's, has no such bound, and fails here. An arming in a log no node holds is not
+//!   seen, nor one compaction took.
 //!
 //! A storm that asked nothing has nothing to hold here, and fails. A node that is up and wedged fails here, by what it
 //! did not do.
@@ -136,12 +138,15 @@ pub fn settle(run: &mut Run) -> Result<(), Failure> {
         .wall_ms()
         .saturating_add(longest)
         .saturating_add(WIDEST_SKEW_MS);
+    // Each due time passed by a lease and the widest skew, on a clock with no skew: by then a holder whose clock is
+    // that far behind has had a lease to deliver what came due.
+    let past = WIDEST_SKEW_MS.saturating_add(run.sim.lease_ms());
     let unended = format!(
-        "an arming live in its holder's log, due by the longest timer an app declares ({longest} ms) from here, had \
-         neither fired nor been cancelled"
+        "an arming in its holder's log, due by the longest timer an app declares ({longest} ms) from here, was still \
+         live, or its due time not passed by {past} ms"
     );
     within(run, longest.saturating_add(bound), &unended, |run| {
-        Ok(run.observed(|seen| none_due_by(seen, due_by)))
+        Ok(run.observed(|seen| every_due_passed(seen, due_by, past)))
     })?;
     Ok(())
 }
@@ -192,25 +197,36 @@ fn longest_timer_ms(run: &Run) -> Result<u64, String> {
     Ok(longest)
 }
 
-/// No arming live in a log a node holds is due by `due_by`, on a clock with no skew, each node's log of each actor it
-/// holds read as it serves it. A holder whose log does not read now, its read failed or no log of it shown (a handler
-/// has its database open), shows nothing ended, so it is read again; an arming due at a time that does not read as
-/// milliseconds is due at once (`live_armings_due`).
-fn none_due_by(seen: &Observed<'_>, due_by: u64) -> bool {
+/// Of each arming due by `due_by` in a log a node holds, on a clock with no skew, none is live and the clock has passed
+/// its due time by `past`, ended or not: an arming cancelled or replaced comes due too, so a fire of it that should not
+/// be, which fires_only_live_armings breaks on, comes before the run's end. Each node's log of each actor it holds is
+/// read as it serves it. A holder whose log does not read now, its read failed or no log of it shown (a handler has its
+/// database open), shows nothing ended, so it is read again; an arming due at a time that does not read as
+/// milliseconds is due at once (`armings_due`).
+fn every_due_passed(seen: &Observed<'_>, due_by: u64, past: u64) -> bool {
+    let now = seen.wall_ms();
     seen.nodes().into_iter().all(|node| {
         seen.holding(node)
             .iter()
             .all(|actor| match seen.served_log(node, actor) {
-                Ok(Some(log)) => live_armings_due(&log).into_iter().all(|due| due > due_by),
+                Ok(Some(log)) => {
+                    let (live, every) = armings_due(&log);
+                    live.into_iter().all(|due| due > due_by)
+                        && every
+                            .into_iter()
+                            .all(|due| due > due_by || now >= due.saturating_add(past))
+                }
                 Ok(None) | Err(_) => false,
             })
     })
 }
 
-/// When each arming this log holds live is due: an applied commit that arms a timer replaces its arming before, one
-/// that cancels it ends it, and a fire or a give-up that names an arming (`fired` and `caused_by`) ends that arming,
-/// refused or not. A due time that does not read as milliseconds is due at once.
-fn live_armings_due(log: &ServedLog) -> Vec<u64> {
+/// When each arming this log holds live is due, and when each arming it holds is, live or not: an applied commit that
+/// arms a timer replaces its arming before, one that cancels it ends it, and a fire or a give-up that names an arming
+/// (`fired` and `caused_by`) ends that arming, refused or not. A due time that does not read as milliseconds is due at
+/// once.
+fn armings_due(log: &ServedLog) -> (Vec<u64>, Vec<u64>) {
+    let mut every = vec![];
     let mut live: BTreeMap<&Name, (u64, u64)> = BTreeMap::new();
     for (_, commit) in log {
         if let (Some(timer), Some(armed)) = (&commit.fired, commit.caused_by)
@@ -228,7 +244,9 @@ fn live_armings_due(log: &ServedLog) -> Vec<u64> {
                         Value::Time(Time(ms)) => ms.small().and_then(|ms| u64::try_from(ms).ok()),
                         _ => None,
                     };
-                    live.insert(timer, (commit.position, due.unwrap_or_default()));
+                    let due = due.unwrap_or_default();
+                    every.push(due);
+                    live.insert(timer, (commit.position, due));
                 }
                 Planned::CancelTimer { timer } => {
                     live.remove(timer);
@@ -237,7 +255,7 @@ fn live_armings_due(log: &ServedLog) -> Vec<u64> {
             }
         }
     }
-    live.into_values().map(|(_, due)| due).collect()
+    (live.into_values().map(|(_, due)| due).collect(), every)
 }
 
 /// Each node up says of each actor it holds that its start has ended: ready, or failed for a reason it states, not
