@@ -26,7 +26,9 @@ use temper_io::{make_directories, run_verus_driver, run_with_input, write_text};
 use temper_ir::errors::LimitReached;
 use temper_ir::hash::Hash;
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
-use temper_ir::limits::{Count, DepthLeft, MODULE_FLAT_PARAMETERS, MODULE_TOOL_SAID_CHARACTERS, RECURSION};
+use temper_ir::limits::{
+    Count, DepthLeft, MODULE_FLAT_PARAMETERS, MODULE_TOOL_SAID_CHARACTERS, MODULE_VERUS_RUNS, RECURSION,
+};
 use temper_ir::values::{Name, Type};
 
 use crate::opaque_core::{StandIn, asked_in, stand_ins_text};
@@ -1215,22 +1217,18 @@ fn verus_over(
     Ok(Some((refused, format!("{}\n{}", finished.errors, finished.output))))
 }
 
-/// The most times Verus runs over one module: each run past the first gives it at least one more stand-in of core's or
-/// alloc's it declared, and a module's calls of theirs are all named by the first run but those of what the stand-ins
-/// themselves take and give.
-const MOST_VERUS_RUNS: usize = 8;
-
 /// Verus over a module's generated file, again with each stand-in of core's and alloc's it declares for a call of the
 /// source's, until it proves all it was given (decision 197 (a), [`crate::opaque_core`]): the stand-ins it was given, or
 /// its refusal. A run that names one admission gives no stand-in for, or that gives no stand-in it was not given before,
-/// or the last run, ends in a refusal.
+/// or the last run `MODULE_VERUS_RUNS` allows, ends in a refusal.
 fn prove_given(
     contract: &ModuleContract,
     source: &str,
     (tools, proof_at, directory): (&ModuleToolPaths, &str, &str),
 ) -> Result<Vec<StandIn>, ModuleStepFailed> {
     let mut given: BTreeSet<StandIn> = BTreeSet::new();
-    for _ in 0..MOST_VERUS_RUNS {
+    let runs = MODULE_VERUS_RUNS.value().0;
+    for _ in 0..runs {
         let held: Vec<StandIn> = given.iter().cloned().collect();
         write_text(proof_at, &proof_file_given(contract, source, &held)?)
             .map_err(|failure| could_not_run("admission", &failure))?;
@@ -1251,7 +1249,7 @@ fn prove_given(
     Err(ModuleStepFailed::Refused {
         tool: "verus",
         would_not: "prove it",
-        said: format!("it was given stand-ins of core's and alloc's {MOST_VERUS_RUNS} times and still asked for more"),
+        said: format!("it was given stand-ins of core's and alloc's {runs} times and still asked for more"),
     })
 }
 
