@@ -604,6 +604,15 @@ impl Run {
             _ => return Ok(false),
         };
         let heard = self.at_a_door((method, &path), &key, &signer, &body)?;
+        eprintln!(
+            "install-diag t={} {is:?} {method} {path} -> {:?} {}",
+            self.sim.world().elapsed_ms(),
+            heard.as_ref().map(|answer| answer.status),
+            heard.as_ref().map_or_else(String::new, |answer| String::from_utf8_lossy(
+                &answer.body[..answer.body.len().min(400)]
+            )
+            .into_owned())
+        );
         self.last_install_heard = heard.as_ref().map(|answer| answer.status);
         let Some(answer) = heard else {
             return Ok(false);
