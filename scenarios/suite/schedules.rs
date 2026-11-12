@@ -271,6 +271,12 @@ fn bump(run: &Run, seed: u64, counter: &str, key: &str) -> Result<Request, Failu
 fn decided_on(run: &mut Run, seed: u64, node: u64, counter: &str, write: (&str, &Request)) -> Result<u64, Missed> {
     let (key, request) = write;
     run.send_now(node, request)?;
+    // The write goes in at the node's front, whose answer comes when the shell's own bound runs out, so its upload may
+    // have landed by then: with none of it still on its way there is no upload to hold, and no race was placed.
+    if upload_of(run, node, counter).is_empty() {
+        let said = format!("node {node}'s upload of the write under {key} had landed before it could be held");
+        return Err(not_placed(run, seed, counter, said));
+    }
     holding_the_upload(run, seed, node, counter)?;
     let logs = served(run, seed, counter)?;
     let log = logs.iter().find(|(serving, _)| *serving == node).map(|(_, log)| log);

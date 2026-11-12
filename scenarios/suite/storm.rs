@@ -24,6 +24,7 @@ use crate::client::{self, Asked, Asks, To};
 use temper_ir::kinds::principal::CallerKind;
 use temper_kernel::claims::GrantedMove;
 use temper_kernel::commit::{AskedOfASet, Conditional, MoveRequest};
+use temper_kernel::outcome::{WriteOutcome, write_outcome};
 use temper_kernel::start::{ConfiguredIssuer, OperatorConfig};
 
 /// How many nodes a seed's cluster has, each as likely: a storm draw.
@@ -636,7 +637,7 @@ impl Run {
         let (path, key, signer, body) = self.at_its_front(request)?;
         let before = self.judge.heard.len();
         let answer = self.at_the_front(to, &path, &key, signer.as_ref(), &body)?;
-        Ok(self.the_callers(request, (before, to), answer.as_ref()))
+        self.the_callers(request, (before, to), answer.as_ref())
     }
 
     /// What a caller's request is at a node's front: its path, its key, who signs it, and its body. A caller's move goes
@@ -690,14 +691,41 @@ impl Run {
     /// The shell's asks of this request's record since `before`, which are the caller's move as the kernel heard it: they
     /// are the storm's own asks, which the quiet phase asks again by this request, under its key, if none was answered.
     /// What the caller was told is the front's answer: a 503, or no answer at all, told it nothing of its move, whatever
-    /// the shell heard of it, so the storm holds that move unanswered, and its quiet phase asks it again.
+    /// the shell heard of it, so the storm holds that move unanswered, and its quiet phase asks it again. Any other answer
+    /// is held to what the shell heard last of the move: a 200 is a receipt at the position the kernel committed it at,
+    /// and a receipt the kernel gave is told as one, so a front that tells its caller other than its kernel said fails.
     fn the_callers(
         &mut self,
         request: &Request,
         (before, to): (usize, To),
         answer: Option<&temper_api::ApiAnswer>,
-    ) -> Asked {
+    ) -> Result<Asked, Failure> {
         let told = answer.is_some_and(|answer| !front::unavailable(answer));
+        if let Some(answer) = answer.filter(|_| told) {
+            let last = (before..self.judge.heard.len())
+                .rev()
+                .filter_map(|at| self.judge.heard.get(at))
+                .find(|heard| heard.actor == request.actor);
+            let committed_at = last
+                .and_then(|heard| {
+                    let (actor, ended) = heard.ended.as_ref()?.call_ended()?;
+                    Some(write_outcome(actor, heard.is, ended))
+                })
+                .and_then(|outcome| match outcome {
+                    WriteOutcome::Committed { receipt } => Some(receipt.position),
+                    _ => None,
+                });
+            let told_at = front::done(answer).then(|| position_told(answer));
+            if told_at != committed_at.map(Some) {
+                return Err(self.failed(format!(
+                    "{}'s move was told {} {} by the front, where its shell heard {}",
+                    request.actor,
+                    answer.status,
+                    String::from_utf8_lossy(&answer.body),
+                    committed_at.map_or_else(|| "no receipt".to_owned(), |at| format!("a receipt at {at}"))
+                )));
+            }
+        }
         let mut ended = None;
         for at in before..self.judge.heard.len() {
             let Some(heard) = self.judge.heard.get_mut(at) else {
@@ -712,9 +740,9 @@ impl Run {
                 }
             }
         }
-        Asked {
+        Ok(Asked {
             ended: if told { ended } else { None },
-        }
+        })
     }
 
     /// One step a schedule names.
@@ -732,7 +760,7 @@ impl Run {
         let credential = signer.map(|signer| signer.signed(self.sim.world().elapsed_ms()));
         let http = front::post(&path, &key, credential.as_deref(), &body);
         let answer = front::http((&mut self.sim, &mut self.judge), &mut self.front, node, &http)?;
-        self.the_callers(request, (before, To::Prefer(node)), Some(&answer));
+        self.the_callers(request, (before, To::Prefer(node)), Some(&answer))?;
         Ok(())
     }
 
@@ -1037,6 +1065,15 @@ fn move_of(body: &[u8]) -> Option<MoveRequest> {
     AskedOfASet::from_bytes(body)
         .ok()
         .and_then(|asked| move_of(&asked.asked))
+}
+
+/// The log position a move's 200 names (`"position": <n>`), as temper-api answers a receipt.
+fn position_told(answer: &temper_api::ApiAnswer) -> Option<u64> {
+    let body = std::str::from_utf8(&answer.body).ok()?;
+    let key = r#""position""#;
+    let after = &body[body.find(key)?.saturating_add(key.len())..];
+    let digits = after.trim_start().strip_prefix(':')?.trim_start();
+    digits[..digits.find(|c: char| !c.is_ascii_digit()).unwrap_or(digits.len())].parse().ok()
 }
 
 /// An answer that says its try stopped before its key was looked up, which settles nothing of the ask (DST findings 185).
