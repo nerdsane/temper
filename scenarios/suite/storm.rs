@@ -365,15 +365,6 @@ impl Run {
         open.cloned().collect()
     }
 
-    /// A written schedule's caller wrote to this actor, a record of this type and id in the app at this place: the
-    /// quiet phase asks it to decide a write too (`a_write`), as it asks each actor the storm's own callers wrote to.
-    pub fn wrote(&mut self, actor: &str, (place, set, record): (Place, &str, &str)) {
-        if !self.written.iter().any(|(name, _)| name == actor) {
-            self.written
-                .push((actor.to_owned(), (place, set.to_owned(), record.to_owned())));
-        }
-    }
-
     /// A keyed write this actor's app takes, under a key of its own: its own rules may refuse it, which is an answer.
     pub fn a_write(&mut self, actor: &str) -> Option<Request> {
         self.asked = self.asked.saturating_add(1);
@@ -469,11 +460,17 @@ impl Run {
             }
         };
         let request = apps::a_move(place, (set, &record), (action, input), principal, &key).ok()?;
-        if !self.written.iter().any(|(name, _)| *name == request.actor) {
-            self.written
-                .push((request.actor.clone(), (place, set.to_owned(), record)));
-        }
+        self.wrote(&request.actor, (place, set, &record));
         Some(request)
+    }
+
+    /// This actor kept among those a caller has written to, by its app's place, its record's type and its id, so that the
+    /// quiet phase asks it a write of its own: the storm's requests keep theirs so, and a written schedule's.
+    pub fn wrote(&mut self, actor: &str, (place, set, record): (Place, &str, &str)) {
+        if !self.written.iter().any(|(name, _)| name == actor) {
+            self.written
+                .push((actor.to_owned(), (place, set.to_owned(), record.to_owned())));
+        }
     }
 
     /// One of the storm's tenants, each as likely.
