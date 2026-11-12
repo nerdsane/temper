@@ -1,10 +1,3 @@
-//! The IR's typed statements as Cedar's own policies, built from Cedar's syntax tree (S-POLICY-02).
-//!
-//! No policy here passes through text. A statement's actions, groups and roles become typed entity ids. What its
-//! condition means is `temper_step::interpret::cedar_form`'s, and this makes Cedar's node from each node of that, adding
-//! nothing. What Cedar has no form for, a statement can still name: that part reads a key no request holds, so the
-//! statement errors when it is reached, and an error ends the move as an engine error rather than skipping the
-//! statement (S-AUTH-11).
 use cedar_policy_core::ast as cedar;
 
 use temper_ir::hash::sha256;
@@ -19,23 +12,15 @@ use temper_step::interpret::cedar_form::{
     CedarForm, CedarTwo, PAYLOAD, PERSON, RESOURCE, VARIANT, forbidden_as_of_kind, form_of,
 };
 
-/// A key no context holds. Reading it is an evaluation error, which is what a part of a statement Cedar has no
-/// form for must be.
 const NO_FORM_IN_CEDAR: &str = "no_form_in_cedar";
 
-/// The one id of the app's owners.
 const OWNERS: &str = "owners";
-/// The one id of what an agent of no known kind is in.
 const NO_AGENT_KIND: &str = "unknown";
-/// What a map's entry holds.
 const KEY: &str = "key";
 const VALUE: &str = "value";
-/// What a blob's value holds.
 const HASH: &str = "hash";
 const SIZE: &str = "size";
 
-/// The entity types of a request and a statement, none named by an app. A principal's type lives in the platform
-/// namespace and a record's in the app's, so a principal and a record never have one id, whatever a type is called.
 #[derive(Clone, Debug)]
 pub struct Types {
     person: cedar::EntityType,
@@ -62,7 +47,6 @@ pub struct Types {
 }
 
 impl Types {
-    /// These fixed names are all Cedar is ever asked to read, since it can make a type's name no other way.
     pub fn new() -> Option<Self> {
         let of = |name: &str| name.parse::<cedar::EntityType>().ok();
         Some(Self {
@@ -104,12 +88,10 @@ impl Types {
         uid(self.of_kind(kind), id.as_str())
     }
 
-    /// What an agent of this kind is in (S-AUTH-08). Only the principal's own entity says so.
     pub fn agent_kind(&self, kind: &Name) -> cedar::EntityUID {
         uid(&self.agent_kind, kind.as_str())
     }
 
-    /// What an agent no list says the kind of is in.
     pub fn no_agent_kind(&self) -> cedar::EntityUID {
         uid(&self.no_agent_kind, NO_AGENT_KIND)
     }
@@ -118,7 +100,6 @@ impl Types {
         uid(&self.user, id.as_str())
     }
 
-    /// The one typed value that means no person is behind a move.
     pub fn no_person(&self) -> cedar::EntityUID {
         uid(&self.no_person, PERSON)
     }
@@ -135,44 +116,34 @@ impl Types {
         uid(&self.cause, word)
     }
 
-    /// An action's one id: its record type and the name the IR declares it by there, since two types may each declare
-    /// an action of one name (S-IR-05). A name holds no `/`, so no two actions share one.
     pub fn action(&self, record: &Name, action: &Name) -> cedar::EntityUID {
         uid(&self.action, &in_two(record, action.as_str()))
     }
 
-    /// The read of one field of one record type, as an action of its own.
     pub fn read_of(&self, record: &Name, field: &str) -> cedar::EntityUID {
         uid(&self.read, &in_two(record, field))
     }
 
-    /// A record's id, its type's name part of it. A name holds no `/`, so no two records share one.
     pub fn record(&self, record: &Name, id: &OpaqueId) -> cedar::EntityUID {
         uid(&self.record, &in_two(record, id.as_str()))
     }
 
-    /// The read of one part of the app, as an action of its own.
     pub fn read_of_part(&self, part: AppPart) -> cedar::EntityUID {
         uid(&self.read_part, part.name().as_str())
     }
 
-    /// One part of the app, as what a read of it is about.
     pub fn part(&self, part: AppPart) -> cedar::EntityUID {
         uid(&self.part, part.name().as_str())
     }
 
-    /// One change to the app, as an action of its own. Its type is its own, so no app's action, read or part has its
-    /// id, whatever the app names them.
     pub fn change_of_app(&self, change: AppChange) -> cedar::EntityUID {
         uid(&self.change_of_app, change.name().as_str())
     }
 
-    /// The app itself, as what a change of it is about.
     pub fn the_app(&self) -> cedar::EntityUID {
         uid(&self.itself, "app")
     }
 
-    /// What a principal is in when a grant makes it one of the app's owners.
     pub fn owners(&self) -> cedar::EntityUID {
         uid(&self.owners, OWNERS)
     }
@@ -194,8 +165,6 @@ fn uid(of: &cedar::EntityType, id: &str) -> cedar::EntityUID {
     cedar::EntityUID::from_components(of.clone(), cedar::Eid::new(id), None)
 }
 
-/// Each key with its value, where Cedar can hold the value. One it can't stays out, so a statement that reads it
-/// errors, and one that reads something else still decides.
 pub fn attributes<'a>(
     types: &Types,
     values: impl Iterator<Item = (&'a Name, &'a Value)>,
@@ -205,13 +174,11 @@ pub fn attributes<'a>(
     held.collect()
 }
 
-/// A restricted record of these pairs, or none if a key repeats, which no caller here allows.
 pub fn record_of<K: AsRef<str>>(pairs: Vec<(K, cedar::RestrictedExpr)>) -> Option<cedar::RestrictedExpr> {
     let fields = pairs.into_iter().map(|(key, value)| (key.as_ref().into(), value));
     cedar::RestrictedExpr::record(fields).ok()
 }
 
-/// A value as Cedar holds it, or none when it can't: a number past its 64 bits, anywhere inside.
 pub fn value_of(types: &Types, value: &Value, depth: DepthLeft) -> Option<cedar::RestrictedExpr> {
     let below = depth.deeper().ok()?;
     let each = |part: &Value| value_of(types, part, below.child());
@@ -236,8 +203,6 @@ pub fn value_of(types: &Types, value: &Value, depth: DepthLeft) -> Option<cedar:
             }
             record_of(pairs)?
         }
-        // Cedar's sets have no order and hold nothing twice, so a list is a record by position, and two lists
-        // are equal just when they are item by item.
         Value::List(items) => {
             let mut pairs = Vec::new();
             for (at, item) in items.iter().enumerate() {
@@ -274,7 +239,6 @@ fn principal_uid(types: &Types, who: &Principal) -> cedar::EntityUID {
     types.principal(who.kind(), who.id())
 }
 
-/// The number Cedar's integers hold, if they hold it. The IR's have no bound and theirs have 64 bits.
 fn long_of(int: &Int) -> Option<i64> {
     let magnitude = int.magnitude().iter().try_fold(0_i128, |total, byte| {
         total.checked_mul(256)?.checked_add(i128::from(*byte))
@@ -299,8 +263,6 @@ fn no_form_in_cedar() -> cedar::Expr {
     in_context(NO_FORM_IN_CEDAR)
 }
 
-/// Cedar's node for each node of what a condition says, and nothing more. A record that repeats a key, or an empty
-/// join, can't come from the step, and if one did it would end as what has no form, not as a value.
 fn expr_of(types: &Types, form: CedarForm<'_>, depth: DepthLeft) -> cedar::Expr {
     let Ok(below) = depth.deeper() else {
         return no_form_in_cedar();
@@ -370,13 +332,9 @@ fn joined(
         .map_or_else(no_form_in_cedar, |first| each.fold(first, join))
 }
 
-/// What a condition says of the record a request is about, as its form has it: a condition's form names the request's
-/// `resource` in the context only to read what a record holds, and an id is the request's own, so naming that says
-/// nothing of the record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OfTheRecord {
     pub reads_it: bool,
-    /// A part of it has no form, which is never dropped.
     pub has_no_form: bool,
 }
 
@@ -415,7 +373,6 @@ pub fn of_the_record(condition: &Expr) -> OfTheRecord {
     said
 }
 
-/// How many actions of Cedar's a statement covers, and how many nodes its condition has.
 #[derive(Clone, Debug)]
 pub struct Weight {
     pub covers: Vec<cedar::EntityUID>,
@@ -432,8 +389,6 @@ fn nodes_of(condition: Option<&Expr>) -> u64 {
     nodes
 }
 
-/// The Cedar actions a statement covers. A read's cover is each field it lets through, so what it leaves out it
-/// withholds, and reading every field is said by the statement and known from the record's own declaration.
 fn covers(types: &Types, app: &App, statement: &Statement) -> Vec<cedar::EntityUID> {
     match &statement.what {
         What::Moves { record, actions } => actions
@@ -460,16 +415,10 @@ fn covers(types: &Types, app: &App, statement: &Statement) -> Vec<cedar::EntityU
     }
 }
 
-/// What a forbid of an agent's kind says of its caller.
 fn the_kind_forbidden(types: &Types, kind: &Name) -> cedar::Expr {
     expr_of(types, forbidden_as_of_kind(kind), DepthLeft::of(RECURSION))
 }
 
-/// The library's built-in statements, which sit under every app's own (S-POLICY-02, S-POLICY-09): they permit the
-/// platform to give and take any grant the bundle declares, to delete the app, to hold it (S-EVOLVE-15), to read its
-/// status (S-CLUSTER-07) and to write its vault keys. They name no role an app declares, and a forbid among the app's
-/// own statements overrides any of them, as any forbid overrides a permit. The one built-in no statement can say, a
-/// person's write of their own per-user key, is the door's (`CedarDoor::change_permitted`).
 pub fn built_in_statements() -> Vec<Statement> {
     let the_platform = |what| Statement {
         decision: Decision::Permit,
@@ -487,7 +436,6 @@ pub fn built_in_statements() -> Vec<Statement> {
     ]
 }
 
-/// One statement as Cedar's policy, under its name, and what it weighs.
 pub fn policy_of(
     types: &Types,
     app: &App,
@@ -520,7 +468,6 @@ pub fn policy_of(
         Who::Owners => cedar::PrincipalConstraint::is_in(types.owners().into()),
         Who::ImportedApp(alias) => match app.import(alias) {
             Some(import) => cedar::PrincipalConstraint::is_eq(types.principal(CallerKind::App, &import.app_id).into()),
-            // The loader refuses this, and a statement that can't say who it means is never skipped.
             None => {
                 says = Some(no_form_in_cedar());
                 cedar::PrincipalConstraint::any()
@@ -545,9 +492,6 @@ pub fn policy_of(
     Ok((policy, weight))
 }
 
-/// A statement's stable name, worked out from what it says and scoped by the tenant and app serving it, so moving it
-/// keeps its name, changing what it says gives it a new one, and the same words in two apps are two statements
-/// (S-POLICY-01). An engine error names only this.
 pub fn statement_name(serving_in: &str, statement: &Statement) -> String {
     let says = format!("{serving_in}\n{statement:?}");
     format!("statement_{}", sha256(says.as_bytes()).hex())

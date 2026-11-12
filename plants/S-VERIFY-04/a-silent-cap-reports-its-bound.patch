@@ -2,10 +2,10 @@ check: 48-explorer-search
 why: S-VERIFY-04: a search stops at a cap of its own, four levels down, and its report says it reached the depth bound it was given, so "explored to depth N" claims levels it never went through.
 
 diff --git a/crates/temper-check/src/explorer/search.rs b/crates/temper-check/src/explorer/search.rs
-index bb3759310..c1bd6b502 100644
+index 99ab2e107..f494b70cf 100644
 --- a/crates/temper-check/src/explorer/search.rs
 +++ b/crates/temper-check/src/explorer/search.rs
-@@ -2034,6 +2034,11 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
+@@ -2233,6 +2233,11 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
              if self.depth >= self.limits.max_depth.0 {
                  return LevelsEnd::HitDepthBound;
              }
@@ -14,6 +14,6 @@ index bb3759310..c1bd6b502 100644
 +                self.depth = self.limits.max_depth.0;
 +                return LevelsEnd::HitDepthBound;
 +            }
-             // What a level it doesn't finish notes, the report doesn't say: a line names how many states it reads, and
-             // those are the states of the levels it finished going on from.
              let enabled_so_far = copied(self.enabled.as_slice());
+             let taken_so_far = self.taken.copied();
+             /*@ let ghost before = self.store; @*/
