@@ -488,12 +488,15 @@ impl Future for Until {
     }
 }
 
+/// A vault's carry-out under way, as `NodeVault::carrying` gives it.
+type CarriedOut = Pin<Box<dyn Future<Output = bool>>>;
+
 /// A shell's carry-out on its node's vault, under way: over, not carried out, once the node's life that kept that
 /// vault has ended, the time a node promises an ask has passed, or the run, asked for a transition, took none.
 struct Carrying {
     book: Rc<RefCell<Book>>,
     node: u64,
-    carrying: Option<(NodeVault, Pin<Box<dyn Future<Output = bool>>>)>,
+    carrying: Option<(NodeVault, CarriedOut)>,
     until_ms: u64,
     stalls: u64,
 }
