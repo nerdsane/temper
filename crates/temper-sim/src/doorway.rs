@@ -120,7 +120,7 @@ impl<R: Send + 'static> Doorway<R> {
             changes: 0,
         }));
         let listener = SimListener { door: door.clone() };
-        let turns: Arc<dyn Turns> = Arc::new(SimTurns { door: door.clone() });
+        let turns = SimTurns { door: door.clone() };
         let asks_of = door.clone();
         let answering: Answers<R> = Arc::new(move |request| {
             let ticket = {
@@ -384,6 +384,13 @@ impl<R> Future for Receiving<R> {
 /// The doorway's scheduler and clock: a connection's work runs on its turns, and its time is the run's.
 struct SimTurns<R> {
     door: Arc<Mutex<Door<R>>>,
+}
+
+/// Each connection's work holds its own, on the one door.
+impl<R> Clone for SimTurns<R> {
+    fn clone(&self) -> Self {
+        Self { door: self.door.clone() }
+    }
 }
 
 impl<R: Send + 'static> Turns for SimTurns<R> {
