@@ -532,6 +532,8 @@ pub fn check_cmd() -> Result<bool> {
     broken.extend(broken_lists);
     let (approval_cases, broken_approvals) = push::approval_cases();
     broken.extend(broken_approvals);
+    let (touched_cases, broken_touched) = crate::touched_cases();
+    broken.extend(broken_touched);
 
     for line in &broken {
         println!("ledger-check: {line}");
@@ -540,7 +542,8 @@ pub fn check_cmd() -> Result<bool> {
         println!(
             "ledger-check: ok ({} IDs, {} covers lines, {} cases of the rules of red, {sample_cases} of a sample, \
              {suite_cases} of the suite's invariants, {plant_cases} of the plant runner's, {invariant_cases} of dst's \
-             lists, {list_cases} of push's lists, {approval_cases} of push's approvals)",
+             lists, {list_cases} of push's lists, {approval_cases} of push's approvals, {touched_cases} of check's \
+             touched-by)",
             ids.len(),
             decls.len(),
             red_cases.ran
