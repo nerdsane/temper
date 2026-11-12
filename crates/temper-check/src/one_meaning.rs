@@ -116,6 +116,19 @@ fn read_follow_on(reader: &mut Evaluator<'_>, planned: &Planned<TermId>) -> Resu
             paths: paths.clone(),
             if_missing: *if_missing,
         },
+        Planned::MakeMinted {
+            record,
+            action,
+            input,
+            paths,
+            if_missing,
+        } => Planned::MakeMinted {
+            record: record.clone(),
+            action: action.clone(),
+            input: read_all(reader, input)?,
+            paths: paths.clone(),
+            if_missing: *if_missing,
+        },
         Planned::Grant {
             gives,
             holder,
@@ -136,12 +149,33 @@ fn read_follow_on(reader: &mut Evaluator<'_>, planned: &Planned<TermId>) -> Resu
     })
 }
 
-/// What the formula's variables hold on this move: the records before it, its id and what the kernel handed it.
+/// What the formula's variables hold on this move: the records before it, its id and what the kernel handed it. No
+/// message caused it, so it has no sender: a move a message caused is [`values_of_the_message_move`]'s.
 pub fn values_of_the_move(
     over_terms: &OverTerms,
     tables: &Tables<Value>,
     one: &Move,
     id: Value,
+) -> BTreeMap<TermId, Value> {
+    values_handed(over_terms, tables, one, id, None)
+}
+
+/// The same of a move a message caused, the kernel having handed it this sender (decision 191 (j)).
+pub fn values_of_the_message_move(
+    over_terms: &OverTerms,
+    tables: &Tables<Value>,
+    (one, sender): (&Move, &Value),
+    id: Value,
+) -> BTreeMap<TermId, Value> {
+    values_handed(over_terms, tables, one, id, Some(sender))
+}
+
+fn values_handed(
+    over_terms: &OverTerms,
+    tables: &Tables<Value>,
+    one: &Move,
+    id: Value,
+    sender: Option<&Value>,
 ) -> BTreeMap<TermId, Value> {
     let mut assigned = BTreeMap::new();
     for (record, var) in &over_terms.tables {
@@ -151,7 +185,7 @@ pub fn values_of_the_move(
     }
     assigned.insert(over_terms.id, id);
     for (var, fact) in over_terms.side.facts() {
-        if let Some(value) = fact.on(one) {
+        if let Some(value) = fact.on(one, sender) {
             assigned.insert(*var, value);
         }
     }
@@ -160,19 +194,20 @@ pub fn values_of_the_move(
 
 /// Reads the formula on a move's values: its conditions in order, then what it leaves. A run over terms keeps every
 /// follow-on that happens only on a condition, with that condition beside it, so each whose condition is false on
-/// these values is left out, as the step over values leaves it out.
+/// these values is left out, as the step over values leaves it out; each arming and cancel the step works out for a
+/// timer on a status is on a condition of its own, after those of the declared follow-ons.
 fn read_on_values(
     over_terms: &OverTerms,
     action: &Action,
     tables: &Tables<Value>,
-    one: &Move,
+    (one, sender): (&Move, Option<&Value>),
     id: Value,
 ) -> Result<Read, NotRead> {
     let side = &over_terms.side;
     if side.went_past_a_limit() {
         return Err(NotRead::NoAnswer);
     }
-    let assigned = values_of_the_move(over_terms, tables, one, id);
+    let assigned = values_handed(over_terms, tables, one, id, sender);
     let mut reader = Evaluator::new(side.terms(), side.definitions(), assigned);
     for condition in side.conditions() {
         if !reader.holds(*condition)? {
@@ -203,6 +238,13 @@ fn read_on_values(
             follow_ons.push(read_follow_on(&mut reader, planned)?);
         }
     }
+    // What the step leaves of a timer on a status follows what the action declares, each plan on its own condition.
+    for planned in &moved.status_timers {
+        let condition = conditions.next().ok_or(NotRead::NoAnswer)?;
+        if reader.holds(*condition)? {
+            follow_ons.push(read_follow_on(&mut reader, planned)?);
+        }
+    }
     if conditions.next().is_some() {
         return Err(NotRead::NoAnswer);
     }
@@ -210,15 +252,34 @@ fn read_on_values(
 }
 
 /// Does the step over solver terms, evaluated on this move's concrete values, come to what the step over
-/// values did from these records?
+/// values did from these records? No message caused it: a move a message caused is [`compare_message_move`]'s.
 pub fn compare_move(
     table: &TransitionTable,
     before: &ActorRecords,
     one: &Move,
     over_values: &StepOutcome,
 ) -> Result<(), Disagreement> {
+    compare_handed(table, before, (one, None), over_values)
+}
+
+/// The same of a move a message caused, which the kernel handed this sender (decision 191 (j)).
+pub fn compare_message_move(
+    table: &TransitionTable,
+    before: &ActorRecords,
+    (one, sender): (&Move, &Value),
+    over_values: &StepOutcome,
+) -> Result<(), Disagreement> {
+    compare_handed(table, before, (one, Some(sender)), over_values)
+}
+
+fn compare_handed(
+    table: &TransitionTable,
+    before: &ActorRecords,
+    (one, sender): (&Move, Option<&Value>),
+    over_values: &StepOutcome,
+) -> Result<(), Disagreement> {
     let app = table.app();
-    let read = match app.action(&one.action) {
+    let read = match app.action(&one.set, &one.action) {
         // No action, no step to run: both readings refuse it.
         None => None,
         Some(action) => {
@@ -228,7 +289,7 @@ pub fn compare_move(
                 record: action.record.clone(),
                 id: one.record.clone(),
             };
-            match read_on_values(&over_terms, action, &tables, one, id) {
+            match read_on_values(&over_terms, action, &tables, (one, sender), id) {
                 Ok(read) => read,
                 Err(NotRead::Stopped) => None,
                 Err(NotRead::NoAnswer) => return Err(Disagreement::NoAnswer),
@@ -244,7 +305,7 @@ pub fn compare_move(
             applied_over_values: false,
         }),
         (Some((next, follow_ons)), StepOutcome::Applied(moved)) => {
-            let action = app.action(&one.action).ok_or(Disagreement::NoAnswer)?;
+            let action = app.action(&one.set, &one.action).ok_or(Disagreement::NoAnswer)?;
             let over_values = moved.next_records().tables_for_group(app, &action.record);
             for (record, table) in &next {
                 if over_values.get(record) != Some(table) {
@@ -286,7 +347,7 @@ pub fn replay_moves(table: &TransitionTable, moves: &[Move]) -> Result<Vec<Repla
             StepOutcome::Applied(moved) => {
                 let fields = table
                     .app()
-                    .action(&one.action)
+                    .action(&one.set, &one.action)
                     .and_then(|action| moved.next_records().record(&action.record, &one.record));
                 let fields = fields.ok_or(Defect::DoesNotReplay {
                     move_number: u64::try_from(replayed.len()).unwrap_or(u64::MAX),

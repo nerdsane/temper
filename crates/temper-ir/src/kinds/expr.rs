@@ -27,6 +27,14 @@ pub enum Expr {
     Bound(Name),
     /// The move's own record, as it was before the move, or the record a single-record rule is about.
     This,
+    /// The id of the move's own record, as an id of its own type: the record a first move makes or a later move is on. Only
+    /// a make's id reads it (S-IR-02, S-WORK-05, decision 164 (s)).
+    OwnId,
+    /// The record whose message this move takes, as an id of its type, which the kernel hands the move from the message it
+    /// delivered, as it hands it the time, so no sender writes it and none can forge it. Only a move a message caused has
+    /// one, and only such a move reads it (S-IR-02, S-WORK-05, decision 191 (j)). It sits beside `This` and not in
+    /// [`Context`], since the loader must say where it is read and reads no operator (C-01).
+    Sender,
     /// The records of one declared type, as they were before the move, by id.
     Table(Name),
     /// The records of one declared type after the move. Only a step rule may read this, so no guard or
@@ -243,6 +251,8 @@ impl Expr {
             Expr::Literal(_)
             | Expr::Bound(_)
             | Expr::This
+            | Expr::OwnId
+            | Expr::Sender
             | Expr::Table(_)
             | Expr::NextTable(_)
             | Expr::Input(_)
@@ -340,6 +350,8 @@ impl Expr {
             Expr::Literal(_)
             | Expr::Bound(_)
             | Expr::This
+            | Expr::OwnId
+            | Expr::Sender
             | Expr::Table(_)
             | Expr::NextTable(_)
             | Expr::Input(_)

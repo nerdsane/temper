@@ -10,7 +10,7 @@ use cedar_policy_core::ast as cedar;
 use temper_ir::hash::sha256;
 use temper_ir::kinds::App;
 use temper_ir::kinds::expr::Expr;
-use temper_ir::kinds::policy::{AppPart, Decision, ReadFields, Statement, What, Who};
+use temper_ir::kinds::policy::{AppChange, AppPart, Decision, ReadFields, Statement, What, Who};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::STAMP_NAMES;
 use temper_ir::limits::{DepthLeft, RECURSION};
@@ -51,8 +51,10 @@ pub struct Types {
     action: cedar::EntityType,
     read: cedar::EntityType,
     read_part: cedar::EntityType,
+    change_of_app: cedar::EntityType,
     record: cedar::EntityType,
     part: cedar::EntityType,
+    itself: cedar::EntityType,
     foreign: cedar::EntityType,
     group: cedar::EntityType,
     role: cedar::EntityType,
@@ -77,8 +79,10 @@ impl Types {
             action: of("App::Action")?,
             read: of("App::Read")?,
             read_part: of("App::ReadPart")?,
+            change_of_app: of("App::ChangeOfApp")?,
             record: of("App::Record")?,
             part: of("App::Part")?,
+            itself: of("App::Itself")?,
             foreign: of("App::Foreign")?,
             group: of("App::Group")?,
             role: of("App::Role")?,
@@ -131,9 +135,10 @@ impl Types {
         uid(&self.cause, word)
     }
 
-    /// An action's one id: the name the IR declares it by.
-    pub fn action(&self, action: &Name) -> cedar::EntityUID {
-        uid(&self.action, action.as_str())
+    /// An action's one id: its record type and the name the IR declares it by there, since two types may each declare
+    /// an action of one name (S-IR-05). A name holds no `/`, so no two actions share one.
+    pub fn action(&self, record: &Name, action: &Name) -> cedar::EntityUID {
+        uid(&self.action, &in_two(record, action.as_str()))
     }
 
     /// The read of one field of one record type, as an action of its own.
@@ -148,12 +153,23 @@ impl Types {
 
     /// The read of one part of the app, as an action of its own.
     pub fn read_of_part(&self, part: AppPart) -> cedar::EntityUID {
-        uid(&self.read_part, part_id(part))
+        uid(&self.read_part, part.name().as_str())
     }
 
     /// One part of the app, as what a read of it is about.
     pub fn part(&self, part: AppPart) -> cedar::EntityUID {
-        uid(&self.part, part_id(part))
+        uid(&self.part, part.name().as_str())
+    }
+
+    /// One change to the app, as an action of its own. Its type is its own, so no app's action, read or part has its
+    /// id, whatever the app names them.
+    pub fn change_of_app(&self, change: AppChange) -> cedar::EntityUID {
+        uid(&self.change_of_app, change.name().as_str())
+    }
+
+    /// The app itself, as what a change of it is about.
+    pub fn the_app(&self) -> cedar::EntityUID {
+        uid(&self.itself, "app")
     }
 
     /// What a principal is in when a grant makes it one of the app's owners.
@@ -167,15 +183,6 @@ impl Types {
 
     pub fn role(&self, role: &Name) -> cedar::EntityUID {
         uid(&self.role, role.as_str())
-    }
-}
-
-const fn part_id(part: AppPart) -> &'static str {
-    match part {
-        AppPart::Grants => "grants",
-        AppPart::EventStream => "event_stream",
-        AppPart::PendingWork => "pending_work",
-        AppPart::VaultKeys => "vault_keys",
     }
 }
 
@@ -429,7 +436,10 @@ fn nodes_of(condition: Option<&Expr>) -> u64 {
 /// withholds, and reading every field is said by the statement and known from the record's own declaration.
 fn covers(types: &Types, app: &App, statement: &Statement) -> Vec<cedar::EntityUID> {
     match &statement.what {
-        What::Moves { actions, .. } => actions.iter().map(|action| types.action(&action.0)).collect(),
+        What::Moves { record, actions } => actions
+            .iter()
+            .map(|action| types.action(&record.0, &action.0))
+            .collect(),
         What::Reads {
             record,
             fields: ReadFields::Only(fields),
@@ -446,12 +456,35 @@ fn covers(types: &Types, app: &App, statement: &Statement) -> Vec<cedar::EntityU
             named.map(|field| types.read_of(&record.0, field)).collect()
         }
         What::ReadsOfApp(part) => vec![types.read_of_part(*part)],
+        What::ChangesOfApp(change) => vec![types.change_of_app(*change)],
     }
 }
 
 /// What a forbid of an agent's kind says of its caller.
 fn the_kind_forbidden(types: &Types, kind: &Name) -> cedar::Expr {
     expr_of(types, forbidden_as_of_kind(kind), DepthLeft::of(RECURSION))
+}
+
+/// The library's built-in statements, which sit under every app's own (S-POLICY-02, S-POLICY-09): they permit the
+/// platform to give and take any grant the bundle declares, to delete the app, to hold it (S-EVOLVE-15), to read its
+/// status (S-CLUSTER-07) and to write its vault keys. They name no role an app declares, and a forbid among the app's
+/// own statements overrides any of them, as any forbid overrides a permit. The one built-in no statement can say, a
+/// person's write of their own per-user key, is the door's (`CedarDoor::change_permitted`).
+pub fn built_in_statements() -> Vec<Statement> {
+    let the_platform = |what| Statement {
+        decision: Decision::Permit,
+        who: Who::Caller(CallerKind::Platform),
+        what,
+        condition: None,
+    };
+    vec![
+        the_platform(What::ChangesOfApp(AppChange::GiveGrant)),
+        the_platform(What::ChangesOfApp(AppChange::TakeGrant)),
+        the_platform(What::ChangesOfApp(AppChange::Delete)),
+        the_platform(What::ChangesOfApp(AppChange::Hold)),
+        the_platform(What::ReadsOfApp(AppPart::Status)),
+        the_platform(What::ChangesOfApp(AppChange::WriteVaultKey)),
+    ]
 }
 
 /// One statement as Cedar's policy, under its name, and what it weighs.

@@ -19,7 +19,7 @@ use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_step::integers::{add, subtract};
 
 use crate::MachineError;
-use crate::commit::{CommitKey, CommitRecord, KernelCause, KernelMove, MoveReply, RefusedFor};
+use crate::commit::{CommitKey, CommitRecord, KernelCause, KernelMove, MoveReply, MoveRequest, RefusedFor};
 pub use crate::log::DEDUP_PREFIX;
 use crate::log::{feed, put_bytes, put_count, put_text, write};
 
@@ -192,13 +192,16 @@ impl DedupEntry {
     }
 }
 
-/// A digest of the params of a write, in one order however they came, with the record they are for. It takes them
-/// as sent, since a repeat must match its first attempt under whatever bundle serves by then, and no schema of a
-/// later version can read what an earlier one took.
-pub(crate) fn params_digest(record: &OpaqueId, input: &[(String, Value)]) -> Result<Vec<u8>, MachineError> {
+/// A digest of the params of a write, in one order however they came, with the record they are for by its type and
+/// its id, so that a repeat that names another type's action of one name is another write (S-COMMIT-03, S-IR-05). It
+/// takes them as sent, since a repeat must match its first attempt under whatever bundle serves by then, and no schema
+/// of a later version can read what an earlier one took. Every repeat check and every commit takes it from here, with
+/// the set the commit names, so no try under a key digests another set than the one its first try committed.
+pub(crate) fn params_digest(set: &Name, record: &OpaqueId, input: &[(String, Value)]) -> Result<Vec<u8>, MachineError> {
     let mut ordered: Vec<_> = input.iter().collect();
     ordered.sort_by(|one, two| one.0.cmp(&two.0));
     let mut fed = Vec::new();
+    write(set, &mut fed)?;
     write(record, &mut fed)?;
     put_count(ordered.len(), &mut fed);
     for (key, value) in ordered {
@@ -206,6 +209,11 @@ pub(crate) fn params_digest(record: &OpaqueId, input: &[(String, Value)]) -> Res
         write(value, &mut fed)?;
     }
     Ok(sha256(&fed).0.to_vec())
+}
+
+/// A request's digest: its set, its record and its params, as [`params_digest`] takes them. Only a request has one.
+pub(crate) fn move_digest(request: &MoveRequest) -> Result<Vec<u8>, MachineError> {
+    params_digest(&request.set, &request.record, &request.input)
 }
 
 /// What a repeat is compared by: the action, the digest of the params and the principal.
@@ -236,6 +244,40 @@ pub fn follow_on_key(sender: &str, parent: &CommitKey, position: u64, step: u64)
     write_u64(position, &mut fed);
     write_u64(step, &mut fed);
     CommitKey::Kernel(sha256(&fed).0.to_vec())
+}
+
+/// What starts an id the kernel mints, which no id a caller gives may take (decisions 174 and 191 (p)).
+pub const MINTED_MARK: char = '~';
+
+/// The id the kernel mints for a make that leaves its id to it: its mark, then the hex of that make's stored key, so the
+/// record it names is a digest of the sending actor by its type and id (`follow_on_key`'s sender, DST findings 173), the
+/// commit's own key, its position in that actor's log and the make's step, and a replay or a retry names the same record
+/// (decision 174). The commit stores that key, so every holder that reads the commit sends the make to this same id.
+pub fn minted_id(make_key: &CommitKey) -> Result<OpaqueId, InputError> {
+    let CommitKey::Kernel(digest) = make_key else {
+        return Err(InputError::Malformed {
+            reading: "a make's key, which the kernel makes",
+        });
+    };
+    let mut text = String::from(MINTED_MARK);
+    text.push_str(&crate::effects::effect_key_text(digest));
+    OpaqueId::parse(&text).map_err(|_| InputError::Malformed {
+        reading: "an id the kernel mints",
+    })
+}
+
+/// Whether this id has the form the kernel mints: its mark and a digest's hex, as `minted_id` writes it. A caller's
+/// first move under one is refused, so a minted id names no record but its make's (decision 191 (p)).
+pub fn is_minted_form(id: &OpaqueId) -> bool {
+    let digest_text = sha256(&[]).hex().len();
+    let mut written = id.as_str().chars();
+    let marked = written.next() == Some(MINTED_MARK);
+    let rest: Vec<char> = written.collect();
+    marked
+        && rest.len() == digest_text
+        && rest
+            .iter()
+            .all(|one| one.is_ascii_hexdigit() && !one.is_ascii_uppercase())
 }
 
 /// The key of the commit that journals how the message under this key ended: a fixed-size digest of that key, so one

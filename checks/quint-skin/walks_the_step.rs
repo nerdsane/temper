@@ -29,14 +29,18 @@ const CEILINGS: Ceilings = Ceilings {
     destination_deadline: Milliseconds(30_000),
 };
 /// The samples walked, each with its own file, and how many seeds and steps each takes.
-const SAMPLES: [(&str, &[&str]); 8] = [
+const SAMPLES: [(&str, &[&str]); 9] = [
     ("scenarios/kernel/quint-apps/texts/parcels.qnt", &[]),
     ("scenarios/kernel/quint-apps/texts/shelves.qnt", &[]),
     ("scenarios/kernel/quint-apps/texts/pagers.qnt", &[]),
-    ("scenarios/kernel/quint-apps/texts/tours.qnt", &[]),
+    // The frozen sample's makes take ids from its fields, which a typed make refuses (decision 191 (p)), so this walks
+    // the same app with each make under the tour's own id.
+    ("checks/quint-skin/apps/tours.qnt", &[]),
     ("scenarios/kernel/quint-apps/texts/watchers.qnt", &[]),
     ("checks/admission-binary/app.qnt", &[]),
     ("checks/kernel-generic/registry/registry.qnt", &[]),
+    // A timer on a status, whose arming and cancel the step works out and the generator's wrapper writes too.
+    ("checks/status-timers/waits.qnt", &[]),
     (
         "checks/quint-skin/shop/shop.qnt",
         &["checks/quint-skin/shop/score.rs", "checks/quint-skin/shop/charge.rs"],
@@ -481,7 +485,7 @@ fn any_part(expr: &Expr, found: &impl Fn(&Expr) -> bool) -> bool {
 fn is_opaque(expr: &Expr) -> bool {
     matches!(
         expr,
-        Expr::Format { .. } | Expr::Digest(_) | Expr::Calendar { .. } | Expr::CronNext { .. }
+        Expr::Format { .. } | Expr::Digest(_) | Expr::Calendar { .. } | Expr::CronNext { .. } | Expr::OwnId | Expr::Sender
     )
 }
 
@@ -559,6 +563,9 @@ fn planned_said(follow_ons: &[Planned<Value>]) -> Vec<String> {
             Planned::Grant { gives, .. } => format!("grant {gives}"),
             Planned::GiveUp { .. } => "give up".to_string(),
             Planned::Make {
+                action, if_missing, ..
+            }
+            | Planned::MakeMinted {
                 action, if_missing, ..
             } => format!(
                 "make {}{}",
@@ -670,6 +677,7 @@ fn one_move(spec: &Spec, before: &Json, after: &Json, count: &mut Count) -> Resu
         records = records.with_stored(record, id, fields.clone());
     }
     let one = Move {
+        set: action.record.clone(),
         action: action.name.clone(),
         record: record.clone(),
         input: checked,

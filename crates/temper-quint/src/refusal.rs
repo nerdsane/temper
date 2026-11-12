@@ -191,10 +191,19 @@ pub enum Reason {
     /// A move value that names no action, one that arms a timer as another move than the timer fires, or an input that
     /// is not a literal record.
     MoveValueNotLiteral,
+    /// A move value, or a move a route, a statement or a mark of the app module names by its Quint name, that two record
+    /// modules each declare, so it names no one move: a move is named by its record type and its name (S-IR-05).
+    AmbiguousMove,
     /// An action is lower-case, and the move value that names it capitalised.
     MoveNotLowerCase,
-    /// The move's own id read other than as a child's parent.
+    /// The move's own id read other than as a child's parent, or than by `own_id` in a make's id.
     OwnIdRead,
+    /// A make's id that is neither the maker's own id, `own_id(c)` as it is, nor one the kernel mints: an id a field or
+    /// the input holds, or one built from anything (S-IR-02, S-WORK-05, decision 191 (p)).
+    MadeIdNotOwnOrMinted,
+    /// `minted_id` read other than as a make's whole `id`: it says the kernel mints that id, and stands for no value
+    /// (decisions 174 and 191 (p)).
+    MintedIdOutsideAMake,
     /// The whole input read as a value, and not one key.
     WholeInputRead,
     /// The whole context read as a value, and not `now` or `principal`.

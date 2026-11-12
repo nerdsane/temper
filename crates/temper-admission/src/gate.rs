@@ -96,6 +96,8 @@ fn judge_every_rule(app: &App, tools: &Tools) -> Judged {
         admitted: None,
         review: Default::default(),
         modules: Vec::new(),
+        trusted: Vec::new(),
+        compared_with: None,
     }
 }
 
@@ -154,23 +156,6 @@ pub fn verdict_with(bundle: &[u8], pinned_tools: Vec<PinnedTool>, tools: &Tools)
         bundle,
         |app| judge_every_rule(app, tools),
         |app| last_step(app, bundle, None),
-    );
-    verdict_record_of(bundle, judged, pinned_tools)
-}
-
-/// The verdict as admission's program gives it: with the seed program, which the lock pinned by admission's own source
-/// tree, so every step runs. The seed program reads nothing but the bundle, so this too is the same record for anyone
-/// holding the same inputs.
-pub fn verdict_with_seeds(
-    bundle: &[u8],
-    pinned_tools: Vec<PinnedTool>,
-    tools: &Tools,
-    seeds: &SeedTools,
-) -> VerdictRecord {
-    let judged = judge(
-        bundle,
-        |app| judge_every_rule(app, tools),
-        |app| last_step(app, bundle, Some(seeds)),
     );
     verdict_record_of(bundle, judged, pinned_tools)
 }

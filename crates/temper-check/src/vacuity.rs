@@ -213,11 +213,11 @@ pub fn rules_nothing_affects(app: &App) -> Vec<NothingAffects> {
 
 // ---- inputs nothing reads ----
 
-/// Each input of each action, by the action's name and the input's, that nothing reads but to copy it into a field no
+/// Each input of each action, by the action's record type and name and the input's, that nothing reads but to copy it into a field no
 /// guard, rule, effect or follow-on reads: whatever value it takes, no move is enabled or refused by it, so the vacuity
 /// search tries one value of it (Sesh, decision 153 (2)). This errs towards reading: an input a guard, a follow-on or the
 /// choice of a record names is read, as is one copied into a field anything reads, or into a record anything reads whole.
-pub fn inputs_nothing_reads(app: &App) -> BTreeSet<(Name, Name)> {
+pub fn inputs_nothing_reads(app: &App) -> BTreeSet<(Name, Name, Name)> {
     let each_action: Vec<ActionParts<'_>> = app.actions.iter().map(ActionParts::of).collect();
     // What every guard, effect, follow-on and rule of the app reads, which a field copied from an input may reach.
     let mut fields: BTreeSet<(Name, Name)> = BTreeSet::new();
@@ -273,7 +273,7 @@ pub fn inputs_nothing_reads(app: &App) -> BTreeSet<(Name, Name)> {
                 .iter()
                 .any(|((record, field), value)| Reads::of([*value]).inputs.contains(key) && read_later(record, field));
             if !copied_where_read {
-                unread.insert((action.name.clone(), key.clone()));
+                unread.insert((action.record.clone(), action.name.clone(), key.clone()));
             }
         }
     }

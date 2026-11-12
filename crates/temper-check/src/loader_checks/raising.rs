@@ -27,15 +27,23 @@ use alloc::vec::Vec;
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, FollowOn, GrantChange};
 use temper_ir::kinds::expr::Expr;
-use temper_ir::kinds::policy::{AppPart, Decision, Grantable, ReadFields, Statement, What, Who};
+use temper_ir::kinds::policy::{AppChange, AppPart, Decision, Grantable, ReadFields, Statement, What, Who};
 use temper_ir::values::Name;
 
 /// The least a statement can let a principal do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Power {
-    Move(Name),
-    Read { record: Name, field: Name },
+    /// A move, by its record type and its name (S-IR-05).
+    Move {
+        record: Name,
+        action: Name,
+    },
+    Read {
+        record: Name,
+        field: Name,
+    },
     ReadOfApp(AppPart),
+    ChangeOfApp(AppChange),
 }
 
 /// A move that raises, for the refusal to show: this action's move, which a statement lets this principal make, gives
@@ -55,7 +63,13 @@ pub struct Raises {
 fn powers_of<'a>(app: &App, statement: &'a Statement) -> Vec<(Power, Option<&'a Expr>)> {
     let condition = statement.condition.as_ref();
     let powers: Vec<Power> = match &statement.what {
-        What::Moves { actions, .. } => actions.iter().map(|one| Power::Move(one.0.clone())).collect(),
+        What::Moves { record, actions } => actions
+            .iter()
+            .map(|one| Power::Move {
+                record: record.0.clone(),
+                action: one.0.clone(),
+            })
+            .collect(),
         What::Reads { record, fields } => {
             let fields: Vec<Name> = match fields {
                 ReadFields::Only(named) => named.clone(),
@@ -71,6 +85,7 @@ fn powers_of<'a>(app: &App, statement: &'a Statement) -> Vec<(Power, Option<&'a 
             fields.into_iter().map(read).collect()
         }
         What::ReadsOfApp(part) => alloc::vec![Power::ReadOfApp(*part)],
+        What::ChangesOfApp(change) => alloc::vec![Power::ChangeOfApp(*change)],
     };
     powers.into_iter().map(|power| (power, condition)).collect()
 }
@@ -135,7 +150,8 @@ fn grants_of(action: &Action) -> impl Iterator<Item = &GrantChange> {
 fn makers_of<'a>(app: &'a App, action: &'a Action) -> impl Iterator<Item = &'a Who> {
     let names_it = |statement: &&Statement| {
         statement.decision == Decision::Permit
-            && matches!(&statement.what, What::Moves { actions, .. } if actions.iter().any(|one| one.0 == action.name))
+            && matches!(&statement.what, What::Moves { record, actions }
+                if record.0 == action.record && actions.iter().any(|one| one.0 == action.name))
     };
     app.policy.statements.iter().filter(names_it).map(|one| &one.who)
 }

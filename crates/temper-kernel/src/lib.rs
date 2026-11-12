@@ -100,6 +100,9 @@ pub enum NodeRow {
     Pass,
     /// This actor's start hook waits for its app's pointer.
     Waiting,
+    /// This actor's start hook waits for its app's grants: what names it to its node, whose program asks for them once.
+    /// The start takes the row off itself once it goes on or ends.
+    WaitsForGrants,
 }
 
 /// A run as a host gives it: its transaction, and the node part of the seam beside it, which is outside that
@@ -155,6 +158,13 @@ pub trait ActorMachine {
     /// Whether this holder knows what it serves under. Until it does its start hook waits, and it serves nothing. A
     /// machine that says no has told its node what it waits for.
     fn can_serve(&mut self, _txn: &mut impl OnNode) -> bool {
+        true
+    }
+    /// Whether this holder has what it decides under of its app's grants, once it follows the pointer, by what its node
+    /// holds as `given` says now. Until it has, its start hook waits and it serves nothing (S-POLICY-04, S-CLUSTER-03): a
+    /// machine that says no has told its node which actor waits, and its host wakes the start once its node adopts them.
+    /// Most machines decide under no grants. One that wraps another hands this on.
+    fn hears_its_grants(&mut self, _given: &impl served::FindsTables, _txn: &mut impl OnNode) -> bool {
         true
     }
     /// From here on this runs under what its node has adopted of its app's pointer, given as that row of the node's
@@ -218,11 +228,13 @@ pub trait ActorMachine {
     /// Run one request, and return the reply.
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError>;
     /// What this request comes to if this machine answers it from its node as well as its log, as an app's control actor
-    /// does. Every other request of every other machine is [`Self::handle`]'s.
+    /// does, deciding by the door of the version its pointer names, made as any actor's is. Every other request of every
+    /// other machine is [`Self::handle`]'s.
     fn handle_on_node(
         &mut self,
         _request: &[u8],
         _given: &impl served::FindsTables,
+        _doors: &impl MakesDoors,
         _txn: &mut impl OnNode,
     ) -> Option<Result<Vec<u8>, MachineError>> {
         None

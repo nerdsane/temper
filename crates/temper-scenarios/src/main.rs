@@ -1,6 +1,7 @@
 //! `temper-scenarios --list`, and `temper-scenarios --run <name> --seed <n>`, which prints
 //! `trace <hash>` and exits nonzero if the scenario's assertions fail.
 //! `temper-scenarios --known-failing` lists scenarios that fail on the pinned runtime, by fact.
+//! `temper-scenarios --invariants` lists the suite storm's invariants, each with the IDs its `covers()` names.
 //! `temper-scenarios --coverage <name> --seed <n>` runs as `--run` does, and each run says its fault coverage on
 //! stderr.
 #![forbid(unsafe_code)]
@@ -165,6 +166,13 @@ fn main() -> ExitCode {
         ["--list"] => {
             for entry in every_scenario() {
                 println!("{}", entry.name);
+            }
+            ExitCode::SUCCESS
+        }
+        // What `temper-v2 dst` holds each suite invariant's covers line to: its name and its `covers()`.
+        ["--invariants"] => {
+            for invariant in (suite::INVARIANTS)() {
+                println!("{} {}", invariant.name(), invariant.covers().join(","));
             }
             ExitCode::SUCCESS
         }

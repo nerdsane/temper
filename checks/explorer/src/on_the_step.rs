@@ -670,8 +670,9 @@ fn run_script(step: &AppOnTheStep, moves: &[AppMove]) -> Option<(AppState, Taken
     Some((state, taken))
 }
 
-fn request(action: &str, slot: usize, input: &[(&str, Value)]) -> AppMove {
+fn request(set: &str, action: &str, slot: usize, input: &[(&str, Value)]) -> AppMove {
     AppMove::Request {
+        set: name(set),
         action: name(action),
         record: slot_id(slot),
         input: std::sync::Arc::new(input.iter().map(|(key, value)| (name(key), value.clone())).collect()),
@@ -703,30 +704,30 @@ fn refused_sends(log: &mut Log) {
     };
     let claims = AppOnTheStep::new(apps::sends(false));
     // One caller at s0, and two seats at s1 and s2, as the rule's search holds them. s3 is an id no seat has.
-    let opened = request("open_seat", 1, &[]);
+    let opened = request("Seat", "open_seat", 1, &[]);
     let cases: [(&str, Vec<AppMove>, &str, bool); 5] = [
-        ("an absent record", vec![request("call", 0, &at_seat(3))], "ring", true),
+        ("an absent record", vec![request("Caller", "call", 0, &at_seat(3))], "ring", true),
         (
             "its status",
-            vec![opened.clone(), request("shut", 1, &[]), request("call", 0, &at_seat(1))],
+            vec![opened.clone(), request("Seat", "shut", 1, &[]), request("Caller", "call", 0, &at_seat(1))],
             "ring",
             true,
         ),
         (
             "its guard",
-            vec![opened.clone(), request("dial", 0, &at_seat(1))],
+            vec![opened.clone(), request("Caller", "dial", 0, &at_seat(1))],
             "dead_end",
             true,
         ),
         (
             "an id already held",
-            vec![opened.clone(), request("sow", 0, &at_seat(1))],
+            vec![opened.clone(), request("Caller", "sow", 0, &at_seat(1))],
             "sprout",
             true,
         ),
         (
             "nothing, as the seat is open",
-            vec![opened, request("call", 0, &at_seat(1))],
+            vec![opened, request("Caller", "call", 0, &at_seat(1))],
             "ring",
             false,
         ),
@@ -819,11 +820,11 @@ fn refused_sends(log: &mut Log) {
 /// lands between a door's first move and its bring is what refuses it, and that is the run.
 fn a_refused_intent_is_a_false_send(log: &mut Log) {
     let step = AppOnTheStep::new(apps::stale_bring());
-    let opened = request("open_door", 0, &[]);
+    let opened = request("Door", "open_door", 0, &[]);
     let cases = [
         (
             "a close lands first",
-            vec![opened.clone(), request("close", 0, &[])],
+            vec![opened.clone(), request("Door", "close", 0, &[])],
             true,
         ),
         ("the door stays open", vec![opened], false),
@@ -934,7 +935,7 @@ fn a_lane_keeps_its_order(log: &mut Log) {
         ),
     );
     let step = AppOnTheStep::new(apps::ordered());
-    let begun = run_script(&step, &[request("begin", 0, &[])]);
+    let begun = run_script(&step, &[request("Pair", "begin", 0, &[])]);
     let offered = begun.map(|(state, _)| {
         let facts = step.facts();
         let instance = instance_for(&facts, &facts.rules[0]);
@@ -949,7 +950,7 @@ fn a_lane_keeps_its_order(log: &mut Log) {
         format!("ordered, on the step: only the older row may go next: {offered:?}"),
     );
     // Nothing orders one lane against another: one pair's second goes while the other pair's first still waits.
-    let both = run_script(&step, &[request("begin", 0, &[]), request("begin", 1, &[])]);
+    let both = run_script(&step, &[request("Pair", "begin", 0, &[]), request("Pair", "begin", 1, &[])]);
     let lane_of = |rows: &[PendingRow<AppMove>], slot: usize| {
         let of_slot = rows.iter().filter(|row| {
             matches!(&row.delivers, AppMove::Deliver { row, .. } if row.record == slot_id(slot))
@@ -1077,7 +1078,7 @@ fn an_answer_tries_what_the_report_prints(log: &mut Log) {
     let facts = app.facts();
     let instance = instance_for(&facts, &facts.rules[0]);
     let mut moves = Vec::new();
-    if let Some((waiting, _)) = run_script(app.step, &[request("begin", 0, &[])]) {
+    if let Some((waiting, _)) = run_script(app.step, &[request("Job", "begin", 0, &[])]) {
         offered_moves(&app, &instance, &waiting, &mut moves);
     }
     let an_answer_with = |path: &str, key: &str, value: &Value| {
@@ -1193,6 +1194,7 @@ fn bounds_come_from_the_app(log: &mut Log) {
         ),
     );
     let tried = |action: &str, amount: i128| AppMove::Request {
+        set: name("Counter"),
         action: name(action),
         record: slot_id(0),
         input: std::sync::Arc::new([(name("by"), number(amount))].into()),
@@ -1265,7 +1267,7 @@ fn a_guard_gets_the_value_it_names(log: &mut Log) {
         &AppState::default(),
         &mut moves,
     );
-    let as_guarded = |action: &str, key: &str, value: Value| request(action, 0, &[(key, value)]);
+    let as_guarded = |action: &str, key: &str, value: Value| request("Tag", action, 0, &[(key, value)]);
     let sum_of = |variant: &str| Value::Sum {
         variant: name(variant),
         payload: None,

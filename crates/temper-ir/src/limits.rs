@@ -386,6 +386,15 @@ pub const REQUEST_ANSWER_WITHIN: Limit<Milliseconds> = Limit::new(
     Reason::Attack("a caller that stops reading so that its answer holds its connection for good"),
 );
 
+/// How long a node's shell holds a wait on a status that nothing has moved before it reads that status again
+/// (S-CLUSTER-07, S-WORK-04). A wait that nothing moves for this long is answered again with what it waited on, and the
+/// caller waits again: what it costs is one read of the platform logs this often, not one each time it is asked.
+pub const STATUS_WAIT_HELD: Limit<Milliseconds> = Limit::new(
+    "the time a node's shell holds a status wait before reading it again",
+    Milliseconds(60_000),
+    Reason::Resource("a held wait holds a thread of its connection, of which a node holds only so many at once"),
+);
+
 /// How many requests a listener takes at once (S-DOOR-06). Past it a connection is closed and costs only itself.
 pub const REQUESTS_AT_ONCE: Limit<Count> = Limit::new(
     "requests a listener takes at once",
@@ -889,7 +898,7 @@ pub const PROOF_CHECKER_ROWS: Limit<Count> = Limit::new(
 /// number past 1. It moves with what the encoding writes and with what that library says.
 pub const IR_ENCODING_VERSION: Limit<Count> = Limit::new(
     "version of the IR encoding",
-    Count(7),
+    Count(14),
     Reason::Spec("S-IR-03: a bundle's hash holds the encoding's version, which also versions the Temper library"),
 );
 

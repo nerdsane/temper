@@ -26,7 +26,7 @@ module thing_record {
   pure def go_guard(t: Row, i: GoIn, c: Ctx): bool = true
   pure def go_apply(t: Row, i: GoIn, c: Ctx): Move[Row, Do, Msg, Ask] = {
     next: t,
-    follow: [RunModule({ mod: 1, input: NoAskMade, paths: no_paths })],
+    follow: [RunModule({ mod: 1, input: NoAskMade, paths: no_module_paths })],
   }
 }
 
