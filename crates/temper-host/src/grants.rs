@@ -386,8 +386,11 @@ impl NodeGrants {
     /// node's door hands its callers' requests on to the holder, and nothing else here would ask for it there. The mark
     /// is taken before the list is read, so a list that misses the actor, as serve's does when its runtime's look doesn't
     /// answer in time or the actor was let go by then, leaves that app to its machine's next need, which a caller asking
-    /// again or a timer's move brings: a turn never looks again on its own. An actor whose start waits for its app's
-    /// grants is looked for on `board` too, since a start that waits may be one the runtime doesn't list as held yet.
+    /// again or a timer's move brings: a turn never looks again on its own.
+    ///
+    /// And each app one of whose actors' starts waits for its grants on `board` (`NodeRow::WaitsForGrants`) is asked, at
+    /// each turn while it waits, whatever its place says: that start is asked something it holds back until an answer
+    /// takes its row off, and the place may have been filled by an ask that takes no row off, as a life's start's does.
     #[must_use]
     pub fn wanted(&self, held: impl FnOnce() -> Vec<RunningScope>, board: &[Row]) -> Vec<GrantsAsk> {
         let wanted = self.started.iter().filter(|(app, _)| self.place(app).wanted_now());
@@ -400,12 +403,32 @@ impl NodeGrants {
                 })
             })
             .collect();
+        for actor in waits_for_grants(board).filter_map(|name| mint_running(name).ok()) {
+            let Some(app) = app_of(&actor) else {
+                continue;
+            };
+            let prefix = app.app_key_prefix();
+            if asks.iter().any(|one| one.app.app_key_prefix() == prefix) {
+                continue;
+            }
+            let started = self.started.iter().find(|(one, _)| one.app_key_prefix() == prefix);
+            let body = match started {
+                Some((_, followed)) => followed.ask(),
+                None => locked(&self.found).get(&app).and_then(|one| one.followed.ask()),
+            };
+            if let Some(body) = body {
+                asks.push(GrantsAsk {
+                    control: control_of(&app),
+                    body,
+                    app,
+                });
+            }
+        }
         if !self.finds || !self.wanting.swap(false, Ordering::Acquire) {
             return asks;
         }
-        let mut looked = BTreeSet::new();
-        let waiting = waits_for_grants(board).filter_map(|name| mint_running(name).ok());
-        for actor in held().into_iter().chain(waiting) {
+        let mut looked: BTreeSet<String> = asks.iter().map(|one| one.app.app_key_prefix()).collect();
+        for actor in held() {
             let Some(app) = app_of(&actor).filter(|app| !self.started_with(app)) else {
                 continue;
             };
