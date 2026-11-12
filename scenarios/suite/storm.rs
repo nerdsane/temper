@@ -36,8 +36,8 @@ use crate::Ending;
 use crate::client::{Asked, Asks, To};
 use temper_ir::kinds::principal::CallerKind;
 use temper_kernel::claims::GrantedMove;
-use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::commit::{AskedOfASet, Conditional, MoveRequest};
+use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::outcome::{WriteOutcome, write_outcome};
 use temper_kernel::start::{ConfiguredIssuer, OperatorConfig};
 
