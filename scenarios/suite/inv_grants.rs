@@ -265,7 +265,7 @@ impl GrantsReachInTime {
             .into_iter()
             .map(|(decided, wait)| (decided, wait.stuck))
             .collect();
-        for (at, one) in heard.iter().enumerate().skip(watched.looked) {
+        for one in heard.iter().skip(watched.looked) {
             watched.ended_by.insert(one.id, now);
             // It was answered before this look, and decided before that.
             let steady = watched
@@ -273,7 +273,7 @@ impl GrantsReachInTime {
                 .remove(&one.id)
                 .map(|so_far| Steady::now(&holding, &one.actor, Some(&so_far)))
                 .unwrap_or_default();
-            if let TakenUp::Yes(decided) = taken_up((at, now), one, heard, &steady)? {
+            if let TakenUp::Yes(decided) = taken_up(now, one, heard, &steady)? {
                 let mut decided = *decided;
                 decided.taken_at = watched.looks;
                 asked.push((decided, false));
@@ -318,8 +318,6 @@ enum Rule {
 /// A move its client heard decided by the policy, as it heard it, kept as plain data until it is judged.
 #[derive(Clone, Debug)]
 struct Decided {
-    /// Its place among the client's finished asks.
-    at: usize,
     /// The moment its end was heard (`Heard::ended_at`).
     ended_at: usize,
     /// The client's first ask under its key, by its id and the moment it was sent: its own, but for a receipt.
@@ -353,7 +351,7 @@ enum TakenUp {
 
 /// This ask, if it is a move its client heard committed, or refused by the policy, with the rule its ask's looks put it
 /// under; `Err` where it is a move this can never judge.
-fn taken_up((at, now_ms): (usize, u64), heard: &Heard, all: &[Heard], steady: &Steady) -> Result<TakenUp, String> {
+fn taken_up(now_ms: u64, heard: &Heard, all: &[Heard], steady: &Steady) -> Result<TakenUp, String> {
     let Some(Event::Answered { node, reply, .. }) = &heard.ended else {
         return Ok(TakenUp::No);
     };
@@ -419,7 +417,6 @@ fn taken_up((at, now_ms): (usize, u64), heard: &Heard, all: &[Heard], steady: &S
         Rule::Elsewhere
     };
     Ok(TakenUp::Yes(Box::new(Decided {
-        at,
         ended_at,
         first,
         node: *node,

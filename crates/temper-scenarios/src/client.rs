@@ -147,31 +147,6 @@ pub fn ask_to<M: MakesMachine, S: Scenario>(
     Ok(asked)
 }
 
-/// One try at this node, waited on for as long as a node promises its caller to hear how an ask ended, as a node's
-/// shell asks an actor once through its door (`temper_api::shell`: "each ask is asked once", the API and the caller past
-/// it deciding what comes of an ask that ended without a reply). The seed's schedule runs meanwhile, faults and all.
-pub fn ask_once<M: MakesMachine, S: Scenario>(
-    sim: &mut Sim<M>,
-    checks: &mut S,
-    node: u64,
-    ask: Ask<'_>,
-) -> Result<Asked, Failure> {
-    let heard_by = sim
-        .world()
-        .elapsed_ms()
-        .saturating_add(ASK_WITHIN_MS)
-        .saturating_add(ASK_HEAR_ITS_END_MS);
-    let mut hearing = Hearing {
-        checks,
-        actor: ask.actor,
-        awaited: ask.body,
-        ended: None,
-    };
-    send(sim, &mut hearing, node, &ask)?;
-    run_until(sim, &mut hearing, heard_by, |_, hearing| hearing.ended.is_some())?;
-    Ok(Asked { ended: hearing.ended })
-}
-
 /// A caller's tries of one request under its key at a node's front, by this module's rule for a write under a key: its
 /// first try to the node `to` names if that node takes work, each next one to the next node round that does, after the
 /// waits [`ask_to`] waits between tries, with the same key, for as long as a node promises its caller of an ask

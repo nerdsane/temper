@@ -226,7 +226,7 @@ impl Judge {
 
 impl Scenario for Judge {
     /// An end of an ask the client is making, by its actor and what it was asked, as the one client hears one
-    /// (`client::ask_once`): the earliest sent of those still waiting, or, where every one has an end this transition,
+    /// (`client::ask_to`): the earliest sent of those still waiting, or, where every one has an end this transition,
     /// the last of them, whose end this replaces.
     fn heard(&mut self, event: &Event, _world: &World<'_>) -> Result<(), String> {
         let (Event::Answered { actor, body, .. } | Event::NotAnswered { actor, body, .. }) = event else {
@@ -749,12 +749,6 @@ impl Run {
         Ok(())
     }
 
-    /// The most requests that were in flight at the fronts at once in the run.
-    #[must_use]
-    pub const fn most_in_flight(&self) -> usize {
-        self.front.most_in_flight()
-    }
-
     /// Where a made tenant's app is asked at the front, from the ids the API named them by, and the issuer bound to that
     /// tenant, which signs its people in: none for a place no install made.
     fn front_of(&self, place: Place) -> Option<(String, &Made)> {
@@ -905,6 +899,34 @@ impl Run {
         Ok(Asked {
             ended: if told { ended } else { None },
         })
+    }
+
+    /// Callers' requests begun at once, each one try at exactly its node's front, and the run driven until every one is
+    /// over: what each caller was told, held to what its shell heard (`the_callers`), in their order.
+    pub fn together(&mut self, sent: &[(u64, Request)]) -> Result<Vec<Asked>, Failure> {
+        let mut callers = vec![];
+        for (node, request) in sent {
+            let (path, key, signer, body) = self.at_its_front(request)?;
+            let credential = signer.map(|signer| signer.signed(self.sim.world().elapsed_ms()));
+            let http = front::post(&path, &key, credential.as_deref(), &body);
+            callers.push(self.front.once_at(*node, Some(&request.actor), http));
+        }
+        let mut answers: Vec<Option<Option<temper_api::ApiAnswer>>> = vec![None; callers.len()];
+        while answers.iter().any(Option::is_none) {
+            for over in self.drive()?.0 {
+                let Some(at) = callers.iter().position(|caller| *caller == over.caller) else {
+                    return Err(self.unawaited(&over));
+                };
+                if let Some(answer) = answers.get_mut(at) {
+                    *answer = Some(over.answer);
+                }
+            }
+        }
+        let mut told = vec![];
+        for (((node, request), caller), answer) in sent.iter().zip(callers).zip(answers) {
+            told.push(self.the_callers(request, (caller, To::Prefer(*node)), answer.flatten().as_ref())?);
+        }
+        Ok(told)
     }
 
     /// One step a schedule names.

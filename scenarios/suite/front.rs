@@ -47,8 +47,6 @@ pub struct Front {
     order: Schedule,
     /// The number the next caller takes.
     next_caller: u64,
-    /// The most callers in flight at once so far.
-    most_in_flight: usize,
 }
 
 impl Front {
@@ -67,7 +65,6 @@ impl Front {
             callers: vec![],
             order: Schedule::stream(seed, "suite front poll order"),
             next_caller: 0,
-            most_in_flight: 0,
         }
     }
 
@@ -112,7 +109,6 @@ impl Front {
         self.next_caller = self.next_caller.saturating_add(1);
         calling.id = self.next_caller;
         self.callers.push(calling);
-        self.most_in_flight = self.most_in_flight.max(self.callers.len());
         self.next_caller
     }
 
@@ -120,12 +116,6 @@ impl Front {
     #[must_use]
     pub fn in_flight(&self) -> usize {
         self.callers.len()
-    }
-
-    /// The most callers that had a request in flight at once in the run so far.
-    #[must_use]
-    pub const fn most_in_flight(&self) -> usize {
-        self.most_in_flight
     }
 
     /// One turn of the fronts: each ask a shell made is sent, once, at its node's door (or its shell's own way in), and
@@ -148,7 +138,7 @@ impl Front {
             book.stalls = book.stalls.saturating_add(1);
         }
         // An ask whose end no one heard in the time a node promises it, or in a run that took no step, ended unheard,
-        // as the one client's own wait for an end does (`client::ask_once`).
+        // as the one client's own wait for an end does (`client::ask_to`).
         let now_ms = world.elapsed_ms();
         let unheard: Vec<u64> = book
             .until
