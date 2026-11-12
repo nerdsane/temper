@@ -441,11 +441,13 @@ struct Said {
 }
 
 /// Something a node heard that may move a status (S-CLUSTER-07), as a held status wait hears it on a real node: an
-/// actor's start that ended, failed in its store, or was unloaded (`Node::start_hearing`), or an app its board newly
-/// says it serves, by its app's actors.
+/// actor's start that ended, failed in its store, or was unloaded (`Node::start_hearing`), a commit of an actor its
+/// program heard confirmed (`outside::start`'s `hear_commit`), or an app its board newly says it serves, by its app's
+/// actors.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Moved {
     Start(String),
+    Commit(String),
     Adopted(String),
 }
 
@@ -453,19 +455,22 @@ impl Moved {
     fn as_heard(&self) -> NodeHeard<'_> {
         match self {
             Self::Start(actor) => NodeHeard::Start(actor),
+            Self::Commit(actor) => NodeHeard::Commit(actor),
             Self::Adopted(actors) => NodeHeard::Adopted(actors),
         }
     }
 }
 
 /// What this event says a node heard that may move a status, if anything: the runtime tells whoever runs a node of
-/// each start's end, each store's failure and each unload, as serve's hears them.
+/// each start's end, each store's failure and each unload, and its program hears each commit it confirms, as serve's
+/// hear them.
 #[must_use]
 pub fn moved_by(event: &Event) -> Option<(u64, Moved)> {
     match event {
         Event::StartEnded { node, actor } | Event::StoreFailed { node, actor } | Event::Unloaded { node, actor } => {
             Some((*node, Moved::Start(actor.clone())))
         }
+        Event::CommitConfirmed { node, actor } => Some((*node, Moved::Commit(actor.clone()))),
         _ => None,
     }
 }
