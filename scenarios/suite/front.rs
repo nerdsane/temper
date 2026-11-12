@@ -6,7 +6,8 @@
 use std::cell::RefCell;
 
 use temper_api::shell::{self, AskEnded, ShellsNode};
-use temper_api::{Admitting, Api, ApiAnswer, ApiRequest};
+use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, NodeHeard};
+use temper_kernel::status::NodeReport;
 use temper_ir::verdict_record::VerdictRecord;
 use temper_kernel::admitted::verdicts_among;
 use temper_kernel::outcome::CallEnded;
@@ -151,6 +152,18 @@ impl ShellsNode for OnNode<'_> {
     fn verdicts_of(&self, asked: &Admitting, hash: &str) -> Option<Vec<VerdictRecord>> {
         Some(verdicts_among(hash, &apps::journaled(self.store, &asked.store, hash)))
     }
+    /// Not judged yet: a node of the suite says nothing of itself, as serve's says nothing when it can't name the kernel
+    /// commit it runs, so a status read here answers that this node can't say (`503`). No storm step reads a status
+    /// today; when one does, this reads the simulated node's own reports (`NodeView::actor_reports`) through
+    /// temper-host's `status::placed` and `served_on_board`, as serve's does (run/unit-notes/suite-coverage.md).
+    fn reports(&self, _apps: &[String]) -> Option<Vec<NodeReport>> {
+        None
+    }
+    /// Not judged yet: a status wait reads again at once, where serve's holds it until its node hears something move or
+    /// its longest hold passes. With `reports` saying nothing, no wait here reads anything that could move. When a storm
+    /// step reads a status, this steps the seed's schedule, faults and all, until the node hears what `moved` takes or
+    /// that hold passes, as `wait_ms` does (run/unit-notes/suite-coverage.md).
+    fn hold_until(&self, _moved: &dyn Fn(&NodeHeard<'_>) -> bool) {}
     fn say(&self, _said: &str) {}
     fn heard_a_move(&self, _actor: &str, _ended: CallEnded<'_>) {}
 }

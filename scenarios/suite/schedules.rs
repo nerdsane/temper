@@ -75,9 +75,9 @@ type Tried = Result<(), Missed>;
 /// The record type a schedule moves: the counter fixture's one record.
 const COUNTER: &str = "Counter";
 
-/// Where the counters a schedule moves are: the storm's first tenant's counter app.
+/// Where the counters a schedule moves are: the first counter app the storm's setup installed through the front.
 fn place_of(run: &Run) -> Option<Place> {
-    run.swarm.tenants.first().map(|tenant| tenant.counter)
+    run.places.iter().find_map(|tenant| tenant.counter)
 }
 
 /// The runtime name of this counter's actor, as the door names it.
@@ -423,6 +423,10 @@ fn scheduled(seed: u64, name: &str, schedule: fn(&mut Run, u64, &str) -> Tried) 
         Ok(run) => run,
         Err(ending) => return ending,
     };
+    // Its apps come in through the front, as the storm's do, under the same faults.
+    if let Err(failure) = run.set_up() {
+        return run.ended(Some(failure));
+    }
     let mut missed = vec![];
     for at in 0..TRIES {
         match schedule(&mut run, seed, &format!("c-{name}-{at}")) {
