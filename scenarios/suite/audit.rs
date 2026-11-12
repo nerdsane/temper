@@ -11,7 +11,9 @@
 //!   position, the actor's rebuilt log holds an applied commit at that position under the key the write was sent
 //!   under. An actor whose files rebuild to nothing fails this.
 //! - **A refused or failed write committed nothing (S-COMMIT-02).** When the client heard one, the rebuilt log holds
-//!   no applied commit under its key.
+//!   no applied commit under its key. At the look after the quiet phase, a refused or failed write the client asked
+//!   again under its key after it is counted unjudged here: a refused or failed try keeps no key, and the quiet phase
+//!   asks again every keyed write the storm left with no answer, a failed one among them, which may then commit.
 //! - **A read reflects only what is confirmed (S-LOG-02).** A read's or a page's answer that reflects a position
 //!   reflects one the rebuilt log holds. The storm sends only keyed moves today, so this judges nothing yet; it counts
 //!   what it judges.
@@ -65,6 +67,9 @@ pub struct Judged {
 #[derive(Debug, Default)]
 pub struct Audit {
     judged: BTreeSet<usize>,
+    /// The look is after the quiet phase, so a refused or failed write asked again under its key after it may have
+    /// been committed by that later ask, and is not judged by the refused-or-failed rule.
+    after_the_quiet_phase: bool,
 }
 
 /// The key a write was sent under, by the kernel's own forms, if it is a write under one.
@@ -188,6 +193,14 @@ impl Audit {
                         }
                         judged.receipts = judged.receipts.saturating_add(1);
                     }
+                    WriteOutcome::Refused { .. } | WriteOutcome::Failed { .. }
+                        if self.after_the_quiet_phase
+                            && heard[at + 1..]
+                                .iter()
+                                .any(|later| later.actor == one.actor && key_of(&later.body).as_ref() == Some(&key)) =>
+                    {
+                        judged.unjudged = judged.unjudged.saturating_add(1);
+                    }
                     WriteOutcome::Refused { .. } | WriteOutcome::Failed { .. } => {
                         if let Some(applied) = applied_under(held, &key) {
                             return Err(format!(
@@ -262,10 +275,16 @@ pub fn after_the_storm(run: &Run) -> Result<(), Failure> {
 
 /// The audit again once the quiet phase is over, by the same rules: every answer the client heard, the quiet phase's
 /// among them (each open ask's settling repeat, and each actor's write it decided), held to the bucket as the snapshot
-/// taken then rebuilt it. So a receipt the quiet phase hears is held to the bucket too. It asks no floor of its own: the
-/// look after the storm holds that.
+/// taken then rebuilt it. So a receipt the quiet phase hears is held to the bucket too, and a storm's receipt is held
+/// again after the quiet phase's own faults-off stretch. A refused or failed write asked again under its key after it
+/// is not held to the refused-or-failed rule here (the module's doc says why). It asks no floor of its own: the look
+/// after the storm holds that.
 pub fn after_the_quiet_phase(seen: &Snapshot) -> Result<(), String> {
-    Audit::default()
+    let mut audit = Audit {
+        judged: BTreeSet::new(),
+        after_the_quiet_phase: true,
+    };
+    audit
         .look(Sees::heard(seen), |actor| seen.rebuilt(actor))
         .map(drop)
         .map_err(|message| format!("the audit after the quiet phase ({}): {message}", COVERS.join(", ")))
