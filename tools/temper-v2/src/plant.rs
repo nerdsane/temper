@@ -633,16 +633,50 @@ fn base_cases() -> (usize, Vec<String>) {
     let red = "scope: crates/temper-io/src/listen.rs: Arc shares a trait object\nscope: 1 of 2 crates read";
     let kept_cases: [KeptCase<'_>; 6] = [
         ("its check passes without it", 0, "", "anything at all", false),
-        ("each of the base's lines is said with it too", 1, red, "scope: crates/temper-io/src/listen.rs: Arc shares a trait object\nscope: 1 of 2 crates read\nscope: its own line", false),
-        ("it re-words the base's own line", 1, red, "scope: crates/temper-io/src/listen.rs: Arc shares a trait object\nscope: 2 of 2 crates read", true),
-        ("it clears the base's first finding", 1, red, "scope: 1 of 2 crates read\nscope: its own line", true),
-        ("the base's lines come back only as ok lines", 1, "scope: a finding", "scope: a finding: ok", true),
-        ("the base's ok lines are gone with it", 1, "scope: a finding\nlisten.rs: ok", "scope: a finding", false),
+        (
+            "each of the base's lines is said with it too",
+            1,
+            red,
+            "scope: crates/temper-io/src/listen.rs: Arc shares a trait object\nscope: 1 of 2 crates read\nscope: its own line",
+            false,
+        ),
+        (
+            "it re-words the base's own line",
+            1,
+            red,
+            "scope: crates/temper-io/src/listen.rs: Arc shares a trait object\nscope: 2 of 2 crates read",
+            true,
+        ),
+        (
+            "it clears the base's first finding",
+            1,
+            red,
+            "scope: 1 of 2 crates read\nscope: its own line",
+            true,
+        ),
+        (
+            "the base's lines come back only as ok lines",
+            1,
+            "scope: a finding",
+            "scope: a finding: ok",
+            true,
+        ),
+        (
+            "the base's ok lines are gone with it",
+            1,
+            "scope: a finding\nlisten.rs: ok",
+            "scope: a finding",
+            false,
+        ),
     ];
     for (what, base_code, base_said, text, refused) in kept_cases {
         let got = kept_the_base("48-scope", base_code, base_said, text).is_some();
         if got != refused {
-            let (want, was) = if refused { ("error", "judged") } else { ("judged", "error") };
+            let (want, was) = if refused {
+                ("error", "judged")
+            } else {
+                ("judged", "error")
+            };
             broken.push(format!(
                 "the plant runner's rules: when {what}, a plant must be {want}, and was {was}"
             ));
