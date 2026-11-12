@@ -63,11 +63,12 @@ use temper_ir::json::{field_keeping_text, key_as_its_type};
 use temper_ir::kinds::action::{Action, Sources};
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::Destination;
+use temper_ir::kinds::module::ModuleForm;
 use temper_ir::kinds::policy::{AppPart, Policy};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::kinds::{App, Sentence};
-use temper_ir::limits::{CHAIN_RANGE_COMMITS, CLAIM_CHECK_AFTER, EFFECT_WAKE_AFTER, TIMER_DELIVERY_RETRIES};
+use temper_ir::limits::{CHAIN_RANGE_COMMITS, CLAIM_CHECK_AFTER, Count, EFFECT_WAKE_AFTER, TIMER_DELIVERY_RETRIES};
 use temper_ir::schema::{InputKey, InputRefusal, InputRefusalReason, InputSchema, InputSource, ServerValues};
 use temper_ir::values::{Int, Name, OpaqueId, Text, Time, Value};
 /*@ use temper_ir::values::{lemma_place_grows, magnitude_of, place}; @*/
@@ -100,7 +101,9 @@ use crate::log::{
     write_value,
 };
 use crate::module_call::{
-    AskedModule, CallsSoFar, ModuleEnded, ModuleEntry, WaitingCall, answer_as_input, put_modules, read_modules,
+    AskedModule, CallLimits, CallsSoFar, DoorEntry, DoorGoAhead, DoorHeard, DoorReply, DoorRequest, FailedCall,
+    ModuleEnded, ModuleEntry, WaitingCall, answer_as_input, door_call_key, put_door_journal, put_modules,
+    read_door_journal, read_modules,
 };
 use crate::outcome::{CallEnded, FailureCode, ReadOutcome, ReadReply, ReadRequest, read_outcome};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
@@ -1072,6 +1075,9 @@ pub struct CommitRecord {
     pub asked_modules: Vec<AskedModule>,
     /// How the module calls asked before it ended (S-COMMIT-05, S-WORK-09).
     pub module_journal: Vec<ModuleEntry>,
+    /// What it journals of a calling module's run's door calls, each journaled before it is sent and again when it ends
+    /// (S-MODULE-11).
+    pub door_journal: Vec<DoorEntry>,
 }
 
 /*@ } @*/
@@ -1182,6 +1188,7 @@ impl CommitRecord {
         }
         put_effects(&self.asked_effects, &self.effect_journal, &mut out)?;
         put_modules(&self.asked_modules, &self.module_journal, &mut out)?;
+        put_door_journal(&self.door_journal, &mut out)?;
         match &self.message_outcome {
             Some(outcome) => {
                 out.push(1);
@@ -1248,6 +1255,7 @@ impl CommitRecord {
         }
         let (asked_effects, effect_journal) = read_effects(&mut reader)?;
         let (asked_modules, module_journal) = read_modules(&mut reader)?;
+        let door_journal = read_door_journal(&mut reader)?;
         let message_outcome = if reader.present()? {
             Some(MessageOutcome::read(&mut reader)?)
         } else {
@@ -1281,6 +1289,7 @@ impl CommitRecord {
             previous_hash,
             asked_modules,
             module_journal,
+            door_journal,
         })
     }
 }
@@ -1745,6 +1754,7 @@ struct Stored {
     effect_journal: Vec<EffectEntry>,
     asked_modules: Vec<AskedModule>,
     module_journal: Vec<ModuleEntry>,
+    door_journal: Vec<DoorEntry>,
 }
 
 /// What a commit keeps of who asked, and of what it ran under.
@@ -1782,6 +1792,7 @@ impl Stored {
             effect_journal: Vec::new(),
             asked_modules: Vec::new(),
             module_journal: Vec::new(),
+            door_journal: Vec::new(),
         }
     }
 
@@ -1857,6 +1868,7 @@ impl CommitRecord {
             previous_hash: Vec::new(),
             asked_modules: stored.asked_modules,
             module_journal: stored.module_journal,
+            door_journal: stored.door_journal,
         }
     }
 }
@@ -2998,7 +3010,156 @@ impl MoveMachine {
                 self.module_call_ended(position, log, entry, txn)?;
                 Ok(Vec::new())
             }
+            EffectAsk::DoorCall {
+                key,
+                place,
+                request,
+                epoch,
+                instructions,
+            } => self
+                .door_call(position, log, (&key, place), (&request, epoch, instructions), txn)?
+                .to_bytes(),
+            EffectAsk::DoorEnded { key, place, heard } => self
+                .door_call_ended(position, log, (&key, place), heard, txn)?
+                .to_bytes(),
         }
+    }
+
+    /// A calling module's run asks for its door call at this place (S-MODULE-11). Only the holder of the epoch it runs under
+    /// may go on. A place its journal holds a reply for is handed that reply back, and nothing is sent, unless the request
+    /// asked there now differs from the one journaled, which ends the run failed with nothing sent. A place with a start and
+    /// no end belongs to a life that is gone, since a life never asks a place twice, so it ends unknown here and is never
+    /// sent again blind. At the next place, past its most calls the run ends failed with no result, its earlier calls'
+    /// effects standing (S-MODULE-09); to a destination its contract does not declare, the call is journaled refused and
+    /// nothing leaves; and otherwise its start is journaled, with the request's digest, and the gated reply is the go-ahead.
+    fn door_call(
+        &mut self,
+        position: u64,
+        log: LogSoFar,
+        (key, place): (&str, u32),
+        (request, epoch, instructions): (&DoorRequest, u64, Count),
+        txn: &mut impl Txn,
+    ) -> Result<DoorGoAhead, MachineError> {
+        let Some(run) = log.calls.in_flight(key).cloned() else {
+            return Ok(DoorGoAhead::Stop);
+        };
+        let app = self.table.app();
+        let calling = app.module_contracts.iter().find(|one| one.name == run.module);
+        let Some(ModuleForm::Calling { destinations }) = calling.map(|one| one.form.clone()) else {
+            return Ok(DoorGoAhead::Stop);
+        };
+        if epoch != txn.epoch() {
+            return Ok(DoorGoAhead::Stop);
+        }
+        let digest = request.digest();
+        let ended_failed = |why| ModuleEntry {
+            key: run.asked.key.clone(),
+            module: run.module.clone(),
+            ended: ModuleEnded::Failed(why),
+            instructions,
+        };
+        let at = usize::try_from(place).unwrap_or(usize::MAX);
+        if let Some(journaled) = run.door.get(at) {
+            if journaled.digest != digest {
+                self.module_call_ended(position, log, ended_failed(FailedCall::RequestDiffered), txn)?;
+                return Ok(DoorGoAhead::Stop);
+            }
+            if let Some(reply) = &journaled.reply {
+                return Ok(DoorGoAhead::Reply(reply.clone()));
+            }
+            let ended = DoorEntry::Ended {
+                key: run.asked.key.clone(),
+                place,
+                reply: DoorReply::Unknown,
+            };
+            self.journal_door(position, log, &run, (b'r', place), alloc::vec![ended], txn)?;
+            return Ok(DoorGoAhead::Reply(DoorReply::Unknown));
+        }
+        if at != run.door.len() {
+            return Ok(DoorGoAhead::Stop);
+        }
+        let Count(most) = CallLimits::for_module(app, &run.module).calls;
+        if u64::from(place) >= most {
+            self.module_call_ended(position, log, ended_failed(FailedCall::PastMostCalls), txn)?;
+            return Ok(DoorGoAhead::Stop);
+        }
+        let started = DoorEntry::Started {
+            key: run.asked.key.clone(),
+            place,
+            digest,
+            epoch,
+        };
+        let declared = destination_named(app, &request.destination);
+        if !destinations.contains(&request.destination) || declared.is_none() {
+            let refused = DoorEntry::Ended {
+                key: run.asked.key.clone(),
+                place,
+                reply: DoorReply::Refused,
+            };
+            self.journal_door(position, log, &run, (b'c', place), alloc::vec![started, refused], txn)?;
+            return Ok(DoorGoAhead::Reply(DoorReply::Refused));
+        }
+        let go = DoorGoAhead::Send {
+            key: door_call_key(&run.asked.key, place)?,
+            deadline: deadline_of(declared),
+        };
+        self.journal_door(position, log, &run, (b'c', place), alloc::vec![started], txn)?;
+        Ok(go)
+    }
+
+    /// A run's door call at this place ended as its node heard it, so its end is journaled, the reply decoded as the module
+    /// reads it, and the module is handed what the journal holds. A call already ended, by a later life that found it with no
+    /// end, is handed what that journaled. A run that has ended, or a place it never started, is not to go on.
+    fn door_call_ended(
+        &mut self,
+        position: u64,
+        log: LogSoFar,
+        (key, place): (&str, u32),
+        heard: DoorHeard,
+        txn: &mut impl Txn,
+    ) -> Result<DoorGoAhead, MachineError> {
+        let Some(run) = log.calls.in_flight(key).cloned() else {
+            return Ok(DoorGoAhead::Stop);
+        };
+        let at = usize::try_from(place).unwrap_or(usize::MAX);
+        let Some(journaled) = run.door.get(at) else {
+            return Ok(DoorGoAhead::Stop);
+        };
+        if let Some(reply) = &journaled.reply {
+            return Ok(DoorGoAhead::Reply(reply.clone()));
+        }
+        let reply = heard.as_the_module_reads_it();
+        let ended = DoorEntry::Ended {
+            key: run.asked.key.clone(),
+            place,
+            reply: reply.clone(),
+        };
+        self.journal_door(position, log, &run, (b'r', place), alloc::vec![ended], txn)?;
+        Ok(DoorGoAhead::Reply(reply))
+    }
+
+    /// One bookkeeping commit about a run's door call, as the platform (S-AUTH-07), holding what these say and nothing else.
+    fn journal_door(
+        &self,
+        position: u64,
+        mut log: LogSoFar,
+        run: &WaitingCall,
+        (step, place): (u8, u32),
+        journal: Vec<DoorEntry>,
+        txn: &mut impl Txn,
+    ) -> Result<(), MachineError> {
+        let commit_time = log.commit_time(txn.now());
+        let time_ms = seam_ms(&commit_time).unwrap_or(0);
+        log.calls.door_calls(&journal, time_ms);
+        log.wake_due = log.next_outside_wake(self.table.app());
+        let key = CommitKey::Kernel(effect_step_key(&run.asked.key, step, place)?);
+        let mut stored = Stored::at(key, commit_time, log.next_due());
+        stored.door_journal = journal;
+        stored.caused_by = Some(run.position);
+        let cause = CommitCause::Kernel(KernelCause::Move { position: run.position });
+        let request = kernel_request(run.trace_context.clone())?;
+        Self::append_commit(&self.serving, &request, cause, position, stored, txn)?;
+        set_wake(log.wake_after_commit(false, time_ms), txn)
     }
 
     /// A module call came out, so its commit journals how and what it ran (S-WORK-09), and what it comes to is the move its

@@ -124,7 +124,8 @@ PHASE_KINDS = {"quiet", "faults-end", "end-seeded-faults", "no-faults", "kinds-p
 # The run options that can thin a run's faults or turn them off. Under the suite any touch of one is a phase site: a field
 # written by name or by shorthand, read, set, set by `op=`, or called on (`.rates.push(..)`), and any call that names one
 # (`mem::take(&mut o.faults)`). A storm that keeps the simulator's own faults writes none (`..Options::default()`).
-FAULT_FIELDS = {"faults", "rates", "plant", "plant_illegal_steps", "work_between_faults", "cut_shapes"}
+FAULT_FIELDS = {"faults", "rates", "plant", "plant_illegal_steps", "work_between_faults", "cut_shapes",
+                "bucket_cuts_take_a_minority"}
 
 
 def fail(message):
@@ -774,6 +775,21 @@ SIM_HANDLES = {"World", "Sim", "NodeView", "Observed"}
 # Words the suite may not write at all, whatever shape it is put in: each names a way to reach code past the rules here
 # (another crate name, a second name for a file, code pulled in, macros, code that runs unasked).
 SUITE_REFUSED_WORDS = {"extern", "cfg_attr", "macro_use", "macro_rules", "include", "Drop"}
+# Where a suite run's options may come from: the simulator's defaults, a run as a node is configured, or a storm seed's
+# drawn faults (decision 191 (a)), each a constructor whose body `numbers` pins (RUN_DEFAULTS, and `weight` names).
+SUITE_OPTIONS_FROM = {"default", "as_a_node_runs", "weighted_for_a_storm"}
+# The storm seed's drawn faults are the storm's alone: only storm.rs names that constructor, by any path.
+STORM_DRAW, SUITE_STORM = "weighted_for_a_storm", f"{SUITE}/storm.rs"
+# The suite's one way past production's shell: front.rs, where the shell meets its node and asks through that node's
+# door (`ShellsNode`). Every caller's request goes in at a node's front, so no other suite file asks the kernel itself
+# (the lead, 11 November, after claims-land's finding that a move sent straight to the door skipped the shell's claims).
+SUITE_FRONT = f"{SUITE}/front.rs"
+# mbt.rs replays the model's own kernel steps and sends no caller's request, so it may send to the cluster; it fails on
+# any step answered as only the shell carries on from (NeedsClaims and the like), naming it (the lead, 11 November).
+SUITE_PAST_THE_SHELL = {SUITE_FRONT, SUITE_MBT}
+# The one client's asks, and the simulator's own sends, each of which reaches the kernel without its shell.
+PAST_THE_SHELL_CALLS = {"ask", "ask_to", "ask_once", "send_now"}
+PAST_THE_SHELL_METHODS = {"call", "send"}
 # Words quiet.rs may not write: it holds functions, and no type of its own or method that another file could call.
 QUIET_REFUSED_WORDS = {"impl", "trait"}
 # The entry's whole tail from its quiet call on, token for token: the call, the invariants' look at the run's end over a
@@ -831,6 +847,16 @@ def suite_rules(tree, counts):
                             and i + 1 < len(toks) and toks[i + 1][1] == "(")
             if t == "Step" and kind == "id" and i > 0 and (toks[i - 1][1] in ("as", "mod", "struct", "enum", "trait", "type", "fn", "union", "const", "static")):
                 broken.append(f"{path} takes the name Step, which is the harness's, at token {i}")
+            if t == STORM_DRAW and kind == "id" and path != SUITE_STORM:
+                broken.append(f"{path} names {STORM_DRAW}, the storm's own draw of a seed's faults, which only {SUITE_STORM} may, at token {i}")
+            # A run's options come only from the constructors whose bodies are pinned, under the one name `Options`.
+            if t == "Options" and kind == "id":
+                if i + 2 < len(toks) and toks[i + 1][1] == "::" and toks[i + 2][1] not in SUITE_OPTIONS_FROM:
+                    broken.append(f"{path} makes a run's options by Options::{toks[i + 2][1]}, not one of {sorted(SUITE_OPTIONS_FROM)}, at token {i}")
+                if i + 1 < len(toks) and toks[i + 1][1] == "as":
+                    broken.append(f"{path} gives Options a second name, at token {i}")
+                if i > 0 and toks[i - 1][1] == "=" and any(toks[k][1] == "type" for k in range(max(0, i - 6), i)):
+                    broken.append(f"{path} gives Options a second name by a type alias, at token {i}")
             # A raw identifier is the name it spells (`r#Drop` is `Drop`), and would pass every rule here that reads names:
             # the suite writes none.
             if kind == "id" and t.startswith("r#"):
@@ -882,6 +908,28 @@ def suite_rules(tree, counts):
                 end = owner[-1][4] if owner else len(toks) - 1
                 if [t for _, t, _ in toks[at : end + 1]] != tail:
                     broken.append(f"{path}: the entry's tail from its quiet call is not the one shape it may take (ENTRY_TAIL)")
+        if path not in SUITE_PAST_THE_SHELL:
+            # Each `use` statement, whole, to its `;`: one that names the one client and any of its asks, or all of it.
+            uses_at = [i for i, (kind, t, _) in enumerate(toks) if kind == "id" and t == "use"]
+            for start in uses_at:
+                stop = next((k for k in range(start, len(toks)) if toks[k][1] == ";"), len(toks) - 1)
+                names = [toks[k][1] for k in range(start, stop)]
+                if "client" in names and (PAST_THE_SHELL_CALLS & set(names) or "*" in names):
+                    broken.append(f"{path} brings in the one client's asks ({' '.join(names)}), which reach the kernel past "
+                                  f"production's shell and which only {', '.join(sorted(SUITE_PAST_THE_SHELL))} may name")
+            for i in range(len(toks) - 1):
+                kind, t, _ = toks[i]
+                if kind != "id":
+                    continue
+                before = toks[i - 1][1] if i > 0 else ""
+                # The one client's asks by their path (`client::ask_to`), called or taken as a value.
+                by_its_path = t in PAST_THE_SHELL_CALLS and before == "::" and i > 1 and toks[i - 2][1] == "client"
+                # The simulator's own sends, as a method (`sim.call(..)`) or by a path (`Sim::send`, called or a value).
+                a_send = t in PAST_THE_SHELL_METHODS and (before == "." or (before == "::" and i > 1 and toks[i - 2][0] == "id"))
+                if by_its_path or a_send:
+                    broken.append(f"{path} asks the kernel past production's shell ({t}), which only "
+                                  f"{', '.join(sorted(SUITE_PAST_THE_SHELL))} may, at token {i}: a caller's request goes in at a "
+                                  "node's front (front.rs)")
         for i in range(len(toks) - 2):
             t = toks[i][1]
             if t == "super" and toks[i + 1][1] == "::" and toks[i + 2][1] == "super":

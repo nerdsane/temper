@@ -839,6 +839,7 @@ fn armed_in_the_log(one: &MoveRequest, rows: &mut Rows<'_>) -> Result<MoveReques
         previous_hash: Vec::new(),
         asked_modules: Vec::new(),
         module_journal: Vec::new(),
+        door_journal: Vec::new(),
     };
     let row = arming.to_row().map_err(|why| format!("{why:?}"))?;
     // It stands in for the commit that armed it, so the next commit's reading its head is a read of what this log wrote.
