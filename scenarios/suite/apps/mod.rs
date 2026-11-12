@@ -20,10 +20,9 @@ use temper_ir::values::{Int, Name, OpaqueId, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{serving_verdict, verdicts_among};
 use temper_kernel::claims::name_at_the_door;
-use temper_kernel::commit::{MoveRequest, Serving};
+use temper_kernel::commit::MoveRequest;
 use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::scope::{AppScope, ScopeHandle};
-use temper_kernel::served::HeldBundle;
 use temper_sim::{BesideABundle, Request};
 
 /// The counter's text, as its author's file has it, its marked part left for the generator.
@@ -43,10 +42,9 @@ const PAGER_VERDICT: &str = include_str!("pager.verdict");
 /// What admission compiled of the pager's module, as it writes it beside that verdict.
 const PAGER_ARTEFACT: &str = include_str!("pager.artefact");
 
-/// An app a storm can load, as the one loader made it and as a node holds it, with what admission journals on it.
+/// An app a storm can install, as the one loader made it, with what admission journals on it.
 pub struct Loaded {
     pub app: App,
-    pub bundle: HeldBundle,
     /// The hash of the bundle it is served under, as production hashes a bundle's bytes.
     pub hash: String,
     /// The bundle's bytes as its author proposes them: its text, its marked part written.
@@ -78,11 +76,10 @@ pub fn pager() -> Result<Loaded, String> {
 }
 
 /// An app's text and its modules' sources, one bundle as its author proposes it, through the real generator and the one
-/// loader, held as a node holds it before any deploy, with the verdict admission journals on it and what admission
-/// compiled of each module that verdict names. A verdict on another bundle, one that does not admit it, one whose IR is
-/// not the one loader's on its text (which the storm's invariants judge by), or one naming a module with no compiled
-/// artefact held beside it is refused here, so a fixture changed without admission run again on it stops the storm
-/// before it starts.
+/// loader, with the verdict admission journals on it and what admission compiled of each module that verdict names. A
+/// verdict on another bundle, one that does not admit it, one whose IR is not the one loader's on its text (which the
+/// storm's invariants judge by), or one naming a module with no compiled artefact held beside it is refused here, so a
+/// fixture changed without admission run again on it stops the storm before it starts.
 fn loaded(
     (path, text): (&str, &str),
     sources: &[(&str, &str)],
@@ -134,12 +131,7 @@ fn loaded(
         };
         artefacts.push((format!("{hash}.artefact"), (*text).to_owned()));
     }
-    let serving = Serving {
-        bundle: hash.clone(),
-        control_position: 0,
-    };
     Ok(Loaded {
-        bundle: HeldBundle::of(admitted.ir.clone(), serving),
         app: admitted.ir,
         hash,
         written: bundle,
@@ -300,6 +292,46 @@ pub fn a_move(
         actor: place.record(set, record),
         body,
     })
+}
+
+/// A move's route at an app's front, as the API serves it: `POST /apps/<app>/tdata/<Set>('<id>')/App.<action>`, the app
+/// by the id the API named it by.
+#[must_use]
+pub fn move_path(app: &str, set: &str, id: &str, action: &str) -> String {
+    format!("/apps/{app}/tdata/{set}('{id}')/App.{action}")
+}
+
+/// A move's input as its request's JSON body holds it, each field by its name: a whole number as a number, a text or a
+/// record's id as a string, a flag as itself. `None` for a value a body cannot hold.
+#[must_use]
+pub fn json_of(input: &[(String, Value)]) -> Option<String> {
+    let mut fields = Vec::new();
+    for (name, value) in input {
+        let written = match value {
+            Value::Int(n) => n.to_decimal(),
+            Value::Bool(flag) => flag.to_string(),
+            Value::Text(text) => quoted(text.as_str()),
+            Value::Id { id, .. } => quoted(id.as_str()),
+            _ => return None,
+        };
+        fields.push(format!("{}:{written}", quoted(name)));
+    }
+    Some(format!("{{{}}}", fields.join(",")))
+}
+
+/// A JSON string of this text.
+fn quoted(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if u32::from(c) < 0x20 => out.push_str(&format!("\\u{:04x}", u32::from(c))),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 /// A record's id, of this type, as a move's input names one: `None` if the type is no name.

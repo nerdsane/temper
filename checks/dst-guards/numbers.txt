@@ -1184,8 +1184,6 @@ scenarios/suite/storm.rs KINDS sha256:aaeee4d48a95c7d5 | new: storm draw (decisi
 scenarios/suite/storm.rs NODES [3,4,5] | new: storm draw (decision 189): a seed's cluster has 3 to 5 nodes, as run/unit-notes/new-dst-design.md says
 scenarios/suite/storm.rs ONE_IN 4 | new: storm draw (decision 189): one caller in this many is of a kind the apps' policies refuse, and one relay in this many names another tenant's desk
 scenarios/suite/storm.rs RECORDS [2,4,8] | new: storm draw (decision 189): how many records of each app a seed's callers ask of
-scenarios/suite/storm.rs RUN_SCOPE sha256:ae4112225ab3c39f | new: a name, not a bound (decision 189): the simulator's own run scope, tenant 1's app 1 (temper-sim's RUN_APP), which DST-FINDINGS 178's path runs through
-scenarios/suite/storm.rs RUN_SCOPE_ONE_IN 4 | new: storm draw (decision 189): one seed in this many puts its first tenant's counter in the run scope, so the path DST-FINDINGS 178 fixed stays judged
 scenarios/suite/storm.rs SCALES [1,2,4] | new: storm draw (decision 189): what a seed multiplies a kind's weight by, as temperd's swarm.rs scales its kinds
 scenarios/suite/storm.rs SETUP_TRIES 1 | new: how many tries the storm's setup makes at the install path, each of up to its STEPS draw of requests, the first counting the start's own pass: one, the one budget the setup has had since the install path's review; more is a raised bound, held for Sesh (the review of 78df3d698)
 scenarios/suite/storm.rs STEPS [40,80,160] | new: storm draw (decision 189): how many steps a seed's storm draws, and how many requests of the install path its setup may make before them, until an app is installed through the front (the lead, 11 November)
