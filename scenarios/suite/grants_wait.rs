@@ -38,8 +38,9 @@
 //!   decided: S-CLUSTER-03's "requests that arrive before then wait for the ready actor's answer", read as the lead
 //!   reads it (12 November): each request still waiting at a start as the quiet phase begins is answered applied,
 //!   replayed or refused by its first end, within the quiet phase's own bound from the faults' end
-//!   (`quiet::bound_ms`). Told it never ran, or unknown, or nothing at all, is no ready actor's answer, since what the
-//!   faults did is over and grants once heard are no failure of its start's.
+//!   (`quiet::bound_ms`). Told it never ran, or nothing at all, is no ready actor's answer, since what the faults did
+//!   is over and grants once heard are no failure of its start's; told unknown is allowed only where S-COMMIT-02 puts
+//!   it, "its holder lost the actor": its node's life ended, or a later start of its counter began, before that end.
 //!
 //! When the restarted node could first have heard its app's grants is read from what an observer sees: the first
 //! connection any life of it opened to another node after the restart, the only way out for what it asks, or the
@@ -579,7 +580,8 @@ fn a_try(
     let steps = steps_taken(run);
     let judged = judged(run, seed, (restarted, &control, from), (&sent, released), (&listened, &steps, &looks))?;
     if let Some((waiting, from_ms, bound)) = &quieted {
-        decided_once_quiet(run, seed, (&sent, &listened), waiting, (*from_ms, *bound))?;
+        let held = (restarted, released, waiting.as_slice());
+        decided_once_quiet(run, seed, (&sent, &listened, &steps), held, (*from_ms, *bound))?;
     }
     settled?;
     Ok(Ok((judged, quieted.is_some())))
@@ -588,13 +590,15 @@ fn a_try(
 /// S-CLUSTER-03's "requests that arrive before then wait for the ready actor's answer": once the faults have stopped
 /// and its node can hear its app's grants, each request that waited at a start for them as the cut ended is answered
 /// decided (applied, replayed or refused) by its first end, within the quiet phase's own bound from the faults' end
-/// (`quiet::bound_ms`). Told it never ran, or unknown, or nothing at all, is no ready actor's answer: what the faults
-/// did is over, and grants once heard are no failure of its start's.
+/// (`quiet::bound_ms`). Told it never ran, or nothing at all, is no ready actor's answer: what the faults did is over,
+/// and grants once heard are no failure of its start's. Told unknown is that answer's place only where S-COMMIT-02
+/// puts it, a reply the runtime blocked because "its holder lost the actor": its node's life ended, or a later start of
+/// its counter began, before that end (a fault's work landing as the faults stopped).
 fn decided_once_quiet(
     run: &Run,
     seed: u64,
-    (sent, listened): (&[Sent], &[Listened]),
-    waiting: &[usize],
+    (sent, listened, steps): (&[Sent], &[Listened], &[(usize, Step)]),
+    (restarted, released, waiting): (u64, usize, &[usize]),
     (from_ms, bound): (u64, u64),
 ) -> Result<(), Failure> {
     let ended = ends(listened, sent);
@@ -603,10 +607,43 @@ fn decided_once_quiet(
             continue;
         };
         let end = ended.get(one);
+        let ended_at = end.map_or(usize::MAX, |(at, _)| *at);
         let at_ms = end.and_then(|(at, _)| listened.iter().find(|(heard, _, _)| heard == at)).map(|(_, ms, _)| *ms);
         let told = end.and_then(|(_, event)| told(event));
         let in_time = at_ms.is_some_and(|ms| ms <= from_ms.saturating_add(bound));
-        if !(in_time && matches!(told, Some(Told::Decided(_)))) {
+        // The epoch its counter's start on the restarted node held as the cut ended, and whether that holder lost the
+        // counter before this request's end.
+        let restore = |(_, _, event): &&Listened| match event {
+            Event::RestoreBegan { node, actor, epoch } if *node == restarted && *actor == request.counter => {
+                Some(*epoch)
+            }
+            _ => None,
+        };
+        let held = listened.iter().filter(|(at, _, _)| *at <= released).filter_map(|heard| restore(&heard)).last();
+        let between = |at: usize| at > request.at && at <= ended_at;
+        let lost = listened.iter().any(|(at, _, event)| {
+            between(*at)
+                && match event {
+                    Event::Stopped { node, .. } | Event::NodeLost { node, .. } => *node == restarted,
+                    Event::RestoreBegan { actor, epoch, .. } => {
+                        *actor == request.counter && held.is_some_and(|held| *epoch > held)
+                    }
+                    _ => false,
+                }
+        }) || steps.iter().any(|(at, step)| {
+            let ends_its_life = |node: &u64| *node == restarted;
+            between(*at)
+                && match step {
+                    Step::Crash(node) | Step::PowerLoss(node, _) | Step::LoseNode(node) => ends_its_life(node),
+                    _ => false,
+                }
+        });
+        let answered = match &told {
+            Some(Told::Decided(_)) => in_time,
+            Some(Told::Unknown(_)) => lost,
+            Some(Told::Unavailable(_) | Told::HandlerFailed(_)) | None => false,
+        };
+        if !answered {
             return Err(failed(
                 run,
                 seed,
