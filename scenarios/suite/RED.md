@@ -97,9 +97,8 @@ second row, where SPEC's reading of S-POLICY-03 (decision 157) says it changes n
 Seed 40 at a61827266 on `work/dstp-B-grants-told` fails so at transition 19556 (run/logs/dstp-B/grants-told-green-
 a61827266.log in the records); a61827266 differs from the landed invariant in its covers line and the review's fixes,
 none on that path. At a6e228cd0, with main merged at 63b44c207, seeds 40 and 23 end first on the audit's floor
-(DST-FINDINGS 202's class), so neither reaches the repeat give; the seeds 0-63 run at that commit
-(run/logs/dstp-B/grants-told-0-63-a6e228cd0.log) names those that do, and the full run at the landed commit gives the
-rest. owners-kernel's fix (work/owners-kernel-204) refuses it as `no_change`, which this invariant takes as no change.
+(DST-FINDINGS 202's class), so neither reaches the repeat give; the 0-63 result comes from the background checks at
+the landing commit. owners-kernel's fix (work/owners-kernel-204) refuses it as `no_change`, which this invariant takes as no change.
 
 ## The written schedules' placement (a2-placement's)
 
