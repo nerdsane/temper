@@ -507,7 +507,10 @@ impl Run {
                     return Ok(false);
                 };
                 // A person's first write of their key, at version 0, its value the seed's.
-                headers.push((temper_api::kernel_routes::VAULT_EXPECTED_HEADER.to_owned(), "0".to_owned()));
+                headers.push((
+                    temper_api::kernel_routes::VAULT_EXPECTED_HEADER.to_owned(),
+                    "0".to_owned(),
+                ));
                 headers.push((temper_api::kernel_routes::VAULT_USER_HEADER.to_owned(), user.clone()));
                 let mut drawn = Schedule::stream(self.swarm.seed, &format!("suite own key of {tenant}, {app}"));
                 let value: String = (0..OWN_KEY_VALUE_CHARS)
@@ -518,7 +521,11 @@ impl Run {
             _ => return Ok(false),
         };
         // A read of who one is takes no key, since it changes nothing.
-        let key = if matches!(is, Install::Whom(..)) { String::new() } else { key };
+        let key = if matches!(is, Install::Whom(..)) {
+            String::new()
+        } else {
+            key
+        };
         let heard = self.at_a_door(&path, (&key, &headers), &signer, &body)?;
         self.last_install_heard = heard.as_ref().map(|answer| answer.status);
         let Some(answer) = heard else {

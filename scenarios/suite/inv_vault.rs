@@ -29,13 +29,13 @@
 
 use std::collections::BTreeMap;
 
+use temper_ir::values::Value;
 use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::keys::{KeyId, KeyTable, RootKey};
 use temper_kernel::outcome::CallEnded;
 use temper_kernel::platform::{PlatformAction, PlatformReply, PlatformRequest, field};
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_kernel::seal::KeyMaterial;
-use temper_ir::values::Value;
 
 use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId};
 
@@ -53,14 +53,18 @@ struct Made {
 fn made(heard: &[Heard]) -> Vec<Made> {
     let mut made = vec![];
     for ask in heard {
-        let is_a_make = PlatformRequest::from_bytes(&ask.body).is_ok_and(|asked| asked.action == PlatformAction::CreateApp);
+        let is_a_make =
+            PlatformRequest::from_bytes(&ask.body).is_ok_and(|asked| asked.action == PlatformAction::CreateApp);
         if !is_a_make {
             continue;
         }
         let Some((_, CallEnded::Replied(reply))) = ask.ended.as_ref().and_then(temper_sim::Event::call_ended) else {
             continue;
         };
-        let Ok(PlatformReply::Applied { position, made: fields, .. }) = PlatformReply::from_bytes(reply) else {
+        let Ok(PlatformReply::Applied {
+            position, made: fields, ..
+        }) = PlatformReply::from_bytes(reply)
+        else {
             continue;
         };
         let actors = fields.iter().find_map(|(name, value)| match value {
