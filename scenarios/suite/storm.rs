@@ -357,6 +357,13 @@ enum Install {
     /// Its person writes their own per-user key of this one of its made apps, once they know who they are (S-DOOR-03,
     /// decision 192 (d) item 4): the value the request holds is sealed by the node's vault before it is answered.
     OwnKey(usize, usize),
+    /// Its person writes a key of this one of its made apps that the app's policy does not let them write (S-DOOR-03,
+    /// finding 183): the app's own key, scoped to no user. It is through once it is refused as the policy refuses it, and
+    /// one that goes through ends the run.
+    TheAppsKey(usize, usize),
+    /// Its person writes the per-user key of a user other than themselves, which the app's policy does not let them
+    /// write either (S-POLICY-09's built-ins, finding 183). Through as `TheAppsKey` is.
+    AnothersKey(usize, usize),
 }
 
 /// Who signs a request at the front: the issuer bound to a tenant, the audience its credentials are for and its subject,
@@ -402,6 +409,9 @@ const WAITS: usize = 3;
 const OWN_KEY: &str = "token";
 /// How many letters the value of each person's own key holds, each the seed's: a size, not a bound.
 const OWN_KEY_VALUE_CHARS: usize = 24;
+/// The code the API refuses a write with that the app's policy does not permit its caller (`ControlRefusal::PolicyRefused`,
+/// S-POLICY-06): a name.
+const NOT_PERMITTED: &str = "not_allowed";
 /// The operator's object store, off every node, where each node's vault keeps the key table and the sealed values, as
 /// a node is told of it (`--vault-store`): its host, the address the run's one outside world gives that name, and its
 /// address with the path every object's name starts with. Names, not bounds.
@@ -702,7 +712,9 @@ impl Run {
             | Install::App(tenant, _)
             | Install::Deploy(tenant, _)
             | Install::Whom(tenant, _)
-            | Install::OwnKey(tenant, _) => {
+            | Install::OwnKey(tenant, _)
+            | Install::TheAppsKey(tenant, _)
+            | Install::AnothersKey(tenant, _) => {
                 let Some(made) = self.made.get(tenant).cloned() else {
                     return Ok(false);
                 };
@@ -757,20 +769,31 @@ impl Run {
                     format!(r#"{{"app":"{id}","moves":[]}}"#),
                 )
             }
-            (Install::OwnKey(tenant, app), Some(made), Some(person)) => {
+            (
+                Install::OwnKey(tenant, app) | Install::TheAppsKey(tenant, app) | Install::AnothersKey(tenant, app),
+                Some(made),
+                Some(person),
+            ) => {
                 let (Some(id), Some(user)) = (
                     made.apps.iter().find(|(made, _)| *made == app).map(|(_, id)| id),
                     made.person.as_ref(),
                 ) else {
                     return Ok(false);
                 };
-                // A person's first write of their key, at version 0, its value the seed's.
+                // A person's first write of a key, at version 0, its value the seed's.
                 headers.push((
                     temper_api::kernel_routes::VAULT_EXPECTED_HEADER.to_owned(),
                     "0".to_owned(),
                 ));
-                headers.push((temper_api::kernel_routes::VAULT_USER_HEADER.to_owned(), user.clone()));
-                let mut drawn = Schedule::stream(self.swarm.seed, &format!("suite own key of {tenant}, {app}"));
+                let (user, whose) = match is {
+                    Install::OwnKey(..) => (Some(user.clone()), "own"),
+                    Install::AnothersKey(..) => (Some(format!("other-than-{user}")), "another's"),
+                    _ => (None, "the app's"),
+                };
+                if let Some(user) = user {
+                    headers.push((temper_api::kernel_routes::VAULT_USER_HEADER.to_owned(), user));
+                }
+                let mut drawn = Schedule::stream(self.swarm.seed, &format!("suite {whose} key of {tenant}, {app}"));
                 let value: String = (0..OWN_KEY_VALUE_CHARS)
                     .map(|_| char::from(b'a'.saturating_add(u8::try_from(drawn.choose(26)).unwrap_or(0))))
                     .collect();
@@ -784,12 +807,30 @@ impl Run {
         } else {
             key
         };
-        let heard = self.at_a_door(&path, (&key, &headers), &signer, &body)?;
+        // A write the app's policy refuses is through once it is refused so, and one that goes through ends the run.
+        let refused = matches!(is, Install::TheAppsKey(..) | Install::AnothersKey(..));
+        let heard = if refused {
+            self.at_a_door_refused_only_as(&path, (&key, &headers), &signer, &body, &[NOT_PERMITTED])?
+        } else {
+            self.at_a_door(&path, (&key, &headers), &signer, &body)?
+        };
         self.last_install_heard = heard.as_ref().map(|answer| answer.status);
         let Some(answer) = heard else {
             return Ok(false);
         };
-        if !front::done(&answer) {
+        if refused && front::done(&answer) {
+            return Err(self.failed(format!(
+                "POST {path}, a write of a key the app's policy does not let its person write (finding 183), went \
+                 through: {}",
+                String::from_utf8_lossy(&answer.body)
+            )));
+        }
+        let through = if refused {
+            front::said(&answer, "code").is_some_and(|code| code == NOT_PERMITTED)
+        } else {
+            front::done(&answer)
+        };
+        if !through {
             return Ok(false);
         }
         self.installs_through = self.installs_through.saturating_add(1);
@@ -881,8 +922,10 @@ impl Run {
                     made.person = Some(caller);
                 }
                 self.pending_install(Install::OwnKey(tenant, app));
+                self.pending_install(Install::TheAppsKey(tenant, app));
+                self.pending_install(Install::AnothersKey(tenant, app));
             }
-            Install::OwnKey(..) => {}
+            Install::OwnKey(..) | Install::TheAppsKey(..) | Install::AnothersKey(..) => {}
         }
         Ok(())
     }

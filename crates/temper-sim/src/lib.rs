@@ -526,7 +526,7 @@ pub struct Options {
     pub root_key: Option<temper_kernel::seal::KeyBytes>,
     /// Where each node keeps the key table and the vault, as a node's program is told (`--vault-store`). With it, each
     /// life of each node keeps the real vault over the world `VaultAt` names under `root_key` ([`Sim::vault`]), so a run
-    /// with it has a root key too. It turns no seam on: only `outside` does. None by default.
+    /// with it has a root key too. It turns no seam on. None by default.
     pub vault: Option<VaultAt>,
 }
 
