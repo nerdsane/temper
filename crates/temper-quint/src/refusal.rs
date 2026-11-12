@@ -98,7 +98,10 @@ pub enum Reason {
     TransitionInsideOneStep,
     VerifierNotShipped,
 
-    TypeMismatch { expected: TypeWord, found: TypeWord },
+    TypeMismatch {
+        expected: TypeWord,
+        found: TypeWord,
+    },
     OrderingOrArithmeticOnAnId,
     LabelsDiffer,
     InfiniteType,
@@ -133,6 +136,9 @@ pub enum Reason {
     AmbiguousMove,
     MoveNotLowerCase,
     OwnIdRead,
+    /// A module call's input is neither its contract's input type nor the variant of its record's `Ask` whose payload
+    /// is, so no call of it could be given its declared input (DST findings 195).
+    ModuleInputNotItsContract,
     MadeIdNotOwnOrMinted,
     MintedIdOutsideAMake,
     WholeInputRead,

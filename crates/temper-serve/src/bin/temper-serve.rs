@@ -584,11 +584,12 @@ impl Shell {
     }
 }
 
-/// The vault's randomness on this node: a digest of the root key's file, this node, this boot and how many came before
-/// it, since a program of ours reads no other source, and only who holds the root can work it out.
-/// The vault a node keeps, if its operator named a store for one.
+/// The vault a node keeps, if its operator named a store for one: its shell's, which carries a change out over it, and
+/// its outside work's, which reads a keyed call's key from it (S-DOOR-10).
 type NodeVault = Option<Arc<Vault<RootKey, ShellDraws>>>;
 
+/// The vault's randomness on this node: a digest of the root key's file, this node, this boot and how many came before
+/// it, since a program of ours reads no other source, and only who holds the root can work it out.
 struct ShellDraws {
     seed: KeyBytes,
     node: u64,
@@ -663,10 +664,12 @@ impl ShellsNode for Shell {
         self.vault.is_some()
     }
     fn carry_out(&self, change: Journaled, value: &[u8]) -> impl Future<Output = bool> {
-        let carried = self.vault.as_ref().is_some_and(|vault| {
-            let (vault, value) = (Arc::clone(vault), value.to_vec());
-            run_here(Box::pin(async move { vault.carry_out(&change, &value).await })).is_ok()
-        });
+        // The vault goes out over this host's network, whose every future is ready on its first poll, so its change runs to
+        // its end here, on this connection's thread, over the shell's own vault: nothing needs it beyond this call.
+        let carried = self
+            .vault
+            .as_ref()
+            .is_some_and(|vault| temper_io::listen::on_this_thread(vault.carry_out(&change, value)).is_ok());
         core::future::ready(carried)
     }
     /// What admission, a program of its own, wrote of this bundle in this app's store, under the verdicts directory the

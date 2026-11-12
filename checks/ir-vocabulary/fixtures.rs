@@ -6025,7 +6025,9 @@ fn pay_follow_ons(paths: &OutcomePaths, gives: Grantable, scope: Option<Expr>) -
         },
         FollowOn::ModuleCall {
             module: name("score"),
-            input: asks("AskScore", [(name("total"), this_field("Order", "total"))].into()),
+            // The Ask variant only says which ask it is: the module is given its payload, its contract's ScoreIn (DST
+            // findings 195).
+            input: Expr::MakeRecord(BTreeMap::from([(name("total"), this_field("Order", "total"))]).into()),
             paths: one_each(outcome_paths("settled", "settled", "settled", "settled")),
         },
         FollowOn::Grant(Box::new(GrantChange {

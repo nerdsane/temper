@@ -48,7 +48,7 @@ Run by `checks/44-serve-runs` on `workspace-temper-v2-5`, 9 November 2026, about
 ## What did not run
 
 - The whole of `checks/61-no-unrun-code`. `checks/44-serve-runs` runs the real program, and by that check's own method, on this one script alone, 15 functions of `crates/temper-serve/` ran and none did not, and 9 of `crates/temper-io/src/listen.rs` and none. A function counts only if its process ends as a program does, not by `kill -9`, so its last life ends when its bucket goes away and the node stops itself.
-- `temper-v2 check` and `plant all` were not run: one full gate runs on main.
+- `temper-v2 check` and `plant all` were not run: the background checks run them on main.
 - Nothing here ran under a fault: it is one run on one healthy machine, and a `kill -9`. The simulator is where the faults are.
 - A real gRPC run: this is one node. temperd's own real-gRPC tests (`temperd-runtime --test messaging`) are another agent's, and this says nothing of them.
 
@@ -63,7 +63,7 @@ Run by `checks/44-serve-runs` on `workspace-temper-v2-5`, 9 November 2026, about
 | `checks/admission-binary/structure.rs` | `SERVE_MAY_NAME` gains `"listen"` | Nothing it names takes a connection |
 | `checks/48-scope` | `door_uses` gains an arm for `crates/temper-serve/src/bin/temper-serve.rs`: its import of `mint_running`, and a call of it | `NodeBundles::hold` takes a handle, the door is the only way to one, and a node's program has to hold a bundle before any actor runs. The name comes from the operator's command line, and no request or record picks it |
 
-And one that is no line: `checks/44-serve-runs` runs the real program on a real bucket, and needs docker and the bucket's image, pinned by its digest, on whichever machine runs it. On the gate's `workspace-temper-v2`, docker 29.9.2-2 is there and that digest pulls, and `checks/61-no-unrun-code` runs it side by side with the rest. It exits 2 where it can't run.
+And one that is no line: `checks/44-serve-runs` runs the real program on a real bucket, and needs docker and the bucket's image, pinned by its digest, on whichever machine runs it. On the background checks' `workspace-temper-v2`, docker 29.9.2-2 is there and that digest pulls, and `checks/61-no-unrun-code` runs it side by side with the rest. It exits 2 where it can't run.
 
 ## What the checks said
 
