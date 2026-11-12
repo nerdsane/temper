@@ -47,6 +47,7 @@ use temper_ir::values::{Name, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{serving_verdict, verdicts_among};
 use temper_kernel::commit::MoveReply;
+use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::keys::{KeyTable, RootKey};
 use temper_kernel::outcome::CallEnded;
 use temper_kernel::outside::Journaled;
@@ -65,7 +66,7 @@ use temperd_runtime::node::{
 use temperd_s3::PlainSettings;
 
 use crate::outside::AppHeld;
-use crate::startup::{NamedApp, StartedWith};
+use crate::startup::{NamedApp, StartedWith, VerdictsAt};
 
 /// A region's name, which a bucket that is not a cloud's takes as given.
 const REGION: &str = "us-east-1";
@@ -509,7 +510,8 @@ struct Shell {
     kernel_commit: Option<KernelCommit>,
     starts: StartsHere,
     status: Arc<StatusHearing>,
-    started_with: StartedWith,
+    /// Where the operator said each app it named keeps its verdicts, under that app's scope.
+    started_verdicts: ScopedMap<VerdictsAt>,
     /// Where admission keeps each app's store, by the app's key prefix.
     stores: Option<String>,
     vault: Option<Vault<RootKey, ShellDraws>>,
@@ -671,8 +673,10 @@ impl ShellsNode for Shell {
     /// What admission, a program of its own, wrote of this bundle in this app's store, under the verdicts directory the
     /// operator named for it or else under the stores'. None is somewhere this node can't read from.
     fn verdicts_of(&self, asked: &Admitting, hash: &str) -> Option<Vec<VerdictRecord>> {
-        let verdicts = match (self.started_with.verdicts_of(&asked.store), &self.stores) {
-            (Some(verdicts), _) => verdicts.to_owned(),
+        let named = actor_of(&format!("{}{CONTROL_ACTOR}", asked.store))
+            .and_then(|control| self.started_verdicts.get(&control.app()));
+        let verdicts = match (named, &self.stores) {
+            (Some(VerdictsAt(verdicts)), _) => verdicts.clone(),
             (None, Some(stores)) => verdicts_of(stores, &asked.store, hash),
             (None, None) => return None,
         };
@@ -1035,7 +1039,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         kernel_commit,
         starts,
         status: status.clone(),
-        started_with: settings.started_with,
+        started_verdicts: settings.started_with.verdicts_by_app()?,
         stores: settings.stores,
         vault,
         grants: grants.clone(),
@@ -1424,7 +1428,7 @@ mod startup {
     use temper_kernel::admitted::{Load, decide_load};
     use temper_kernel::commit::Serving;
     use temper_kernel::control::CONTROL_ACTOR;
-    use temper_kernel::scope::{RunningScope, mint_running};
+    use temper_kernel::scope::{AppScope, RunningScope, Scoped, ScopedMap, mint_running};
     use temper_kernel::served::{HeldBundle, NodeBundles};
     use temper_wasm::{AppModules, ModuleHost, NamedArtefact};
     use temperd_runtime::node::file_under;
@@ -1443,6 +1447,13 @@ mod startup {
         pub verdicts: String,
     }
 
+    /// Where the operator said an app it named keeps its verdicts, under that app's scope.
+    pub struct VerdictsAt(pub String);
+
+    impl Scoped for VerdictsAt {
+        type Scope = AppScope;
+    }
+
     /// The apps the operator's command line names, which this node holds from its start.
     #[derive(Clone, Debug, Default)]
     pub struct StartedWith {
@@ -1459,10 +1470,19 @@ mod startup {
             self.apps.iter().any(|app| app.prefix == prefix)
         }
 
-        /// Where the operator said this app's verdicts are, if it named the app.
-        pub fn verdicts_of(&self, prefix: &str) -> Option<&str> {
-            let named = self.apps.iter().find(|app| app.prefix == prefix);
-            named.map(|app| app.verdicts.as_str())
+        /// Where the operator said each app it named keeps its verdicts, under that app's scope: what the runtime would call
+        /// its control actor is what the one door mints from, as for its bundle.
+        pub fn verdicts_by_app(&self) -> Result<ScopedMap<VerdictsAt>, WillNotServe> {
+            let mut by_app = ScopedMap::new();
+            for app in &self.apps {
+                let RunningScope::Actor(control) = mint_running(&format!("{}{CONTROL_ACTOR}", app.prefix))
+                    .map_err(|_| WillNotServe::Malformed("--app names no app's key prefix"))?
+                else {
+                    return Err(WillNotServe::Malformed("--app names a platform log"));
+                };
+                by_app.insert(&control.app(), VerdictsAt(app.verdicts.clone()));
+            }
+            Ok(by_app)
         }
 
         /// The bundles this node starts with. An app is named by the operator's command line, and no request or record
