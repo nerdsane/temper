@@ -603,7 +603,21 @@ pub fn invariant_cases() -> (usize, Vec<String>) {
     if !matches!(classify(root, "it", 3, &two), Outcome::Crash(_)) {
         broken.push("a seed with two failure lines must read as a crash".to_string());
     }
-    (agree.len() + 3, broken)
+    let names = |names: &[&str]| -> Vec<String> { names.iter().map(|name| (*name).to_string()).collect() };
+    if listed_twice(&names(&["first", "second"])).is_some() {
+        broken.push("a list of scenarios that names each once must be taken".to_string());
+    }
+    if listed_twice(&names(&["first", "second", "first"])).is_none_or(|name| name != "first") {
+        broken.push("a list of scenarios that names one twice must be refused for it".to_string());
+    }
+    (agree.len() + 5, broken)
+}
+
+/// A scenario `--list` names twice. `--run` takes the first of a name, so a second could run in the place of the
+/// first, and a red recorded of one would count for the other.
+fn listed_twice(names: &[String]) -> Option<&String> {
+    let mut seen = BTreeSet::new();
+    names.iter().find(|name| !seen.insert(name.as_str()))
 }
 
 /// Where what `--invariants` printed and what the suite registers part, by name.
@@ -637,6 +651,9 @@ fn list(binary: &Path, cwd: &Path) -> Result<Vec<String>> {
         .collect();
     if let Some(name) = names.iter().find(|name| !is_plain_name(name)) {
         return Err(format!("{BINARY} lists {name:?}, which is not one plain word"));
+    }
+    if let Some(name) = listed_twice(&names) {
+        return Err(format!("{BINARY} lists {name:?} twice, and `--run` takes the first"));
     }
     Ok(names)
 }
