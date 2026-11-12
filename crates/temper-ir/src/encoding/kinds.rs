@@ -6,7 +6,7 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use crate::encoding::fields::*;
-use crate::encoding::{Canonical, read_byte, spent};
+use crate::encoding::{Canonical, FromTag, Tag, decode_tag, encode_tag, read_byte, spent};
 //@ use crate::encoding::{holds_at, lemma_byte_form, lemma_holds_at_both, lemma_holds_at_tag, lemma_subrange_join};
 use crate::errors::InputError;
 use crate::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePaths, Require, Sources, Target};
@@ -19,7 +19,8 @@ use crate::kinds::expr::{BinaryOp, BindOp, CalendarPart, Context, Expr, ManyOp, 
 use crate::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
 use crate::kinds::module::{Constraint, ModuleContract, ModuleForm};
 use crate::kinds::policy::{
-    ActionRef, AppPart, Decision, Grantable, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement, What, Who,
+    ActionRef, AppChange, AppPart, Decision, Grantable, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement,
+    What, Who,
 };
 use crate::kinds::principal::{CallerKind, Cause};
 use crate::kinds::record::{AlternateId, Field, Record, ShortLived, Stamp, Superstate, ThirdParty};
@@ -3112,6 +3113,7 @@ impl Canonical for What {
     //@         What::Moves { record, actions } => seq![0u8] + fields2(record, actions),
     //@         What::Reads { record, fields } => seq![1u8] + fields2(record, fields),
     //@         What::ReadsOfApp(p0) => seq![2u8] + fields1(p0),
+    //@         What::ChangesOfApp(p0) => seq![3u8] + fields1(p0),
     //@     }
     //@ }
     //@ open spec fn is_value(&self, levels: nat) -> bool {
@@ -3119,6 +3121,7 @@ impl Canonical for What {
     //@         What::Moves { record, actions } => levels > 1 && record.is_value((levels - 2) as nat) && actions.is_value((levels - 2) as nat),
     //@         What::Reads { record, fields } => levels > 1 && record.is_value((levels - 2) as nat) && fields.is_value((levels - 2) as nat),
     //@         What::ReadsOfApp(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
+    //@         What::ChangesOfApp(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
     //@     }
     //@ }
     //@ open spec fn same_as(&self, other: &Self) -> bool {
@@ -3126,6 +3129,7 @@ impl Canonical for What {
     //@         (What::Moves { record, actions }, What::Moves { record: record_b, actions: actions_b }) => record.same_as(&record_b) && actions.same_as(&actions_b),
     //@         (What::Reads { record, fields }, What::Reads { record: record_b, fields: fields_b }) => record.same_as(&record_b) && fields.same_as(&fields_b),
     //@         (What::ReadsOfApp(p0), What::ReadsOfApp(p0_b)) => p0.same_as(&p0_b),
+    //@         (What::ChangesOfApp(p0), What::ChangesOfApp(p0_b)) => p0.same_as(&p0_b),
     //@         _ => false,
     //@     }
     //@ }
@@ -3143,6 +3147,11 @@ impl Canonical for What {
             }
             What::ReadsOfApp(p0) => {
                 out.push(b'\x02');
+                //@ proof { lemma_fields1(*p0); }
+                p0.encode(out, below.child())?;
+            }
+            What::ChangesOfApp(p0) => {
+                out.push(b'\x03');
                 //@ proof { lemma_fields1(*p0); }
                 p0.encode(out, below.child())?;
             }
@@ -3190,6 +3199,18 @@ impl Canonical for What {
                 let (got_p0, next) = AppPart::decode(input, n0, below.child())?;
                 //@ proof { lemma_fields1(got_p0); lemma_subrange_join(input@, at as int, n0 as int, next as int); }
                 Ok((What::ReadsOfApp(got_p0), next))
+            }
+            b'\x03' => {
+                //@ proof {
+                //@     assert forall|value: Self| #[trigger] holds_at(input@, at as int, value.encoded()) && value is ChangesOfApp
+                //@         implies holds_at(input@, n0 as int, value->ChangesOfApp_0.encoded())
+                //@             && fields1(value->ChangesOfApp_0) == value->ChangesOfApp_0.encoded() by {
+                //@         lemma_fields1(value->ChangesOfApp_0);
+                //@     }
+                //@ }
+                let (got_p0, next) = AppChange::decode(input, n0, below.child())?;
+                //@ proof { lemma_fields1(got_p0); lemma_subrange_join(input@, at as int, n0 as int, next as int); }
+                Ok((What::ChangesOfApp(got_p0), next))
             }
             _ => Err(InputError::Malformed {
                 reading: "a statement's object",
@@ -3387,501 +3408,472 @@ impl Canonical for Grantable {
     }
 }
 
-impl Canonical for Context {
-    //@ open spec fn encoded(&self) -> Seq<u8> { seq![match *self { Context::Now => 0u8, Context::Principal => 1u8, Context::ActingFor => 2u8 }] }
+/// Every enum whose one form is one tag byte has it through the one encoder (`encode_tag`, `decode_tag`).
+impl<T: FromTag> Canonical for T {
+    //@ open spec fn encoded(&self) -> Seq<u8> { seq![self.tag_of()] }
     //@ open spec fn is_value(&self, levels: nat) -> bool { true }
     //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
 
     fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
-        out.push(match self {
-            Context::Now => b'\x00',
-            Context::Principal => b'\x01',
-            Context::ActingFor => b'\x02',
-        });
-        //@ assert(final(out)@ =~= old(out)@ + self.encoded());
+        encode_tag(*self, out);
         Ok(())
     }
 
     fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        //@ broadcast use lemma_holds_at_tag;
-        let (tag, next) = read_byte(input, at)?;
-        //@ proof { lemma_byte_form(input@, at as int); }
-        let value = match tag {
-            b'\x00' => Context::Now,
-            b'\x01' => Context::Principal,
-            b'\x02' => Context::ActingFor,
-            _ => return Err(InputError::Malformed { reading: "a context" }),
-        };
-        Ok((value, next))
+        decode_tag(input, at, T::READING)
     }
 }
 
-impl Canonical for CalendarPart {
-    //@ open spec fn encoded(&self) -> Seq<u8> { seq![match *self { CalendarPart::Year => 0u8, CalendarPart::Month => 1u8, CalendarPart::Day => 2u8, CalendarPart::Hour => 3u8, CalendarPart::Minute => 4u8, CalendarPart::Second => 5u8, CalendarPart::Weekday => 6u8 }] }
-    //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
+impl Tag for Context {
+    //@ open spec fn tag_of(self) -> u8 { match self { Context::Now => 0u8, Context::Principal => 1u8, Context::ActingFor => 2u8 } }
 
-    fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
-        out.push(match self {
-            CalendarPart::Year => b'\x00',
-            CalendarPart::Month => b'\x01',
-            CalendarPart::Day => b'\x02',
-            CalendarPart::Hour => b'\x03',
-            CalendarPart::Minute => b'\x04',
-            CalendarPart::Second => b'\x05',
-            CalendarPart::Weekday => b'\x06',
-        });
-        //@ assert(final(out)@ =~= old(out)@ + self.encoded());
-        Ok(())
-    }
-
-    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        //@ broadcast use lemma_holds_at_tag;
-        let (tag, next) = read_byte(input, at)?;
-        //@ proof { lemma_byte_form(input@, at as int); }
-        let value = match tag {
-            b'\x00' => CalendarPart::Year,
-            b'\x01' => CalendarPart::Month,
-            b'\x02' => CalendarPart::Day,
-            b'\x03' => CalendarPart::Hour,
-            b'\x04' => CalendarPart::Minute,
-            b'\x05' => CalendarPart::Second,
-            b'\x06' => CalendarPart::Weekday,
-            _ => {
-                return Err(InputError::Malformed {
-                    reading: "a calendar part",
-                });
-            }
-        };
-        Ok((value, next))
-    }
-}
-
-impl Canonical for AppPart {
-    //@ open spec fn encoded(&self) -> Seq<u8> { seq![match *self { AppPart::Grants => 0u8, AppPart::EventStream => 1u8, AppPart::PendingWork => 2u8, AppPart::VaultKeys => 3u8 }] }
-    //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
-
-    fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
-        out.push(match self {
-            AppPart::Grants => b'\x00',
-            AppPart::EventStream => b'\x01',
-            AppPart::PendingWork => b'\x02',
-            AppPart::VaultKeys => b'\x03',
-        });
-        //@ assert(final(out)@ =~= old(out)@ + self.encoded());
-        Ok(())
-    }
-
-    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        //@ broadcast use lemma_holds_at_tag;
-        let (tag, next) = read_byte(input, at)?;
-        //@ proof { lemma_byte_form(input@, at as int); }
-        let value = match tag {
-            b'\x00' => AppPart::Grants,
-            b'\x01' => AppPart::EventStream,
-            b'\x02' => AppPart::PendingWork,
-            b'\x03' => AppPart::VaultKeys,
-            _ => {
-                return Err(InputError::Malformed {
-                    reading: "a part of what the kernel keeps for an app",
-                });
-            }
-        };
-        Ok((value, next))
-    }
-}
-
-impl Canonical for UnaryOp {
-    //@ open spec fn encoded(&self) -> Seq<u8> { seq![match *self { UnaryOp::Not => 0u8, UnaryOp::Negate => 1u8, UnaryOp::Size => 2u8, UnaryOp::Length => 3u8, UnaryOp::Head => 4u8, UnaryOp::Tail => 5u8, UnaryOp::Keys => 6u8, UnaryOp::PersonOf => 7u8 }] }
-    //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
-
-    fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
-        out.push(match self {
-            UnaryOp::Not => b'\x00',
-            UnaryOp::Negate => b'\x01',
-            UnaryOp::Size => b'\x02',
-            UnaryOp::Length => b'\x03',
-            UnaryOp::Head => b'\x04',
-            UnaryOp::Tail => b'\x05',
-            UnaryOp::Keys => b'\x06',
-            UnaryOp::PersonOf => b'\x07',
-        });
-        //@ assert(final(out)@ =~= old(out)@ + self.encoded());
-        Ok(())
-    }
-
-    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        //@ broadcast use lemma_holds_at_tag;
-        let (tag, next) = read_byte(input, at)?;
-        //@ proof { lemma_byte_form(input@, at as int); }
-        let value = match tag {
-            b'\x00' => UnaryOp::Not,
-            b'\x01' => UnaryOp::Negate,
-            b'\x02' => UnaryOp::Size,
-            b'\x03' => UnaryOp::Length,
-            b'\x04' => UnaryOp::Head,
-            b'\x05' => UnaryOp::Tail,
-            b'\x06' => UnaryOp::Keys,
-            b'\x07' => UnaryOp::PersonOf,
-            _ => {
-                return Err(InputError::Malformed {
-                    reading: "a unary operator",
-                });
-            }
-        };
-        Ok((value, next))
-    }
-}
-
-impl Canonical for BinaryOp {
-    //@ open spec fn encoded(&self) -> Seq<u8> { seq![match *self { BinaryOp::Implies => 0u8, BinaryOp::Iff => 1u8, BinaryOp::Equal => 2u8, BinaryOp::NotEqual => 3u8, BinaryOp::Add => 4u8, BinaryOp::Subtract => 5u8, BinaryOp::Multiply => 6u8, BinaryOp::Divide => 7u8, BinaryOp::Remainder => 8u8, BinaryOp::Less => 9u8, BinaryOp::LessOrEqual => 10u8, BinaryOp::Greater => 11u8, BinaryOp::GreaterOrEqual => 12u8, BinaryOp::TimePlus => 13u8, BinaryOp::TimeBetween => 14u8, BinaryOp::Contains => 15u8, BinaryOp::Union => 16u8, BinaryOp::Intersection => 17u8, BinaryOp::Difference => 18u8, BinaryOp::IsSubset => 19u8, BinaryOp::Append => 20u8, BinaryOp::Concat => 21u8, BinaryOp::At => 22u8, BinaryOp::Get => 23u8, BinaryOp::ChildId => 24u8 }] }
-    //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
-
-    fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
+    fn tag(self) -> u8 {
         match self {
-            BinaryOp::Implies => out.push(b'\x00'),
-            BinaryOp::Iff => out.push(b'\x01'),
-            BinaryOp::Equal => out.push(b'\x02'),
-            BinaryOp::NotEqual => out.push(b'\x03'),
-            BinaryOp::Add => out.push(b'\x04'),
-            BinaryOp::Subtract => out.push(b'\x05'),
-            BinaryOp::Multiply => out.push(b'\x06'),
-            BinaryOp::Divide => out.push(b'\x07'),
-            BinaryOp::Remainder => out.push(b'\x08'),
-            BinaryOp::Less => out.push(b'\x09'),
-            BinaryOp::LessOrEqual => out.push(b'\x0a'),
-            BinaryOp::Greater => out.push(b'\x0b'),
-            BinaryOp::GreaterOrEqual => out.push(b'\x0c'),
-            BinaryOp::TimePlus => out.push(b'\x0d'),
-            BinaryOp::TimeBetween => out.push(b'\x0e'),
-            BinaryOp::Contains => out.push(b'\x0f'),
-            BinaryOp::Union => out.push(b'\x10'),
-            BinaryOp::Intersection => out.push(b'\x11'),
-            BinaryOp::Difference => out.push(b'\x12'),
-            BinaryOp::IsSubset => out.push(b'\x13'),
-            BinaryOp::Append => out.push(b'\x14'),
-            BinaryOp::Concat => out.push(b'\x15'),
-            BinaryOp::At => out.push(b'\x16'),
-            BinaryOp::Get => out.push(b'\x17'),
-            BinaryOp::ChildId => out.push(b'\x18'),
+            Self::Now => 0,
+            Self::Principal => 1,
+            Self::ActingFor => 2,
         }
-        //@ assert(final(out)@ =~= old(out)@ + self.encoded());
-        Ok(())
-    }
-
-    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        //@ broadcast use lemma_holds_at_tag;
-        let (tag, next) = read_byte(input, at)?;
-        //@ proof { lemma_byte_form(input@, at as int); }
-        let value = match tag {
-            b'\x00' => BinaryOp::Implies,
-            b'\x01' => BinaryOp::Iff,
-            b'\x02' => BinaryOp::Equal,
-            b'\x03' => BinaryOp::NotEqual,
-            b'\x04' => BinaryOp::Add,
-            b'\x05' => BinaryOp::Subtract,
-            b'\x06' => BinaryOp::Multiply,
-            b'\x07' => BinaryOp::Divide,
-            b'\x08' => BinaryOp::Remainder,
-            b'\x09' => BinaryOp::Less,
-            b'\x0a' => BinaryOp::LessOrEqual,
-            b'\x0b' => BinaryOp::Greater,
-            b'\x0c' => BinaryOp::GreaterOrEqual,
-            b'\x0d' => BinaryOp::TimePlus,
-            b'\x0e' => BinaryOp::TimeBetween,
-            b'\x0f' => BinaryOp::Contains,
-            b'\x10' => BinaryOp::Union,
-            b'\x11' => BinaryOp::Intersection,
-            b'\x12' => BinaryOp::Difference,
-            b'\x13' => BinaryOp::IsSubset,
-            b'\x14' => BinaryOp::Append,
-            b'\x15' => BinaryOp::Concat,
-            b'\x16' => BinaryOp::At,
-            b'\x17' => BinaryOp::Get,
-            b'\x18' => BinaryOp::ChildId,
-            _ => {
-                return Err(InputError::Malformed {
-                    reading: "a binary operator",
-                });
-            }
-        };
-        Ok((value, next))
     }
 }
 
-impl Canonical for ManyOp {
-    //@ open spec fn encoded(&self) -> Seq<u8> { seq![match *self { ManyOp::And => 0u8, ManyOp::Or => 1u8, ManyOp::MakeSet => 2u8, ManyOp::MakeList => 3u8 }] }
-    //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
+impl FromTag for Context {
+    const READING: &'static str = "a context";
 
-    fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
-        out.push(match self {
-            ManyOp::And => b'\x00',
-            ManyOp::Or => b'\x01',
-            ManyOp::MakeSet => b'\x02',
-            ManyOp::MakeList => b'\x03',
-        });
-        //@ assert(final(out)@ =~= old(out)@ + self.encoded());
-        Ok(())
-    }
-
-    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        //@ broadcast use lemma_holds_at_tag;
-        let (tag, next) = read_byte(input, at)?;
-        //@ proof { lemma_byte_form(input@, at as int); }
-        let value = match tag {
-            b'\x00' => ManyOp::And,
-            b'\x01' => ManyOp::Or,
-            b'\x02' => ManyOp::MakeSet,
-            b'\x03' => ManyOp::MakeList,
-            _ => return Err(InputError::Malformed { reading: "an operator" }),
-        };
-        Ok((value, next))
+    fn of_tag(tag: u8) -> Option<Self> {
+        let variants = [Self::Now, Self::Principal, Self::ActingFor];
+        let at = usize::from(tag);
+        if at < variants.len() { Some(variants[at]) } else { None }
     }
 }
 
-impl Canonical for BindOp {
-    //@ open spec fn encoded(&self) -> Seq<u8> { seq![match *self { BindOp::ForAll => 0u8, BindOp::Exists => 1u8, BindOp::Filter => 2u8, BindOp::Transform => 3u8 }] }
-    //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
+impl Tag for CalendarPart {
+    //@ open spec fn tag_of(self) -> u8 { match self { CalendarPart::Year => 0u8, CalendarPart::Month => 1u8, CalendarPart::Day => 2u8, CalendarPart::Hour => 3u8, CalendarPart::Minute => 4u8, CalendarPart::Second => 5u8, CalendarPart::Weekday => 6u8 } }
 
-    fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
-        let tag = match self {
-            BindOp::ForAll => b'\x00',
-            BindOp::Exists => b'\x01',
-            BindOp::Filter => b'\x02',
-            BindOp::Transform => b'\x03',
-        };
-        out.push(tag);
-        //@ assert(final(out)@ =~= old(out)@ + self.encoded());
-        Ok(())
-    }
-
-    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        //@ broadcast use lemma_holds_at_tag;
-        let (tag, next) = read_byte(input, at)?;
-        //@ proof { lemma_byte_form(input@, at as int); }
-        let value = match tag {
-            b'\x00' => BindOp::ForAll,
-            b'\x01' => BindOp::Exists,
-            b'\x02' => BindOp::Filter,
-            b'\x03' => BindOp::Transform,
-            _ => return Err(InputError::Malformed { reading: "a binder" }),
-        };
-        Ok((value, next))
-    }
-}
-
-impl Canonical for Stamp {
-    //@ open spec fn encoded(&self) -> Seq<u8> { seq![match *self { Stamp::Created => 0u8, Stamp::Updated => 1u8 }] }
-    //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
-
-    fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
-        out.push(match self {
-            Stamp::Created => b'\x00',
-            Stamp::Updated => b'\x01',
-        });
-        //@ assert(final(out)@ =~= old(out)@ + self.encoded());
-        Ok(())
-    }
-
-    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        //@ broadcast use lemma_holds_at_tag;
-        let (tag, next) = read_byte(input, at)?;
-        //@ proof { lemma_byte_form(input@, at as int); }
-        let value = match tag {
-            b'\x00' => Stamp::Created,
-            b'\x01' => Stamp::Updated,
-            _ => return Err(InputError::Malformed { reading: "a stamp" }),
-        };
-        Ok((value, next))
-    }
-}
-
-impl Canonical for CallerKind {
-    //@ open spec fn encoded(&self) -> Seq<u8> { seq![match *self { CallerKind::Person => 0u8, CallerKind::AgentForPerson => 1u8, CallerKind::App => 2u8, CallerKind::Platform => 3u8, CallerKind::Anonymous => 4u8 }] }
-    //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
-
-    fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
-        out.push(match self {
-            CallerKind::Person => b'\x00',
-            CallerKind::AgentForPerson => b'\x01',
-            CallerKind::App => b'\x02',
-            CallerKind::Platform => b'\x03',
-            CallerKind::Anonymous => b'\x04',
-        });
-        //@ assert(final(out)@ =~= old(out)@ + self.encoded());
-        Ok(())
-    }
-
-    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        //@ broadcast use lemma_holds_at_tag;
-        let (tag, next) = read_byte(input, at)?;
-        //@ proof { lemma_byte_form(input@, at as int); }
-        let value = match tag {
-            b'\x00' => CallerKind::Person,
-            b'\x01' => CallerKind::AgentForPerson,
-            b'\x02' => CallerKind::App,
-            b'\x03' => CallerKind::Platform,
-            b'\x04' => CallerKind::Anonymous,
-            _ => {
-                return Err(InputError::Malformed {
-                    reading: "a caller kind",
-                });
-            }
-        };
-        Ok((value, next))
-    }
-}
-
-impl Canonical for Cause {
-    //@ open spec fn encoded(&self) -> Seq<u8> { seq![match *self { Cause::Request => 0u8, Cause::TimerFire => 1u8, Cause::IntentDelivery => 2u8, Cause::Message => 3u8, Cause::ModuleAnswer => 4u8, Cause::EffectAnswer => 5u8 }] }
-    //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
-
-    fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
-        out.push(match self {
-            Cause::Request => b'\x00',
-            Cause::TimerFire => b'\x01',
-            Cause::IntentDelivery => b'\x02',
-            Cause::Message => b'\x03',
-            Cause::ModuleAnswer => b'\x04',
-            Cause::EffectAnswer => b'\x05',
-        });
-        //@ assert(final(out)@ =~= old(out)@ + self.encoded());
-        Ok(())
-    }
-
-    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        //@ broadcast use lemma_holds_at_tag;
-        let (tag, next) = read_byte(input, at)?;
-        //@ proof { lemma_byte_form(input@, at as int); }
-        let value = match tag {
-            b'\x00' => Cause::Request,
-            b'\x01' => Cause::TimerFire,
-            b'\x02' => Cause::IntentDelivery,
-            b'\x03' => Cause::Message,
-            b'\x04' => Cause::ModuleAnswer,
-            b'\x05' => Cause::EffectAnswer,
-            _ => return Err(InputError::Malformed { reading: "a cause" }),
-        };
-        Ok((value, next))
-    }
-}
-
-impl Canonical for Decision {
-    //@ open spec fn encoded(&self) -> Seq<u8> { seq![match *self { Decision::Permit => 0u8, Decision::Forbid => 1u8 }] }
-    //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
-
-    fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
-        let tag = match self {
-            Decision::Permit => b'\x00',
-            Decision::Forbid => b'\x01',
-        };
-        out.push(tag);
-        //@ assert(final(out)@ =~= old(out)@ + self.encoded());
-        Ok(())
-    }
-
-    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        //@ broadcast use lemma_holds_at_tag;
-        let (tag, next) = read_byte(input, at)?;
-        //@ proof { lemma_byte_form(input@, at as int); }
-        let value = match tag {
-            b'\x00' => Decision::Permit,
-            b'\x01' => Decision::Forbid,
-            _ => return Err(InputError::Malformed { reading: "a decision" }),
-        };
-        Ok((value, next))
-    }
-}
-
-impl Canonical for Scheme {
-    //@ open spec fn encoded(&self) -> Seq<u8> { seq![match *self { Scheme::Http => 0u8, Scheme::Https => 1u8 }] }
-    //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
-
-    fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
+    fn tag(self) -> u8 {
         match self {
-            Scheme::Http => out.push(b'\x00'),
-            Scheme::Https => out.push(b'\x01'),
+            Self::Year => 0,
+            Self::Month => 1,
+            Self::Day => 2,
+            Self::Hour => 3,
+            Self::Minute => 4,
+            Self::Second => 5,
+            Self::Weekday => 6,
         }
-        //@ assert(final(out)@ =~= old(out)@ + self.encoded());
-        Ok(())
-    }
-
-    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        //@ broadcast use lemma_holds_at_tag;
-        let (tag, next) = read_byte(input, at)?;
-        //@ proof { lemma_byte_form(input@, at as int); }
-        let value = match tag {
-            b'\x00' => Scheme::Http,
-            b'\x01' => Scheme::Https,
-            _ => return Err(InputError::Malformed { reading: "a scheme" }),
-        };
-        Ok((value, next))
     }
 }
 
-impl Canonical for VerifierKind {
-    //@ open spec fn encoded(&self) -> Seq<u8> { seq![match *self { VerifierKind::RequestSignature => 0u8 }] }
-    //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
+impl FromTag for CalendarPart {
+    const READING: &'static str = "a calendar part";
 
-    fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
-        out.push(match self {
-            VerifierKind::RequestSignature => b'\x00',
-        });
-        //@ assert(final(out)@ =~= old(out)@ + self.encoded());
-        Ok(())
-    }
-
-    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        //@ broadcast use lemma_holds_at_tag;
-        let (tag, next) = read_byte(input, at)?;
-        //@ proof { lemma_byte_form(input@, at as int); }
-        let value = match tag {
-            b'\x00' => VerifierKind::RequestSignature,
-            _ => return Err(InputError::Malformed { reading: "a verifier" }),
-        };
-        Ok((value, next))
+    fn of_tag(tag: u8) -> Option<Self> {
+        let variants = [
+            Self::Year,
+            Self::Month,
+            Self::Day,
+            Self::Hour,
+            Self::Minute,
+            Self::Second,
+            Self::Weekday,
+        ];
+        let at = usize::from(tag);
+        if at < variants.len() { Some(variants[at]) } else { None }
     }
 }
 
-impl Canonical for StreamDecoder {
-    //@ open spec fn encoded(&self) -> Seq<u8> { seq![match *self { StreamDecoder::TextDeltasInServerSentEvents => 0u8, StreamDecoder::TextDeltasInNewlineDelimitedJson => 1u8 }] }
-    //@ open spec fn is_value(&self, levels: nat) -> bool { true }
-    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
+impl Tag for AppPart {
+    //@ open spec fn tag_of(self) -> u8 { match self { AppPart::Grants => 0u8, AppPart::EventStream => 1u8, AppPart::PendingWork => 2u8, AppPart::VaultKeys => 3u8, AppPart::Status => 4u8, AppPart::Commits => 5u8 } }
 
-    fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
-        out.push(match self {
-            StreamDecoder::TextDeltasInServerSentEvents => b'\x00',
-            StreamDecoder::TextDeltasInNewlineDelimitedJson => b'\x01',
-        });
-        //@ assert(final(out)@ =~= old(out)@ + self.encoded());
-        Ok(())
+    fn tag(self) -> u8 {
+        match self {
+            Self::Grants => 0,
+            Self::EventStream => 1,
+            Self::PendingWork => 2,
+            Self::VaultKeys => 3,
+            Self::Status => 4,
+            Self::Commits => 5,
+        }
     }
+}
 
-    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        //@ broadcast use lemma_holds_at_tag;
-        let (tag, next) = read_byte(input, at)?;
-        //@ proof { lemma_byte_form(input@, at as int); }
-        let value = match tag {
-            b'\x00' => StreamDecoder::TextDeltasInServerSentEvents,
-            b'\x01' => StreamDecoder::TextDeltasInNewlineDelimitedJson,
-            _ => {
-                return Err(InputError::Malformed {
-                    reading: "a stream decoder",
-                });
-            }
-        };
-        Ok((value, next))
+impl FromTag for AppPart {
+    const READING: &'static str = "a part of what the kernel keeps for an app";
+
+    fn of_tag(tag: u8) -> Option<Self> {
+        let variants = [
+            Self::Grants,
+            Self::EventStream,
+            Self::PendingWork,
+            Self::VaultKeys,
+            Self::Status,
+            Self::Commits,
+        ];
+        let at = usize::from(tag);
+        if at < variants.len() { Some(variants[at]) } else { None }
+    }
+}
+
+impl Tag for AppChange {
+    //@ open spec fn tag_of(self) -> u8 { match self { AppChange::Propose => 0u8, AppChange::Deploy => 1u8, AppChange::GiveGrant => 2u8, AppChange::TakeGrant => 3u8, AppChange::ReadProposals => 4u8, AppChange::SetApprover => 5u8, AppChange::SetEnvelope => 6u8, AppChange::SetStandingPolicy => 7u8, AppChange::Hold => 8u8, AppChange::Rename => 9u8, AppChange::Delete => 10u8, AppChange::WriteVaultKey => 11u8 } }
+
+    fn tag(self) -> u8 {
+        match self {
+            Self::Propose => 0,
+            Self::Deploy => 1,
+            Self::GiveGrant => 2,
+            Self::TakeGrant => 3,
+            Self::ReadProposals => 4,
+            Self::SetApprover => 5,
+            Self::SetEnvelope => 6,
+            Self::SetStandingPolicy => 7,
+            Self::Hold => 8,
+            Self::Rename => 9,
+            Self::Delete => 10,
+            Self::WriteVaultKey => 11,
+        }
+    }
+}
+
+impl FromTag for AppChange {
+    const READING: &'static str = "a change to an app";
+
+    fn of_tag(tag: u8) -> Option<Self> {
+        let variants = [
+            Self::Propose,
+            Self::Deploy,
+            Self::GiveGrant,
+            Self::TakeGrant,
+            Self::ReadProposals,
+            Self::SetApprover,
+            Self::SetEnvelope,
+            Self::SetStandingPolicy,
+            Self::Hold,
+            Self::Rename,
+            Self::Delete,
+            Self::WriteVaultKey,
+        ];
+        let at = usize::from(tag);
+        if at < variants.len() { Some(variants[at]) } else { None }
+    }
+}
+
+impl Tag for UnaryOp {
+    //@ open spec fn tag_of(self) -> u8 { match self { UnaryOp::Not => 0u8, UnaryOp::Negate => 1u8, UnaryOp::Size => 2u8, UnaryOp::Length => 3u8, UnaryOp::Head => 4u8, UnaryOp::Tail => 5u8, UnaryOp::Keys => 6u8, UnaryOp::PersonOf => 7u8 } }
+
+    fn tag(self) -> u8 {
+        match self {
+            Self::Not => 0,
+            Self::Negate => 1,
+            Self::Size => 2,
+            Self::Length => 3,
+            Self::Head => 4,
+            Self::Tail => 5,
+            Self::Keys => 6,
+            Self::PersonOf => 7,
+        }
+    }
+}
+
+impl FromTag for UnaryOp {
+    const READING: &'static str = "a unary operator";
+
+    fn of_tag(tag: u8) -> Option<Self> {
+        let variants = [
+            Self::Not,
+            Self::Negate,
+            Self::Size,
+            Self::Length,
+            Self::Head,
+            Self::Tail,
+            Self::Keys,
+            Self::PersonOf,
+        ];
+        let at = usize::from(tag);
+        if at < variants.len() { Some(variants[at]) } else { None }
+    }
+}
+
+impl Tag for BinaryOp {
+    //@ open spec fn tag_of(self) -> u8 { match self { BinaryOp::Implies => 0u8, BinaryOp::Iff => 1u8, BinaryOp::Equal => 2u8, BinaryOp::NotEqual => 3u8, BinaryOp::Add => 4u8, BinaryOp::Subtract => 5u8, BinaryOp::Multiply => 6u8, BinaryOp::Divide => 7u8, BinaryOp::Remainder => 8u8, BinaryOp::Less => 9u8, BinaryOp::LessOrEqual => 10u8, BinaryOp::Greater => 11u8, BinaryOp::GreaterOrEqual => 12u8, BinaryOp::TimePlus => 13u8, BinaryOp::TimeBetween => 14u8, BinaryOp::Contains => 15u8, BinaryOp::Union => 16u8, BinaryOp::Intersection => 17u8, BinaryOp::Difference => 18u8, BinaryOp::IsSubset => 19u8, BinaryOp::Append => 20u8, BinaryOp::Concat => 21u8, BinaryOp::At => 22u8, BinaryOp::Get => 23u8, BinaryOp::ChildId => 24u8 } }
+
+    fn tag(self) -> u8 {
+        match self {
+            Self::Implies => 0,
+            Self::Iff => 1,
+            Self::Equal => 2,
+            Self::NotEqual => 3,
+            Self::Add => 4,
+            Self::Subtract => 5,
+            Self::Multiply => 6,
+            Self::Divide => 7,
+            Self::Remainder => 8,
+            Self::Less => 9,
+            Self::LessOrEqual => 10,
+            Self::Greater => 11,
+            Self::GreaterOrEqual => 12,
+            Self::TimePlus => 13,
+            Self::TimeBetween => 14,
+            Self::Contains => 15,
+            Self::Union => 16,
+            Self::Intersection => 17,
+            Self::Difference => 18,
+            Self::IsSubset => 19,
+            Self::Append => 20,
+            Self::Concat => 21,
+            Self::At => 22,
+            Self::Get => 23,
+            Self::ChildId => 24,
+        }
+    }
+}
+
+impl FromTag for BinaryOp {
+    const READING: &'static str = "a binary operator";
+
+    fn of_tag(tag: u8) -> Option<Self> {
+        let variants = [
+            Self::Implies,
+            Self::Iff,
+            Self::Equal,
+            Self::NotEqual,
+            Self::Add,
+            Self::Subtract,
+            Self::Multiply,
+            Self::Divide,
+            Self::Remainder,
+            Self::Less,
+            Self::LessOrEqual,
+            Self::Greater,
+            Self::GreaterOrEqual,
+            Self::TimePlus,
+            Self::TimeBetween,
+            Self::Contains,
+            Self::Union,
+            Self::Intersection,
+            Self::Difference,
+            Self::IsSubset,
+            Self::Append,
+            Self::Concat,
+            Self::At,
+            Self::Get,
+            Self::ChildId,
+        ];
+        let at = usize::from(tag);
+        if at < variants.len() { Some(variants[at]) } else { None }
+    }
+}
+
+impl Tag for ManyOp {
+    //@ open spec fn tag_of(self) -> u8 { match self { ManyOp::And => 0u8, ManyOp::Or => 1u8, ManyOp::MakeSet => 2u8, ManyOp::MakeList => 3u8 } }
+
+    fn tag(self) -> u8 {
+        match self {
+            Self::And => 0,
+            Self::Or => 1,
+            Self::MakeSet => 2,
+            Self::MakeList => 3,
+        }
+    }
+}
+
+impl FromTag for ManyOp {
+    const READING: &'static str = "an operator";
+
+    fn of_tag(tag: u8) -> Option<Self> {
+        let variants = [Self::And, Self::Or, Self::MakeSet, Self::MakeList];
+        let at = usize::from(tag);
+        if at < variants.len() { Some(variants[at]) } else { None }
+    }
+}
+
+impl Tag for BindOp {
+    //@ open spec fn tag_of(self) -> u8 { match self { BindOp::ForAll => 0u8, BindOp::Exists => 1u8, BindOp::Filter => 2u8, BindOp::Transform => 3u8 } }
+
+    fn tag(self) -> u8 {
+        match self {
+            Self::ForAll => 0,
+            Self::Exists => 1,
+            Self::Filter => 2,
+            Self::Transform => 3,
+        }
+    }
+}
+
+impl FromTag for BindOp {
+    const READING: &'static str = "a binder";
+
+    fn of_tag(tag: u8) -> Option<Self> {
+        let variants = [Self::ForAll, Self::Exists, Self::Filter, Self::Transform];
+        let at = usize::from(tag);
+        if at < variants.len() { Some(variants[at]) } else { None }
+    }
+}
+
+impl Tag for Stamp {
+    //@ open spec fn tag_of(self) -> u8 { match self { Stamp::Created => 0u8, Stamp::Updated => 1u8 } }
+
+    fn tag(self) -> u8 {
+        match self {
+            Self::Created => 0,
+            Self::Updated => 1,
+        }
+    }
+}
+
+impl FromTag for Stamp {
+    const READING: &'static str = "a stamp";
+
+    fn of_tag(tag: u8) -> Option<Self> {
+        let variants = [Self::Created, Self::Updated];
+        let at = usize::from(tag);
+        if at < variants.len() { Some(variants[at]) } else { None }
+    }
+}
+
+impl Tag for CallerKind {
+    //@ open spec fn tag_of(self) -> u8 { match self { CallerKind::Person => 0u8, CallerKind::AgentForPerson => 1u8, CallerKind::App => 2u8, CallerKind::Platform => 3u8, CallerKind::Anonymous => 4u8 } }
+
+    fn tag(self) -> u8 {
+        match self {
+            Self::Person => 0,
+            Self::AgentForPerson => 1,
+            Self::App => 2,
+            Self::Platform => 3,
+            Self::Anonymous => 4,
+        }
+    }
+}
+
+impl FromTag for CallerKind {
+    const READING: &'static str = "a caller kind";
+
+    fn of_tag(tag: u8) -> Option<Self> {
+        let variants = [
+            Self::Person,
+            Self::AgentForPerson,
+            Self::App,
+            Self::Platform,
+            Self::Anonymous,
+        ];
+        let at = usize::from(tag);
+        if at < variants.len() { Some(variants[at]) } else { None }
+    }
+}
+
+impl Tag for Cause {
+    //@ open spec fn tag_of(self) -> u8 { match self { Cause::Request => 0u8, Cause::TimerFire => 1u8, Cause::IntentDelivery => 2u8, Cause::Message => 3u8, Cause::ModuleAnswer => 4u8, Cause::EffectAnswer => 5u8 } }
+
+    fn tag(self) -> u8 {
+        match self {
+            Self::Request => 0,
+            Self::TimerFire => 1,
+            Self::IntentDelivery => 2,
+            Self::Message => 3,
+            Self::ModuleAnswer => 4,
+            Self::EffectAnswer => 5,
+        }
+    }
+}
+
+impl FromTag for Cause {
+    const READING: &'static str = "a cause";
+
+    fn of_tag(tag: u8) -> Option<Self> {
+        let variants = [
+            Self::Request,
+            Self::TimerFire,
+            Self::IntentDelivery,
+            Self::Message,
+            Self::ModuleAnswer,
+            Self::EffectAnswer,
+        ];
+        let at = usize::from(tag);
+        if at < variants.len() { Some(variants[at]) } else { None }
+    }
+}
+
+impl Tag for Decision {
+    //@ open spec fn tag_of(self) -> u8 { match self { Decision::Permit => 0u8, Decision::Forbid => 1u8 } }
+
+    fn tag(self) -> u8 {
+        match self {
+            Self::Permit => 0,
+            Self::Forbid => 1,
+        }
+    }
+}
+
+impl FromTag for Decision {
+    const READING: &'static str = "a decision";
+
+    fn of_tag(tag: u8) -> Option<Self> {
+        let variants = [Self::Permit, Self::Forbid];
+        let at = usize::from(tag);
+        if at < variants.len() { Some(variants[at]) } else { None }
+    }
+}
+
+impl Tag for Scheme {
+    //@ open spec fn tag_of(self) -> u8 { match self { Scheme::Http => 0u8, Scheme::Https => 1u8 } }
+
+    fn tag(self) -> u8 {
+        match self {
+            Self::Http => 0,
+            Self::Https => 1,
+        }
+    }
+}
+
+impl FromTag for Scheme {
+    const READING: &'static str = "a scheme";
+
+    fn of_tag(tag: u8) -> Option<Self> {
+        let variants = [Self::Http, Self::Https];
+        let at = usize::from(tag);
+        if at < variants.len() { Some(variants[at]) } else { None }
+    }
+}
+
+impl Tag for VerifierKind {
+    //@ open spec fn tag_of(self) -> u8 { match self { VerifierKind::RequestSignature => 0u8 } }
+
+    fn tag(self) -> u8 {
+        match self {
+            Self::RequestSignature => 0,
+        }
+    }
+}
+
+impl FromTag for VerifierKind {
+    const READING: &'static str = "a verifier";
+
+    fn of_tag(tag: u8) -> Option<Self> {
+        let variants = [Self::RequestSignature];
+        let at = usize::from(tag);
+        if at < variants.len() { Some(variants[at]) } else { None }
+    }
+}
+
+impl Tag for StreamDecoder {
+    //@ open spec fn tag_of(self) -> u8 { match self { StreamDecoder::TextDeltasInServerSentEvents => 0u8, StreamDecoder::TextDeltasInNewlineDelimitedJson => 1u8 } }
+
+    fn tag(self) -> u8 {
+        match self {
+            Self::TextDeltasInServerSentEvents => 0,
+            Self::TextDeltasInNewlineDelimitedJson => 1,
+        }
+    }
+}
+
+impl FromTag for StreamDecoder {
+    const READING: &'static str = "a stream decoder";
+
+    fn of_tag(tag: u8) -> Option<Self> {
+        let variants = [
+            Self::TextDeltasInServerSentEvents,
+            Self::TextDeltasInNewlineDelimitedJson,
+        ];
+        let at = usize::from(tag);
+        if at < variants.len() { Some(variants[at]) } else { None }
     }
 }
 

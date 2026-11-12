@@ -84,7 +84,8 @@ pub enum Problem {
     PersonalFieldCannotBeErased(Name),
     /// A field that keeps a text form holds no number, the only values the JSON table gives one to.
     TextFormOnNoNumber(Name),
-    /// A statement about a part of the app holds a condition, and it has no record to read one against.
+    /// A statement about a part of the app, or about a change to it, holds a condition, and it has no record to read one
+    /// against.
     ConditionOnAppPart,
     /// A list's element owners are not a list of users, or the field they own is no list.
     ElementOwnersNotListsOfUsers(Name),
@@ -553,7 +554,7 @@ fn every_expression(app: &App) -> Vec<(&Name, &Expr)> {
 fn statement_record(statement: &Statement) -> Option<&Name> {
     match &statement.what {
         What::Moves { record, .. } | What::Reads { record, .. } => Some(&record.0),
-        What::ReadsOfApp(_) => None,
+        What::ReadsOfApp(_) | What::ChangesOfApp(_) => None,
     }
 }
 
@@ -2081,6 +2082,14 @@ fn check_statement(app: &App, statement: &Statement) -> Result<(), LoaderRefusal
             Problem::ConditionOnAppPart,
         )?;
     }
+    if let What::ChangesOfApp(change) = &statement.what {
+        refuse_if(
+            statement.condition.is_some(),
+            kind,
+            &change.name(),
+            Problem::ConditionOnAppPart,
+        )?;
+    }
     let record = check_policy_names(app, kind, &statement.who, &statement.what)?;
     if let Some(condition) = &statement.condition {
         check_statement_condition(app, statement, &record, condition)?;
@@ -2209,6 +2218,7 @@ fn check_policy_names(app: &App, kind: Kind, who: &Who, what: &What) -> Result<N
             record.0.clone()
         }
         What::ReadsOfApp(part) => part.name(),
+        What::ChangesOfApp(change) => change.name(),
     };
     match who {
         Who::Caller(_) | Who::AgentOfKind(_) | Who::Owners => {}

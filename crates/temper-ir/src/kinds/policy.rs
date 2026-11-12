@@ -62,6 +62,9 @@ pub enum What {
     /// Reads of what the kernel keeps for the app. Who may read it is all a statement says: it has no record to
     /// read a condition against.
     ReadsOfApp(AppPart),
+    /// Who may make this change to the app. Who may make it is all a statement says: it has no condition, and names
+    /// no record.
+    ChangesOfApp(AppChange),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -111,6 +114,29 @@ pub enum AppPart {
     EventStream,
     PendingWork,
     VaultKeys,
+    /// What its status says (S-CLUSTER-07): the latest deploy every node holding its actors has adopted.
+    Status,
+    /// A range of an actor's commits, each as stored with its previous hash (S-LOG-07).
+    Commits,
+}
+
+/// A change to an app, each a journaled move of its control actor, which the library names and no bundle declares
+/// (S-POLICY-02, S-POLICY-09).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AppChange {
+    Propose,
+    Deploy,
+    GiveGrant,
+    TakeGrant,
+    ReadProposals,
+    SetApprover,
+    SetEnvelope,
+    SetStandingPolicy,
+    /// Holding the app (S-EVOLVE-15).
+    Hold,
+    Rename,
+    Delete,
+    WriteVaultKey,
 }
 
 /*~ } ~*/
@@ -118,13 +144,35 @@ pub enum AppPart {
 //@ } // verus!
 
 impl AppPart {
-    /// What a refusal calls this part. Nothing keys on it.
+    /// What a refusal and the policy's door call this part, each one name of its own.
     pub fn name(self) -> Name {
         Name::of_the_library(match self {
             Self::Grants => "grants",
             Self::EventStream => "event_stream",
             Self::PendingWork => "pending_work",
             Self::VaultKeys => "vault_keys",
+            Self::Status => "status",
+            Self::Commits => "commits",
+        })
+    }
+}
+
+impl AppChange {
+    /// What a refusal and the policy's door call this change, each one name of its own.
+    pub fn name(self) -> Name {
+        Name::of_the_library(match self {
+            Self::Propose => "propose",
+            Self::Deploy => "deploy",
+            Self::GiveGrant => "give_grant",
+            Self::TakeGrant => "take_grant",
+            Self::ReadProposals => "read_proposals",
+            Self::SetApprover => "set_approver",
+            Self::SetEnvelope => "set_envelope",
+            Self::SetStandingPolicy => "set_standing_policy",
+            Self::Hold => "hold",
+            Self::Rename => "rename",
+            Self::Delete => "delete",
+            Self::WriteVaultKey => "write_vault_key",
         })
     }
 }

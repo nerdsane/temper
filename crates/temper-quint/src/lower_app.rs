@@ -18,7 +18,8 @@ use temper_ir::kinds::expr::{BinaryOp, BindOp, MatchArm as IrArm, UnaryOp};
 use temper_ir::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
 use temper_ir::kinds::module::{Constraint, ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{
-    ActionRef, AppPart, Decision, Grantable, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement, What, Who,
+    ActionRef, AppChange, AppPart, Decision, Grantable, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement,
+    What, Who,
 };
 use temper_ir::kinds::principal::CallerKind;
 use temper_ir::kinds::record::{AlternateId, Field, Record, ShortLived, Superstate, ThirdParty};
@@ -3229,6 +3230,9 @@ impl<'p, 'a> Reading<'p, 'a> {
         if form == "ReadsOfApp" {
             return Ok((What::ReadsOfApp(self.read_app_part(index, payload)?), None));
         }
+        if form == "ChangesOfApp" {
+            return Ok((What::ChangesOfApp(self.read_app_change(index, payload)?), None));
+        }
         let record = self.literal_name(index, payload, "record")?;
         let owner = self.record_module(&record).unwrap_or(index);
         match form {
@@ -3283,7 +3287,27 @@ impl<'p, 'a> Reading<'p, 'a> {
             Some(("AppEventStream", None)) => Ok(AppPart::EventStream),
             Some(("AppPendingWork", None)) => Ok(AppPart::PendingWork),
             Some(("AppVaultKeys", None)) => Ok(AppPart::VaultKeys),
+            Some(("AppStatus", None)) => Ok(AppPart::Status),
+            Some(("AppCommits", None)) => Ok(AppPart::Commits),
             _ => self.not_literal(index, part.span, "ReadsOfApp"),
+        }
+    }
+
+    fn read_app_change(&self, index: usize, change: &'a Expr<'a>) -> Result<AppChange, Refusal> {
+        match constructor_of(change) {
+            Some(("AppPropose", None)) => Ok(AppChange::Propose),
+            Some(("AppDeploy", None)) => Ok(AppChange::Deploy),
+            Some(("AppGiveGrant", None)) => Ok(AppChange::GiveGrant),
+            Some(("AppTakeGrant", None)) => Ok(AppChange::TakeGrant),
+            Some(("AppReadProposals", None)) => Ok(AppChange::ReadProposals),
+            Some(("AppSetApprover", None)) => Ok(AppChange::SetApprover),
+            Some(("AppSetEnvelope", None)) => Ok(AppChange::SetEnvelope),
+            Some(("AppSetStandingPolicy", None)) => Ok(AppChange::SetStandingPolicy),
+            Some(("AppHold", None)) => Ok(AppChange::Hold),
+            Some(("AppRename", None)) => Ok(AppChange::Rename),
+            Some(("AppDelete", None)) => Ok(AppChange::Delete),
+            Some(("AppWriteVaultKey", None)) => Ok(AppChange::WriteVaultKey),
+            _ => self.not_literal(index, change.span, "ChangesOfApp"),
         }
     }
 
