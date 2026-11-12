@@ -3386,7 +3386,9 @@ impl<M: MakesMachine> Sim<M> {
                 let unwoken = || {
                     let grants = self.grants.get(on);
                     let running = mint_running(&actor).ok();
-                    grants.zip(running).is_some_and(|(grants, running)| grants.holds_a_start_of(&running))
+                    grants
+                        .zip(running)
+                        .is_some_and(|(grants, running)| grants.holds_a_start_of(&running))
                 };
                 !self.cluster.board_has(*on, &waiting_key(&actor))
                     && !(self.cluster.board_has(*on, &unheard_key(&actor)) && unwoken())

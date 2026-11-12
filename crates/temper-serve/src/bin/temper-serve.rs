@@ -462,7 +462,9 @@ fn keep_asking_what_is_wanted(node: &Node<Hosted<PlatformMachine>>, grants: &Nod
             let (asking, following) = (node.clone(), grants.clone());
             // Its first look starts its thread, and what is dropped then runs on to its end (`on_a_thread`).
             let mut on_its_own = Box::pin(on_a_thread(move || adopt_grants(&asking, &following, &ask)));
-            let _started = on_its_own.as_mut().poll(&mut core::task::Context::from_waker(core::task::Waker::noop()));
+            let _started = on_its_own
+                .as_mut()
+                .poll(&mut core::task::Context::from_waker(core::task::Waker::noop()));
         }
     })
     .map_err(node_failed("asking its apps' grants"))

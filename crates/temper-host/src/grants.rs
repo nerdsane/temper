@@ -111,7 +111,9 @@ impl GrantsHere {
     /// Whether a start of one of this app's actors waits for its grants and nothing has woken it yet: only an adoption's
     /// wake takes a start out, but for one that ended first.
     fn holds_a_start(&self) -> bool {
-        locked(&self.kept).get(&self.app).is_some_and(|place| !place.starts.is_empty())
+        locked(&self.kept)
+            .get(&self.app)
+            .is_some_and(|place| !place.starts.is_empty())
     }
 }
 
