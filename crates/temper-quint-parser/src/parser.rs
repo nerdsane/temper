@@ -1,34 +1,3 @@
-//! From tokens to the typed syntax tree, reading what the pinned Quint's own parser reads (S-IR-01).
-//!
-//! It accepts and refuses as Quint's parser does on its first phase, text to tree, which includes the few
-//! refusals Quint makes while it builds its tree: `Map[a, b]`, a lower-case type name, an unbound type
-//! variable, a repeated record field and a second spread. What names resolve to, what a type means and
-//! which of these forms S-IR-02 refuses are for the skin to say, from the tree.
-//!
-//! One thing takes care: Quint's grammar lets a file be read more than one way. A definition in front of an
-//! expression owes a body, and that body can open with a token that could also go on with what stands before
-//! it. In `val x = a [b] c` the `[b]` indexes `a`, but in `val x = a [b]` with nothing after it, `[b]` is the
-//! body. Quint's parser looks as far ahead as it needs to, past the end of the declaration if it has to, and
-//! weighs each reading by its grammar alone. Of the readings that get to the end of the file it takes the one
-//! its grammar lists first. Only then does it complain of what it has read, which can be a form its grammar
-//! holds only to complain of it: `a = b`, a reserved word used as a name, `T(a)`. So `val x = val y: T[a] = 1`
-//! is refused for its `=`, since `T` then the body `[a] = 1` comes before `T[a]` and needs nothing after it.
-//!
-//! This parser gets to that reading by trying them in that order. A token with more than one reading is a
-//! decision, which `reading` answers, and a definition's type, its expression and the module it is in say what
-//! their decisions are by asking there. A reading that can't go on is a dead end, and `read_again` then takes
-//! the next reading of the latest decision that has one left, and reads again from the definition or the
-//! declaration holding it. What Quint complains of after reading is a `fault`, which doesn't stop a reading and
-//! refuses the file only if that reading turns out to be the file's. Once brackets close, what they hold keeps
-//! its reading, since no other reading of it could change what comes after them.
-//!
-//! So the first reading costs one pass over the file, and all that come after it share
-//! `QUINT_TOKENS_READ_AGAIN`, past which the file is refused for that, whatever Quint makes of it (S-TENANT-06).
-//! A file people write needs a small part of it. Nesting has a limit too, `RECURSION`, which brackets and each
-//! link of a chain such as `a + a + a` spend, and past it the file is refused whatever Quint makes of it (C-03).
-//! Those two limits are the two places this parser can part from Quint, and only by refusing.
-//! `checks/49-quint-parser` holds both parsers to the same accept or refuse and the same tree.
-
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
@@ -48,16 +17,12 @@ use crate::syntax::{
     Signature, Span, Spec, StringLiteral, SumVariant, Type, TypeHead, TypeKind,
 };
 
-/// Reads one Quint file into its tree, or refuses it at its first error.
 pub fn parse(text: &str) -> Result<Spec<'_>, ParseError> {
     parse_with(&OfTheFile, text, text.as_bytes(), DepthLeft::whole(RECURSION))
 }
 
 /*@ verus! { @*/
 
-/// Why a reading can't stand, or stands refused, at a token of the file. Where that token starts, and its line and
-/// column, take a walk over the file, so only the refusal the file gets has them, once at the end. Tokens start in
-/// the order they come, so which comes first in the file is which comes first here.
 #[derive(Clone, Copy)]
 struct Refusal {
     token: usize,
@@ -65,7 +30,6 @@ struct Refusal {
 }
 
 impl Refusal {
-    /// Is it the file's refusal whatever other readings there are?
     fn is_final(&self) -> bool /*@ named stands @*/
     /*@ ensures stands == ends_every_reading(self.kind), @*/ {
         matches!(
@@ -114,8 +78,6 @@ proof fn furthest_with(tokens: Seq<usize>, token: usize)
 
 /*@ data { @*/
 
-/// How tightly an operator holds its operands, loosest first. An operator goes on only if it holds at
-/// least as tightly as what its expression was asked for.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Binding {
     Any,
@@ -133,7 +95,6 @@ pub(crate) enum Binding {
     Power,
 }
 
-/// The same for the two infix types, both right-associative: `->` holds tighter than `=>`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TypeBinding {
     Any,
@@ -145,23 +106,14 @@ pub(crate) enum TypeBinding {
 
 /*@ verus! { @*/
 
-/// What the parser asks of Rust's strings, its orders and its limits, which a proof can't read. Nothing here
-/// promises anything, so no proof rests on it: this file ends and keeps to its depth whatever these answer.
 pub(crate) trait Spelling<'text> {
-    /// These bytes of the file.
     fn slice(&self, text: &'text str, start: usize, end: usize) -> &'text str;
     fn without_newline(&self, line: &'text str) -> &'text str;
-    /// The text between a string's quotes.
     fn inside_quotes(&self, quoted: &'text str) -> &'text str;
-    /// A hexadecimal integer's digits, if this is one.
     fn hexadecimal_digits(&self, written: &'text str) -> Option<&'text str>;
-    /// Whatever comes at or after this token is decided afresh.
     fn forget_taken_from(&self, taken: &mut BTreeMap<usize, usize>, from: usize);
-    /// The token of the first type variable these parameters don't declare, if one is.
     fn first_unbound(&self, parameters: &[Name<'text>], variables: &[(Name<'text>, usize)]) -> Option<usize>;
-    /// Whether so many tokens read, of a file of so many, is past the limit on reading again.
     fn past_reading_again(&self, reads: u64, tokens: usize) -> Option<LimitReached>;
-    /// How many times a dead end may be read again.
     fn readings_allowed(&self) -> u64;
 }
 
@@ -217,8 +169,6 @@ spec fn infix_table(kind: TokenKind) -> Option<(BinaryOperator, Binding, Binding
 }
 @*/
 
-/// Where a binding stands in the list, loosest first.
-/// It counts the steps down the list to the loosest, so that no rank is a number of its own.
 fn rank_of(binding: Binding) -> u8 /*@ named rank @*/
 /*@ ensures rank == tightness(binding), @*/
 {
@@ -246,7 +196,6 @@ fn rank_of(binding: Binding) -> u8 /*@ named rank @*/
     }
 }
 
-/// Does what holds so tightly hold less tightly than its expression was asked for, so that it can't go on?
 fn holds_less(holds: Binding, floor: Binding) -> bool /*@ named less @*/
 /*@ ensures less == (tightness(holds) < tightness(floor)), @*/
 {
@@ -270,15 +219,12 @@ fn type_rank_of(binding: TypeBinding) -> u8 /*@ named rank @*/
     }
 }
 
-/// The same for the two infix types.
 fn type_holds_less(holds: TypeBinding, floor: TypeBinding) -> bool /*@ named less @*/
 /*@ ensures less == (type_tightness(holds) < type_tightness(floor)), @*/
 {
     type_rank_of(holds) < type_rank_of(floor)
 }
 
-/// Each infix token: its operator, how tightly it holds, and what its right side is asked for. Each asks for what
-/// holds tighter than itself, so it groups to the left, but `^`, which asks for its own and groups to the right.
 fn infix(kind: TokenKind) -> Option<(BinaryOperator, Binding, Binding)> /*@ named found @*/
 /*@
     ensures
@@ -4146,8 +4092,6 @@ proof fn types_listed_from_items(reads: spec_fn(Seq<Token>, int, int, Type) -> b
 
 @*/
 
-/// What `t._n` names by the name at these bytes of the file: `_1` to `_99`, with no leading zero. Bytes outside the
-/// file are no name, and name no item.
 fn tuple_item(bytes: &[u8], start: usize, end: usize) -> Option<u32> /*@ named item @*/
 /*@
     ensures
@@ -4160,7 +4104,6 @@ fn tuple_item(bytes: &[u8], start: usize, end: usize) -> Option<u32> /*@ named i
     if start > end || end > bytes.len() {
         return None;
     }
-    // A name of two or three bytes: its mark, its first digit, and perhaps a second.
     let first_at = start.wrapping_add(1);
     if end == start || end == first_at {
         return None;
@@ -4186,8 +4129,6 @@ fn tuple_item(bytes: &[u8], start: usize, end: usize) -> Option<u32> /*@ named i
     Some(first.wrapping_mul(10).wrapping_add(u32::from(ones.wrapping_sub(b'0'))))
 }
 
-/// Does the name at these bytes of the file start with a lower-case letter? Bytes outside the file are no name, and
-/// start with none.
 fn starts_lower_case(bytes: &[u8], start: usize, end: usize) -> bool /*@ named lower @*/
 /*@
     ensures
@@ -4205,14 +4146,12 @@ fn starts_lower_case(bytes: &[u8], start: usize, end: usize) -> bool /*@ named l
     in_range(bytes[start], b'a', b'z')
 }
 
-/// The token after this one. A token's index can't reach `usize::MAX`: it indexes a list in memory.
 fn after(index: usize) -> usize /*@ named next @*/
 /*@ ensures next == (if index < usize::MAX { index + 1 } else { index as int }), @*/
 {
     index.saturating_add(1)
 }
 
-/// The definition kind of one word.
 fn qualifier_of(kind: TokenKind) -> Option<Qualifier> /*@ named found @*/
 /*@ ensures found is Some ==> kind != TokenKind::End, found == qualifier_word(kind), @*/
 {
@@ -4282,7 +4221,6 @@ fn starts_definition(kind: TokenKind) -> bool /*@ named starts @*/
     )
 }
 
-/// What can stand right after a whole declaration, or a variant with no payload.
 fn ends_declaration(kind: TokenKind) -> bool /*@ named ends @*/
 /*@ ensures ends == ends_a_declaration(kind), @*/
 {
@@ -4300,22 +4238,15 @@ fn ends_declaration(kind: TokenKind) -> bool /*@ named ends @*/
         )
 }
 
-/// Where an expression stands, which says what can end it once no body is owed.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Place {
-    /// Inside brackets, or in another place one token ends, whichever other readings there are.
     Brackets,
-    /// Between `match` and its `{`.
     Scrutinee,
-    /// In a declaration, which the next declaration can end.
     Module,
 }
 
-/// What has to come after an expression.
 #[derive(Clone, Copy)]
 struct Follow {
-    /// A definition in front of this expression owes a body, and nothing has to come between the end of
-    /// this expression and that body.
     owes_body: bool,
     place: Place,
 }
@@ -4334,7 +4265,6 @@ impl Follow {
         place: Place::Module,
     };
 
-    /// With nothing more owed, does this token end the place?
     fn ended_by(self, kind: TokenKind) -> bool {
         match self.place {
             Place::Brackets => matches!(
@@ -4352,28 +4282,22 @@ impl Follow {
     }
 }
 
-/// A token with more than one reading, and the number of its last, counting from 0.
 #[derive(Clone, Copy)]
 struct Decision {
     at: usize,
     last: usize,
 }
 
-/// Where a definition or a declaration starts, so that it can be read again from there.
 #[derive(Clone, Copy)]
 struct Start {
     position: usize,
     faults: usize,
 }
 
-/// The reading of a parenthesis after a definition's name.
 #[derive(Clone, Copy, PartialEq, /*@ Structural, @*/ Eq)]
 enum ParameterShape {
-    /// `(a, b)` or `()`.
     Plain,
-    /// `(a: int, b: str)`
     Annotated,
-    /// Not parameters at all, so the definition ends at its name.
     Neither,
 }
 
@@ -4382,26 +4306,17 @@ struct Parser<'text, S> {
     text: &'text str,
     tokens: Vec<Token>,
     position: usize,
-    /// How many tokens have been read, over every reading.
     reads: u64,
-    /// The decisions of the reading so far, in order, but those inside brackets that have closed.
     decisions: Vec<Decision>,
-    /// Which reading to take of a token, where that is not its first.
     taken: BTreeMap<usize, usize>,
-    /// What the reading so far is refused for, if it turns out to be the file's.
     faults: Vec<Refusal>,
-    /// The dead end furthest into the file, which is the one to tell the author of.
     furthest: Option<Refusal>,
     /*@
     /// The token of every dead end a reading has come to and read again from, in the order they came.
     dead_ends: Ghost<Seq<usize>>,
     @*/
-    /// The type variables the current declaration's types have named, each with its token.
     type_variables: Vec<(Name<'text>, usize)>,
-    /// All the levels nesting may spend from the top of a declaration.
     top: Below,
-    /// How many more times a dead end may be read again: as many as tokens `QUINT_TOKENS_READ_AGAIN` lets it read
-    /// again. That this runs out is what makes every reading end.
     readings_left: u64,
 }
 
@@ -4483,7 +4398,6 @@ spec fn grammar_refuses(bytes: Seq<u8>, refused: ParseError) -> bool {
 }
 @*/
 
-/// Reads the file with this text, whose bytes these are.
 fn parse_with<'text, S: Spelling<'text>>(
     spelling: &'text S,
     text: &'text str,
@@ -4532,8 +4446,6 @@ fn parse_with<'text, S: Spelling<'text>>(
 }
 
 impl<'text, S: Spelling<'text>> Parser<'text, S> {
-    // ---- reading tokens ----
-
     fn token_at(&self, index: usize) -> Token /*@ named token @*/
     /*@
         requires
@@ -4637,7 +4549,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         Ok(token)
     }
 
-    /// A refusal at this token, or at the end of the file for one past it, which starts where the end does.
     fn fail_at(&self, token: usize, kind: ParseErrorKind) -> Refusal {
         let last = self.tokens.len().saturating_sub(1);
         Refusal {
@@ -4650,7 +4561,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         self.fail_at(self.position, kind)
     }
 
-    /// What Quint complains of once it has read a form, at this token. The reading goes on.
     fn fault(&mut self, token: usize, kind: ParseErrorKind)
     /*@ requires old(self).well(), ensures keeps_on(*old(self), *final(self)), final(self).position == old(self).position,
     final(self).taken@ == old(self).taken@, @*/
@@ -4658,7 +4568,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         self.faults.push(self.fail_at(token, kind));
     }
 
-    /// Where this token starts.
     fn start_of(&self, index: usize) -> usize /*@ named start @*/
     /*@
         requires
@@ -4689,8 +4598,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         })
     }
 
-    /// Quint's grammar lets a call, a list and an operator type's arguments hold only a comma: `f(,)`.
-    /// Does this close the brackets, with or without that comma?
     fn accept_empty(&mut self, close: TokenKind) -> bool /*@ named closed @*/
 /*@
         requires
@@ -4720,7 +4627,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         self.spelling.slice(self.text, token.start, token.end)
     }
 
-    /// From this offset to the end of the last token read.
     fn span_from(&self, start: usize) -> Span /*@ named span @*/
 /*@
         requires
@@ -4736,10 +4642,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         Span { start, end }
     }
 
-    // ---- readings ----
-
-    /// Which of a token's readings to take, the first until a dead end says otherwise. An expression asks
-    /// again each time it hands the token to the one around it.
     fn reading(&mut self, at: usize, last: usize) -> usize /*@ named chosen @*/
 /*@
         requires
@@ -4760,8 +4662,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         self.taken.get(&at).copied().unwrap_or(0)
     }
 
-    /// Does what stands here go on with this token, which a body owed here could also open with? Quint's
-    /// grammar lists going on first.
     fn goes_on(&mut self, at: usize, owes_body: bool) -> bool /*@ named goes @*/
 /*@ requires old(self).well(), ensures keeps_on(*old(self), *final(self)), !owes_body ==> goes, final(self).position == old(self).position,
         final(self).taken@ == old(self).taken@, !old(self).taken@.dom().contains(at) ==> goes,
@@ -4769,8 +4669,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         !owes_body || self.reading(at, 1) == 0
     }
 
-    /// The refusal to tell of this dead end: where the readings got furthest, or a fault of the last one if
-    /// that comes first, as the author reads the file.
     fn reported(&self, dead: Refusal) -> Refusal /*@ named told @*/
     /*@
         requires
@@ -4803,8 +4701,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         }
     }
 
-    /// Takes the next reading of the latest decision since `since` that has one left, and says at which token. A
-    /// decision with none left is forgotten, so this ends.
     fn next_reading(&mut self, since: usize) -> Option<usize>
 /*@ ensures final(self).tokens@ == old(self).tokens@, final(self).position == old(self).position, final(self).readings_left == old(self).readings_left, final(self).furthest == old(self).furthest, final(self).dead_ends == old(self).dead_ends, @*/
     {
@@ -4834,7 +4730,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         }
     }
 
-    /// Forgets the decisions from here on, which are met again as it reads.
     fn forget_decisions_from(&mut self, position: usize)
     /*@ ensures final(self).tokens@ == old(self).tokens@, final(self).position == old(self).position, final(self).readings_left == old(self).readings_left, final(self).furthest == old(self).furthest, final(self).dead_ends == old(self).dead_ends, @*/
     {
@@ -4861,9 +4756,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         }
     }
 
-    /// After a dead end: takes the next reading of the latest decision since `since` that has one left, and
-    /// sets this parser and these items back to the one holding it, to read on from there. With no such
-    /// decision the dead end stands, for what is around these items to answer.
     fn read_again<T>(
         &mut self,
         dead: Refusal,
@@ -4905,7 +4797,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         let Some(at) = self.next_reading(since) else {
             return Err(dead);
         };
-        // Whatever comes after this token is decided afresh.
         self.spelling.forget_taken_from(&mut self.taken, after(at));
         if let Some(reached) = self.spelling.past_reading_again(self.reads, self.tokens.len()) {
             let token = self.reported(dead).token;
@@ -4944,8 +4835,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         }
     }
 
-    /// Items with commas between them up to `close`, which is taken too. There is at least one, and a
-    /// comma after the last only if `trailing` says so.
     fn items_until<T, I: FnMut(&mut Self) -> Result<T, Refusal>>(
         &mut self,
         close: TokenKind,
@@ -5109,8 +4998,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         }
     }
 
-    // ---- names ----
-
     fn name_of(&self, token: Token) -> Name<'text> /*@ named name @*/
     /*@ ensures name.span == span_of(token), @*/ {
         Name {
@@ -5122,7 +5009,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         }
     }
 
-    /// `identifier`: one name, or a reserved word read as one and complained of.
     fn identifier(&mut self) -> Result<Name<'text>, Refusal> /*@ named read @*/
     /*@
         requires
@@ -5143,7 +5029,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         Ok(self.name_of(token))
     }
 
-    /// `qualId`: a name with any `::` qualifiers, as far as they go.
     fn qualified_name(&mut self) -> Result<QualifiedName<'text>, Refusal> /*@ named read @*/
     /*@
         requires
@@ -5208,7 +5093,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         Ok(name)
     }
 
-    /// A name that can't take a qualifier: a field, a variant label.
     fn plain_name(&mut self) -> Result<Name<'text>, Refusal> /*@ named read @*/
     /*@
         requires
@@ -5228,8 +5112,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         Ok(name.first)
     }
 
-    /// A name, or `and`, `or`, `iff`, `implies` or `leadsTo` taken as one: what a definition or a call can
-    /// name, and what can follow a dot.
     fn operator_name(&mut self) -> Result<QualifiedName<'text>, Refusal> /*@ named read @*/
 /*@ requires old(self).well(), ensures keeps_on(*old(self), *final(self)),
         read matches Ok(name) ==> after_dot_reads(old(self).tokens@, old(self).position as int, name)
@@ -5271,8 +5153,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         }
     }
 
-    /// Where a binder starting at this token would end, if it is one. A reserved word counts, so that a
-    /// file using one as a name is refused for that.
     fn binder_end(&self, at: usize) -> Option<usize> /*@ named end @*/
     /*@
         requires
@@ -5309,7 +5189,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         Some(end)
     }
 
-    /// Are these tokens, up to the parenthesis closing `open`, only binders with commas between them?
     fn holds_only_binders(&self, open: usize) -> bool /*@ named holds @*/
 /*@ requires self.well(), ensures holds == binders_fill(self.tokens@, open as int), @*/ {
         let close = self.token_at(open).group.close;
@@ -5339,8 +5218,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             at = after(end);
         }
     }
-
-    // ---- a file ----
 
     fn spec(&mut self) -> Result<Spec<'text>, Refusal>
 /*@ requires old(self).well(), ensures keeps_on(*old(self), *final(self)), @*/ {
@@ -5521,8 +5398,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         })
     }
 
-    // ---- imports and exports ----
-
     fn source(&mut self) -> Result<Option<StringLiteral<'text>>, Refusal>
 /*@ requires old(self).well(), ensures keeps_on(*old(self), *final(self)), @*/ {
         if !self.accept(TokenKind::From) {
@@ -5532,7 +5407,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         Ok(Some(self.string_literal(token)))
     }
 
-    /// `.x`, `.*` or `as n`, if any.
     fn selection(&mut self) -> Result<Selection<'text>, Refusal>
 /*@ requires old(self).well(), ensures keeps_on(*old(self), *final(self)), @*/ {
         if self.accept(TokenKind::Dot) {
@@ -5622,9 +5496,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         Ok(DeclarationKind::Export(Export { module, selection }))
     }
 
-    // ---- type definitions ----
-
-    /// The rules Quint holds a type definition to while it builds its tree. The name's last part is this token.
     fn refuse_lower_case_type_name(&mut self, name: &QualifiedName<'text>, last_token: usize)
     /*@ requires old(self).well(), ensures keeps_on(*old(self), *final(self)), final(self).position == old(self).position, @*/
     {
@@ -5706,7 +5577,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         }
         @*/
 
-        // Quint tries the sum before the alias, so a name reads as a variant if a variant can stand here.
         let leading_pipe = self.kind() == TokenKind::Pipe;
         let name_end = if self.kind() == TokenKind::Hole {
             None
@@ -5809,10 +5679,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         Ok(DeclarationKind::TypeAlias { head, aliased })
     }
 
-    // ---- types ----
-
-    /// One type. A chain of `->` and `=>` spends a level per link, so the tree stays shallow. `tail` says
-    /// the type ends the signature of a definition that owes a body, so the body could open right after it.
     fn type_expression(&mut self, floor: TypeBinding, tail: bool, depth: DepthLeft) -> Result<Type<'text>, Refusal> /*@ named read @*/
 /*@
         requires
@@ -6124,7 +5990,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                         Some(plain) => plain.text == "Map",
                         None => false,
                     };
-                    // `Map[a, b]`: two arguments, which is one past one.
                     if is_map && arguments.len().checked_sub(1) == Some(1) {
                         self.fault(first_token, ParseErrorKind::MapTypeApplication);
                     }
@@ -6319,9 +6184,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         Ok(left)
     }
 
-    /// Do the brackets after a type's name hold its arguments? Where a body is owed they could open it instead.
-    /// Quint's grammar lists `Set[a]` and `List[a]` before the name alone, and the name alone before `T[a]`, so
-    /// `val x = val y: T [a] [b]` has the body `[a][b]`.
     fn takes_arguments(&mut self, open: usize, arguments_first: bool, tail: bool) -> bool /*@ named takes @*/
 /*@
         requires
@@ -6337,7 +6199,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         !tail || (self.reading(open, 1) == 0) == arguments_first
     }
 
-    /// A name read as a type, whose first part is this token.
     fn name_as_type(&mut self, written: TokenKind, name: QualifiedName<'text>, token: usize) -> TypeKind<'text> /*@ named kind @*/
 /*@
         requires
@@ -6379,10 +6240,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         Ok(variable)
     }
 
-    // ---- definitions ----
-
-    /// One definition. At the top of a module it owes nothing after it. In front of an expression it owes
-    /// a body, so its own expression could end wherever that body could start.
     fn definition(&mut self, follow: Follow, depth: DepthLeft) -> Result<Definition<'text>, Refusal> /*@ named defined @*/
     /*@
         requires
@@ -6643,7 +6500,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         Ok(Pattern::Tuple(binders))
     }
 
-    /// Binders with commas between them up to a closing parenthesis, which is taken too.
     fn binders_until_close(&mut self, trailing: bool) -> Result<Vec<Binder<'text>>, Refusal> /*@ named read @*/
 /*@ requires old(self).well(), ensures keeps_on(*old(self), *final(self)),
         read matches Ok(binders) ==> final(self).position > 0
@@ -6706,9 +6562,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         }
     }
 
-    /// The parameters and annotation after a definition's name. A parenthesis here may be no parameters
-    /// at all: in `val x (y)` it can open the body owed after `x`, a definition with no `=`. Quint counts that
-    /// reading even before an `=`, where it ends in a refusal for writing `(y) = 1`, so this does too.
     fn signature(&mut self, owes_body: bool, below: &Below) -> Result<Signature<'text>, Refusal> /*@ named read @*/
 /*@ 
         requires
@@ -6845,10 +6698,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         Ok(Signature::Annotated { parameters, result })
     }
 
-    // ---- expressions ----
-
-    /// Definitions and then the body they owe, however many: `val a = 1 val b = 2 a + b`. See the top of
-    /// this file for what happens at a dead end.
     fn definitions_then_body(&mut self, follow: Follow, depth: DepthLeft) -> Result<ExprKind<'text>, Refusal> /*@ named read @*/
 /*@
         requires
@@ -6997,7 +6846,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         }
     }
 
-    /// Does `{` at this token open a record?
     fn opens_record(&self, open: usize) -> bool /*@ named opens @*/
 /*@ requires self.well(), ensures opens == record_opens(self.tokens@, open as int), @*/ {
         let first = after(open);
@@ -7013,8 +6861,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         }
     }
 
-    /// One expression, and the operators that go on from it as far as `floor` lets them. A chain such as
-    /// `a.b.c` spends a level per link, so the tree stays shallow.
     fn expression(&mut self, floor: Binding, follow: Follow, depth: DepthLeft) -> Result<Expr<'text>, Refusal> /*@ named read @*/
 /*@
         requires
@@ -7328,7 +7174,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
                 if holds_less(holds, floor) {
                     break;
                 }
-                // Each of these can also open a body: `-a`, `and { a }`, `iff(a, b)`, `and` read as a name.
                 let opens_too = matches!(
                     here,
                     TokenKind::Minus
@@ -7412,7 +7257,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         Ok(left)
     }
 
-    /// A method call's arguments, up to the parenthesis that closes them, which is taken too.
     fn method_arguments(&mut self, depth: DepthLeft) -> Result<Vec<Expr<'text>>, Refusal> /*@ named read @*/
 /*@
         requires
@@ -7483,7 +7327,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         }
     }
 
-    /// `x => e`, or `(x, y) => e`, whose parameters and arrow the caller has found by looking ahead.
     fn lambda_body(&mut self, follow: Follow, depth: DepthLeft) -> Result<Box<Expr<'text>>, Refusal> /*@ named read @*/
 /*@
         requires
@@ -7523,10 +7366,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         Ok(Box::new(self.expression(Binding::Any, follow, below.child())?))
     }
 
-    /// The expression that starts here, before any operator goes on from it. Each form that holds more expressions
-    /// is read by a function of its own, so that reading one nested in another holds on the stack only the frames of
-    /// the forms it is in: one function holding every form's locals made a level of `f(f(...))` cost more stack than
-    /// `RECURSION` is sized for.
     fn primary(&mut self, follow: Follow, depth: DepthLeft) -> Result<ExprKind<'text>, Refusal> /*@ named read @*/
 /*@
         requires
@@ -7572,8 +7411,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         let here = token.kind;
         let next = self.next_kind();
         /*@ proof { assert(here == kind_in(tokens, from)); assert(next == kind_in(tokens, from + 1)); } @*/
-        // Quint's grammar lists `match(a)` first, then the match, then `match` as a name, and refuses the first
-        // and the last for using the word. Before a `{` only a body could make the first stand.
         let mut reads_match = false;
         let mut may_call = true;
         if here == TokenKind::Match {
@@ -7717,7 +7554,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         }
     }
 
-    /// The items of `all`, `any`, `and` or `or` after its `{`, up to the `}` that closes them, which is taken too.
     fn block(&mut self, word: TokenKind, below: Below) -> Result<ExprKind<'text>, Refusal> /*@ named read @*/
 /*@
         requires
@@ -7802,7 +7638,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         })
     }
 
-    /// `if (a) b else if (c) d else e`, from its first `if`.
     fn if_chain(&mut self, follow: Follow, below: Below) -> Result<ExprKind<'text>, Refusal> /*@ named read @*/
 /*@
         requires
@@ -7978,7 +7813,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         Ok(ExprKind::If { branches, otherwise })
     }
 
-    /// `match a { | p => b }`, from its `match`.
     fn match_expression(&mut self, below: Below) -> Result<ExprKind<'text>, Refusal> /*@ named read @*/
 /*@
         requires
@@ -8177,7 +8011,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         Ok(ExprKind::Match { scrutinee, arms })
     }
 
-    /// What a `(` opens here: a lambda's parameters, the unit, an expression in parentheses or a tuple.
     fn parenthesized(&mut self, follow: Follow, below: Below) -> Result<ExprKind<'text>, Refusal> /*@ named read @*/
 /*@
         requires
@@ -8423,7 +8256,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         Ok(ExprKind::Tuple(items))
     }
 
-    /// What a `{` opens here: a record, or an expression in braces.
     fn braced(&mut self, below: Below) -> Result<ExprKind<'text>, Refusal> /*@ named read @*/
 /*@
         requires
@@ -8730,7 +8562,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         Ok(ExprKind::Record { spread, fields })
     }
 
-    /// A list, from its `[`.
     fn list(&mut self, below: Below) -> Result<ExprKind<'text>, Refusal> /*@ named read @*/
 /*@
         requires
@@ -8804,7 +8635,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         }
     }
 
-    /// What a name starts here: a call, a lambda, an assignment, or the name.
     fn named(&mut self, follow: Follow, below: Below, may_call: bool) -> Result<ExprKind<'text>, Refusal> /*@ named read @*/
 /*@
         requires
@@ -8854,7 +8684,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
             parser.expression(Binding::Any, Follow::BRACKETS, below.child())
         };
         let here = self.kind();
-        // `and(a)` is a call to the operator. Read as a name, as `and` is before a body, it is refused.
         let is_operator = matches!(
             here,
             TokenKind::And | TokenKind::Or | TokenKind::Iff | TokenKind::Implies | TokenKind::LeadsTo
@@ -8935,7 +8764,6 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         }
     }
 
-    /// `(a, b)` after an operator's name.
     fn call_expression<I: FnMut(&mut Self) -> Result<Expr<'text>, Refusal>>(
         &mut self,
         operator: QualifiedName<'text>,

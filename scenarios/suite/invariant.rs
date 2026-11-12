@@ -90,6 +90,8 @@ pub trait Sees {
     fn app_of(&self, bundle: &str) -> Option<&App>;
     /// The app this actor is one of, as the storm loaded it at its app's place.
     fn app_served(&self, actor: &str) -> Option<&App>;
+    /// The bucket holds some change file of this actor's (`Observed::bucket_files`).
+    fn stored(&self, actor: &str) -> bool;
     /// The time on a clock with no skew.
     fn wall_ms(&self) -> u64;
 }
@@ -109,6 +111,7 @@ pub fn every() -> Vec<Box<dyn Invariant>> {
         Box::new(super::inv_grants::GrantsReachInTime::default()),
         Box::new(super::inv_tenant::NoTenantCrossed::default()),
         Box::new(super::inv_policy::PolicyHolds::default()),
+        Box::new(super::inv_durable::LaterAnswersSeeAReceipt),
     ]
 }
 
@@ -319,8 +322,8 @@ impl<'a> Observed<'a> {
     /// the storm's own fault on this node at this step (the disk refused it, `DiskRefused`, while a drawn
     /// `DiskReadsFail` has this node's reads fail, or the storage failed it on a disk a fault changed). Any other
     /// failure, a lock a handler's panic poisoned above all, and a row that does not decode, is `Err`. Kept as it was for
-    /// what reads through it, inv_grants.rs and schedules.rs, whose owners judge their own failed reads; the invariants
-    /// that defer read through [`Self::log_rows`] (scenarios/suite/unread.rs). Once those owners defer too, this goes,
+    /// what reads through it, schedules.rs, whose owner judges its own failed reads; the invariants that defer, inv_grants
+    /// among them, read through [`Self::log_rows`] (scenarios/suite/unread.rs). Once that owner defers too, this goes,
     /// and `World::reads_failing` with it.
     pub fn log(&self, node: u64, actor: &str) -> Result<Option<ServedLog>, String> {
         let Some(rows) = self.rows_as_before(node, actor)? else {
@@ -410,6 +413,9 @@ impl Sees for Observed<'_> {
     fn app_served(&self, actor: &str) -> Option<&App> {
         Observed::app_served(self, actor)
     }
+    fn stored(&self, actor: &str) -> bool {
+        !self.bucket_files(actor).is_empty()
+    }
     fn wall_ms(&self) -> u64 {
         Observed::wall_ms(self)
     }
@@ -447,6 +453,8 @@ pub struct Snapshot {
     asking: Option<Heard>,
     apps: Vec<(String, App)>,
     served: Vec<(String, String)>,
+    /// Each actor it can name whose change files the bucket holds some of.
+    stored: BTreeSet<String>,
     wall_ms: u64,
     /// The run's seed, the transition it was taken at, and the run's trace so far, for a failure it shows.
     pub seed: u64,
@@ -490,8 +498,18 @@ impl Snapshot {
                     .collect(),
             })
             .collect();
+        // Each actor it can name, read once, whatever nodes there are: a client's, each app's control actor, and each one a
+        // node has a place for or holds.
+        let mut names: BTreeSet<String> = seen.actors().iter().cloned().collect();
+        names.extend(seen.served.iter().map(|(control, _)| control.clone()));
+        for node in seen.nodes() {
+            names.extend(seen.held(node));
+            names.extend(seen.holding(node));
+        }
+        let stored = names.into_iter().filter(|name| Sees::stored(seen, name)).collect();
         Self {
             each_node,
+            stored,
             actors: seen.actors().to_vec(),
             heard: seen.heard.to_vec(),
             asking: seen.asking.cloned(),
@@ -551,6 +569,9 @@ impl Sees for Snapshot {
     }
     fn app_served(&self, actor: &str) -> Option<&App> {
         app_served(&self.apps, &self.served, actor)
+    }
+    fn stored(&self, actor: &str) -> bool {
+        self.stored.contains(actor)
     }
     fn wall_ms(&self) -> u64 {
         self.wall_ms

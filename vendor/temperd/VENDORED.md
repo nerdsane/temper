@@ -218,10 +218,12 @@ production code run in DST, and none copies temperd's logic into v2. Each is dro
   cause: every failed read is `Err`, and each keeps that log for its later looks and the run's end, after the quiet
   phase, where a read that still fails breaks it (scenarios/suite/unread.rs, and inv_door's own list). inv_no_gap,
   inv_tenant and inv_door keep every log of a node whose disk a fault changed the same way, by the run's record of that
-  damage. The kind only says, in what is kept, which way the read failed. inv_grants and the suite's schedules read
-  through `Observed::log`, which reads as main read before the deferral: it skips a `DiskRefused` read while the run's
-  record (`World::reads_failing`) says a drawn `DiskReadsFail` has that node's reads fail, and any storage failure on a
-  damaged disk, and breaks on any other, until their owners defer as well. Red first: on main b70040d29 (ws-10),
+  damage. The kind only says, in what is kept, which way the read failed. inv_grants reads through `log_rows` too, and
+  keeps each move it can't judge for a log it can't read, or a node whose disk a fault changed, for its later looks
+  and the run's end, breaking on a lock a handler's panic poisoned at once. The suite's schedules read through
+  `Observed::log`, which reads as main read before the deferral: it skips a `DiskRefused` read while the run's record
+  (`World::reads_failing`) says a drawn `DiskReadsFail` has that node's reads fail, and any storage failure on a
+  damaged disk, and breaks on any other, until their owner defers as well. Red first: on main b70040d29 (ws-10),
   `a_storm_holds_every_invariant` broke at all 26 of the seeds of its first 200 that the plant writer found red, each on
   "disk I/O error" (seed 15 at transition 12515, seed 37 at 185): door_holds read the refused read as a finding, and
   no_tenant_crossed did behind it. With inv_door deferring (972e2eefb, ws-10), seeds 0-63 still broke at 10, each
