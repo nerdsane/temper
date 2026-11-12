@@ -1924,11 +1924,6 @@ impl ValueSide for OnSortedTerms<'_> {
         Ok(id.clone())
     }
 
-    /// A made record's id goes only into a follow-on, which no question reads.
-    fn made_id(&mut self, _record: &Name, _text: &Term) -> Step<Term> {
-        Ok(Term::Unknown)
-    }
-
     fn person_of(&mut self, principal: &Term) -> Step<Term> {
         let sort = self.sort_of(&Type::User, DepthLeft::of(RECURSION))?;
         let Term::Written(principal) = principal else {

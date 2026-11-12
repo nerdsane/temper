@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 
 use temper_ir::errors::InputError;
 use temper_ir::hash::sha256;
-use temper_ir::json::{Json, from_json, json_from_text};
+use temper_ir::json::{Json, json_from_text, key_from_json};
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, OutcomePaths};
 use temper_ir::kinds::door::{Destination, Door};
@@ -754,6 +754,8 @@ impl GoAhead {
 #[derive(Clone, Debug)]
 pub(crate) struct WaitingEffect {
     pub(crate) asked: AskedEffect,
+    /// The record type of the record the asking move moved, whose action each path is (S-IR-05).
+    pub(crate) set: Name,
     pub(crate) request: Value,
     pub(crate) paths: OutcomePaths,
     pub(crate) principal: Principal,
@@ -908,13 +910,16 @@ impl EffectsSoFar {
 
     /// Folds in what one commit, at this time, asks and journals.
     pub(crate) fn fold(&mut self, commit: &CommitRecord, time: u64) {
-        let asker = (&commit.principal, commit.trace_context.as_slice());
-        self.asked_now(
-            &commit.asked_effects,
-            &commit.follow_ons,
-            asker,
-            (commit.position, time),
-        );
+        // A move writes its own record first, so what asks an effect wrote one.
+        if let Some(own) = commit.written.first() {
+            let asker = (&commit.principal, commit.trace_context.as_slice(), &own.record);
+            self.asked_now(
+                &commit.asked_effects,
+                &commit.follow_ons,
+                asker,
+                (commit.position, time),
+            );
+        }
         self.journal(&commit.effect_journal, time);
     }
 
@@ -972,7 +977,7 @@ impl EffectsSoFar {
         &mut self,
         asked: &[AskedEffect],
         follow_ons: &[Planned<Value>],
-        (principal, trace_context): (&Principal, &[u8]),
+        (principal, trace_context, set): (&Principal, &[u8], &Name),
         (position, time): (u64, u64),
     ) {
         let calls = follow_ons.iter().filter_map(|one| match one {
@@ -985,11 +990,13 @@ impl EffectsSoFar {
             | Planned::ModuleCall { .. }
             | Planned::Grant { .. }
             | Planned::GiveUp { .. }
-            | Planned::Make { .. } => None,
+            | Planned::Make { .. }
+            | Planned::MakeMinted { .. } => None,
         });
         for (asked, (request, paths)) in asked.iter().zip(calls) {
             self.waiting.push(WaitingEffect {
                 asked: asked.clone(),
+                set: set.clone(),
                 request: request.clone(),
                 paths: paths.clone(),
                 principal: principal.clone(),
@@ -1054,7 +1061,7 @@ pub(crate) fn decode_answer(action: Option<&Action>, body: &[u8]) -> Option<Vec<
         let mut found = held.iter().filter(|(name, _)| name == key.name.as_str());
         match (found.next(), found.next()) {
             (Some((_, json)), None) => {
-                let value = from_json(json, &key.ty, DepthLeft::of(RECURSION)).ok()?;
+                let value = key_from_json(json, &key.ty, DepthLeft::of(RECURSION)).ok()?;
                 input.push((String::from(key.name.as_str()), value));
             }
             (None, _) if key.ty.left_out_value().is_some() => {}

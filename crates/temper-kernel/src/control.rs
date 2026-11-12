@@ -20,37 +20,43 @@
 //! a row by its kind and the host writes the key from the handle it minted for the move ([`NodeRow`]). Beyond one node
 //! the barrier waits on Sesh's answer (S-CLUSTER-01), so an answer here says only what this node knows.
 //!
-//! A grant is one row of this log (S-POLICY-03). An app's owners are whoever holds an ownership grant and has not been
-//! erased, and nothing else makes one: a role or group an app calls owner is another grant, which no rule here reads
-//! (S-POLICY-09). An erased owner's id is the pseudonym the door never gives out again (S-AUTH-01), so its row stays and
-//! no one acts as it.
+//! A grant is one row of this log (S-POLICY-03). Who may change the app (propose, deploy, give or take a grant, read its
+//! proposals) is the policy of the version the pointer names, with the library's built-in statements under it, asked
+//! of that version's door under this log's grants (S-POLICY-09). No rule here names an owner. While the app serves no
+//! bundle it has no policy, and its maker, whom the platform records from the create-app commit, alone brings its first
+//! (B1). An erased person's id is the pseudonym the door never gives out again (S-AUTH-01), so its row stays and no one
+//! acts as it.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use temper_ir::encoding::write_u64;
+use temper_ir::encoding::{FromTag, Tag, write_u64};
 use temper_ir::errors::InputError;
-use temper_ir::kinds::policy::{Grantable, GroupRef, RoleRef};
+use temper_ir::kinds::App;
+use temper_ir::kinds::policy::{AppChange, AppPart, Grantable, GroupRef, RoleRef};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
+use temper_step::TransitionTable;
 
 use crate::admitted::{Load, decide_load};
 use crate::chain::{HeadNamed, head_named_after, naming_head_at};
 use crate::commit::{
     CommitKey, CommitRecord, MoveRequest, Serving, WrittenRecord, append_fact_move, commit_time_after, every_commit,
-    kernel_request, platform_principal,
+    kernel_request, kernel_set, platform_principal,
 };
-use crate::dedup::{fingerprint, params_digest};
+use crate::dedup::{fingerprint, move_digest};
 use crate::facts::{BundleHash, CallerKey, Fact, GrantGives, GrantRow, Parent, RefusedWhy};
 use crate::log::{
     Reader, put_count, put_text, read_grantable, read_optional, read_value, write_grantable, write_optional,
     write_value,
 };
 use crate::platform::field_in;
-use crate::policy::{Authority, HeldGrant, holds_the_grants_of};
+use crate::policy::{
+    Authority, ChangeRequest, HeldGrant, MakesDoors, PartRequest, PolicyAnswer, PolicyDoor, holds_the_grants_of,
+};
 use crate::refusal::{Asked, may_ask};
 use crate::scope::{AppScope, RunningScope, ScopeHandle};
 use crate::served::FindsTables;
@@ -118,9 +124,14 @@ pub enum ControlRequest {
         key: String,
     },
     /// Journal the end of the admission of the proposal at this position, from the verdict record's text.
-    EndAdmission { proposal: u64, verdict: String },
+    EndAdmission {
+        proposal: u64,
+        verdict: String,
+    },
     /// Where the admission of the proposal at this position stands.
-    AdmissionOf { proposal: u64 },
+    AdmissionOf {
+        proposal: u64,
+    },
     /// Move the pointer to the bundle of the proposal at this position.
     Deploy {
         proposal: u64,
@@ -128,26 +139,29 @@ pub enum ControlRequest {
         key: String,
     },
     /// Whether the barrier has answered the deploy at this position.
-    AnswerOf { deploy: u64 },
+    AnswerOf {
+        deploy: u64,
+    },
     /// What the pointer names now.
     Pointer,
     /// Each grant this log holds, for a node to decide under (S-POLICY-04) and for who reads an app's whole sheet
     /// (S-POLICY-08). It writes nothing.
     Grants,
-    /// The platform records this person as an owner of an app that has none (S-POLICY-09): the person a create-app
-    /// commit names, or the one the tenant asks for once the last owner is erased.
-    RecordOwner {
-        owner: OpaqueId,
+    /// The platform records the person who made this app (S-POLICY-09, S-TENANT-09), the one a create-app commit names:
+    /// its maker, who alone brings its first bundle.
+    RecordMaker {
+        maker: OpaqueId,
         principal: Principal,
         key: String,
     },
-    /// Give this grant: a move only a current owner makes where the grant is ownership (S-POLICY-09).
+    /// Give this grant: a move the policy of the version the pointer names permits this caller (S-POLICY-03,
+    /// S-POLICY-09).
     Give {
         grant: GrantAsked,
         principal: Principal,
         key: String,
     },
-    /// Take this grant away, on the same terms, and never the last owner's (S-POLICY-09).
+    /// Take this grant away, on the same terms.
     Take {
         grant: GrantAsked,
         principal: Principal,
@@ -159,6 +173,45 @@ pub enum ControlRequest {
         record: OpaqueId,
         principal: Principal,
     },
+    /// Whether the policy of the version the pointer names lets this caller read this part of the app (S-POLICY-02,
+    /// S-POLICY-08). It writes nothing.
+    MayRead {
+        part: AppPart,
+        principal: Principal,
+    },
+    MayPropose {
+        principal: Principal,
+    },
+    /// Where the admission of the proposal at this position stands, for this caller, if the policy of the version the
+    /// pointer names lets it read the app's proposals (S-POLICY-09). It writes nothing.
+    ProposalOf {
+        proposal: u64,
+        principal: Principal,
+    },
+    /// Decide this change of the app, which the tenant's platform log makes (C1): its rename, its delete or a vault key's
+    /// write. A permitted one is journaled here, and the platform carries it to that log naming this position. Holding an
+    /// app (S-EVOLVE-15) is not built, so it is no change this takes yet.
+    Change {
+        change: AppChange,
+        principal: Principal,
+        key: String,
+        /// For a vault key's write, the user of a per-user key, if it is one.
+        user: Option<OpaqueId>,
+    },
+}
+
+/// A part of the app as a control request holds it: the IR's one byte for it.
+fn put_part(part: AppPart, out: &mut Vec<u8>) {
+    out.push(part.tag());
+}
+
+fn read_part(reader: &mut Reader<'_>) -> Result<AppPart, MachineError> {
+    AppPart::of_tag(reader.byte()?).ok_or_else(|| {
+        InputError::Malformed {
+            reading: "a part of the app",
+        }
+        .into()
+    })
 }
 
 impl ControlRequest {
@@ -169,7 +222,30 @@ impl ControlRequest {
     pub const fn only_reads(&self) -> bool {
         matches!(
             self,
-            Self::Pointer | Self::Grants | Self::AdmissionOf { .. } | Self::AnswerOf { .. }
+            Self::Pointer
+                | Self::Grants
+                | Self::AdmissionOf { .. }
+                | Self::AnswerOf { .. }
+                | Self::MayRead { .. }
+                | Self::MayPropose { .. }
+                | Self::ProposalOf { .. }
+        )
+    }
+
+    /// Whether what this asks may be decided by the policy of the version the pointer names, which only a control
+    /// actor's holder has the door of: on an actor with no files it goes to the actor, which has one.
+    #[must_use]
+    pub const fn may_ask_the_door(&self) -> bool {
+        matches!(
+            self,
+            Self::MayRead { .. }
+                | Self::MayPropose { .. }
+                | Self::ProposalOf { .. }
+                | Self::Propose { .. }
+                | Self::Deploy { .. }
+                | Self::Give { .. }
+                | Self::Take { .. }
+                | Self::Change { .. }
         )
     }
 
@@ -181,7 +257,8 @@ impl ControlRequest {
         match self {
             Self::Propose { key, .. }
             | Self::Deploy { key, .. }
-            | Self::RecordOwner { key, .. }
+            | Self::RecordMaker { key, .. }
+            | Self::Change { key, .. }
             | Self::Give { key, .. }
             | Self::Take { key, .. } => Some(key),
             Self::EndAdmission { .. }
@@ -189,16 +266,19 @@ impl ControlRequest {
             | Self::Pointer
             | Self::Grants
             | Self::AdmissionOf { .. }
-            | Self::AnswerOf { .. } => None,
+            | Self::AnswerOf { .. }
+            | Self::MayRead { .. }
+            | Self::MayPropose { .. }
+            | Self::ProposalOf { .. } => None,
         }
     }
 
     /// What the commit at this position of a tenant's log, which made an app for this person, asks of its control
-    /// actor: that person is its first owner (S-POLICY-09). However often it comes it is one move, under the key the
+    /// actor: that person is its maker (S-POLICY-09, B1). However often it comes it is one move, under the key the
     /// commit's position gives.
-    pub fn first_owner(position: u64, owner: OpaqueId) -> Result<Self, MachineError> {
-        Ok(Self::RecordOwner {
-            owner,
+    pub fn maker(position: u64, maker: OpaqueId) -> Result<Self, MachineError> {
+        Ok(Self::RecordMaker {
+            maker,
             principal: platform_principal()?,
             key: news_key(position),
         })
@@ -244,9 +324,9 @@ impl ControlRequest {
             }
             Self::Pointer => out.push(b'n'),
             Self::Grants => out.push(b'h'),
-            Self::RecordOwner { owner, principal, key } => {
+            Self::RecordMaker { maker, principal, key } => {
                 out.push(b'o');
-                write_value(&Value::User(owner.clone()), &mut out)?;
+                write_value(&Value::User(maker.clone()), &mut out)?;
                 write_value(&Value::Principal(principal.clone()), &mut out)?;
                 put_text(key, &mut out)?;
             }
@@ -271,6 +351,32 @@ impl ControlRequest {
                 asked.put(&mut out)?;
                 put_text(record.as_str(), &mut out)?;
                 write_value(&Value::Principal(principal.clone()), &mut out)?;
+            }
+            Self::MayRead { part, principal } => {
+                out.push(b'm');
+                put_part(*part, &mut out);
+                write_value(&Value::Principal(principal.clone()), &mut out)?;
+            }
+            Self::MayPropose { principal } => {
+                out.push(b'v');
+                write_value(&Value::Principal(principal.clone()), &mut out)?;
+            }
+            Self::ProposalOf { proposal, principal } => {
+                out.push(b'q');
+                write_u64(*proposal, &mut out);
+                write_value(&Value::Principal(principal.clone()), &mut out)?;
+            }
+            Self::Change {
+                change,
+                principal,
+                key,
+                user,
+            } => {
+                out.push(b'z');
+                out.push(change.tag());
+                write_value(&Value::Principal(principal.clone()), &mut out)?;
+                put_text(key, &mut out)?;
+                write_optional(user.clone().map(Value::User).as_ref(), &mut out)?;
             }
         }
         Ok(out)
@@ -316,8 +422,8 @@ impl ControlRequest {
             },
             b'n' => Self::Pointer,
             b'h' => Self::Grants,
-            b'o' => Self::RecordOwner {
-                owner: user(&mut reader)?,
+            b'o' => Self::RecordMaker {
+                maker: user(&mut reader)?,
                 principal: principal(&mut reader)?,
                 key: reader.text()?,
             },
@@ -335,6 +441,27 @@ impl ControlRequest {
                 asked: Asked::read(&mut reader)?,
                 record: reader.id()?,
                 principal: principal(&mut reader)?,
+            },
+            b'm' => Self::MayRead {
+                part: read_part(&mut reader)?,
+                principal: principal(&mut reader)?,
+            },
+            b'v' => Self::MayPropose {
+                principal: principal(&mut reader)?,
+            },
+            b'q' => Self::ProposalOf {
+                proposal: reader.number()?,
+                principal: principal(&mut reader)?,
+            },
+            b'z' => Self::Change {
+                change: AppChange::of_tag(reader.byte()?).ok_or_else(|| malformed("a change of the app"))?,
+                principal: principal(&mut reader)?,
+                key: reader.text()?,
+                user: match read_optional(&mut reader)? {
+                    None => None,
+                    Some(Value::User(user)) => Some(user),
+                    Some(_) => return Err(malformed("a vault key's user")),
+                },
             },
             _ => return Err(malformed("a control request's form")),
         };
@@ -361,24 +488,29 @@ pub enum AdmissionOutcome {
 pub enum ControlRefusal {
     /// This caller may not ask this.
     Caller,
+    /// The policy of the version the pointer names does not let this caller do this (S-POLICY-09).
+    PolicyRefused,
+    /// That policy could not decide, which is never a permit (S-AUTH-11).
+    Undecided,
     /// The log holds no proposal at that position.
     NoSuchProposal,
     /// That proposal's admission has not ended by admitting its bundle.
     NotAdmitted,
     /// That bundle's modules are not compiled on this host.
     NotCompiled,
-    /// Only a current owner may do this, and this caller is none (S-POLICY-09).
+    /// No rule gives this now (decision 191 (l)): it stays only for the frozen scenarios that name it, and goes with them
+    /// (run/unit-notes/new-dst-design.md's deletion row).
     NotAnOwner,
-    /// That would leave the app with no owner (S-POLICY-09).
+    /// No rule gives this now, as [`Self::NotAnOwner`].
     LastOwner,
-    /// The platform records an owner only for an app that has none (S-POLICY-09).
-    HasOwners,
+    /// The platform records an app's maker once (S-POLICY-09).
+    HasMaker,
     /// That person was erased, and no one acts as that id again (S-POLICY-09).
     Erased,
     /// The log holds no such grant.
     NoSuchGrant,
-    /// What this grant gives or how far it reaches can't be: a role or group the bundle does not declare, an ownership
-    /// that ends or reaches less than the app, or an expiry or budget of the wrong type (S-POLICY-03, S-POLICY-09).
+    /// What this grant gives or how far it reaches can't be: a role or group the bundle does not declare, an ownership,
+    /// which no app gives any more (decision 191 (l)), or an expiry or budget of the wrong type (S-POLICY-03).
     BadGrant,
     /// The content named is not what that proposal would put live (S-POLICY-05).
     NotThatContent,
@@ -414,6 +546,8 @@ pub enum ControlReply {
     DecisionWaits { decision: u64 },
     /// Each grant the log holds, from the first position it does not hold yet back.
     Grants { position: u64, grants: Vec<Grant> },
+    /// The policy of the version the pointer names lets this caller do what it asked.
+    Permitted,
     /// It did not happen.
     Refused { reason: ControlRefusal },
 }
@@ -422,12 +556,14 @@ impl ControlRefusal {
     fn write(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         match self {
             Self::Caller => out.push(b'c'),
+            Self::PolicyRefused => out.push(b'p'),
+            Self::Undecided => out.push(b'u'),
             Self::NoSuchProposal => out.push(b'n'),
             Self::NotAdmitted => out.push(b'a'),
             Self::NotCompiled => out.push(b'm'),
             Self::NotAnOwner => out.push(b'o'),
             Self::LastOwner => out.push(b'l'),
-            Self::HasOwners => out.push(b'w'),
+            Self::HasMaker => out.push(b'w'),
             Self::Erased => out.push(b'e'),
             Self::NoSuchGrant => out.push(b'g'),
             Self::BadGrant => out.push(b'b'),
@@ -446,12 +582,14 @@ impl ControlRefusal {
     fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
         Ok(match reader.byte()? {
             b'c' => Self::Caller,
+            b'p' => Self::PolicyRefused,
+            b'u' => Self::Undecided,
             b'n' => Self::NoSuchProposal,
             b'a' => Self::NotAdmitted,
             b'm' => Self::NotCompiled,
             b'o' => Self::NotAnOwner,
             b'l' => Self::LastOwner,
-            b'w' => Self::HasOwners,
+            b'w' => Self::HasMaker,
             b'e' => Self::Erased,
             b'g' => Self::NoSuchGrant,
             b'b' => Self::BadGrant,
@@ -549,6 +687,7 @@ impl ControlReply {
                 out.push(b'r');
                 reason.write(&mut out)?;
             }
+            Self::Permitted => out.push(b'y'),
         }
         Ok(out)
     }
@@ -604,6 +743,7 @@ impl ControlReply {
             b'r' => Self::Refused {
                 reason: ControlRefusal::read(&mut reader)?,
             },
+            b'y' => Self::Permitted,
             _ => {
                 return Err(InputError::Malformed {
                     reading: "a control reply's form",
@@ -641,7 +781,13 @@ pub(crate) const ADMITTED: &str = "admitted";
 /// What holds a grant given or taken in the log, and an erased person.
 pub(crate) const GRANT: &str = "Grant";
 pub(crate) const ERASED: &str = "Erased";
-const RECORD_OWNER: &str = "RecordOwner";
+const RECORD_MAKER: &str = "RecordMaker";
+const CHANGE: &str = "Change";
+/// What holds a change of the app this log decided, which the tenant's log makes (C1).
+pub(crate) const DECIDED: &str = "Decided";
+pub(crate) const WHAT: &str = "change";
+/// What holds the person who made the app (S-POLICY-09).
+pub(crate) const MAKER: &str = "Maker";
 const GIVE: &str = "Give";
 const TAKE: &str = "Take";
 pub(crate) const HOLDER: &str = "holder";
@@ -824,12 +970,13 @@ fn grant_row(at: u64, grant: &GrantAsked, taken: bool) -> Option<GrantRow> {
     })
 }
 
-/// What the rows of a control actor's log say of who holds what.
+/// What the rows of a control actor's log say of who holds what, and who made the app.
 #[derive(Default)]
 struct Held {
     /// Each grant given and not taken, an erased person's included.
     grants: Vec<Grant>,
     erased: BTreeSet<OpaqueId>,
+    maker: Option<OpaqueId>,
 }
 
 impl Held {
@@ -838,6 +985,9 @@ impl Held {
         for commit in log {
             if let Some(person) = written_of(commit, ERASED).and_then(|row| user_of(&row.fields, PERSON)) {
                 held.erased.insert(person);
+            }
+            if let Some(person) = written_of(commit, MAKER).and_then(|row| user_of(&row.fields, PERSON)) {
+                held.maker.get_or_insert(person);
             }
             if let Some(row) = written_of(commit, GRANT) {
                 held.apply(commit, row);
@@ -887,8 +1037,9 @@ pub fn grants_in(log: &[CommitRecord]) -> Vec<Grant> {
     grants
 }
 
-/// The current owners at the end of this control actor's log, one each however often they were given it: whoever holds
-/// an ownership grant it holds and has not been erased (S-POLICY-09).
+/// Whoever holds an ownership grant at the end of this log and has not been erased. No rule reads this any more (decision
+/// 191 (l)), and no move gives an ownership: it stays only for the frozen scenario and the model that name it, and goes
+/// with them (run/unit-notes/new-dst-design.md's deletion row).
 pub fn owners_in(log: &[CommitRecord]) -> Vec<OpaqueId> {
     let holders = grants_in(log)
         .into_iter()
@@ -1026,10 +1177,65 @@ fn epoch_value(epoch: u64) -> Value {
     Value::Int(Int::from_i128(i128::from(epoch)))
 }
 
-/// Whether this caller may propose or deploy: a person or an agent acting for one, and never the platform principal,
-/// an app or the anonymous caller (S-EVOLVE-01). Who among them owns the app comes with S-EVOLVE-01's own unit.
+/// Whether this caller may propose or deploy at all: a person or an agent acting for one, and never the platform
+/// principal, an app or the anonymous caller (S-EVOLVE-01), whatever a statement says. Who among them may is the
+/// policy's (S-POLICY-09).
 fn may_change_the_app(principal: &Principal) -> bool {
     matches!(principal.kind(), CallerKind::Person | CallerKind::AgentForPerson)
+}
+
+/// What a control actor asks of the policy of the version its pointer names (S-POLICY-09). Its holder makes that version's
+/// door as it makes any actor's ([`ByDoors`]). On an actor with no files there is none ([`NoDoor`]).
+pub(crate) trait AsksTheDoor {
+    fn part_readable(&self, app: &App, serving_in: &ScopeHandle<AppScope>, request: &PartRequest) -> PolicyAnswer;
+    fn change_permitted(&self, app: &App, serving_in: &ScopeHandle<AppScope>, request: &ChangeRequest) -> PolicyAnswer;
+}
+
+/// The doors a holder makes, one for the version it is asked of.
+pub(crate) struct ByDoors<'a, D>(pub(crate) &'a D);
+
+impl<D: MakesDoors> AsksTheDoor for ByDoors<'_, D> {
+    fn part_readable(&self, app: &App, serving_in: &ScopeHandle<AppScope>, request: &PartRequest) -> PolicyAnswer {
+        self.0.door_of(app, serving_in).part_readable(request)
+    }
+
+    fn change_permitted(&self, app: &App, serving_in: &ScopeHandle<AppScope>, request: &ChangeRequest) -> PolicyAnswer {
+        self.0.door_of(app, serving_in).change_permitted(request)
+    }
+}
+
+/// On an actor with no files no door is to hand. What would ask one goes to the actor first
+/// ([`ControlRequest::may_ask_the_door`]), and anything that asks this anyway is never permitted.
+pub(crate) struct NoDoor;
+
+impl AsksTheDoor for NoDoor {
+    fn part_readable(&self, _app: &App, _serving_in: &ScopeHandle<AppScope>, _request: &PartRequest) -> PolicyAnswer {
+        no_door()
+    }
+
+    fn change_permitted(
+        &self,
+        _app: &App,
+        _serving_in: &ScopeHandle<AppScope>,
+        _request: &ChangeRequest,
+    ) -> PolicyAnswer {
+        no_door()
+    }
+}
+
+fn no_door() -> PolicyAnswer {
+    PolicyAnswer::EngineError {
+        why: String::from("no door on an actor with no files"),
+    }
+}
+
+/// What the door said, as a control actor answers it: a refusal by the policy, or no decision at all.
+fn refusal_of(answer: &PolicyAnswer) -> Option<ControlRefusal> {
+    match answer {
+        PolicyAnswer::Permit => None,
+        PolicyAnswer::Refuse => Some(ControlRefusal::PolicyRefused),
+        PolicyAnswer::EngineError { .. } => Some(ControlRefusal::Undecided),
+    }
 }
 
 /// Why a verdict record's text does not admit this bundle, by what a serving node does with a bundle (C-15), or nothing
@@ -1054,7 +1260,7 @@ pub fn position_on_board(row: &[u8]) -> Option<u64> {
 }
 
 /// What one request of a control actor reads and writes under.
-struct Control<'a, G> {
+struct Control<'a, G, A> {
     log: ControlLog,
     head: Serving,
     holds: &'a NodeHolds,
@@ -1063,9 +1269,11 @@ struct Control<'a, G> {
     app: Option<ScopeHandle<AppScope>>,
     /// More than one bundle can serve this app on this node, so its actors follow the pointer.
     follows: bool,
+    /// What decides by the policy of the version the pointer names.
+    asks: &'a A,
 }
 
-impl<G: FindsTables> Control<'_, G> {
+impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
     /// One move of this log, under what the pointer names now.
     fn append(
         &self,
@@ -1082,6 +1290,7 @@ impl<G: FindsTables> Control<'_, G> {
 
     fn caller_request(action: Name, principal: &Principal, key: &str) -> Result<MoveRequest, MachineError> {
         Ok(MoveRequest {
+            set: kernel_set()?,
             action,
             record: OpaqueId::parse(CONTROL_ACTOR)?,
             input: Vec::new(),
@@ -1101,7 +1310,7 @@ impl<G: FindsTables> Control<'_, G> {
         key: &str,
         txn: &mut impl Txn,
     ) -> Result<ControlReply, MachineError> {
-        if !self.may_change(principal) {
+        if !may_change_the_app(principal) {
             return Ok(ControlReply::Refused {
                 reason: ControlRefusal::Caller,
             });
@@ -1117,13 +1326,17 @@ impl<G: FindsTables> Control<'_, G> {
             });
         };
         let this_move = (PROPOSAL, [(BUNDLE, bundle), (PARENT, parent)]);
-        match self
+        let repeat = self
             .log
-            .repeat_of(&typed_key, (PROPOSE, principal), (this_move.0, &this_move.1))
-        {
-            Ok(Some(position)) => return Ok(ControlReply::Proposed { position }),
-            Ok(None) => {}
-            Err(reason) => return Ok(ControlReply::Refused { reason }),
+            .repeat_of(&typed_key, (PROPOSE, principal), (this_move.0, &this_move.1));
+        if let Ok(Some(position)) = repeat {
+            return Ok(ControlReply::Proposed { position });
+        }
+        if let Err(reason) = self.may_change(AppChange::Propose, principal, &self.decided_at(txn)) {
+            return Ok(ControlReply::Refused { reason });
+        }
+        if let Err(reason) = repeat {
+            return Ok(ControlReply::Refused { reason });
         }
         let fact = Fact::Proposal {
             at: position,
@@ -1177,7 +1390,7 @@ impl<G: FindsTables> Control<'_, G> {
         txn: &mut impl Txn,
     ) -> Result<ControlReply, MachineError> {
         let refused = |reason| Ok(ControlReply::Refused { reason });
-        if !self.may_change(principal) {
+        if !may_change_the_app(principal) {
             return refused(ControlRefusal::Caller);
         }
         let Some(typed_key) = CallerKey::parse(key) else {
@@ -1185,14 +1398,19 @@ impl<G: FindsTables> Control<'_, G> {
         };
         let asked = self.log.proposal(proposal, txn.epoch());
         let bundle_asked = asked.as_ref().map_or_else(String::new, |one| one.bundle.hex());
-        match self.log.repeat_of(
+        let repeat = self.log.repeat_of(
             &typed_key,
             (DEPLOY, principal),
             (POINTER, &[(BUNDLE, bundle_asked.as_str())]),
-        ) {
-            Ok(Some(position)) => return Ok(ControlReply::Committed { position }),
-            Ok(None) => {}
-            Err(reason) => return refused(reason),
+        );
+        if let Ok(Some(position)) = repeat {
+            return Ok(ControlReply::Committed { position });
+        }
+        if let Err(reason) = self.may_change(AppChange::Deploy, principal, &self.decided_at(txn)) {
+            return refused(reason);
+        }
+        if let Err(reason) = repeat {
+            return refused(reason);
         }
         let Some(asked) = asked else {
             return refused(ControlRefusal::NoSuchProposal);
@@ -1218,24 +1436,41 @@ impl<G: FindsTables> Control<'_, G> {
         Ok(ControlReply::Committed { position })
     }
 
-    /// Is this caller a current owner, as an ownership grant this log holds names one (S-POLICY-09)? A person, or an agent
-    /// acting for one, whose grants it holds as the door reads them (decision 134), so an agent for an owner does what that
-    /// owner does and an agent for anyone else nothing more (Sesh, decision 164 (d): "Everything an owner can").
-    fn is_owner(&self, principal: &Principal) -> bool {
-        may_change_the_app(principal)
-            && holds_the_grants_of(principal).is_some_and(|person| owners_in(&self.log.commits).contains(person))
+    /// Whether this caller may make this change of the app, decided at this time (S-POLICY-09): what the policy of the
+    /// version the pointer names, with the library's built-in statements under it, permits it under this log's grants.
+    /// While the app serves no bundle it has no policy, and only its maker, or an agent acting for its maker (whose
+    /// grants it holds, decision 134), proposes and deploys its first bundle (B1); no one else changes anything.
+    fn may_change(&self, change: AppChange, principal: &Principal, now: &Time) -> Result<(), ControlRefusal> {
+        self.may_change_as(change, principal, now, false)
     }
 
-    /// Who may propose or deploy: an owner now, or an agent for one (S-POLICY-09, S-EVOLVE-01), and never whoever made the
-    /// app if that is no longer so. A log no owner was ever recorded on, as a node's own scenarios run it, takes any person,
-    /// as before owners were.
-    fn may_change(&self, principal: &Principal) -> bool {
-        let held = Held::of(&self.log.commits);
-        let ever_owned = held.grants.iter().any(|one| one.gives == Grantable::Ownership) || !held.erased.is_empty();
-        if !ever_owned {
-            return may_change_the_app(principal);
-        }
-        self.is_owner(principal)
+    /// The same, saying whether this is a person's write of their own per-user vault key, which the library's built-ins
+    /// permit unless the app's policy forbids it (S-POLICY-09).
+    fn may_change_as(
+        &self,
+        change: AppChange,
+        principal: &Principal,
+        now: &Time,
+        own_key: bool,
+    ) -> Result<(), ControlRefusal> {
+        let Some((table, serving_in)) = self.served()? else {
+            let first_bundle = matches!(change, AppChange::Propose | AppChange::Deploy);
+            let maker = self.maker().filter(|maker| !self.is_erased(maker));
+            let by_maker = maker.is_some_and(|maker| holds_the_grants_of(principal) == Some(&maker));
+            return if first_bundle && by_maker {
+                Ok(())
+            } else {
+                Err(ControlRefusal::PolicyRefused)
+            };
+        };
+        let request = ChangeRequest::for_change(principal, Cause::Request, now.clone(), change, &self.authority(now));
+        let request = if own_key { request.of_own_key() } else { request };
+        refusal_of(&self.asks.change_permitted(table.app(), serving_in, &request)).map_or(Ok(()), Err)
+    }
+
+    /// The person who made the app, as the platform recorded them from its create-app commit.
+    fn maker(&self) -> Option<OpaqueId> {
+        Held::of(&self.log.commits).maker
     }
 
     fn is_erased(&self, person: &OpaqueId) -> bool {
@@ -1266,7 +1501,8 @@ impl<G: FindsTables> Control<'_, G> {
         let Some(made) = self.log.commits.iter().find(|commit| commit.key == key) else {
             return Ok(None);
         };
-        let digest = params_digest(&asked.record, &asked.input)?;
+        // The request its commit stores, so its digest is the one that commit holds.
+        let digest = move_digest(asked)?;
         let same = fingerprint(&asked.action, &digest, &asked.principal)?
             == fingerprint(&made.action, &made.params_digest, &made.principal)?;
         if same {
@@ -1316,12 +1552,11 @@ impl<G: FindsTables> Control<'_, G> {
         })
     }
 
-    /// The platform names an owner, as a grant row, for an app that has none: a create-app's person, or the one the
-    /// tenant asks for once the last owner is erased (S-POLICY-09).
-    fn record_owner(
+    /// The platform records who made the app, from its create-app commit, once (S-POLICY-09, S-TENANT-09).
+    fn record_maker(
         &self,
         position: u64,
-        owner: &OpaqueId,
+        maker: &OpaqueId,
         principal: &Principal,
         key: &str,
         txn: &mut impl Txn,
@@ -1330,33 +1565,78 @@ impl<G: FindsTables> Control<'_, G> {
         if principal.kind() != CallerKind::Platform {
             return refused(ControlRefusal::Caller);
         }
-        let grant = GrantAsked::of(owner.clone(), Grantable::Ownership);
-        let Some(row) = grant_row(position, &grant, false) else {
-            return refused(ControlRefusal::BadGrant);
+        let fact = Fact::Maker {
+            at: position,
+            person: maker.clone(),
         };
-        let fact = Fact::Grant(row);
         let (_, _, fields) = fact.parts()?;
-        let move_name = name(RECORD_OWNER)?;
-        if let Some(known) = self.known_news(&move_name, GRANT, &fields, key) {
+        let move_name = name(RECORD_MAKER)?;
+        if let Some(known) = self.known_news(&move_name, MAKER, &fields, key) {
             return Ok(known);
         }
-        if self.is_erased(owner) {
+        if self.is_erased(maker) {
             return refused(ControlRefusal::Erased);
         }
-        if !owners_in(&self.log.commits).is_empty() {
-            return refused(ControlRefusal::HasOwners);
+        if self.maker().is_some() {
+            return refused(ControlRefusal::HasMaker);
         }
         self.platform_move(position, move_name, fact, principal, key, txn)
     }
 
-    /// What this grant can be: only what the bundle declares, and an ownership only whole and with no end, so that an
-    /// app's owners change only by a move (S-POLICY-03, S-POLICY-09).
+    /// A change of the app that the tenant's log makes (C1), decided here by the policy of the version the pointer names:
+    /// its rename or delete, by whom the policy permits, and a vault key's write, by a person it permits, never an agent,
+    /// an app or a module (S-DOOR-03). The platform holds what the built-in statements give it, and a person a per-user key
+    /// whose user is themselves, unless the app's policy forbids it. A permitted one is journaled, and its position is
+    /// what the platform carries to that log.
+    fn change(
+        &self,
+        position: u64,
+        (change, user): (AppChange, Option<&OpaqueId>),
+        principal: &Principal,
+        key: &str,
+        txn: &mut impl Txn,
+    ) -> Result<ControlReply, MachineError> {
+        let refused = |reason| Ok(ControlReply::Refused { reason });
+        let may_ask = match change {
+            AppChange::Rename | AppChange::Delete => true,
+            AppChange::WriteVaultKey => matches!(principal.kind(), CallerKind::Person | CallerKind::Platform),
+            AppChange::Hold
+            | AppChange::Propose
+            | AppChange::Deploy
+            | AppChange::GiveGrant
+            | AppChange::TakeGrant
+            | AppChange::ReadProposals
+            | AppChange::SetApprover
+            | AppChange::SetEnvelope
+            | AppChange::SetStandingPolicy => false,
+        };
+        if !may_ask {
+            return refused(ControlRefusal::Caller);
+        }
+        let what = alloc::vec![(String::from(WHAT), Value::Text(change.name().as_str().into()))];
+        let request = Self::asked(name(CHANGE)?, what, principal, key)?;
+        if let Some(known) = self.known_key(&request)? {
+            return Ok(known);
+        }
+        let own_key = change == AppChange::WriteVaultKey
+            && principal.kind() == CallerKind::Person
+            && user.is_some_and(|user| user == principal.id());
+        if let Err(reason) = self.may_change_as(change, principal, &self.decided_at(txn), own_key) {
+            return refused(reason);
+        }
+        let fact = Fact::Decided { at: position, change };
+        self.append(position, &request, Cause::Request, fact, txn)?;
+        Ok(ControlReply::Committed { position })
+    }
+
+    /// What this grant can be: only what the bundle declares, and never an ownership, which no app gives any more
+    /// (S-POLICY-03, decision 191 (l)).
     fn can_be_given(&self, grant: &GrantAsked) -> bool {
         let (groups, roles) = self.declared();
         let reaches = match &grant.gives {
             Grantable::Group(GroupRef(group)) => groups.contains(group),
             Grantable::Role(RoleRef(role)) => roles.contains(role),
-            Grantable::Ownership => grant.scope.is_none() && grant.expiry.is_none() && grant.budget.is_none(),
+            Grantable::Ownership => false,
             Grantable::ConsequenceClass(_) | Grantable::KeyUse { .. } | Grantable::Approver => true,
         };
         let expiry = matches!(grant.expiry, None | Some(Value::Time(_)));
@@ -1392,12 +1672,7 @@ impl<G: FindsTables> Control<'_, G> {
     fn refuses_taking(&self, grant: &GrantAsked) -> Option<ControlRefusal> {
         let live = grants_in(&self.log.commits);
         let holds = |one: &Grant| one.holder == grant.holder && one.gives == grant.gives && one.scope == grant.scope;
-        if !live.iter().any(holds) {
-            return Some(ControlRefusal::NoSuchGrant);
-        }
-        let owners = owners_in(&self.log.commits);
-        let last_owner = grant.gives == Grantable::Ownership && owners.iter().all(|owner| *owner == grant.holder);
-        last_owner.then_some(ControlRefusal::LastOwner)
+        (!live.iter().any(holds)).then_some(ControlRefusal::NoSuchGrant)
     }
 
     /// One row of a grant, given or taken, as the move of this log at this position, the one its row was made at, and
@@ -1422,7 +1697,7 @@ impl<G: FindsTables> Control<'_, G> {
             .collect())
     }
 
-    /// A current owner, or an agent for one, gives this grant (S-POLICY-03, S-POLICY-09).
+    /// A caller the policy of the version the pointer names permits gives this grant (S-POLICY-03, S-POLICY-09).
     fn give(
         &self,
         position: u64,
@@ -1439,8 +1714,8 @@ impl<G: FindsTables> Control<'_, G> {
         if let Some(known) = self.known_key(&request)? {
             return Ok(known);
         }
-        if !self.is_owner(principal) {
-            return refused(ControlRefusal::NotAnOwner);
+        if let Err(reason) = self.may_change(AppChange::GiveGrant, principal, &self.decided_at(txn)) {
+            return refused(reason);
         }
         if let Some(reason) = self.refuses_giving(grant) {
             return refused(reason);
@@ -1448,7 +1723,7 @@ impl<G: FindsTables> Control<'_, G> {
         self.grant_move(position, &request, row, txn)
     }
 
-    /// A current owner, or an agent for one, takes this grant away, and never the last owner's (S-POLICY-09).
+    /// A caller the policy permits takes this grant away (S-POLICY-03, S-POLICY-09).
     fn take(
         &self,
         position: u64,
@@ -1465,8 +1740,8 @@ impl<G: FindsTables> Control<'_, G> {
         if let Some(known) = self.known_key(&request)? {
             return Ok(known);
         }
-        if !self.is_owner(principal) {
-            return refused(ControlRefusal::NotAnOwner);
+        if let Err(reason) = self.may_change(AppChange::TakeGrant, principal, &self.decided_at(txn)) {
+            return refused(reason);
         }
         if let Some(reason) = self.refuses_taking(grant) {
             return refused(reason);
@@ -1505,6 +1780,59 @@ impl<G: FindsTables> Control<'_, G> {
         let request = Self::caller_request(name(ASK_DECISION)?, caller, &format!("decision/{position}"))?;
         self.append(position, &request, Cause::Request, fact, txn)?;
         Ok(ControlReply::DecisionWaits { decision: position })
+    }
+
+    /// The version the pointer names, as its node finds it, and the app's handle. `None` if the app serves no bundle, so
+    /// that it has no policy. A bundle its node can't find or read is no policy to decide by.
+    fn served(&self) -> Result<Option<(TransitionTable, &ScopeHandle<AppScope>)>, ControlRefusal> {
+        if self.head.bundle.is_empty() {
+            return Ok(None);
+        }
+        let app = self.app.as_ref().ok_or(ControlRefusal::Undecided)?;
+        match self.given.table_of(app, &self.head.bundle) {
+            Some(Ok(table)) => Ok(Some((table, app))),
+            Some(Err(_)) | None => Err(ControlRefusal::Undecided),
+        }
+    }
+
+    /// What the grants of this log give a request decided at this time (S-POLICY-04).
+    fn authority(&self, now: &Time) -> Authority {
+        authority_at(&grants_in(&self.log.commits), now)
+    }
+
+    /// The time a request is decided at: the clock, and never before the log's last commit, which is the time a move
+    /// commits at.
+    fn decided_at(&self, txn: &impl Txn) -> Time {
+        commit_time_after(self.log.commits.last().map(|last| &last.commit_time), txn.now())
+    }
+
+    /// Where the admission of the proposal at this position stands.
+    fn admission_of(&self, proposal: u64, txn: &impl Txn) -> ControlReply {
+        match self.log.proposal(proposal, txn.epoch()) {
+            Some(asked) => ControlReply::Admission { outcome: asked.outcome },
+            None => ControlReply::Refused {
+                reason: ControlRefusal::NoSuchProposal,
+            },
+        }
+    }
+
+    /// Whether the policy of the version the pointer names lets this caller read this part of the app. An app that
+    /// serves no bundle has no policy, and permits no read.
+    fn may_read(&self, part: AppPart, principal: &Principal, now: &Time) -> ControlReply {
+        let (table, serving_in) = match self.served() {
+            Ok(Some(served)) => served,
+            Ok(None) => {
+                return ControlReply::Refused {
+                    reason: ControlRefusal::PolicyRefused,
+                };
+            }
+            Err(reason) => return ControlReply::Refused { reason },
+        };
+        let request = PartRequest::for_part(principal, Cause::Request, now.clone(), part, &self.authority(now));
+        match refusal_of(&self.asks.part_readable(table.app(), serving_in, &request)) {
+            None => ControlReply::Permitted,
+            Some(reason) => ControlReply::Refused { reason },
+        }
     }
 
     /// Whether its node can find this bundle of this app, beyond what it was started with.
@@ -1575,10 +1903,16 @@ impl<G: FindsTables> Control<'_, G> {
             ControlRequest::Deploy {
                 proposal, principal, ..
             } => self.deploy(position, *proposal, principal, key, txn),
-            ControlRequest::RecordOwner { owner, principal, .. } => {
-                self.record_owner(position, owner, principal, key, txn)
+            ControlRequest::RecordMaker { maker, principal, .. } => {
+                self.record_maker(position, maker, principal, key, txn)
             }
             ControlRequest::Give { grant, principal, .. } => self.give(position, grant, principal, key, txn),
+            ControlRequest::Change {
+                change,
+                principal,
+                user,
+                ..
+            } => self.change(position, (*change, user.as_ref()), principal, key, txn),
             ControlRequest::Take { grant, principal, .. } => self.take(position, grant, principal, key, txn),
             ControlRequest::AskDecision {
                 asked,
@@ -1588,7 +1922,10 @@ impl<G: FindsTables> Control<'_, G> {
             ControlRequest::Pointer
             | ControlRequest::Grants
             | ControlRequest::AdmissionOf { .. }
-            | ControlRequest::AnswerOf { .. } => Err(MachineError(String::from(
+            | ControlRequest::AnswerOf { .. }
+            | ControlRequest::MayRead { .. }
+            | ControlRequest::MayPropose { .. }
+            | ControlRequest::ProposalOf { .. } => Err(MachineError(String::from(
                 "a read the control actor's dispatch took for a write",
             ))),
         }
@@ -1597,22 +1934,35 @@ impl<G: FindsTables> Control<'_, G> {
     /// A request that only reads ([`ControlRequest::only_reads`]): what the log holds now, and nothing committed.
     fn read(&self, request: &ControlRequest, txn: &mut impl OnNode) -> Result<ControlReply, MachineError> {
         match request {
-            ControlRequest::AdmissionOf { proposal } => Ok(match self.log.proposal(*proposal, txn.epoch()) {
-                Some(asked) => ControlReply::Admission { outcome: asked.outcome },
-                None => ControlReply::Refused {
-                    reason: ControlRefusal::NoSuchProposal,
+            ControlRequest::AdmissionOf { proposal } => Ok(self.admission_of(*proposal, txn)),
+            ControlRequest::ProposalOf { proposal, principal } => Ok(
+                match self.may_change(AppChange::ReadProposals, principal, &self.decided_at(txn)) {
+                    Ok(()) => self.admission_of(*proposal, txn),
+                    Err(reason) => ControlReply::Refused { reason },
                 },
-            }),
+            ),
             ControlRequest::AnswerOf { deploy } => Ok(self.answer_of(*deploy, txn)),
             ControlRequest::Pointer => Ok(self.pointer(txn)),
             ControlRequest::Grants => Ok(ControlReply::Grants {
                 position: self.log.next_position,
                 grants: Held::of(&self.log.commits).live(),
             }),
+            ControlRequest::MayRead { part, principal } => Ok(self.may_read(*part, principal, &self.decided_at(txn))),
+            ControlRequest::MayPropose { principal } => Ok(if !may_change_the_app(principal) {
+                ControlReply::Refused {
+                    reason: ControlRefusal::Caller,
+                }
+            } else {
+                match self.may_change(AppChange::Propose, principal, &self.decided_at(txn)) {
+                    Ok(()) => ControlReply::Permitted,
+                    Err(reason) => ControlReply::Refused { reason },
+                }
+            }),
             ControlRequest::Propose { .. }
             | ControlRequest::EndAdmission { .. }
             | ControlRequest::Deploy { .. }
-            | ControlRequest::RecordOwner { .. }
+            | ControlRequest::RecordMaker { .. }
+            | ControlRequest::Change { .. }
             | ControlRequest::Give { .. }
             | ControlRequest::Take { .. }
             | ControlRequest::AskDecision { .. } => Err(MachineError(String::from(
@@ -1681,6 +2031,7 @@ pub(crate) fn serving_of_row(row: &[u8]) -> Result<Serving, MachineError> {
 pub(crate) fn run_control(
     holds: &NodeHolds,
     (given, follows): (&impl FindsTables, bool),
+    asks: &impl AsksTheDoor,
     request: &[u8],
     txn: &mut impl OnNode,
 ) -> Result<Vec<u8>, MachineError> {
@@ -1699,6 +2050,7 @@ pub(crate) fn run_control(
         given,
         app,
         follows,
+        asks,
     };
     let reply = control.run(position, &asked, txn)?;
     let mut latest = control.head.control_position;
@@ -1728,7 +2080,9 @@ fn position_it_reflects(asked: &ControlRequest, reply: &ControlReply, next: u64)
             | ControlReply::Waiting { position }),
         ) => Some(position),
         (_, &ControlReply::Pointer { position, .. }) if position > 0 => Some(position),
-        (ControlRequest::AdmissionOf { .. }, ControlReply::Admission { .. }) => next.checked_sub(1),
+        (ControlRequest::AdmissionOf { .. } | ControlRequest::ProposalOf { .. }, ControlReply::Admission { .. }) => {
+            next.checked_sub(1)
+        }
         _ => None,
     }
 }

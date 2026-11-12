@@ -241,6 +241,12 @@ fn table_of(app: App, broken: &mut Vec<String>, what: &str) -> TransitionTable {
     TransitionTable::new(app)
 }
 
+/// The record type that declares the action of this name. These fixtures loaded when an action was named by its name
+/// alone, so one type declares each name.
+fn type_declaring<'a>(table: &'a TransitionTable, action: &str) -> Option<&'a Name> {
+    table.app().actions.iter().find(|one| one.name.as_str() == action).map(|one| &one.record)
+}
+
 /// One move through the real step, its keys through their real schema.
 fn run_move(
     table: &TransitionTable,
@@ -249,9 +255,8 @@ fn run_move(
     id: &str,
     keys: &[(&str, Value)],
 ) -> Result<Moved, String> {
-    let declared = table
-        .app()
-        .action(&name(action))
+    let declared = type_declaring(table, action)
+        .and_then(|set| table.app().action(set, &name(action)))
         .ok_or_else(|| format!("{action} is not declared"))?;
     let request: Vec<(String, Value)> = keys.iter().map(|(key, value)| (key.to_string(), value.clone())).collect();
     let server = ServerValues {
@@ -264,6 +269,7 @@ fn run_move(
         .check_request(&request, &server)
         .map_err(|why| format!("{action}'s input was refused: {why:?}"))?;
     let one = Move {
+        set: declared.record.clone(),
         action: name(action),
         record: OpaqueId::new(id.to_string()),
         input: checked,
@@ -712,7 +718,7 @@ fn flattened_to_no_new_kind(ir: &App, broken: &mut Vec<String>) {
         broken.push("history is an explicit field that holds a status".to_string());
     }
     for helper in ["entering", "leaving"] {
-        if ir.action(&name(helper)).is_some() || lamp.field(&name(helper)).is_some() {
+        if ir.actions.iter().any(|action| action.name == name(helper)) || lamp.field(&name(helper)).is_some() {
             broken.push(format!("{helper} is a helper the apply defs call, and it became a declaration"));
         }
     }
@@ -1046,8 +1052,9 @@ fn machine_app() -> App {
     app
 }
 
-fn request(action: &str, keys: &[(&str, Value)]) -> MoveRequest {
+fn request(set: &str, action: &str, keys: &[(&str, Value)]) -> MoveRequest {
     MoveRequest {
+        set: name(set),
         action: name(action),
         record: OpaqueId::new("n".to_string()),
         input: keys.iter().map(|(key, value)| (key.to_string(), value.clone())).collect(),
@@ -1092,7 +1099,7 @@ fn through_the_machine(broken: &mut Vec<String>) -> Result<(), String> {
     };
     let mut machine = under_the_door(TransitionTable::new(machine_app()), serving);
     let mut rows = Rows::default();
-    match handled(&mut machine, &mut rows, &request("Write", &note_keys(1)))? {
+    match handled(&mut machine, &mut rows, &request("Note", "Write", &note_keys(1)))? {
         MoveReply::Applied { position: 0 } => {}
         other => broken.push(format!("a first move must commit at position 0, and got {other:?}")),
     }
@@ -1137,7 +1144,7 @@ fn through_the_machine(broken: &mut Vec<String>) -> Result<(), String> {
     ];
     for (what, keys, named) in cases {
         let before = rows.clone();
-        let reply = handled(&mut machine, &mut rows, &request("Touch", &keys))?;
+        let reply = handled(&mut machine, &mut rows, &request("Note", "Touch", &keys))?;
         match &reply {
             MoveReply::Refused {
                 reason: RefusedFor::BadInput { why },
@@ -1173,7 +1180,7 @@ fn through_the_machine(broken: &mut Vec<String>) -> Result<(), String> {
     };
     for (position, ahead, count) in [(1, 1_000, 2), (2, -1_000, 3)] {
         rows.ahead = ahead;
-        match handled(&mut machine, &mut rows, &request("Touch", &note_keys(count)))? {
+        match handled(&mut machine, &mut rows, &request("Note", "Touch", &note_keys(count)))? {
             MoveReply::Applied { position: at } if at == position => {}
             other => broken.push(format!("the sound request must commit at position {position}, and got {other:?}")),
         }
@@ -1226,7 +1233,7 @@ fn through_the_machine(broken: &mut Vec<String>) -> Result<(), String> {
     };
     let row = arming.to_row().map_err(|why| format!("{why:?}"))?;
     rows.put(&log_key(3), &row).map_err(|why| format!("{why:?}"))?;
-    let mut fired = request("Touch", &with_key(note_keys(4), "surprise", int(1)));
+    let mut fired = request("Note", "Touch", &with_key(note_keys(4), "surprise", int(1)));
     fired.key = fire_key(3, &fire);
     let timer = DueTimer {
         name: fire.as_str().to_string(),
@@ -1382,7 +1389,7 @@ fn integers_past_128_bits(broken: &mut Vec<String>) -> Result<(), String> {
         // is the first's retry, and the machine answers it with the first's receipt (S-COMMIT-03).
         let one_step = MoveRequest {
             key: format!("step {position}"),
-            ..request(action_name, &[("by", big(by))])
+            ..request("Number", action_name, &[("by", big(by))])
         };
         match handled(&mut machine, &mut rows, &one_step)? {
             MoveReply::Applied { position: at } if at == position => {}

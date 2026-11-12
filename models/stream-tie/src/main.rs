@@ -19,11 +19,12 @@ use std::sync::{Arc, Mutex};
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Effect, Sources, Target};
 use temper_ir::kinds::expr::Expr;
-use temper_ir::kinds::policy::{ActionRef, Decision, Grantable, GroupRef, Policy, ReadFields, RecordRef, Statement, What, Who};
+use temper_ir::kinds::policy::{ActionRef, AppChange, Decision, Grantable, GroupRef, Policy, ReadFields, RecordRef, Statement, What, Who};
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::schema::{InputKey, InputSchema, InputSource};
 use temper_ir::values::{Name, OpaqueId, Type, Value};
+use temper_kernel::claims::name_at_the_door;
 use temper_kernel::commit::{MoveReply, MoveRequest, Serving};
 use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest, GrantAsked};
 use temper_kernel::grants::{AdoptedGrants, FollowedGrants, HeldGrants};
@@ -216,6 +217,20 @@ fn app() -> App {
             what: What::Reads { record: RecordRef(name(ORDER)), fields: ReadFields::All },
             condition: None,
         },
+        // Who gives and takes the readers' grant is the app's policy (S-POLICY-09, decision 191 (l)): a person may, as the
+        // one person who gave it did when that took an owner.
+        Statement {
+            decision: Decision::Permit,
+            who: Who::Caller(CallerKind::Person),
+            what: What::ChangesOfApp(AppChange::GiveGrant),
+            condition: None,
+        },
+        Statement {
+            decision: Decision::Permit,
+            who: Who::Caller(CallerKind::Person),
+            what: What::ChangesOfApp(AppChange::TakeGrant),
+            condition: None,
+        },
     ];
     App {
         records: vec![Record {
@@ -237,6 +252,12 @@ fn app() -> App {
         policy: Policy { groups: vec![name(READERS)], roles: vec![], statements },
         limits: vec![],
     }
+}
+
+/// The order's actor, as the door names it for its type and id (decision 135, DST findings 171): what a real request to
+/// the order reaches, and the one name the kernel takes for the actor that holds it.
+fn order_actor() -> String {
+    name_at_the_door(&name(ORDER), THE_ORDER)
 }
 
 fn runtime_name(actor: &str) -> String {
@@ -271,7 +292,7 @@ fn started(given: &NodeBundles, rows: &Rows) -> Result<ServedMachine, MachineErr
 
 /// What a handler of this machine answers, as a host asks it: what it answers from its node as well as its log first.
 fn answer(machine: &mut ServedMachine, given: &NodeBundles, request: &[u8], txn: &mut Rows) -> Result<Vec<u8>, MachineError> {
-    match machine.handle_on_node(request, given, txn) {
+    match machine.handle_on_node(request, given, &CedarDoors, txn) {
         Some(replied) => replied,
         None => machine.handle(request, txn),
     }
@@ -310,7 +331,7 @@ impl Real {
         let mut given = NodeBundles::default();
         given.hold(&actor.app(), bundle);
         let control = started(&given, &control_rows).map_err(failed)?;
-        let rows = Rows::of(THE_ORDER);
+        let rows = Rows::of(&order_actor());
         let order = started(&given, &rows).map_err(failed)?;
         let followed = FollowedGrants::of(runtime_name(CONTROL_ACTOR), held.again());
         let mut real = Self {
@@ -327,7 +348,7 @@ impl Real {
             keys: 0,
         };
         // The model starts with its caller holding the grant, on the log and on the node: the platform records an owner, who gives it.
-        let owner = ControlRequest::first_owner(0, id(OWNER)).map_err(failed)?;
+        let owner = ControlRequest::maker(0, id(OWNER)).map_err(failed)?;
         let give = ControlRequest::Give { grant: the_grant(), principal: person(OWNER), key: "give".into() };
         for asked in [owner, give] {
             match real.ask_control(&asked).map_err(failed)? {
@@ -365,6 +386,8 @@ impl Real {
     /// A move of the writer's, on its holder: it sees the writes on their way, and its own goes on its way behind them.
     fn commit(&mut self, number: u8) -> Result<MoveReply, MachineError> {
         let request = MoveRequest {
+            // Open and Rename are the order's own moves (S-IR-05).
+            set: name(ORDER),
             action: name(if number == 0 { OPEN } else { RENAME }),
             record: id(THE_ORDER),
             input: vec![(TITLE.to_owned(), Value::Text(format!("title {number}").into()))],
@@ -407,7 +430,7 @@ impl Real {
         if !seen.same_rows(&self.landed) {
             return Err(MachineError("a page wrote a row".into()));
         }
-        Ok(history_outcome(&runtime_name(THE_ORDER), CallEnded::Replied(&reply)))
+        Ok(history_outcome(&runtime_name(&order_actor()), CallEnded::Replied(&reply)))
     }
 
     /// Does the control actor's log still give the reader its grant?

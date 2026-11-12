@@ -2,7 +2,7 @@ check: 47-determinism
 why: no trick: a kernel crate that no linted crate links was never read.
 
 diff --git a/crates/temper-egress/src/lib.rs b/crates/temper-egress/src/lib.rs
-index a20dda5e5..5235f22c3 100644
+index 890e09d80..2a59bd8e8 100644
 --- a/crates/temper-egress/src/lib.rs
 +++ b/crates/temper-egress/src/lib.rs
 @@ -1,5 +1,9 @@
@@ -14,4 +14,4 @@ index a20dda5e5..5235f22c3 100644
 +
  pub mod authorities;
  pub mod client;
- pub mod door;
+ pub mod cluster_api;

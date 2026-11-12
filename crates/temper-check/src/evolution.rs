@@ -24,6 +24,7 @@ use alloc::vec::Vec;
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::Action;
 use temper_ir::kinds::record::Record;
+use temper_ir::kinds::timer::TimerWhen;
 use temper_ir::values::Name;
 use temper_step::interpret::{FollowOnName, names_of_a_follow_on};
 
@@ -153,6 +154,22 @@ pub fn compare(old: &App, new: &App, old_hash: &[u8]) -> Compared {
             }
         }
     }
+    // An arming the step made for a timer on a status leaves work naming that timer, as an arming follow-on does, and
+    // its fire after the deploy runs the new version's timer of that name (S-WORK-01).
+    for timer in &old.timers {
+        let on_a_status = matches!(timer.when, TimerWhen::WhileIn { .. });
+        if on_a_status && new.timer(&timer.name).is_none() && new.action(&timer.record, &timer.name).is_none() {
+            let strand = Strand {
+                record: timer.record.clone(),
+                strands: Strands::NamesAMissingAction {
+                    action: timer.name.clone(),
+                },
+            };
+            if !compared.strands.contains(&strand) {
+                compared.strands.push(strand);
+            }
+        }
+    }
     compared
 }
 
@@ -206,24 +223,31 @@ fn strands_of(was: &Record, now: &Record, new: &App, old_hash: &[u8]) -> Vec<Str
 /// The actions and timers that this action of the old version leaves work naming, which the new version lacks. What a
 /// follow-on names is the step's to say (temper_step::interpret::names_of_a_follow_on).
 fn missing_names(action: &Action, new: &App) -> Vec<Name> {
-    let mut named: Vec<Name> = Vec::new();
+    let mut missing: Vec<Name> = Vec::new();
+    let mut lacks = |name: &Name| {
+        if !missing.contains(name) {
+            missing.push(name.clone());
+        }
+    };
     for follow_on in &action.follow_ons {
-        for one in names_of_a_follow_on(follow_on) {
+        for one in names_of_a_follow_on(action, follow_on) {
             match one {
-                FollowOnName::Action(action) => named.push(action.clone()),
+                // An action is named by its record type and its name (S-IR-05).
+                FollowOnName::Action(record, name) => {
+                    if new.action(record, name).is_none() {
+                        lacks(name);
+                    }
+                }
                 // A fire after the deploy runs the new version's timer of that name.
                 FollowOnName::Timer(timer) => match new.timer(timer) {
-                    None => named.push(timer.clone()),
-                    Some(now) => named.push(now.fires.clone()),
+                    None => lacks(timer),
+                    Some(now) => {
+                        if new.action(&now.record, &now.fires).is_none() {
+                            lacks(&now.fires);
+                        }
+                    }
                 },
             }
-        }
-    }
-    let lacks = |name: &Name| new.action(name).is_none() && new.timer(name).is_none();
-    let mut missing: Vec<Name> = Vec::new();
-    for name in named {
-        if lacks(&name) && !missing.contains(&name) {
-            missing.push(name);
         }
     }
     missing

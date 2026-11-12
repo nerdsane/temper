@@ -1,15 +1,3 @@
-//! The one step: what an expression means, and what one action does (S-VERIFY-05, C-01).
-//!
-//! This file holds the one `match` that gives the IR's kinds their meaning, [`cedar_form`] says what those of a
-//! policy statement's condition mean in Cedar's forms, and [`reads_and_writes`] says what an app's moves read and
-//! write, by where its kinds put each expression. It runs over any
-//! [`ValueSide`]: the runtime, the simulator and the explorer pass values through `one_move::step`, and
-//! the prover calls [`transition`] and [`evaluate`] with solver terms. A guard, an effect and a follow-on
-//! all read the records as they were before the move, so the next records are one expression.
-//!
-//! A timer's wait is the one thing read later: it is read as the move leaves its record, since a first
-//! move arms a timer on a record that did not exist before it.
-
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
@@ -39,17 +27,14 @@ pub mod reads_and_writes;
 
 /*@ verus! { @*/
 
-/// One actor's records: per record type, a map from each id to its record.
 pub type Tables<T> = BTreeMap<Name, T>;
 
-/// One thing a binder holds, with what the binders around it hold.
 struct Binding<'a, T> {
     name: &'a Name,
     value: T,
     outer: Option<&'a Binding<'a, T>>,
 }
 
-/// What an expression may read where it sits.
 pub struct Frame<'a, T> {
     app: &'a App,
     tables: &'a Tables<T>,
@@ -143,7 +128,6 @@ impl<'a, T> Frame<'a, T> {
     }
     @*/
 
-    /// `Expr::Table` reads `tables`, and nothing else can be read until a method below adds it.
     pub fn over(app: &'a App, tables: &'a Tables<T>) -> Self /*@ named fresh @*/
     /*@
         ensures
@@ -164,7 +148,6 @@ impl<'a, T> Frame<'a, T> {
         }
     }
 
-    /// `Expr::This` reads this record, and a child's id is made from this id.
     pub fn reading_this(self, this: &'a T, id: &'a T) -> Self /*@ named it_reads @*/
     /*@
         ensures
@@ -182,8 +165,6 @@ impl<'a, T> Frame<'a, T> {
         }
     }
 
-    /// A first move's frame: no record yet for `Expr::This` to read, and the id the move makes it under, which is what
-    /// its make's id reads as its own id (S-IR-02, decision 164 (s)).
     pub fn reading_own_id(self, id: &'a T) -> Self /*@ named it_reads @*/
     /*@
         ensures
@@ -199,7 +180,6 @@ impl<'a, T> Frame<'a, T> {
         }
     }
 
-    /// `Expr::NextTable` reads these tables: a step rule's records after the move.
     pub fn reading_next(self, next_tables: &'a Tables<T>) -> Self /*@ named it_reads @*/
     /*@
         ensures
@@ -694,7 +674,6 @@ pub closed spec fn means<S: ValueSide>(
 }
 @*/
 
-/// A copy of a term, which is that term.
 fn copy_of<S: ValueSide>(one: &S::Term) -> S::Term /*@ named copy @*/
 /*@
     requires
@@ -736,7 +715,6 @@ impl<'a, T> Frame<'a, T> {
     }
 }
 
-/// The record type of this table, if this is a table.
 fn record_of_table(table: &Expr) -> Option<&Name> /*@ named found @*/
 /*@
     ensures
@@ -777,7 +755,6 @@ fn record_of_table(table: &Expr) -> Option<&Name> /*@ named found @*/
     }
 }
 
-/// The record type of the table these are the keys of, if they are.
 fn record_of_keys(keys: &Expr) -> Option<&Name> /*@ named found @*/
 /*@
     ensures
@@ -829,7 +806,6 @@ fn record_of_keys(keys: &Expr) -> Option<&Name> /*@ named found @*/
     }
 }
 
-/// The value of one expression, with this many levels for it: past them it stops.
 pub fn evaluate<S: ValueSide>(
     side: &mut S,
     expr: &Expr,
@@ -860,12 +836,10 @@ pub fn evaluate<S: ValueSide>(
             Some(this) => Ok(copy_of::<S>(this)),
             None => Err(StepError::NoRecordHere),
         },
-        // The move's own record's id, as the frame holds it: what a make's id may read.
         Expr::OwnId => match frame.this_id {
             Some(id) => Ok(copy_of::<S>(id)),
             None => Err(StepError::NoRecordHere),
         },
-        // The record whose message this move takes, as the kernel hands it (decision 191 (j)).
         Expr::Sender => side.sender(),
         Expr::Table(record) => match table_of(frame.tables, record) {
             Ok(table) => Ok(copy_of::<S>(table)),
@@ -900,7 +874,6 @@ pub fn evaluate<S: ValueSide>(
             unary(side, *op, &one)
         }
         Expr::Binary(BinaryOp::ChildId, one, two) => {
-            // A child's parent, said as the move's own record, is that record's id.
             let first = match &**one {
                 Expr::This => match frame.this_id {
                     Some(id) => copy_of::<S>(id),
@@ -941,7 +914,6 @@ pub fn evaluate<S: ValueSide>(
         }
         Expr::Binary(BinaryOp::Implies, one, two) => {
             let first = evaluate(side, one, frame, below.child())?;
-            // What `implies` has settled by its first side, its second never runs for.
             let second = side.choose(
                 &first,
                 |side: &mut S| -> Step<S::Term> /*@ named chosen @*/
@@ -1014,8 +986,6 @@ pub fn evaluate<S: ValueSide>(
             let second = evaluate(side, two, frame, below.child())?;
             binary(side, *op, &first, &second)
         }
-        // `and` and `or` stop at the first item that settles them, so a later item that would stop the
-        // run does not run for a value an earlier one ruled out.
         Expr::Many(ManyOp::And, items) => {
             let mut all = side.literal(&Value::Bool(true))?;
             for item in /*@ it: @*/ items.iter()
@@ -1232,8 +1202,6 @@ pub fn evaluate<S: ValueSide>(
         },
         Expr::Match { on, arms } => {
             let on = evaluate(side, on, frame, below.child())?;
-            // From the last arm back: an arm's own variant runs its body, and any other leaves what the
-            // arms after it gave. So only the arm a value takes runs over values.
             let mut later: Step<S::Term> = side.no_matching_arm();
             for arm in /*@ it: @*/ arms.iter().rev()
             /*@
@@ -1389,7 +1357,6 @@ pub fn evaluate<S: ValueSide>(
     }
 }
 
-/// What each field of a record means, under its name.
 pub(crate) fn fields_of<S: ValueSide>(
     side: &mut S,
     fields: &SortedMap<Name, Expr>,
@@ -1480,7 +1447,6 @@ fn unary<S: ValueSide>(side: &mut S, op: UnaryOp, one: &S::Term) -> Step<S::Term
     }
 }
 
-/// An operator on both its sides. `second` is, for `implies`, the choice its first side made.
 fn binary<S: ValueSide>(side: &mut S, op: BinaryOp, first: &S::Term, second: &S::Term) -> Step<S::Term> /*@ named made @*/
 /*@
     requires
@@ -1527,55 +1493,37 @@ fn cron_next<S: ValueSide>(side: &mut S, timer: &Timer, after: &S::Term) -> Step
         final(side).answers() == old(side).answers(),
         made matches Ok(value) ==> match timer.when {
             TimerWhen::Cron { schedule, zone } => old(side).answers()(Asked::CronNext(schedule@, zone@, *after)) == Some(value),
-            TimerWhen::Wait { .. } => false,
+            TimerWhen::Wait { .. } | TimerWhen::WhileIn { .. } => false,
         },
 @*/
 {
     match &timer.when {
         TimerWhen::Cron { schedule, zone } => side.cron_next(schedule, zone, after),
-        TimerWhen::Wait { .. } => Err(StepError::NotDeclared(timer.name.clone())),
+        TimerWhen::Wait { .. } | TimerWhen::WhileIn { .. } => Err(StepError::NotDeclared(timer.name.clone())),
     }
 }
 
 /*@ } @*/
 
-// ---- one action ----
-
 /*@ data { @*/
 
-/// Why a move is refused. A refused move changes nothing, and each of these says why in the app's terms.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
-    /// The app has no such action.
     UndeclaredAction,
-    /// An initial action on a record that exists.
     RecordExists,
-    /// An action on an existing record, and it is not there.
     NoSuchRecord,
-    /// The record's status is none this action may start from.
     WrongStatus,
-    /// A guard's condition is false.
     Guard { sentence: Sentence },
-    /// An effect names a child of the entity group that is not there.
     NoSuchChild { record: Name },
-    /// An effect spawns a child that is already there.
     ChildExists { record: Name },
-    /// The next records would break this rule (S-VERIFY-06).
     RuleBroken { rule: Name, sentence: Sentence },
-    /// This rule could not be read on the next records, and a rule nobody could read is not a rule that
-    /// held.
     RuleUnreadable { rule: Name, why: StepError },
-    /// One of the action's declared effects could not be applied, and this names it (S-COMMIT-02).
     EffectCannotApply { effect: Name },
-    /// What the action asks of the record, or a guard, could not be evaluated.
     CouldNotRun(StepError),
 }
 
-/// What a move leaves for after its commit: nothing here has run (S-WORK-08). The commit holds it, and
-/// each one ends in a typed outcome on its own path (S-WORK-09).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Planned<T> {
-    /// A later move on the same actor: on its own record, or on this child.
     Intent {
         action: Name,
         on: Option<(Name, T)>,
@@ -1621,14 +1569,10 @@ pub enum Planned<T> {
         budget: Option<T>,
         paths: OutcomePaths,
     },
-    /// A value of a unique key this commit gave up, on its way to the actor that holds it (S-COMMIT-04). The kernel
-    /// makes this beside what the step left, and no action declares it, so no step plans one and it takes no path.
     GiveUp {
         to: T,
         slot: Vec<u8>,
     },
-    /// A record of another type made by a message to the id the sender gave, as an id of that type, whose actor its
-    /// type and id name (decision 146). Made if missing, a refusal for a record that is there takes the applied path.
     Make {
         action: Name,
         to: T,
@@ -1636,17 +1580,23 @@ pub enum Planned<T> {
         paths: OutcomePaths,
         if_missing: bool,
     },
+    MakeMinted {
+        record: Name,
+        action: Name,
+        input: BTreeMap<Name, T>,
+        paths: OutcomePaths,
+        if_missing: bool,
+    },
 }
 
-/// What one action did: the actor's next tables, which records it wrote, and what it left for later.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Transition<T> {
     pub next: Tables<T>,
     pub written: Vec<(Name, T)>,
     pub follow_ons: Vec<Planned<T>>,
+    pub status_timers: Vec<Planned<T>>,
 }
 
-/// A move either happens or is refused.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Decided<T> {
     Applied(Transition<T>),
@@ -1673,8 +1623,14 @@ pub open spec fn plans<T>(declared: FollowOn, planned: Planned<T>) -> bool {
         },
         (FollowOn::ModuleCall { module, .. }, Planned::ModuleCall { module: named, .. }) => module@ == named@,
         (FollowOn::Grant(change), Planned::Grant { gives, .. }) => change.gives == gives,
-        (FollowOn::Make { action, if_missing, .. }, Planned::Make { action: named, if_missing: made_if_missing, .. }) => {
-            action@ == named@ && if_missing == made_if_missing
+        (FollowOn::Make { id, action, if_missing, .. }, Planned::Make { action: named, if_missing: made_if_missing, .. }) => {
+            id is Some && action@ == named@ && if_missing == made_if_missing
+        },
+        (
+            FollowOn::Make { record, id, action, if_missing, .. },
+            Planned::MakeMinted { record: made, action: named, if_missing: made_if_missing, .. },
+        ) => {
+            id is None && record@ == made@ && action@ == named@ && if_missing == made_if_missing
         },
         _ => false,
     }
@@ -2101,7 +2057,8 @@ spec fn effects_left<S: ValueSide>(
     }
 }
 
-/// When a timer armed by this move comes due, from the commit's time: its wait is read on what the move leaves.
+/// When a timer armed by this move comes due, from the commit's time: its wait, a status's included, is read on what
+/// the move leaves.
 pub closed spec fn timer_due_means<S: ValueSide>(
     answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
     app: App,
@@ -2113,33 +2070,48 @@ pub closed spec fn timer_due_means<S: ValueSide>(
 ) -> Option<S::Term> {
     match answers(Asked::Now) {
         Some(now) => match timer.when {
-            TimerWhen::Wait { after } => {
-                let own = if timer.record@ == action.record@ {
-                    match table_in(next, action.record) {
-                        Some(table) => match answers(Asked::Get(table, id)) {
-                            Some(own) => Some(Some(own)),
-                            None => None,
-                        },
-                        None => None,
-                    }
-                } else {
-                    Some(None)
-                };
-                match own {
-                    Some(own) => {
-                        let frame = match own {
-                            Some(row) => reading_own(frame_over(&app, &next), &row, &id),
-                            None => frame_over(&app, &next),
-                        };
-                        match means::<S>(answers, after, frame, levels) {
-                            Some(after) => answers(Asked::TimePlus(now, after)),
-                            None => None,
-                        }
-                    },
-                    None => None,
-                }
-            },
+            TimerWhen::Wait { after } => wait_due_means::<S>(answers, app, action, timer, id, next, levels, now, after),
+            TimerWhen::WhileIn { after, .. } => wait_due_means::<S>(answers, app, action, timer, id, next, levels, now, after),
             TimerWhen::Cron { schedule, zone } => answers(Asked::CronNext(schedule@, zone@, now)),
+        },
+        None => None,
+    }
+}
+
+/// When a wait armed by this move comes due: this long from the commit's time, read on what the move leaves, its own
+/// record included when the timer is of the move's own type.
+pub closed spec fn wait_due_means<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    app: App,
+    action: Action,
+    timer: Timer,
+    id: S::Term,
+    next: Tables<S::Term>,
+    levels: nat,
+    now: S::Term,
+    after: Expr,
+) -> Option<S::Term> {
+    let own = if timer.record@ == action.record@ {
+        match table_in(next, action.record) {
+            Some(table) => match answers(Asked::Get(table, id)) {
+                Some(own) => Some(Some(own)),
+                None => None,
+            },
+            None => None,
+        }
+    } else {
+        Some(None)
+    };
+    match own {
+        Some(own) => {
+            let frame = match own {
+                Some(row) => reading_own(frame_over(&app, &next), &row, &id),
+                None => frame_over(&app, &next),
+            };
+            match means::<S>(answers, after, frame, levels) {
+                Some(after) => answers(Asked::TimePlus(now, after)),
+                None => None,
+            }
         },
         None => None,
     }
@@ -2187,9 +2159,10 @@ pub closed spec fn plan_means<S: ValueSide>(
                 _ => false,
             }
         },
-        (FollowOn::Message { action: target, to, input, paths }, Planned::Message { action: named, to: goes_to, input: given, paths: on_paths }) => {
+        (FollowOn::Message { record, action: target, to, input, paths }, Planned::Message { action: named, to: goes_to, input: given, paths: on_paths }) => {
             &&& named == target
-            &&& means::<S>(answers, to, frame, levels) == Some(goes_to)
+            &&& means::<S>(answers, to, frame, levels) matches Some(which)
+            &&& answers(Asked::IdOf(record, which)) == Some(goes_to)
             &&& fields_mean::<S>(answers, input@, frame, levels) == Some(given@)
             &&& on_paths == paths
         },
@@ -2227,12 +2200,23 @@ pub closed spec fn plan_means<S: ValueSide>(
             &&& on_paths == change.paths
         },
         (
-            FollowOn::Make { record, id: given, action: target, input, paths, if_missing },
+            FollowOn::Make { record, id: Some(given), action: target, input, paths, if_missing },
             Planned::Make { action: named, to, input: given_input, paths: on_paths, if_missing: made_if_missing },
         ) => {
             &&& named == target
-            &&& means::<S>(answers, given, frame, levels) matches Some(text)
-            &&& answers(Asked::MadeId(record, text)) == Some(to)
+            &&& means::<S>(answers, given, frame, levels) matches Some(own)
+            &&& answers(Asked::IdOf(record, own)) == Some(to)
+            &&& fields_mean::<S>(answers, input@, frame, levels) == Some(given_input@)
+            &&& on_paths == paths
+            &&& made_if_missing == if_missing
+        },
+        // An id left to the kernel is planned by the type it makes, for the sender's commit to mint (decision 174).
+        (
+            FollowOn::Make { record, id: None, action: target, input, paths, if_missing },
+            Planned::MakeMinted { record: made, action: named, input: given_input, paths: on_paths, if_missing: made_if_missing },
+        ) => {
+            &&& made == record
+            &&& named == target
             &&& fields_mean::<S>(answers, input@, frame, levels) == Some(given_input@)
             &&& on_paths == paths
             &&& made_if_missing == if_missing
@@ -2303,6 +2287,135 @@ pub closed spec fn holds_means<S: ValueSide>(
     }
 }
 
+/// Whether the move's own record was in this status before the move: there, and its status that one. An absent record,
+/// and the blank row an opening action starts from on an absent id, were in none (S-WORK-01).
+pub closed spec fn was_in_means<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    action: Action,
+    record: Record,
+    this: Option<S::Term>,
+    exists: S::Term,
+    status: Name,
+) -> Option<S::Term> {
+    match answers(Asked::Literal(Value::Bool(false))) {
+        Some(no) => match this {
+            None => Some(no),
+            Some(this) => match answers(Asked::Field(this, action.record, record.status)) {
+                Some(had) => match answers(Asked::IsVariant(had, status)) {
+                    Some(was) => answers(Asked::Choice(exists, Some(was), Some(no))),
+                    None => None,
+                },
+                None => None,
+            },
+        },
+        None => None,
+    }
+}
+
+/// Whether the move leaves its own record in this status.
+pub closed spec fn is_left_in_means<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    record: Record,
+    action: Action,
+    id: S::Term,
+    next: Tables<S::Term>,
+    status: Name,
+) -> Option<S::Term> {
+    match table_in(next, action.record) {
+        Some(table) => match answers(Asked::Get(table, id)) {
+            Some(own) => match answers(Asked::Field(own, action.record, record.status)) {
+                Some(left) => answers(Asked::IsVariant(left, status)),
+                None => None,
+            },
+            None => None,
+        },
+        None => None,
+    }
+}
+
+/// Whether the move enters a status, from whether its record was in it and whether the move leaves it there.
+pub closed spec fn enters_means<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    was: S::Term,
+    left: S::Term,
+) -> Option<S::Term> {
+    match answers(Asked::Literal(Value::Bool(false))) {
+        Some(no) => answers(Asked::Choice(was, Some(no), Some(left))),
+        None => None,
+    }
+}
+
+/// Whether the move leaves a status its record was in.
+pub closed spec fn leaves_means<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    was: S::Term,
+    left: S::Term,
+) -> Option<S::Term> {
+    match (answers(Asked::Not(left)), answers(Asked::Literal(Value::Bool(false)))) {
+        (Some(not_left), Some(no)) => answers(Asked::Choice(was, Some(not_left), Some(no))),
+        _ => None,
+    }
+}
+
+/// What the move leaves of the first `count` timers the app declares, in their order: of each one declared on a status of
+/// the move's own type, an arming at its wait from the commit's time, with nothing for its fire to take, exactly where the
+/// move enters that status, then a cancel exactly where it leaves it, each as `follows_on` reads its condition; of any
+/// other timer, nothing. So a move that keeps its record in the status, or out of it, leaves nothing of that timer
+/// (S-WORK-01, decision 191 (p) item 4).
+pub closed spec fn status_plans_as<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    app: App,
+    record: Record,
+    action: Action,
+    this: Option<S::Term>,
+    exists: S::Term,
+    id: S::Term,
+    next: Tables<S::Term>,
+    levels: nat,
+    count: nat,
+    planned: Seq<Planned<S::Term>>,
+) -> bool
+    decreases count,
+{
+    if count == 0 {
+        planned.len() == 0
+    } else {
+        let timer = app.timers@[count - 1];
+        let before = (count - 1) as nat;
+        if timer.when is WhileIn && timer.record@ == action.record@ {
+            let status = timer.when->WhileIn_status;
+            match (
+                was_in_means::<S>(answers, action, record, this, exists, status),
+                is_left_in_means::<S>(answers, record, action, id, next, status),
+            ) {
+                (Some(was), Some(left)) => match (enters_means::<S>(answers, was, left), leaves_means::<S>(answers, was, left)) {
+                    (Some(enters), Some(leaves)) => {
+                        let rest = if S::follows_on(leaves) { planned.drop_last() } else { planned };
+                        let earlier = if S::follows_on(enters) { rest.drop_last() } else { rest };
+                        &&& S::follows_on(leaves) ==> {
+                            &&& planned.len() > 0
+                            &&& planned.last() matches Planned::CancelTimer { timer: named }
+                            &&& named == timer.name
+                        }
+                        &&& S::follows_on(enters) ==> {
+                            &&& rest.len() > 0
+                            &&& rest.last() matches Planned::ArmTimer { timer: named, at, input }
+                            &&& named == timer.name
+                            &&& input@ == Map::<Name, S::Term>::empty()
+                            &&& timer_due_means::<S>(answers, app, action, timer, id, next, levels) == Some(at)
+                        }
+                        &&& status_plans_as::<S>(answers, app, record, action, this, exists, id, next, levels, before, earlier)
+                    },
+                    _ => false,
+                },
+                _ => false,
+            }
+        } else {
+            status_plans_as::<S>(answers, app, record, action, this, exists, id, next, levels, before, planned)
+        }
+    }
+}
+
 /// Whether the declared follow-on at this place is one the move leaves, by the condition right before it if there
 /// is one: a `WhenLeft` on the status the move leaves, or a `WhenHolds` on what its expression holds on the records
 /// before the move. With none before it, it is.
@@ -2363,6 +2476,40 @@ pub closed spec fn keeps<S: ValueSide>(
             None => true,
         },
         None => true,
+    }
+}
+
+/// What a move on these records leaves of each timer the app declares on a status of the move's own type, as the step
+/// works it out from the status its record was in and the one the move leaves it in (`status_plans_as`), wherever the
+/// move goes on past where it may start, and nothing anywhere else (S-WORK-01). So what follows a move's declared
+/// follow-ons is exactly these, and no plan of any other kind.
+pub closed spec fn status_timers_left<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    app: App,
+    action: Action,
+    before: Tables<S::Term>,
+    given_id: S::Term,
+    levels: nat,
+    next: Tables<S::Term>,
+    planned: Seq<Planned<S::Term>>,
+) -> bool {
+    match first_record(app.records@, action.record) {
+        Some(record) => match table_in(before, action.record) {
+            Some(table) => match answers(Asked::IdOf(action.record, given_id)) {
+                Some(id) => match answers(Asked::HasKey(table, id)) {
+                    Some(exists) => match began::<S>(answers, action, record, table, id, exists) {
+                        Some(Began::Goes(this)) => status_plans_as::<S>(
+                            answers, app, record, action, this, exists, id, next, levels, app.timers@.len(), planned,
+                        ),
+                        _ => planned.len() == 0,
+                    },
+                    None => planned.len() == 0,
+                },
+                None => planned.len() == 0,
+            },
+            None => planned.len() == 0,
+        },
+        None => planned.len() == 0,
     }
 }
 
@@ -2524,6 +2671,9 @@ pub closed spec fn decides_as<S: ValueSide>(
                             &&& follows_as::<S>(
                                 answers, app, record, action, id, frame, moved.next, levels, action.follow_ons@.len(), moved.follow_ons@,
                             )
+                            &&& status_plans_as::<S>(
+                                answers, app, record, action, this, exists, id, moved.next, levels, app.timers@.len(), moved.status_timers@,
+                            )
                         },
                     }
                 },
@@ -2585,14 +2735,10 @@ fn stop_short<T>(refusal: Refusal) -> Step<Decided<T>> /*@ named stopped @*/
     Ok(Decided::Refused(refusal))
 }
 
-/// What stops the step when a declared effect can't go on: over values [`one_move`](crate::one_move) refuses
-/// the move by this name, and over solver terms it stays what stopped the formula.
 fn cannot_apply(effect: &Name) -> StepError {
     StepError::EffectCannotApply { effect: effect.clone() }
 }
 
-/// A first record of a type: its declared initial values and the commit's time as both stamps. Effects
-/// then fill what has no initial value, and the loader refuses a first move that leaves one out.
 fn blank_record<S: ValueSide>(
     side: &mut S,
     record: &Record,
@@ -2632,7 +2778,6 @@ fn blank_record<S: ValueSide>(
     side.stamped(&made, Stamp::Updated, now)
 }
 
-/// What an effect and a follow-on read of the move they are of.
 struct OnMove<'m, 'f, T> {
     app: &'m App,
     action: &'m Action,
@@ -2641,7 +2786,6 @@ struct OnMove<'m, 'f, T> {
     depth: &'m Below,
 }
 
-/// A move's writes as they build up: the next tables, and which records they touched.
 struct Writes<'a, S: ValueSide> {
     next: Tables<S::Term>,
     written: Vec<(Name, S::Term)>,
@@ -2739,7 +2883,6 @@ impl<S: ValueSide> Writes<'_, S> {
     }
 }
 
-/// Is this record's status one of these?
 fn starts_from<S: ValueSide>(side: &mut S, record: &Record, this: &S::Term, from: &[Name]) -> Step<S::Term> /*@ named may @*/
 /*@
     ensures
@@ -2784,9 +2927,6 @@ fn starts_from<S: ValueSide>(side: &mut S, record: &Record, this: &S::Term, from
     Ok(may_start)
 }
 
-/// The one step of one action on one record, with this many levels for each expression. It checks where the action
-/// may start and its guard, and computes the next records and the follow-ons. The rules are `rule_checks`', on what
-/// this returns.
 pub fn transition<S: ValueSide>(
     side: &mut S,
     app: &App,
@@ -2820,6 +2960,9 @@ pub fn transition<S: ValueSide>(
                 &&& forall|at: int| 0 <= at < action.follow_ons@.len()
                     ==> plans(action.follow_ons@[at], #[trigger] moved.follow_ons@[at])
             }
+            // What it leaves of each timer on a status of its own type is the step's own: an arming where the move
+            // enters that status and a cancel where it leaves it, and nothing where it keeps its record in it or out of it.
+            &&& status_timers_left::<S>(old(side).answers(), *app, *action, *before, *given_id, depth.levels(), moved.next, moved.status_timers@)
             // And every record it wrote is known: its own, and what each effect names.
             &&& has_written(moved.written@, action.record)
             &&& forall|at: int| 0 <= at < action.effects@.len()
@@ -3026,9 +3169,6 @@ pub fn transition<S: ValueSide>(
         }
     }
     let mut follow_ons = Vec::new();
-    // Whether the follow-on at hand is one the move leaves: exactly when no condition stands right before it, or the
-    // `WhenLeft` that does names the status the move leaves its record in, or the `WhenHolds` that does reads a value
-    // that holds its variant.
     let mut kept = true;
     for follow_on in /*@ it: @*/ action.follow_ons.iter()
     /*@
@@ -3091,7 +3231,6 @@ pub fn transition<S: ValueSide>(
                 let condition = left_in(side, record, action, statuses.as_slice(), &id, &writes.next)?;
                 kept = side.follows(&condition)?;
             }
-            // Read on the records before the move, as the follow-on after it reads its own expressions.
             FollowOn::WhenHolds { of, variant } => {
                 let Ok(value) = evaluate(side, of, &frame, depth.child()) else {
                     return Err(cannot_apply(follow_on_named(follow_on, action)));
@@ -3129,14 +3268,26 @@ pub fn transition<S: ValueSide>(
         }
     }
     @*/
+    let status_timers = status_plans(side, &on, record, &this, &exists, &writes.next)?;
+    /*@
+    proof {
+        assert(first_record(app.records@, action.record) == Some(*record));
+        assert(answers(Asked::IdOf(action.record, *given_id)) == Some(id));
+        assert(table_in(*before, action.record) == Some(*table));
+        assert(answers(Asked::HasKey(*table, id)) == Some(exists));
+        assert(began::<S>(answers, *action, *record, *table, id, exists) == Some(Began::Goes(own)));
+        assert(status_plans_as::<S>(answers, *app, *record, *action, own, exists, id, writes.next, depth.levels(), app.timers@.len(), status_timers@));
+        assert(status_timers_left::<S>(answers, *app, *action, *before, *given_id, depth.levels(), writes.next, status_timers@));
+    }
+    @*/
     Ok(Decided::Applied(Transition {
         next: writes.next,
         written: writes.written,
         follow_ons,
+        status_timers,
     }))
 }
 
-/// What names a follow-on that could not be planned: where it goes, or the action that declares it.
 fn follow_on_named<'a>(follow_on: &'a FollowOn, action: &'a Action) -> &'a Name {
     match follow_on {
         FollowOn::Intent { action, .. } | FollowOn::Message { action, .. } => action,
@@ -3145,13 +3296,10 @@ fn follow_on_named<'a>(follow_on: &'a FollowOn, action: &'a Action) -> &'a Name 
         FollowOn::OutsideCall { destination, .. } => destination,
         FollowOn::ModuleCall { module, .. } => module,
         FollowOn::Make { record, .. } => record,
-        // A change of a grant goes nowhere of its own, nor does a condition, so the action that declares it says which.
         FollowOn::Grant(_) | FollowOn::WhenLeft { .. } | FollowOn::WhenHolds { .. } => &action.name,
     }
 }
 
-/// Whether the move leaves its own record in one of these statuses: its status on what the move leaves, in the set of
-/// them, as a term.
 fn left_in<S: ValueSide>(
     side: &mut S,
     record: &Record,
@@ -3195,6 +3343,232 @@ fn left_in<S: ValueSide>(
     /*@ proof { assert(statuses@.take(statuses@.len() as int) =~= statuses@); } @*/
     let set = side.make_set(items)?;
     side.contains(&set, &left)
+}
+
+fn was_in<S: ValueSide>(
+    side: &mut S,
+    action: &Action,
+    record: &Record,
+    this: &Option<S::Term>,
+    exists: &S::Term,
+    status: &Name,
+) -> Step<S::Term> /*@ named made @*/
+/*@
+    ensures
+        final(side).answers() == old(side).answers(),
+        made matches Ok(made) ==> was_in_means::<S>(old(side).answers(), *action, *record, *this, *exists, *status) == Some(made),
+@*/
+{
+    /*@ let ghost answers = side.answers(); @*/
+    let no = side.literal(&Value::Bool(false))?;
+    let Some(this) = this else {
+        return Ok(no);
+    };
+    let had = side.field(this, &action.record, &record.status)?;
+    let was = side.is_variant(&had, status)?;
+    /*@ let ghost was_then = was; @*/
+    /*@ let ghost no_then = no; @*/
+    side.choose(
+        exists,
+        |_side: &mut S| -> Step<S::Term> /*@ named chosen @*/
+        /*@
+            ensures
+                final(_side).answers() == old(_side).answers(),
+                chosen == Ok::<S::Term, StepError>(was_then),
+        @*/
+        { Ok(was) },
+        |_side: &mut S| -> Step<S::Term> /*@ named chosen @*/
+        /*@
+            ensures
+                final(_side).answers() == old(_side).answers(),
+                chosen == Ok::<S::Term, StepError>(no_then),
+        @*/
+        { Ok(no) },
+    )
+}
+
+fn is_left_in<S: ValueSide>(
+    side: &mut S,
+    record: &Record,
+    action: &Action,
+    id: &S::Term,
+    next: &Tables<S::Term>,
+    status: &Name,
+) -> Step<S::Term> /*@ named made @*/
+/*@
+    requires
+        names_are_ordered(),
+        terms_behave::<S::Term>(),
+    ensures
+        final(side).answers() == old(side).answers(),
+        made matches Ok(made) ==> is_left_in_means::<S>(old(side).answers(), *record, *action, *id, *next, *status) == Some(made),
+@*/
+{
+    let own = side.get(table_of(next, &action.record)?, id)?;
+    let left = side.field(&own, &action.record, &record.status)?;
+    side.is_variant(&left, status)
+}
+
+fn status_of_its_own<'a>(timer: &'a Timer, action: &Action) -> Option<&'a Name> /*@ named found @*/
+/*@
+    ensures
+        found matches Some(status) ==> timer.when is WhileIn && timer.record@ == action.record@ && *status == timer.when->WhileIn_status,
+        found is None ==> !(timer.when is WhileIn && timer.record@ == action.record@),
+@*/
+{
+    match &timer.when {
+        TimerWhen::WhileIn { status, .. } => {
+            if timer.record.same(&action.record) {
+                Some(status)
+            } else {
+                None
+            }
+        }
+        TimerWhen::Wait { .. } | TimerWhen::Cron { .. } => None,
+    }
+}
+
+fn status_plans<S: ValueSide>(
+    side: &mut S,
+    on: &OnMove<'_, '_, S::Term>,
+    record: &Record,
+    this: &Option<S::Term>,
+    exists: &S::Term,
+    next: &Tables<S::Term>,
+) -> Step<Vec<Planned<S::Term>>> /*@ named made @*/
+/*@
+    requires
+        names_are_ordered(),
+        terms_behave::<S::Term>(),
+    ensures
+        final(side).answers() == old(side).answers(),
+        made matches Ok(made) ==> status_plans_as::<S>(
+            old(side).answers(), *on.app, *record, *on.action, *this, *exists, *on.id, *next, on.depth.levels(), on.app.timers@.len(), made@,
+        ),
+@*/
+{
+    /*@ let ghost answers = side.answers(); @*/
+    let mut plans = Vec::new();
+    for timer in /*@ it: @*/ on.app.timers.iter()
+    /*@
+        invariant
+            names_are_ordered(),
+            terms_behave::<S::Term>(),
+            (*side).answers() == answers,
+            answers == old(side).answers(),
+            status_plans_as::<S>(answers, *on.app, *record, *on.action, *this, *exists, *on.id, *next, on.depth.levels(), it.index@ as nat, plans@),
+    @*/
+    {
+        /*@ let ghost at = it.index@ as int; @*/
+        /*@ let ghost so_far = plans@; @*/
+        /*@ proof { assert(on.app.timers@[at] == *timer); } @*/
+        if let Some(status) = status_of_its_own(timer, on.action) {
+            let Ok(was) = was_in(side, on.action, record, this, exists, status) else {
+                return Err(cannot_apply(&timer.name));
+            };
+            let Ok(left) = is_left_in(side, record, on.action, on.id, next, status) else {
+                return Err(cannot_apply(&timer.name));
+            };
+            let Ok(not_left) = side.not(&left) else {
+                return Err(cannot_apply(&timer.name));
+            };
+            let Ok(no) = side.literal(&Value::Bool(false)) else {
+                return Err(cannot_apply(&timer.name));
+            };
+            let Ok(none) = side.literal(&Value::Bool(false)) else {
+                return Err(cannot_apply(&timer.name));
+            };
+            /*@ let ghost was_then = was; @*/
+            /*@ let ghost left_then = left; @*/
+            /*@ let ghost not_left_then = not_left; @*/
+            /*@ let ghost no_then = no; @*/
+            /*@ let ghost none_then = none; @*/
+            /*@ proof { assert(no_then == none_then); } @*/
+            let Ok(enters) = side.choose(
+                &was,
+                |_side: &mut S| -> Step<S::Term> /*@ named chosen @*/
+                /*@
+                    ensures
+                        final(_side).answers() == old(_side).answers(),
+                        chosen == Ok::<S::Term, StepError>(no_then),
+                @*/
+                { Ok(no) },
+                |_side: &mut S| -> Step<S::Term> /*@ named chosen @*/
+                /*@
+                    ensures
+                        final(_side).answers() == old(_side).answers(),
+                        chosen == Ok::<S::Term, StepError>(left_then),
+                @*/
+                { Ok(left) },
+            ) else {
+                return Err(cannot_apply(&timer.name));
+            };
+            let Ok(leaves) = side.choose(
+                &was,
+                |_side: &mut S| -> Step<S::Term> /*@ named chosen @*/
+                /*@
+                    ensures
+                        final(_side).answers() == old(_side).answers(),
+                        chosen == Ok::<S::Term, StepError>(not_left_then),
+                @*/
+                { Ok(not_left) },
+                |_side: &mut S| -> Step<S::Term> /*@ named chosen @*/
+                /*@
+                    ensures
+                        final(_side).answers() == old(_side).answers(),
+                        chosen == Ok::<S::Term, StepError>(none_then),
+                @*/
+                { Ok(none) },
+            ) else {
+                return Err(cannot_apply(&timer.name));
+            };
+            /*@
+            proof {
+                assert(was_in_means::<S>(answers, *on.action, *record, *this, *exists, *status) == Some(was_then));
+                assert(is_left_in_means::<S>(answers, *record, *on.action, *on.id, *next, *status) == Some(left_then));
+                assert(enters_means::<S>(answers, was_then, left_then) == Some(enters));
+                assert(leaves_means::<S>(answers, was_then, left_then) == Some(leaves));
+            }
+            @*/
+            let Ok(arms) = side.follows(&enters) else {
+                return Err(cannot_apply(&timer.name));
+            };
+            if arms {
+                let Ok(at) = timer_due(side, on.app, on.action, timer, on.id, next, on.depth) else {
+                    return Err(cannot_apply(&timer.name));
+                };
+                plans.push(Planned::ArmTimer {
+                    timer: timer.name.clone(),
+                    at,
+                    input: BTreeMap::new(),
+                });
+            }
+            /*@ let ghost armed = plans@; @*/
+            let Ok(cancels) = side.follows(&leaves) else {
+                return Err(cannot_apply(&timer.name));
+            };
+            if cancels {
+                plans.push(Planned::CancelTimer {
+                    timer: timer.name.clone(),
+                });
+            }
+            /*@
+            proof {
+                if cancels {
+                    assert(plans@.drop_last() =~= armed);
+                } else {
+                    assert(plans@ =~= armed);
+                }
+                if arms {
+                    assert(armed.drop_last() =~= so_far);
+                } else {
+                    assert(armed =~= so_far);
+                }
+            }
+            @*/
+        }
+    }
+    Ok(plans)
 }
 
 fn apply_effect<S: ValueSide>(
@@ -3286,7 +3660,6 @@ fn optional<S: ValueSide>(
     }
 }
 
-/// A follow-on as data, with its expressions read on the records before the move.
 fn plan<S: ValueSide>(
     side: &mut S,
     on: &OnMove<'_, '_, S::Term>,
@@ -3324,16 +3697,20 @@ fn plan<S: ValueSide>(
             }
         }
         FollowOn::Message {
+            record,
             action: target,
             to,
             input,
             paths,
-        } => Planned::Message {
-            action: target.clone(),
-            to: evaluate(side, to, frame, depth.child())?,
-            input: fields_of(side, input, frame, depth)?,
-            paths: paths.clone(),
-        },
+        } => {
+            let which = evaluate(side, to, frame, depth.child())?;
+            Planned::Message {
+                action: target.clone(),
+                to: side.id_of(record, &which)?,
+                input: fields_of(side, input, frame, depth)?,
+                paths: paths.clone(),
+            }
+        }
         FollowOn::ToOtherApp(message) => Planned::ToOtherApp {
             alias: message.alias.clone(),
             action: message.action.clone(),
@@ -3382,17 +3759,25 @@ fn plan<S: ValueSide>(
             input,
             paths,
             if_missing,
-        } => {
-            let text = evaluate(side, given, frame, depth.child())?;
-            Planned::Make {
+        } => match given {
+            Some(given) => {
+                let own = evaluate(side, given, frame, depth.child())?;
+                Planned::Make {
+                    action: target.clone(),
+                    to: side.id_of(record, &own)?,
+                    input: fields_of(side, input, frame, depth)?,
+                    paths: paths.clone(),
+                    if_missing: *if_missing,
+                }
+            }
+            None => Planned::MakeMinted {
+                record: record.clone(),
                 action: target.clone(),
-                to: side.made_id(record, &text)?,
                 input: fields_of(side, input, frame, depth)?,
                 paths: paths.clone(),
                 if_missing: *if_missing,
-            }
-        }
-        // A condition on the follow-on after it is the step's own to read, and plans nothing.
+            },
+        },
         FollowOn::WhenLeft { .. } | FollowOn::WhenHolds { .. } => {
             return Err(StepError::WrongType {
                 operation: "a condition on a follow-on, which plans nothing",
@@ -3401,7 +3786,6 @@ fn plan<S: ValueSide>(
     })
 }
 
-/// When a timer armed by this move comes due, from the commit's time.
 fn timer_due<S: ValueSide>(
     side: &mut S,
     app: &App,
@@ -3422,7 +3806,7 @@ fn timer_due<S: ValueSide>(
 {
     let now = side.now()?;
     match &timer.when {
-        TimerWhen::Wait { after } => {
+        TimerWhen::Wait { after } | TimerWhen::WhileIn { after, .. } => {
             let own = if timer.record.same(&action.record) {
                 Some(side.get(table_of(next, &action.record)?, id)?)
             } else {
@@ -3441,11 +3825,6 @@ fn timer_due<S: ValueSide>(
 
 /*@ } @*/
 
-// ---- what the loader reads of a condition ----
-
-/// The parts a condition is made of by a connective, each with whether its being true counts against the whole:
-/// what `not` holds and what `implies` is given do, and the rest stand as they are. Nothing for any other
-/// condition. What the connectives mean is the step's, so the loader's checks ask here (S-AUTH-08).
 pub fn connective_parts(expr: &Expr) -> Option<Vec<(&Expr, bool)>> {
     if let Expr::Unary(UnaryOp::Not, inner) = expr {
         return Some(alloc::vec![(inner.as_ref(), true)]);
@@ -3459,9 +3838,6 @@ pub fn connective_parts(expr: &Expr) -> Option<Vec<(&Expr, bool)>> {
     None
 }
 
-// ---- what the explorer reads of an app ----
-
-/// Does this read the commit's time anywhere?
 #[must_use]
 pub fn reads_commit_time(expr: &Expr) -> bool {
     let mut pending = alloc::vec![expr];
@@ -3474,7 +3850,6 @@ pub fn reads_commit_time(expr: &Expr) -> bool {
     false
 }
 
-/// Each literal this expression compares something with, for what a search tries as an input (S-VERIFY-04).
 pub fn compared_literals(expr: &Expr) -> Vec<&Value> {
     let mut literals = Vec::new();
     let mut pending = alloc::vec![expr];
@@ -3501,8 +3876,6 @@ pub fn compared_literals(expr: &Expr) -> Vec<&Value> {
     literals
 }
 
-/// Each literal member of a set or a list this expression asks whether something is in, written as a literal set or
-/// list or made of literals, so the vacuity search gives an input from a named set its members (S-VERIFY-10).
 pub fn set_members(expr: &Expr) -> Vec<&Value> {
     let mut members = Vec::new();
     let mut pending = alloc::vec![expr];
@@ -3527,7 +3900,6 @@ pub fn set_members(expr: &Expr) -> Vec<&Value> {
     members
 }
 
-/// The type of each table this expression goes through by its ids, once for each time it does (S-VERIFY-04).
 pub fn tables_gone_through(expr: &Expr) -> Vec<&Name> {
     let mut tables = Vec::new();
     let mut pending = alloc::vec![expr];
@@ -3542,8 +3914,6 @@ pub fn tables_gone_through(expr: &Expr) -> Vec<&Name> {
     tables
 }
 
-/// The tables a count on this side of a comparison goes through: of a set or a list, or a fold, so that it grows with
-/// the records a search holds.
 pub fn tables_counted(side: &Expr) -> Vec<&Name> {
     let mut tables = Vec::new();
     let mut pending = alloc::vec![side];
@@ -3589,7 +3959,6 @@ pub fn tables_counted(side: &Expr) -> Vec<&Name> {
     tables
 }
 
-/// The whole number this expression is, if the spec writes it as one.
 fn literal_int(expr: &Expr) -> Option<&Int> {
     match expr {
         Expr::Literal(Value::Int(number)) => Some(number),
@@ -3626,9 +3995,6 @@ fn literal_int(expr: &Expr) -> Option<&Int> {
     }
 }
 
-/// How many records of each type this expression takes to break, past what it names: a count of them it compares with
-/// a number takes one more than that number, on either side and under any comparison, up to what a search could reach,
-/// and a table it goes through N times at once takes N, one for each thing it can tell apart (S-VERIFY-04).
 pub fn records_it_takes(expr: &Expr) -> Vec<(&Name, usize)> {
     let mut takes = Vec::new();
     let mut pending = alloc::vec![expr];
@@ -3669,9 +4035,6 @@ pub fn records_it_takes(expr: &Expr) -> Vec<(&Name, usize)> {
     takes
 }
 
-/// For each follow-on a move of this action may plan, in order, whether it happens only on a condition: whether a
-/// `WhenLeft` or a `WhenHolds` stands right before it. A run over solver terms keeps each such one and notes its
-/// condition in order, so this says which of what it planned that condition is for.
 pub fn planned_on_a_condition(action: &Action) -> Vec<bool> {
     let mut each = Vec::new();
     let mut after_a_condition = false;
@@ -3695,12 +4058,10 @@ pub fn planned_on_a_condition(action: &Action) -> Vec<bool> {
     each
 }
 
-/// The action of each intent, each message and each make this action sends.
-pub fn actions_it_sends_to(action: &Action) -> Vec<&Name> {
+pub fn actions_it_sends_to(action: &Action) -> Vec<(&Name, &Name)> {
     let sends = action.follow_ons.iter().filter_map(|follow_on| match follow_on {
-        FollowOn::Intent { action, .. } | FollowOn::Message { action, .. } | FollowOn::Make { action, .. } => {
-            Some(action)
-        }
+        FollowOn::Intent { action: sent, on, .. } => Some((on_record(action, on), sent)),
+        FollowOn::Message { record, action, .. } | FollowOn::Make { record, action, .. } => Some((record, action)),
         FollowOn::ToOtherApp(_)
         | FollowOn::ArmTimer { .. }
         | FollowOn::CancelTimer { .. }
@@ -3713,14 +4074,14 @@ pub fn actions_it_sends_to(action: &Action) -> Vec<&Name> {
     sends.collect()
 }
 
-/// The action of each message this action sends to the id in this input key.
-pub fn actions_it_sends_to_input<'a>(action: &'a Action, key: &Name) -> Vec<&'a Name> {
+pub fn actions_it_sends_to_input<'a>(action: &'a Action, key: &Name) -> Vec<(&'a Name, &'a Name)> {
     let sends = action.follow_ons.iter().filter_map(|follow_on| match follow_on {
         FollowOn::Message {
+            record,
             action,
             to: Expr::Input(input),
             ..
-        } if input == key => Some(action),
+        } if input == key => Some((record, action)),
         FollowOn::Message { .. }
         | FollowOn::Intent { .. }
         | FollowOn::ToOtherApp(_)
@@ -3736,26 +4097,35 @@ pub fn actions_it_sends_to_input<'a>(action: &'a Action, key: &Name) -> Vec<&'a 
     sends.collect()
 }
 
-/// One name of its app a follow-on leaves work for: an action an intent or a message moves, or that an outcome path of
-/// a message or a call goes to, or a timer it arms. A version that comes after must still hold each.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FollowOnName<'a> {
-    Action(&'a Name),
+    Action(&'a Name, &'a Name),
     Timer(&'a Name),
 }
 
-/// What this follow-on names of its app, in the order it names them: an intent's action, a message's or a make's action
-/// and then its paths, a call's paths, an armed timer. A follow-on to another app, a timer's cancel and a grant name none,
-/// nor does a condition on the follow-on after it, which the step reads in the move's commit and no work holds after it.
-pub fn names_of_a_follow_on(follow_on: &FollowOn) -> Vec<FollowOnName<'_>> {
+fn on_record<'a>(action: &'a Action, on: &'a Target) -> &'a Name {
+    match on {
+        Target::This => &action.record,
+        Target::Child { record, .. } => record,
+    }
+}
+
+pub fn names_of_a_follow_on<'a>(sender: &'a Action, follow_on: &'a FollowOn) -> Vec<FollowOnName<'a>> {
     let mut named = Vec::new();
     match follow_on {
-        FollowOn::Intent { action, .. } => named.push(FollowOnName::Action(action)),
-        FollowOn::Message { action, paths, .. } | FollowOn::Make { action, paths, .. } => {
-            named.push(FollowOnName::Action(action));
-            name_the_paths(paths, &mut named);
+        FollowOn::Intent { action, on, .. } => named.push(FollowOnName::Action(on_record(sender, on), action)),
+        FollowOn::Message {
+            record, action, paths, ..
         }
-        FollowOn::OutsideCall { paths, .. } | FollowOn::ModuleCall { paths, .. } => name_the_paths(paths, &mut named),
+        | FollowOn::Make {
+            record, action, paths, ..
+        } => {
+            named.push(FollowOnName::Action(record, action));
+            name_the_paths(&sender.record, paths, &mut named);
+        }
+        FollowOn::OutsideCall { paths, .. } | FollowOn::ModuleCall { paths, .. } => {
+            name_the_paths(&sender.record, paths, &mut named);
+        }
         FollowOn::ArmTimer { timer, .. } => named.push(FollowOnName::Timer(timer)),
         FollowOn::ToOtherApp(_)
         | FollowOn::CancelTimer { .. }
@@ -3766,8 +4136,11 @@ pub fn names_of_a_follow_on(follow_on: &FollowOn) -> Vec<FollowOnName<'_>> {
     named
 }
 
-/// The actions an outcome's paths go to: applied, failed, unknown, refused.
-fn name_the_paths<'a>(paths: &'a OutcomePaths, named: &mut Vec<FollowOnName<'a>>) {
+fn name_the_paths<'a>(record: &'a Name, paths: &'a OutcomePaths, named: &mut Vec<FollowOnName<'a>>) {
     let each = [&paths.applied, &paths.failed, &paths.unknown, &paths.refused];
-    named.extend(each.into_iter().flatten().map(FollowOnName::Action));
+    named.extend(
+        each.into_iter()
+            .flatten()
+            .map(|path| FollowOnName::Action(record, path)),
+    );
 }

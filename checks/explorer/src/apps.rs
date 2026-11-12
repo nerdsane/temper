@@ -145,8 +145,9 @@ fn intent(target: &str) -> FollowOn {
     }
 }
 
-fn message(target: &str, to: Expr, refused: Option<&str>) -> FollowOn {
+fn message(target: &str, of: &str, to: Expr, refused: Option<&str>) -> FollowOn {
     FollowOn::Message {
+        record: name(of),
         action: name(target),
         to,
         input: BTreeMap::new().into(),
@@ -238,7 +239,7 @@ pub fn shop() -> App {
         effects: vec![set_status("Paid")],
         follow_ons: vec![
             intent("ship"),
-            message("bill", Expr::Input(name("invoice")), Some("note_refusal")),
+            message("bill", "Invoice", Expr::Input(name("invoice")), Some("note_refusal")),
         ],
         ..action("pay", "Order", Sources::Absent)
     };
@@ -408,19 +409,19 @@ pub fn sends(noted: bool) -> App {
     let call = Action {
         input: seat_key(),
         effects: vec![set_status("Calling")],
-        follow_ons: vec![message("ring", to_seat(), refused)],
+        follow_ons: vec![message("ring", "Seat", to_seat(), refused)],
         ..action("call", "Caller", Sources::Absent)
     };
     let sow = Action {
         input: seat_key(),
         effects: vec![set_status("Calling")],
-        follow_ons: vec![message("sprout", to_seat(), refused)],
+        follow_ons: vec![message("sprout", "Seat", to_seat(), refused)],
         ..action("sow", "Caller", Sources::Absent)
     };
     let dial = Action {
         input: seat_key(),
         effects: vec![set_status("Calling")],
-        follow_ons: vec![message("dead_end", to_seat(), refused)],
+        follow_ons: vec![message("dead_end", "Seat", to_seat(), refused)],
         ..action("dial", "Caller", Sources::Absent)
     };
     let note_refusal = Action {
@@ -886,6 +887,7 @@ pub fn heard() -> App {
         },
         effects: vec![set_status("Sent")],
         follow_ons: vec![FollowOn::Message {
+            record: name("Receiver"),
             action: name("take"),
             to: Expr::Input(name("to")),
             input: hands_on_its_flag().into(),

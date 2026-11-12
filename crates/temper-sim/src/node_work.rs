@@ -84,11 +84,18 @@ struct Seam {
     host: Option<Arc<FoundEngine>>,
     /// What this node's life found in the run's store, if the run has one.
     found: Option<FoundBundles>,
+    /// The names this cluster's API answers under, which an app found as the node runs refuses on its doors too.
+    api_names: Vec<String>,
 }
 
 impl Seam {
     fn desk(&self) -> MutexGuard<'_, Desk> {
         self.desk.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The names this cluster's API answers under, as a door takes them to refuse.
+    fn refused(&self) -> Vec<&str> {
+        self.api_names.iter().map(String::as_str).collect()
     }
 }
 
@@ -178,11 +185,12 @@ impl NodeSeam for Seam {
         Some(Self {
             node: self.node,
             desk: Arc::clone(&self.desk),
-            door: Arc::new(EgressDoor::new(client, &found.ir.doors, &[])),
+            door: Arc::new(EgressDoor::new(client, &found.ir.doors, &self.refused())),
             modules: Arc::new(HeldModules(held)),
             world: self.world.clone(),
             host: Some(Arc::clone(host)),
             found: self.found.clone(),
+            api_names: self.api_names.clone(),
         })
     }
 
@@ -216,6 +224,8 @@ pub(crate) struct Reach<'a> {
     pub(crate) world: &'a crate::outside::Outside,
     pub(crate) apps: &'a [(String, Vec<Door>)],
     pub(crate) modules: &'a Arc<HeldModules>,
+    /// The names this cluster's API answers under, as the node's operator gave them, which its doors refuse.
+    pub(crate) api_names: &'a [String],
     /// What this node's life finds in the run's store as it runs, that store, and the engine an app found there has its
     /// modules loaded by: the node's program finds such an app's work by these (`temper_host::node_task::OutsideWork`).
     pub(crate) finding: Option<(FoundIn, FoundBundles, &'a Arc<FoundEngine>)>,
@@ -267,17 +277,19 @@ impl NodesWork {
                 runs: vec![],
             }));
             // Each app's seam reaches that app's doors alone, as a real node's does. Its calls share one door, where serve
-            // builds one for each call.
+            // builds one for each call. Each refuses the cluster's own API, by the names its operator gave (S-DOOR-07).
+            let refused: Vec<&str> = reach.api_names.iter().map(String::as_str).collect();
             let seams = reach.apps.iter().map(|(prefix, doors)| {
                 let client = Client::over(Box::new(reach.world.clone()));
                 let seam = Seam {
                     node,
                     modules: Arc::clone(reach.modules),
                     desk: Arc::clone(&desk),
-                    door: Arc::new(EgressDoor::new(client, doors, &[])),
+                    door: Arc::new(EgressDoor::new(client, doors, &refused)),
                     world: reach.world.clone(),
                     host: None,
                     found: None,
+                    api_names: reach.api_names.to_vec(),
                 };
                 (prefix.clone(), seam)
             });
@@ -287,10 +299,11 @@ impl NodesWork {
                     node,
                     modules: Arc::new(HeldModules(ScopedMap::new())),
                     desk: Arc::clone(&desk),
-                    door: Arc::new(EgressDoor::new(Client::over(Box::new(reach.world.clone())), &[], &[])),
+                    door: Arc::new(EgressDoor::new(Client::over(Box::new(reach.world.clone())), &[], &refused)),
                     world: reach.world.clone(),
                     host: Some(Arc::clone(host)),
                     found: Some(found.clone()),
+                    api_names: reach.api_names.to_vec(),
                 };
                 work = work.finding_others_by(found_in.clone(), seam);
             }

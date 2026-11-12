@@ -27,7 +27,7 @@ use temper_ir::values::{Int, Time};
 use temper_step::TransitionTable;
 
 use crate::commit::{MoveMachine, Serving, blamed_on_a_row, commits_of_the_tail};
-use crate::control::{NodeHolds, is_control_actor, run_control, serving_of_row};
+use crate::control::{ByDoors, ControlRequest, NoDoor, NodeHolds, is_control_actor, run_control, serving_of_row};
 use crate::grants::{HeldGrants, reads_grants};
 use crate::overdue::{OverduePace, StatedOverdue};
 use crate::policy::MakesDoors;
@@ -226,6 +226,32 @@ impl NodeBundles {
     }
 }
 
+struct WithItsOwn<'a, G> {
+    given: &'a G,
+    own: Option<&'a MoveMachine>,
+}
+
+impl<G: FindsTables> FindsTables for WithItsOwn<'_, G> {
+    fn held(&self, app: &ScopeHandle<AppScope>) -> Option<&HeldBundle> {
+        self.given.held(app)
+    }
+
+    fn follows(&self, app: &ScopeHandle<AppScope>) -> bool {
+        self.given.follows(app)
+    }
+
+    fn table_of(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Result<TransitionTable, BundleUnreadable>> {
+        match self.own {
+            Some(own) if own.serving().bundle == bundle => Some(Ok(own.table().clone())),
+            Some(_) | None => self.given.table_of(app, bundle),
+        }
+    }
+
+    fn grants_of(&self, app: &ScopeHandle<AppScope>) -> Option<Box<dyn HeldGrants>> {
+        self.given.grants_of(app)
+    }
+}
+
 impl FindsTables for NodeBundles {
     fn held(&self, app: &ScopeHandle<AppScope>) -> Option<&HeldBundle> {
         self.of_app(app)
@@ -417,6 +443,7 @@ impl ActorMachine for ServedMachine {
         &mut self,
         request: &[u8],
         given: &impl FindsTables,
+        doors: &impl MakesDoors,
         txn: &mut impl OnNode,
     ) -> Option<Result<Vec<u8>, MachineError>> {
         // An owner's read of a range is any actor's.
@@ -426,8 +453,12 @@ impl ActorMachine for ServedMachine {
         let nothing = NodeHolds::nothing();
         let holds = self.holds.as_ref().unwrap_or(&nothing);
         let follows = self.follows;
+        let finds = WithItsOwn {
+            given,
+            own: self.moves.as_ref(),
+        };
         self.control_read
-            .map(|_| run_control(holds, (given, follows), request, txn))
+            .map(|_| run_control(holds, (&finds, follows), &ByDoors(doors), request, txn))
     }
 
     fn keeps_overdue_to(&mut self, pace: OverduePace) {
@@ -493,10 +524,15 @@ impl ActorMachine for ServedMachine {
         now_ms: u64,
     ) -> Result<Option<Vec<u8>>, MachineError> {
         if is_control_actor(running) {
+            // What the policy of the version the pointer names may decide needs that version's door, which the actor's
+            // holder has.
+            if ControlRequest::from_bytes(request).is_ok_and(|asked| asked.may_ask_the_door()) {
+                return Ok(None);
+            }
             let nothing = NodeHolds::nothing();
             let mut stored = NothingStored { now_ms, wrote: false };
             let holds = self.holds.as_ref().unwrap_or(&nothing);
-            let reply = run_control(holds, (&NodeBundles::default(), false), request, &mut stored)?;
+            let reply = run_control(holds, (&NodeBundles::default(), false), &NoDoor, request, &mut stored)?;
             return Ok((!stored.wrote).then_some(reply));
         }
         if let Some(grants) = self.grants.as_ref().filter(|grants| grants.adopted().is_none()) {
@@ -507,9 +543,16 @@ impl ActorMachine for ServedMachine {
         self.moves()?.told_on_nothing(running, request, now_ms)
     }
 
+    /// A caller's write that stops here, on grants its node hasn't heard or a bundle it doesn't hold, stopped before its
+    /// key was looked up, and is answered so (DST findings 185).
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        self.decide_under_the_grants(txn.now())?;
-        self.moves()?.handle(request, txn)
+        if let Err(why) = self.decide_under_the_grants(txn.now()) {
+            return MoveMachine::before_its_key(request, why);
+        }
+        match self.moves() {
+            Ok(moves) => moves.handle(request, txn),
+            Err(why) => MoveMachine::before_its_key(request, why),
+        }
     }
 
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {

@@ -101,6 +101,7 @@ type Script = Run<Early>;
 /// A first move of `Early` on this record before this deadline.
 fn early(record: &str, key: &str, deadline_ms: u64) -> Vec<u8> {
     let request = MoveRequest {
+        set: name("Order"),
         action: name("Early"),
         record: id_held_by(record),
         input: vec![(

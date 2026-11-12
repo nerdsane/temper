@@ -72,13 +72,7 @@ fn script(world: &mut World<SampleNode>, seed: u64) -> Result<(), Stop> {
     }
 
     // Another value, with an option the table reads, both times the actor is asked.
-    let second = sign_up(
-        world,
-        &app,
-        "a2",
-        &ann,
-        r#"{"email":"two@example.com","nick":{"Some":"bee"}}"#,
-    );
+    let second = sign_up(world, &app, "a2", &ann, r#"{"email":"two@example.com","nick":"bee"}"#);
     goes(&world.http_until_told(&second)?, "an account that gives its option")?;
     let log = world.log_of(&format!("{actors}Account-a2"))?;
     let nick = log

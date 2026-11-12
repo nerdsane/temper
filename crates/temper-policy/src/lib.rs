@@ -17,6 +17,7 @@ use cedar_policy_core::extensions::Extensions;
 
 use temper_ir::errors::LimitReached;
 use temper_ir::kinds::App;
+use temper_ir::kinds::policy::AppChange;
 use temper_ir::kinds::principal::{CallerKind, Cause};
 use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::kinds::record::Stamp;
@@ -24,15 +25,17 @@ use temper_ir::limits::{Count, DepthLeft, POLICY_REQUEST_DEPTH, POLICY_REQUEST_V
 use temper_ir::values::{Name, Time, Value};
 use temper_kernel::commit::{DoorOfNothing, MoveMachine, Serving};
 use temper_kernel::policy::{
-    ActingFor, Authority, DecidedBy, MakesDoors, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer,
-    ReadRequest, RequestPrincipal, RequestResource,
+    ActingFor, Authority, ChangeRequest, DecidedBy, MakesDoors, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest,
+    ReadAnswer, ReadRequest, RequestPrincipal, RequestResource,
 };
 use temper_kernel::scope::{AppScope, ScopeHandle};
 use temper_step::TransitionTable;
 use temper_step::authorized::{Authorized, NotAuthorized, WriteRecord};
 use temper_step::interpret::cedar_form::{ACTING_FOR, CAUSE, INPUT, NOW, PERSON, RESOURCE};
 
-use statements::{Types, Weight, attributes, of_the_record, policy_of, record_of, statement_name, value_of};
+use statements::{
+    Types, Weight, attributes, built_in_statements, of_the_record, policy_of, record_of, statement_name, value_of,
+};
 
 /// Why the app's policy reached no decision. Each is an answer of its own, never a permit, and holds no value of
 /// the request, since a caller may hear it (C-03).
@@ -103,9 +106,9 @@ enum AskedOf {
 }
 
 impl Compiled {
-    /// Each statement of the bundle under the name what it says gives it in this scope, so two that say the same
-    /// thing are one to Cedar (S-POLICY-01). Each still weighs what it would, so a bundle's repeats spend its budget
-    /// and can't carry a request past the ceiling.
+    /// Each statement of the bundle, and under them the library's built-in statements (S-POLICY-09), under the name what
+    /// it says gives it in this scope, so two that say the same thing are one to Cedar (S-POLICY-01). Each still weighs
+    /// what it would, so a bundle's repeats spend its budget and can't carry a request past the ceiling.
     fn of(app: &App, serving_in: &str, asked_of: AskedOf) -> Result<Self, Undecided> {
         let types = Types::new().ok_or(Undecided::TypesUnread)?;
         let mut set = cedar::PolicySet::new();
@@ -113,7 +116,8 @@ impl Compiled {
         let mut named = BTreeSet::new();
         let mut on_condition = BTreeSet::new();
         let mut reads_the_record = BTreeSet::new();
-        for statement in &app.policy.statements {
+        let built_in = built_in_statements();
+        for statement in app.policy.statements.iter().chain(&built_in) {
             let of_it = statement.condition.as_ref().map(of_the_record);
             if asked_of == AskedOf::Nothing && of_it.is_some_and(|of_it| of_it.reads_it && !of_it.has_no_form) {
                 continue;
@@ -358,7 +362,7 @@ impl CedarDoor {
             input: Some(&request.input),
         };
         let values = asked.values()?;
-        let action = compiled.types.action(&request.action.0);
+        let action = compiled.types.action(&request.set, &request.action.0);
         self.afford(compiled.work(&action, values))?;
         let (principal, context, entities) = asked.parts(&compiled.types).ok_or(Undecided::RequestUnbuilt)?;
         let resource = compiled.types.record(&request.resource.record, &request.resource.id);
@@ -381,6 +385,30 @@ impl CedarDoor {
         let (principal, context, entities) = asked.parts(&compiled.types).ok_or(Undecided::RequestUnbuilt)?;
         let resource = compiled.types.part(request.part);
         permitted(compiled, (principal, action, resource), context, &entities)
+    }
+
+    fn change_allowed(&self, request: &ChangeRequest) -> Result<bool, Undecided> {
+        let compiled = self.compiled.as_ref().map_err(Clone::clone)?;
+        let asked = Asked {
+            principal: &request.principal,
+            acting_for: &request.acting_for,
+            cause: request.cause,
+            now: &request.now,
+            resource: None,
+            input: None,
+        };
+        let values = asked.values()?;
+        let action = compiled.types.change_of_app(request.change);
+        self.afford(compiled.work(&action, values))?;
+        let (principal, context, entities) = asked.parts(&compiled.types).ok_or(Undecided::RequestUnbuilt)?;
+        let resource = compiled.types.the_app();
+        let reached = reached(compiled, (principal, action, resource), context, &entities)?;
+        // The library's built-in for a person's own per-user key (S-POLICY-09) sits under the app's statements: it lets the
+        // write through where none of them decided it, and a forbid of the app's still stops it.
+        let own_key = request.own_key
+            && request.change == AppChange::WriteVaultKey
+            && request.principal.kind == CallerKind::Person;
+        Ok(reached.allowed || (own_key && compiled.decided_by(&reached) == DecidedBy::NoStatement))
     }
 
     fn fields_readable(&self, request: &ReadRequest) -> Result<Vec<Name>, Undecided> {
@@ -569,6 +597,14 @@ impl PolicyDoor for CedarDoor {
 
     fn part_readable(&self, request: &PartRequest) -> PolicyAnswer {
         match self.part_permitted(request) {
+            Ok(true) => PolicyAnswer::Permit,
+            Ok(false) => PolicyAnswer::Refuse,
+            Err(undecided) => PolicyAnswer::EngineError { why: undecided.why() },
+        }
+    }
+
+    fn change_permitted(&self, request: &ChangeRequest) -> PolicyAnswer {
+        match self.change_allowed(request) {
             Ok(true) => PolicyAnswer::Permit,
             Ok(false) => PolicyAnswer::Refuse,
             Err(undecided) => PolicyAnswer::EngineError { why: undecided.why() },

@@ -92,8 +92,11 @@ pub enum FollowOn {
         on: Target,
         input: SortedMap<Name, Expr>,
     },
-    /// A change to another actor of this app (S-WORK-05).
+    /// A change to another actor of this app (S-WORK-05): a move of the record type it names, whose action it is, on the
+    /// record of that type its id names.
     Message {
+        /// The record type of the record it moves, whose action this is (S-IR-05).
+        record: Name,
         action: Name,
         to: Expr,
         input: SortedMap<Name, Expr>,
@@ -122,14 +125,15 @@ pub enum FollowOn {
     },
     /// The only way an action gives or takes a grant (S-POLICY-03).
     Grant(Box<GrantChange>),
-    /// A record of another type made by a message to the actor its type and the id the sender gives name, which runs
-    /// that type's initial action there. Made only if missing, a record that is there is left as it is, and the sender
+    /// A record of another type made by a message to the actor its type and its id name, the sender's own id or one the
+    /// kernel mints at the sender's commit (decisions 174 and 191 (p)), which runs that type's initial action there. Made only if missing, a record that is there is left as it is, and the sender
     /// goes on by its applied path (S-COMMIT-04, S-WORK-05, decision 146).
     Make {
         /// The root record type it makes.
         record: Name,
-        /// The new record's id, as the text the sender gives.
-        id: Expr,
+        /// The new record's id: the maker's own id, `Expr::OwnId`, which the step reads as an id of the type it makes, or
+        /// none, for the kernel to mint, and nothing else, so no text is parsed at run time (S-IR-05, decision 191 (p)).
+        id: Option<Expr>,
         /// That type's initial action, with its input.
         action: Name,
         input: SortedMap<Name, Expr>,
@@ -157,7 +161,8 @@ pub enum FollowOn {
 
 /*~ verus! { ~*/
 
-/// The moves a follow-on's typed outcome goes on to, each naming an action of the sender's actor.
+/// The moves a follow-on's typed outcome goes on to, each naming an action of the sender's own record type, since each
+/// moves the record the sender moved.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct OutcomePaths {
     /// It was applied, or answered.

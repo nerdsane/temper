@@ -1,11 +1,3 @@
-//! The value side: the step over the IR's values, for the runtime, the simulator and the explorer.
-//!
-//! Every operation charges what it costs against one move's work limit, so a spec whose fold doubles a
-//! list or an integer stops with a typed limit and not by taking the node's memory (C-03, C-04). A
-//! value that is not of the type an operation needs stops the same way, typed.
-//!
-//! What an operation gives is a function Verus proves (C-12), and its method here charges for it and calls it.
-
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::format;
@@ -21,29 +13,25 @@ use temper_ir::kinds::record::{STAMP_NAMES, Stamp};
 use temper_ir::limits::{Count, MOVE_WORK};
 use temper_ir::schema::CheckedInput;
 use temper_ir::sorted::{SortedMap, SortedSet};
-use temper_ir::values::{Int, Name, OpaqueId, Text, Time, Value};
+use temper_ir::values::{Int, Name, Text, Time, Value};
 
 use crate::value_side::{Step, StepError, ValueSide, are_equal, copy_of};
 use crate::{calendar, integers};
 /*@ use crate::value_side::{comparing_is_being_one, copies_are_the_term, terms_behave}; @*/
-/*@ use temper_ir::ids::is_id_text; @*/
+/*@ use temper_ir::values::OpaqueId; @*/
 /*@ use temper_ir::values::{lemma_a_number_of_bytes_is_not_zero, lemma_magnitude_bounds, magnitude_of}; @*/
 
 /*@ verus! { @*/
 
-/// What the kernel hands one move, the move's input among it.
 #[derive(Clone, Copy, Debug)]
 pub struct MoveFacts<'a> {
     pub input: &'a CheckedInput,
     pub now: &'a Time,
     pub principal: &'a Principal,
     pub cause: Cause,
-    /// The record whose message this move takes, as an id of its type, if a message caused it (decision 191 (j)): the
-    /// kernel fills it from the message it delivered.
     pub sender: Option<&'a Value>,
 }
 
-/// The step over values, for one move.
 pub struct OnValues<'a> {
     facts: MoveFacts<'a>,
     work: u64,
@@ -118,7 +106,6 @@ fn truth(value: bool) -> Value /*@ named made @*/
     Value::Bool(value)
 }
 
-/// A count as a number, past what a `u64` holds being that much.
 fn count_of(items: usize) -> Value /*@ named made @*/
 /*@ ensures made matches Value::Int(number) && number.is_well() && number.number() == items, @*/
 {
@@ -200,7 +187,6 @@ fn as_record<'v>(value: &'v Value, operation: &'static str) -> Step<&'v SortedMa
     Ok(fields)
 }
 
-/// Two integers, or two counts of milliseconds, of which a result of the same kind is made.
 fn same_number_kind<'v>(one: &'v Value, two: &'v Value, operation: &'static str) -> Step<(&'v Int, &'v Int, bool)> /*@ named kinds @*/
 /*@
     ensures
@@ -246,7 +232,6 @@ fn number_of_kind(number: Int, is_milliseconds: bool) -> Step<Value> /*@ named m
     Ok(Value::Milliseconds(number))
 }
 
-/// What one operation's arithmetic gave, as a value of that kind.
 fn number_or_stop(number: Result<Int, InputError>, is_milliseconds: bool) -> Step<Value> /*@ named made @*/
 /*@
     requires
@@ -315,7 +300,6 @@ fn product_of(one: &Value, two: &Value) -> Step<Value> /*@ named made @*/
     number_or_stop(integers::multiply(first, second), kind)
 }
 
-/// The quotient and remainder of two numbers of one kind, and whether that kind is milliseconds.
 fn divided(one: &Value, two: &Value, operation: &'static str) -> Step<(Int, Int, bool)> /*@ named made @*/
 /*@
     ensures
@@ -487,7 +471,6 @@ fn time_apart(one: &Value, two: &Value) -> Step<Value> /*@ named made @*/
     }
 }
 
-/// These items from this place on, after what `into` holds.
 fn with_copies(mut into: Vec<Value>, items: &[Value], from: usize) -> Vec<Value> /*@ named made @*/
 /*@
     requires
@@ -616,7 +599,6 @@ proof fn lemma_more_bytes_say_no_less(bytes: Seq<u8>, count: nat)
 }
 @*/
 
-/// An integer as a list's position, if a list can have it.
 fn position_in_list(position: &Int) -> Option<usize> /*@ named found @*/
 /*@
     requires
@@ -735,7 +717,6 @@ pub open spec fn none_at<K, V>(entries: Seq<(K, V)>, key: K) -> bool {
 }
 @*/
 
-/// What a sorted list of entries holds at this key: the first it finds, one being all there is.
 fn at_key<'m, K: PartialEq, V>(entries: &'m [(K, V)], key: &K) -> Option<&'m V> /*@ named found @*/
 /*@
     ensures
@@ -910,33 +891,6 @@ fn id_as(record: &Name, id: &Value) -> Step<Value> /*@ named made @*/
     })
 }
 
-/// The id a make names its record by: its text, as an id of the type it makes, if that text is an id's (S-IR-05), and
-/// otherwise a stop that refuses the sender's move, so nothing is sent (decision 164 (s)).
-fn made_id_of(record: &Name, text: &Value) -> Step<Value> /*@ named made @*/
-/*@
-    ensures
-        match *text {
-            Value::Text(held) => match made {
-                Ok(value) => is_id_text(held@)
-                    && (value matches Value::Id { record: named, id } && named == *record && id@ == held@),
-                Err(why) => !is_id_text(held@) && why == StepError::NotAnId,
-            },
-            _ => made is Err,
-        },
-@*/
-{
-    let Value::Text(held) = text else {
-        return wrong_type("a made record's id");
-    };
-    match OpaqueId::parse_bytes(held.as_bytes()) {
-        Ok(id) => Ok(Value::Id {
-            record: record.clone(),
-            id,
-        }),
-        Err(_) => Err(StepError::NotAnId),
-    }
-}
-
 fn person_in(principal: &Principal) -> Step<Value> /*@ named made @*/
 /*@
     ensures
@@ -1057,7 +1011,6 @@ proof fn lemma_comes_on_stays(items: Seq<Value>, count: int, stop_on: bool, each
 }
 @*/
 
-/// Runs a body over each item, stopping when `stop_on` comes back.
 fn any_gives<S, F: FnMut(&mut S, &Value) -> Step<Value>>(
     side: &mut S,
     items: &[Value],
@@ -1125,7 +1078,6 @@ fn any_gives<S, F: FnMut(&mut S, &Value) -> Step<Value>>(
     Ok(found)
 }
 
-/// Whether this set holds this item, by comparing.
 fn holds_item(items: &[Value], item: &Value) -> bool /*@ named holds @*/
 /*@ ensures comparing_is_being_one::<Value>() ==> holds == items@.contains(*item), @*/
 {
@@ -1157,7 +1109,6 @@ pub open spec fn are_those_of<T>(made: Seq<T>, from: Seq<T>, other: Seq<T>, in_o
 }
 @*/
 
-/// Copies of those of `from` that `other` holds, or doesn't, as this says.
 fn those_of(from: &[Value], other: &[Value], in_other: bool) -> Vec<Value> /*@ named made @*/
 /*@ ensures terms_behave::<Value>() ==> are_those_of(made@, from@, other@, in_other), @*/
 {
@@ -1230,7 +1181,6 @@ proof fn lemma_a_longer_prefix_holds<T>(all: Seq<T>, count: int, next: T)
 }
 @*/
 
-/// Copies of what either holds: the first's, then those of the second that the first doesn't hold.
 fn in_either(first: &[Value], second: &[Value]) -> Vec<Value> /*@ named made @*/
 /*@
     ensures
@@ -1270,7 +1220,6 @@ fn in_either(first: &[Value], second: &[Value]) -> Vec<Value> /*@ named made @*/
     made
 }
 
-/// Whether `other` holds each of these.
 fn all_held(items: &[Value], other: &[Value]) -> bool /*@ named holds @*/
 /*@
     ensures
@@ -1297,7 +1246,6 @@ fn all_held(items: &[Value], other: &[Value]) -> bool /*@ named holds @*/
     true
 }
 
-/// Runs a body over each item, keeping what it makes of each.
 fn made_of_each<S, F: FnMut(&mut S, &Value) -> Step<Value>>(
     side: &mut S,
     items: &[Value],
@@ -1352,7 +1300,6 @@ fn made_of_each<S, F: FnMut(&mut S, &Value) -> Step<Value>>(
     Ok(made)
 }
 
-/// Runs a body over each item, keeping those it says true of.
 fn those_kept<S, F: FnMut(&mut S, &Value) -> Step<Value>>(
     side: &mut S,
     items: Vec<Value>,
@@ -1410,7 +1357,6 @@ fn those_kept<S, F: FnMut(&mut S, &Value) -> Step<Value>>(
     Ok(kept)
 }
 
-/// Runs a body over each item, from this start, each time on what it last gave.
 fn fold_of<S, F: FnMut(&mut S, &Value, &Value) -> Step<Value>>(
     side: &mut S,
     items: &[Value],
@@ -1474,7 +1420,6 @@ fn fold_of<S, F: FnMut(&mut S, &Value, &Value) -> Step<Value>>(
 
 /*@ } @*/
 
-/// The items a bind or a fold runs over, in their order: a list's, or a set's in the values' order.
 fn items_of(over: &Value, operation: &'static str) -> Step<Vec<Value>> {
     if let Value::Set(items) = over {
         let mut in_order: Vec<Value> = items.iter().cloned().collect();
@@ -1487,7 +1432,6 @@ fn items_of(over: &Value, operation: &'static str) -> Step<Vec<Value>> {
     Ok(items.clone())
 }
 
-/// One collection's items back in the form they came in.
 fn same_form(over: &Value, items: Vec<Value>) -> Value {
     if matches!(over, Value::Set(_)) {
         Value::Set(items.into_iter().collect())
@@ -1496,8 +1440,6 @@ fn same_form(over: &Value, items: Vec<Value>) -> Value {
     }
 }
 
-/// What integer arithmetic stops on is its own result not being one form of a number, which it never
-/// is. A stop is still what comes of it, as of any value that is not what it should be.
 fn or_stop<T>(result: Result<T, InputError>) -> Step<T> {
     result.map_err(|error| match error {
         InputError::Limit(reached) => StepError::Limit(reached),
@@ -1531,7 +1473,6 @@ fn plain_text(value: &Value) -> String {
     }
 }
 
-/// How many digits a number holds, which is what working on it costs.
 fn digits_in(value: &Value) -> usize {
     match value {
         Value::Int(number) | Value::Milliseconds(number) => number.magnitude().len(),
@@ -1551,13 +1492,11 @@ fn digits_in(value: &Value) -> usize {
     }
 }
 
-/// How many items a list holds, which is what copying it costs.
 fn items_in(value: &Value) -> usize {
     if let Value::List(items) = value { items.len() } else { 0 }
 }
 
 impl OnValues<'_> {
-    /// One operation's cost: the number of things it touched.
     fn charge(&mut self, amount: usize) -> Step<()> {
         let amount = u64::try_from(amount).unwrap_or(u64::MAX);
         self.work = self.work.saturating_add(amount).saturating_add(1);
@@ -1576,7 +1515,6 @@ impl OnValues<'_> {
         Ok((first, second))
     }
 
-    /// Runs a body over each item, charging for each, stopping when `stop_on` comes back.
     fn any_item_gives(
         &mut self,
         over: &Value,
@@ -1928,7 +1866,6 @@ impl ValueSide for OnValues<'_> {
         Err(StepError::NoMatchingArm)
     }
 
-    /// The id type's one way of making a child's, `OpaqueId::child`, which refuses a part that can't be read back from the right.
     fn child_id(&mut self, parent: &Value, part: &Value) -> Step<Value> {
         let Value::Id { record, id } = parent else {
             return wrong_type("a child's parent id");
@@ -1945,11 +1882,6 @@ impl ValueSide for OnValues<'_> {
     fn id_of(&mut self, record: &Name, id: &Value) -> Step<Value> {
         self.charge(0)?;
         id_as(record, id)
-    }
-
-    fn made_id(&mut self, record: &Name, text: &Value) -> Step<Value> {
-        self.charge(0)?;
-        made_id_of(record, text)
     }
 
     fn person_of(&mut self, principal: &Value) -> Step<Value> {

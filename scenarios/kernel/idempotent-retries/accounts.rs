@@ -124,6 +124,7 @@ fn arm(timer: &str) -> FollowOn {
 /// The message `Tell` and `Everything` leave in their commit.
 fn tell() -> FollowOn {
     FollowOn::Message {
+        record: name("Account"),
         action: name("Touch"),
         to: Expr::Literal(Value::Id {
             record: name("Account"),
@@ -337,6 +338,7 @@ pub fn bob() -> Principal {
 /// A move of this action on this account under this key, with no params.
 pub fn plain(called: &str, account: &str, key: &str) -> MoveRequest {
     MoveRequest {
+        set: name("Account"),
         action: name(called),
         record: OpaqueId::new(account.to_owned()),
         input: vec![],
@@ -855,6 +857,9 @@ impl FirstReceipts {
                 ));
             }
             (MoveReply::Refused { .. }, None) => return Ok(()),
+            // A move that stopped before its key was looked up says nothing of a first receipt, as a handler's failure
+            // it was before it had a reply of its own said nothing here.
+            (MoveReply::BeforeItsKey { .. }, _) => return Ok(()),
             (MoveReply::Applied { position } | MoveReply::Replayed { position }, _) => position,
         };
         match self.first.get(&at) {

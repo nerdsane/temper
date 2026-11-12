@@ -151,7 +151,7 @@ impl WholeMove {
         if let Some((fact, _)) = facts.iter().find(|(_, holds)| !holds) {
             return Err(format!("its commit does not hold its {fact}"));
         }
-        let Some(declared) = self.app.action(&commit.action) else {
+        let Some(declared) = self.app.action(&request.set, &commit.action) else {
             return Err("its action is not this app's".to_owned());
         };
         if commit.follow_ons.len() != declared.follow_ons.len() {

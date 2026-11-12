@@ -167,7 +167,8 @@ impl Asks for TicketMoves {
                     _ => {}
                 }
             }
-            (MoveReply::Refused { .. }, _) => {}
+            // A move that stopped before its key was looked up settled nothing.
+            (MoveReply::Refused { .. } | MoveReply::BeforeItsKey { .. }, _) => {}
         }
     }
 }

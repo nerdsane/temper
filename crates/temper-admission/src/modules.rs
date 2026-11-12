@@ -1254,11 +1254,6 @@ pub struct ModuleBuilder {
     pub artefacts: String,
 }
 
-/// Where a node finds what it runs of a module this hash names, beside the verdicts that name it.
-pub fn artefact_path(artefacts: &str, hash: &str) -> String {
-    format!("{artefacts}/{hash}.artefact")
-}
-
 fn on_one_line(text: &str) -> String {
     text.replace(['\n', '\r'], " ")
 }

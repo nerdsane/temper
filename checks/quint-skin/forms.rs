@@ -16,7 +16,11 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 
-use temper_kernel::commit::{CommitCause, CommitKey, CommitRecord, MoveWatch, Serving, WrittenRecord};
+use temper_kernel::commit::{
+    CommitCause, CommitKey, CommitRecord, MoveReply, MoveRequest, MoveWatch, RefusedFor, Serving, WrittenRecord,
+};
+use temper_kernel::claims::actor_at_the_door;
+use temper_kernel::dedup::{follow_on_key, minted_id};
 use temper_kernel::effects::WAKE_TIMER;
 use temper_kernel::log::log_key;
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
@@ -26,6 +30,7 @@ use temper_check::loader::{BundleFile, LoadRefusal, generate_marked_part, load};
 use temper_check::loader_checks::Ceilings;
 use temper_check::one_meaning::{Disagreement, compare_message_move, compare_move};
 use temper_ir::kinds::App;
+use temper_ir::kinds::action::FollowOn;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::rule::RuleForm;
 use temper_ir::limits::{DepthLeft, Milliseconds, RECURSION};
@@ -58,8 +63,15 @@ fn file(path: &str, text: &str) -> BundleFile {
     }
 }
 
+/// The record type that declares the action of this name. These fixtures loaded when an action was named by its name
+/// alone, so one type declares each name.
+fn type_declaring<'a>(table: &'a TransitionTable, action: &str) -> &'a Name {
+    let declared = table.app().actions.iter().find(|one| one.name.as_str() == action);
+    &declared.expect("a fixture's action is declared").record
+}
+
 fn a_move(table: &TransitionTable, action: &str, keys: &[(&str, Value)]) -> Move {
-    let action = table.app().action(&name(action)).expect("a fixture's action is declared");
+    let action = table.app().action(type_declaring(table, action), &name(action)).expect("a fixture's action is declared");
     let request: Vec<(String, Value)> = keys.iter().map(|(key, value)| (key.to_string(), value.clone())).collect();
     let principal = Principal::verified(CallerKind::Person, OpaqueId::new("someone".to_string()), None);
     let now = Time(Int::from_i128(0));
@@ -69,6 +81,7 @@ fn a_move(table: &TransitionTable, action: &str, keys: &[(&str, Value)]) -> Move
         stored_bytes: None,
     };
     Move {
+        set: action.record.clone(),
         action: action.name.clone(),
         record: OpaqueId::new("t".to_string()),
         input: action.input.check_request(&request, &server).expect("a fixture's request fits"),
@@ -170,7 +183,7 @@ fn sums_id(id: &str) -> Value {
 }
 
 fn sums_move(table: &TransitionTable, action: &str, keys: &[(&str, Value)], now: i128, principal: &Principal, cause: Cause) -> Move {
-    let action = table.app().action(&name(action)).expect("a fixture's action is declared");
+    let action = table.app().action(&name("Sums"), &name(action)).expect("a fixture's action is declared");
     let request: Vec<(String, Value)> = keys.iter().map(|(key, value)| (key.to_string(), value.clone())).collect();
     let now = Time(Int::from_i128(now));
     let server = ServerValues {
@@ -179,6 +192,7 @@ fn sums_move(table: &TransitionTable, action: &str, keys: &[(&str, Value)], now:
         stored_bytes: None,
     };
     Move {
+        set: action.record.clone(),
         action: action.name.clone(),
         record: OpaqueId::new("r".to_string()),
         input: action.input.check_request(&request, &server).expect("a fixture's request fits"),
@@ -319,7 +333,8 @@ fn the_operators(table: &TransitionTable, broken: &mut Vec<String>) -> BTreeSet<
 }
 
 /// `own_id` and `sender`, on `forms/sender.qnt` (S-IR-02, S-WORK-05, decisions 164 (s) and 191 (j)): a note's first move
-/// makes its entry under the note's own id, and a later move makes a second entry under an id made from it. The entry's
+/// makes its entry under the note's own id, typed (decision 191 (p)), and a later move makes it again if missing under the
+/// same id, an id of the entry's type in each, never text the step parses. The entry's
 /// first move, which that make caused, answers the record the kernel hands it as its sender, the note, whatever the note
 /// wrote; the same move with no message behind it is refused by its guard, and with no sender handed it is refused by the
 /// name of the answer it can't plan. The
@@ -364,7 +379,7 @@ fn the_own_id_and_sender(dir: &Path, answered: &mut BTreeSet<&'static str>, brok
     let again: Vec<_> = restated.follow_ons().iter().map(made).collect();
     let by_hand = (
         vec![Some((id("Entry", "n1"), Some(text("first"))))],
-        vec![Some((id("Entry", "n1-again"), Some(text("again"))))],
+        vec![Some((id("Entry", "n1"), Some(text("again"))))],
     );
     if (first.clone(), again.clone()) == by_hand {
         answered.insert("own_id");
@@ -536,6 +551,203 @@ impl MoveWatch for BothReadings {
         if let Ok(mut heard) = self.heard.lock() {
             heard.push(compared);
         }
+    }
+}
+
+/// `minted_id`, on `forms/minted.qnt`, through the real loader, the real step and the kernel's own commit and delivery
+/// (decisions 174 and 191 (p) 8; the made-records model's rules `a_minted_id_takes_the_senders_full_name`,
+/// `the_commit_stores_the_made_type` and `a_given_id_in_the_minted_form_is_refused`). A desk's first move makes a note
+/// under its own id and two under ids it leaves to the kernel, called and as a method: the loader holds the two as no id,
+/// the step plans them by the type they make, and the desk's commit, decided by the real machine under the real door,
+/// stores them so, with a key each, which is the follow-on key of the desk's actor by its type and id, the caller's key,
+/// the position and the step, worked out here apart from the commit. Its wake-up sends each to the id that make's stored
+/// key mints, of the type its commit stored, the two apart and apart from the own id's, and a second holder reading the
+/// same log, under a bundle that calls the note a card, sends them to the same notes. A shelf under the desk's id, asked
+/// under the same key at the same position, mints at the same step apart from the desk, by its type alone. A caller's
+/// first move under an id of the minted form is refused as an id no record can have, and one under a plain id, or under
+/// an id that starts as the minted form does and isn't one (too short, or upper-case hex), is not; a later move on an
+/// absent id of the minted form is not found, as any later move on an absent record is.
+fn the_minted_id(dir: &Path, answered: &mut BTreeSet<&'static str>, broken: &mut Vec<String>) {
+    let read = fs::read_to_string(dir.join("forms/minted.qnt")).map_err(|why| why.to_string());
+    let written = read.and_then(|text| generate_marked_part(&text).map_err(|why| format!("{why:?}")));
+    let loaded = written.and_then(|text| load(&[file("minted.qnt", &text)], &CEILINGS).map_err(|why| format!("{why:?}")));
+    let app = match loaded {
+        Ok(admitted) => admitted.ir,
+        Err(why) => return broken.push(format!("minted_id: forms/minted.qnt does not load: {why}")),
+    };
+    let ids: Option<Vec<(bool, bool)>> = app.action(&name("Desk"), &name("open_desk")).map(|action| {
+        let makes = action.follow_ons.iter().filter_map(|one| match one {
+            FollowOn::Make { id, if_missing, .. } => Some((id.is_some(), *if_missing)),
+            _ => None,
+        });
+        makes.collect()
+    });
+    if ids != Some(vec![(true, false), (false, false), (false, true)]) {
+        return broken.push(format!(
+            "minted_id: open_desk's makes give ids {ids:?}, and only the first gives one, its own: the others leave it to the kernel"
+        ));
+    }
+    let table = TransitionTable::new(app);
+    let mut opened = a_move(&table, "open_desk", &[]);
+    opened.record = OpaqueId::new("d-1".to_string());
+    let shape = |one: &Planned<Value>| match one {
+        Planned::Make { to, if_missing, .. } => Some((Some(to.clone()), None, *if_missing)),
+        Planned::MakeMinted { record, if_missing, .. } => Some((None, Some(record.clone()), *if_missing)),
+        _ => None,
+    };
+    let planned: Vec<_> = match step(&table, &ActorRecords::new(), &opened) {
+        StepOutcome::Applied(done) => done.follow_ons().iter().filter_map(shape).collect(),
+        StepOutcome::Refused(refused) => return broken.push(format!("minted_id: open_desk is refused: {:?}", refused.refusal)),
+    };
+    let own = Value::Id { record: name("Note"), id: OpaqueId::new("d-1".to_string()) };
+    let by_hand = vec![(Some(own), None, false), (None, Some(name("Note")), false), (None, Some(name("Note")), true)];
+    if planned != by_hand {
+        return broken.push(format!(
+            "minted_id: open_desk plans its makes as {planned:?}, and by hand they are {by_hand:?}: the two left to the kernel by the type they make"
+        ));
+    }
+    let read_again = fs::read_to_string(dir.join("forms/minted.qnt")).map_err(|why| why.to_string());
+    let renamed = read_again.map(|text| text.replace("Note", "Card"));
+    let renamed = renamed.and_then(|text| generate_marked_part(&text).map_err(|why| format!("{why:?}")));
+    let renamed = renamed.and_then(|text| load(&[file("minted.qnt", &text)], &CEILINGS).map_err(|why| format!("{why:?}")));
+    let another = match renamed {
+        Ok(admitted) => TransitionTable::new(admitted.ir),
+        Err(why) => return broken.push(format!("minted_id: forms/minted.qnt with its note called a card does not load: {why}")),
+    };
+    match the_minted_ids_delivered(&table, &another) {
+        Ok(()) => {
+            answered.insert("minted_id");
+        }
+        Err(why) => broken.push(format!("minted_id: {why}")),
+    }
+}
+
+/// The desk's commit through the real machine, its wake-up's copies, another holder's under another bundle, a shelf's
+/// commit under the same id and key, and a caller's first moves.
+fn the_minted_ids_delivered(table: &TransitionTable, another: &TransitionTable) -> Result<(), String> {
+    let serving = Serving {
+        bundle: "minted".to_string(),
+        control_position: 0,
+    };
+    let principal = Principal::verified(CallerKind::Person, OpaqueId::new("someone".to_string()), None);
+    let request = |action: &str, record: &str, input: Vec<(String, Value)>| MoveRequest {
+        set: type_declaring(table, action).clone(),
+        action: name(action),
+        record: OpaqueId::new(record.to_string()),
+        input,
+        principal: principal.clone(),
+        key: format!("the caller's key for {record}"),
+        trace_context: Vec::new(),
+        platform_positions: Vec::new(),
+    };
+    let mut desks = Rows::default();
+    let mut desk = under_the_door(table.clone(), serving.clone());
+    let reply = desk.handle(&request("open_desk", "d-1", Vec::new()).to_bytes().map_err(|why| why.0)?, &mut desks);
+    let reply = MoveReply::from_bytes(&reply.map_err(|why| why.0)?).map_err(|why| why.0)?;
+    if !matches!(reply, MoveReply::Applied { .. }) {
+        return Err(format!("the desk's first move answered {reply:?}"));
+    }
+    let commit = desks.commit_at(0).map_err(|why| why.0)?;
+    let stored: Vec<bool> = commit.follow_ons.iter().map(|one| matches!(one, Planned::MakeMinted { .. })).collect();
+    if stored != [false, true, true] || commit.follow_on_keys.len() != stored.len() {
+        return Err(format!("the desk's commit holds {:?} under {} keys", commit.follow_ons, commit.follow_on_keys.len()));
+    }
+    let desk_d1 = OpaqueId::new("d-1".to_string());
+    let caller_key = CommitKey::Caller("the caller's key for d-1".to_string());
+    let keyed: Vec<CommitKey> = (0_u64..3)
+        .map(|step| follow_on_key(&actor_at_the_door(table.app(), &name("Desk"), &desk_d1), &caller_key, 0, step))
+        .collect();
+    if commit.follow_on_keys != keyed {
+        return Err(format!(
+            "the desk's commit stores the keys {:?}; by hand they are its actor's, by its type and id, the caller's key, position 0 and each step: {keyed:?}",
+            commit.follow_on_keys
+        ));
+    }
+    let minted: Vec<OpaqueId> = commit.follow_on_keys[1..]
+        .iter()
+        .map(minted_id)
+        .collect::<Result<_, _>>()
+        .map_err(|why| format!("a stored key mints no id: {why:?}"))?;
+    let wake_up = DueTimer {
+        name: WAKE_TIMER.to_string(),
+        deadline_ms: 1_000,
+        attempt: 0,
+        payload: Vec::new(),
+    };
+    desk.on_timer(&wake_up, &mut desks).map_err(|why| why.0)?;
+    let to: Vec<String> = desks.sent.iter().map(|(to, _)| to.clone()).collect();
+    let note = |id: &OpaqueId| actor_at_the_door(table.app(), &name("Note"), id);
+    let by_hand = vec![note(&OpaqueId::new("d-1".to_string())), note(&minted[0]), note(&minted[1])];
+    let apart = minted[0] != minted[1] && minted.iter().all(|id| id.as_str().starts_with('~'));
+    if to != by_hand || !apart {
+        return Err(format!(
+            "the desk's wake-up sent to {to:?}; by hand its own id's make goes to its note d-1 and the others to the notes {minted:?}, each apart: {by_hand:?}"
+        ));
+    }
+    let mut restored = Rows {
+        rows: desks.rows.clone(),
+        sent: Vec::new(),
+    };
+    let mut next_holder = under_the_door(another.clone(), serving.clone());
+    next_holder.on_timer(&wake_up, &mut restored).map_err(|why| why.0)?;
+    let again: Vec<String> = restored.sent.iter().map(|(to, _)| to.clone()).collect();
+    if again != to {
+        return Err(format!(
+            "a second holder of the desk's log, under a bundle that calls the note a card, sent to {again:?}, and the first to {to:?}"
+        ));
+    }
+    let mut shelves = Rows::default();
+    let mut shelf = under_the_door(table.clone(), serving.clone());
+    let stocked = shelf.handle(&request("stock", "d-1", Vec::new()).to_bytes().map_err(|why| why.0)?, &mut shelves);
+    let stocked = MoveReply::from_bytes(&stocked.map_err(|why| why.0)?).map_err(|why| why.0)?;
+    let shelved = shelves.commit_at(0).map_err(|why| why.0)?;
+    // The shelf's minted make is its step 1, as the desk's first is, so only the sender's type tells the two apart.
+    let shelf_minted = shelved.follow_on_keys.get(1).map(minted_id).transpose().map_err(|why| format!("{why:?}"))?;
+    let shelf_is_minted = matches!(shelved.follow_ons.get(1), Some(Planned::MakeMinted { .. }));
+    if !matches!(stocked, MoveReply::Applied { .. })
+        || !shelf_is_minted
+        || shelf_minted.is_none()
+        || shelf_minted.as_ref() == Some(&minted[0])
+    {
+        return Err(format!(
+            "the shelf d-1's first move, under the desk's key at the desk's position, answered {stocked:?} and minted {shelf_minted:?} at step 1, and the desk minted {:?} at step 1: one id of two types must mint apart",
+            minted[0]
+        ));
+    }
+    let line = vec![("line".to_string(), Value::Int(Int::from_i128(1)))];
+    let mut notes = Rows::default();
+    let mut note = under_the_door(table.clone(), serving.clone());
+    let forged = format!("~{}", "ab".repeat(minted[0].as_str().len().saturating_sub(1) / 2));
+    let asked = request("write", &forged, line.clone()).to_bytes().map_err(|why| why.0)?;
+    let refused = MoveReply::from_bytes(&note.handle(&asked, &mut notes).map_err(|why| why.0)?).map_err(|why| why.0)?;
+    let asked = request("write", "n-plain", line.clone()).to_bytes().map_err(|why| why.0)?;
+    let taken = MoveReply::from_bytes(&note.handle(&asked, &mut notes).map_err(|why| why.0)?).map_err(|why| why.0)?;
+    let hex = minted[0].as_str().len().saturating_sub(1);
+    let not_the_form = [
+        "~ab".to_string(),
+        format!("~{}", "a".repeat(hex.saturating_sub(1))),
+        format!("~{}", "a".repeat(hex.saturating_add(1))),
+        format!("~{}", "AB".repeat(hex / 2)),
+    ];
+    let mut others = Vec::new();
+    for id in &not_the_form {
+        let mut rows = Rows::default();
+        let asked = request("write", id, line.clone()).to_bytes().map_err(|why| why.0)?;
+        others.push(MoveReply::from_bytes(&note.handle(&asked, &mut rows).map_err(|why| why.0)?).map_err(|why| why.0)?);
+    }
+    let mut absent = Rows::default();
+    let asked = request("rewrite", &forged, Vec::new()).to_bytes().map_err(|why| why.0)?;
+    let later = MoveReply::from_bytes(&note.handle(&asked, &mut absent).map_err(|why| why.0)?).map_err(|why| why.0)?;
+    let others_applied = others.iter().all(|one| matches!(one, MoveReply::Applied { .. }));
+    match (&refused, &taken, &later) {
+        (MoveReply::Refused { reason: RefusedFor::InvalidId }, MoveReply::Applied { .. }, MoveReply::Refused { reason: RefusedFor::NoSuchRecord })
+            if others_applied =>
+        {
+            Ok(())
+        }
+        _ => Err(format!(
+            "a caller's first move under {forged}, of the minted form, answered {refused:?}, one under a plain id {taken:?}, ones under {not_the_form:?}, which are not of that form, {others:?}, and a later move on the absent {forged} {later:?}; by hand the first is refused as an invalid id, the plain and the not-the-form ones applied and the later one not found"
+        )),
     }
 }
 
@@ -880,11 +1092,12 @@ fn main() -> ExitCode {
             let mut answered = the_operators(&TransitionTable::new(admitted.ir.clone()), &mut broken);
             the_rules(&admitted.ir, &mut answered, &mut broken);
             // The step has no cron function yet, so this can only hold what the skin makes of one, on the whole form.
-            let settled = shop_ir.as_ref().and_then(|app| app.action(&name("settled")));
+            let settled = shop_ir.as_ref().and_then(|app| app.action(&name("Order"), &name("settled")));
             if settled.is_some_and(|action| format!("{action:?}").contains("CronNext { timer: Name(\"nightly\")")) {
                 answered.insert("cron_next");
             }
             the_own_id_and_sender(dir, &mut answered, &mut broken);
+            the_minted_id(dir, &mut answered, &mut broken);
             println!("quint-forms: not yet: cron_next's answer through the step, which waits on S-WORK-10's cron function");
             for operator in OPERATORS.iter().chain(FORMS.iter()).filter(|operator| !answered.contains(*operator)) {
                 broken.push(format!("the closed operator {operator} has no answer worked out by hand that holds"));

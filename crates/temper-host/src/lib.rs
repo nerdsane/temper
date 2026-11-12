@@ -35,6 +35,7 @@ pub mod node_task;
 pub mod pointers;
 pub mod program;
 pub mod start;
+pub mod status;
 
 /// What the kernel hears of what the runtime says a failure of a store came to.
 pub const fn store_said(kind: Option<FailureKind>) -> StoreSaid {
@@ -398,7 +399,9 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
     async fn handle(&mut self, given: &Given, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
         let mut txn = HandlerTxn::new(ctx);
         following_the_pointer(&mut self.0, given, &txn).map_err(|e| e.0)?;
-        let on_node = self.0.handle_on_node(&message, given, &mut txn);
+        let on_node = self
+            .0
+            .handle_on_node(&message, given, &temper_policy::CedarDoors, &mut txn);
         let replied = match on_node {
             Some(replied) => replied,
             None => self.0.handle(&message, &mut txn),

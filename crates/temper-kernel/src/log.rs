@@ -621,6 +621,21 @@ pub(crate) fn write_follow_on(follow_on: &Planned<Value>, out: &mut Vec<u8>) -> 
             fields(input, out)?;
             paths(outcomes, out)?;
         }
+        // A make that left its id to the kernel goes to the id its stored key mints, of the type stored here, so no id
+        // is written and the type is (decisions 174 and 191 (p), S-COMMIT-05).
+        Planned::MakeMinted {
+            record,
+            action,
+            input,
+            paths: outcomes,
+            if_missing,
+        } => {
+            out.extend([b'n', u8::from(*if_missing)]);
+            write(record, out)?;
+            write(action, out)?;
+            fields(input, out)?;
+            paths(outcomes, out)?;
+        }
     }
     Ok(())
 }
@@ -704,6 +719,13 @@ pub(crate) fn read_follow_on(reader: &mut Reader<'_>) -> Result<Planned<Value>, 
             if_missing: reader.present()?,
             action: reader.name()?,
             to: read_value(reader)?,
+            input: fields(reader)?,
+            paths: paths(reader)?,
+        },
+        b'n' => Planned::MakeMinted {
+            if_missing: reader.present()?,
+            record: reader.name()?,
+            action: reader.name()?,
             input: fields(reader)?,
             paths: paths(reader)?,
         },

@@ -21,7 +21,7 @@ const BANNED: &str = "Banned";
 fn move_named(action: &str, input: Vec<(String, Value)>, ends: Ends) -> Asked {
     Asked {
         actor: actor_of(RECORD),
-        request: request_of(RECORD.1, action, &caller(ALICE), input),
+        request: request_of(RECORD.1, NOTE, action, &caller(ALICE), input),
         ends,
     }
 }

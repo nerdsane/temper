@@ -1,0 +1,21 @@
+check: 49-ir-vocabulary
+why: S-IR-04: the loader admits a make whose id is not the maker's own, an id a field or the input holds or one built from text, so the step must take an id it would have to parse at run time.
+by: plantwriter
+
+diff --git a/crates/temper-check/src/loader_checks.rs b/crates/temper-check/src/loader_checks.rs
+index 74a7bcc7b..cc7df19fb 100644
+--- a/crates/temper-check/src/loader_checks.rs
++++ b/crates/temper-check/src/loader_checks.rs
+@@ -1371,12 +1371,6 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
+             )?;
+             // A make's id is one the kernel mints, or the maker's own as it is (decisions 174 and 191 (p)).
+             if let Some(id) = id {
+-                refuse_if(
+-                    !is_the_own_id(id),
+-                    kind,
+-                    &action.name,
+-                    Problem::MadeIdNotOwnOrMinted(record.clone()),
+-                )?;
+                 refuse_if(
+                     *record == action.record,
+                     kind,

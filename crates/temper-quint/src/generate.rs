@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 use temper_ir::limits::{DepthLeft, RECURSION};
 use temper_quint_parser::{Expr, Location, Span, Type, TypeKind};
 
-use crate::forms::{annotated, moves_of, parent_of, record_of, texts_of, value_of};
+use crate::forms::{StatusTimerForm, annotated, moves_of, parent_of, record_of, status_timers_of, texts_of, value_of};
 use crate::lower::AGENT_KINDS;
 use crate::program::{Indexed, Program, TypeDeclared};
 use crate::refusal::{Reason, Refusal};
@@ -137,6 +137,14 @@ fn write_record_part(program: &Program<'_>, module: &Indexed<'_>, out: &mut Stri
         ));
     };
     let children = children_of(program, wire_name);
+    let Some(timers) = status_timers_of(module) else {
+        return Err(Refusal::at(
+            module.text,
+            module.module.span,
+            Reason::NotLiteral,
+            "status_timers",
+        ));
+    };
     let table = module.name;
     let mut id_type = String::from(wire_name);
     id_type.push_str("Id");
@@ -198,11 +206,21 @@ fn write_record_part(program: &Program<'_>, module: &Indexed<'_>, out: &mut Stri
     same.push_str("_rows");
     write_table_action(table, "_keep", &same, out);
 
+    let index = program.module_named(module.name).unwrap_or_default();
+    let on_status: Vec<OnStatus<'_>> = timers
+        .iter()
+        .map(|timer| OnStatus {
+            timer: *timer,
+            fire: move_value(timer.fires),
+            input: no_input(program, index, module, timer.fires),
+        })
+        .collect();
     let part = RecordPart {
         module,
         id_type: &id_type,
         status,
         children: &children,
+        on_status: &on_status,
     };
     for (one, (_, input)) in moves.iter().zip(&inputs) {
         let start = one.from.map_or(Start::Absent, Start::Present);
@@ -237,6 +255,77 @@ struct RecordPart<'p, 'a> {
     id_type: &'p str,
     status: &'a str,
     children: &'p [&'p Indexed<'a>],
+    on_status: &'p [OnStatus<'a>],
+}
+
+/// A timer on a status, as a template writes what the step does with it: its move's value, with no input.
+struct OnStatus<'a> {
+    timer: StatusTimerForm<'a>,
+    fire: String,
+    input: String,
+}
+
+/// What a move takes when it is given nothing: `Nothing`, or each field of its input record left out, which a timer on
+/// a status gives the move it fires (S-WORK-01).
+fn no_input(program: &Program<'_>, index: usize, module: &Indexed<'_>, name: &str) -> String {
+    let mut apply = String::from(name);
+    apply.push_str("_apply");
+    let input = module
+        .definitions
+        .get(apply.as_str())
+        .and_then(|definition| annotated(definition))
+        .and_then(|(parameters, _)| parameters.iter().rev().nth(1).copied());
+    if let Some(ty) = input
+        && let TypeKind::Named(named) = &ty.kind
+        && let Some((_, TypeDeclared::Alias { aliased, .. })) = program.find_type(index, named)
+        && let TypeKind::Record(row) = &aliased.kind
+    {
+        let mut literal = String::from("{ ");
+        for field in &row.fields {
+            literal.extend([field.label.text, ": None, "]);
+        }
+        literal.push('}');
+        return literal;
+    }
+    String::from("Nothing")
+}
+
+/// What a template's move leaves of each timer on its record's status, after what its apply follows: an arming where the
+/// move enters the status and a cancel where it leaves it, as the step works it out (S-WORK-01). A record with none
+/// leaves its templates as they were.
+fn write_on_status(part: &RecordPart<'_, '_>, was: Option<&str>, now: &str, out: &mut String) {
+    for one in part.on_status {
+        let status = written(part.module.text, one.timer.while_in.span);
+        let is_now = format!("{now} == {status}");
+        let enters = match was {
+            Some(was) => format!("not({was} == {status}) and {is_now}"),
+            None => is_now.clone(),
+        };
+        out.extend([
+            ".concat(if (",
+            &enters,
+            ") [ArmTimer({ timer: \"",
+            one.timer.name,
+            "\", input: ",
+            &one.fire,
+            "(",
+            &one.input,
+            ") })] else [])",
+        ]);
+        if let Some(was) = was {
+            out.extend([
+                ".concat(if (",
+                was,
+                " == ",
+                status,
+                " and not(",
+                &is_now,
+                ")) [CancelTimer(\"",
+                one.timer.name,
+                "\")] else [])",
+            ]);
+        }
+    }
 }
 
 /// What a template starts from.
@@ -267,6 +356,7 @@ fn write_template(
         id_type,
         status,
         children,
+        on_status: _,
     } = *part;
     let table = module.name;
     let name = one.name;
@@ -370,7 +460,20 @@ fn write_template(
     out.push_str(table);
     out.push_str("_out' = ");
     out.push_str(&call);
-    out.push_str(".follow,\n");
+    out.push_str(".follow");
+    let mut was = String::new();
+    if matches!(start, Start::Present(_)) {
+        was.push_str(if has_view { "v.self" } else { view });
+        was.extend([".", status]);
+    }
+    let mut now = call.clone();
+    now.push_str(".next");
+    if has_view {
+        now.push_str(".self");
+    }
+    now.extend([".", status]);
+    write_on_status(part, (!was.is_empty()).then_some(was.as_str()), &now, out);
+    out.push_str(",\n");
     for child in children {
         out.extend(["      ", child.name, "::", child.name, "_rows' = "]);
         if has_view {

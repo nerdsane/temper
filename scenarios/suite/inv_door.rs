@@ -1,25 +1,36 @@
 //! The door holds: nothing commits that the real door would refuse.
 //!
 //! After every step, each write of each commit in every node's log of an actor, as that node serves it, is asked again of
-//! the app's real door, made as a host makes it (`temper_policy::CedarDoors`), about that write at the commit's position.
-//! The request asked is production's own, `PolicyRequest::for_write`, over:
+//! the app's real door, made as a host makes a machine's (`UnderPolicy::of_the_host` over `temper_policy::CedarDoors`),
+//! about that write at the commit's position. It is asked through production's own `UnderPolicy`, the one `PolicySide`
+//! a machine's writes pass through, which asks production's request for a write, `PolicyRequest::for_write`, over:
 //! - the move the machine builds from the request the client sent, by production's own `move_of`, found by the commit's
 //!   caller key among what the client sent, with the principal the commit's row names;
 //! - the record as the move found it: its fields as the log last wrote them, or, for a record the move made, as it wrote
 //!   them;
 //! - the grants of the app's control actor's log. A node decides under the grants it has adopted, which S-POLICY-04 lets
 //!   lag that log, and a commit does not say which it had, so a write holds if the door authorizes it under the grants of
-//!   some prefix of the log as served, from none of it to all of it, and is broken if it authorizes it under none.
+//!   some prefix of the log as served, from none of it to the last before the first control commit made under a key the
+//!   client first asked after it heard the write's receipt, and is broken if it authorizes it under none. That commit and
+//!   every one after it came after the write was decided, so no grant change the client asked for once it knew of the
+//!   write decides it, however late the look that judges it. With no receipt heard, as of a try the client gave up on, no
+//!   ask is known to be later, and every state counts; a change made after the write under a key asked before that
+//!   receipt (an ask that may have run, landing late), or by the kernel under no caller's key, can still count, since no
+//!   observer can place it.
 //!
 //! What it can't judge, it counts rather than passes over: a write of a commit no request of the client's caused (a
 //! timer's fire, a delivery, a message, a module's answer, the kernel's own), or whose request the client's record
-//! doesn't hold. `door_holds` says how many of each a look found; nothing yet asks a floor of them at a run's end, which
-//! the storm's phases have no hook for, so a storm that judges no write is not yet caught (inventory row "inv_door
-//! refusal side" names it).
+//! doesn't hold. `door_holds` says how many of each a look found; nothing yet asks a floor of them at a run's end
+//! (`at_the_end` could), so a storm that judges no write is not yet caught (inventory row "inv_door write side's gaps"
+//! names it). A log read that fails, whatever failed, is no look at that log, and neither is a log on
+//! a disk a fault changed where it lay, nor a node's serving none of it: it is kept, and read again at every later look
+//! until it reads, and what it holds is judged then, since what a log was judged at keeps only the commits judged. One still unread at the run's end,
+//! after the quiet phase, breaks it (`at_the_end`).
 //!
-//! It names no SPEC promise in `covers` yet. Its plant (run/logs/triage-t3/the-door-asked-as-a-person.patch: the kernel
-//! asks its door of an App's or a stranger's move as a person's) shows it failing on S-POLICY-01's default deny for a
-//! request's writes, and on nothing else: not on a commit under an old bundle's door after a deploy (it asks the door of
+//! It names no SPEC promise in `covers` yet. The same defect planted at the machine's own two asks, `policy_says_first`
+//! and `ask_policy` (the kernel asking its door of an App's or a stranger's move as a person's, as
+//! run/logs/suite-refusal/the-door-asked-as-a-person-at-the-machine.patch does), shows it failing on S-POLICY-01's
+//! default deny for a request's writes, and on nothing else: not on a commit under an old bundle's door after a deploy (it asks the door of
 //! the bundle the commit names), not on S-AUTH-04's other causes, and not on S-POLICY-04, since the storm's apps read
 //! no grant and the any-prefix rule above passes a revoked grant. What it covers is named once each is shown.
 //!
@@ -29,30 +40,35 @@
 //! actor's answer and filters at its own clock, which differ only for a grant that expires.
 //!
 //! This asks the door itself again, so it catches a machine, a host or a kernel path that writes what its door would
-//! refuse, and not a door that answers wrongly: that is the policy scenarios' to catch.
+//! refuse, and not a door that answers wrongly: that is the policy scenarios' to catch. It asks through production's
+//! `UnderPolicy`, as the machine does, so a wrong `UnderPolicy` is one more door that answers wrongly, and inv_policy
+//! (policy_holds), which judges from the fixture's policy text, catches it: run/logs/triage-t3/the-door-asked-as-a-
+//! person.patch, which turns a stranger into a person inside that `PolicySide` and at the machine's first ask, passes
+//! here and breaks policy_holds. That holds while the fixtures' policies turn on no grant and no record's state: once
+//! one does, a defect in how `UnderPolicy` carries the grants is caught by neither, since policy_holds' table holds no
+//! grant yet.
 //!
 //! A move the client heard refused by the policy writes nothing, and this file judges none: inv_grants judges each
-//! against the grants and their window (S-POLICY-04), and inv_policy, once it is on main, is to judge them against the
-//! policy's text. inv_grants asks the door through this file's `Asked`, `heard_committed` and `WINDOW_MS`.
-use std::collections::BTreeMap;
+//! against the grants and their window (S-POLICY-04), and inv_policy (policy_holds) against the policy's text. inv_grants asks the door through this file's `Asked`, `heard_committed` and `WINDOW_MS`.
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
-use super::invariant::{Broken, Heard, Invariant, Observed, SpecId};
+use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId};
 
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::Action;
 use temper_ir::kinds::principal::Cause;
 use temper_ir::limits::{ALLOWED_CLOCK_SKEW, GRANTS_ASK_AGAIN};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
-use temper_kernel::commit::{CommitKey, CommitRecord, MoveRequest, asked_first, move_of};
-use temper_kernel::control::{CONTROL_ACTOR, ControlReply, grants_in};
+use temper_kernel::commit::{CommitKey, CommitRecord, MoveReply, MoveRequest, asked_first, move_of};
+use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest, grants_in};
 use temper_kernel::grants::AdoptedGrants;
-use temper_kernel::policy::{Authority, MakesDoors, PolicyAnswer, PolicyDoor, PolicyRequest};
+use temper_kernel::policy::{Authority, PolicyAnswer};
 use temper_kernel::read::UnderPolicy;
 use temper_kernel::scope::{ActorScope, AppScope, RunningScope, ScopeHandle, mint_running};
-use temper_policy::{CedarDoor, CedarDoors};
+use temper_policy::CedarDoors;
 use temper_sim::Event;
-use temper_step::authorized::{NotAuthorized, WriteAsked, through_the_door};
+use temper_step::authorized::{NotAuthorized, PolicySide, WriteAsked, through_the_door};
 use temper_step::{ActorRecords, Move, StepOutcome, TransitionTable, step};
 
 /// The SPEC IDs this invariant covers: none until a plant shows each (the doc above).
@@ -88,7 +104,10 @@ pub struct Judged {
 /// position a node filled again with another commit is judged again. Each commit judged now is kept there.
 pub fn door_holds<'a>(
     served: Served<'_>,
-    (app_of, sent): (impl Fn(&str) -> Option<Its<'a>>, impl Fn(&str) -> Option<MoveRequest>),
+    (app_of, sent): (
+        impl Fn(&str) -> Option<Its<'a>>,
+        impl Fn(&str, u64) -> Option<(MoveRequest, BTreeSet<String>)>,
+    ),
     judged_at: &mut BTreeMap<u64, CommitRecord>,
 ) -> Result<Judged, String> {
     let RunningScope::Actor(actor) = mint_running(served.actor).map_err(|why| format!("{}: {why:?}", served.actor))?
@@ -100,7 +119,7 @@ pub fn door_holds<'a>(
     // Each record of the actor as the log has written it so far: what a later move of it finds.
     let mut stood: BTreeMap<(Name, OpaqueId), BTreeMap<Name, Value>> = BTreeMap::new();
     // The door of each bundle the log's commits ran under, made once.
-    let mut doors: BTreeMap<String, CedarDoor> = BTreeMap::new();
+    let mut doors: BTreeMap<String, Door> = BTreeMap::new();
     let mut judged = Judged::default();
     for commit in served.log {
         let mut judge = None;
@@ -108,17 +127,24 @@ pub fn door_holds<'a>(
         if !seen_before
             && let (Some(Cause::Request), CommitKey::Caller(key), Some(its)) =
                 (commit.cause.of_move(), &commit.key, app_of(&commit.bundle))
-            && let Some(request) = sent(key).filter(|request| request.action == commit.action)
-            && let Some(declared) = its.app.action(&commit.action)
+            && let Some((request, asked_after)) =
+                sent(key, commit.position).filter(|(request, _)| request.action == commit.action)
+            && let Some(declared) = its.app.action(&request.set, &commit.action)
             && let Ok(mut one) = move_of(its.app, &request, declared, Cause::Request, &commit.commit_time)
         {
             // The door is asked of what committed: its principal, as its row has it, beside the request's input.
             one.principal = commit.principal.clone();
-            judge = Some((one, its));
+            // No state at or after a control commit the client asked for after this write decided it.
+            let latest = its
+                .control_log
+                .iter()
+                .position(|control| matches!(&control.key, CommitKey::Caller(key) if asked_after.contains(key)))
+                .unwrap_or(its.control_log.len());
+            judge = Some((one, its, latest));
         }
         for written in &commit.written {
             let place = (written.record.clone(), written.id.clone());
-            let Some((one, its)) = &judge else {
+            let Some((one, its, latest)) = &judge else {
                 if !seen_before {
                     judged.unjudged = judged.unjudged.saturating_add(1);
                 }
@@ -127,7 +153,7 @@ pub fn door_holds<'a>(
             };
             let door = doors
                 .entry(commit.bundle.clone())
-                .or_insert_with(|| CedarDoors.door_of(its.app, &serving_in));
+                .or_insert_with(|| Door::of(its.app, &serving_in));
             let found = stood.get(&place).unwrap_or(&written.fields);
             let asked = WriteAsked {
                 one,
@@ -137,18 +163,18 @@ pub fn door_holds<'a>(
                 position: commit.position,
             };
             // The whole log first, which is what a node that has heard it all decides under.
-            let mut prefixes = (0..=its.control_log.len()).rev().map(|end| AdoptedGrants {
+            let mut prefixes = (0..=*latest).rev().map(|end| AdoptedGrants {
                 position: u64::try_from(end).unwrap_or(u64::MAX),
                 grants: grants_in(its.control_log.get(..end).unwrap_or_default()),
             });
             let holds = prefixes.any(|held| {
-                let request = PolicyRequest::for_write(&asked, &held.authority_at(&commit.commit_time));
-                door.authorize(&request, commit.position).is_ok()
+                let under = door.under(held.authority_at(&commit.commit_time));
+                under.is_some_and(|under| under.authorize(&asked).is_ok())
             });
             if !holds {
                 return Err(format!(
                     "{} on node {} at position {}: {} by {:?} wrote {} {}, and the real door authorizes that write \
-                     there under none of its control log's {} grant states",
+                     there under none of its control log's {} grant states it may have been decided under",
                     served.actor,
                     served.node,
                     commit.position,
@@ -156,7 +182,7 @@ pub fn door_holds<'a>(
                     commit.principal,
                     written.record.as_str(),
                     written.id.as_str(),
-                    its.control_log.len().saturating_add(1),
+                    latest.saturating_add(1),
                 ));
             }
             judged.writes = judged.writes.saturating_add(1);
@@ -173,6 +199,9 @@ pub fn door_holds<'a>(
 #[derive(Debug, Default)]
 pub struct DoorHolds {
     judged: Mutex<BTreeMap<(u64, String), BTreeMap<u64, CommitRecord>>>,
+    /// Each node's log of an actor that a look could not read, with why: read again at every later look until it reads,
+    /// and at the run's end it must have.
+    unread: Mutex<BTreeMap<(u64, String), String>>,
 }
 
 impl Invariant for DoorHolds {
@@ -183,56 +212,170 @@ impl Invariant for DoorHolds {
         covers()
     }
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
-        let broken = |what: String| Broken {
+        self.look(seen).map_err(|what| self.broken(what))
+    }
+    fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
+        self.look(seen).map_err(|what| self.broken(what))?;
+        let unread = self
+            .unread
+            .lock()
+            .map_err(|_| self.broken("a check before this one panicked".to_owned()))?;
+        match unread.iter().next() {
+            Some(((node, actor), why)) => Err(self.broken(format!(
+                "{actor} on node {node}: its log never read again before the run's end, so the writes it holds were \
+                 never asked of the door: {why} ({} log(s) unread in all)",
+                unread.len()
+            ))),
+            None => Ok(()),
+        }
+    }
+}
+
+impl DoorHolds {
+    fn broken(&self, what: String) -> Broken {
+        Broken {
             invariant: self.name(),
             what,
-        };
-        let sent: Vec<MoveRequest> = seen
-            .sent()
+        }
+    }
+
+    /// One look: each log each node holds, and each one a look could not read before, read now and judged where it reads.
+    fn look(&self, seen: &dyn Sees) -> Result<(), String> {
+        // Each ask the client made, in order, by the key it was sent under, if it commits under one.
+        let asks = seen.sent();
+        // Each ask the client made, in order, by the key it was sent under, if it commits under one.
+        let keys: Vec<Option<String>> = asks.iter().map(|heard| key_of(&heard.body)).collect();
+        let sent: Vec<MoveRequest> = asks
             .iter()
             .filter_map(|heard| MoveRequest::from_bytes(&heard.body).ok())
             .collect();
-        let mut judged = self
-            .judged
-            .lock()
-            .map_err(|_| broken("a check before this one panicked".to_owned()))?;
+        let poisoned = || "a check before this one panicked".to_owned();
+        let mut judged = self.judged.lock().map_err(|_| poisoned())?;
+        let mut unread = self.unread.lock().map_err(|_| poisoned())?;
+        let mut to_read: BTreeSet<(u64, String)> = unread.keys().cloned().collect();
         for node in seen.nodes() {
-            // A disk a fault changed where it lay shows nothing of what a commit left.
+            to_read.extend(seen.held(node).into_iter().map(|actor| (node, actor)));
+        }
+        for (node, actor) in to_read {
             if seen.disk_damaged(node) {
+                unread.insert((node, actor), damaged(node));
                 continue;
             }
-            for actor in seen.held(node) {
-                let Ok(RunningScope::Actor(handle)) = mint_running(&actor) else {
+            let Ok(RunningScope::Actor(handle)) = mint_running(&actor) else {
+                unread.remove(&(node, actor));
+                continue;
+            };
+            // A read that fails, whatever failed, is no look at that log: it waits for a look that reads it.
+            let control_log = match control_log_of(seen, &handle) {
+                Ok(log) => log,
+                Err(why) => {
+                    unread.insert((node, actor), why);
                     continue;
-                };
-                let control_log = control_log_of(seen, &handle).map_err(broken)?;
-                let Some(log) = seen.served_log(node, &actor).map_err(broken)? else {
+                }
+            };
+            let log = match seen.served_log(node, &actor) {
+                Ok(Some(log)) => log,
+                // A node serving no log of it now has shown none of what it held: an unread log stays unread.
+                Ok(None) => continue,
+                Err(why) => {
+                    unread.insert((node, actor), why);
                     continue;
-                };
-                let log: Vec<CommitRecord> = log.into_iter().map(|(_, commit)| commit).collect();
-                let served = Served {
-                    node,
-                    actor: &actor,
-                    log: &log,
-                };
-                let app_of = |bundle: &str| {
-                    seen.app_of(bundle).map(|app| Its {
-                        app,
-                        control_log: &control_log,
-                    })
-                };
-                let sent_as = |key: &str| sent.iter().find(|request| request.key == key).cloned();
-                let at = judged.entry((node, actor.clone())).or_default();
-                door_holds(served, (app_of, sent_as), at).map_err(broken)?;
-            }
+                }
+            };
+            unread.remove(&(node, actor.clone()));
+            let log: Vec<CommitRecord> = log.into_iter().map(|(_, commit)| commit).collect();
+            let served = Served {
+                node,
+                actor: &actor,
+                log: &log,
+            };
+            let app_of = |bundle: &str| {
+                seen.app_of(bundle).map(|app| Its {
+                    app,
+                    control_log: &control_log,
+                })
+            };
+            // The move as the client first asked it under this key, and each key it first asked after it heard this
+            // commit's receipt: the write was decided before that. With no receipt heard, no ask is known to be later.
+            let sent_as = |key: &str, position: u64| {
+                let request = sent.iter().find(|request| request.key == key)?;
+                let receipt = asks.iter().position(|heard| receipt_of(heard, key, position));
+                let asked_after = receipt.map_or_else(BTreeSet::new, |at| {
+                    let (before, after) = keys.split_at(at.saturating_add(1).min(keys.len()));
+                    let asked_before: BTreeSet<&String> = before.iter().flatten().collect();
+                    let later = after.iter().flatten().filter(|key| !asked_before.contains(key));
+                    later.cloned().collect()
+                });
+                Some((request.clone(), asked_after))
+            };
+            let at = judged.entry((node, actor.clone())).or_default();
+            door_holds(served, (app_of, sent_as), at)?;
         }
         Ok(())
     }
 }
 
+/// This ask was sent under this key, and its client heard the receipt of the commit at this position: applied there, or
+/// a repeat of it.
+fn receipt_of(heard: &Heard, key: &str, position: u64) -> bool {
+    let Some(Event::Answered { reply, .. }) = &heard.ended else {
+        return false;
+    };
+    let receipt = matches!(MoveReply::from_bytes(reply),
+        Ok(MoveReply::Applied { position: at } | MoveReply::Replayed { position: at }) if at == position);
+    receipt && key_of(&heard.body).as_deref() == Some(key)
+}
+
+/// The key a client's ask was sent under, if it is a move or a control request that commits under one.
+fn key_of(body: &[u8]) -> Option<String> {
+    if let Ok(request) = MoveRequest::from_bytes(body) {
+        return Some(request.key);
+    }
+    match ControlRequest::from_bytes(body).ok()? {
+        ControlRequest::Propose { key, .. }
+        | ControlRequest::Deploy { key, .. }
+        | ControlRequest::RecordMaker { key, .. }
+        | ControlRequest::Change { key, .. }
+        | ControlRequest::Give { key, .. }
+        | ControlRequest::Take { key, .. } => Some(key),
+        ControlRequest::EndAdmission { .. }
+        | ControlRequest::AdmissionOf { .. }
+        | ControlRequest::AnswerOf { .. }
+        | ControlRequest::Pointer
+        | ControlRequest::Grants
+        | ControlRequest::MayRead { .. }
+        | ControlRequest::MayPropose { .. }
+        | ControlRequest::ProposalOf { .. }
+        | ControlRequest::AskDecision { .. } => None,
+    }
+}
+
+/// An app's door, as a host makes a machine's: production's own `UnderPolicy`, made once and asked under one state of
+/// grants after another, as a machine is once its node adopts each.
+#[derive(Debug)]
+struct Door(Option<UnderPolicy>);
+
+impl Door {
+    fn of(app: &App, serving_in: &ScopeHandle<AppScope>) -> Self {
+        Self(Some(UnderPolicy::of_the_host(&CedarDoors, app, serving_in)))
+    }
+
+    /// The door, deciding under these grants.
+    fn under(&mut self, authority: Authority) -> Option<&UnderPolicy> {
+        let under = self.0.take()?.under(authority);
+        Some(self.0.insert(under))
+    }
+}
+
+/// Why a node's log is no look at what its commits left: a fault changed its disk where it lay.
+fn damaged(node: u64) -> String {
+    format!("node {node}'s disk was changed by a fault where it lay, so its rows show nothing of what a commit left")
+}
+
 /// The longest log of this actor's app's control actor that any node serves: a node decides under grants it heard from
-/// that log, as far as it had come.
-fn control_log_of(seen: &Observed<'_>, actor: &ScopeHandle<ActorScope>) -> Result<Vec<CommitRecord>, String> {
+/// that log, as far as it had come. `Err` if one of them doesn't read now, or lies on a disk a fault damaged, so the
+/// longest isn't known.
+fn control_log_of(seen: &dyn Sees, actor: &ScopeHandle<ActorScope>) -> Result<Vec<CommitRecord>, String> {
     let app = actor.app().app_key_prefix();
     let is_its_control = |name: &String| {
         matches!(mint_running(name), Ok(RunningScope::Actor(other))
@@ -241,6 +384,9 @@ fn control_log_of(seen: &Observed<'_>, actor: &ScopeHandle<ActorScope>) -> Resul
     let mut longest = Vec::new();
     for node in seen.nodes() {
         for control in seen.held(node).into_iter().filter(is_its_control) {
+            if seen.disk_damaged(node) {
+                return Err(damaged(node));
+            }
             if let Some(log) = seen.served_log(node, &control)?
                 && log.len() > longest.len()
             {
@@ -309,7 +455,7 @@ impl<'a> Asked<'a> {
         log: &[CommitRecord],
         now_ms: u64,
     ) -> Option<Self> {
-        let declared = app.action(&request.action)?;
+        let declared = app.action(&request.set, &request.action)?;
         let now = Time(Int::from_i128(i128::from(now_ms)));
         let one = move_of(app, request, declared, Cause::Request, &now).ok()?;
         let mut stood: BTreeMap<(Name, OpaqueId), BTreeMap<Name, Value>> = BTreeMap::new();

@@ -108,6 +108,7 @@ fn timer(called: &str, after: i128, fires: &str) -> Timer {
 /// The actions this app has in place of the orders' own, or beside them.
 fn actions_that_fire() -> Vec<Action> {
     let tell = FollowOn::Message {
+        record: name("Shipment"),
         action: name("Told"),
         to: Expr::Literal(shipment()),
         input: Default::default(),

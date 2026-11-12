@@ -18,7 +18,7 @@ use temper_ir::kinds::action::{Action, Effect, Sources, Target};
 use temper_ir::kinds::expr::{BinaryOp, CalendarPart, Context, Expr, ManyOp, UnaryOp};
 use temper_ir::kinds::message::{Import, PinnedContract};
 use temper_ir::kinds::policy::{
-    ActionRef, AppPart, Decision, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement, What, Who,
+    ActionRef, AppChange, AppPart, Decision, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement, What, Who,
 };
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::{Field, Record, Stamp};
@@ -26,8 +26,8 @@ use temper_ir::limits::{Bytes, Count, Milliseconds, POLICY_WORK};
 use temper_ir::schema::{InputKey, InputSchema, InputSource, ServerSource};
 use temper_ir::values::{Blob, Int, Name, OpaqueId, Time, Type, Value};
 use temper_kernel::policy::{
-    ActingFor, Authority, HeldGrant, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer, ReadRequest,
-    RequestPrincipal, RequestResource,
+    ActingFor, Authority, ChangeRequest, HeldGrant, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer,
+    ReadRequest, RequestPrincipal, RequestResource,
 };
 use temper_policy::CedarDoor;
 
@@ -48,11 +48,38 @@ const TITLE: &str = "title";
 const SECRET: &str = "secret";
 const STAFF: &str = "staff";
 const REVIEWER: &str = "reviewer";
+/// A role the app declares that reads its grants and its vault's keys, where its owners once did (decision 191 (l)).
+const KEEPER: &str = "keeper";
 const PARTNER: &str = "partner";
 const PARTNER_ID: &str = "partner-app";
 const OWNED: &str = "NoteOwned";
 /// What the library names of what the kernel keeps for an app.
-const PARTS: [AppPart; 4] = [AppPart::Grants, AppPart::EventStream, AppPart::PendingWork, AppPart::VaultKeys];
+const PARTS: [AppPart; 6] = [
+    AppPart::Grants,
+    AppPart::EventStream,
+    AppPart::PendingWork,
+    AppPart::VaultKeys,
+    AppPart::Status,
+    AppPart::Commits,
+];
+/// What the library names of what the kernel keeps for an app that the whole-form fixture names no statement on, each by
+/// the word a spec writes it with: a statement on each is written into its policy, as on each change.
+const WRITTEN_PARTS: [(&str, AppPart); 2] = [("AppStatus", AppPart::Status), ("AppCommits", AppPart::Commits)];
+/// What the library names of the changes to an app, each by the word a spec writes it with.
+const CHANGES: [(&str, AppChange); 12] = [
+    ("AppPropose", AppChange::Propose),
+    ("AppDeploy", AppChange::Deploy),
+    ("AppGiveGrant", AppChange::GiveGrant),
+    ("AppTakeGrant", AppChange::TakeGrant),
+    ("AppReadProposals", AppChange::ReadProposals),
+    ("AppSetApprover", AppChange::SetApprover),
+    ("AppSetEnvelope", AppChange::SetEnvelope),
+    ("AppSetStandingPolicy", AppChange::SetStandingPolicy),
+    ("AppHold", AppChange::Hold),
+    ("AppRename", AppChange::Rename),
+    ("AppDelete", AppChange::Delete),
+    ("AppWriteVaultKey", AppChange::WriteVaultKey),
+];
 
 fn name(text: &str) -> Name {
     Name::parse(text).expect("a name in this fixture is a name")
@@ -178,6 +205,15 @@ fn part(decision: Decision, who: Who, of: AppPart) -> Statement {
     }
 }
 
+fn change(decision: Decision, who: Who, of: AppChange) -> Statement {
+    Statement {
+        decision,
+        who,
+        what: What::ChangesOfApp(of),
+        condition: None,
+    }
+}
+
 fn only(fields: &[&str]) -> ReadFields {
     ReadFields::Only(fields.iter().map(|field| name(field)).collect())
 }
@@ -198,6 +234,10 @@ fn reviewer() -> Who {
     Who::Role(RoleRef(name(REVIEWER)))
 }
 
+fn keeper() -> Who {
+    Who::Role(RoleRef(name(KEEPER)))
+}
+
 fn partner() -> Who {
     Who::ImportedApp(name(PARTNER))
 }
@@ -205,7 +245,8 @@ fn partner() -> Who {
 fn statements() -> Vec<Statement> {
     use Decision::{Forbid, Permit};
     let label_is_ok = equal(Expr::Input(name(KEY)), literal(text("ok")));
-    vec![
+    let every_change = CHANGES.map(|(_, of)| change(Permit, person_kind(), of));
+    let mut all = vec![
         moves(Permit, person_kind(), NOTE, &[OPEN], None),
         moves(Permit, person_kind(), NOTE, &[STAMP], Some(Expr::CausedBy(Cause::Request))),
         moves(Permit, partner(), NOTE, &[STAMP], None),
@@ -224,7 +265,11 @@ fn statements() -> Vec<Statement> {
         part(Permit, reviewer(), AppPart::VaultKeys),
         part(Forbid, reviewer(), AppPart::VaultKeys),
         part(Permit, Who::Owners, AppPart::VaultKeys),
-    ]
+        part(Permit, keeper(), AppPart::Grants),
+        part(Permit, keeper(), AppPart::VaultKeys),
+    ];
+    all.extend(every_change);
+    all
 }
 
 /// The app the loader admits, and the door decides under.
@@ -264,7 +309,7 @@ fn app() -> App {
         converters: vec![],
         policy: Policy {
             groups: vec![name(STAFF)],
-            roles: vec![name(REVIEWER)],
+            roles: vec![name(REVIEWER), name(KEEPER)],
             statements: statements(),
         },
         limits: vec![],
@@ -336,6 +381,17 @@ fn the_loader(broken: &mut Vec<String>) {
             other => broken.push(format!("a condition on the app's {of:?}: {other:?}")),
         }
     }
+    // Nor has a statement about a change to the app.
+    for (_, of) in CHANGES {
+        let with_a_condition = Statement {
+            condition: Some(Expr::CausedBy(Cause::Request)),
+            ..change(Permit, person_kind(), of)
+        };
+        match check_app(&with(with_a_condition), &CEILINGS) {
+            Err(refusal) if refusal.problem == Problem::ConditionOnAppPart && refusal.within == of.name() => {}
+            other => broken.push(format!("a condition on the change {of:?}: {other:?}")),
+        }
+    }
     // The one spelling: nothing but a plain name can be an action's name at all.
     for spelled in ["Note.NoteStamp", "Action::\"NoteStamp\"", "App::Action::NoteStamp", "Note Stamp", ""] {
         if Name::parse(spelled).is_ok() {
@@ -363,13 +419,56 @@ fn the_library(broken: &mut Vec<String>) {
             return;
         }
     };
-    for of in PARTS {
+    let in_the_fixture = PARTS.into_iter().filter(|of| !WRITTEN_PARTS.iter().any(|(_, written)| written == of));
+    for of in in_the_fixture {
         if !policy.statements.iter().any(|one| one.what == What::ReadsOfApp(of)) {
             broken.push(format!("a spec's statement on the app's {of:?} does not reach the IR"));
         }
     }
     if !policy.statements.iter().any(|one| one.who == Who::Owners) {
         broken.push("a spec's statement for the app's owners does not reach the IR".to_owned());
+    }
+    // The whole-form fixture names no change to the app, nor some parts of it, so a statement on each is written into its
+    // policy here.
+    let last = "    { decide: Permit, who: AppOwners, what: ReadsOfApp(AppVaultKeys), when: Always },\n";
+    let statement = |word: &str| {
+        format!("    {{ decide: Permit, who: HasRole(\"manager\"), what: ChangesOfApp({word}), when: Always }},\n")
+    };
+    let part_statement =
+        |word: &str| format!("    {{ decide: Permit, who: HasRole(\"manager\"), what: ReadsOfApp({word}), when: Always }},\n");
+    let mut written: String = CHANGES.iter().map(|(word, _)| statement(word)).collect();
+    written.extend(WRITTEN_PARTS.iter().map(|(word, _)| part_statement(word)));
+    if spec.matches(last).count() != 1 {
+        broken.push("the whole-form fixture's last statement is not where this writes the changes".to_owned());
+        return;
+    }
+    let with_changes = spec.replace(last, &format!("{last}{written}"));
+    let bundle = [file("shop.qnt", &with_changes), file("score.rs", &score), file("charge.rs", &charge)];
+    let policy = match load(&bundle, &CEILINGS) {
+        Ok(admitted) => admitted.ir.policy,
+        Err(refusal) => {
+            broken.push(format!("the whole-form fixture with a statement on each change does not load: {refusal:?}"));
+            return;
+        }
+    };
+    let manager = Who::Role(RoleRef(name("manager")));
+    for (word, of) in CHANGES {
+        let reached = policy
+            .statements
+            .iter()
+            .any(|one| one.what == What::ChangesOfApp(of) && one.who == manager && one.condition.is_none());
+        if !reached {
+            broken.push(format!("a spec's statement on the change {word} does not reach the IR as {of:?}"));
+        }
+    }
+    for (word, of) in WRITTEN_PARTS {
+        let reached = policy
+            .statements
+            .iter()
+            .any(|one| one.what == What::ReadsOfApp(of) && one.who == manager && one.condition.is_none());
+        if !reached {
+            broken.push(format!("a spec's statement on the app's {word} does not reach the IR as {of:?}"));
+        }
     }
 }
 
@@ -388,6 +487,10 @@ fn the_grants() -> Authority {
         HeldGrant {
             holder: id("carol"),
             gives: temper_ir::kinds::policy::Grantable::Role(RoleRef(name(REVIEWER))),
+        },
+        HeldGrant {
+            holder: id("ivy"),
+            gives: temper_ir::kinds::policy::Grantable::Role(RoleRef(name(KEEPER))),
         },
     ])
 }
@@ -429,6 +532,7 @@ fn request(who: &Principal, groups: &[&str], roles: &[&str], action: &str, input
         acting_for: who.acting_for().map_or(ActingFor::NoPerson, |one| ActingFor::Person(one.clone())),
         cause: Cause::Request,
         now: at_noon(),
+        set: name(NOTE),
         action: ActionRef(name(action)),
         resource: note(),
         input: input.into_iter().map(|(key, value)| (name(key), value)).collect(),
@@ -473,6 +577,14 @@ fn moves_decide(broken: &mut Vec<String>) {
     an_owner.principal.owner = true;
     if door.decide(&an_owner) != PolicyAnswer::Permit {
         broken.push("a move for the app's owners was refused to an owner".to_owned());
+    }
+    // A permit on every change to the app lets no move through, an action named as a change is named included.
+    for (_, of) in CHANGES {
+        let named = of.name();
+        let answered = door.decide(&request(&alice, &[], &[], named.as_str(), vec![]));
+        if answered != PolicyAnswer::Refuse {
+            broken.push(format!("a move of an action named {} answered {answered:?}", named.as_str()));
+        }
     }
     // A spelling of the action that names no statement's action decides nothing: Name is all an action's id is.
     for spelled in ["Stamp", "Note_NoteStamp", "notestamp", "NOTESTAMP", "NoteStamp_"] {
@@ -580,13 +692,18 @@ fn parts_decide(broken: &mut Vec<String>) {
     let door = CedarDoor::new(&app(), POLICY_WORK.value());
     let asked = |who: &str, of: AppPart| PartRequest::for_part(&person(who), Cause::Request, at_noon(), of, &authority);
     let list = [
-        ("an owner reads the grants", "dave", AppPart::Grants, Permit),
+        // No kernel rule makes anyone an owner (decision 191 (l)): an ownership grant gives nothing, and a statement for
+        // the app's owners matches no one.
+        ("an ownership grant reads no grants", "dave", AppPart::Grants, Refuse),
         ("someone else does not", "alice", AppPart::Grants, Refuse),
         ("a group from a grant reads the event stream", "bob", AppPart::EventStream, Permit),
-        ("an owner has no group", "dave", AppPart::EventStream, Refuse),
+        ("an ownership grant gives no group", "dave", AppPart::EventStream, Refuse),
         ("a role from a grant reads the pending work", "carol", AppPart::PendingWork, Permit),
-        ("an owner reads the vault's keys", "dave", AppPart::VaultKeys, Permit),
+        ("an ownership grant reads no vault keys", "dave", AppPart::VaultKeys, Refuse),
         ("a forbid wins for a role", "carol", AppPart::VaultKeys, Refuse),
+        ("a role from a grant reads the grants", "ivy", AppPart::Grants, Permit),
+        ("a role from a grant reads the vault's keys", "ivy", AppPart::VaultKeys, Permit),
+        ("a role reads only the parts it is given", "ivy", AppPart::EventStream, Refuse),
     ];
     for (said, who, of, must) in list {
         let answered = door.part_readable(&asked(who, of));
@@ -597,6 +714,79 @@ fn parts_decide(broken: &mut Vec<String>) {
     let tight = CedarDoor::new(&app(), Count(1));
     if !matches!(tight.part_readable(&asked("dave", AppPart::Grants)), PolicyAnswer::EngineError { .. }) {
         broken.push("a read of a part past its budget was decided".to_owned());
+    }
+}
+
+/// The library's built-in statements sit under every app's own (S-POLICY-09): on an app of no statement the platform
+/// gives and takes grants, deletes it, holds it, reads its status and writes its vault keys, a person writes a per-user
+/// key whose user is themselves, and no one makes any other change; a forbid of the app's overrides a built-in; a change
+/// the app's own statement permits goes through; and past its budget nothing is decided.
+fn changes_decide(broken: &mut Vec<String>) {
+    use PolicyAnswer::{Permit, Refuse};
+    let authority = Authority::default();
+    let platform = Principal::verified(CallerKind::Platform, id("platform"), None);
+    let alice = person("alice");
+    let asked = |who: &Principal, of: AppChange| ChangeRequest::for_change(who, Cause::Request, at_noon(), of, &authority);
+    let mut bare = app();
+    bare.policy.statements = Vec::new();
+    let door = CedarDoor::new(&bare, POLICY_WORK.value());
+    // In CHANGES' order: the platform gives and takes grants, holds, deletes and writes a vault key, and makes no other
+    // change.
+    let by_the_platform = [Refuse, Refuse, Permit, Permit, Refuse, Refuse, Refuse, Refuse, Permit, Refuse, Permit, Permit];
+    for ((_, of), must) in CHANGES.into_iter().zip(by_the_platform) {
+        let answered = door.change_permitted(&asked(&platform, of));
+        if answered != must {
+            broken.push(format!("on an app of no statement, the platform's {of:?}: it answered {answered:?}"));
+        }
+        let answered = door.change_permitted(&asked(&alice, of));
+        if answered != Refuse {
+            broken.push(format!("on an app of no statement, a person's {of:?}: it answered {answered:?}"));
+        }
+    }
+    let status = |who: &Principal| PartRequest::for_part(who, Cause::Request, at_noon(), AppPart::Status, &authority);
+    for (said, who, must) in [("the platform", &platform, Permit), ("a person", &alice, Refuse)] {
+        let answered = door.part_readable(&status(who));
+        if answered != must {
+            broken.push(format!("on an app of no statement, {said} reads its status: it answered {answered:?}"));
+        }
+    }
+    // A person's own per-user key: the built-in lets it through where no statement decides it, for a person alone, and a
+    // forbid of the app's stops it.
+    let own = |who: &Principal| asked(who, AppChange::WriteVaultKey).of_own_key();
+    let agent = Principal::verified_agent(id("an-agent"), id("alice"), None);
+    for (said, request, must) in [
+        ("a person's own per-user key", own(&alice), Permit),
+        ("an agent's own per-user key", own(&agent), Refuse),
+        ("the platform's, as its own key", own(&platform), Permit),
+    ] {
+        let answered = door.change_permitted(&request);
+        if answered != must {
+            broken.push(format!("on an app of no statement, {said}: it answered {answered:?}"));
+        }
+    }
+    let mut no_keys = app();
+    no_keys.policy.statements = vec![change(Decision::Forbid, person_kind(), AppChange::WriteVaultKey)];
+    let answered = CedarDoor::new(&no_keys, POLICY_WORK.value()).change_permitted(&own(&alice));
+    if answered != Refuse {
+        broken.push(format!("an app's forbid of a person's key writes, on their own per-user key: it answered {answered:?}"));
+    }
+    let mut forbids = app();
+    forbids.policy.statements = vec![change(Decision::Forbid, Who::Caller(CallerKind::Platform), AppChange::Delete)];
+    let answered = CedarDoor::new(&forbids, POLICY_WORK.value()).change_permitted(&asked(&platform, AppChange::Delete));
+    if answered != Refuse {
+        broken.push(format!("an app's forbid of the platform's delete: it answered {answered:?}"));
+    }
+    let every = CedarDoor::new(&app(), POLICY_WORK.value());
+    for (word, of) in CHANGES {
+        let answered = every.change_permitted(&asked(&alice, of));
+        if answered != Permit {
+            broken.push(format!("a person, under the app's own permit of {word}: it answered {answered:?}"));
+        }
+    }
+    let tight = CedarDoor::new(&bare, Count(1));
+    let answered = tight.change_permitted(&asked(&platform, AppChange::Delete));
+    if !matches!(answered, PolicyAnswer::EngineError { .. }) {
+        broken.push(format!("a change past its budget was decided: {answered:?}"));
     }
 }
 
@@ -872,6 +1062,7 @@ fn main() -> ExitCode {
     reads_decide(&mut broken);
     reads_by_an_agents_kind(&mut broken);
     parts_decide(&mut broken);
+    changes_decide(&mut broken);
     conditions(&mut broken);
     if broken.is_empty() {
         println!("policy-typed fixtures: ok");

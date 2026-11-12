@@ -167,7 +167,7 @@ fn read_of(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64, record: &str)
 }
 
 fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), Failure> {
-    let open = scripted_on(DESK_ACTOR, DESK, "open_desk", vec![], "script-open");
+    let open = scripted_on(DESK_ACTOR, DESK, "Desk", "open_desk", vec![], "script-open");
     let reply = ask(sim, run, seed, &open)?;
     committed(sim, seed, "open_desk", &reply)?;
     let to_desk = Value::Id {
@@ -180,6 +180,7 @@ fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), 
         let send = scripted_on(
             &format!("{record}-{SHARED}"),
             SHARED,
+            record,
             action,
             vec![("desk".to_owned(), to_desk.clone())],
             ONE_KEY,

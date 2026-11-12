@@ -21,7 +21,7 @@ pub const PEOPLE: [Person; 2] = [ANN, BOB];
 pub const IDS: [Id; 2] = [1, 2];
 pub const CODES: [Code; 2] = [0, 1];
 pub const TENANTS: [u8; 2] = [0, 1];
-const OFFERED: [Level; 3] = [Level::Reader, Level::RoleCalledOwner, Level::Owner]; // A plain writer acts as the middle one.
+const OFFERED: [Level; 3] = [Level::Reader, Level::RoleCalledOwner, Level::Changer]; // A plain writer acts as the middle one.
 const ANY: u8 = u8::MAX; // What a key holds where a removed rule left its scope out.
 
 /// Where an id sits in an app's two orders or timers.
@@ -57,8 +57,8 @@ impl App {
             App::new(other, 2),
         ]
     }
-    /// Ann installed each tenant's app A, and Bob its app B.
-    pub fn first_owner(self) -> Person {
+    /// Ann made each tenant's app A, and Bob its app B. Each holds the app's changing role from the install.
+    pub fn maker(self) -> Person {
         if self.n == 0 { ANN } else { BOB }
     }
 }
@@ -67,8 +67,10 @@ impl App {
 pub enum Level {
     Reader,
     Writer,
-    RoleCalledOwner, // A role an app happens to call owner: to the kernel, a writer (S-POLICY-09).
-    Owner,
+    RoleCalledOwner, // A role an app happens to call owner, which these apps' statements treat as a writer (S-POLICY-09).
+    /// The role these apps' statements let change the app: grant, revoke, deploy and delete. No kernel rule names it
+    /// (S-POLICY-09, decision 191 (l)); UniKon's ports call theirs owner.
+    Changer,
 }
 
 /// Who a credential says is calling, or who a commit records. `tenant` comes from the verified issuer.
@@ -182,7 +184,7 @@ pub enum Op {
 }
 
 impl Op {
-    /// Before an app's first bundle it has no record types, so only its owners' moves work.
+    /// Before an app's first bundle it has no record types, so only the moves that change the app work.
     pub fn needs_a_bundle(self) -> bool {
         matches!(
             self,
@@ -216,7 +218,7 @@ pub enum Step {
         who: Who,
         token: Option<App>,
         tenant: u8,
-        named_owner: Option<Person>,
+        named_person: Option<Person>,
     },
     Fire {
         app: App,
@@ -249,10 +251,9 @@ pub enum Rule {
     ReadsNeedAGrant,
     WritesNeedAGrant,
     PlatformHasNoPermitOnRecords,
-    OnlyAnOwnerGrantMakesAnOwner,
-    TheLastOwnerStays,
+    NoKernelRuleKeysOnARoleCalledOwner,
     AnAppIsMadeOnlyForAPerson,
-    TheFirstOwnerIsItsMaker,
+    TheMakerComesFromTheCredential,
     MovesReadTheCurrentGrants,
     AnUpdateWritesOnlyItsOwnApp,
     AnImportRevealsNothingOfAnotherTenant,
@@ -395,8 +396,8 @@ impl Isolation {
     }
 
     fn permits(&self, who: Who, level: Option<Level>, op: Op) -> bool {
-        let owner_needs = if self.has(Rule::OnlyAnOwnerGrantMakesAnOwner) {
-            Level::Owner
+        let change_needs = if self.has(Rule::NoKernelRuleKeysOnARoleCalledOwner) {
+            Level::Changer
         } else {
             Level::RoleCalledOwner
         };
@@ -405,17 +406,12 @@ impl Isolation {
             Op::Create { .. } | Op::Update { .. } | Op::Arm { .. } | Op::Send { .. } => {
                 level >= Some(Level::Writer) || !self.has(Rule::WritesNeedAGrant)
             }
-            Op::Grant { .. } | Op::Revoke { .. } | Op::Deploy { .. } => level >= Some(owner_needs),
-            Op::Delete => who == Who::Platform || level >= Some(owner_needs),
+            // The library's built-ins let the platform give and take any role, as UniKon's control plane calls to give
+            // the changing role at an install and again once no one holds it (S-POLICY-09, decision 192 (d)).
+            Op::Grant { .. } | Op::Revoke { .. } => who == Who::Platform || level >= Some(change_needs),
+            Op::Deploy { .. } => level >= Some(change_needs),
+            Op::Delete => who == Who::Platform || level >= Some(change_needs),
         }
-    }
-
-    /// True if changing this person's grant to `new` would leave the app with no owner (S-POLICY-09).
-    fn leaves_no_owner(&self, w: &World, app: App, person: Person, new: Option<Level>) -> bool {
-        let another_owner = PEOPLE
-            .iter()
-            .any(|&p| p != person && self.level_of(w, app, p) == Some(Level::Owner));
-        self.has(Rule::TheLastOwnerStays) && !another_owner && new != Some(Level::Owner)
     }
 
     /// The one door. Everything a call may do is decided here, and nothing is written.
@@ -443,6 +439,11 @@ impl Isolation {
         if bundle.is_none() && op.needs_a_bundle() {
             return Refused;
         }
+        // A grant names a role a bundle declares (S-POLICY-03), so before its first bundle the platform gives nothing and only
+        // the maker's install holds anything (S-POLICY-09, B1).
+        if who == Who::Platform && matches!(op, Op::Grant { .. } | Op::Revoke { .. }) && bundle.is_none() {
+            return Refused;
+        }
         let order = |id: Id| w.orders.get(&self.key(Kind::Order, app, id));
         match op {
             Op::Read { id } => order(id).map_or(NotFound, |o| Value(*o)),
@@ -464,10 +465,8 @@ impl Isolation {
                     !declared || (self.has(Rule::TheSenderChecksItsTarget) && self.status(w, to) != Status::Served),
                 )
             }
-            Op::Grant { person, level } => refuse_if(self.leaves_no_owner(w, app, person, Some(level))),
-            Op::Revoke { person } => {
-                refuse_if(self.level_of(w, app, person).is_none() || self.leaves_no_owner(w, app, person, None))
-            }
+            Op::Grant { .. } => Done,
+            Op::Revoke { person } => refuse_if(self.level_of(w, app, person).is_none()),
             Op::Deploy { target: Some(t) } => {
                 let elsewhere = t.tenant != app.tenant;
                 if elsewhere
@@ -580,11 +579,11 @@ impl Isolation {
     }
 
     /// A person makes an app, with a fresh id no caller chooses (S-TENANT-09).
-    fn create_app(&self, w: &mut World, who: Who, token: Option<App>, tenant: u8, named_owner: Option<Person>) {
+    fn create_app(&self, w: &mut World, who: Who, token: Option<App>, tenant: u8, named_person: Option<Person>) {
         let by_the_door =
             self.has(Rule::DoorTakesTheTenantFromTheCredential) && who.tenant().is_some_and(|t| t != tenant);
         let by_the_rule = self.has(Rule::AnAppIsMadeOnlyForAPerson) && (who.person().is_none() || token.is_some());
-        let named = self.has(Rule::TheFirstOwnerIsItsMaker) && named_owner.is_some();
+        let named = self.has(Rule::TheMakerComesFromTheCredential) && named_person.is_some();
         if by_the_door || by_the_rule || named {
             return;
         }
@@ -596,17 +595,19 @@ impl Isolation {
         };
         w.registry.insert(self.key(Kind::Registry, app, 0), false);
         w.data_keys.insert(self.key(Kind::DataKey, app, 0));
+        // The install, as one step: the maker brings the first bundle (S-POLICY-09, B1) and UniKon's control plane, as the
+        // platform, gives the maker the role these apps' statements let change the app. Here the maker holds it at once.
         let maker = who.person();
-        let owner = if self.has(Rule::TheFirstOwnerIsItsMaker) {
+        let changer = if self.has(Rule::TheMakerComesFromTheCredential) {
             maker
         } else {
-            named_owner.or(maker.map(|p| 1 - p))
+            named_person.or(maker.map(|p| 1 - p))
         };
-        if let Some(person) = owner {
+        if let Some(person) = changer {
             w.grants.insert(
                 self.key(Kind::Grant, app, person),
                 Grant {
-                    level: Level::Owner,
+                    level: Level::Changer,
                     revoked: false,
                 },
             );
@@ -790,13 +791,13 @@ impl Model for Isolation {
     fn init_states(&self) -> Vec<State> {
         let mut w = World::default();
         for app in App::starting() {
-            let owner = app.first_owner();
+            let maker = app.maker();
             w.registry.insert(self.key(Kind::Registry, app, 0), false);
             w.data_keys.insert(self.key(Kind::DataKey, app, 0));
             w.grants.insert(
-                self.key(Kind::Grant, app, owner),
+                self.key(Kind::Grant, app, maker),
                 Grant {
-                    level: Level::Owner,
+                    level: Level::Changer,
                     revoked: false,
                 },
             );
@@ -804,7 +805,7 @@ impl Model for Isolation {
                 &mut w,
                 Who::Person {
                     tenant: app.tenant,
-                    person: owner,
+                    person: maker,
                 },
                 app,
                 Op::Create { id: 1, code: 0 },
@@ -836,12 +837,12 @@ impl Model for Isolation {
         );
         for (who, token) in Self::callers() {
             for tenant in TENANTS {
-                for named_owner in [None, Some(ANN), Some(BOB)] {
+                for named_person in [None, Some(ANN), Some(BOB)] {
                     out.push(Step::CreateApp {
                         who,
                         token,
                         tenant,
-                        named_owner,
+                        named_person,
                     });
                 }
             }
@@ -867,10 +868,10 @@ impl Model for Isolation {
                 who,
                 token,
                 tenant,
-                named_owner,
+                named_person,
             } => {
-                self.create_app(&mut t.real, who, token, tenant, named_owner);
-                t.truth.create_app(who, token, tenant, named_owner);
+                self.create_app(&mut t.real, who, token, tenant, named_person);
+                t.truth.create_app(who, token, tenant, named_person);
             }
             Step::Fire { app, id } => {
                 self.fire(&mut t.real, app, id);
