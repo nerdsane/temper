@@ -262,9 +262,32 @@ impl Place {
 /// app's policy may refuse.
 #[must_use]
 pub fn caller(tenant: u128, kind: CallerKind) -> Principal {
-    let id = OpaqueId::new(format!("{}-of-t{tenant}", kind_word(kind)));
-    let person = matches!(kind, CallerKind::Person | CallerKind::AgentForPerson).then(|| id.clone());
-    Principal::verified(kind, id, person)
+    caller_as(tenant, kind, 0)
+}
+
+/// The same, as one of the tenant's people by number: person 0 is its apps' maker. The number goes in the caller's id,
+/// so a request carries whose it is to a node's front (`person_in`), which signs it in as that person. An agent acts
+/// for that person, whose id is not its own (S-AUTH-08: it holds that person's grants and none by its own id).
+#[must_use]
+pub fn caller_as(tenant: u128, kind: CallerKind, person: usize) -> Principal {
+    let id = OpaqueId::new(format!("{}-{person}-of-t{tenant}", kind_word(kind)));
+    let acts_for = match kind {
+        CallerKind::Person => Some(id.clone()),
+        CallerKind::AgentForPerson => Some(OpaqueId::new(format!(
+            "{}-{person}-of-t{tenant}",
+            kind_word(CallerKind::Person)
+        ))),
+        CallerKind::App | CallerKind::Anonymous | CallerKind::Platform => None,
+    };
+    Principal::verified(kind, id, acts_for)
+}
+
+/// Which of its tenant's people a caller `caller_as` made is: 0, its apps' maker, for any other id.
+#[must_use]
+pub fn person_in(principal: &Principal) -> usize {
+    let id = principal.id().as_str();
+    let number = id.split_once('-').and_then(|(_, rest)| rest.split_once("-of-")).map(|(number, _)| number);
+    number.and_then(|number| number.parse().ok()).unwrap_or(0)
 }
 
 /// A word for a kind of caller, in its id.

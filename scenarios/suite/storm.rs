@@ -59,6 +59,13 @@ const FLYING: [usize; 4] = [1, 2, 4, 8];
 /// One caller in this many is not a person (an agent acting for one, or no one), whom the apps' policies may refuse, and
 /// one relay in this many names a desk of another tenant's: a storm draw.
 const ONE_IN: usize = 4;
+/// How many people each tenant has, each as likely: its app's maker, person 0, and those it lets in: a storm draw.
+const PEOPLE: [usize; 2] = [2, 3];
+/// One grant step in this many asks for a role, which neither of the storm's apps declares, so it is refused as no grant
+/// its bundle can give; the rest an approver, which a bundle need not declare: a storm draw.
+const ROLE_ONE_IN: usize = 4;
+/// The role a grant step asks for, which no app of the storm's declares: a name, not a bound.
+const UNDECLARED_ROLE: &str = "reader";
 
 /// The record types the storm's moves name.
 const COUNTER_SET: &str = "Counter";
@@ -83,14 +90,17 @@ enum Kind {
     /// The next proposal of a made app's bundle that has not yet gone through. With none left it is a step of the
     /// seed's schedule.
     Deploy,
+    /// The platform gives a grant on an installed app to one of its tenant's people, or takes one (`Run::a_grant`).
+    Grant,
 }
 
-/// How often a storm draws each kind, out of 11,000, before its seed scales the mix: a storm draw.
-const KINDS: [(Kind, u32); 4] = [
+/// How often a storm draws each kind, out of 11,500, before its seed scales the mix: a storm draw.
+const KINDS: [(Kind, u32); 5] = [
     (Kind::Request, 2_000),
     (Kind::Schedule, 8_000),
     (Kind::Install, 500),
     (Kind::Deploy, 500),
+    (Kind::Grant, 500),
 ];
 /// What a seed multiplies a kind's weight by, each as likely: a storm draw.
 const SCALES: [u32; 3] = [1, 2, 4];
@@ -109,6 +119,8 @@ pub struct Swarm {
     pub tenants: usize,
     /// How many of the storm's own requests its callers have in flight at once at most.
     pub flying: usize,
+    /// How many people each tenant has, its apps' maker among them.
+    pub people: usize,
     kinds: Vec<(Kind, u32)>,
 }
 
@@ -135,6 +147,8 @@ impl Swarm {
             .map(|(kind, weight)| (*kind, weight.saturating_mul(SCALES[draw.choose(SCALES.len())])))
             .collect();
         let setup = STEPS[draw.choose(STEPS.len())];
+        // Drawn last, so no draw before it moves.
+        let people = PEOPLE[draw.choose(PEOPLE.len())];
         // A stream of its own, so every draw before it is as it was.
         let flying = FLYING[Schedule::stream(seed, "suite storm flying").choose(FLYING.len())];
         Self {
@@ -145,6 +159,7 @@ impl Swarm {
             records,
             tenants,
             flying,
+            people,
             kinds,
         }
     }
@@ -389,6 +404,12 @@ pub struct Run {
     /// Each tenant the platform made through the front, and what was made in it.
     pub made: Vec<Made>,
     draw: Schedule,
+    /// Which of a tenant's people asks a storm move, on a stream of its own.
+    people_draw: Schedule,
+    /// What each grant step asks, on a stream of its own.
+    grants_draw: Schedule,
+    /// What the front has told the platform of each approver grant it gave or took, by app and person.
+    approvers: Vec<((Place, usize), Held)>,
     asked: u64,
     /// Each actor a caller has written to, with its app's place, its record's type and its id.
     written: Vec<(String, (Place, String, String))>,
@@ -482,6 +503,9 @@ impl Run {
             platform,
             made: vec![],
             draw: Schedule::stream(seed, "suite storm steps"),
+            people_draw: Schedule::stream(seed, "suite storm people"),
+            grants_draw: Schedule::stream(seed, "suite storm grants"),
+            approvers: vec![],
             asked: 0,
             written: vec![],
             places: vec![],
@@ -571,7 +595,7 @@ impl Run {
             }
         };
         let person = made.as_ref().map(|made| {
-            let subject = format!("person-of-{}", made.tenant);
+            let subject = person_of(0, &made.tenant);
             (made.issuer.clone(), AUDIENCE.to_owned(), subject)
         });
         let (path, signer, body) = match (is, made.as_ref(), person) {
@@ -711,8 +735,21 @@ impl Run {
         &mut self,
         path: &str,
         key: &str,
+        signer: &(Issuer, String, String),
+        body: &str,
+    ) -> Result<Option<temper_api::ApiAnswer>, Failure> {
+        self.at_a_door_refused_only_as(path, key, signer, body, &[])
+    }
+
+    /// The same, where a refusal with one of these codes is an answer the request may get, and any other still ends the
+    /// run.
+    fn at_a_door_refused_only_as(
+        &mut self,
+        path: &str,
+        key: &str,
         (issuer, audience, subject): &(Issuer, String, String),
         body: &str,
+        refusals: &[&str],
     ) -> Result<Option<temper_api::ApiAnswer>, Failure> {
         let first = self
             .swarm
@@ -731,6 +768,7 @@ impl Run {
             && !front::done(answer)
             && !front::under_way(answer)
             && !front::unavailable(answer)
+            && !front::said(answer, "code").is_some_and(|code| refusals.contains(&code.as_str()))
         {
             return Err(self.failed(format!(
                 "POST {path} was refused: {} {}",
@@ -898,7 +936,7 @@ impl Run {
         };
         // Who asks, as the door will verify them: a person by a credential its tenant's issuer signs, an agent for one by
         // the same given to a program, and no one by none.
-        let subject = format!("person-of-{}", made.tenant);
+        let subject = person_of(apps::person_in(&asked.principal), &made.tenant);
         let signer = Signer {
             issuer: made.issuer.clone(),
             audience: AUDIENCE.to_owned(),
@@ -1224,6 +1262,7 @@ impl Run {
             Kind::Schedule => self.steps(1)?,
             Kind::Install => self.install_next(|is| !matches!(is, Install::Deploy(..)))?,
             Kind::Deploy => self.install_next(|is| matches!(is, Install::Deploy(..)))?,
+            Kind::Grant => self.a_grant()?,
         }
         Ok(())
     }
@@ -1243,7 +1282,8 @@ impl Run {
         } else {
             CallerKind::Person
         };
-        let principal = apps::caller(tenant.counter.or(tenant.relay).or(tenant.pager)?.tenant, kind);
+        let person = self.people_draw.choose(self.swarm.people.max(1));
+        let principal = apps::caller_as(tenant.counter.or(tenant.relay).or(tenant.pager)?.tenant, kind, person);
         // A caller asks a move of an app its tenant has installed.
         let moves: Vec<usize> = [
             (tenant.counter, [0, 1, 2].as_slice()),
@@ -1303,6 +1343,76 @@ impl Run {
     }
 
     /// One of the storm's tenants, each as likely.
+    /// The platform gives a grant on one of a tenant's installed apps to one of that tenant's people, or takes one, through
+    /// a node's front (`POST /tenants/<tenant>/apps/<app>/grants`, and its `/take`; S-POLICY-09, S-POLICY-10), its choices
+    /// on a stream of its own. It asks for an approver, which a bundle need not declare, or now and then for a role
+    /// neither app declares, which must be refused as no grant its bundle can give. What the front tells it is held to
+    /// what it told before: an approver given is held until it is taken, a take of one held goes through, a take of one
+    /// not held is refused as no such grant, and a give or take the front told nothing of leaves it unknown until the
+    /// next answer. No grant changes a decision of the storm's apps, whose policies let every person move: this holds
+    /// the grants themselves, written and answered under the seed's faults, and nothing of their effect until an app
+    /// that declares roles joins the storm.
+    fn a_grant(&mut self) -> Result<(), Failure> {
+        let at = self.grants_draw.choose(self.places.len().max(1));
+        let installed: Vec<Place> = self
+            .places
+            .get(at)
+            .map(|tenant| [tenant.counter, tenant.relay, tenant.pager].into_iter().flatten().collect())
+            .unwrap_or_default();
+        let Some(place) = installed.get(self.grants_draw.choose(installed.len().max(1))).copied() else {
+            return self.steps(1);
+        };
+        let Some((app, made)) = self.front_of(place).map(|(app, made)| (app, made.clone())) else {
+            return self.steps(1);
+        };
+        let person = self.grants_draw.choose(self.swarm.people.max(1));
+        let take = self.grants_draw.choose(2) == 0;
+        let role = self.grants_draw.choose(ROLE_ONE_IN) == 0;
+        let gives = if role {
+            format!(r#""role":"{UNDECLARED_ROLE}""#)
+        } else {
+            r#""approver":true"#.to_owned()
+        };
+        let body = format!(
+            r#"{{"issuer":"{}","subject":"{}",{gives}}}"#,
+            made.issuer.name,
+            person_of(person, &made.tenant)
+        );
+        let path = format!("/tenants/{}/apps/{app}/grants{}", made.tenant, if take { "/take" } else { "" });
+        let key = self.a_key();
+        let platform = (self.platform.clone(), "platform".to_owned(), "operator".to_owned());
+        let refusals = ["bad_grant", "no_such_grant", "no_such"];
+        let heard = self.at_a_door_refused_only_as(&path, &key, &platform, &body, &refusals)?;
+        let told = heard.as_ref().filter(|answer| !front::unavailable(answer));
+        let code = told.and_then(|answer| front::said(answer, "code"));
+        let at = (place, person);
+        let was = self.approvers.iter().find(|(of, _)| *of == at).map_or(Held::No, |(_, held)| *held);
+        let wrong = |why: &str| format!("POST {path} {body} was told {heard:?}, where {why}");
+        let now = match (role, take, told.map(front::done), code.as_deref(), was) {
+            // Nothing was told: whatever the platform asked may or may not have been done.
+            (_, _, None, _, _) if !role => Held::Unknown,
+            (_, _, None, _, held) => held,
+            // A role no bundle of these declares is never given, and so never there to take.
+            (true, false, Some(false), Some("bad_grant" | "no_such"), held)
+            | (true, true, Some(false), Some("bad_grant" | "no_such_grant" | "no_such"), held) => held,
+            (true, ..) => return Err(self.failed(wrong("no app of the storm's declares that role"))),
+            // An approver given is held.
+            (false, false, Some(true), _, _) => Held::Yes,
+            // A person no grant was ever told given for may be no one the tenant knows yet.
+            (false, false, Some(false), Some("no_such"), Held::No) => Held::No,
+            // A take of one held goes through, and of one not held is refused, and either may follow an unknown.
+            (false, true, Some(true), _, Held::Yes | Held::Unknown) => Held::No,
+            (false, true, Some(false), Some("no_such_grant"), Held::No | Held::Unknown) => Held::No,
+            (false, true, Some(false), Some("no_such"), Held::No) => Held::No,
+            (false, ..) => {
+                return Err(self.failed(wrong(&format!("the front had told the platform that grant was {was:?}"))));
+            }
+        };
+        self.approvers.retain(|(of, _)| *of != at);
+        self.approvers.push((at, now));
+        Ok(())
+    }
+
     fn a_tenant(&mut self) -> Option<Tenant> {
         let at = self.draw.choose(self.places.len().max(1));
         self.places.get(at).copied()
@@ -1359,6 +1469,22 @@ fn move_of(body: &[u8]) -> Option<MoveRequest> {
     AskedOfASet::from_bytes(body)
         .ok()
         .and_then(|asked| move_of(&asked.asked))
+}
+
+/// What the front has told the platform of a grant it gave or took.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Held {
+    /// Given, and not taken since.
+    Yes,
+    /// Never given, or taken since.
+    No,
+    /// The front told nothing of the last give or take.
+    Unknown,
+}
+
+/// The subject a tenant's person signs in as, the tenant by the id the API named it by: person 0 is its apps' maker.
+fn person_of(person: usize, tenant: &str) -> String {
+    format!("person-{person}-of-{tenant}")
 }
 
 /// The log position a move's 200 names (`"position": <n>`), as temper-api answers a receipt.
