@@ -5,8 +5,11 @@ use temper_ir::scope::{AppId, TenantId};
 use temper_ir::sorted::SortedMap;
 use temper_ir::values::{Name, Value};
 use temper_kernel::caller::platform_read;
+use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest};
 use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformRefusal, PlatformReply, app_in, field, tenant_in};
-use temper_kernel::status::{AppReading, AppServed, AppState, NodeCommit, NodeReport, cluster_is_durable, reading_of};
+use temper_kernel::status::{
+    AppReading, AppServed, AppState, NodeCommit, NodeReport, cluster_is_durable, holds_any_of, reading_of,
+};
 
 use crate::json::{object, quoted};
 use crate::refusal::{Status, answer, of_platform, unavailable};
@@ -147,10 +150,20 @@ impl Waiting {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pointing {
+    reading: Box<Reading>,
+    nodes: Vec<NodeReport>,
+    pointers: Vec<(String, u64)>,
+    left: Vec<String>,
+    asking: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StatusAt {
     Tenants(StatusAsked),
     AppsOf(TenantAsked),
     Reports(Box<Reading>),
+    Pointers(Box<Pointing>),
     Change(Waiting),
 }
 
@@ -159,7 +172,7 @@ impl StatusAt {
         match self {
             Self::Reports(_) => Some(NodeAsk::Reports),
             Self::Change(_) => Some(NodeAsk::Change),
-            Self::Tenants(_) | Self::AppsOf(_) => None,
+            Self::Tenants(_) | Self::AppsOf(_) | Self::Pointers(_) => None,
         }
     }
 }
@@ -276,12 +289,45 @@ fn heard_apps(mut at: TenantAsked, reply: Option<PlatformReply>) -> Turn {
 }
 
 pub fn heard(at: StatusAt, reply: Option<&[u8]>) -> Turn {
+    if let StatusAt::Pointers(pointing) = at {
+        return heard_pointer(pointing, reply.and_then(|bytes| ControlReply::from_bytes(bytes).ok()));
+    }
     let reply = reply.and_then(|bytes| PlatformReply::from_bytes(bytes).ok());
     match at {
         StatusAt::Tenants(asked) => heard_tenants(asked, reply),
         StatusAt::AppsOf(at) => heard_apps(at, reply),
-        StatusAt::Reports(_) | StatusAt::Change(_) => done(unavailable()),
+        StatusAt::Reports(_) | StatusAt::Pointers(_) | StatusAt::Change(_) => done(unavailable()),
     }
+}
+
+fn heard_pointer(mut pointing: Box<Pointing>, reply: Option<ControlReply>) -> Turn {
+    if let (Some(actors), Some(ControlReply::Pointer { position, .. })) = (pointing.asking.take(), reply) {
+        pointing.pointers.push((actors, position));
+    }
+    next_pointer(pointing)
+}
+
+fn next_pointer(mut pointing: Box<Pointing>) -> Turn {
+    let Some(actors) = pointing.left.pop() else {
+        return answered(&pointing.reading, &pointing.nodes, &pointing.pointers);
+    };
+    let Ok(body) = ControlRequest::Pointer.to_bytes() else {
+        return done(unavailable());
+    };
+    let control = format!("{actors}{CONTROL_ACTOR}");
+    pointing.asking = Some(actors);
+    status_ask(&control, body, StatusAt::Pointers(pointing))
+}
+
+fn read_apps(reading: &Reading) -> Vec<&ListedApp> {
+    match reading.asked.app {
+        Some(wanted) => reading.apps.iter().filter(|app| app.app == wanted).collect(),
+        None => reading.apps.iter().collect(),
+    }
+}
+
+fn held_by_none(actors: &str, nodes: &[NodeReport]) -> bool {
+    !nodes.iter().any(|node| holds_any_of(node, actors))
 }
 
 fn list_of(items: impl IntoIterator<Item = String>) -> String {
@@ -328,8 +374,16 @@ fn app_fields(app: &ListedApp, reading: &AppReading) -> Vec<(&'static str, Strin
     fields
 }
 
-fn fields_of_status(reading: &Reading, nodes: &[NodeReport]) -> Result<Vec<(&'static str, String)>, ApiAnswer> {
-    let read = |app: &ListedApp| app_fields(app, &reading_of(&app.actors, nodes));
+fn fields_of_status(
+    reading: &Reading,
+    nodes: &[NodeReport],
+    pointers: &[(String, u64)],
+) -> Result<Vec<(&'static str, String)>, ApiAnswer> {
+    let pointer_of = |app: &ListedApp| {
+        let named = pointers.iter().find(|(actors, _)| *actors == app.actors);
+        named.map(|(_, position)| *position)
+    };
+    let read = |app: &ListedApp| app_fields(app, &reading_of(&app.actors, nodes, pointer_of(app)));
     if let Some(wanted) = reading.asked.app {
         return match reading.apps.iter().find(|app| app.app == wanted) {
             Some(app) => Ok(read(app)),
@@ -372,7 +426,22 @@ fn waiting_on(reading: &Reading) -> Waiting {
 pub fn reported(reading: &Reading, nodes: &[NodeReport]) -> Turn {
     let mut nodes = nodes.to_vec();
     nodes.sort_by_key(|node| node.node);
-    let mut fields = match fields_of_status(reading, &nodes) {
+    let left = read_apps(reading)
+        .into_iter()
+        .filter(|app| held_by_none(&app.actors, &nodes))
+        .map(|app| app.actors.clone())
+        .collect();
+    next_pointer(Box::new(Pointing {
+        reading: Box::new(reading.clone()),
+        nodes,
+        pointers: Vec::new(),
+        left,
+        asking: None,
+    }))
+}
+
+fn answered(reading: &Reading, nodes: &[NodeReport], pointers: &[(String, u64)]) -> Turn {
+    let mut fields = match fields_of_status(reading, nodes, pointers) {
         Ok(fields) => fields,
         Err(refused) => return done(refused),
     };

@@ -234,8 +234,16 @@ fn served_on<'a>(node: &'a NodeReport, actors: &str) -> Option<&'a Serving> {
         .map(|app| &app.serving)
 }
 
-/// What every node's word comes to for the app each of whose actors' names starts with `actors`.
-pub fn reading_of<'a>(actors: &str, nodes: &'a [NodeReport]) -> AppReading {
+/// Whether this node holds any of the actors whose names start with `actors`.
+pub fn holds_any_of(node: &NodeReport, actors: &str) -> bool {
+    let held = |one: &ActorReport| one.actor.starts_with(actors) && !matches!(one.holding, Holding::NotHeld);
+    node.actors.iter().any(held)
+}
+
+/// What every node's word comes to for the app each of whose actors' names starts with `actors`, with what its control
+/// actor's pointer names, if that was asked (S-CLUSTER-07): with no node holding any of its actors, that is what the
+/// next to load one of them reads (S-EVOLVE-03).
+pub fn reading_of<'a>(actors: &str, nodes: &'a [NodeReport], pointer: Option<u64>) -> AppReading {
     let latest = latest_of(actors, nodes);
     let failed_actors = latest
         .iter()
@@ -247,10 +255,7 @@ pub fn reading_of<'a>(actors: &str, nodes: &'a [NodeReport]) -> AppReading {
             StartStatus::Starting | StartStatus::Ready { .. } => None,
         })
         .collect();
-    let holds_any = |node: &&NodeReport| {
-        let held = |one: &ActorReport| one.actor.starts_with(actors) && !matches!(one.holding, Holding::NotHeld);
-        node.actors.iter().any(held)
-    };
+    let holds_any = |node: &&NodeReport| holds_any_of(node, actors);
     let holders = nodes
         .iter()
         .filter(holds_any)
@@ -265,15 +270,15 @@ pub fn reading_of<'a>(actors: &str, nodes: &'a [NodeReport]) -> AppReading {
         .filter_map(served_by)
         .max_by_key(|serving| serving.control_position);
     let bundle = latest_served.map(|serving| serving.bundle.clone());
-    // Each node that holds any of its actors, by what it serves the app under; with none holding any, whatever the
-    // latest any node serves is what the next to load one of them reads.
+    // Each node that holds any of its actors, by what it serves the app under; with none holding any, what the next to
+    // load one of them reads: what its control actor's pointer names, or else whatever the latest any node serves.
     let held_under: Vec<Option<u64>> = nodes
         .iter()
         .filter(holds_any)
         .map(|node| served_by(node).map(|serving| serving.control_position))
         .collect();
     let adopted_through = if held_under.is_empty() {
-        latest_served.map(|serving| serving.control_position)
+        pointer.or_else(|| latest_served.map(|serving| serving.control_position))
     } else {
         let positions: Option<Vec<u64>> = held_under.into_iter().collect();
         positions.and_then(|positions| positions.into_iter().min())
