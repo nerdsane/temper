@@ -120,7 +120,12 @@ pub fn settle(run: &mut Run) -> Result<(), Failure> {
         })?;
     }
     let longest = longest_timer_ms(run).map_err(|why| broke(run, why))?;
-    let due_by = run.sim.world().wall_ms().saturating_add(longest).saturating_add(WIDEST_SKEW_MS);
+    let due_by = run
+        .sim
+        .world()
+        .wall_ms()
+        .saturating_add(longest)
+        .saturating_add(WIDEST_SKEW_MS);
     let unended = format!(
         "an arming live in its holder's log, due by the longest timer an app declares ({longest} ms) from here, had \
          neither fired nor been cancelled"
@@ -186,15 +191,16 @@ fn longest_timer_ms(run: &Run) -> Result<u64, String> {
 }
 
 /// No arming live in a log a node holds is due by `due_by`, on a clock with no skew, each node's log of each actor it
-/// holds read as it serves it. A log whose read fails now shows nothing ended, so it is read again.
+/// holds read as it serves it. A holder whose log does not read now, its read failed or no log of it shown (a handler
+/// has its database open), shows nothing ended, so it is read again; an arming due at a time that does not read as
+/// milliseconds is due at once (`live_armings_due`).
 fn none_due_by(seen: &Observed<'_>, due_by: u64) -> bool {
     seen.nodes().into_iter().all(|node| {
         seen.holding(node)
             .iter()
             .all(|actor| match seen.served_log(node, actor) {
                 Ok(Some(log)) => live_armings_due(&log).into_iter().all(|due| due > due_by),
-                Ok(None) => true,
-                Err(_) => false,
+                Ok(None) | Err(_) => false,
             })
     })
 }
