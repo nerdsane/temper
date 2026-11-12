@@ -138,6 +138,9 @@ fn is_authored(module: &Indexed<'_>) -> bool {
     !module.is_library
 }
 
+/// What a function says of one record, read as `Expr::This`, with its type, or where and why it is no one record's.
+type OneRecord = Result<(Name, Ir), (Span, Reason)>;
+
 /// A rule with no helper facts, proof steps or outline.
 fn plain_rule(name: Name, sentence: Sentence, form: RuleForm) -> Rule {
     Rule {
@@ -2504,7 +2507,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         index: usize,
         (table, function): (&'a Expr<'a>, &'a Expr<'a>),
         below: &Below,
-    ) -> Result<Result<(Name, Ir), (Span, Reason)>, Refusal> {
+    ) -> Result<OneRecord, Refusal> {
         let env: Env<'a> = Vec::new();
         let Held::Value(Lowered {
             shape: Shape::Table(record),

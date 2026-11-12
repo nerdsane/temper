@@ -247,7 +247,9 @@ pub fn judge_rules_under(
         let mut bounds = Vec::new();
         if let RuleForm::RecordLiveness { record, .. } = &rule.form {
             let record = record.as_str();
-            bounds.push(Bound::Printed(format!("the search follows one {record}: a state that holds two is read as answered")));
+            bounds.push(Bound::Printed(format!(
+                "the search follows one {record}: a state that holds two is read as answered"
+            )));
         }
         let basis = Basis::today(solver.clone(), this_checker(), Vec::new(), bounds);
         let run = matches!(facts.exploration, Exploration::FoundARun).then(|| said_by(searched));
