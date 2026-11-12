@@ -1,11 +1,12 @@
 //! The apps a storm loads, each through production's one loader as an author's file is: the counter
 //! checks/admission-binary runs through admission (a keyed write on one record, `bump`, among its moves, and a rule),
 //! the suite's own relay (relay.qnt: a message to the record its input names), and the waits of
-//! checks/49-status-timers (a timer declared on a status, which the step arms and cancels, decision 191 (p) item 4). Each of a storm's tenants installs one of
-//! each through the front, under the verdict the real admission program journals on it, which is held beside it
-//! (`counter.verdict`, `relay.verdict`) and which checks/85-suite-verdicts-are-admissions holds to what admission
-//! journals now, as production reads it, so no solver runs in a storm. A node reads a bundle it was not started with from what
-//! admission journaled for that app, as temper-serve's program reads its store.
+//! checks/49-status-timers (a timer declared on a status, which the step arms and cancels, decision 191 (p) item 4).
+//! Each of a storm's tenants installs one of each through the front, under the verdict the real admission program
+//! journals on it, which is held beside it (`counter.verdict`, `relay.verdict`, `waits.verdict`) and which
+//! checks/85-suite-verdicts-are-admissions holds to what admission journals now, as production reads it, so no solver
+//! runs in a storm. A node reads a bundle it was not started with from what admission journaled for that app, as
+//! temper-serve's program reads its store.
 use std::cell::RefCell;
 
 use temper_check::gate::bundle_hash;
