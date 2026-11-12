@@ -100,8 +100,9 @@ done
 grep -q 'listening on' "$work/out/node.log" || { echo "vault-runs: the node did not come up"; exit 2; }
 
 url=http://127.0.0.1:$node_port
-broken=0
-wrong() { echo "vault-runs: $1"; broken=1; }
+# The check stops at its first wrong answer: each later call rests on what an earlier one answered (a write's version goes
+# in the next one's header), so a line after a wrong answer would say only that it came after it.
+wrong() { echo "vault-runs: $1"; exit 1; }
 n=0
 code=
 call() { # <who> <path> <file holding the body> [header]...
@@ -145,12 +146,8 @@ expect 403 "a person's write before the app serves any bundle"
 width() { printf '%32s' "$1" | tr ' ' 0; }
 PATH=$tools "$built/temper-admission" --bundle "$root/docs/first-run/vault.qnt" \
     --store "$work/stores/t$(width "$tenant")-a$(width "$app")-" >"$work/out/admission" 2>&1
-# A promise already broken stays exit 1 when admission then keeps the rest from running.
-grep -q '^admission: admitted ' "$work/out/admission" || {
-    echo "vault-runs: admission did not admit the bundle, so the rest can't run"; tail -n 20 "$work/out/admission"
-    [ "$broken" = 0 ] || exit 1
-    exit 2
-}
+grep -q '^admission: admitted ' "$work/out/admission" ||
+    { echo "vault-runs: admission did not admit the bundle, so this can't run"; tail -n 20 "$work/out/admission"; exit 2; }
 call ann "/apps/$app/bundles" "$root/docs/first-run/vault.qnt"
 expect 200 "the maker's first bundle"
 deployed=$(sed -n 's/.*"position":\([0-9]*\).*/\1/p' "$work/out/said")
@@ -201,5 +198,4 @@ for form in "$canary" "$hex" "$b64"; do
         [ "$found" = 0 ] || wrong "$found file(s) of ${where#"$work"/} hold the value"
     done
 done
-[ "$broken" = 0 ] && echo "vault-runs: ok"
-exit "$broken"
+echo "vault-runs: ok"
