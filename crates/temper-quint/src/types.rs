@@ -1,11 +1,3 @@
-//! The types v2's own typechecker reads a spec with, and the unifier over them (S-IR-02).
-//!
-//! These are Quint's types: sums and records as rows, aliases written out, a type variable unified by a
-//! row-aware unifier, and with one thing more. Under the shipped library a time, a count of milliseconds,
-//! an id, a user, a principal and a cause are types of their own (`Nominal`), so v2 refuses what mixes
-//! them with an integer or text. It only ever refuses more than Quint this way: to Quint's tools each is its
-//! alias, and `show` writes each so, which is what `checks/49-quint-skin` compares.
-
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
@@ -18,7 +10,6 @@ use crate::refusal::{Reason, TypeWord};
 
 /*@ data { @*/
 
-/// What the shipped library's own types are, to v2.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Nominal {
     Time,
@@ -34,7 +25,6 @@ pub enum Nominal {
 /*@ } @*/
 
 impl Nominal {
-    /// Every one, by the name the library gives it.
     pub const ALL: [(&'static str, Nominal); 8] = [
         ("Time", Nominal::Time),
         ("Millis", Nominal::Millis),
@@ -54,11 +44,8 @@ pub enum Ty {
     Int,
     Bool,
     Str,
-    /// A type not known yet.
     Var(usize),
-    /// A quantified variable, an annotation's or a generalized one.
     Named(String),
-    /// A `type T` with nothing behind it.
     Constant(String),
     Set(Box<Ty>),
     List(Box<Ty>),
@@ -67,7 +54,6 @@ pub enum Ty {
     Record(Row),
     Sum(Row),
     Oper(Vec<Ty>, Box<Ty>),
-    /// One of the library's own types, and for an id or a foreign id what the alias over it says.
     Nominal(Nominal, Option<String>),
 }
 
@@ -84,14 +70,12 @@ pub struct Row {
     pub tail: Tail,
 }
 
-/// Why two types do not unify.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Clash {
     Reason(Reason),
     Limit(LimitReached),
 }
 
-/// What is known of the variables so far.
 #[derive(Default)]
 pub struct Unifier {
     types: Vec<Option<Ty>>,
@@ -159,12 +143,10 @@ fn word_of(ty: &Ty) -> TypeWord {
     }
 }
 
-/// A copy, as rustc derives it.
 fn copied<T: Clone>(one: &T) -> T {
     one.clone()
 }
 
-/// Whether two tails that are no variables are one, given whether either row holds what the other does not.
 fn no_variable_joins(one_tail: &Tail, two_tail: &Tail, nothing_only_one: bool) -> Result<(), Clash> {
     match (one_tail, two_tail) {
         (Tail::Closed, Tail::Closed) if nothing_only_one => Ok(()),
@@ -235,7 +217,6 @@ proof fn binding_keeps_a_rank(types: Seq<Option<Ty>>, at: int, to: Ty)
 }
 @*/
 
-/// A copy of a type, which is that type.
 fn same_type(one: &Ty) -> Ty /*@ named copy @*/
 /*@
     requires
@@ -311,7 +292,6 @@ impl Unifier {
         Tail::Var(at)
     }
 
-    /// The type a variable is bound to, as far as is known at its top: no variable bound to something.
     pub fn shallow(&self, ty: &Ty) -> Ty /*@ named found @*/
     /*@
         requires
@@ -343,7 +323,6 @@ impl Unifier {
         same_type(current)
     }
 
-    /// A row with every bound tail's fields pulled up, as far as there are tails to bind.
     fn flat_row(&self, row: &Row) -> Row
 /*@ requires labels_are_lawful(), @*/ {
         let mut flat = copied(row);
@@ -413,7 +392,6 @@ impl Unifier {
         })
     }
 
-    /// Whether a variable occurs in a row's fields, its bound tails' included.
     fn row_occurs(&self, variable: usize, row: &Row, below: &Below) -> Result<bool, Clash>
 /*@
     requires
@@ -434,7 +412,6 @@ impl Unifier {
         Ok(false)
     }
 
-    /// Makes two types one, or says why they can't be.
     pub fn unify(&mut self, one: &Ty, two: &Ty, depth: DepthLeft) -> Result<(), Clash>
 /*@
     requires
@@ -540,7 +517,6 @@ impl Unifier {
             Err(reached) => return Err(Clash::Limit(reached)),
         };
         let (one, two) = (self.flat_row(one), self.flat_row(two));
-        // The labels both rows hold, in order, and what only the first holds.
         let mut shared_labels = Vec::new();
         let mut only_one = BTreeMap::new();
         for (label, ty) in one.fields.iter()
@@ -581,7 +557,6 @@ impl Unifier {
         joined
     }
 
-    /// Makes the tails of two flat rows one, given the fields only one of them holds.
     fn join_tails(
         &mut self,
         one_tail: &Tail,
@@ -603,8 +578,6 @@ impl Unifier {
         }
     }
 
-    /// Two tail variables made one: one variable, if they are, and otherwise each bound to what only the other's row
-    /// holds and a fresh tail they share.
     fn join_two_variables(
         &mut self,
         first: usize,
@@ -641,8 +614,6 @@ impl Unifier {
         Ok(())
     }
 
-    /// A tail variable made one with a tail that is none: bound to what the other row holds that its own does not, and
-    /// that tail, if its own row holds nothing the other does not.
     fn join_a_variable(
         &mut self,
         variable: usize,
@@ -678,7 +649,6 @@ impl Unifier {
         }
     }
 
-    /// A type with everything known about it written in.
     pub fn resolve(&self, ty: &Ty, depth: DepthLeft) -> Result<Ty, LimitReached>
 /*@
     requires
@@ -749,7 +719,6 @@ impl Unifier {
 
 /*@ } @*/
 
-/// Every variable still unknown in a resolved type becomes a quantified one.
 pub fn generalize(ty: &Ty, depth: DepthLeft) -> Result<Ty, LimitReached> {
     let below = depth.deeper()?;
     Ok(match ty {
@@ -793,7 +762,6 @@ fn generalize_row(row: &Row, depth: DepthLeft) -> Result<Row, LimitReached> {
     Ok(Row { fields, tail })
 }
 
-/// A generalized variable's name, which no annotation can write.
 fn variable_name(variable: usize) -> String {
     let mut name = String::from("_t");
     name.push_str(&variable.to_string());
@@ -802,7 +770,6 @@ fn variable_name(variable: usize) -> String {
 
 /*@ verus! { @*/
 
-/// A scheme's quantified variables made fresh, for one use of it.
 pub fn instantiate(unifier: &mut Unifier, ty: &Ty, depth: DepthLeft) -> Result<Ty, LimitReached>
 /*@
 requires
@@ -920,7 +887,6 @@ decreases
 
 /*@ } @*/
 
-/// A type in the one form both sides of `checks/49-quint-skin` print, variables named by first use.
 pub fn show(ty: &Ty, plain: &BTreeMap<Nominal, Ty>, depth: DepthLeft) -> Result<String, LimitReached> {
     let mut out = String::new();
     let mut names = BTreeMap::new();

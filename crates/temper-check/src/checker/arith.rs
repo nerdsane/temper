@@ -1,6 +1,3 @@
-//! The arithmetic of the computed rules: evaluation, polynomial normal form, and the rules over them.
-//! Numbers are exact and a number past what `i128` holds is refused, never wrapped.
-
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
@@ -16,7 +13,6 @@ use super::{Arg, Why};
 
 /*@ verus! { @*/
 
-/// A value `evaluate` can reach.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Value {
     Bool(bool),
@@ -178,7 +174,6 @@ fn number(value: Value) -> Result<i128, Why> /*@ named read @*/
     }
 }
 
-/// Every one of these values is true, and each is a truth value.
 fn all_true(values: &[Value]) -> Result<bool, Why> /*@ named read @*/
 /*@
     ensures
@@ -208,7 +203,6 @@ fn all_true(values: &[Value]) -> Result<bool, Why> /*@ named read @*/
     Ok(all)
 }
 
-/// One of these values is true, and each is a truth value.
 fn any_true(values: &[Value]) -> Result<bool, Why> /*@ named read @*/
 /*@
     ensures
@@ -238,7 +232,6 @@ fn any_true(values: &[Value]) -> Result<bool, Why> /*@ named read @*/
     Ok(any)
 }
 
-/// These numbers added, or multiplied, each being a number.
 fn gathered(values: &[Value], multiply: bool) -> Result<i128, Why> /*@ named read @*/
 /*@
     ensures
@@ -290,7 +283,6 @@ fn gathered(values: &[Value], multiply: bool) -> Result<i128, Why> /*@ named rea
     Ok(total)
 }
 
-/// The value of a term that holds only literals. Anything else fails the rule.
 fn evaluate_term(terms: &Terms, term: TermId, depth: DepthLeft) -> Result<Value, Why> /*@ named worked @*/
 /*@
     requires
@@ -313,7 +305,6 @@ fn evaluate_term(terms: &Terms, term: TermId, depth: DepthLeft) -> Result<Value,
     };
     let below = depth.deeper()?;
     /*@ let ghost ts = terms.tms(args@); @*/
-    // `ite` takes only the branch its condition names, as the rule's meaning does.
     if op == Op::Ite {
         let [condition, then, otherwise] = args.as_slice() else {
             return Err(Why::SideConditionFails);
@@ -456,7 +447,6 @@ fn evaluate_term(terms: &Terms, term: TermId, depth: DepthLeft) -> Result<Value,
     Ok(result)
 }
 
-/// `evaluate`: (= t v), where t evaluates to the literal v.
 pub fn evaluate(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*@ named made @*/
 /*@
     requires
@@ -486,7 +476,6 @@ pub fn evaluate(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*@ name
 
 /*@ verus! { @*/
 
-/// A sum of monomials: each is its atoms, sorted, with a coefficient that is not zero.
 type Polynomial = BTreeMap<Vec<TermId>, i128>;
 
 /*@
@@ -637,7 +626,6 @@ proof fn lemma_coef_perm(q: Poly, a: Seq<Tm>, b: Seq<Tm>)
 }
 @*/
 
-/// Adds a monomial of these atoms, which are in order.
 fn add_monomial(
     polynomial: &mut Polynomial,
     atoms: Vec<TermId>,
@@ -845,7 +833,6 @@ proof fn lemma_pair_push(q: Poly, e: (Seq<Tm>, int), f: spec_fn(Seq<Tm>) -> int)
 }
 @*/
 
-/// A list of what a polynomial holds, so that a walk over it can say what it has walked.
 fn entries_of(polynomial: &Polynomial) -> Vec<(Vec<TermId>, i128)> /*@ named out @*/
 /*@
     requires
@@ -1021,7 +1008,6 @@ proof fn lemma_says_one(terms: Terms, poly: Map<Vec<TermId>, i128>, q: Poly, q2:
 }
 @*/
 
-/// These atoms and those, in order, each list being in order already.
 fn merged_atoms(left: &[TermId], /*@ Ghost(terms): Ghost<Terms>, @*/ right: &[TermId]) -> Vec<TermId> /*@ named out @*/
 /*@
     requires
@@ -1189,7 +1175,6 @@ fn merged_atoms(left: &[TermId], /*@ Ghost(terms): Ghost<Terms>, @*/ right: &[Te
     out
 }
 
-/// Adds each monomial of a part to a polynomial, or takes each one away.
 fn add_part(
     polynomial: &mut Polynomial,
     part: &Polynomial,
@@ -1290,7 +1275,6 @@ fn add_part(
     Ok(())
 }
 
-/// Two polynomials multiplied.
 fn multiply(
     left: &Polynomial,
     right: &Polynomial,
@@ -1454,7 +1438,6 @@ fn multiply(
     Ok(product)
 }
 
-/// A term's polynomial normal form. Anything not arithmetic is an atom, whatever is inside it.
 fn normal_form(terms: &Terms, term: TermId, limit: Limit<Count>, depth: DepthLeft) -> Result<Polynomial, Why> /*@ named out @*/
 /*@
     requires
@@ -1743,7 +1726,6 @@ fn normal_form(terms: &Terms, term: TermId, limit: Limit<Count>, depth: DepthLef
     Ok(polynomial)
 }
 
-/// A term as a monomial of itself.
 fn atom_of(
     mut polynomial: Polynomial,
     term: TermId,
@@ -1780,7 +1762,6 @@ fn atom_of(
     Ok(polynomial)
 }
 
-/// Whether every monomial of one polynomial is in another with its coefficient.
 fn holds_each(small: &Polynomial, big: &Polynomial) -> bool /*@ named all @*/
 /*@
     requires
@@ -1822,7 +1803,6 @@ fn holds_each(small: &Polynomial, big: &Polynomial) -> bool /*@ named all @*/
     true
 }
 
-/// `arith_poly_norm`: (= a b) for integer terms with one normal form.
 pub fn arith_poly_norm(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*@ named made @*/
 /*@
     requires
@@ -1887,7 +1867,6 @@ proof fn lemma_bounds_unfold(ps: Seq<Tm>, n: int)
 }
 @*/
 
-/// `arith_sum_ub`: premises added side by side.
 pub fn arith_sum_ub(terms: &mut Terms, premises: &[TermId]) -> Result<TermId, Why> /*@ named made @*/
 /*@
     requires
@@ -2000,7 +1979,6 @@ pub fn arith_sum_ub(terms: &mut Terms, premises: &[TermId]) -> Result<TermId, Wh
     Ok(terms.op(relation, parts)?)
 }
 
-/// `arith_mult_pos` and `arith_mult_neg`: an integer relation, both sides multiplied by `m`.
 pub fn arith_multiply(terms: &mut Terms, args: &[Arg], positive: bool) -> Result<TermId, Why> /*@ named made @*/
 /*@
     requires
@@ -2107,7 +2085,6 @@ pub fn arith_multiply(terms: &mut Terms, args: &[Arg], positive: bool) -> Result
     Ok(terms.op(Op::Implies, whole)?)
 }
 
-/// The two sides of a term, if it is this operator over two.
 fn sides_of(terms: &Terms, term: TermId, op: Op) -> Result<Option<(TermId, TermId)>, Why> /*@ named found @*/
 /*@
     requires
@@ -2140,8 +2117,6 @@ fn sides_of(terms: &Terms, term: TermId, op: Op) -> Result<Option<(TermId, TermI
     Ok(Some((*left, *right)))
 }
 
-/// The relation a literal says does not hold of two terms: `(not (r a b))` says `r` doesn't, for `=`, `<` or `>`,
-/// `(>= a b)` says `<` doesn't, and `(<= a b)` says `>` doesn't.
 fn relation_denied(terms: &Terms, literal: TermId) -> Result<Option<(Op, TermId, TermId)>, Why> /*@ named found @*/
 /*@
     requires
@@ -2186,7 +2161,6 @@ fn relation_denied(terms: &Terms, literal: TermId) -> Result<Option<(Op, TermId,
     Ok(None)
 }
 
-/// `arith_trichotomy`: two literals denying two of `=`, `<` and `>` of the same terms, in that order, give the third.
 pub fn arith_trichotomy(terms: &mut Terms, premises: &[TermId]) -> Result<TermId, Why> /*@ named made @*/
 /*@
     requires
@@ -2232,8 +2206,6 @@ pub fn arith_trichotomy(terms: &mut Terms, premises: &[TermId]) -> Result<TermId
     Ok(terms.op(third, parts)?)
 }
 
-/// `int_tight_ub` and `int_tight_lb`: over integers, `(< s c)` is `(<= s (c - 1))`, and `(> s c)` is
-/// `(>= s (c + 1))`.
 pub fn int_tighten(terms: &mut Terms, premises: &[TermId], upper: bool) -> Result<TermId, Why> /*@ named made @*/
 /*@
     requires
@@ -2286,8 +2258,6 @@ pub fn int_tighten(terms: &mut Terms, premises: &[TermId], upper: bool) -> Resul
     Ok(terms.op(relation, parts)?)
 }
 
-/// `int_geq_scaled`: over integers, `(>= (* c x) k)` for a literal `c` is `(>= x n)`, for the least `n` whose multiple by
-/// `c` reaches `k`. That one is the least, of `n` and the number before it, says `c` is positive.
 pub fn int_geq_scaled(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*@ named made @*/
 /*@
     requires
@@ -2359,8 +2329,6 @@ pub fn int_geq_scaled(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*
     Ok(*equality)
 }
 
-/// `int_eq_scaled`: over integers, `(= (* c x) k)` is false when `c` is a literal and `k` lies strictly between the
-/// multiples of `c` by `n` and by `n + 1`, for the `n` a proof gives, which says `c` is positive.
 pub fn int_eq_scaled(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*@ named made @*/
 /*@
     requires
@@ -2433,7 +2401,6 @@ pub fn int_eq_scaled(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*@
     Ok(*equality)
 }
 
-/// A non-zero literal, and the difference it scales, read from `(* c (- x y))`.
 fn scaled_difference(terms: &Terms, term: TermId) -> Result<(i128, TermId, TermId), Why> /*@ named read @*/
 /*@
     requires
@@ -2490,7 +2457,6 @@ fn scaled_difference(terms: &Terms, term: TermId) -> Result<(i128, TermId, TermI
     Ok((*scale, *left, *right))
 }
 
-/// `arith_poly_norm_rel`: a relation between two differences, one a scale of the other.
 pub fn arith_poly_norm_rel(terms: &mut Terms, premises: &[TermId], args: &[Arg]) -> Result<TermId, Why> /*@ named made @*/
 /*@
     requires
@@ -2583,8 +2549,6 @@ proof fn lemma_difference_of_ints(terms: Terms, left: TermId, right: TermId)
 
 /*@ verus! { @*/
 
-/// Whether two terms are values that differ: literals that are not one, or constructor terms whose
-/// heads differ or one of whose arguments differs as a value.
 pub fn are_distinct_values(terms: &Terms, left: TermId, right: TermId, depth: DepthLeft) -> Result<bool, Why> /*@ named told @*/
 /*@
     requires
@@ -2660,7 +2624,6 @@ pub fn are_distinct_values(terms: &Terms, left: TermId, right: TermId, depth: De
     }
 }
 
-/// This name is a constructor.
 fn is_constructor(terms: &Terms, symbol: NameId) -> bool /*@ named is @*/
 /*@ ensures is == lean::is_ctor(terms.sig(), symbol), @*/ {
     matches!(terms.symbol(symbol), Some(Symbol::Constructor { .. }))
@@ -2689,7 +2652,6 @@ proof fn lemma_distinct_at(sig: temper_step::terms::Sig, xs: Seq<Tm>, ys: Seq<Tm
 
 /*@ verus! { @*/
 
-/// The literals the two truth values are, for what is read off a polarity.
 pub fn polarity(term: TermId) -> Result<bool, Why> /*@ named read @*/
 /*@
     ensures
@@ -2704,7 +2666,6 @@ pub fn polarity(term: TermId) -> Result<bool, Why> /*@ named read @*/
     }
 }
 
-/// An index a rule's argument gives.
 pub fn index_of(terms: &Terms, term: TermId) -> Result<usize, Why> /*@ named read @*/
 /*@
     requires
