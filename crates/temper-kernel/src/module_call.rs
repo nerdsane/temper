@@ -268,7 +268,7 @@ impl DoorRequest {
         }
         put_text(&self.body, out)?;
         out.push(u8::from(self.key.is_some()));
-        self.key.as_ref().map_or(Ok(()), |handle| put_text(handle.as_str(), out))
+        self.key.as_ref().map_or(Ok(()), |key| put_text(key.as_str(), out))
     }
 
     pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
@@ -304,7 +304,7 @@ impl DoorRequest {
             feed(value.as_bytes(), &mut fed);
         }
         feed(self.body.as_bytes(), &mut fed);
-        self.key.iter().for_each(|handle| feed(handle.as_str().as_bytes(), &mut fed));
+        self.key.iter().for_each(|key| feed(key.as_str().as_bytes(), &mut fed));
         sha256(&fed).0.to_vec()
     }
 }

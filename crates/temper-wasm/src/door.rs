@@ -17,7 +17,7 @@ use temper_ir::kinds::module::ModuleForm;
 use temper_ir::values::Name;
 use temper_kernel::module_call::{DoorMethod, DoorReply, DoorRequest};
 use wasmtime::Engine;
-use wasmtime::component::types::{ComponentFunc, ComponentItem, List, OptionType, Record, Tuple, Type, Variant};
+use wasmtime::component::types::{ComponentFunc, ComponentItem, List, Record, Tuple, Type, Variant};
 use wasmtime::component::{Component, Val};
 
 use crate::imports::DOOR_CALL;
@@ -50,7 +50,6 @@ enum Part<'a> {
     Record(&'a Record),
     Tuple(&'a Tuple),
     Variant(&'a Variant),
-    Optional(&'a OptionType),
     NotOfTheForm,
 }
 
@@ -62,7 +61,6 @@ fn part_of(ty: &Type) -> Part<'_> {
         Type::Record(record) => Part::Record(record),
         Type::Tuple(tuple) => Part::Tuple(tuple),
         Type::Variant(variant) => Part::Variant(variant),
-        Type::Option(optional) => Part::Optional(optional),
         Type::Bool
         | Type::S8
         | Type::U8
@@ -75,6 +73,7 @@ fn part_of(ty: &Type) -> Part<'_> {
         | Type::Float64
         | Type::Char
         | Type::Enum(_)
+        | Type::Option(_)
         | Type::Result(_)
         | Type::Flags(_)
         | Type::Own(_)
@@ -133,7 +132,7 @@ fn is_string_pairs(ty: &Type) -> bool {
 }
 
 fn is_optional_text(ty: &Type) -> bool {
-    matches!(part_of(ty), Part::Optional(optional) if is_text(&optional.ty()))
+    matches!(ty, Type::Option(optional) if is_text(&optional.ty()))
 }
 
 fn is_request(ty: &Type, destinations: &[String]) -> bool {

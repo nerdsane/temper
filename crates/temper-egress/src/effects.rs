@@ -125,6 +125,8 @@ impl DoorCall {
     /// One attempt of an effect its node has the go-ahead for, under its stored key. A request a commit stored in a form
     /// no door can send has no call, and is a typed failure that leaves nothing.
     pub fn of_attempt((destination, request): (&Name, &Value), key: &str) -> Option<Self> {
+        // A handle that is no handle's name is no request a door can send; a field of no text names none.
+        let handle = field(request, KEY_HANDLE_FIELD).map(Name::parse).transpose().ok()?;
         Some(Self {
             destination: destination.clone(),
             method: field(request, "method").and_then(method_of)?,
@@ -132,8 +134,7 @@ impl DoorCall {
             key: key.to_owned(),
             headers: Vec::new(),
             body: field(request, "body")?.to_owned(),
-            // A handle that is no handle's name is no request a door can send; a field of no text names none.
-            key_asked: field(request, KEY_HANDLE_FIELD).map(Name::parse).transpose().ok()?.map(|handle| (handle, None)),
+            key_asked: handle.map(|handle| (handle, None)),
         })
     }
 

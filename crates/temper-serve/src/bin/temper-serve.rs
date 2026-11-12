@@ -590,11 +590,7 @@ impl Shell {
 /// its shell opens its own vault by, and its outside work a vault of its own for each key it reads (S-DOOR-10). A read
 /// draws nothing, so the two share nothing.
 #[derive(Clone)]
-struct VaultAt {
-    store: String,
-    bucket: String,
-    seed: KeyBytes,
-}
+struct VaultAt(String, String, KeyBytes);
 
 /// The vault's randomness on this node: a digest of the root key's file, this node, this boot and how many came before
 /// it, since a program of ours reads no other source, and only who holds the root can work it out.
@@ -628,12 +624,12 @@ fn vault_of(
     (node, boot): (u64, u64),
     trusted: &Authorities,
 ) -> Result<Option<Vault<RootKey, ShellDraws>>, WillNotServe> {
-    let Some(VaultAt { store, bucket, seed }) = at else {
+    let Some(VaultAt(store, bucket, seed)) = at else {
         return Ok(None);
     };
     let seed = *seed;
     let table = KeyTable::new(bucket, RootKey::from_configuration(KeyMaterial::from_bytes(seed)))
-    .map_err(|_| WillNotServe::Malformed("--bucket is no one segment"))?;
+        .map_err(|_| WillNotServe::Malformed("--bucket is no one segment"))?;
     let draw = ShellDraws {
         seed,
         node,
@@ -1041,7 +1037,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         })?,
         None => Authorities::none(),
     };
-    let vault_at = (settings.vault_store.clone()).map(|store| VaultAt { store, bucket: settings.bucket.clone(), seed });
+    let vault_at = (settings.vault_store.clone()).map(|store| VaultAt(store, settings.bucket.clone(), seed));
     let vault = vault_of(vault_at.as_ref(), (node_number, boot), &trusted)?;
     let shell = Shell {
         api,

@@ -1021,9 +1021,7 @@ unsafe extern "C" {
         headers_length: usize,
         body: *const u8,
         body_length: usize,
-        holds_key: i32,
-        key: *const u8,
-        key_length: usize,
+        holds_key: i32, key: *const u8, key_length: usize,
         reply: *mut u8,
     );
 }
@@ -1040,10 +1038,7 @@ pub fn door_call(request: DoorRequest) -> DoorReply {
         headers.store(items);
         let (path, body) = (core::mem::ManuallyDrop::new(path), core::mem::ManuallyDrop::new(body));
         let key = core::mem::ManuallyDrop::new(key);
-        let (holds_key, key_at, key_length) = match &*key {
-            Some(handle) => (1, handle.as_ptr(), handle.len()),
-            None => (0, core::ptr::null(), 0),
-        };
+        let (holds_key, key_at, key_length) = key.as_ref().map_or((0, core::ptr::null(), 0), |key| (1, key.as_ptr(), key.len()));
         let reply = take_room(<DoorReply as Crosses>::SIZE, <DoorReply as Crosses>::ALIGN);
         the_door_call(
             *case as i32,
@@ -1054,9 +1049,7 @@ pub fn door_call(request: DoorRequest) -> DoorReply {
             (items.add(4) as *const u32).read() as usize,
             body.as_ptr(),
             body.len(),
-            holds_key,
-            key_at,
-            key_length,
+            holds_key, key_at, key_length,
             reply,
         );
         <DoorReply as Crosses>::load(reply)

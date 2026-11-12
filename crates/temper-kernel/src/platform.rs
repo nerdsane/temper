@@ -971,7 +971,8 @@ fn platform_ask(action: PlatformAction, input: Vec<(String, Value)>) -> Result<V
 /// What a node asks a log it just heard a move's commit from, to carry out what that commit changed outside every
 /// actor: only the platform may read it.
 pub fn commit_ask(position: u64) -> Result<Vec<u8>, MachineError> {
-    platform_ask(PlatformAction::ReadCommit, alloc::vec![(String::from(field::POSITION), position_value(position))])
+    let input = alloc::vec![(String::from(field::POSITION), position_value(position))];
+    platform_ask(PlatformAction::ReadCommit, input)
 }
 
 /// What the answer to [`commit_ask`] says that commit changed outside every actor.
@@ -993,7 +994,8 @@ pub fn changes_in_commit(reply: &[u8]) -> Option<Vec<Journaled>> {
 /// finds only a key scoped to the app.
 pub fn vault_entry_ask(app: AppId, handle: &Name) -> Result<Vec<u8>, MachineError> {
     let handle = (String::from(field::HANDLE), Value::Text(handle.as_str().into()));
-    platform_ask(PlatformAction::ReadVaultEntry, alloc::vec![(String::from(field::APP), app_value(app)), handle])
+    let input = alloc::vec![(String::from(field::APP), app_value(app)), handle];
+    platform_ask(PlatformAction::ReadVaultEntry, input)
 }
 
 /// What the answer to [`vault_entry_ask`] says: the version the key's value was sealed at, or that the log holds no value
