@@ -1,4 +1,5 @@
 check: 40-core-build
+line: crates/temper-step/src/target/mod.rs names std
 why: the OS clock sits in a directory that shares its name with the build output.
 
 diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs

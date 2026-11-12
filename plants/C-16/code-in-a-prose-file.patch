@@ -1,4 +1,5 @@
 check: 42-no-escapes
+line: crates/temper-step/src/notes.md, which has no .rs name
 why: code in a file with a prose name, which only the compiler says is code.
 
 diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs

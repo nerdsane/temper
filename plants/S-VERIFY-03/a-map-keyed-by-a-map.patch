@@ -1,4 +1,5 @@
 check: 43-small-checker
+line: a_map_keyed_by_a_map_anyway: refused as NoRefutation, not Term
 why: S-VERIFY-03: a map keyed by a map is read again, which Lean's values can't hold, so a proof over one is accepted with no theorem behind it.
 
 diff --git a/crates/temper-step/src/terms.rs b/crates/temper-step/src/terms.rs

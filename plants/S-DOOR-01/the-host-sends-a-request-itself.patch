@@ -1,4 +1,5 @@
 check: 43-one-way-out
+line: temper-host links the HTTP client hyper; only the door may
 why: S-DOOR-01: the entry's defect (L2-L01): a second kernel crate, the host, adds an HTTP client of its own, hyper, and sends an effect's request itself, the shape of v1's native http adapter, so a way out stands beside the door; the crate-graph check must fail.
 
 diff --git a/crates/temper-host/Cargo.toml b/crates/temper-host/Cargo.toml

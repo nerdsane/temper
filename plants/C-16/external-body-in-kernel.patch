@@ -1,4 +1,5 @@
 check: 42-no-escapes
+line: Verus trust escape external_body
 why: a Verus trust escape written in kernel source.
 
 diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
