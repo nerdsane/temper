@@ -114,8 +114,9 @@ phase_of "$inner" TellRefused || failed=1
 
 if [ -n "${OUTSIDE_ON_THIS_MACHINE:-}" ]; then
     # What needs no far side: a node that dies with a call asked, and comes back to the same refusal. The door refuses a
-    # loopback name inside the node, so no far side can be held back: the race is placed by reading the call still open
-    # just before the kill, and shown placed by when the refusal comes. By S-WORK-01 a lost node's pending effect waits
+    # loopback name inside the node, so no far side can be held back, and a read just before the kill lets the door's
+    # refusal land first, every time (all 9 tries of 3 runs on ws-4). So the kill follows the ask at once, and the race is
+    # shown placed by when the refusal comes. By S-WORK-01 a lost node's pending effect waits
     # EFFECT_WAKE_AFTER (30 s) before the next life tries it, so a refusal under 20 s after the kill was journaled before
     # it, and that try placed nothing. Three tries, then the step fails rather than pass without the recovery it names.
     lives=2 placed=
@@ -123,11 +124,6 @@ if [ -n "${OUTSIDE_ON_THIS_MACHINE:-}" ]; then
         after="/apps/$app/tdata/Note('after$try')"
         call ann POST "$after/App.write" "$(body '{"says":"outlives its node"}')"
         call ann POST "$after/App.tell_inside" "$(body '{}')"
-        call ann GET "$after"
-        if grep -q TellRefused "$base/out/said"; then
-            echo "try $try: refused before the kill, so this try placed nothing"
-            continue
-        fi
         echo "\$ kill -9 $pid"; kill -9 "$pid"; wait "$pid" 2>/dev/null
         killed=$SECONDS lives=$((lives + 1))
         start_node --app "$prefix" "$hash" "$store/$hash"
