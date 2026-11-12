@@ -49,6 +49,10 @@ pub const SCENARIOS: &[Entry] = &[
         name: "two_writes_to_one_record_from_two_nodes_at_once",
         run: schedules::two_writes_to_one_record_from_two_nodes_at_once,
     },
+    Entry {
+        name: "a_wait_settled_before_its_timer",
+        run: schedules::a_wait_settled_before_its_timer,
+    },
 ];
 
 /// One seed's storm, judged after every step, then its audit (audit.rs), and then its quiet phase (quiet.rs). The suite's

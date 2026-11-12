@@ -1163,6 +1163,11 @@ impl Run {
         self.set_up_until(Self::counter_installed, "counter")
     }
 
+    /// The setup a written schedule on the waits takes: the same, until a waits app is installed through the front.
+    pub fn set_up_the_waits(&mut self) -> Result<(), Failure> {
+        self.set_up_until(Self::waits_installed, "waits")
+    }
+
     /// The setup's steps until `done`. Each try makes up to the seed's drawn number of requests of the install path, the
     /// first counting the start's own pass, and the next goes on from where it left off, the faults still on. When
     /// `SETUP_TRIES` of them have not installed the `what` it waits for, it fails, naming each: nothing was installed, so
@@ -1218,6 +1223,11 @@ impl Run {
     /// Whether a counter is installed through the front.
     fn counter_installed(&self) -> bool {
         self.places.iter().any(|tenant| tenant.counter.is_some())
+    }
+
+    /// Whether a waits app is installed through the front.
+    fn waits_installed(&self) -> bool {
+        self.places.iter().any(|tenant| tenant.waits.is_some())
     }
 
     /// One step of the storm, of the kind its mix draws.
