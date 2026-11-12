@@ -452,13 +452,15 @@ fn journal(
             Clause::Door12 => Ok(()),
         };
     };
-    let ahead: Vec<String> = folded
+    // The first effect its record asked before it that has no outcome yet, if one has none.
+    let waits_behind: Option<String> = folded
         .effects
         .iter()
         .take_while(|(own, _)| *own != key)
         .filter(|(_, other)| other.record == effect.record)
-        .map(|(own, _)| own.clone())
-        .collect();
+        .map(|(own, _)| own)
+        .find(|own| folded.journaled.get(*own).is_none_or(|one| one.outcome.is_none()))
+        .cloned();
     let at_most_once = effect.destination.at_most_once;
     let queries = effect.destination.status_query.is_some() && !at_most_once;
     let Some(journaled) = folded.journaled.get_mut(&key) else {
@@ -512,15 +514,12 @@ fn journal(
                     effect.to
                 ));
             }
-            for earlier in &ahead {
-                let open = folded.journaled.get(earlier).is_none_or(|one| one.outcome.is_none());
-                if open {
-                    return Err(format!(
-                        "{named} at position {at}: effect {key} of record {} starts attempt {attempt} while effect \
-                         {earlier}, which its record asked before it, has no outcome",
-                        effect.record
-                    ));
-                }
+            if let Some(earlier) = &waits_behind {
+                return Err(format!(
+                    "{named} at position {at}: effect {key} of record {} starts attempt {attempt} while effect \
+                     {earlier}, which its record asked before it, has no outcome",
+                    effect.record
+                ));
             }
         }
         (EffectEntry::Started { attempt, .. }, Clause::Door12) => {
@@ -965,10 +964,13 @@ impl Invariant for EffectsThatMayRepeatSaySo {
                 continue;
             };
             if attempt {
-                let attempts = so_far.attempts.entry(waiting.key.clone()).or_default();
-                *attempts = attempts.saturating_add(1);
+                let attempts = {
+                    let heard = so_far.attempts.entry(waiting.key.clone()).or_default();
+                    *heard = heard.saturating_add(1);
+                    *heard
+                };
                 so_far.counts.attempts = so_far.counts.attempts.saturating_add(1);
-                if *attempts > 1 && !effect.destination.honours_keys && !effect.labelled {
+                if attempts > 1 && !effect.destination.honours_keys && !effect.labelled {
                     return Err(broken(
                         name,
                         format!(
