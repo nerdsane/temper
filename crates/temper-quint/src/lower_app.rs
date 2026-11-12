@@ -2432,7 +2432,11 @@ impl<'p, 'a> Reading<'p, 'a> {
                 Ok(Rule {
                     helper_facts,
                     proof_steps,
-                    ..plain_rule(name, sentence_of(self, sentence)?, self.read_condition(index, condition, below.child())?)
+                    ..plain_rule(
+                        name,
+                        sentence_of(self, sentence)?,
+                        self.read_condition(index, condition, below.child())?,
+                    )
                 })
             }
             ("leads_to", [when, later, sentence]) => Ok(plain_rule(
@@ -2459,7 +2463,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                     ..plain_rule(name, sentence, RuleForm::Liveness { when, leads_to })
                 })
             }
-            ("each_leads_to", [table, when, later, sentence]) | ("each_leads_to_by", [table, when, later, _, sentence]) => {
+            ("each_leads_to", [table, when, later, sentence])
+            | ("each_leads_to_by", [table, when, later, _, sentence]) => {
                 let (record, when) = self.read_of_each(index, table, when, &below)?;
                 let (_, leads_to) = self.read_of_each(index, table, later, &below)?;
                 let mut leads_to_outline = Vec::new();

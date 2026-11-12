@@ -1364,7 +1364,6 @@ fn reach_of_tables(app: &App, tables: &[Name], over: &[&Expr]) -> Reach {
     }
 }
 
-
 fn tables_read(expr: &Expr, tables: &mut Vec<Name>) {
     let mut pending = alloc::vec![expr];
     while let Some(current) = pending.pop() {
