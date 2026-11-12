@@ -265,11 +265,11 @@ impl Bench {
         let Ok(patch) = git(&self.worktree, &["show", &format!("HEAD:{}", plant.file)]) else {
             return Ok(("error", format!("{} does not read at this commit", plant.file)));
         };
+        self.reset()?;
         let scenario = !self.is_script(&plant.check);
         if let Some(why) = before_the_plant(plant, scenario, *base_code, base_said, &patch) {
             return Ok(("error", why));
         }
-        self.reset()?;
         let applied = git(&self.worktree, &["apply", "--whitespace=nowarn", &plant.file]);
         if let Err(error) = applied {
             return Ok(("error", format!("the patch does not apply: {error}")));
@@ -296,7 +296,9 @@ impl Bench {
         if tree_hash(&self.worktree)? != tree {
             return Ok(("error", "the tree changed while the plant built or ran".to_string()));
         }
-        let scenario = !self.is_script(&plant.check);
+        if let Some(why) = kept_the_base(&plant.check, *base_code, base_said, &text) {
+            return Ok(("error", why));
+        }
         let (invariant, line) = (plant.invariant.as_deref(), plant.line.as_deref());
         Ok(judged(&plant.check, scenario, invariant, line, code, &text))
     }
@@ -325,6 +327,19 @@ pub fn before_the_plant(plant: &Plant, scenario: bool, base_code: i32, base_said
         }
     }
     unfit_line(plant, base_said, patch)
+}
+
+pub fn kept_the_base(check: &str, base_code: i32, base_said: &str, text: &str) -> Option<String> {
+    if base_code == 0 {
+        return None;
+    }
+    let with_it: BTreeSet<&str> = text.lines().collect();
+    let said = |l: &&str| !l.trim().is_empty() && !l.ends_with(": ok");
+    let gone = base_said.lines().filter(said).find(|l| !with_it.contains(l))?;
+    Some(format!(
+        "{check} fails without the plant, and its line {gone:?} is gone with the plant in, so the plant's line could \
+         only re-word it"
+    ))
 }
 
 pub fn unfit_line(plant: &Plant, said_clean: &str, patch: &str) -> Option<String> {
@@ -615,8 +630,28 @@ fn base_cases() -> (usize, Vec<String>) {
             ));
         }
     }
-    (cases.len(), broken)
+    let red = "scope: crates/temper-io/src/listen.rs: Arc shares a trait object\nscope: 1 of 2 crates read";
+    let kept_cases: [KeptCase<'_>; 6] = [
+        ("its check passes without it", 0, "", "anything at all", false),
+        ("each of the base's lines is said with it too", 1, red, "scope: crates/temper-io/src/listen.rs: Arc shares a trait object\nscope: 1 of 2 crates read\nscope: its own line", false),
+        ("it re-words the base's own line", 1, red, "scope: crates/temper-io/src/listen.rs: Arc shares a trait object\nscope: 2 of 2 crates read", true),
+        ("it clears the base's first finding", 1, red, "scope: 1 of 2 crates read\nscope: its own line", true),
+        ("the base's lines come back only as ok lines", 1, "scope: a finding", "scope: a finding: ok", true),
+        ("the base's ok lines are gone with it", 1, "scope: a finding\nlisten.rs: ok", "scope: a finding", false),
+    ];
+    for (what, base_code, base_said, text, refused) in kept_cases {
+        let got = kept_the_base("48-scope", base_code, base_said, text).is_some();
+        if got != refused {
+            let (want, was) = if refused { ("error", "judged") } else { ("judged", "error") };
+            broken.push(format!(
+                "the plant runner's rules: when {what}, a plant must be {want}, and was {was}"
+            ));
+        }
+    }
+    (cases.len() + kept_cases.len(), broken)
 }
+
+type KeptCase<'a> = (&'a str, i32, &'a str, &'a str, bool);
 
 type LineCase<'a> = (&'a str, &'a str, bool, &'a str, i32, &'a str, &'a str);
 type FitCase<'a> = (&'a str, &'a str, Option<&'a str>, &'a str, &'a str, bool);
