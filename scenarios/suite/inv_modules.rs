@@ -2,7 +2,7 @@
 //! each door call a run makes is journaled once before it is sent and ends at most once, a replay of the run never starts
 //! a call its log has already ended, each module call comes to at most one outcome, and the outside world hears each
 //! call's request at most once, and only one a log journaled as started. These name no SPEC promise in `covers` until a
-//! plant another hand writes shows each failing within the gate's seeds (run/unit-notes/suite-coverage.md).
+//! plant another hand writes shows each failing within the checks' seeds (run/unit-notes/suite-coverage.md).
 //!
 //! Each node's log of each actor it holds is read, as that node serves it (`Sees::held`), so a run's record that no client
 //! asked of is judged too. A log a look can't read is deferred, never skipped (scenarios/suite/unread.rs): it is kept and

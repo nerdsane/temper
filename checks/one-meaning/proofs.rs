@@ -2,7 +2,7 @@
 //! keeps each proof as the checker reads it, in the one proof language, which neither of them reads. So each question is
 //! put to the pinned cvc5 again, which writes the same proof each run, and what it wrote counts only if it translates to
 //! the very proof the store holds. Every proof in the store has to be found that way, and then both must accept what
-//! the solver wrote, since the small checker accepted it. A proof one of them refuses fails the gate.
+//! the solver wrote, since the small checker accepted it. A proof one of them refuses fails the checks.
 
 use std::collections::BTreeSet;
 

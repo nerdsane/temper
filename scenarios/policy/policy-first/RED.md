@@ -292,8 +292,8 @@ brings change the seed's schedule, so seeds 0 and 2 now reach the failure seed 1
 
 Since a5a8b009a, a scenario's own `Sim::drive` draws the seed's faults between its steps, and every tick of a pass draws
 with its Advance and its Timer, both only while the run's faults are on. Before that, a drive drew none, and a pass drew
-one only after a work step. At the gate's seeds these scenarios fail at a5a8b009a, and they did not fail on main just
-before it (ba3c1e147). They stay in the gate, red where they fail; no scenario, assertion or bound here changed for it.
+one only after a work step. At the checks' seeds these scenarios fail at a5a8b009a, and they did not fail on main just
+before it (ba3c1e147). They stay in the checks, red where they fail; no scenario, assertion or bound here changed for it.
 Each line says what it said and why, as far as that is known:
 
 - `a_nodes_door_asks_policy_first` seeds 7: "a first move a person may make heard Some(Committed { receip". Cause: under faults in waits (F: reproduce and triage).

@@ -8,7 +8,7 @@ Wrong changes tried: 271. Passed every scenario before: 105. Still passing now: 
 - **Now** is what catches it with this table's new scenarios in, on six seeds. A row caught before was not run again.
 - The scenarios a row names are the ones that failed first, up to two of them. Many rows failed more.
 
-This table is kept by hand from the runs. No gate reads it.
+This table is kept by hand from the runs. No check reads it.
 
 | Wrong change | Code | Before | Now |
 |---|---|---|---|
@@ -290,7 +290,7 @@ Sesh, 9 November: an audit saw only 1 to 29 answered requests per run under faul
 
 ### Before
 
-What each group of scenarios asked of the system under faults, on main at b05400d8, with S-COMMIT-03 in. Counted inside `Sim` by a patch that never landed, on 8 seeds of every scenario, for every `Sim` under faults that took more than 200 scheduled steps. Each cell is median / most, per `Sim` run. CPU is per scenario and seed, at the gate's opt-level 3, on a busy machine. The whole suite cost 62.5 CPU-seconds per seed.
+What each group of scenarios asked of the system under faults, on main at b05400d8, with S-COMMIT-03 in. Counted inside `Sim` by a patch that never landed, on 8 seeds of every scenario, for every `Sim` under faults that took more than 200 scheduled steps. Each cell is median / most, per `Sim` run. CPU is per scenario and seed, at the checks' opt-level 3, on a busy machine. The whole suite cost 62.5 CPU-seconds per seed.
 
 "Answered" counts calls a caller heard a reply to. "Commits" counts runs whose transaction went in, and a repeat answered from its receipt is one. "Longest log" is the most rows one actor's log held on any view. "Killed in recovery" counts nodes that died in their own recovery, as the harness saw it. "Timers run" counts runs of a timer begun.
 
@@ -429,7 +429,7 @@ Each heavy scenario's `enough` runs seeds until they have shown what it looks fo
 
 `timers_fire_once_under_heavy_load` passed 12 seeds with a fire's checks, the give-up record and the wake's way out together, since it asked and read in ways that hid all three. A client's ask woke what the wake's way should have, no delivery was ever early or spent, and no ticket ever ran out of retries. So it now has doomed tickets whose every delivery fails, a host that chooses deliveries between rounds as `a_delivery_fires_only_a_live_due_arming` does, 20 minutes with nothing asking, and real logs in which nothing may be newer than the asking.
 
-Each row is one wrong change in a scratch tree. "Before" is the scenario as it first landed. "Now" is the scenario as it stands, on 12 seeds, for the first five rows. The rest ran on 8 seeds, against the scenarios as they first landed, whose checks of them have not changed. A number under 12 means the rest of those seeds passed, and a gate of 200 seeds is red on any one that fails.
+Each row is one wrong change in a scratch tree. "Before" is the scenario as it first landed. "Now" is the scenario as it stands, on 12 seeds, for the first five rows. The rest ran on 8 seeds, against the scenarios as they first landed, whose checks of them have not changed. A number under 12 means the rest of those seeds passed, and a run of the checks on 200 seeds is red on any one that fails.
 
 | Wrong change | Code | Before | Now |
 |---|---|---|---|
@@ -458,7 +458,7 @@ Wrong changes tried: 364. Passed every scenario before: 192, of the 361 that ran
 - Every wrong change here sits behind a switch read at run time, in one throwaway copy built once, which is how this many could run. With every switch off, three scenarios gave the same trace hash as the clean build.
 - A row marked argued was reasoned from the code and not shown by a run.
 
-This table is kept by hand from the runs. No gate reads it.
+This table is kept by hand from the runs. No check reads it.
 
 | Wrong change | Code | Before | Now |
 |---|---|---|---|
@@ -875,7 +875,7 @@ Wrong changes tried: 68. Passed every scenario before: 20. Still passing now: 2,
 
 - This round's twelve passed 200 seeds once and 20 seeds twice at 0adde3e39, with main merged in. Main then brought drawn faults to a door's listing (R-7), so the two that call a node's door ask again, up to 16 times, when told there was no connection. At d92a5ecc4, with main merged in, all twelve passed three seeds twice and 20 seeds twice. Of the three that changed or whose shared file moved, `a_guard_at_a_nodes_door_says_nothing_to_a_stranger` and `a_start_reads_through_its_door` passed 200 seeds. `an_ask_at_a_nodes_door_is_its_statements_to_answer` failed 5 of 200: on four, no listing ended in 16 asks, and on one a send was told its budget was used. So it is held off main on the branch `work/door-ask-at`, and eleven landed.
 
-This table is kept by hand from the runs. No gate reads it.
+This table is kept by hand from the runs. No check reads it.
 
 | Wrong change | Code | Before | Now |
 |---|---|---|---|

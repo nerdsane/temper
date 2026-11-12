@@ -1,8 +1,8 @@
 //! `checks/49-one-loader`, first half (S-IR-01): who can reach a skin, from cargo's own graph.
 //!
-//! The loader runs only in admission and the gate, and every tool reads a bundle through it. So of every crate in the
+//! The loader runs only in admission and the checks, and every tool reads a bundle through it. So of every crate in the
 //! workspace, whatever its class, the checking crate alone depends on the skin and the skin alone on its parser, and
-//! only admission and the scenarios' binary, which the gate runs, reach them through the checking crate. Inside the
+//! only admission and the scenarios' binary, which the checks run, reach them through the checking crate. Inside the
 //! checking crate, one file names the skin, and that file calls its reader once.
 //!
 //! The script builds this file alone, as a program.
@@ -21,7 +21,7 @@ const SKIN: &str = "temper-quint";
 const PARSER: &str = "temper-quint-parser";
 const CHECKING: &str = "temper-check";
 const ADMISSION: &str = "temper-admission";
-/// The scenarios' binary, which the gate runs: real apps reach the simulator only through the one loader.
+/// The scenarios' binary, which the checks run: real apps reach the simulator only through the one loader.
 const SCENARIOS: &str = "temper-scenarios";
 /// The one file of the checking crate that calls a skin.
 const THE_LOADER: &str = "crates/temper-check/src/loader.rs";
@@ -80,7 +80,7 @@ fn check() -> Result<Vec<String>> {
     for name in uses.keys().map(String::as_str) {
         let may_reach = [SKIN, PARSER, CHECKING, ADMISSION, SCENARIOS].contains(&name);
         if !may_reach && reaches(name, SKIN) {
-            broken.push(format!("{name} links the skin, and a loader runs only in admission and the gate"));
+            broken.push(format!("{name} links the skin, and a loader runs only in admission and the checks"));
         }
         if !may_reach && reaches(name, PARSER) {
             broken.push(format!("{name} links the skin's parser, and serve never parses a skin"));

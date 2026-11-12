@@ -340,7 +340,7 @@ theorem explore_never_enabled_is_exact (lawful : store.Lawful)
 
 /-! ## With renaming off -/
 
-/-- No renaming, which the Rust's `Shortcut::None` is: the gate turns renaming off to cross-check it. -/
+/-- No renaming, which the Rust's `Shortcut::None` is: the checks turn renaming off to cross-check it. -/
 def noRenaming : RenamingKit State Move Unit where
   all := [()]
   rename _ state := state

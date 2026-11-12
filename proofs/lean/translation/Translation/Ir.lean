@@ -7,7 +7,7 @@ only the data. What it means is in `Meaning.lean`, and the questions asked of it
 
 A proof here is about this Lean description of the IR and not about the Rust IR in `temper-ir`,
 which is far richer. `Translation.lean` lists the differences that matter. Keeping the two equal is
-the job of the gate's comparison of sampled moves (C-12), `checks/49-lean-meaning`.
+the job of the checks' comparison of sampled moves (C-12), `checks/49-lean-meaning`.
 -/
 
 namespace Translation

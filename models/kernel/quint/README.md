@@ -11,14 +11,14 @@ Two small models of the kernel on the host, in Quint, checked by TLC on the outp
 | `run.sh` | One TLC run: `./run.sh log`, `./run.sh timers REMOVED=G-WAKE`, `./run.sh log CRASHES=2`. |
 | `check_all.sh` | Both models at their default size, under each removed rule, and to each witness. |
 | `stateright_rules_removed.py` | Removes the same rules from a scratch copy of each Stateright model, for the comparison. |
-| `tla/` | What TLC reads on the gate: each `.qnt` above compiled by `quint compile --target tlaplus` with Quint 0.33.0 and Apalache 0.62.1, the two modules those extend (`Apalache.tla`, `Variants.tla`, from that Apalache's jar, under the Apache License 2.0), and `compiled.txt`, the sha256 of each Quint file and each module. |
+| `tla/` | What TLC reads in the checks: each `.qnt` above compiled by `quint compile --target tlaplus` with Quint 0.33.0 and Apalache 0.62.1, the two modules those extend (`Apalache.tla`, `Variants.tla`, from that Apalache's jar, under the Apache License 2.0), and `compiled.txt`, the sha256 of each Quint file and each module. |
 | `RESULTS.md` | What each run found. |
 
 `run.sh` compiles once per version of the model text, then runs TLC directly with 4 workers, under `systemd-run --user --scope -q -p MemoryMax=10G -- timeout 1200`. Compiled modules and TLC's output go to `~/.local/state/kernel-models/quint/`. Each run adds a line to `runs.log`, which git ignores. A run that stops early is no result, and its line says so. It looks for TLC at `$HOME/.local/bin/tlc`, for Apalache's jar under `~/.quint` and for `/usr/bin/time`, which the machine it was written on had. The workspaces have TLC on PATH instead, and no `/usr/bin/time`, so there the check below is the way to run these.
 
-## On every gate run
+## On every run of the checks
 
-`checks/85-quint-models-on-tlc` runs both models and both ports under TLC on a gate run whose commit changed what it reads, and holds what TLC finds to `checks/quint-models/results.txt`. A pass is kept under the hash of that check, `results.txt`, the Quint text, the modules in `tla/`, the TLC on PATH with its jar, and whether a compiler was there, so a commit that changes none of those runs no TLC (decision 116):
+`checks/85-quint-models-on-tlc` runs both models and both ports under TLC on a run of the checks whose commit changed what it reads, and holds what TLC finds to `checks/quint-models/results.txt`. A pass is kept under the hash of that check, `results.txt`, the Quint text, the modules in `tla/`, the TLC on PATH with its jar, and whether a compiler was there, so a commit that changes none of those runs no TLC (decision 116):
 
 - each model at its default size to a complete pass with every property, the timers model with `every_timer_ends_under_a_fair_schedule` and the quiet check too;
 - each rule in the table below taken out, and caught by the property RESULTS.md names, or by the quiet check;

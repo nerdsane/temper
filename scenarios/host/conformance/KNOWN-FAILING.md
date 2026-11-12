@@ -39,7 +39,7 @@ Because of this, damage to a local disk runs only in this scenario, off in `Opti
 
 ## Off this list
 
-`timer_runs_with_no_faults_at_all` and `timer_is_delivered_while_set` hold now, on our copy of the runtime as `vendor/temperd/VENDORED.md` records it. `--list` names them, each declares its covers line, and either one failing fails the gate.
+`timer_runs_with_no_faults_at_all` and `timer_is_delivered_while_set` hold now, on our copy of the runtime as `vendor/temperd/VENDORED.md` records it. `--list` names them, each declares its covers line, and either one failing fails the checks.
 
 The fact holds within what `vendor/temperd/docs/timers.md` says under "Limits": an elected scanner cut off from the other nodes holds up every timer on their unloaded actors until the split ends, and a timer whose owner is draining waits for its process to exit.
 

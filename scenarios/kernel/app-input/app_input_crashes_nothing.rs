@@ -14,7 +14,7 @@
 //! is `unreadable_commit_row_fails_the_request`'s.
 //!
 //! An ending here is an answer. What this exists to catch ends the run on no assertion here, as a panic or a
-//! stack overflow, and either ends the gate's run of it.
+//! stack overflow, and either ends the checks' run of it.
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::Ending;
