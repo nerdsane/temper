@@ -5,9 +5,11 @@
 //!   its key, as a real operator does: the platform's making a tenant and binding its issuer, a person's making an app
 //!   and proposing its bundle;
 //! - every keyed ask the storm left with no answer is answered when its caller asks again under its key, and asked once
-//!   more it is answered alike: a repeat under its key gets its first receipt (S-COMMIT-03). That the key applied at
-//!   most once in its actor's log is the suite's at-most-once invariant's (T1's inv_once), which is not yet in
-//!   `invariant::every`, so it is not yet checked here or in the storm;
+//!   more: a commit's repeat under its key gets its first receipt (S-COMMIT-03), a key conflict's or a missing key's
+//!   is refused again for that reason or the policy's, and any other refusal's is decided again, on the log it finds,
+//!   since a refused attempt keeps no key (S-COMMIT-03's default). That the key applied at most once in its actor's
+//!   log is the suite's at-most-once invariant's (T1's inv_once), which is not yet in `invariant::every`, so it is not
+//!   yet checked here or in the storm;
 //! - every actor the storm asked of decides a write: its log commits it, or its app's own rules refuse it. A runtime
 //!   failure, or an answer the kernel cannot read, is no decision;
 //! - every node's start of each actor it holds has ended, ready or failed for a reason it states (S-CLUSTER-03).
@@ -72,7 +74,23 @@ pub fn settle(run: &mut Run) -> Result<(), Failure> {
             Ok(first.is_some())
         })?;
         let again = decided(run.ask(heard.to, &request)?.ended.as_ref());
-        if again != first {
+        // A commit's repeat returns its receipt. A key another write's commit holds, or no key, refuses every repeat
+        // for that same reason, or for the policy's, which may be heard first (S-COMMIT-03: a typed conflict; a key
+        // commits at most once in its window; decision 99). Any other refusal stored nothing and keeps no key, so its
+        // repeat is decided again on the log it finds and may reflect a later position, or commit; it must still be
+        // decided.
+        let held = match &first {
+            Some(WriteOutcome::Committed { .. }) => again == first,
+            Some(WriteOutcome::Refused {
+                reason: why @ (RefusedFor::KeyConflict | RefusedFor::NoKey),
+                ..
+            }) => matches!(
+                &again,
+                Some(WriteOutcome::Refused { reason, .. }) if reason == why || *reason == RefusedFor::PolicyRefused
+            ),
+            _ => again.is_some(),
+        };
+        if !held {
             let says = format!(
                 "a repeat of {}'s keyed ask was answered {again:?}, and its first {first:?}",
                 heard.actor

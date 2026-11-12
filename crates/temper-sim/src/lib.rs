@@ -96,8 +96,8 @@ const DELAYED_MS: u64 = 200;
 const CONTROL_ACTOR: &str = "control";
 /// How far a skew puts one wall clock from the others, either way.
 pub const WIDEST_SKEW_MS: u64 = 4_000;
-/// A scripted drive that takes more steps than this has wedged.
-const DRIVE_STEPS: usize = 20_000;
+/// A scripted drive that takes more steps than this has wedged, a drive of the simulator's or a written schedule's.
+pub const DRIVE_STEPS: usize = 20_000;
 /// While a disk is full, a tick of time gets this many steps. The runtime tries a commit the disk refuses again at
 /// once, with no time passing, so a drive there would never run out of steps.
 const STEPS_IN_A_TICK_ON_A_FULL_DISK: usize = 500;
@@ -880,6 +880,7 @@ trait Peek {
     fn rows_or_failure(&self, node: u64, actor: &str, prefix: &[u8]) -> RowsOrFailure;
     fn timers(&self, node: u64, actor: &str) -> Result<Option<Vec<String>>, String>;
     fn owner_epoch(&self, actor: &str) -> Option<u64>;
+    fn owner_node(&self, actor: &str) -> Option<u64>;
     fn elapsed_ms(&self) -> u64;
     fn wall_ms(&self) -> u64;
     fn entries_contended(&self) -> u64;
@@ -923,6 +924,9 @@ impl<A: SimActor> Peek for Cluster<A> {
     }
     fn owner_epoch(&self, actor: &str) -> Option<u64> {
         self.owner_of(&runtime_name(actor)).map(|owner| owner.epoch)
+    }
+    fn owner_node(&self, actor: &str) -> Option<u64> {
+        self.owner_of(&runtime_name(actor))?.holder.map(|process| process.node)
     }
     fn elapsed_ms(&self) -> u64 {
         Self::elapsed_ms(self)
@@ -1118,8 +1122,16 @@ pub struct World<'a> {
     disks_damaged: &'a BTreeSet<u64>,
     reads_failing: &'a BTreeSet<u64>,
     seam: bool,
+    outside: Option<&'a outside::Outside>,
 }
 impl World<'_> {
+    /// Every whole request the outside world's services have read so far, in order, as each service's own log would show
+    /// it: where it reached, what it named, and its headers and body. A scenario reads what a destination received, or how
+    /// many times one idempotency key came, from these (`Heard::header`). Nothing without an outside world.
+    #[must_use]
+    pub fn outside_heard(&self) -> Vec<outside::Heard> {
+        self.outside.map(outside::Outside::heard).unwrap_or_default()
+    }
     /// A drawn `DiskReadsFail` has this node's disk fail its reads now, and its end is not taken yet: the run's own record
     /// of that fault, as `disk_damaged` is of a changed disk.
     #[must_use]
@@ -1161,6 +1173,13 @@ impl World<'_> {
     #[must_use]
     pub fn owner_epoch(&self, actor: &str) -> Option<u64> {
         self.cluster.owner_epoch(actor)
+    }
+    /// What the bucket's owner record of this actor says, as anyone who reads the bucket can see it: the node it names
+    /// as holder, if any, and the epoch a claim has moved it to.
+    #[must_use]
+    pub fn owner(&self, actor: &str) -> Option<(Option<u64>, u64)> {
+        let epoch = self.cluster.owner_epoch(actor)?;
+        Some((self.cluster.owner_node(actor), epoch))
     }
     /// Simulated time since the run began.
     #[must_use]
@@ -1481,6 +1500,14 @@ pub struct Sim<M: MakesMachine> {
     later: Vec<(u64, Step)>,
     /// The fault drew this node's clock to creep past this holder's lease, which takes several steps.
     creep_wanted: Option<(u64, u64)>,
+    /// The nodes whose runtime has just stopped, each with the life that stopped, and which exit as a real node's
+    /// process does on that (`temperd_runtime::node`: `Event::Stopped` ends in `std::process::exit(1)`).
+    exiting: BTreeSet<(u64, u64)>,
+    /// The node whose exit is being taken now, so that its crash is no fault's harm.
+    exiting_now: Option<u64>,
+    /// The harness's harm records, by place in its list, that an exit made: no fault did them, so no fault's landings,
+    /// no death in a node's own recovery and no late harm count them, as the roll's own stop is not counted.
+    exit_harms: BTreeSet<usize>,
     handlers: u64,
     nodes_that_ran: BTreeSet<u64>,
     /// What S-LOG-06's kit adds: the conditions turned on, and what the seam's node part has said.
@@ -1754,6 +1781,9 @@ impl<M: MakesMachine> Sim<M> {
             skews: BTreeMap::new(),
             later: vec![],
             creep_wanted: None,
+            exiting: BTreeSet::new(),
+            exiting_now: None,
+            exit_harms: BTreeSet::new(),
             handlers: 0,
             nodes_that_ran: BTreeSet::new(),
             kit: conformance::Kit::new(seed),
@@ -2866,6 +2896,9 @@ impl<M: MakesMachine> Sim<M> {
     pub fn landed(&self) -> BTreeMap<FaultKind, Landings> {
         let mut landed = BTreeMap::<FaultKind, Landings>::new();
         for (at, record) in self.cluster.landed.iter().enumerate() {
+            if self.exit_harms.contains(&at) {
+                continue;
+            }
             let kind = if self.read_failures_drawn.contains(&at) {
                 Some(FaultKind::DiskReadsFail)
             } else {
@@ -2887,11 +2920,20 @@ impl<M: MakesMachine> Sim<M> {
         }
         landed
     }
+    /// How many of the harness's harm records came in a node's recovery, an exit's left out.
+    fn fired_in_recovery(&self) -> u64 {
+        let records = self.cluster.landed.iter().enumerate();
+        records
+            .filter(|(at, record)| record.recovering && !self.exit_harms.contains(at))
+            .count() as u64
+    }
     /// How many nodes died during their own recovery, which the harness saw happen.
     #[must_use]
     pub fn killed_in_own_recovery(&self) -> usize {
-        let records = self.cluster.landed.iter();
-        records.filter(|record| record.harm == Harm::KilledRecovering).count()
+        let records = self.cluster.landed.iter().enumerate();
+        records
+            .filter(|(at, record)| record.harm == Harm::KilledRecovering && !self.exit_harms.contains(at))
+            .count()
     }
     /// How much harm came in the last quarter of the run so far, which says that faults stayed on.
     #[must_use]
@@ -2901,7 +2943,9 @@ impl<M: MakesMachine> Sim<M> {
         // the kinds it always drew, and an asker that heard nothing by its limit. A drawn read failure's record, an answer
         // lost with its connection and the new kinds' landings count toward their own landings, not toward this.
         let records = self.cluster.landed.iter().enumerate();
-        let records = records.filter(|(at, record)| record.at_step >= from && !self.read_failures_drawn.contains(at));
+        let records = records.filter(|(at, record)| {
+            record.at_step >= from && !self.read_failures_drawn.contains(at) && !self.exit_harms.contains(at)
+        });
         let unheard = self
             .unheard_by_their_limit
             .iter()
@@ -3071,10 +3115,11 @@ impl<M: MakesMachine> Sim<M> {
             starts: &self.starts,
             programs: &self.programs,
             fired: &self.fired,
-            fired_in_recovery: self.cluster.landed.iter().filter(|record| record.recovering).count() as u64,
+            fired_in_recovery: self.fired_in_recovery(),
             disks_damaged: &self.disks_damaged,
             reads_failing: &self.reads_failing,
             seam: self.options.seam,
+            outside: self.options.outside.as_ref().map(|work| &work.world),
         }
     }
 
@@ -4075,8 +4120,26 @@ impl<M: MakesMachine> Sim<M> {
     }
     fn take(&mut self, step: Step, scenario: &mut impl Scenario) -> Result<(), Failure> {
         self.take_alone(step, scenario)?;
+        self.stopped_nodes_exit(scenario)?;
         self.outside_turns(scenario)?;
         self.node_turns(scenario)
+    }
+    /// A node whose runtime stopped exits once the step that stopped it is taken, as a real node's process does
+    /// (`std::process::exit(1)` on `Event::Stopped`). Its engine, program, listings, asks and connections go with it.
+    /// What it already sent goes on, as a request already at the store does. Its work left on its way would otherwise
+    /// keep the harness from seeing it stopped, so that nothing would bring it back until that work drained. The crash
+    /// is the process's own end, no fault's: none of its harm is counted. Only the life that stopped exits. A step taken
+    /// alone, outside `take`, leaves the exit to the next `take`.
+    fn stopped_nodes_exit(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        for (node, life) in std::mem::take(&mut self.exiting) {
+            if self.cluster.booted(node) && self.cluster.boots(node) == life {
+                self.exiting_now = Some(node);
+                let taken = self.take_alone(Step::Crash(node), scenario);
+                self.exiting_now = None;
+                taken?;
+            }
+        }
+        Ok(())
     }
     /// Each node's turn at its apps' pointers, as often as one leaves more to do. The node's own work goes through the
     /// same steps as a caller's.
@@ -4334,7 +4397,8 @@ impl<M: MakesMachine> Sim<M> {
         self.watch_before(&step).map_err(|message| self.failure(message))?;
         let seen = step.clone();
         // A node the roll stops at its turn is no fault's doing.
-        let rolls_own = matches!(step, Step::Crash(n) if self.roll_is_stopping(n));
+        let rolls_own = matches!(step, Step::Crash(n) if self.roll_is_stopping(n) || self.exiting_now == Some(n));
+        let harms_before = self.cluster.landed.len();
         self.note_step(&step);
         self.trace.absorb(&step);
         self.transitions += 1;
@@ -4381,6 +4445,9 @@ impl<M: MakesMachine> Sim<M> {
         self.note_damage(&seen).map_err(|message| self.failure(message))?;
         self.note_refusals();
         if rolls_own {
+            if self.exiting_now.is_some() {
+                self.exit_harms.extend(harms_before..self.cluster.landed.len());
+            }
             self.landed_seen = self.cluster.landed.len();
         }
         self.note_landed();
@@ -4684,10 +4751,11 @@ impl<M: MakesMachine> Sim<M> {
             starts: &self.starts,
             programs: &self.programs,
             fired: &self.fired,
-            fired_in_recovery: self.cluster.landed.iter().filter(|record| record.recovering).count() as u64,
+            fired_in_recovery: self.fired_in_recovery(),
             disks_damaged: &self.disks_damaged,
             reads_failing: &self.reads_failing,
             seam: self.options.seam,
+            outside: self.options.outside.as_ref().map(|work| &work.world),
         };
         // The library judges every event of every run, a damaged disk's included: it reads no rows from a node
         // whose disk was damaged, and the rest of what that node and every other does is held to every property.
@@ -4999,7 +5067,10 @@ impl<M: MakesMachine> Sim<M> {
                 node,
                 actor: scenario_name(&activation.actor),
             }),
-            Output::Engine(EngineOutput::Owner(Effect::Stopped(reason))) => Some(Event::Stopped { node, reason }),
+            Output::Engine(EngineOutput::Owner(Effect::Stopped(reason))) => {
+                self.exiting.insert((node, self.cluster.boots(node)));
+                Some(Event::Stopped { node, reason })
+            }
             other => {
                 self.kit.heard(node, &other);
                 None

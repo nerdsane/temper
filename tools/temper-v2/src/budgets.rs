@@ -52,8 +52,9 @@ const LINE_BUDGETS: [(&str, u64); 0] = [];
 /// proof in comments, which v1 had no form of. Sesh raised it (decision 101: "yes (recommneded) to all decisions") to
 /// what main and `temper-serve` needed on 9 November, 188,397, and about 5% over. Then, with temperd's latest
 /// (decision 118: "get uh latest temper D on main"), it holds v2's own crates alone, and the pinned runtime's lines are
-/// said on a line of their own.
-const TOTAL_LINES_BELOW: u64 = 197_800;
+/// said on a line of their own. Raised by Sesh, decision 192 (a), 11 November ("raise"), from 197,800, with main at
+/// 197,847: measured plus 5%, under decision 108's rule.
+const TOTAL_LINES_BELOW: u64 = 207_700;
 /// B-13's first number for the outside packages: they stay below upstream's.
 const OUTSIDE_PACKAGES_BELOW: usize = 664;
 /// B-13's list of the outside packages, one `name version source` a line, with no source for one from

@@ -3,8 +3,8 @@
 //! It starts as `temper-serve --node <number> --listen <address> --bucket-endpoint <url> --bucket <name>
 //! --bucket-keys <file> --data <directory> --root-key <file> --platform-issuer <file> --messaging <address>
 //! --node-authority <file> --node-certificate <file> --node-key <file>`, with `--stores <directory>`,
-//! `--vault-store <url>`, `--egress-authorities <file>` and any number of `--app <app's key prefix> <bundle's hash>
-//! <verdicts directory>` if told.
+//! `--vault-store <url>`, `--egress-authorities <file>`, `--kernel-commit <hex>`, any number of `--api-name <host>` and
+//! any number of `--app <app's key prefix> <bundle's hash> <verdicts directory>` if told.
 //!
 //! It decides nothing: [`temper_api`] says what a request asks, the node's actors say what comes of it, and a verdict
 //! only admission wrote says what this node loads and holds it (C-15), as the IR's canonical bytes, so nothing here reads
@@ -16,19 +16,22 @@
 
 use core::sync::atomic::{AtomicU64, Ordering};
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use temper_api::http::{Framing, frame, framed};
 use temper_api::shell::{self, AskEnded, ShellsNode};
-use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, FindsBundles};
+use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, FindsBundles, NodeHeard};
 use temper_egress::authorities::Authorities;
 use temper_egress::client::Client;
+use temper_egress::cluster_api::host_alone;
 use temper_egress::vault::{Draws, Vault};
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::grants::{GrantsAsk, NodeGrants};
 use temper_host::pointers::{NodeFacts, NodeWork, OpenWork, PointerTurns, Standing};
 use temper_host::program::{ProgramSeam, node_program};
 use temper_host::start::{StartWork, Starting};
+use temper_host::status::{placed, served_on_board, start_ended};
 use temper_host::{BundleStore, Given, Hosted};
 use temper_io::listen::{Reading, Ready, listen_from_now};
 use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
@@ -36,7 +39,7 @@ use temper_ir::built_from;
 use temper_ir::encoding::from_ir_bytes;
 use temper_ir::hash::{Hash, bytes_of_hex, sha256};
 use temper_ir::kinds::App;
-use temper_ir::limits::{Count, DepthLeft, RECURSION, WAKE_SCAN_EVERY};
+use temper_ir::limits::{Count, DepthLeft, Milliseconds, RECURSION, STATUS_WAIT_HELD, WAKE_SCAN_EVERY};
 use temper_ir::values::{Name, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{Load, decide_load, serving_verdict, verdicts_among};
@@ -47,13 +50,17 @@ use temper_kernel::outcome::CallEnded;
 use temper_kernel::outside::Journaled;
 use temper_kernel::overdue::StatedOverdue;
 use temper_kernel::platform::{CLUSTER_LOG, PlatformMachine};
-use temper_kernel::scope::{AppScope, InputError, RunningScope, ScopeHandle, mint_running};
+use temper_kernel::scope::{
+    ActorScope, AppScope, InputError, RunningScope, ScopeHandle, Scoped, ScopedMap, mint_running,
+};
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, NonceBytes};
 use temper_kernel::served::{HeldBundle, NodeBundles};
-use temper_kernel::start::{ConfiguredIssuer, OperatorConfig, StartReport};
+use temper_kernel::start::{ConfiguredIssuer, OperatorConfig, StartEnded, StartReport, StoreSaid, status_of};
+use temper_kernel::status::{ActorReport, AppServed, Durability, KernelCommit, NodeReport, Placed};
 use temper_wasm::{AppModules, DeadlineClock, ModuleHost, NamedArtefact};
 use temperd_runtime::node::{
-    Asked, Confirmed, Node, NodeMessaging, NodeSettings, Standing as NodeStanding, file_under, run_here,
+    Asked, Confirmed, FailedAs, Node, NodeMessaging, NodeSettings, Standing as NodeStanding, StartHeard, file_under,
+    run_here,
 };
 use temperd_s3::PlainSettings;
 
@@ -155,8 +162,23 @@ struct Settings {
     /// The one file of authorities, as PEM, whose certificates this node takes from an https address it calls. A node
     /// told of none reaches no https address (decision 143, item 12).
     egress_authorities: Option<String>,
+    /// The commit this node's kernel was built from, as its operator says it, for a program no release stamped: a
+    /// status names each node's (S-CLUSTER-07), and a node that can say none answers no status.
+    kernel_commit: Option<String>,
+    /// The names this cluster's own API answers under, as the operator names them, each a host as the client's one parse
+    /// reads it. The door refuses an app's call to any of them on every hop (S-DOOR-07): reading or changing another app
+    /// is a message to it (S-WORK-06).
+    api_names: Vec<String>,
     apps: Vec<NamedApp>,
     overdue_fires: Vec<StatedFires>,
+}
+
+/// One name this cluster's API answers under, as the door compares it: a host as the client's one parse reads it, and
+/// nothing more, so a scheme, port or path given with it is refused here rather than never matching a call.
+fn api_name_of(name: &str) -> Result<String, WillNotServe> {
+    host_alone(name).ok_or(WillNotServe::Usage(
+        "--api-name takes a host's name or address alone, with no scheme, port or path",
+    ))
 }
 
 fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
@@ -180,6 +202,10 @@ fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
             "--stores" => settings.stores = Some(next("--stores takes a directory")?),
             "--vault-store" => settings.vault_store = Some(next("--vault-store takes a URL")?),
             "--egress-authorities" => settings.egress_authorities = Some(next("--egress-authorities takes a file")?),
+            "--kernel-commit" => settings.kernel_commit = Some(next("--kernel-commit takes a commit in hex")?),
+            "--api-name" => settings
+                .api_names
+                .push(api_name_of(&next("--api-name takes a host's name")?)?),
             "--app" => settings.apps.push(NamedApp {
                 prefix: next("--app takes the app's key prefix")?,
                 bundle: next("--app takes a bundle's hash")?,
@@ -211,7 +237,7 @@ fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
     ];
     if told.iter().any(|setting| setting.is_empty()) {
         return Err(WillNotServe::Usage(
-            "every flag but --app, --stores, --vault-store, --egress-authorities and --overdue-fires is needed",
+            "every flag but --app, --stores, --vault-store, --egress-authorities, --kernel-commit, --api-name and --overdue-fires is needed",
         ));
     }
     let names_an_app = |stated: &StatedFires| settings.apps.iter().any(|app| app.prefix == stated.prefix);
@@ -426,10 +452,119 @@ fn hear_grants(node: &Node<Hosted<PlatformMachine>>, grants: NodeGrants) -> impl
     }
 }
 
+/// Something this node heard that may have moved a status (S-CLUSTER-07), as a held wait reads it.
+#[derive(Clone, Debug)]
+enum StatusMoved {
+    Start(String),
+    Commit(String),
+    Adopted(String),
+}
+
+impl StatusMoved {
+    fn as_heard(&self) -> NodeHeard<'_> {
+        match self {
+            Self::Start(actor) => NodeHeard::Start(actor),
+            Self::Commit(actor) => NodeHeard::Commit(actor),
+            Self::Adopted(actors) => NodeHeard::Adopted(actors),
+        }
+    }
+}
+
+/// The latest thing this node heard that may move a status, and how many it has heard: a held wait that finds exactly
+/// one more than when it last looked reads that one, and one that finds more may have missed what moves it, so it reads
+/// the status again. It keeps no list of what it heard, and so no tenant's next to another's.
+#[derive(Default)]
+struct StatusHeard {
+    heard: u64,
+    latest: Option<StatusMoved>,
+}
+
+/// Where this node's starts, unloads, commits and adoptions are told, and where a held status wait sleeps until one may
+/// have moved what it reads (S-WORK-04): nothing wakes it while nothing does.
+#[derive(Default)]
+struct StatusHearing {
+    heard: Mutex<StatusHeard>,
+    moved: Condvar,
+}
+
+impl StatusHearing {
+    fn held(&self) -> MutexGuard<'_, StatusHeard> {
+        self.heard.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn tell(&self, moved: StatusMoved) {
+        let mut heard = self.held();
+        heard.heard = heard.heard.saturating_add(1);
+        heard.latest = Some(moved);
+        drop(heard);
+        self.moved.notify_all();
+    }
+
+    /// Holds until something heard from now on may have moved this wait, or until the longest a wait is held.
+    fn hold_until(&self, moved: &dyn Fn(&NodeHeard<'_>) -> bool) {
+        let Milliseconds(longest) = STATUS_WAIT_HELD.value();
+        let now_ms = Node::<Hosted<PlatformMachine>>::now_ms;
+        let until = now_ms().saturating_add(longest);
+        let mut heard = self.held();
+        let mut looked = heard.heard;
+        loop {
+            if heard.heard > looked.saturating_add(1) {
+                return;
+            }
+            if heard.heard > looked {
+                if heard.latest.as_ref().is_some_and(|one| moved(&one.as_heard())) {
+                    return;
+                }
+                looked = heard.heard;
+            }
+            let left = until.saturating_sub(now_ms());
+            if left == 0 {
+                return;
+            }
+            heard = self
+                .moved
+                .wait_timeout(heard, Duration::from_millis(left))
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+}
+
+/// What the kernel hears of a failure the runtime's node part names the kind of.
+const fn said_by(kind: FailedAs) -> StoreSaid {
+    match kind {
+        FailedAs::FileUnreadable => StoreSaid::FileUnreadable,
+        FailedAs::DiskRefused => StoreSaid::DiskRefused,
+        FailedAs::Other => StoreSaid::Other,
+    }
+}
+
+/// How the latest start of one actor ended on this node, kept under that actor's own scope (S-TENANT-01).
+struct ActorEnded(StartEnded);
+
+impl Scoped for ActorEnded {
+    type Scope = ActorScope;
+}
+
+/// How the latest start of each actor here ended, each under its own scope.
+type StartsHere = Arc<Mutex<ScopedMap<ActorEnded>>>;
+
+/// The scope of an app's actor, by the name the runtime holds it under, if it is an app's.
+fn actor_of(actor: &str) -> Option<ScopeHandle<ActorScope>> {
+    match mint_running(actor) {
+        Ok(RunningScope::Actor(handle)) => Some(handle),
+        _ => None,
+    }
+}
+
 /// The node, the API and what its answers are made with: everything a connection needs.
 struct Shell {
     api: Api,
     node: Node<Hosted<PlatformMachine>>,
+    /// What it says of itself in a status: its kernel's commit, what its starts have said, and what it has heard.
+    kernel_commit: Option<KernelCommit>,
+    starts: StartsHere,
+    status: Arc<StatusHearing>,
     apps: Vec<NamedApp>,
     /// Where admission keeps each app's store, by the app's key prefix.
     stores: Option<String>,
@@ -598,6 +733,48 @@ impl ShellsNode for Shell {
     fn say(&self, said: &str) {
         say(&format!("serve: {said}"));
     }
+    fn reports(&self, apps: &[String]) -> Option<Vec<NodeReport>> {
+        let commit = self.kernel_commit.clone()?;
+        // The runtime gives a node's program no earliest timer of an actor, so none is said (docs/NOT-WIRED.md).
+        // A node whose runtime did not say how it holds its actors can't say what it serves them under either.
+        let placed: Vec<Placed> = self
+            .node
+            .actors_held()?
+            .into_iter()
+            .map(|held| placed(held.actor, held.epoch, (held.serving, held.in_its_hook), None))
+            .collect();
+        // Each actor of an app the status reads that this node has a place for, by how its latest start here ended,
+        // each read by its own scope. One the runtime has no place for any more isn't listed, since nothing here walks
+        // every scope (docs/NOT-WIRED.md).
+        let starts = self.starts.lock().unwrap_or_else(PoisonError::into_inner);
+        let of_an_app = |one: &&Placed| apps.iter().any(|prefix| one.actor.starts_with(prefix.as_str()));
+        let actors = placed
+            .iter()
+            .filter(of_an_app)
+            .map(|one| {
+                let ended = actor_of(&one.actor).and_then(|actor| starts.get(&actor).map(|ActorEnded(ended)| *ended));
+                ActorReport {
+                    actor: one.actor.clone(),
+                    holding: one.holding,
+                    start: status_of(ended, one.holding),
+                    epoch: one.epoch.or_else(|| ended.map(|ended| ended.epoch())),
+                    next_due_ms: one.next_due_ms,
+                }
+            })
+            .collect();
+        drop(starts);
+        // One node knows only itself: the node transport carries no status between nodes yet (docs/NOT-WIRED.md).
+        Some(vec![NodeReport {
+            node: self.node_number,
+            commit,
+            durability: Durability::OnOneMachine,
+            actors,
+            apps: served_on_board(&self.node.board_rows()),
+        }])
+    }
+    fn hold_until(&self, moved: &dyn Fn(&NodeHeard<'_>) -> bool) {
+        self.status.hold_until(moved);
+    }
     fn heard_a_move(&self, actor: &str, ended: CallEnded<'_>) {
         tell_a_moves_end(actor, ended);
     }
@@ -671,9 +848,16 @@ impl NodeFacts for OnThisNode<'_> {
 
 /// This node's work for its apps' pointers: what a handler left on its board, a turn at a time, for as long as it runs, as
 /// `temper_host::pointers::PointerTurns` takes them. A deploy reaches this node here, with no restart.
-fn keep_the_pointers(node: &Node<Hosted<PlatformMachine>>, grants: &NodeGrants) -> Result<(), WillNotServe> {
+fn keep_the_pointers(
+    node: &Node<Hosted<PlatformMachine>>,
+    grants: &NodeGrants,
+    status: &Arc<StatusHearing>,
+) -> Result<(), WillNotServe> {
     let mut turns = PointerTurns::default();
     let grants = grants.clone();
+    let status = status.clone();
+    // What each app was served under at the end of the last turn, so a turn that moves it is heard by a status's wait.
+    let mut served: Vec<AppServed> = Vec::new();
     node.keep_running(PointerTurns::every_ms(), move |node| {
         // What a machine left wanting of its app's grants, asked something with none adopted (DST-FINDINGS 161): an app
         // this node found as it ran among them, looked for among the actors it holds, each by the runtime's own name.
@@ -688,13 +872,29 @@ fn keep_the_pointers(node: &Node<Hosted<PlatformMachine>>, grants: &NodeGrants) 
             say(&format!("serve: a turn at this node's pointers said {}", why.0));
             return;
         }
+        let mut moved_a_row = false;
         while let Some(one) = turns.next_work() {
             match one {
-                NodeWork::Put { key, value } => node.board_put(&key, &value),
-                NodeWork::Remove { key } => node.board_remove(&key),
+                NodeWork::Put { key, value } => {
+                    node.board_put(&key, &value);
+                    moved_a_row = true;
+                }
+                NodeWork::Remove { key } => {
+                    node.board_remove(&key);
+                    moved_a_row = true;
+                }
                 NodeWork::Load { actor } => node.load(&actor),
                 NodeWork::Ask { actor, body, .. } => turns.heard(reply_of(node.ask(&actor, &body))),
             }
+        }
+        if moved_a_row {
+            let now = served_on_board(&node.board_rows());
+            for app in &now {
+                if !served.contains(app) {
+                    status.tell(StatusMoved::Adopted(app.actors.clone()));
+                }
+            }
+            served = now;
         }
     })
     .map_err(node_failed("keeping its pointers"))
@@ -706,6 +906,8 @@ struct OutsideBegins {
     clock: DeadlineClock,
     jitter: KeyBytes,
     trusted: Authorities,
+    /// This cluster's own API names, which the door refuses (S-DOOR-07).
+    api_names: Vec<String>,
     /// What it follows of each app's grants from then on: those it was started with, and those it finds as it runs.
     grants: NodeGrants,
 }
@@ -724,7 +926,7 @@ impl<T: Unpin> core::future::Future for Done<T> {
 
 /// What this node's program meets of its node as it starts (`temper_host::program`): this host's I/O, each call holding
 /// its thread as the node's own calls do, and its long-running parts begun on threads of their own.
-struct ServeSeam(Node<Hosted<PlatformMachine>>, NodeGrants);
+struct ServeSeam(Node<Hosted<PlatformMachine>>, NodeGrants, Arc<StatusHearing>);
 
 impl ProgramSeam for ServeSeam {
     type Parts = OutsideBegins;
@@ -781,7 +983,7 @@ impl ProgramSeam for ServeSeam {
         Done(Some(starting.starts().reports()))
     }
     fn keep_the_pointers(&self) -> Result<(), WillNotServe> {
-        keep_the_pointers(&self.0, &self.1)
+        keep_the_pointers(&self.0, &self.1, &self.2)
     }
     fn run_off_handlers(&self, begins: OutsideBegins) -> Result<(), WillNotServe> {
         let OutsideBegins {
@@ -789,10 +991,16 @@ impl ProgramSeam for ServeSeam {
             clock,
             jitter,
             trusted,
+            api_names,
             grants,
         } = begins;
-        let hear_grants = hear_grants(&self.0, grants);
-        outside::start(&self.0, apps, clock, (jitter, &trusted), hear_grants)
+        let mut hear_grants = hear_grants(&self.0, grants);
+        let status = self.2.clone();
+        let hear_commit = move |commit: &Confirmed| {
+            status.tell(StatusMoved::Commit(commit.actor.clone()));
+            hear_grants(commit);
+        };
+        outside::start(&self.0, apps, clock, (jitter, &trusted, &api_names), hear_commit)
     }
 }
 
@@ -831,7 +1039,36 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         }
         api.find_others_in(Box::new(AdmissionStores(stores.clone())));
     }
-    let node = Node::start(
+    // How each start here ends and each unload, for a status (S-CLUSTER-07): told from the node's first start on.
+    let starts: StartsHere = Arc::new(Mutex::new(ScopedMap::new()));
+    let status = Arc::new(StatusHearing::default());
+    let (heard_starts, told) = (starts.clone(), status.clone());
+    let hear = move |heard: StartHeard| {
+        let actor = match &heard {
+            StartHeard::Ended { actor, .. }
+            | StartHeard::StoreFailed { actor, .. }
+            | StartHeard::Unloaded { actor, .. } => actor.clone(),
+        };
+        // A platform log's start is no app's, and a status names apps alone.
+        let ended = match &heard {
+            StartHeard::Ended { epoch, ended, .. } => Some(start_ended(
+                *epoch,
+                ended
+                    .as_deref()
+                    .map_err(|failure| (said_by(failure.kind), failure.said.as_str())),
+            )),
+            StartHeard::StoreFailed { epoch, reason, .. } => {
+                Some(StartEnded::store_failed(*epoch, said_by(reason.kind)))
+            }
+            StartHeard::Unloaded { .. } => None,
+        };
+        if let (Some(scope), Some(ended)) = (actor_of(&actor), ended) {
+            let mut starts = heard_starts.lock().unwrap_or_else(PoisonError::into_inner);
+            starts.insert(&scope, ActorEnded(ended));
+        }
+        told.tell(StatusMoved::Start(actor));
+    };
+    let node = Node::start_hearing(
         NodeSettings {
             node: node_number,
             root: settings.data.clone(),
@@ -842,9 +1079,21 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
             messaging,
         },
         given,
+        Some(Box::new(hear)),
     )
     .map_err(node_failed("starting the node"))?;
     let boot = Node::<Hosted<PlatformMachine>>::now_ms();
+    // What a status says of this node's kernel: the commit a release stamped, or else the one its operator names.
+    let commit = built_from::stamped()
+        .map(|from| from.commit.to_owned())
+        .or_else(|| settings.kernel_commit.clone());
+    let kernel_commit = match commit {
+        Some(commit) => Some(
+            KernelCommit::parse(&commit)
+                .ok_or(WillNotServe::Usage("--kernel-commit takes a commit in lower-case hex"))?,
+        ),
+        None => None,
+    };
     // The authorities every https call of this node trusts, read once (decision 143, item 12).
     let trusted = match &settings.egress_authorities {
         Some(file) => Authorities::from_pem(&read("the egress authorities", file)?).map_err(|_| {
@@ -856,6 +1105,9 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     let shell = Shell {
         api,
         node,
+        kernel_commit,
+        starts,
+        status: status.clone(),
         apps: settings.apps,
         stores: settings.stores,
         vault,
@@ -889,12 +1141,13 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     say(&format!("serve: listening on {}", settings.listen));
     // What each effect's jitter draws from: this boot, under what only this operator's root key says.
     let jitter = sha256(&[seed.as_slice(), boot.to_be_bytes().as_slice()].concat()).0;
-    let seam = ServeSeam(node, grants.clone());
+    let seam = ServeSeam(node, grants.clone(), status);
     let parts = OutsideBegins {
         apps: outside_work,
         clock: host.deadline_clock(),
         jitter,
         trusted,
+        api_names: settings.api_names,
         grants,
     };
     let config = OperatorConfig {
@@ -976,6 +1229,9 @@ mod outside {
         door: EgressDoor,
         /// The authorities this node's https calls trust, as its operator named them.
         trusted: Authorities,
+        /// The names this cluster's own API answers under, as its operator named them, which the door refuses on every
+        /// hop (S-DOOR-07).
+        api_names: Vec<String>,
         modules: ModulesHere,
         /// What makes each draw of jitter its own: a digest of the root key's file and this boot.
         seed: KeyBytes,
@@ -985,11 +1241,18 @@ mod outside {
     impl OnThisHost {
         /// It takes its authorities whole and copies nothing, so `clone` calls this and this never calls back: a copy is the
         /// caller's to make.
-        fn of(node: ThisNode, doors: &[Door], modules: ModulesHere, (seed, trusted): (KeyBytes, Authorities)) -> Self {
+        fn of(
+            node: ThisNode,
+            doors: &[Door],
+            modules: ModulesHere,
+            (seed, trusted, api_names): (KeyBytes, Authorities, Vec<String>),
+        ) -> Self {
+            let refused: Vec<&str> = api_names.iter().map(String::as_str).collect();
             Self {
                 node,
-                door: EgressDoor::new(Client::on_this_host(&trusted), doors, &[]),
+                door: EgressDoor::new(Client::on_this_host(&trusted), doors, &refused),
                 trusted,
+                api_names,
                 doors: doors.to_vec(),
                 modules,
                 seed,
@@ -1010,7 +1273,7 @@ mod outside {
                 self.node.clone(),
                 &self.doors,
                 self.modules.clone(),
-                (self.drawn(), self.trusted.clone()),
+                (self.drawn(), self.trusted.clone(), self.api_names.clone()),
             )
         }
     }
@@ -1079,14 +1342,15 @@ mod outside {
         pub modules: AppModules,
     }
 
-    /// Starts this node's outside work: each app here, the clock its module calls' deadlines count, a seed of jitter with the authorities its https calls trust, and what else hears of each commit,
-    /// since a node tells one reader. An app that
-    /// declares no destination and no module can ask nothing, so its commits cost nothing here.
+    /// Starts this node's outside work: each app here, the clock its module calls' deadlines count, a seed of jitter with
+    /// the authorities its https calls trust and this cluster's own API names, and what else hears of each commit, since a
+    /// node tells one reader. An app that declares no destination and no module can ask nothing, so its commits cost
+    /// nothing here.
     pub fn start(
         node: &ThisNode,
         apps: Vec<AppHeld>,
         clock: DeadlineClock,
-        (seed, trusted): (KeyBytes, &Authorities),
+        (seed, trusted, api_names): (KeyBytes, &Authorities, &[String]),
         mut hear_commit: impl FnMut(&Confirmed) + Send + 'static,
     ) -> Result<(), WillNotServe> {
         // What each app's bundle declares of its doors is copied whole, and nothing here writes one (S-EVOLVE-08).
@@ -1101,7 +1365,12 @@ mod outside {
         }
         let modules = ModulesHere { held: Arc::new(held) };
         let mut works = OutsideWork::new(asking.into_iter().map(|(prefix, doors)| {
-            let seam = OnThisHost::of(node.clone(), &doors, modules.clone(), (seed, trusted.clone()));
+            let seam = OnThisHost::of(
+                node.clone(),
+                &doors,
+                modules.clone(),
+                (seed, trusted.clone(), api_names.to_vec()),
+            );
             (prefix, seam)
         }));
         // A module call stops at its deadline only if this goes on (S-MODULE-09). It never ends, and dies with the process.

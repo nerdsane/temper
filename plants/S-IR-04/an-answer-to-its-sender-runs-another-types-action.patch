@@ -1,0 +1,19 @@
+check: 49-ir-vocabulary
+why: S-IR-04: the loader counts only a make's sender among the record types that message an action, so an answer to a message's sender by an action of another type loads, naming an action its sender has none of (decision 191 (j)).
+
+diff --git a/crates/temper-check/src/loader_checks.rs b/crates/temper-check/src/loader_checks.rs
+index b25ab98..2b94efd 100644
+--- a/crates/temper-check/src/loader_checks.rs
++++ b/crates/temper-check/src/loader_checks.rs
+@@ -989,8 +989,9 @@ fn paths_of(follow_on: &FollowOn) -> Option<&OutcomePaths> {
+ fn sender_types<'a>(app: &'a App, action: &Name) -> impl Iterator<Item = &'a Name> {
+     app.actions.iter().filter_map(move |sender| {
+         let sends = sender.follow_ons.iter().any(|one| match one {
+-            FollowOn::Message { action: target, .. } | FollowOn::Make { action: target, .. } => target == action,
+-            FollowOn::Intent { .. }
++            FollowOn::Make { action: target, .. } => target == action,
++            FollowOn::Message { .. }
++            | FollowOn::Intent { .. }
+             | FollowOn::ToOtherApp(_)
+             | FollowOn::ArmTimer { .. }
+             | FollowOn::CancelTimer { .. }
