@@ -211,9 +211,9 @@ struct HandlerTxn<'a> {
 
 impl<'a> HandlerTxn<'a> {
     fn new(ctx: &'a mut Ctx) -> Self {
-        let Now { wall_ms, mono_ms } = Now::sample();
+        let Now { wall_ms: now_ms, mono_ms } = Now::sample();
         let scope = running_scope(ctx);
-        Self { ctx, scope, now_ms: wall_ms, mono_ms }
+        Self { ctx, scope, now_ms, mono_ms }
     }
 }
 
