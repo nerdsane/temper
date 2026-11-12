@@ -7,6 +7,7 @@ pub mod apps;
 mod audit;
 pub mod caller;
 pub mod front;
+mod grants_cut_off;
 mod grants_wait;
 mod inv_door;
 mod inv_durable;
@@ -61,6 +62,14 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_wait_settled_before_its_timer",
         run: schedules::a_wait_settled_before_its_timer,
+    },
+    Entry {
+        name: "a_grant_revoked_while_its_holder_is_cut_off",
+        run: grants_cut_off::a_grant_revoked_while_its_holder_is_cut_off,
+    },
+    Entry {
+        name: "a_grant_revoked_while_its_holders_wall_clock_steps_back",
+        run: grants_cut_off::a_grant_revoked_while_its_holders_wall_clock_steps_back,
     },
 ];
 
