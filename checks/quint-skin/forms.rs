@@ -575,7 +575,7 @@ fn the_minted_id(dir: &Path, answered: &mut BTreeSet<&'static str>, broken: &mut
         Ok(admitted) => admitted.ir,
         Err(why) => return broken.push(format!("minted_id: forms/minted.qnt does not load: {why}")),
     };
-    let ids: Option<Vec<(bool, bool)>> = app.action(&name("open_desk")).map(|action| {
+    let ids: Option<Vec<(bool, bool)>> = app.action(&name("Desk"), &name("open_desk")).map(|action| {
         let makes = action.follow_ons.iter().filter_map(|one| match one {
             FollowOn::Make { id, if_missing, .. } => Some((id.is_some(), *if_missing)),
             _ => None,
@@ -631,6 +631,7 @@ fn the_minted_ids_delivered(table: &TransitionTable, another: &TransitionTable) 
     };
     let principal = Principal::verified(CallerKind::Person, OpaqueId::new("someone".to_string()), None);
     let request = |action: &str, record: &str, input: Vec<(String, Value)>| MoveRequest {
+        set: type_declaring(table, action).clone(),
         action: name(action),
         record: OpaqueId::new(record.to_string()),
         input,

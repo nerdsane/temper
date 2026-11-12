@@ -158,7 +158,7 @@ pub fn compare(old: &App, new: &App, old_hash: &[u8]) -> Compared {
     // its fire after the deploy runs the new version's timer of that name (S-WORK-01).
     for timer in &old.timers {
         let on_a_status = matches!(timer.when, TimerWhen::WhileIn { .. });
-        if on_a_status && new.timer(&timer.name).is_none() && new.action(&timer.name).is_none() {
+        if on_a_status && new.timer(&timer.name).is_none() && new.action(&timer.record, &timer.name).is_none() {
             let strand = Strand {
                 record: timer.record.clone(),
                 strands: Strands::NamesAMissingAction {
