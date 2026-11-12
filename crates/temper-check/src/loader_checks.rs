@@ -1912,7 +1912,11 @@ fn check_door_mark(app: &App, mark: &DoorMark) -> Result<(), LoaderRefusal> {
             let is_module = app.module_contracts.iter().any(|contract| contract.name == *of);
             must_declare(is_destination || is_module, kind, of, of)?;
             if let Some(action) = &mark.destroyed_by {
-                must_declare(app.actions.iter().any(|one| one.name == *action), kind, of, action)?;
+                // A door's mark names the move by its name alone, so a name two record types declare names no one move,
+                // and it fails closed (decision 191 (o); DST findings 197).
+                let named = app.actions.iter().filter(|one| one.name == *action).count();
+                must_declare(named > 0, kind, of, action)?;
+                refuse_if(named > 1, kind, of, Problem::Repeated(action.clone()))?;
             }
             refuse_if(
                 mark.destroyed_by.is_none() && mark.expires_after.is_none(),

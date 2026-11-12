@@ -979,6 +979,15 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code: the loader and the kernel.
 - **Fixed:** open. Until it is, the gate refuses a version that declares a converter, failing closed (`CONVERTERS_DO_NOT_RUN` in `crates/temper-check/src/gate.rs`), so nothing is admitted that would strand this way.
 
+## 197. Admission's vacuity named a move by its name alone, so a type's live move was refused as dead where another type declares a move of that name
+
+- **Scenario:** none; the red is `checks/85-vacuity-and-seeds` on two new fixtures, `checks/vacuity-and-seeds/two-adds-one-dead.qnt` and `two-adds-both-live.qnt`, each with two record types declaring a move named `add` (decision 191 (o)). At 25aeec0bc on ws-3 it failed for both: the first was refused naming `add` and the shelf's search, whose `add` is live, and the second, both live, was refused the same way.
+- **Found at:** main 1e9689abe.
+- **Found by:** (e) reading, by unikon-count-2 recounting UniKon's ports: 12 apps were refused at admission with "action Add has no enabling state".
+- **Wrong:** our code. The explorer's facts list each action by its bare name (`facts_of` in `crates/temper-admission/src/explore_app.rs`), so a report's `never_enabled` holds names, and `actions_never_enabled` (`crates/temper-check/src/vacuity.rs`) matches it by name. A search over one type's set, in which the other type's move of that name never fires, lists that name as never enabled, and the match marks this type's live move dead too. Moves are named by (type, name) on main since kernel-names (8b8f0b7d8, S-IR-05); the explorer and vacuity weren't moved.
+- **Where:** `crates/temper-admission/src/explore_app.rs` (`facts_of`), `crates/temper-check/src/vacuity.rs`, `crates/temper-admission/src/vacuity.rs`, and `SeedStepError::NeverEnabled` in `crates/temper-ir/src/errors.rs`.
+- **Fixed:** in the push that adds this entry. The explorer names an action by its name, or where another type declares a move of that name too, by its name and its type (`action_label`), in its actions and its branches, so `never_enabled`, the reports and what vacuity matches each name one move. The refusal names the type then. Every other match of a move by its bare name in admission, temper-check and the explorer was read: the loader's `action_of` and `action_in_actor` choose a refusal's words only after the (type, name) lookup failed, and a door's short-lived reply mark, whose `destroyed_by` names a move by its name alone, is now refused when two types declare that name, failing closed.
+
 # Part 2: bugs in the DST harness itself
 
 ## 191. At a stopped node's exit, the harness's `fired` skipped the harm an earlier step had left, which `landed()` still counted
