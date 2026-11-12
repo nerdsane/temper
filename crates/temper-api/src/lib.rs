@@ -378,6 +378,7 @@ enum At {
     TenantOfKey {
         writing: Box<KeyWriting>,
         tenant: TenantId,
+        app: AppId,
     },
     MakingApp {
         caller: Box<VerifiedCaller>,
@@ -1651,7 +1652,7 @@ impl Api {
                     let Some(body) = platform_read(PlatformAction::ReadTenants, Vec::new()) else {
                         return done(unavailable());
                     };
-                    return asking(CLUSTER_LOG.to_owned(), body, At::TenantOfKey { writing, tenant });
+                    return asking(CLUSTER_LOG.to_owned(), body, At::TenantOfKey { writing, tenant, app });
                 }
                 Self::ask_its_log(&caller, app, At::KeyToWrite { writing })
             }
@@ -1867,7 +1868,7 @@ impl Api {
             At::KeyToWrite { writing } => Self::heard_key_to_write(platform_reply(reply), writing),
             At::KeyWriteDecided { writing } => Self::heard_key_write_decided(control_reply(reply), *writing),
             At::WritingVaultKey => Self::heard_vault_write(platform_reply(reply)),
-            At::TenantOfKey { writing, tenant } => Self::heard_tenant_of_key(platform_reply(reply), *writing, tenant),
+            At::TenantOfKey { writing, tenant, app } => Self::heard_tenant_of_key(platform_reply(reply), writing, (tenant, app)),
             At::MakingApp { caller, key, nonce } => {
                 Self::heard_app(platform_reply(reply), platform_head(reply).as_ref(), caller, key, nonce)
             }
@@ -2069,9 +2070,15 @@ impl Api {
         }
     }
 
-    /// The platform's own write of an app's key goes to the log of the tenant it names, as the cluster's log lists it, with
-    /// no position of the app's control actor: the tenant's log takes it from the platform alone (S-DOOR-03, S-LOG-11).
-    fn heard_tenant_of_key(reply: Option<PlatformReply>, mut writing: KeyWriting, tenant: TenantId) -> Turn {
+    /// The platform's own write of an app's key, in the log of the tenant it names as the cluster's log lists it, goes the
+    /// way a person's does from there: the app's control actor decides it by its one rule of who writes a vault key and
+    /// the door's built-in statements, and the tenant's log takes it from the platform naming that decision
+    /// (S-DOOR-03, S-LOG-11).
+    fn heard_tenant_of_key(
+        reply: Option<PlatformReply>,
+        mut writing: Box<KeyWriting>,
+        (tenant, app): (TenantId, AppId),
+    ) -> Turn {
         let fact = match reply {
             Some(PlatformReply::Found { fact, .. }) => fact,
             Some(PlatformReply::Refused { reason, .. }) => return done(of_platform(&reason)),
@@ -2080,11 +2087,8 @@ impl Api {
         let Some(log) = status::log_of_tenant(&fact, tenant) else {
             return done(of_platform(&PlatformRefusal::NoSuch));
         };
-        writing.log = log;
-        match platform_asks(writing.key, PlatformAction::WriteVaultKey, writing.input) {
-            Some(body) => asking(writing.log, body, At::WritingVaultKey),
-            None => done(unavailable()),
-        }
+        writing.log = log.clone();
+        Self::ask_log_of_app(log, app, At::KeyToWrite { writing })
     }
 
     fn heard_vault_write(reply: Option<PlatformReply>) -> Turn {
