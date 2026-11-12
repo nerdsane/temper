@@ -16,7 +16,8 @@
 //! route = "dst"
 //!
 //! It reads only the answers the one client heard, which asks one thing at a time, so an ask after another in what it
-//! heard began after that one ended. A receipt is an `Applied` or `Replayed` reply to a write, at the position it names.
+//! heard began after that one ended. A receipt is an `Applied` or `Replayed` reply to a move of a record, at the position
+//! it names.
 //! A read told failed claims it read nothing, so it is held to nothing. A read said absent at no position claims its
 //! actor's log holds nothing, which after a receipt there breaks this: a request that reads at all names an id a record
 //! can have (`ReadRequest::from_bytes` takes no other), so no answer to one is absent at none for any other cause. What
@@ -24,8 +25,8 @@
 //! that answers about one position name one commit there (inv_holder).
 use std::collections::BTreeMap;
 
-use temper_kernel::asks::Asks;
-use temper_kernel::commit::{MoveReply, RefusedFor};
+use temper_kernel::claims::GrantedMove;
+use temper_kernel::commit::{AskedOfASet, Conditional, MoveReply, MoveRequest, RefusedFor};
 use temper_kernel::outcome::{ReadOutcome, ReadRequest};
 use temper_sim::Event;
 
@@ -60,6 +61,7 @@ impl LaterAnswersSeeAReceipt {
         // The furthest position of each actor a receipt heard so far names.
         let mut confirmed: BTreeMap<&str, u64> = BTreeMap::new();
         for heard in seen.heard() {
+            let reply = reply_to_a_move(heard).map_err(broken)?;
             if let Some(&past) = confirmed.get(heard.actor.as_str()) {
                 match read_reflects(heard) {
                     Some(Some(reflects)) if reflects < past => {
@@ -77,8 +79,8 @@ impl LaterAnswersSeeAReceipt {
                     }
                     Some(Some(_)) | None => {}
                 }
-                match reply_to_a_write(heard) {
-                    Some((MoveReply::Applied { position }, _)) if position <= past => {
+                match &reply {
+                    Some((MoveReply::Applied { position }, _)) if *position <= past => {
                         return Err(broken(format!(
                             "a write on {} asked after a receipt at position {past} was applied at {position}",
                             heard.actor
@@ -99,15 +101,25 @@ impl LaterAnswersSeeAReceipt {
                     Some(_) | None => {}
                 }
             }
-            if let Some((MoveReply::Applied { position } | MoveReply::Replayed { position }, _)) =
-                reply_to_a_write(heard)
-            {
+            if let Some((MoveReply::Applied { position } | MoveReply::Replayed { position }, _)) = reply {
                 let furthest = confirmed.entry(heard.actor.as_str()).or_insert(position);
                 *furthest = position.max(*furthest);
             }
         }
         Ok(())
     }
+}
+
+/// This body asks a move of a record, in one of the kernel's forms for one: a `MoveRequest`, one under If-Match, one
+/// with the grants of its claims, or one asked of a set, as a node's shell asks the record's actor (S-COMMIT-04).
+fn is_a_move(body: &[u8]) -> bool {
+    if MoveRequest::from_bytes(body).is_ok()
+        || Conditional::from_bytes(body).is_ok()
+        || GrantedMove::from_bytes(body).is_ok()
+    {
+        return true;
+    }
+    AskedOfASet::from_bytes(body).is_ok_and(|asked| is_a_move(&asked.asked))
 }
 
 /// What a read's answer says it reflects: found, or absent at a position (`Some(Some(position))`), or absent at none,
@@ -123,14 +135,22 @@ fn read_reflects(heard: &Heard) -> Option<Option<u64>> {
     }
 }
 
-/// The reply a write's ask was answered with, and the last position of the log a refusal says it was decided on, if
-/// its ask asked a write and an answer came.
-fn reply_to_a_write(heard: &Heard) -> Option<(MoveReply, Option<u64>)> {
-    if heard.is == Asks::Nothing {
-        return None;
+/// The reply a move's ask was answered with, and the last position of the log a refusal says it was decided on, if its
+/// ask asked a move of a record and an answer came. Only such an ask's answer is read as a move's reply: a control
+/// actor's, a platform log's or any other request's answer is none, whatever bytes it holds, so it names no receipt
+/// here. An answer to a move that does not read as a move's reply is `Err`, and breaks this: it is no answer a move's
+/// caller can be given.
+fn reply_to_a_move(heard: &Heard) -> Result<Option<(MoveReply, Option<u64>)>, String> {
+    if !is_a_move(&heard.body) {
+        return Ok(None);
     }
     let Some(Event::Answered { reply, .. }) = heard.ended.as_ref() else {
-        return None;
+        return Ok(None);
     };
-    MoveReply::reflecting(reply).ok()
+    MoveReply::reflecting(reply).map(Some).map_err(|why| {
+        format!(
+            "an answer to a move on {} does not read as a move's reply: {why:?}",
+            heard.actor
+        )
+    })
 }
