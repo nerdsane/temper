@@ -108,10 +108,10 @@ Two things SPEC intends, which are worth knowing:
 
 `run.sh` builds offline, then runs at nice 5 with at most 12G of memory. Moves are the moves callers commit; follow-ons and deliveries are free.
 
-Results, 11 November 2026, after owners came out, on workspace-temper-v2-7 through `ws-run` at commit `3fe1a8262` (5:33 pm New York, by the log's time), with an address-space cap (`ulimit -v 12000000`), on a shared machine:
+Results, 11 November 2026, after owners came out, on workspace-temper-v2-7 through `ws-run` at commit `1cc40e05e` (about 7:00 pm New York), with an address-space cap (`ulimit -v 12000000`), on a shared machine:
 
-- `check 4 4`: 913,184 unique states, 4,509,277 generated, depth 9, exhaustive, 102.5 s on 4 threads. All 13 promises and all 6 direct invariants hold, and all 35 witnesses are reached, with the five-move walk's. There are more states than before, since no move is refused for leaving an app with no one who can change it, and the platform gives and takes roles.
-- `check 3 4`: 47,774 unique states, exhaustive, passed (5:34 pm), the row `checks/models-of-the-rest/results.txt` pins.
+- `check 4 4`: 912,392 unique states, 4,449,877 generated, depth 9, exhaustive, 89.1 s on 4 threads. All 13 promises and all 6 direct invariants hold, and all 35 witnesses are reached, with the five-move walk's. There are more states than before, since no move is refused for leaving an app with no one who can change it, and the platform gives and takes roles where a bundle is served.
+- `check 3 4`: 47,758 unique states, exhaustive, passed, the row `checks/models-of-the-rest/results.txt` pins.
 - `races 4` and `races 3`: 57 of 57 rows, each with its rule removed, broke their promise or invariant. The row for `TheLastOwnerStays` went with the rule.
 
 Results, 8 November 2026, before owners came out:

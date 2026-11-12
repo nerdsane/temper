@@ -1,15 +1,20 @@
 # What ties the grants model to the real control actor and a node's following
 
 `src/main.rs` compiles the grants-held model's own `model.rs` and `props.rs` with `temper-kernel` and `temper-policy`. It
-takes seeded walks of the model's steps at `default`, `long`, `lost-tail` and `adoption`, and asks each step of the real code
+takes seeded walks of the model's steps at `default`, `long`, `second`, `lost-tail` and `adoption`, and asks each step of the real code
 too: the control actor on the machine a host makes, `ServedMachine`, over rows in memory at the seam (`Txn`), deciding by
 Cedar's door (`CedarDoors`) of the version its pointer names, and each of the model's nodes as a `FollowedGrants`, keeping
 what it adopts as a node's program does. The door is asked each move a caller of that size could try that the code has a
 request for, not only the ones the model lets through, so each refusal is asked too, except two that the last section names.
 
-Since decision 191 (l) the app has no owners. It serves one version from the start, the model's content 1, as UniKon's ports
-say it: the role `owner` may give and take any role and read the grants, and the platform may give and take roles. These are
-the app's own statements (`held()`); the library's built-ins under them give no grant (S-POLICY-09).
+Since decision 191 (l) the app has no owners. It serves one version from the start.
+- At most sizes that's the model's content 1, as UniKon's ports say it: the role `owner` may give and take any role and read
+  the grants.
+- At `second` it's content 2: the role `editor` may, and the role `owner` may do nothing. So a holder of a role an app
+  happens to call owner is refused there by the code too, which is what ties S-POLICY-09's "no kernel rule names an owner"
+  to the code.
+- At both, the platform may give and take roles.
+These are the app's own statements (`held`); the library's built-ins under them give no grant (S-POLICY-09).
 
 The app starts as UniKon's install leaves it, the model's `INSTALL`. The platform records the maker (`ControlRequest::maker`,
 position 0, where the model has the maker's first deploy, which the machine serves from the start), then gives the maker the
@@ -25,8 +30,8 @@ who holds which role (`grants_in`) and which decisions wait (`pending_decisions`
 So a change to the model's door that the code doesn't make fails `checks/79-models-of-the-rest`, and so does a change to the
 code. If the model's types or the machine's change, it stops compiling, and that fails too.
 
-It holds the code to `the_door_asks_the_served_policy` and `a_node_keeps_the_newest_it_heard`, the rules its row in
-`checks/models-of-the-rest/walks.txt` names. Walks that reached too little fail too: each count in its line has a floor, about
+It holds the code to `the_door_asks_the_served_policy`, `no_kernel_rule_keys_on_a_role_called_owner` and
+`a_node_keeps_the_newest_it_heard`, the rules its row in `checks/models-of-the-rest/walks.txt` names. Walks that reached too little fail too: each count in its line has a floor, about
 half of what the walks reached when this was written. It's not a scenario, draws no faults of the simulator's and proves
 nothing about a node.
 
@@ -34,32 +39,35 @@ nothing about a node.
 
 Once its walks agree, it takes each rule its row in `walks.txt` names out of the model in turn
 (`Grants::at(size, &[], Some(rule))`) and must find a walk where the machine still keeps it, or it exits 1 saying the rule
-isn't walked. What it found, on stderr, against owners-out's step 3b (`work/kernel-owners-door` @ `07d00801a`), on
-workspace-temper-v2-7 on 11 November:
+isn't walked. What it found, on stderr, against owners-out's code (`work/kernel-owners-door` @ `467f6218b` with
+`eb0b7513c`, merged at `9acb879bc`), on workspace-temper-v2-7 on 11 November:
 
 | Rule taken out of the model | The first walk that differs |
 |---|---|
 | `the_door_asks_the_served_policy` | `default` seed 1: the second person, who holds no role, gives the member the role owner, and the machine refuses it, `PolicyRefused` |
+| `no_kernel_rule_keys_on_a_role_called_owner` | `second` seed 1: the agent for the maker, who holds the role owner, gives the maker the role editor where the version gives owner nothing, and the machine refuses it, `PolicyRefused` |
 | `a_node_keeps_the_newest_it_heard` | `lost-tail` seed 1: the node hears an older answer last, and is at 3 in the model and has adopted 4 of the machine's |
 
-That run's line: 80,961 steps, 22,600 rows landed, 7,192 refusals, 12,204 roles given, 4,983 taken, 2,601 owners given to
-another, 4,561 roles the platform gave, 5,422 refusals of what the version doesn't permit, 304 tails lost, 269 older answers
-heard and 12,412 answers decided under.
+That run's line: 102,368 steps, 31,600 rows landed, 10,599 refusals, 16,279 roles given, 5,953 taken, 2,927 owners given to
+another, 8,004 roles the platform gave, 8,647 refusals of what the version doesn't permit, 1,043 refusals of a holder of the
+role called owner where the version gives it nothing, 304 tails lost, 269 older answers heard and 12,412 answers decided
+under. Each floor is about half of that.
 
 Before decision 191 (l) this walked `../kernel/stateright/grants`, an owner model, and held the code to six rules. Four of them
-were owner rules that went with owners: `only_an_owner_changes_the_owners`, `no_kernel_rule_keys_on_a_role_called_owner` as
-it read then, `the_last_owner_is_never_taken` and `the_platform_records_an_owner_only_then`. A fifth,
-`a_role_is_given_only_by_who_may_give_it`, is now part of `the_door_asks_the_served_policy`.
+were owner rules that went with owners: `only_an_owner_changes_the_owners`, `the_last_owner_is_never_taken` and
+`the_platform_records_an_owner_only_then`. `a_role_is_given_only_by_who_may_give_it` is now part of
+`the_door_asks_the_served_policy`. `no_kernel_rule_keys_on_a_role_called_owner` is walked again, at `second`, and the
+floor that counted its refusals before (`role_holder_refused`, 150) is now `named_owner_refused`.
 
 ## What it doesn't reach
 
 The rest of grants-held stands on code that isn't on `main`, or on more than one version:
 
 - **A second version.** A deploy is three commits on the machine (propose, end of admission, deploy) and one entry in the
-  model, so `two-versions` isn't walked, and neither is the first bundle at `install`. So the rules that need content 2 or no
-  bundle aren't walked:
-  - `no_kernel_rule_keys_on_a_role_called_owner` (at content 1 the role owner may make every change anyway);
-  - `a_forbid_overrides_a_permit`;
+  model, so `two-versions` isn't walked, and neither is the first bundle at `install`. `second` serves content 2 from the
+  start. So the rules that need a deploy, or no bundle, aren't walked:
+  - `a_forbid_overrides_a_permit`: content 2's forbid is on taking the editor role, and no statement of a change can name a
+    grant's role, so at `second` no take of that role is walked (`not_walked`);
   - `only_a_person_or_their_agent_deploys`;
   - `the_maker_brings_the_first_bundle`;
   - `a_grant_names_a_declared_role`.
