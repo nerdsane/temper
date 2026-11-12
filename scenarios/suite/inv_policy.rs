@@ -618,20 +618,10 @@ const KEYED: Table = Table {
 };
 
 /// The teller's tell's moves.
-const TELL_MOVES: &[&str] = &[
-    "tell_queried",
-    "tell_once",
-    "tell_bare",
-    "tell_brief",
-    "tell_again",
-    "told",
-    "tell_failed",
-    "tell_unknown",
-    "tell_refused",
-];
+const TELL_MOVES: &[&str] = &["tell", "tell_again", "told", "tell_failed", "tell_unknown", "tell_refused"];
 /// The teller's one statement of moves, in `scenarios/suite/apps/teller.qnt`'s module `teller` (its other is of reads).
-const TELLER_STATEMENT: &str = "teller's first statement: Permit CallerPerson MovesOf Tell [tell_queried, tell_once, tell_bare, \
-                                tell_brief, tell_again, told, tell_failed, tell_unknown, tell_refused] when Always";
+const TELLER_STATEMENT: &str = "teller's first statement: Permit CallerPerson MovesOf Tell [tell, tell_again, told, \
+                                tell_failed, tell_unknown, tell_refused] when Always";
 /// What each of the teller's outcome moves' guards says: only an outside call's answer makes it.
 const ONLY_THE_EFFECTS_ANSWER: &str = "Only an outside call's answer ends it.";
 

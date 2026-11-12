@@ -1,10 +1,11 @@
-// A teller, written for scenarios/suite (S-WORK-07, S-DOOR-12): real Quint through the one loader and real admission,
-// whose moves each ask one plain outside effect, a CallOutside, of one of four destinations that declare what S-DOOR-12
-// lets a destination declare: `queried` honours keys and has a status query, `once` is at most once and has a status
-// query too, which at most once beats, `bare` does not honour keys, so its effects may repeat, and `brief` honours keys
-// that its target keeps for ten seconds, which bounds its resends. Each tell is a record of its own, and its again asks a
-// second effect of the same record, which waits behind the first. How an effect ends is the move it feeds. The storm
-// installs it through the front, and scripts what each tell's own target answers in its one outside world.
+// A teller, written for scenarios/suite (S-WORK-07, S-DOOR-12): real Quint through the one loader and real admission.
+// Its first move, a tell, asks four plain outside effects, CallOutside, one of each of four destinations that declare
+// what S-DOOR-12 lets a destination declare: `queried` honours keys and has a status query, `once` is at most once and
+// has a status query too, which at most once beats, `bare` does not honour keys, so its effects may repeat, and `brief`
+// honours keys that its target keeps for ten seconds, which bounds its resends. Each tell is a record of its own, so its
+// four effects go one at a time in its log's order, and its again asks one more of the same record, which waits behind
+// them. How an effect ends is the move it feeds. The storm installs it through the front, and scripts what each
+// destination's target answers in its one outside world.
 module tell_record {
   import temper.* from "./temper"
 
@@ -18,10 +19,7 @@ module tell_record {
 
   pure val record: RecordDecl = { name: "Tell", status: "phase" }
   pure val moves: List[MoveDecl[Phase]] = [
-    { name: "tell_queried", from: FirstMove },
-    { name: "tell_once", from: FirstMove },
-    { name: "tell_bare", from: FirstMove },
-    { name: "tell_brief", from: FirstMove },
+    { name: "tell", from: FirstMove },
     { name: "tell_again", from: Statuses([Asked, Told, Failed, Unknown, Refused]) },
     { name: "told", from: Statuses([Asked, Told, Failed, Unknown, Refused]) },
     { name: "tell_failed", from: Statuses([Asked, Told, Failed, Unknown, Refused]) },
@@ -32,25 +30,15 @@ module tell_record {
     applied: Some("told"), failed: Some("tell_failed"), unknown: Some("tell_unknown"), refused: Some("tell_refused"),
   }
 
-  pure def tell_queried_guard(i: TellIn, c: Ctx): bool = true
-  pure def tell_queried_apply(i: TellIn, c: Ctx): Move[Row, Do, Msg, Ask] = {
-    next: { phase: Asked, path: i.path, asked: 1 },
-    follow: [CallOutside({ destination: "queried", request: { method: "POST", path: i.path, body: "tell" }, paths: tell_paths })],
-  }
-  pure def tell_once_guard(i: TellIn, c: Ctx): bool = true
-  pure def tell_once_apply(i: TellIn, c: Ctx): Move[Row, Do, Msg, Ask] = {
-    next: { phase: Asked, path: i.path, asked: 1 },
-    follow: [CallOutside({ destination: "once", request: { method: "POST", path: i.path, body: "tell" }, paths: tell_paths })],
-  }
-  pure def tell_bare_guard(i: TellIn, c: Ctx): bool = true
-  pure def tell_bare_apply(i: TellIn, c: Ctx): Move[Row, Do, Msg, Ask] = {
-    next: { phase: Asked, path: i.path, asked: 1 },
-    follow: [CallOutside({ destination: "bare", request: { method: "POST", path: i.path, body: "tell" }, paths: tell_paths })],
-  }
-  pure def tell_brief_guard(i: TellIn, c: Ctx): bool = true
-  pure def tell_brief_apply(i: TellIn, c: Ctx): Move[Row, Do, Msg, Ask] = {
-    next: { phase: Asked, path: i.path, asked: 1 },
-    follow: [CallOutside({ destination: "brief", request: { method: "POST", path: i.path, body: "tell" }, paths: tell_paths })],
+  pure def tell_guard(i: TellIn, c: Ctx): bool = true
+  pure def tell_apply(i: TellIn, c: Ctx): Move[Row, Do, Msg, Ask] = {
+    next: { phase: Asked, path: i.path, asked: 4 },
+    follow: [
+      CallOutside({ destination: "queried", request: { method: "POST", path: i.path, body: "tell" }, paths: tell_paths }),
+      CallOutside({ destination: "once", request: { method: "POST", path: i.path, body: "tell" }, paths: tell_paths }),
+      CallOutside({ destination: "bare", request: { method: "POST", path: i.path, body: "tell" }, paths: tell_paths }),
+      CallOutside({ destination: "brief", request: { method: "POST", path: i.path, body: "tell" }, paths: tell_paths }),
+    ],
   }
   pure def tell_again_guard(t: Row, i: NoInput, c: Ctx): bool = true
   pure def tell_again_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = {
@@ -98,7 +86,7 @@ module teller {
   pure val statements: List[Statement] = [
     {
       decide: Permit, who: CallerPerson,
-      what: MovesOf({ record: "Tell", moves: ["tell_queried", "tell_once", "tell_bare", "tell_brief", "tell_again", "told", "tell_failed", "tell_unknown", "tell_refused"] }),
+      what: MovesOf({ record: "Tell", moves: ["tell", "tell_again", "told", "tell_failed", "tell_unknown", "tell_refused"] }),
       when: Always,
     },
     { decide: Permit, who: CallerPerson, what: ReadsOf({ record: "Tell", fields: AllFields }), when: Always },

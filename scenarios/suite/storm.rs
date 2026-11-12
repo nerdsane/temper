@@ -99,36 +99,31 @@ fn job_ask(job: &str) -> Vec<(String, temper_ir::values::Value)> {
 const KEYED_DESTINATION: (&str, [u8; 4]) = (super::inv_keys::KEYED_HOST, [93, 184, 216, 61]);
 /// The teller's record type.
 const TELL_SET: &str = "Tell";
-/// The teller's four destinations, where each answers in the run's one outside world, as teller.qnt declares them, and
-/// the first move that asks one effect of each: `queried` honours keys and has a status query, `once` is at most once,
-/// `bare` honours no keys, and `brief` keeps keys for ten seconds. Names, not bounds.
-const TELLER_DESTINATIONS: [(&str, [u8; 4], &str); 4] = [
-    ("queried.teller.example", [93, 184, 216, 70], "tell_queried"),
-    ("once.teller.example", [93, 184, 216, 71], "tell_once"),
-    ("bare.teller.example", [93, 184, 216, 72], "tell_bare"),
-    ("brief.teller.example", [93, 184, 216, 73], "tell_brief"),
+/// The teller's four destinations, where each answers in the run's one outside world, as teller.qnt declares them: names,
+/// not bounds. Each tell asks one effect of each, in this order: `queried` honours keys and has a status query, `once` is
+/// at most once, `bare` honours no keys, and `brief` keeps keys for ten seconds.
+const TELLER_DESTINATIONS: [(&str, [u8; 4]); 4] = [
+    ("queried.teller.example", [93, 184, 216, 70]),
+    ("once.teller.example", [93, 184, 216, 71]),
+    ("bare.teller.example", [93, 184, 216, 72]),
+    ("brief.teller.example", [93, 184, 216, 73]),
 ];
 /// Where each teller destination's status query answers, below its prefix, as teller.qnt declares it.
 const TELL_STATUS: &str = "/v1/status";
-/// How many scripts a tell's own target may follow (`tell_turns`), each as likely.
-const TELL_SCRIPTS: usize = 4;
 
-/// What a tell's own target does with each of its attempts, by the script the tell drew: it answers at once; it answers
-/// 503, a typed transient that says nothing was performed, and then answers; its connection breaks once the request is
-/// read, so the attempt's end is unknown, and then it answers; or, at `brief`, it answers 503 to every attempt, so the
-/// effect's resends run out at what its target keeps keys for, and anywhere else its connection breaks twice before it
-/// answers. Each tell is a record of its own, so a script is that tell's alone; the seed's own faults come on top.
-fn tell_turns(script: usize, brief: bool) -> Vec<Turn> {
-    let (answered, busy) = (
-        Turn::Answer(Answer::plain(200, "ok")),
-        Turn::Answer(Answer::plain(503, "")),
-    );
-    match script {
-        0 => vec![answered],
+/// What each of a tell's own targets does with its attempts, by its destination's place in `TELLER_DESTINATIONS`, so
+/// that every tell reaches what each destination declares: at `queried` and at `bare` the first attempt's connection
+/// breaks once the far side has read it, so its end is unknown, and then the target answers, so `queried` puts the unknown
+/// to its status query first and `bare`, with no query, sends it again; at `once` the first attempt is answered 503, a
+/// typed transient that says nothing was performed, which ends an at-most-once effect failed; and at `brief` every attempt
+/// is answered 503, so its resends run out at what its target keeps keys for. Each tell is a record of its own, so a
+/// target is that tell's alone; the seed's own faults come on top.
+fn tell_turns(destination: usize) -> Vec<Turn> {
+    let (answered, busy) = (Turn::Answer(Answer::plain(200, "ok")), Turn::Answer(Answer::plain(503, "")));
+    match destination {
+        0 | 2 => vec![Turn::Break, answered],
         1 => vec![busy, answered],
-        2 => vec![Turn::Break, answered],
-        _ if brief => vec![busy],
-        _ => vec![Turn::Break, Turn::Break, answered],
+        _ => vec![busy],
     }
 }
 
@@ -553,8 +548,7 @@ pub struct Run {
     people_draw: Schedule,
     /// What each grant step asks, on a stream of its own.
     grants_draw: Schedule,
-    /// Which destination each tell asks, what its target does with it, and which tell an again asks of, on a stream of
-    /// its own.
+    /// Which tell an again asks of, on a stream of its own.
     tells_draw: Schedule,
     /// Each tell a caller has asked, by its app's place and its record's id, whether or not it committed.
     told: Vec<(Place, String)>,
@@ -641,7 +635,7 @@ impl Run {
         world.name(keyed_host, vec![vec![IpAddr::V4(Ipv4Addr::new(a, b, c, d))]]);
         // Each teller destination's status query answers done or not, by the seed, at every query.
         let mut statuses = Schedule::stream(seed, "suite storm tell statuses");
-        for (host, [a, b, c, d], _) in TELLER_DESTINATIONS {
+        for (host, [a, b, c, d]) in TELLER_DESTINATIONS {
             let at = IpAddr::V4(Ipv4Addr::new(a, b, c, d));
             world.name(host, vec![vec![at]]);
             let status = [Answer::plain(200, "ok"), Answer::plain(404, "")][statuses.choose(2)].clone();
@@ -1549,8 +1543,9 @@ impl Run {
             // ask never committed: an answer all the same.
             ("ask", job_ask(&record))
         } else if set == TELL_SET {
-            // A tell's again, which a tell that never committed refuses: an answer all the same.
-            ("tell_again", vec![])
+            // A tell's own ask again, which its record refuses once it was told, and which asks its four effects if its
+            // first ask never committed: an answer all the same.
+            ("tell", vec![("path".to_owned(), apps::text(&format!("tell/{record}")))])
         } else {
             ("open_desk", vec![])
         };
@@ -1824,22 +1819,18 @@ impl Run {
                 self.wrote(&request.actor, (place, JOB_SET, &job));
                 return Some(request);
             }
-            // A tell asks one effect of one of the teller's destinations, each its own record, so each is a first move, and
-            // its own target follows the script it drew (`tell_turns`).
+            // A tell asks one effect of each of the teller's destinations, each tell its own record, so each is a first
+            // move, and each of its targets follows its destination's script (`tell_turns`).
             13 => {
                 let place = tenant.teller?;
                 let tell = format!("t{}", self.asked);
-                let (_, [a, b, c, d], first) =
-                    *TELLER_DESTINATIONS.get(self.tells_draw.choose(TELLER_DESTINATIONS.len()))?;
-                let script = self.tells_draw.choose(TELL_SCRIPTS);
                 let path = format!("tell/{tell}");
-                self.outside.turns(
-                    IpAddr::V4(Ipv4Addr::new(a, b, c, d)),
-                    &format!("/v1/{path}"),
-                    tell_turns(script, first == "tell_brief"),
-                );
+                for (at, (_, [a, b, c, d])) in TELLER_DESTINATIONS.into_iter().enumerate() {
+                    let address = IpAddr::V4(Ipv4Addr::new(a, b, c, d));
+                    self.outside.turns(address, &format!("/v1/{path}"), tell_turns(at));
+                }
                 let asked = ("path".to_owned(), apps::text(&path));
-                let request = apps::a_move(place, (TELL_SET, &tell), (first, vec![asked]), principal, &key).ok()?;
+                let request = apps::a_move(place, (TELL_SET, &tell), ("tell", vec![asked]), principal, &key).ok()?;
                 self.wrote(&request.actor, (place, TELL_SET, &tell));
                 self.told.push((place, tell));
                 return Some(request);

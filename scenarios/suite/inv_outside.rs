@@ -5,12 +5,12 @@
 //! an effect is read only from the commits it journaled; no label, key or bound is taken from production's code, and
 //! each destination's marks are read from the bundle the storm loaded (`Sees::app_served`).
 //!
-//! The storm reaches plain effects through the teller (apps/teller.qnt): each tell asks one CallOutside of a
-//! destination with a status query, one at most once, one that honours no keys, or one whose target keeps keys for
-//! ten seconds, and its own target follows a script the tell drew (storm.rs, `tell_turns`); the seed's faults come on
-//! top. A calling module's door calls are inv_modules.rs's: their resend and status query are not built
-//! (docs/NOT-WIRED.md), and the outside world's requests at a destination no plain effect names are not read here,
-//! but one that carries a plain effect's key is.
+//! The storm reaches plain effects through the teller (apps/teller.qnt): each tell asks one CallOutside of each of four
+//! destinations, one with a status query, one at most once, one that honours no keys and one whose target keeps keys
+//! for ten seconds, each of whose targets follows its destination's script (storm.rs, `tell_turns`); the seed's faults
+//! come on top. A calling module's door calls are inv_modules.rs's: their resend and status query are not built
+//! (docs/NOT-WIRED.md), and the outside world's requests at a destination no plain effect names are not read here, but
+//! one that carries a plain effect's key is.
 //!
 //! [`EffectsRunAfterTheCommit`] holds S-WORK-07's sentences:
 //! - "performed only after its move's commit is confirmed ... each attempt is journaled when it starts ... takes the
