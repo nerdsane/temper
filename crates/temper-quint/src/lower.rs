@@ -1,9 +1,3 @@
-//! From a typechecked spec's expressions to the IR's one closed expression form (S-IR-04).
-//!
-//! Helpers, the library's included, are inlined under the work budget, so no definition of Quint's reaches
-//! the IR. Only the library's primitives and the closed operators have a meaning of their own here. Each
-//! lowered value carries what is known of it beside it, since a skin writes the IR's kinds and reads none.
-
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::{String, ToString};
@@ -26,27 +20,20 @@ use crate::forms::{texts_of, value_of};
 use crate::program::{Found, Program, TypeDeclared, parameter_names};
 use crate::refusal::{Reason, Refusal};
 
-/// What the app's module calls the agent kinds it may name.
 pub const AGENT_KINDS: &str = "agent_kinds";
 
-/// The IR's expression: this crate reads the file's expressions, and writes these.
 type Ir = temper_ir::kinds::expr::Expr;
 
-/// What is known of a lowered value, read by no one but the lowering.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Shape {
     Plain,
-    /// A record value of this declared type.
     Record(Name),
-    /// All the records of this declared type, by id.
     Table(Name),
-    /// A set or list of these.
     Items(Box<Shape>),
     Integer(i128),
     Text(String),
 }
 
-/// One lowered value, with how many nodes it holds, which is what copying it costs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lowered {
     pub expr: Ir,
@@ -54,7 +41,6 @@ pub struct Lowered {
     pub nodes: u64,
 }
 
-/// A lambda or a helper, with what its body sees.
 #[derive(Clone, Debug)]
 pub struct Closure<'a> {
     parameters: Vec<Option<&'a str>>,
@@ -63,52 +49,31 @@ pub struct Closure<'a> {
     env: Env<'a>,
 }
 
-/// What a name in an expression stands for.
 #[derive(Clone, Debug)]
 pub enum Held<'a> {
     Value(Lowered),
-    /// The move's input: its keys are read, and it is never a value.
     Input,
-    /// The move's context.
     Context,
-    /// A parent's view of its entity group.
-    View {
-        record: Name,
-        module: usize,
-    },
-    /// The move's own id, which is only a child's parent.
+    View { record: Name, module: usize },
     OwnId,
     Function(Closure<'a>),
 }
 
 pub type Env<'a> = Vec<(&'a str, Held<'a>)>;
 
-/// One module's wire names, by Quint name.
 pub type Wires = BTreeMap<String, Name>;
 
-/// What lowering knows of the whole file.
 pub struct Lowering<'p, 'a> {
     pub program: &'p Program<'a>,
-    /// Per module, its wire table.
     pub wires: BTreeMap<usize, Wires>,
-    /// The wire names something asked for, by module: one nothing asked for names nothing.
     pub wires_read: Cell<BTreeSet<(usize, String)>>,
-    /// Per record module, its record's wire name.
     pub records: BTreeMap<usize, Name>,
-    /// Per module and table variable, the record whose table it is.
     pub tables: BTreeMap<String, Name>,
-    /// Per record, the fields its `Row` declares, by their wire names. A stored row also holds the kernel's two times.
     pub row_fields: BTreeMap<Name, Vec<Name>>,
-    /// How many nodes this file has spent.
     spent: u64,
     fresh: u64,
-    /// How many times a table has been read, for telling a single-record rule from a cross-record one.
     pub tables_read: u64,
-    /// The definitions some form or expression read.
     pub used: BTreeSet<(usize, &'a str)>,
-    /// Whether what is lowered now is a make's id (S-IR-02, S-WORK-05, decision 164 (s)) or a module call's input,
-    /// which may hold it only as it is, the places a move reads its own id. Every other place refuses it, `OwnIdRead`,
-    /// a message's input included (decision 191 (j)).
     pub own_id_readable: bool,
 }
 
@@ -145,7 +110,6 @@ impl<'p, 'a> Lowering<'p, 'a> {
         Refusal::plain(self.text_of(module), span, Reason::Limit(reached))
     }
 
-    /// A declared name, by the wire name its module gives it.
     pub fn wire(&self, module: usize, quint: &str, span: Span) -> Result<Name, Refusal> {
         if let Some(wire) = self.wires.get(&module).and_then(|wires| wires.get(quint)) {
             let mut read = self.wires_read.take();
@@ -159,7 +123,6 @@ impl<'p, 'a> Lowering<'p, 'a> {
         }
     }
 
-    /// Text a form gives as a declared name.
     pub fn name_of(&self, module: usize, text: &str, span: Span) -> Result<Name, Refusal> {
         match Name::parse(text) {
             Ok(name) => Ok(name),
@@ -167,8 +130,6 @@ impl<'p, 'a> Lowering<'p, 'a> {
         }
     }
 
-    /// Spends what a value's nodes cost against the file's budget, so a helper that copies its argument
-    /// stops with a typed limit and not by taking the admission's memory (S-TENANT-06).
     fn charge(&mut self, module: usize, span: Span, nodes: u64) -> Result<(), Refusal> {
         self.spent = self.spent.saturating_add(nodes);
         match LOWERED_NODES.within(Count(self.spent)) {
@@ -177,7 +138,6 @@ impl<'p, 'a> Lowering<'p, 'a> {
         }
     }
 
-    /// A node over these parts.
     fn node(
         &mut self,
         module: usize,
@@ -201,7 +161,6 @@ impl<'p, 'a> Lowering<'p, 'a> {
         self.name_of(module, &text, span)
     }
 
-    /// One value out of what an expression holds, if it is a value.
     pub fn value(&mut self, module: usize, span: Span, held: Held<'a>) -> Result<Lowered, Refusal> {
         match held {
             Held::Value(lowered) => Ok(lowered),
@@ -213,8 +172,6 @@ impl<'p, 'a> Lowering<'p, 'a> {
         }
     }
 
-    /// Whether a make's `id` is the library's `minted_id` of the move's context, which leaves that id to the kernel to
-    /// mint at the sender's commit (decisions 174 and 191 (p)). Anything else is lowered as the id the sender gives.
     pub fn says_minted_id(
         &mut self,
         module: usize,
@@ -265,7 +222,6 @@ impl<'p, 'a> Lowering<'p, 'a> {
         Ok(true)
     }
 
-    /// Lowers an expression to a value.
     pub fn lower_value(
         &mut self,
         module: usize,
@@ -280,7 +236,6 @@ impl<'p, 'a> Lowering<'p, 'a> {
         self.value(module, expr.span, held)
     }
 
-    /// Lowers an expression to whatever it stands for.
     pub fn lower(
         &mut self,
         module: usize,
@@ -402,7 +357,6 @@ impl<'p, 'a> Lowering<'p, 'a> {
         }
     }
 
-    /// One definition inside an expression: a value now, or a function for when it is called.
     fn bind_let(
         &mut self,
         module: usize,
@@ -497,7 +451,6 @@ impl<'p, 'a> Lowering<'p, 'a> {
         }
     }
 
-    /// One field of what an expression holds.
     pub fn lower_field(
         &mut self,
         module: usize,
@@ -554,7 +507,6 @@ impl<'p, 'a> Lowering<'p, 'a> {
         }
     }
 
-    /// The child type a view's `<child module>_rows` field names.
     pub fn child_of_view(&self, _owner: usize, label: &str, span: Span) -> Result<Name, Refusal> {
         match self.tables.get(label) {
             Some(child) => Ok(child.clone()),
@@ -562,7 +514,6 @@ impl<'p, 'a> Lowering<'p, 'a> {
         }
     }
 
-    /// A field's wire name, by the wire table of its record's module.
     pub fn field_wire(&self, record: &Name, label: &str, module: usize, span: Span) -> Result<Name, Refusal> {
         let owner = self
             .records
@@ -627,9 +578,6 @@ impl<'p, 'a> Lowering<'p, 'a> {
         self.binary_node(module, span, op, left, right, Shape::Plain)
     }
 
-    /// Whether two values are equal, or differ. A row is equal to a row in the fields its type declares, as Quint reads
-    /// it: to Quint a row holds no more, and a stored row also holds the times the kernel keeps on it. Anything of
-    /// another shape is compared whole.
     fn equality(
         &mut self,
         module: usize,
@@ -713,7 +661,6 @@ impl<'p, 'a> Lowering<'p, 'a> {
         self.many_node(module, span, ManyOp::MakeList, &parts, Shape::Items(Box::new(shape)))
     }
 
-    /// A record value, or one with some fields replaced.
     fn lower_record(
         &mut self,
         module: usize,
@@ -816,14 +763,12 @@ impl<'p, 'a> Lowering<'p, 'a> {
                 }
             }
         }
-        // A wildcard stands for every variant no arm names: the IR's match lists each.
         if let Some(arm) = arms.iter().find(|arm| matches!(arm.pattern, ArmPattern::Wildcard(_))) {
             let body = self.lower_value(module, &arm.body, env, below.child())?;
             let Some((behind, variants)) = owner else {
                 return Ok(body);
             };
             for variant in variants.iter().filter(|variant| !named.contains(&variant.label.text)) {
-                // The IR's arm with no binder ignores a payload, which is what a wildcard does.
                 made.push(IrArm {
                     variant: self.wire(behind, variant.label.text, variant.label.span)?,
                     bound: None,
@@ -842,7 +787,6 @@ impl<'p, 'a> Lowering<'p, 'a> {
         self.node(module, span, expr, shape, &parts)
     }
 
-    /// A function's body, with these held in its parameters.
     pub fn apply(
         &mut self,
         function: &Closure<'a>,
@@ -865,8 +809,6 @@ impl<'p, 'a> Lowering<'p, 'a> {
         self.lower(function.module, function.body, &inner, below.child())
     }
 
-    /// What a function gives for values held in fresh binders: for a bind or a fold, whose body the IR keeps
-    /// as one expression.
     fn bind_function(
         &mut self,
         module: usize,
@@ -1016,7 +958,6 @@ impl<'p, 'a> Lowering<'p, 'a> {
         Ok(given)
     }
 
-    /// The operators of Quint's that the library lists as closed.
     fn lower_builtin(
         &mut self,
         module: usize,
@@ -1252,7 +1193,6 @@ impl<'p, 'a> Lowering<'p, 'a> {
         }
     }
 
-    /// `Map(k -> v, ...)`: the IR's map, whose entries the parser keeps as pairs.
     fn lower_map(
         &mut self,
         module: usize,
@@ -1286,7 +1226,6 @@ impl<'p, 'a> Lowering<'p, 'a> {
         })
     }
 
-    /// An agent kind a spec names, which its app's `agent_kinds` must declare (S-POLICY-02).
     pub fn agent_kind_named(&self, module: usize, kind: &str, span: Span) -> Result<Name, Refusal> {
         let named = self.name_of(module, kind, span)?;
         let declared = self.program.modules.last().and_then(|app| value_of(app, AGENT_KINDS));
@@ -1296,8 +1235,6 @@ impl<'p, 'a> Lowering<'p, 'a> {
         self.refuse_named(module, span, Reason::MissingDeclaration, kind)
     }
 
-    /// The library's primitives: what the kernel computes, or says of the move, and Quint only stands in for.
-    /// Anything else in the library is a helper with a body, inlined like an author's.
     fn lower_primitive(
         &mut self,
         module: usize,
@@ -1338,8 +1275,6 @@ impl<'p, 'a> Lowering<'p, 'a> {
             if !self.own_id_readable {
                 return self.refuse_named(module, span, Reason::OwnIdRead, named);
             }
-            // The move's own record's id, typed as an id of its own type, as the kernel hands it. A make's id is text
-            // until it is typed, so a make takes its text by `format`.
             return Ok(Some(Held::Value(self.node(
                 module,
                 span,
@@ -1356,8 +1291,6 @@ impl<'p, 'a> Lowering<'p, 'a> {
             if !matches!(of, Held::Context) {
                 return self.refuse_named(module, span, Reason::WholeContextRead, named);
             }
-            // The record whose message the move takes, as an id the move can answer to, which the kernel hands it. The
-            // loader says where a move may read it: only where a message caused the move (decision 191 (j)).
             return Ok(Some(Held::Value(self.node(
                 module,
                 span,
@@ -1509,7 +1442,6 @@ impl<'p, 'a> Lowering<'p, 'a> {
             "as_text" | "require" | "rule" | "rule_proved" | "step_rule" | "leads_to" | "leads_to_by" => {
                 self.refuse_named(module, span, Reason::NotLiteral, named)
             }
-            // A make reads it as its whole `id`, before anything lowers that id, so here it stands for no value.
             "minted_id" => self.refuse_named(module, span, Reason::MintedIdOutsideAMake, named),
             _ => Ok(None),
         }
@@ -1559,7 +1491,6 @@ impl<'p, 'a> Lowering<'p, 'a> {
             return self.refuse_named(module, span, Reason::WrongArgumentCount, "child_id");
         };
         let parent = self.lower(module, parent, env, below.child())?;
-        // A child's parent, said as the move's own record, is that record's id.
         let parent = if matches!(parent, Held::OwnId) {
             self.node(module, span, Ir::This, Shape::Plain, &[])?
         } else {
@@ -1596,7 +1527,6 @@ impl<'p, 'a> Lowering<'p, 'a> {
         };
         let mut lowered = Vec::new();
         for value in values {
-            // `as_text` only says to Quint that a value stands in text.
             lowered.push(self.lower_value(module, as_text_of(value), env, below.child())?);
         }
         let parts: Vec<&Lowered> = lowered.iter().collect();
@@ -1614,7 +1544,6 @@ impl<'p, 'a> Lowering<'p, 'a> {
     }
 }
 
-/// What `as_text` holds, or the value itself.
 fn as_text_of<'a>(value: &'a Expr<'a>) -> &'a Expr<'a> {
     if let ExprKind::Call { operator, arguments } = &value.kind
         && operator.last().text == "as_text"
@@ -1630,7 +1559,6 @@ fn as_text_of<'a>(value: &'a Expr<'a>) -> &'a Expr<'a> {
     value
 }
 
-/// What the items of something are like.
 fn item_of(shape: &Shape) -> Shape {
     match shape {
         Shape::Items(item) => (**item).clone(),

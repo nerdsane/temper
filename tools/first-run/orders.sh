@@ -8,6 +8,9 @@ set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 base=$1 endpoint=$2 bucket=$3 bucket_keys=$4
 built=${CARGO_TARGET_DIR:-$root/target}/debug
+# What the crates fill.rs links depend on: under the build directory a runner names (CARGO_BUILD_BUILD_DIR), where cargo
+# keeps every crate's own output, and only each package asked for is copied up beside the target's debug directory.
+deps=${CARGO_BUILD_BUILD_DIR:-${CARGO_TARGET_DIR:-$root/target}}/debug/deps
 tools=$HOME/opt/solvers:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$PATH
 token="python3 -I $root/tools/first-run/token.py"
 authored=$root/docs/first-run/orders.qnt
@@ -76,7 +79,7 @@ big=123456789012345678901234567890
 place() { printf '{"label":"%s","total":"%s","due":1700000000000}' "$1" "$2"; }
 
 # ---- the author's tool: the marked part, by the real generator ----
-rustc --edition 2024 -o "$base/fill" -L "dependency=$built/deps" --extern "temper_check=$built/libtemper_check.rlib" \
+rustc --edition 2024 -o "$base/fill" -L "dependency=$deps" --extern "temper_check=$built/libtemper_check.rlib" \
     --extern "temper_ir=$built/libtemper_ir.rlib" "$root/checks/authoring-pilot/fill.rs" || exit 1
 "$base/fill" "$authored" "$spec" "$base/out/read" || exit 1
 echo "\$ fill docs/first-run/orders.qnt  # the loader read: $(cat "$base/out/read")"
