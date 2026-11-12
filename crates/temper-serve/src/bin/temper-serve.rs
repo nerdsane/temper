@@ -32,7 +32,7 @@ use temper_host::grants::{GrantsAsk, NodeGrants};
 use temper_host::modules::{self, BesideABundle, FoundBundles, FoundIn, ModulesStore, NamedBytes};
 use temper_host::pointers::{FactsOf, NodeWork, PointerTurns, waits_for_grants};
 use temper_host::program::{ProgramSeam, node_program};
-use temper_host::start::{StartWork, Starting};
+use temper_host::start::{StartSaid, StartWork, Starting};
 use temper_host::status::kernel_commit;
 use temper_host::status::{placed, served_on_board, start_ended};
 use temper_host::{BundleStore, Given, Hosted};
@@ -676,8 +676,11 @@ impl ShellsNode for Shell {
         };
         verdicts_on(hash, &verdicts).ok()
     }
-    fn say(&self, said: &str) {
-        say(&format!("serve: {said}"));
+    fn heard_no_verdict(&self, asked: &Admitting, hash: &str) {
+        say(&format!(
+            "serve: no verdict lets this node load {hash}, so it serves {} nothing",
+            asked.store
+        ));
     }
     fn reports(&self, apps: &[String]) -> Option<Vec<NodeReport>> {
         let commit = self.kernel_commit.clone()?;
@@ -746,6 +749,14 @@ fn tell_a_moves_end(actor: &str, ended: CallEnded<'_>) {
 }
 
 /// What an actor's answer gives what reads no reply as nothing having come.
+/// What a start said, in the words this program says it in.
+fn start_said(said: &StartSaid) -> String {
+    match said {
+        StartSaid::ListingFailed => format!("a listing of {CLUSTER_LOG} failed"),
+        StartSaid::AskUnread(why) => format!("the cluster's log could not read what a start asked: {why:?}"),
+    }
+}
+
 fn reply_of(asked: Asked) -> Option<Vec<u8>> {
     match asked {
         Asked::Replied(reply) => Some(reply),
@@ -857,8 +868,8 @@ impl ProgramSeam for ServeSeam {
     fn ask<'a>(&'a self, actor: &'a str, body: Vec<u8>) -> Self::Asking<'a> {
         Done(Some(reply_of(self.0.ask(actor, &body))))
     }
-    fn say(&self, said: &str) {
-        say(&format!("serve: {said}"));
+    fn heard_at_start(&self, said: &StartSaid) {
+        say(&format!("serve: {}", start_said(said)));
     }
     /// Its first start, on this thread to its end, as each of this host's calls holds its thread until done: what it
     /// asks the cluster's log when it boots, which records the issuer the operator named if none is recorded
@@ -882,7 +893,7 @@ impl ProgramSeam for ServeSeam {
                 }
             }
             for said in starting.said() {
-                say(&format!("serve: {said}"));
+                self.heard_at_start(&said);
             }
         }
         Done(Some(starting.starts().reports()))

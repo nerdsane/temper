@@ -516,7 +516,7 @@ impl ShellsNode for OnNode {
     fn hold_until(&self, _moved: &dyn Fn(&NodeHeard<'_>) -> bool) -> impl Future<Output = ()> {
         core::future::ready(())
     }
-    fn say(&self, _said: &str) {}
+    fn heard_no_verdict(&self, _asked: &Admitting, _hash: &str) {}
     fn heard_a_move(&self, _actor: &str, _ended: CallEnded<'_>) {}
 }
 

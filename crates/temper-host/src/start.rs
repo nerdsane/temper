@@ -11,7 +11,7 @@
 //! no answer. Nothing to ask now may be an ask's wait to go again, and nothing to ask past that wait is the start's end.
 
 use temper_ir::limits::BOOT_ASK_AGAIN;
-use temper_kernel::platform::{CLUSTER_LOG, a_start_told_on_nothing};
+use temper_kernel::platform::a_start_told_on_nothing;
 use temper_kernel::scope::{InputError, RunningScope};
 use temper_kernel::start::{NodeStarts, OperatorConfig};
 
@@ -41,7 +41,16 @@ pub struct Starting {
     waited: bool,
     done: bool,
     /// What the start has to say for whoever runs the node, since it last said it.
-    said: Vec<String>,
+    said: Vec<StartSaid>,
+}
+
+/// What a start has to say for whoever runs the node: what happened, as a value, which the node's program words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StartSaid {
+    /// A listing of the cluster's log's files failed, so it was no answer.
+    ListingFailed,
+    /// The cluster's log could not read what the start asked, for this.
+    AskUnread(InputError),
 }
 
 impl Starting {
@@ -101,7 +110,7 @@ impl Starting {
         };
         let told = match has_files {
             None => {
-                self.said.push(format!("a listing of {CLUSTER_LOG} failed"));
+                self.said.push(StartSaid::ListingFailed);
                 None
             }
             Some(true) => {
@@ -115,8 +124,7 @@ impl Starting {
                     return;
                 }
                 Err(why) => {
-                    self.said
-                        .push(format!("the cluster's log could not read what a start asked: {why:?}"));
+                    self.said.push(StartSaid::AskUnread(why));
                     None
                 }
             },
@@ -132,7 +140,7 @@ impl Starting {
     }
 
     /// What the start has had to say since it was last asked, for whoever runs the node.
-    pub fn said(&mut self) -> Vec<String> {
+    pub fn said(&mut self) -> Vec<StartSaid> {
         core::mem::take(&mut self.said)
     }
 }
