@@ -42,7 +42,7 @@ use temper_ir::encoding::write_u64;
 use temper_ir::hash::{bundle_hash, sha256};
 use temper_ir::json::{Json, fields_to_json, from_json, to_json};
 use temper_ir::kinds::App;
-use temper_ir::kinds::policy::{AppChange, Grantable, GroupRef, RoleRef};
+use temper_ir::kinds::policy::{AppChange, AppPart, Grantable, GroupRef, RoleRef};
 use temper_ir::kinds::principal::Principal;
 use temper_ir::limits::{
     Bytes, Count, DEPLOY_ANSWER_ASK_AGAIN, DEPLOY_ANSWER_ASKS, DepthLeft, IDEMPOTENCY_KEY, Limit,
@@ -303,6 +303,7 @@ enum Job {
         page: Option<PageAsked>,
     },
     Status(Box<StatusAsked>),
+    AppStatus(Box<StatusAsked>),
     /// What needs the app and what it serves.
     OfApp {
         app: AppId,
@@ -535,6 +536,13 @@ enum At {
     Authorizing {
         authorizing: Box<Authorizing>,
         actors: String,
+    },
+    AppToReadStatus {
+        asked: Box<StatusAsked>,
+        principal: Principal,
+    },
+    MayReadStatus {
+        asked: Box<StatusAsked>,
     },
     ProposalToRead {
         proposal: u64,
@@ -1348,6 +1356,15 @@ impl Api {
                 };
                 Ok(Read::Job(Job::Status(Box::new(asked))))
             }
+            Route::AppStatus { app, after } => {
+                body_empty()?;
+                let request = request.clone();
+                Ok(Read::Job(Job::AppStatus(Box::new(StatusAsked {
+                    app: Some(app),
+                    after,
+                    request,
+                }))))
+            }
             Route::KernelRoutes => {
                 options.none()?;
                 body_empty()?;
@@ -1499,7 +1516,8 @@ impl Api {
             | Route::KernelOpenApi
             | Route::KernelClient
             | Route::Named { .. }
-            | Route::Status { .. } => return None,
+            | Route::Status { .. }
+            | Route::AppStatus { .. } => return None,
         })
     }
 
@@ -1855,6 +1873,18 @@ impl Api {
                 }
                 status::first_ask(*asked)
             }
+            // Its app's policy decides, through its control actor's door, and the status is then read as the
+            // platform's is (S-CLUSTER-07, decision 191 (o)).
+            Job::AppStatus(asked) => match asked.app {
+                Some(app) => {
+                    let at = At::AppToReadStatus {
+                        asked,
+                        principal: caller.principal.clone(),
+                    };
+                    Self::ask_its_log(&caller, app, at)
+                }
+                None => done(unavailable()),
+            },
         }
     }
 
@@ -1977,6 +2007,22 @@ impl Api {
                 self.heard_pointer_to_authorize(control_reply(reply), authorizing, actors)
             }
             At::Authorizing { authorizing, actors } => self.heard_authorizing(reply, authorizing, actors),
+            At::AppToReadStatus { asked, principal } => {
+                let actors = match actors_named(platform_reply(reply)) {
+                    Ok((actors, _)) => actors,
+                    Err(turn) => return turn,
+                };
+                let may = ControlRequest::MayRead {
+                    part: AppPart::Status,
+                    principal,
+                };
+                Self::ask_control(&format!("{actors}{CONTROL_ACTOR}"), &may, At::MayReadStatus { asked })
+            }
+            At::MayReadStatus { asked } => match control_reply(reply) {
+                Some(ControlReply::Permitted) => status::first_ask(*asked),
+                Some(ControlReply::Refused { reason }) => done(of_control(&reason)),
+                Some(_) | None => done(unavailable()),
+            },
             At::ProposalToRead { proposal, principal } => {
                 Self::heard_proposal_to_read(platform_reply(reply), proposal, principal)
             }

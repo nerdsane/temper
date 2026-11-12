@@ -307,6 +307,17 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
     },
     KernelRoute {
         method: GET,
+        path: "/apps/{app}/status",
+        operation: "read_own_app_status",
+        principal: "a caller of the app's tenant whom its policy lets read AppStatus",
+        takes_key: false,
+        body: RouteBody::Nothing,
+        options: &["after"],
+        headers: &[],
+        outcomes: &["status", "not_allowed", "no_such", "gone", "unavailable"],
+    },
+    KernelRoute {
+        method: GET,
         path: "/api/routes",
         operation: "read_routes",
         principal: "any verified caller",

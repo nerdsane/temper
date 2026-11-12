@@ -126,8 +126,8 @@ const LIBRARY_FILE: &str = "crates/temper-quint/src/library.rs";
 /// Where the number `IR_VERSION` holds is written.
 const LIMITS_FILE: &str = "crates/temper-ir/src/limits.rs";
 /// The version the theorems below state the forms of, with a row of its own in `LIBRARY_BY_VERSION`.
-const STATED_VERSION: u64 = 10;
-const LIBRARY_BY_VERSION: [(u64, &str); 10] = [
+const STATED_VERSION: u64 = 11;
+const LIBRARY_BY_VERSION: [(u64, &str); 11] = [
     (1, "0e63731888669f6d151c2703478cc07c42baace3746a83b93b3941339db958bc"),
     (2, "361caee90841ae370c858c9a0980d54bbe1b7fbf12106ffdc439fb0edafba048"),
     (3, "fed582d84d1974e3be7a656f1030cc2e041b97bd51b1518498423998c491e064"),
@@ -138,6 +138,7 @@ const LIBRARY_BY_VERSION: [(u64, &str); 10] = [
     (8, "9618a1068d13111a127d24aae5e084f40009150bea024948ba008b6398ab5368"),
     (9, "694d866770b73d44097e925da81fda7e52f0c2962a8198e5a3519cb4ffee71e7"),
     (10, "1f2f6b9e3d0628604662c305839c28056e5d43d24fe6dfe3bc17e40a0dec5180"),
+    (11, "fd76954be9af1cddf9dc9aa2811ad06ee916af86d0780167a76dfb718ca9fedb"),
 ];
 /// What a signature's line starts with.
 const SIGNATURES: [&str; 6] = ["fn ", "pub fn ", "pub(crate) fn ", "const fn ", "pub const fn ", ") -> "];
@@ -1451,14 +1452,15 @@ pub mod encoding_theorems {
 
     proof fn pins_of_TimerWhen()
         ensures
-            forall|one: TimerWhen| #[trigger] one.encoded() == match one { TimerWhen::Wait { after } => seq![0u8] + (after.encoded()), TimerWhen::Cron { schedule, zone } => seq![1u8] + (schedule.encoded() + zone.encoded()) },
-            forall|one: TimerWhen, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { TimerWhen::Wait { after } => levels > 0 && after.is_value((levels - 1) as nat), TimerWhen::Cron { schedule, zone } => levels > 1 && schedule.is_value((levels - 2) as nat) && zone.is_value((levels - 2) as nat) }),
-            forall|one: TimerWhen, other: TimerWhen| #[trigger] one.same_as(&other) == match (one, other) { (TimerWhen::Wait { after }, TimerWhen::Wait { after: after_b }) => after.same_as(&after_b), (TimerWhen::Cron { schedule, zone }, TimerWhen::Cron { schedule: schedule_b, zone: zone_b }) => schedule.same_as(&schedule_b) && zone.same_as(&zone_b), _ => false },
+            forall|one: TimerWhen| #[trigger] one.encoded() == match one { TimerWhen::Wait { after } => seq![0u8] + (after.encoded()), TimerWhen::Cron { schedule, zone } => seq![1u8] + (schedule.encoded() + zone.encoded()), TimerWhen::WhileIn { status, after } => seq![2u8] + (status.encoded() + after.encoded()) },
+            forall|one: TimerWhen, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { TimerWhen::Wait { after } => levels > 0 && after.is_value((levels - 1) as nat), TimerWhen::Cron { schedule, zone } => levels > 1 && schedule.is_value((levels - 2) as nat) && zone.is_value((levels - 2) as nat), TimerWhen::WhileIn { status, after } => levels > 1 && status.is_value((levels - 2) as nat) && after.is_value((levels - 2) as nat) }),
+            forall|one: TimerWhen, other: TimerWhen| #[trigger] one.same_as(&other) == match (one, other) { (TimerWhen::Wait { after }, TimerWhen::Wait { after: after_b }) => after.same_as(&after_b), (TimerWhen::Cron { schedule, zone }, TimerWhen::Cron { schedule: schedule_b, zone: zone_b }) => schedule.same_as(&schedule_b) && zone.same_as(&zone_b), (TimerWhen::WhileIn { status, after }, TimerWhen::WhileIn { status: status_b, after: after_b }) => status.same_as(&status_b) && after.same_as(&after_b), _ => false },
     {
-        assert forall|one: TimerWhen| #[trigger] one.encoded() == match one { TimerWhen::Wait { after } => seq![0u8] + (after.encoded()), TimerWhen::Cron { schedule, zone } => seq![1u8] + (schedule.encoded() + zone.encoded()) } by {
+        assert forall|one: TimerWhen| #[trigger] one.encoded() == match one { TimerWhen::Wait { after } => seq![0u8] + (after.encoded()), TimerWhen::Cron { schedule, zone } => seq![1u8] + (schedule.encoded() + zone.encoded()), TimerWhen::WhileIn { status, after } => seq![2u8] + (status.encoded() + after.encoded()) } by {
             match one {
                 TimerWhen::Wait { after } => { lemma_fields1(after); }
                 TimerWhen::Cron { schedule, zone } => { lemma_fields2(schedule, zone); }
+                TimerWhen::WhileIn { status, after } => { lemma_fields2(status, after); }
             }
         }
     }
