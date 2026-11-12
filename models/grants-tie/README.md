@@ -39,8 +39,9 @@ nothing about a node.
 
 Once its walks agree, it takes each rule its row in `walks.txt` names out of the model in turn
 (`Grants::at(size, &[], Some(rule))`) and must find a walk where the machine still keeps it, or it exits 1 saying the rule
-isn't walked. What it found, on stderr, against owners-out's code (`work/kernel-owners-door` @ `84ec4e951`, merged at
-`7955324fe`), on workspace-temper-v2-7 on 11 November:
+isn't walked. What it found, on stderr, against owners-out's code (`work/kernel-owners-door` @ `ccdbc53e0`, with the
+platform's and a person's own-key built-ins, merged at `6ed4aadad`), on workspace-temper-v2-7 at `663192933`, with 3,600 walks
+each at `default`, `long` and `second` and 400 at `lost-tail` and `adoption`:
 
 | Rule taken out of the model | The first walk that differs |
 |---|---|
@@ -48,10 +49,12 @@ isn't walked. What it found, on stderr, against owners-out's code (`work/kernel-
 | `no_kernel_rule_keys_on_a_role_called_owner` | `second` seed 1: the maker, who holds the role owner, gives the second person the role editor where the version gives owner nothing, and the machine refuses it, `PolicyRefused` |
 | `a_node_keeps_the_newest_it_heard` | `lost-tail` seed 1: the node hears an older answer last, and is at 3 in the model and has adopted 4 of the machine's |
 
-That run's line: 102,705 steps, 31,600 rows landed, 10,936 refusals, 16,456 roles given, 5,359 taken, 2,928 owners given to
-another, 8,156 roles the platform gave, 9,081 refusals of what the version doesn't permit, 1,142 refusals of a holder of the
+That run's line: 116,869 steps, 37,600 rows landed, 13,100 refusals, 19,584 roles given, 6,262 taken, 3,533 owners given to
+another, 9,784 roles the platform gave, 10,946 refusals of what the version doesn't permit, 1,377 refusals of a holder of the
 role called owner where the version gives it nothing, 304 tails lost, 269 older answers heard and 12,412 answers decided
-under, at `7955324fe`. Each floor is about half of that.
+under. Each floor is at most half of that. The walks were 3,000 each before `second` came in; content 2 reaches fewer takes,
+so they are 3,600 now and the takes' floor stays 2,900. The same walks at `6ed4aadad` with 3,000 each came to 102,705 steps
+and 5,359 takes.
 
 Before decision 191 (l) this walked `../kernel/stateright/grants`, an owner model since deleted (decision 192 (d)), and held the code to six rules. Three of them
 were owner rules that went with owners: `only_an_owner_changes_the_owners`, `the_last_owner_is_never_taken` and
