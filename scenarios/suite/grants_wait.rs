@@ -688,7 +688,9 @@ fn placed(
         .filter(|node| Some(*node) != holds_control)
         .collect();
     if through.is_empty() {
-        return Ok(Err(format!("no node was up but the control actor's, {holds_control:?}")));
+        return Ok(Err(format!(
+            "no node was up but the control actor's, {holds_control:?}"
+        )));
     }
     let first = draw.choose(through.len());
     let principal = apps::caller(place.tenant, CallerKind::Person);
