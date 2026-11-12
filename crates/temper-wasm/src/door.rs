@@ -242,7 +242,9 @@ pub fn request_of(value: &Val, destinations: &[Name]) -> Option<DoorRequest> {
     let Val::Option(key) = field(KEY)? else {
         return None;
     };
-    let key = key.as_deref().map_or(Some(None), |key| Name::parse(&text_of(key)?).ok().map(Some))?;
+    let key = key
+        .as_deref()
+        .map_or(Some(None), |key| Name::parse(&text_of(key)?).ok().map(Some))?;
     Some(DoorRequest {
         destination,
         method,
