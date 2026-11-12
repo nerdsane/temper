@@ -62,7 +62,11 @@ pub fn vacuity_of(app: &App) -> Result<Vec<String>, SeedStepError> {
             search: never.search.clone(),
         });
     }
-    let action_of = |at: usize| app.actions.get(at).map_or(String::new(), |action| action_label(app, action));
+    let action_of = |at: usize| {
+        app.actions
+            .get(at)
+            .map_or(String::new(), |action| action_label(app, action))
+    };
     let mut lines = if enabling.not_shown.is_empty() {
         vec![format!(
             "vacuity: each of {} rules reads what some move writes, and each of {} actions is enabled",
