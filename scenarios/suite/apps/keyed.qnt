@@ -10,7 +10,8 @@ module job_record {
   type Phase = Asked | Answered | Failed | Refused
   type Row = { phase: Phase, keyed_path: str, bare_path: str, status: int }
   type Msg = NoMsgs
-  type Ask = AskKeyed({ keyed_path: str, keyed_body: str, bare_path: str, bare_body: str, handle: str })
+  // What a move asks of a module is that module's input as its contract declares it: here keyed's KeyedIn.
+  type Ask = { keyed_path: str, keyed_body: str, bare_path: str, bare_body: str, handle: str }
   type AskIn = { keyed_path: str, bare_path: str }
   type TookIn = { answer: int }
 
@@ -21,8 +22,8 @@ module job_record {
     { name: "call_failed", from: Statuses([Asked]) },
     { name: "call_refused", from: Statuses([Asked]) },
   ]
-  pure val keyed_paths: Paths = {
-    applied: Some("took"), failed: Some("call_failed"), unknown: None, refused: Some("call_refused"),
+  pure val keyed_paths: ModulePaths = {
+    applied: ["took"], failed: ["call_failed"], unknown: [], refused: ["call_refused"],
   }
 
   pure def ask_guard(i: AskIn, c: Ctx): bool = true
@@ -30,7 +31,7 @@ module job_record {
     next: { phase: Asked, keyed_path: i.keyed_path, bare_path: i.bare_path, status: 0 },
     follow: [RunModule({
       mod: "keyed",
-      input: AskKeyed({ keyed_path: i.keyed_path, keyed_body: "keyed", bare_path: i.bare_path, bare_body: "bare", handle: "api_key" }),
+      input: { keyed_path: i.keyed_path, keyed_body: "keyed", bare_path: i.bare_path, bare_body: "bare", handle: "api_key" },
       paths: keyed_paths,
     })],
   }

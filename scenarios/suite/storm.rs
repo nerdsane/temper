@@ -70,6 +70,11 @@ const PAGE_SET: &str = "Page";
 /// Where the pager's one destination answers, in the run's one outside world: keeper.declared.example, as pager.qnt
 /// declares it.
 const KEEPER: (&str, [u8; 4]) = ("keeper.declared.example", [93, 184, 216, 60]);
+/// The keyed app's record type.
+const JOB_SET: &str = "Job";
+/// Where the keyed app's one destination answers, in the run's one outside world: api.keyed.example, as keyed.qnt
+/// declares it.
+const KEYED_DESTINATION: (&str, [u8; 4]) = (super::inv_keys::KEYED_HOST, [93, 184, 216, 61]);
 
 /// The kinds of step a storm draws from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,6 +125,7 @@ pub struct Tenant {
     pub counter: Option<Place>,
     pub relay: Option<Place>,
     pub pager: Option<Place>,
+    pub keyed: Option<Place>,
 }
 
 impl Swarm {
@@ -319,6 +325,9 @@ enum Install {
     /// Its person writes their own per-user key of this one of its made apps, once they know who they are (S-DOOR-03,
     /// decision 192 (d) item 4): the value the request holds is sealed by the node's vault before it is answered.
     OwnKey(usize, usize),
+    /// Its person writes the keyed app's own key, the one its bundle binds to its destination (S-DOOR-03, S-DOOR-10):
+    /// the value the keyed app's calls go out with, which inv_keys.rs knows.
+    AppKey(usize),
 }
 
 /// Who signs a request at the front: the issuer bound to a tenant, the audience its credentials are for and its subject,
@@ -354,10 +363,12 @@ struct Pending {
 /// The audience a tenant's people's credentials are for.
 const AUDIENCE: &str = "records";
 /// The apps the storm makes in each tenant, by readable name.
-const APP_NAMES: [&str; 3] = ["counter", "relay", "pager"];
+const APP_NAMES: [&str; 4] = ["counter", "relay", "pager", "keyed"];
 /// The pager, among `APP_NAMES`: each tenant's requests to make and deploy it go after the counter's and the relay's,
 /// so the start's first pass at the install path tries those two first, as it did before the pager.
 const PAGER: usize = 2;
+/// The keyed app, among `APP_NAMES`: made and deployed after the first pass, as the pager is.
+const KEYED: usize = 3;
 /// The handle of each person's own per-user key in each app: a name, not a bound.
 const OWN_KEY: &str = "token";
 /// How many letters the value of each person's own key holds, each the seed's: a size, not a bound.
@@ -442,6 +453,7 @@ impl Run {
         let refused = |why: String| Ending::failed(String::new(), why);
         let (counter, relay) = (apps::counter().map_err(refused)?, apps::relay().map_err(refused)?);
         let pager = apps::pager().map_err(refused)?;
+        let keyed = apps::keyed().map_err(refused)?;
         // Every node is configured with the platform's issuer, and its own start records it (S-CLUSTER-02).
         let platform = Issuer::drawn(seed, "https://operator.example/", 1);
         let operator = OperatorConfig {
@@ -465,6 +477,8 @@ impl Run {
         let world = Outside::new(seed);
         let (keeper, [a, b, c, d]) = KEEPER;
         world.name(keeper, vec![vec![IpAddr::V4(Ipv4Addr::new(a, b, c, d))]]);
+        let (keyed_host, [a, b, c, d]) = KEYED_DESTINATION;
+        world.name(keyed_host, vec![vec![IpAddr::V4(Ipv4Addr::new(a, b, c, d))]]);
         world.name(STORE_HOST, vec![vec![STORE_ADDRESS]]);
         world.keeps_objects(STORE_ADDRESS);
         let root = front::cluster_root(seed);
@@ -496,6 +510,7 @@ impl Run {
                 (counter.hash.clone(), counter.app.clone()),
                 (relay.hash.clone(), relay.app.clone()),
                 (pager.hash.clone(), pager.app.clone()),
+                (keyed.hash.clone(), keyed.app.clone()),
             ],
             // Each control actor whose app a node serves, with the hash of the bundle it serves, as its deploy goes through.
             served: vec![],
@@ -519,7 +534,7 @@ impl Run {
             asked: 0,
             written: vec![],
             places: vec![],
-            fixtures: vec![counter, relay, pager],
+            fixtures: vec![counter, relay, pager, keyed],
             pending: vec![],
             callers: vec![],
             install_requests: 0,
@@ -556,6 +571,7 @@ impl Run {
         self.first_pass_over = true;
         for tenant in std::mem::take(&mut self.pagers_after_the_first_pass) {
             self.pending_install(Install::App(tenant, PAGER));
+            self.pending_install(Install::App(tenant, KEYED));
         }
         while at < self.pending.len() {
             if !self.install(at)? {
@@ -601,7 +617,8 @@ impl Run {
             | Install::App(tenant, _)
             | Install::Deploy(tenant, _)
             | Install::Whom(tenant, _)
-            | Install::OwnKey(tenant, _) => {
+            | Install::OwnKey(tenant, _)
+            | Install::AppKey(tenant) => {
                 let Some(made) = self.made.get(tenant).cloned() else {
                     return Ok(false);
                 };
@@ -671,6 +688,21 @@ impl Run {
                     .collect();
                 (format!("/apps/{id}/vault/{OWN_KEY}"), person, value)
             }
+            (Install::AppKey(_), Some(made), Some(person)) => {
+                let Some(id) = made.apps.iter().find(|(made, _)| *made == KEYED).map(|(_, id)| id) else {
+                    return Ok(false);
+                };
+                // The app's first write of its own key, at version 0, its value the one inv_keys.rs looks for.
+                headers.push((
+                    temper_api::kernel_routes::VAULT_EXPECTED_HEADER.to_owned(),
+                    "0".to_owned(),
+                ));
+                (
+                    format!("/apps/{id}/vault/{}", super::inv_keys::KEY_HANDLE),
+                    person,
+                    super::inv_keys::KEY_CANARY.to_owned(),
+                )
+            }
             _ => return Ok(false),
         };
         // A read of who one is takes no key, since it changes nothing.
@@ -715,6 +747,7 @@ impl Run {
                 }
                 if self.first_pass_over {
                     self.pending_install(Install::App(tenant, PAGER));
+                    self.pending_install(Install::App(tenant, KEYED));
                 } else {
                     self.pagers_after_the_first_pass.push(tenant);
                 }
@@ -736,6 +769,7 @@ impl Run {
                     one.counter
                         .or(one.relay)
                         .or(one.pager)
+                        .or(one.keyed)
                         .is_some_and(|known| known.tenant == place.tenant)
                 });
                 let at = at.unwrap_or_else(|| {
@@ -743,6 +777,7 @@ impl Run {
                         counter: None,
                         relay: None,
                         pager: None,
+                        keyed: None,
                     });
                     self.places.len().saturating_sub(1)
                 });
@@ -750,6 +785,7 @@ impl Run {
                     match app {
                         0 => installed.counter = Some(place),
                         PAGER => installed.pager = Some(place),
+                        KEYED => installed.keyed = Some(place),
                         _ => installed.relay = Some(place),
                     }
                     self.judge.served.push((place.control(), fixture.hash.clone()));
@@ -764,8 +800,11 @@ impl Run {
                     made.person = Some(caller);
                 }
                 self.pending_install(Install::OwnKey(tenant, app));
+                if app == KEYED {
+                    self.pending_install(Install::AppKey(tenant));
+                }
             }
-            Install::OwnKey(..) => {}
+            Install::OwnKey(..) | Install::AppKey(..) => {}
         }
         Ok(())
     }
@@ -1333,12 +1372,16 @@ impl Run {
         } else {
             CallerKind::Person
         };
-        let principal = apps::caller(tenant.counter.or(tenant.relay).or(tenant.pager)?.tenant, kind);
+        let principal = apps::caller(
+            tenant.counter.or(tenant.relay).or(tenant.pager).or(tenant.keyed)?.tenant,
+            kind,
+        );
         // A caller asks a move of an app its tenant has installed.
         let moves: Vec<usize> = [
             (tenant.counter, [0, 1, 2].as_slice()),
             (tenant.relay, [3, 4].as_slice()),
             (tenant.pager, [5, 6].as_slice()),
+            (tenant.keyed, [7].as_slice()),
         ]
         .iter()
         .filter(|(app, _)| app.is_some())
@@ -1367,6 +1410,26 @@ impl Run {
                 vec![("path".to_owned(), apps::text(&format!("page-{record}")))],
             ),
             6 => (tenant.pager?, PAGE_SET, "ask_again", vec![]),
+            // A job asks the keyed app's calling module's run, which calls its destination once naming the key its bundle
+            // binds there and once naming none: each job its own record, so each ask is a first move.
+            7 => {
+                let job = format!("j{}", self.asked);
+                let request = apps::a_move(
+                    tenant.keyed?,
+                    (JOB_SET, &job),
+                    (
+                        "ask",
+                        vec![
+                            ("keyed_path".to_owned(), apps::text(&format!("with-key/{job}"))),
+                            ("bare_path".to_owned(), apps::text(&format!("bare/{job}"))),
+                        ],
+                    ),
+                    principal,
+                    &key,
+                )
+                .ok()?;
+                return Some(request);
+            }
             _ => {
                 // A runner's desk is one of its own app's, or now and then another tenant's, by its whole name.
                 let desk = format!("r{}", self.draw.choose(self.swarm.records.max(1)));
