@@ -860,5 +860,7 @@ fn move_of(body: &[u8]) -> Option<MoveRequest> {
     if let Ok(asked) = GrantedMove::from_bytes(body) {
         return Some(asked.request);
     }
-    AskedOfASet::from_bytes(body).ok().and_then(|asked| move_of(&asked.asked))
+    AskedOfASet::from_bytes(body)
+        .ok()
+        .and_then(|asked| move_of(&asked.asked))
 }
