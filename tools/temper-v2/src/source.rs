@@ -1,21 +1,14 @@
-//! Reads Rust source as rustc's own lexer does, so a comment or a string can't hide or fake what a
-//! rule looks for. Each branch follows a branch of `rustc_lexer`. Where the two could still part, the
-//! rules refuse what would let them: another edition, non-ASCII outside a literal, and a literal or
-//! comment that never closes, which rustc refuses too.
-
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 pub struct Scan {
-    /// Words and punctuation, and each literal or lifetime as one token, its quote included.
     pub tokens: Vec<String>,
+    pub spans: Vec<(usize, usize)>,
     pub comments: Vec<String>,
-    /// A literal or comment ran off the end of the file, so this scan lost its place.
     pub unterminated: bool,
 }
 
-/// Where a literal or comment that never closes ends.
 const NEVER: usize = usize::MAX;
 
 pub fn scan(src: &str) -> Scan {
@@ -23,6 +16,7 @@ pub fn scan(src: &str) -> Scan {
     let piece = |from: usize, to: usize| -> String { chars[from..to].iter().collect() };
     let mut out = Scan {
         tokens: Vec::new(),
+        spans: Vec::new(),
         comments: Vec::new(),
         unterminated: false,
     };
@@ -50,24 +44,27 @@ pub fn scan(src: &str) -> Scan {
                 break;
             }
             out.tokens.push(piece(i, end));
+            out.spans.push((i, end));
             i = end;
         } else if is_word(c) {
             let raw = c == 'r' && next == Some('#') && chars.get(i + 2).copied().is_some_and(is_word_start);
             let start = if raw { i + 2 } else { i };
             i = word_end(&chars, start);
             out.tokens.push(piece(start, i));
+            out.spans.push((start, i));
         } else if c == ':' && next == Some(':') {
             out.tokens.push("::".to_string());
+            out.spans.push((i, i + 2));
             i += 2;
         } else {
             out.tokens.push(c.to_string());
+            out.spans.push((i, i + 1));
             i += 1;
         }
     }
     out
 }
 
-/// A name that stays one plain word, so it can't reach outside `checks/` or into a result line.
 pub fn is_plain_name(name: &str) -> bool {
     !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
@@ -90,8 +87,6 @@ fn line_end(chars: &[char], start: usize) -> usize {
     (start..chars.len()).find(|&i| chars[i] == '\n').unwrap_or(chars.len())
 }
 
-/// A file's first line is a shebang if it opens with `#!` and what follows, past white space and
-/// plain comments, is not `[`. rustc drops that line, whatever it holds.
 fn shebang_end(chars: &[char]) -> usize {
     if !chars.starts_with(&['#', '!']) {
         return 0;
@@ -136,7 +131,6 @@ fn block_comment_end(chars: &[char], start: usize) -> usize {
     NEVER
 }
 
-/// The end of the literal or lifetime that starts at `i`, if one does, its suffix included.
 fn literal_end(chars: &[char], i: usize) -> Option<usize> {
     let c = chars[i];
     let end = if c == '"' {
@@ -150,7 +144,7 @@ fn literal_end(chars: &[char], i: usize) -> Option<usize> {
             ("r" | "br" | "cr", Some('"' | '#')) => {
                 let quote_at = (word_end..chars.len()).find(|&j| chars[j] != '#')?;
                 if chars[quote_at] != '"' {
-                    return None; // A raw identifier.
+                    return None;
                 }
                 raw_string_end(chars, quote_at, quote_at - word_end)
             }
@@ -161,7 +155,6 @@ fn literal_end(chars: &[char], i: usize) -> Option<usize> {
     } else {
         return None;
     };
-    // `"a"r` is a string with a suffix: the `r` opens nothing.
     let suffix = end != NEVER && chars.get(end).copied().is_some_and(is_word_start);
     Some(if suffix { word_end(chars, end) } else { end })
 }
@@ -189,8 +182,6 @@ fn raw_string_end(chars: &[char], quote_at: usize, hashes: usize) -> usize {
     NEVER
 }
 
-/// Past a lifetime, or a char literal. `'r"a"` is the lifetime `'r` and then a string: a quote before
-/// a word is a lifetime unless the quote closes one character later.
 fn quote_end(chars: &[char], start: usize) -> usize {
     let first = chars.get(start + 1).copied().unwrap_or('\0');
     let second = chars.get(start + 2).copied();
@@ -202,7 +193,6 @@ fn quote_end(chars: &[char], start: usize) -> usize {
     if chars.get(end) == Some(&'\'') { end + 1 } else { end }
 }
 
-/// The end of a char literal whose body starts at `start`.
 fn char_end(chars: &[char], start: usize) -> usize {
     let first = chars.get(start).copied();
     if chars.get(start + 1) == Some(&'\'') && first != Some('\\') {
@@ -221,7 +211,6 @@ fn char_end(chars: &[char], start: usize) -> usize {
     NEVER
 }
 
-/// Each attribute's tokens, inner or outer, inside its brackets.
 pub fn attributes(tokens: &[String]) -> Vec<&[String]> {
     let mut found = Vec::new();
     for (i, token) in tokens.iter().enumerate() {
@@ -249,15 +238,11 @@ pub fn attributes(tokens: &[String]) -> Vec<&[String]> {
     found
 }
 
-/// A `#` that opens no attribute. Handed to a macro with its brackets apart, it writes one that no
-/// reader or lint sees.
 pub fn has_loose_hash(tokens: &[String]) -> bool {
     let word = |i: usize| tokens.get(i).map_or("", String::as_str);
     (0..tokens.len()).any(|i| word(i) == "#" && word(i + 1) != "[" && !(word(i + 1) == "!" && word(i + 2) == "["))
 }
 
-/// Is `#![no_std]` written as itself at the top level? Under a `cfg_attr` it would hold only for
-/// the targets that `cfg_attr` names.
 pub fn has_no_std(tokens: &[String]) -> bool {
     let mut depth = 0;
     for (i, token) in tokens.iter().enumerate() {
@@ -276,9 +261,6 @@ pub fn has_no_std(tokens: &[String]) -> bool {
     false
 }
 
-/// Every use of `std`, with `use` groups spread out: `std::{fs, time::Instant}` gives `fs` and
-/// `time::Instant`. A `std` that no path follows, such as `use std as other` or a macro given `std`,
-/// gives an empty string, since no scan can follow where it goes.
 pub fn std_uses(tokens: &[String]) -> Vec<String> {
     let mut paths = Vec::new();
     for (i, token) in tokens.iter().enumerate() {
@@ -294,7 +276,6 @@ pub fn std_uses(tokens: &[String]) -> Vec<String> {
     paths
 }
 
-/// Collects the paths starting at token `i`, under `prefix`, and returns where it stopped.
 fn spread(tokens: &[String], mut i: usize, mut path: String, paths: &mut Vec<String>) -> usize {
     loop {
         match tokens.get(i).map(String::as_str) {
@@ -337,8 +318,6 @@ fn spread(tokens: &[String], mut i: usize, mut path: String, paths: &mut Vec<Str
     }
 }
 
-/// Every file under `dir`, whatever its name or its directory's name, and through symlinks, since
-/// rustc reads any of them: only the build output under `root` is left out.
 pub fn all_files(dir: &Path, root: &Path) -> Vec<PathBuf> {
     let build_output = root.join("target");
     let mut files = Vec::new();
@@ -361,8 +340,6 @@ pub fn all_files(dir: &Path, root: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// The Rust files under `dir`. What `include!` or `#[path]` brings in under any other name, only the
-/// compiler can say: see `structure::compiler_reads`.
 pub fn source_files(dir: &Path, root: &Path) -> Vec<PathBuf> {
     let is_rust = |path: &PathBuf| path.extension().is_some_and(|e| e == "rs");
     all_files(dir, root).into_iter().filter(is_rust).collect()

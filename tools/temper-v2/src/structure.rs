@@ -1,9 +1,3 @@
-//! The structure checks: can the wrong thing even compile?
-//!
-//! `core-build` (C-02), `crate-graph` (C-06) and `no-escapes` (C-16). `checks/crates.txt` is the
-//! one file that classifies crates. Exit 1 means a rule is broken; exit 2 means the check could
-//! not run. Both fail the gate, but only exit 1 catches a plant.
-
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -13,19 +7,10 @@ use crate::json::Json;
 use crate::source::{all_files, attributes, has_loose_hash, has_no_std, scan, source_files, std_uses};
 use crate::{Result, cargo, is_build_setting, repo_root, toml};
 
-/// The target with no operating system that core crates build for (C-02).
 const NO_OS_TARGET: &str = "x86_64-unknown-none";
-/// What that build takes, since rustc 1.99.1 crashes compiling poly1305's AVX2 backend for that target: its
-/// software backend. It is not a file in the tree, which holds no build settings, and not a variable, which
-/// `clean_env` would clear. It is on the build's own command line, under that target's table, so no hosted
-/// build reads it.
 const NO_OS_RUSTFLAGS: &str = r#"["--cfg", "poly1305_backend=\"soft\""]"#;
-/// The pinned runtime. Nothing else under `vendor/` counts as it.
 const PINNED: &str = "vendor/temperd";
-/// Where a workspace crate may live, so that a scan reaches it.
 const MEMBER_DIRS: [&str; 3] = ["crates", "tools", "scenarios"];
-/// What `std` holds that reaches no clock, file, socket, process, thread or environment. Only an
-/// `os` crate may use the rest. `time` and `io` are named item by item below.
 const PURE_STD: [&str; 49] = [
     "alloc",
     "any",
@@ -89,7 +74,6 @@ const PURE_STD_ITEMS: [&str; 10] = [
     "io::BufRead",
     "io::Cursor",
 ];
-/// The lints kernel crates inherit, every one at forbid level (C-03, C-16).
 const FORBIDDEN_LINTS: [&str; 13] = [
     "unsafe_code",
     "allow_attributes",
@@ -105,33 +89,23 @@ const FORBIDDEN_LINTS: [&str; 13] = [
     "unwrap_used",
     "wildcard_enum_match_arm",
 ];
-/// What a crate with `may entry` takes from `std` to be a program: its arguments and its exit code.
 const ENTRY_STD_ITEMS: [&str; 3] = ["env::args", "process::ExitCode", "process::exit"];
-/// Verus trust escapes, wherever they appear in kernel code. So is any `assume` or `assume_...`.
 const TRUST_ESCAPES: [&str; 4] = [
     "external_body",
     "external_fn_specification",
     "external_type_specification",
     "external_trait_specification",
 ];
-/// The only variables a kernel crate may read while it compiles: what its own manifest says.
 const MANIFEST_VARIABLES: &str = "CARGO_PKG_";
 
-// ---- the classification ----
-
 const MAY: [&str; 6] = ["http", "os", "runtime", "entry", "build", ONE_UNSAFE_CALL];
-/// What `checks/crates.txt` says of the one crate that may hold one `unsafe` call (Sesh, decision 101's item 14: one small
-/// crate may use `unsafe` to load precompiled modules). `one_unsafe_call_cmd` holds it to that.
 const ONE_UNSAFE_CALL: &str = "one-unsafe-call";
-/// That crate's one source file, its name, and what it is held to: its code token by token and its manifest line by line.
 pub const ONE_UNSAFE_FILE: &str = "crates/temper-module-load/src/lib.rs";
 const ONE_UNSAFE_CRATE: &str = "temper-module-load";
 const ONE_UNSAFE_MANIFEST: &str = "crates/temper-module-load/Cargo.toml";
 const ONE_UNSAFE_PINNED_CODE: &str = "checks/one-unsafe-call/lib.tokens";
 const ONE_UNSAFE_PINNED_MANIFEST: &str = "checks/one-unsafe-call/Cargo.toml.lines";
-/// Where a Rust file of v2's own lives, and nowhere under these holds `unsafe` but that one file.
 const OWN_CODE: [&str; 3] = ["crates", "scenarios", "tools"];
-/// The crate whose source says which engine an artefact is for, with the manifests that pin that engine and the two locks.
 const ENGINE_PIN_FILE: &str = "crates/temper-module-engine/src/lib.rs";
 const ENGINE_PIN_NAME: &str = "ENGINE_PIN";
 const ENGINE_MANIFESTS: [&str; 4] = [
@@ -144,10 +118,7 @@ const ROOT_LOCK: &str = "Cargo.lock";
 const COMPILER_LOCK: &str = "tools/module-compile/Cargo.lock";
 const COMPILER_MANIFEST: &str = "tools/module-compile/Cargo.toml";
 const APPROVED_PACKAGES: &str = "tools/temper-v2/src/outside-packages.txt";
-/// wasmtime's features that bring a compiler. A package has one set of features across the root workspace, so if any crate
-/// there turned one on, `temper-serve` would link the compiler too.
 const COMPILER_FEATURES: [&str; 2] = ["cranelift", "winch"];
-/// What those features bring, and all that wasmtime brings of a compiler.
 const COMPILER_PACKAGES: [&str; 2] = ["wasmtime-internal-cranelift", "wasmtime-internal-winch"];
 const WASMTIME: &str = "wasmtime";
 const THE_COMPILING_PROGRAM: &str = "temper-module-compile";
@@ -218,8 +189,6 @@ impl Classes {
     }
 }
 
-// ---- cargo metadata ----
-
 pub struct Member {
     pub name: String,
     pub target_kinds: Vec<String>,
@@ -237,13 +206,10 @@ struct Dep {
     path: Option<PathBuf>,
 }
 
-/// A path with its symlinks resolved, or as written if it does not exist.
 pub fn real_path(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
-/// A failed query is an error and never an empty answer: v1's dependency check passed when its
-/// query failed.
 fn cargo_metadata(root: &Path, extra: &[&str]) -> Result<Json> {
     let out = cargo()
         .args(["metadata", "--format-version", "1"])
@@ -261,8 +227,6 @@ fn cargo_metadata(root: &Path, extra: &[&str]) -> Result<Json> {
     Json::parse(&String::from_utf8_lossy(&out.stdout)).map_err(|e| format!("cargo metadata: {e}"))
 }
 
-/// The workspace's crates as their manifests declare them, and where it builds. This needs no
-/// dependency resolved, so a rule still reads a manifest whose new dependency can't be fetched.
 pub fn members(root: &Path) -> Result<(Vec<Member>, PathBuf)> {
     let metadata = cargo_metadata(root, &["--no-deps"])?;
     let mut members = Vec::new();
@@ -293,7 +257,6 @@ pub fn members(root: &Path) -> Result<(Vec<Member>, PathBuf)> {
     Ok((members, PathBuf::from(target)))
 }
 
-/// The workspace's crates this one links, itself among them.
 pub fn linked_by(root: &Path, name: &str) -> Result<BTreeSet<String>> {
     let (members, _) = members(root)?;
     let mut linked = BTreeSet::from([name.to_string()]);
@@ -309,7 +272,6 @@ pub fn linked_by(root: &Path, name: &str) -> Result<BTreeSet<String>> {
     Ok(linked)
 }
 
-/// Reports each broken rule; exit 1 when there is any.
 pub fn verdict(check: &str, broken: &[String]) -> Result<bool> {
     for line in broken {
         println!("{check}: {line}");
@@ -320,15 +282,12 @@ pub fn verdict(check: &str, broken: &[String]) -> Result<bool> {
     Ok(broken.is_empty())
 }
 
-/// What rustc read to compile one crate, on every target it has here. Only the compiler can say:
-/// `include!`, `#[path]` and `include_str!` take any name, and no scan can follow what a macro builds.
 #[derive(Default)]
 pub struct Reads {
     pub files: BTreeSet<PathBuf>,
     pub variables: BTreeSet<String>,
 }
 
-/// Runs the given cargo over the workspace and gathers what rustc read, for each crate's directory.
 pub fn compiler_reads(mut cargo_command: Command, root: &Path) -> Result<HashMap<PathBuf, Reads>> {
     let out = cargo_command
         .args([
@@ -352,8 +311,6 @@ pub fn compiler_reads(mut cargo_command: Command, root: &Path) -> Result<HashMap
     reads_of_build(&out.stdout, root)
 }
 
-/// What rustc read, from a build's JSON messages. It reads rustc's own dep-info, one file for each
-/// thing it compiled.
 fn reads_of_build(stdout: &[u8], root: &Path) -> Result<HashMap<PathBuf, Reads>> {
     let mut reads: HashMap<PathBuf, Reads> = HashMap::new();
     let stdout = String::from_utf8_lossy(stdout);
@@ -379,7 +336,6 @@ fn reads_of_build(stdout: &[u8], root: &Path) -> Result<HashMap<PathBuf, Reads>>
     Ok(reads)
 }
 
-/// rustc lists each file it read as a line `<path>:`, and each variable as `# env-dep:<name>[=value]`.
 fn read_dep_info(text: &str, root: &Path, reads: &mut Reads) {
     for line in text.lines() {
         if let Some(variable) = line.strip_prefix("# env-dep:") {
@@ -393,8 +349,6 @@ fn read_dep_info(text: &str, root: &Path, reads: &mut Reads) {
     }
 }
 
-/// The files of a crate as path and tokens, read from disk: the Rust files in its directory, and all
-/// that rustc read for it, whatever their names or their places. A build script is not the crate.
 fn scans(root: &Path, member: &Member, reads: Option<&Reads>) -> Vec<(String, crate::source::Scan)> {
     let in_dir = source_files(&member.dir, root).into_iter().map(|path| real_path(&path));
     let mut files: BTreeSet<PathBuf> = in_dir.collect();
@@ -409,16 +363,12 @@ fn scans(root: &Path, member: &Member, reads: Option<&Reads>) -> Vec<(String, cr
     out
 }
 
-/// A file that scan could not read to its end: rustc would refuse it, so scan has lost its place.
 fn unreadable(file: &str, scanned: &crate::source::Scan) -> Option<String> {
     scanned
         .unterminated
         .then(|| format!("{file}: a literal or comment never closes, which rustc would refuse"))
 }
 
-/// Build settings that reach every compile from inside the tree: a wrapper can swap the target and
-/// `--cap-lints` can lower every lint, with no attribute anywhere; a format setting beside a crate
-/// turns formatting off there.
 fn build_settings(root: &Path) -> Vec<String> {
     let mut broken = Vec::new();
     if root.join(".cargo").exists() {
@@ -435,11 +385,6 @@ fn build_settings(root: &Path) -> Vec<String> {
     broken
 }
 
-/// Code that would run while the tree builds, so before any check could judge it: a build script or
-/// a proc macro in a path crate outside the pinned runtime, unless `checks/crates.txt` lets it, or
-/// build settings in the tree. Everything `push` and `check` do after this runs code from the tree,
-/// so this asks only what cargo can say without building. A crate with a build script is a protected
-/// change to `checks/crates.txt`.
 pub fn build_time_code(root: &Path) -> Result<Vec<String>> {
     let classes = Classes::load(root)?;
     let pinned = real_path(&root.join(PINNED));
@@ -465,13 +410,10 @@ pub fn build_time_code(root: &Path) -> Result<Vec<String>> {
     Ok(found)
 }
 
-// ---- core-build ----
-
 pub fn core_build_cmd() -> Result<bool> {
     let root = repo_root()?;
     let classes = Classes::load(&root)?;
     let (members, _) = members(&root)?;
-    // A core crate not built yet has nothing to check, so only those in the workspace count.
     let core_members: Vec<&Member> = members
         .iter()
         .filter(|m| classes.class(&m.name) == Some("core"))
@@ -489,8 +431,6 @@ pub fn core_build_cmd() -> Result<bool> {
             broken.push(format!("{name} declares the feature {feature}"));
         }
         for dep in &member.deps {
-            // By path and not by name: a crate elsewhere can carry a core crate's name. From outside
-            // the tree, only what a `uses` line names, as in crate-graph.
             let in_core = dep.path.as_deref().is_some_and(|path| core_dirs.contains(path));
             let named = dep.from_registry && classes.uses(name, &dep.name);
             if !in_core && !named {
@@ -518,8 +458,6 @@ pub fn core_build_cmd() -> Result<bool> {
             broken.extend(unreadable(&file, &scanned));
         }
     }
-    // A planted dependency may not even resolve, so a build that can't answer leaves a rule already
-    // broken as a finding, and is said beside it: one failure must not hide another.
     match (build_with_no_os(&root, &core), reads) {
         (Ok(reached), Ok(_)) => broken.extend(reached),
         (Ok(reached), Err(error)) => {
@@ -535,9 +473,6 @@ pub fn core_build_cmd() -> Result<bool> {
     verdict("core-build", &broken)
 }
 
-/// Builds the core for the target with no operating system. Failing because the code reached std
-/// breaks the rule, and the compiler's error code says so, not any text the code can print. Failing
-/// any other way is not an answer, so it is an error.
 fn build_with_no_os(root: &Path, core: &BTreeSet<&str>) -> Result<Vec<String>> {
     let mut command = cargo();
     command.arg("--config");
@@ -557,8 +492,6 @@ fn build_with_no_os(root: &Path, core: &BTreeSet<&str>) -> Result<Vec<String>> {
     let mut reached = Vec::new();
     let stderr = String::from_utf8_lossy(&out.stderr);
     let mut other = stderr.to_string();
-    // Besides reaching std, did it fail? Only this says so, since cargo's stderr always names a crate
-    // that failed. It moves no verdict: with std reached this exits 1 either way.
     let mut failed_otherwise = stderr.contains("process didn't exit successfully");
     for line in String::from_utf8_lossy(&out.stdout).lines() {
         let Ok(message) = Json::parse(line) else { continue };
@@ -581,17 +514,10 @@ fn build_with_no_os(root: &Path, core: &BTreeSet<&str>) -> Result<Vec<String>> {
     Ok(reached)
 }
 
-// ---- what must be deterministic ----
-
-/// These whatever class `checks/crates.txt` gives them.
 const DETERMINISTIC: [&str; 4] = ["temper-kernel", "temper-host", "temper-sim", "temper-scenarios"];
-/// What the linter's driver reads for itself, which is not the crate's doing.
 const DRIVER_VARIABLES: [&str; 3] = ["DETERMINISM_FIX", "DETERMINISM_STRUCTURE", "DETERMINISM_DRIVER"];
-/// Where the scenarios crate's modules live, by `#[path]`.
 const SCENARIOS_DIR: &str = "scenarios";
 
-/// What the determinism linter reads: those, and every core, kernel and harness crate in the
-/// workspace but one that may touch the OS, whose job that is.
 pub fn deterministic_crates(root: &Path) -> Result<BTreeSet<String>> {
     let classes = Classes::load(root)?;
     let (members, _) = members(root)?;
@@ -603,16 +529,12 @@ pub fn deterministic_crates(root: &Path) -> Result<BTreeSet<String>> {
         .collect())
 }
 
-/// The crates that are programs, and so may take their arguments and set their exit code.
 pub fn program_crates(root: &Path) -> Result<BTreeSet<String>> {
     let classes = Classes::load(root)?;
     let named = classes.crates.keys().filter(|name| classes.may(name, "entry"));
     Ok(named.cloned().collect())
 }
 
-/// What leaves a crate out of the rules with no failure of its own: a class goes by a crate's name,
-/// so a crate must carry its directory's name, and a core crate or one of those above must be there.
-/// A kernel crate may not be built yet, and `checks/crates.txt` lists it anyway.
 pub fn left_out(root: &Path) -> Result<Vec<String>> {
     let classes = Classes::load(root)?;
     let (members, _) = members(root)?;
@@ -639,9 +561,6 @@ pub fn left_out(root: &Path) -> Result<Vec<String>> {
     Ok(broken)
 }
 
-/// What these crates read while compiling that they may not, from the messages of a build of them.
-/// A build's bytes must depend on nothing but the tree, and one environment's build must compile
-/// what another's does: a variable can name the toolchain, and a file can be `/proc/self/environ`.
 pub fn reads_beyond(root: &Path, judged: &BTreeSet<String>, stdout: &[u8]) -> Result<Vec<String>> {
     let classes = Classes::load(root)?;
     let (members, _) = members(root)?;
@@ -662,7 +581,6 @@ pub fn reads_beyond(root: &Path, judged: &BTreeSet<String>, stdout: &[u8]) -> Re
                 .collect(),
         };
         broken.extend(reads_outside(root, member, &beyond));
-        // What it may read outside its directory must still be Rust.
         for file in read
             .files
             .iter()
@@ -674,8 +592,6 @@ pub fn reads_beyond(root: &Path, judged: &BTreeSet<String>, stdout: &[u8]) -> Re
     }
     Ok(broken)
 }
-
-// ---- crate-graph ----
 
 pub fn crate_graph_cmd() -> Result<bool> {
     let root = repo_root()?;
@@ -708,7 +624,6 @@ pub fn crate_graph_cmd() -> Result<bool> {
             broken.push(format!("{name} is not listed in checks/crates.txt"));
             continue;
         };
-        // Editions lex differently: `cr"a"` is a raw string only from 2021 on.
         if member.edition != edition {
             broken.push(format!(
                 "{name} is on edition {}, not the workspace's {edition}",
@@ -749,8 +664,6 @@ pub fn crate_graph_cmd() -> Result<bool> {
         }
     }
 
-    // Then what is really linked, through every dependency. If the rules above are already broken,
-    // the graph may not resolve, and it has nothing to add.
     match cargo_metadata(&root, &["--locked"]) {
         Ok(full) => {
             let graph = Graph::new(&full, &pinned);
@@ -761,9 +674,6 @@ pub fn crate_graph_cmd() -> Result<bool> {
             }
             for member in &members {
                 let name = member.name.as_str();
-                // What a permitted crate links is that crate's business, and so is what lies under
-                // an outside crate that a `uses` line names. A crate that may not touch the OS still
-                // can't do so itself, and an HTTP client below a `uses` line is still an HTTP client.
                 let http = graph.reach(name, &|_, dep| classes.may(dep, "http"));
                 let os_stops = |parent: &str, dep: &str| {
                     classes.may(dep, "os") || classes.may(dep, "http") || classes.uses(parent, dep)
@@ -799,7 +709,6 @@ fn strs(set: &BTreeSet<String>) -> BTreeSet<&str> {
     set.iter().map(String::as_str).collect()
 }
 
-/// What a crate links: everything, and what it answers for under each permission's rule.
 struct Linked<'a> {
     all: &'a BTreeSet<&'a str>,
     http: &'a BTreeSet<&'a str>,
@@ -816,7 +725,6 @@ impl<'a> Linked<'a> {
     }
 }
 
-/// The rules about what a crate links, for its direct dependencies or through all of them.
 fn link_rules(classes: &Classes, name: &str, linked: &Linked) -> Vec<String> {
     let mut broken = Vec::new();
     for dep in linked.http {
@@ -850,8 +758,6 @@ fn link_rules(classes: &Classes, name: &str, linked: &Linked) -> Vec<String> {
     broken
 }
 
-/// Is this use of `std` one that reaches nothing outside the program? An empty path is a `std`
-/// the scan can't follow.
 fn is_pure_std(path: &str) -> bool {
     let module = path.split("::").next().unwrap_or_default();
     PURE_STD.contains(&module) || is_item(path, &PURE_STD_ITEMS)
@@ -863,14 +769,11 @@ fn is_item(path: &str, items: &[&str]) -> bool {
         .any(|item| path == *item || path.starts_with(&format!("{item}::")))
 }
 
-/// The resolved dependency graph. Walks stop at the pinned runtime: what it links for itself, its
-/// own bucket client and node transport included, is its own business.
 struct Graph {
     names: HashMap<String, String>,
     edges: HashMap<String, Vec<String>>,
     workspace: BTreeSet<String>,
     pinned: BTreeSet<String>,
-    /// The path crates that are neither workspace members nor the pinned runtime: name and place.
     strays: Vec<(String, String)>,
 }
 
@@ -891,7 +794,6 @@ impl Graph {
         for package in metadata.get("packages").arr() {
             let id = package.get("id").str().unwrap_or_default().to_string();
             let name = package.get("name").str().unwrap_or_default().to_string();
-            // Through symlinks: the runtime under another name is still the runtime.
             let manifest = real_path(Path::new(package.get("manifest_path").str().unwrap_or_default()));
             let dir = manifest.parent().unwrap_or(Path::new(".")).to_path_buf();
             if dir.starts_with(pinned_dir) {
@@ -904,16 +806,12 @@ impl Graph {
         for node in metadata.get("resolve").get("nodes").arr() {
             let id = node.get("id").str().unwrap_or_default().to_string();
             let linked = node.get("deps").arr().iter().filter(|dep| {
-                // A dev dependency links only into tests, which do not land.
                 dep.get("dep_kinds")
                     .arr()
                     .iter()
                     .any(|k| k.get("kind").str() != Some("dev"))
             });
             let linked = linked.filter_map(|dep| dep.get("pkg").str().map(str::to_string));
-            // cargo's graph lists what a weak feature might bring, as wasmtime's `wasmtime-cranelift?/component-model`
-            // does, though nothing builds it. Sesh, on this edit for when `temper-serve` links modules: "all yes". What
-            // that node's own features turn on still counts, and `one-unsafe-call` fails if a root crate turns one on.
             let features = node.get("features").arr();
             let compiler_on = features
                 .iter()
@@ -936,8 +834,6 @@ impl Graph {
         &self.strays
     }
 
-    /// The workspace crate of this name, and every package it reaches, going no further down than
-    /// `stops(parent, dep)` says: a package it stops at is still reached.
     fn walk(&self, name: &str, stops: &dyn Fn(&str, &str) -> bool) -> (BTreeSet<&String>, BTreeSet<&String>) {
         let starts: BTreeSet<&String> = self
             .workspace
@@ -959,7 +855,6 @@ impl Graph {
         (starts, seen)
     }
 
-    /// The names of what `name` reaches, itself excluded.
     fn reach(&self, name: &str, stops: &dyn Fn(&str, &str) -> bool) -> BTreeSet<String> {
         let (starts, seen) = self.walk(name, stops);
         seen.difference(&starts)
@@ -967,7 +862,6 @@ impl Graph {
             .collect()
     }
 
-    /// The names of everything `name` links, itself excluded.
     fn linked(&self, name: &str) -> BTreeSet<String> {
         self.reach(name, &|_, _| false)
     }
@@ -980,8 +874,6 @@ impl Graph {
     }
 }
 
-/// A scenario counts only if it runs the simulator over the pinned runtime's real engine (C-09).
-/// Says why not, when it does not.
 pub fn scenarios_miss_the_simulator(root: &Path, binary: &str) -> Result<Option<String>> {
     let full = cargo_metadata(root, &["--locked"])?;
     let graph = Graph::new(&full, &root.join(PINNED));
@@ -994,7 +886,6 @@ pub fn scenarios_miss_the_simulator(root: &Path, binary: &str) -> Result<Option<
     Ok(None)
 }
 
-/// The unit tests and doc tests the compiler itself finds in the workspace, however they are spelled.
 pub fn compiled_unit_tests(root: &Path) -> Result<Vec<String>> {
     let out = cargo()
         .args(["test", "--workspace", "--locked", "--", "--list"])
@@ -1015,8 +906,6 @@ pub fn compiled_unit_tests(root: &Path) -> Result<Vec<String>> {
     Ok(tests.map(str::to_string).collect())
 }
 
-// ---- no-escapes ----
-
 pub fn no_escapes_cmd() -> Result<bool> {
     let root = repo_root()?;
     let classes = Classes::load(&root)?;
@@ -1034,8 +923,6 @@ pub fn no_escapes_cmd() -> Result<bool> {
         let path = member.dir.join("Cargo.toml");
         let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let entries = toml::entries(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-        // The one crate that may not, since the workspace's forbid can't be lowered for one call: `one-unsafe-call` holds
-        // its manifest to the workspace's list with that one line lowered to deny.
         let is_the_one_call = classes.may(&member.name, ONE_UNSAFE_CALL);
         if !is_the_one_call
             && !entries
@@ -1044,7 +931,6 @@ pub fn no_escapes_cmd() -> Result<bool> {
         {
             broken.push(format!("{} does not set [lints] workspace = true", member.name));
         }
-        // These run code at build time, or read what no scan reads.
         for kind in member
             .target_kinds
             .iter()
@@ -1064,7 +950,6 @@ pub fn no_escapes_cmd() -> Result<bool> {
         for (file, scanned) in scans(&root, member, compiled) {
             let mut one_expect_left = is_the_one_call;
             for escape in escapes(&scanned.tokens) {
-                // Its one call's own: `one-unsafe-call` says which, token by token, and a second is still an escape.
                 if std::mem::take(&mut one_expect_left) && escape == "lint suppression #[expect]" {
                     continue;
                 }
@@ -1085,7 +970,6 @@ pub fn no_escapes_cmd() -> Result<bool> {
     verdict("no-escapes", &broken)
 }
 
-/// `checks/49-one-unsafe-call`: the one exception to the rule against `unsafe` is one call in one crate, and it stays that.
 pub fn one_unsafe_call_cmd() -> Result<bool> {
     let root = repo_root()?;
     let classes = Classes::load(&root)?;
@@ -1111,7 +995,6 @@ fn read_here(root: &Path, file: &str) -> Result<String> {
     fs::read_to_string(root.join(file)).map_err(|e| format!("{file}: {e}"))
 }
 
-/// `unsafe`, as a word of code, in any Rust file of v2's own: one, in the one file, and none anywhere else.
 fn unsafe_anywhere_else(root: &Path) -> Vec<String> {
     let mut broken = Vec::new();
     let mut in_the_one_file = 0_usize;
@@ -1139,8 +1022,6 @@ fn unsafe_anywhere_else(root: &Path) -> Vec<String> {
     broken
 }
 
-/// The crate holds its manifest and one source file, each as pinned here: changing what it does means changing a file under
-/// `checks/`, which is a protected change.
 fn the_one_crate_as_pinned(root: &Path) -> Result<Vec<String>> {
     let mut broken = Vec::new();
     let dir = root.join(ONE_UNSAFE_MANIFEST.trim_end_matches("/Cargo.toml"));
@@ -1170,7 +1051,6 @@ fn the_one_crate_as_pinned(root: &Path) -> Result<Vec<String>> {
             "{ONE_UNSAFE_MANIFEST} is not what {ONE_UNSAFE_PINNED_MANIFEST} holds: its lints, its dependencies or their features moved"
         ));
     }
-    // Its lints are the workspace's, with the one lowered from forbid to deny.
     let ours =
         toml::entries(&read_here(root, ONE_UNSAFE_MANIFEST)?).map_err(|e| format!("{ONE_UNSAFE_MANIFEST}: {e}"))?;
     let workspace = toml::entries(&read_here(root, "Cargo.toml")?).map_err(|e| format!("Cargo.toml: {e}"))?;
@@ -1198,7 +1078,6 @@ fn the_one_crate_as_pinned(root: &Path) -> Result<Vec<String>> {
     Ok(broken)
 }
 
-/// The packages a lock names, each with its version and where it is from.
 fn locked_packages(text: &str) -> Vec<(String, String, Option<String>)> {
     let mut packages = Vec::new();
     for block in text.split("[[package]]").skip(1) {
@@ -1215,9 +1094,6 @@ fn locked_packages(text: &str) -> Vec<(String, String, Option<String>)> {
     packages
 }
 
-/// No crate of the root workspace turns a compiler on, so nothing there can bring one into what serve links, and the program
-/// that does link one takes only what the root's own list of outside packages allows. A lock can't say this: it lists what a
-/// weak feature might bring, which `wasmtime-cranelift?/component-model` does, and which nothing builds.
 fn the_compiler_stays_apart(root: &Path) -> Result<Vec<String>> {
     let mut broken = Vec::new();
     let metadata = cargo_metadata(root, &["--locked"])?;
@@ -1268,8 +1144,6 @@ fn the_compiler_stays_apart(root: &Path) -> Result<Vec<String>> {
     Ok(broken)
 }
 
-/// One engine, named the same everywhere: both locks hold one version of wasmtime, each manifest pins exactly it, and the
-/// pin written into each artefact says it.
 fn the_engine_is_pinned(root: &Path) -> Result<Vec<String>> {
     let mut broken = Vec::new();
     let versions_in = |lock: &str| -> Result<BTreeSet<String>> {
@@ -1308,8 +1182,6 @@ fn the_engine_is_pinned(root: &Path) -> Result<Vec<String>> {
     Ok(broken)
 }
 
-/// A kernel crate compiles only Rust files in its own directory, and reads no variable but what its
-/// manifest says. With no `cfg` in it, the compiler's list is the whole of its code.
 fn reads_outside(root: &Path, member: &Member, reads: &Reads) -> Vec<String> {
     let name = member.name.as_str();
     let mut broken = Vec::new();
@@ -1327,7 +1199,6 @@ fn reads_outside(root: &Path, member: &Member, reads: &Reads) -> Vec<String> {
     broken
 }
 
-/// The edition every crate inherits, from the root manifest.
 fn workspace_edition(root: &Path) -> Result<String> {
     let path = root.join("Cargo.toml");
     let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -1338,7 +1209,6 @@ fn workspace_edition(root: &Path) -> Result<String> {
         .ok_or("Cargo.toml sets no workspace edition".to_string())
 }
 
-/// Every workspace lint must be at forbid level, and none of the required ones may be missing.
 fn loose_lints(entries: &[(String, String)]) -> Vec<String> {
     let mut broken = Vec::new();
     let mut seen = BTreeSet::new();
@@ -1346,7 +1216,6 @@ fn loose_lints(entries: &[(String, String)]) -> Vec<String> {
         let Some(lint) = key.strip_prefix("workspace.lints.") else {
             continue;
         };
-        // A lint is `tool.name = "level"`, or a table holding `level`, `priority` and the like.
         let parts: Vec<&str> = lint.split('.').collect();
         let (name, level) = match parts[..] {
             [_, name] => (name, value.as_str()),
@@ -1364,11 +1233,6 @@ fn loose_lints(entries: &[(String, String)]) -> Vec<String> {
     broken
 }
 
-/// Lint suppressions, expect attributes, Verus trust escapes, mutation-skip markers, and what would
-/// let code past the lints or the scans (C-16): any `cfg`, since code the checks' own builds leave
-/// out is code no lint reads (`cfg(not(clippy))`, `cfg(not(debug_assertions))`), a `#` that writes an
-/// attribute through a macro, and non-ASCII outside a literal, where rustc's reading and this one's
-/// could part.
 fn escapes(tokens: &[String]) -> Vec<String> {
     let word = |i: usize| tokens.get(i).map_or("", String::as_str);
     let mut found = Vec::new();
@@ -1390,7 +1254,6 @@ fn escapes(tokens: &[String]) -> Vec<String> {
                 found.push(format!("lint suppression #[{suppression}]"));
             }
         }
-        // Built from macro input, it could be any of these, and the token would not be here.
         if has("$") {
             found.push("an attribute built from a macro's input".to_string());
         }

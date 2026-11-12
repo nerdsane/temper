@@ -2363,12 +2363,16 @@ impl MoveMachine {
             return Err(RefusedFor::NoSuchRecord);
         }
         // An id of the form the kernel mints is the kernel's: a caller's first move under one is refused as an id no record
-        // of a caller's can have, so a minted id names no record but its make's (decisions 174 and 191 (p)).
+        // of a caller's can have, so a minted id names no record but its make's (decisions 174 and 191 (p)). Whether the
+        // log wrote that record is asked of what it wrote, as `may_hold` asks, so no record leaves the fold here but
+        // through the door (S-READ-01).
         let first_move = matches!(declared.sources, Sources::Absent | Sources::Opening(_));
         if cause == Cause::Request
             && first_move
             && is_minted_form(&request.record)
-            && records.record(&declared.record, &request.record).is_none()
+            && !log
+                .wrote
+                .contains_key(&(declared.record.clone(), request.record.clone()))
         {
             return Err(RefusedFor::InvalidId);
         }

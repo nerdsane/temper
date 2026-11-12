@@ -25,6 +25,13 @@
 //! digits than half its width written as a value. Not here yet: that a deleted tenant's or an erased user's key reads
 //! nowhere (S-TENANT-09, S-LOG-08), which waits until the simulated node runs serve's Vault and its key table (the
 //! lead's row for A2).
+//!
+//! A log a look can't read, whatever failed, and every log of a node whose disk a fault changed where it lay (which
+//! shows nothing of what a commit left), is deferred, never skipped (scenarios/suite/unread.rs): read again at every
+//! later look and judged whole, beside every log that look reads, at the first that reads it; at the run's end, after
+//! the quiet phase, one still unread breaks this, a log that left its node before a read of it there succeeded among
+//! them. Every look reads, whether or not it sees two tenants to judge. Known gap: a commit compaction takes from a log
+//! before any look reads it is never seen.
 use std::collections::{BTreeMap, BTreeSet};
 
 use temper_ir::kinds::principal::Cause;
@@ -33,9 +40,13 @@ use temper_kernel::platform::CLUSTER_LOG;
 use temper_kernel::scope::{RunningScope, ScopeHandle, TenantId, TenantScope, mint_running};
 use temper_sim::Event;
 
-use super::invariant::{Broken, Invariant, Observed, SpecId};
+use super::invariant::{Broken, Invariant, Observed, Sees, Snapshot, SpecId};
+use super::unread::Unread;
 
-pub struct NoTenantCrossed;
+#[derive(Debug, Default)]
+pub struct NoTenantCrossed {
+    unread: Unread,
+}
 
 /// A tenant, by the bits of its id.
 type Tenant = u128;
@@ -95,7 +106,7 @@ impl NoTenantCrossed {
 
     /// Every tenant an observer can tell is there, and how the runtime writes it: each one an actor a client asked of,
     /// or a node holds, is under.
-    fn tenants(seen: &Observed<'_>) -> BTreeMap<Tenant, Written> {
+    fn tenants(seen: &dyn Sees) -> BTreeMap<Tenant, Written> {
         let mut actors: Vec<String> = seen.actors().to_vec();
         for node in seen.nodes() {
             actors.extend(seen.held(node));
@@ -107,32 +118,33 @@ impl NoTenantCrossed {
     }
 
     /// Each node's log of each actor it holds, as the node serves it now, a message's receiver included, which no
-    /// client may have asked of: each row as the node holds it, and the commit it reads as. A node whose disk a fault
-    /// changed shows nothing a commit left, so it is not read.
-    fn served(&self, seen: &Observed<'_>) -> Result<Vec<Served>, Broken> {
+    /// client may have asked of, and each one an earlier look could not read: each row as the node holds it, and the
+    /// commit it reads as. A read that fails, whatever failed, and a node whose disk a fault changed, which shows nothing
+    /// a commit left, are kept for a later look (`Unread::look`).
+    fn served(&self, seen: &dyn Sees) -> Result<Vec<Served>, Broken> {
+        let no_look = |node| {
+            seen.disk_damaged(node).then(|| {
+                format!("node {node}'s disk was changed by a fault where it lay, so its rows show nothing of what a commit left")
+            })
+        };
         let mut logs = vec![];
-        for node in seen.nodes().into_iter().filter(|node| !seen.disk_damaged(*node)) {
-            for actor in seen.held(node) {
-                let Some(rows) = seen.served_rows(node, &actor).map_err(|why| self.broken(why))? else {
-                    continue;
-                };
-                let mut log = Vec::with_capacity(rows.len());
-                for (_, row) in rows {
-                    let commit = CommitRecord::from_row(&row).map_err(|why| {
-                        self.broken(format!(
-                            "{actor} on node {node}: a row of its log does not read: {why:?}"
-                        ))
-                    })?;
-                    log.push((row, commit));
-                }
-                logs.push((node, actor, log));
+        for (node, actor, rows) in self.unread.look(seen, no_look).map_err(|why| self.broken(why))? {
+            let mut log = Vec::with_capacity(rows.len());
+            for (_, row) in rows {
+                let commit = CommitRecord::from_row(&row).map_err(|why| {
+                    self.broken(format!(
+                        "{actor} on node {node}: a row of its log does not read: {why:?}"
+                    ))
+                })?;
+                log.push((row, commit));
             }
+            logs.push((node, actor, log));
         }
         Ok(logs)
     }
 
     /// No answer of an actor of one tenant names another, unless its request did.
-    fn answers(&self, seen: &Observed<'_>, tenants: &BTreeMap<Tenant, Written>) -> Result<(), Broken> {
+    fn answers(&self, seen: &dyn Sees, tenants: &BTreeMap<Tenant, Written>) -> Result<(), Broken> {
         for heard in seen.heard() {
             let (Some(own), Some(reply)) = (tenant_of(&heard.actor), reply_of(heard.ended.as_ref())) else {
                 continue;
@@ -155,7 +167,7 @@ impl NoTenantCrossed {
     /// give an id that holds another tenant's name, which the runtime then holds under the caller's own scope, so that
     /// text comes into an actor by a request, by its name or by a message, and a fire or an intent may carry it on from
     /// its actor's own state. A message's commit is judged by who sent it, in `messages`, not by the text it carries.
-    fn commits(&self, seen: &Observed<'_>, logs: &[Served], tenants: &BTreeMap<Tenant, Written>) -> Result<(), Broken> {
+    fn commits(&self, seen: &dyn Sees, logs: &[Served], tenants: &BTreeMap<Tenant, Written>) -> Result<(), Broken> {
         let sent = seen.sent();
         for (node, actor, log) in logs {
             let Some(own) = tenant_of(actor) else { continue };
@@ -245,11 +257,22 @@ impl Invariant for NoTenantCrossed {
         &[]
     }
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
+        self.look(seen)
+    }
+    fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
+        self.look(seen)?;
+        self.unread.none_left().map_err(|why| self.broken(why))
+    }
+}
+
+impl NoTenantCrossed {
+    /// One look. Every look reads, so a log kept unread is read again at it whatever this look can judge.
+    fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
+        let logs = self.served(seen)?;
         let tenants = Self::tenants(seen);
         if tenants.len() < 2 {
             return Ok(());
         }
-        let logs = self.served(seen)?;
         self.answers(seen, &tenants)?;
         self.commits(seen, &logs, &tenants)?;
         self.messages(&logs)
