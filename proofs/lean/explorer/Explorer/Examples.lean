@@ -307,7 +307,7 @@ theorem explore_finds_this_violation :
     swaps_undo both_done_within_two rfl (Nat.le_refl _) (statesWithin := everyFlags)
     (fun other _ => every_flags_listed other) (by decide) (worstTable_has_room _)
 
-/-- With renaming off, `explore_report_is_true` holds too, which is the search the gate cross-checks
+/-- With renaming off, `explore_report_is_true` holds too, which is the search the checks cross-check
 against. -/
 theorem explore_with_renaming_off_is_justified (bounds : Bounds) :
     (explore flags worstTable bothDone bounds id noRenaming).IsTrueOfTheRealSystem flags worstTable

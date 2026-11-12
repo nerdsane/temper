@@ -1,6 +1,6 @@
 //! At most one holder's work is visible at any position of an actor's log: what the callers of one actor were told of
 //! one position names one commit there. That is part of S-CLUSTER-05 and S-LOG-01, which it names in `covers` once a
-//! plant shows it failing within the gate's seeds (run/unit-notes/new-dst-design.md): a reply fence that passes any owner
+//! plant shows it failing within the checks' seeds (run/unit-notes/new-dst-design.md): a reply fence that passes any owner
 //! record (vendor/temperd/crates/ownership/src/actor.rs, `check_result`) was caught by it at seed 2 of seeds 0 to 9 on
 //! the log-chain folder's world and workload, in a run never landed with the simulator's own checks set aside, but not
 //! yet by the storm, whose one app, short runs and asks of moves alone give it no takeover to race a reply.

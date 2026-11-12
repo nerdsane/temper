@@ -1,4 +1,4 @@
-# What TLC finds in each Quint model under models/kernel/quint, read by checks/85-quint-models-on-tlc on every gate run.
+# What TLC finds in each Quint model under models/kernel/quint, read by checks/85-quint-models-on-tlc on every run of the checks.
 # <model> | <settings, as run.sh takes them, or -> | <what TLC finds: nothing, deadlock, or the property broken> | <how far>
 # "nothing" is a complete pass, and how far is its distinct states and its depth. Anything else stops at TLC's first violation,
 # on one worker, so the search is breadth-first exactly, and how far is the states of its trace, the initial one among them, or

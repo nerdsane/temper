@@ -31,11 +31,11 @@ three standard axioms and no more.
 
 - All that `../checker/README.md` and `../translation/` assume, but for the reader: these proofs are judged
   against the question in Lean.
-- That the translation's meaning is the app's. Its model of the IR is small, and the gate compares it with the
+- That the translation's meaning is the app's. Its model of the IR is small, and the checks compare it with the
   Rust step only on sampled moves (`checks/49-lean-meaning`).
 - `printQuestion` does not say two different literals differ. A question that rests on it has no proof, and
   the rule stays unproven. Nothing wrong can be proved this way.
 - The questions are quantifier-free, as the translation's are. A cross-record rule's "any other record" is a
   free variable.
 - No Rust builds these questions: `temper-check` has no obligation builder. That is Verus's part of decision
-  51. The gate doesn't run this, and C-12's row stays not met.
+  51. The checks don't run this, and C-12's row stays not met.

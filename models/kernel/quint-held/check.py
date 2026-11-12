@@ -11,7 +11,7 @@
 # again, offline in a network namespace with a loopback of its own, and must come out as what is checked in. `--compile` writes
 # the modules and compiled.txt from the text, where the compiler runs.
 #
-# No check of the gate runs this yet (README.md, "On the gate"): it keeps no pass, and runs every row each time.
+# None of the checks runs this yet (README.md, "In the checks"): it keeps no pass, and runs every row each time.
 #
 # A rule taken out that's caught by another property, or no longer caught, a property that stops holding and a witness no longer
 # reached exit 1. A count that moved with every result in place, a stale compile, a compile that differs, a TLC that isn't the

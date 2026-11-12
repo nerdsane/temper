@@ -475,8 +475,8 @@ scenario=history_route_walks_a_records_pages seed=2 commit=8062bb04035880d4386af
 
 With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
 outlives its sender, a disk failing reads for a handler's poll, a 409 on a timer entry, a handler holding its thread, a slow
-store and network, an answer lost at the I/O boundary), at the gate's seeds on `work/dstp-c-waits` 3363c84c8, these
-scenarios fail where main's own run does not. They stay in the gate, red where they fail; no scenario, assertion or bound
+store and network, an answer lost at the I/O boundary), at the checks' seeds on `work/dstp-c-waits` 3363c84c8, these
+scenarios fail where main's own run does not. They stay in the checks, red where they fail; no scenario, assertion or bound
 here changed for it. Each line says what it said and why, as far as that is known (routed in
 run/unit-notes/dst-pathologies.md):
 
@@ -495,8 +495,8 @@ run/unit-notes/dst-pathologies.md):
 
 Since a5a8b009a, a scenario's own `Sim::drive` draws the seed's faults between its steps, and every tick of a pass draws
 with its Advance and its Timer, both only while the run's faults are on. Before that, a drive drew none, and a pass drew
-one only after a work step. At the gate's seeds these scenarios fail at a5a8b009a, and they did not fail on main just
-before it (ba3c1e147). They stay in the gate, red where they fail; no scenario, assertion or bound here changed for it.
+one only after a work step. At the checks' seeds these scenarios fail at a5a8b009a, and they did not fail on main just
+before it (ba3c1e147). They stay in the checks, red where they fail; no scenario, assertion or bound here changed for it.
 Each line says what it said and why, as far as that is known:
 
 - `a_key_past_its_limit_is_refused_as_past_it` seeds 1,2: "a move under a key of exactly its limit should have gone thr". Cause: one ask under faults, none again under its key (B: the one client).
@@ -542,7 +542,7 @@ What ran: each scenario of this folder that pre-push found red here and not on m
 - `the_platform_logs_run_again_once_disks_have_room` seed 1, red another way. Now: "the app notes should have gone through, and got 503 {"code":"unavailable"}". At the base: "the owner's proposal should have gone through, and got 503 {"code":"unavailable"}".
 - `what_is_no_id_is_no_outage` seed 0, red another way. Now: "the app notes should have gone through, and got 503 {"code":"unavailable"}". At the base: "the owner's proposal should have gone through, and got 503 {"code":"unavailable"}".
 - `what_is_no_id_is_no_outage` seed 1, red another way. Now: "the app notes should have gone through, and got 503 {"code":"unavailable"}". At the base: "the owner's proposal should have gone through, and got 503 {"code":"unavailable"}".
-- Beyond seeds 0 to 2, at the seeds this file names, 168 more pairs moved, in `a_caller_no_statement_permits_reaches_nothing`, `a_caller_the_policy_refuses_hears_only_that`, `a_failed_commit_says_what_failed`, `a_key_past_its_limit_is_refused_as_past_it`, `a_path_names_the_record_it_moves`, `a_quint_app_answers_its_own_tenant`, `a_route_says_what_a_refusal_says`, `a_token_acts_in_its_issuers_tenant_alone`, `an_outage_is_no_verdict_on_a_credential`, `history_route_walks_a_records_pages`, `marks_say_who_makes_an_app`, `read_route_answers_what_the_door_minted`, `the_platform_logs_run_again_once_disks_have_room`, `what_is_no_id_is_no_outage`. Each is in the log, where it failed, with its whole words. Seeds 0 to 2 are the gate's, and the ones pre-push compared.
+- Beyond seeds 0 to 2, at the seeds this file names, 168 more pairs moved, in `a_caller_no_statement_permits_reaches_nothing`, `a_caller_the_policy_refuses_hears_only_that`, `a_failed_commit_says_what_failed`, `a_key_past_its_limit_is_refused_as_past_it`, `a_path_names_the_record_it_moves`, `a_quint_app_answers_its_own_tenant`, `a_route_says_what_a_refusal_says`, `a_token_acts_in_its_issuers_tenant_alone`, `an_outage_is_no_verdict_on_a_credential`, `history_route_walks_a_records_pages`, `marks_say_who_makes_an_app`, `read_route_answers_what_the_door_minted`, `the_platform_logs_run_again_once_disks_have_room`, `what_is_no_id_is_no_outage`. Each is in the log, where it failed, with its whole words. Seeds 0 to 2 are the checks', and the ones pre-push compared.
 
 Each pair newly red at seeds 0 to 2, as `dst` printed it at 79b0da5dc:
 

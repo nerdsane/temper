@@ -4,7 +4,7 @@
 //! and can't make one.
 //!
 //! cvc5 writes proofs. Z3 gives a second opinion on a question the checker accepted, and Ethos and Logos
-//! are the gate's re-check of a proof as the solver wrote it (S-VERIFY-05). Their work is counted by the
+//! are the checks' re-check of a proof as the solver wrote it (S-VERIFY-05). Their work is counted by the
 //! solver's own deterministic resource count and never by a clock (S-VERIFY-04).
 
 use std::collections::{BTreeMap, BTreeSet};

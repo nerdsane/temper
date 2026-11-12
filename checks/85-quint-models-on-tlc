@@ -66,7 +66,7 @@ QUINT_VERSION = "0.33.0"
 APALACHE_VERSION = "0.62.1"
 LIMIT_SECONDS = 1200
 # Runs at once, TLC's workers for a complete search, and TLC's heap, for each file of rows. TLC's own default heap is a quarter of
-# the machine's memory: results.txt's sizes need far less, and four runs at once must fit the gate's box.
+# the machine's memory: results.txt's sizes need far less, and four runs at once must fit the checks' box.
 MODES = {RESULTS: (4, 4, "-Xmx2g"), LARGER: (2, 4, "-Xmx6g")}
 
 # Each model's settings, as run.sh has them: whether a state with no step is an error, its constants at the default size, and
@@ -358,7 +358,7 @@ def main():
     check_hashes()
     rows = read_rows(results)
     # The larger sizes run the same modules, so only the run of results.txt compiles them again.
-    tool, why = compiler() if results == RESULTS else (None, "the larger sizes run the modules the gate's run compares")
+    tool, why = compiler() if results == RESULTS else (None, "the larger sizes run the modules the checks' run compares")
     kept = kept_passes() / what_it_read(tool is not None) if results == RESULTS else None
     if kept is not None and kept.exists():
         say(f"what this reads is what a run that passed read ({kept.name[:16]}), so TLC does not run again")
