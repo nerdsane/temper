@@ -34,9 +34,14 @@ pub struct DstLine {
     pub also: Vec<u64>,
     pub twice: bool,
     pub repeated: u64,
+    /// With `twice` false, the seeds run twice and compared.
+    pub twice_on: Vec<u64>,
     pub assertion: Vec<u64>,
     pub crash: Vec<u64>,
     pub mismatch: Vec<u64>,
+    /// Whether the seeds ran for this line. A line kept from an older pass, or one written before this was said, is
+    /// not fresh.
+    pub fresh: bool,
     pub why: Vec<String>,
 }
 
@@ -47,6 +52,10 @@ impl DstLine {
 
     pub fn ran(&self, seed: u64) -> bool {
         (self.first..self.first.saturating_add(self.seeds)).contains(&seed) || self.also.contains(&seed)
+    }
+
+    pub fn compared(&self, seed: u64) -> bool {
+        (self.twice && self.ran(seed)) || self.twice_on.contains(&seed)
     }
 
     pub fn repeated_enough(&self, twice_first: Option<u64>) -> bool {
@@ -71,26 +80,38 @@ impl DstLine {
             also,
             twice,
             repeated: repeated.unwrap_or(if twice { every_seed } else { 0 }),
+            twice_on: seeds("twice_on"),
             assertion: seeds("assertion"),
             crash: seeds("crash"),
             mismatch: seeds("mismatch"),
+            fresh: field("fresh") == Some("true"),
             why: Vec::new(),
         })
+    }
+
+    /// A line kept from an older pass and written again for this commit: it ran nothing here.
+    fn reused(line: &str) -> Option<DstLine> {
+        let mut line = DstLine::parse(line)?;
+        line.fresh = false;
+        Some(line)
     }
 
     fn write(&self, time: u64) -> String {
         let csv = |seeds: &[u64]| seeds.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
         format!(
-            "scenario={} first={} seeds={} also={} twice={} repeated={} assertion={} crash={} mismatch={} time={time}\n",
+            "scenario={} first={} seeds={} also={} twice={} repeated={} twice_on={} assertion={} crash={} mismatch={} \
+             fresh={} time={time}\n",
             self.scenario,
             self.first,
             self.seeds,
             csv(&self.also),
             self.twice,
             self.repeated,
+            csv(&self.twice_on),
             csv(&self.assertion),
             csv(&self.crash),
-            csv(&self.mismatch)
+            csv(&self.mismatch),
+            self.fresh
         )
     }
 }
@@ -263,7 +284,7 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
         && let Some((at, kept)) = &reuse.passed
     {
         for line in kept.lines() {
-            if let Some(line) = DstLine::parse(line) {
+            if let Some(line) = DstLine::reused(line) {
                 record(&state, &commit, &line)?;
             }
         }
@@ -772,13 +793,18 @@ fn run_scenarios(bench: &Bench, scenarios: &[String], run: &SeedRun, commit: &st
             also: also_of(scenario).into_iter().collect(),
             twice: run.twice,
             repeated: 0,
+            twice_on: Vec::new(),
             assertion: Vec::new(),
             crash: Vec::new(),
             mismatch: Vec::new(),
+            fresh: true,
             why: Vec::new(),
         };
         for (_, seed, one) in done.iter().filter(|(of, ..)| *of == scenario.as_str()) {
             line.repeated = line.repeated.saturating_add(u64::from(run.repeats(scenario, *seed)));
+            if run.repeats(scenario, *seed) && !run.twice {
+                line.twice_on.push(*seed);
+            }
             let hash = one.hash.as_deref().unwrap_or("-");
             match &one.outcome {
                 Outcome::Pass => say(format!("{scenario} seed {seed} trace {hash}")),
@@ -971,6 +997,8 @@ pub fn sample_cases() -> Result<(usize, Vec<String>)> {
                 && line.repeated == case.repeated
                 && line.twice == (case.repeated == SAMPLE_SEEDS)
                 && line.seeds == SAMPLE_SEEDS
+                && line.fresh
+                && (0..SAMPLE_SEEDS).all(|seed| line.compared(seed) == run.repeats(case.scenario, seed))
         });
         if !as_it_must {
             let said = lines.first().map_or(String::new(), |line| line.write(0));
@@ -979,11 +1007,16 @@ pub fn sample_cases() -> Result<(usize, Vec<String>)> {
     }
     let older = |twice: &str| format!("scenario=a first=0 seeds=8 also=99 twice={twice} assertion= crash= mismatch=");
     for (twice, repeated) in [("true", 9), ("false", 0)] {
-        if DstLine::parse(&older(twice)).is_none_or(|line| line.repeated != repeated) {
+        if DstLine::parse(&older(twice)).is_none_or(|line| line.repeated != repeated || line.fresh) {
             broken.push(format!(
-                "a sample: a line from before repeated= with twice={twice} must say {repeated}"
+                "a sample: a line from before repeated= with twice={twice} must say {repeated}, and is not fresh"
             ));
         }
+    }
+    let fresh = DstLine::parse(&format!("{} fresh=true", older("false")));
+    let kept = fresh.as_ref().and_then(|line| DstLine::reused(&line.write(0)));
+    if !fresh.is_some_and(|line| line.fresh) || kept.is_none_or(|line| line.fresh || line.also != [99]) {
+        broken.push("a sample: a line kept from an older pass must read as not fresh, and as it was".to_string());
     }
     let asked =
         "# back to --twice, not --twice-first 7\ndst all --seeds \"$(cat checks/dst-seeds)\" --twice-first 20\n";
@@ -991,5 +1024,5 @@ pub fn sample_cases() -> Result<(usize, Vec<String>)> {
     if twice_first_in(asked) != Some(20) || twice_first_in(not_asked).is_some() {
         broken.push("a sample: --twice-first must be read from the script's command, never its comments".to_string());
     }
-    Ok((SAMPLE_CASES.len().saturating_add(2), broken))
+    Ok((SAMPLE_CASES.len().saturating_add(3), broken))
 }

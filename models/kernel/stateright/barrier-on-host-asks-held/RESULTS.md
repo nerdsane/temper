@@ -1,8 +1,8 @@
 # barrier-on-host-asks-held: runs
 
-10 November 2026, on workspace-temper-v2-5 through `run/ws-run`, under a 12 to 14 GB address-space cap: the searches, `cycles` and `races` at `35a45c890` (08:15 to 08:22 UTC), the plants at `11cf88283` (08:27 to 09:01 UTC; the two commits differ only in README files and `docs/MODELS.md`). Nothing here is a proof. "holds" means the search finished with the property holding at that size. Every search below ran to its end, and every witness was reached unless its row says not. No gate runs this model until its `79` rows land, which wait on Sesh's words (branch `work/models-held-c-pins`).
+10 November 2026, on workspace-temper-v2-5 through `run/ws-run`, under a 12 to 14 GB address-space cap: the searches, `cycles` and `races` at `35a45c890` (08:15 to 08:22 UTC), the plants at `11cf88283` (08:27 to 09:01 UTC; the two commits differ only in README files and `docs/MODELS.md`). Nothing here is a proof. "holds" means the search finished with the property holding at that size. Every search below ran to its end, and every witness was reached unless its row says not. No check runs this model until its `79` rows land, which wait on Sesh's words (branch `work/models-held-c-pins`).
 
-## The gate's size
+## The checks' size
 
 `default` is `../barrier-on-host-asks`'s: 3 lives (two up, one that may join at any moment), c and b, 1 change with 2 tries, 1 move, 1 handler read, 1 task reply, 1 steal, no crash, 1 hand-off.
 

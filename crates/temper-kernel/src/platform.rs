@@ -122,7 +122,7 @@ pub mod field {
     pub const VERSION: &str = "version";
     /// A position of this log, which a read of a commit names.
     pub const POSITION: &str = "position";
-    /// The position of the app's control actor's log whose move permitted this rename, delete or person's vault write
+    /// The position of the app's control actor's log whose move permitted this rename, delete or vault write
     /// (S-TENANT-09, S-DOOR-03), which the platform carries here.
     pub const DECIDED_AT: &str = "decided_at";
     /// One commit of this log, as its row in hex, which holds names and never a value (S-LOG-04).
@@ -669,7 +669,6 @@ impl Log<'_> {
             | PlatformAction::RecordIdentity
             | PlatformAction::ReadIdentity
             | PlatformAction::RevokeIdentity
-            | PlatformAction::RecordVaultEntry
             | PlatformAction::ReadVaultEntry
             | PlatformAction::WriteVaultKey
             | PlatformAction::CreateApp
@@ -684,6 +683,7 @@ impl Log<'_> {
             | PlatformAction::EraseUser
             | PlatformAction::ReadStanding => matches!(self, Self::Tenant(_)),
             PlatformAction::ReadCommit => true,
+            PlatformAction::RecordVaultEntry => false,
         }
     }
 }
@@ -845,7 +845,6 @@ const fn may_ask(action: PlatformAction, who: Standing<'_>) -> bool {
         | PlatformAction::RecordIdentity
         | PlatformAction::ReadIdentity
         | PlatformAction::RevokeIdentity
-        | PlatformAction::RecordVaultEntry
         | PlatformAction::ReadVaultEntry
         | PlatformAction::ReadApp
         | PlatformAction::ReadAppNamed
@@ -861,6 +860,7 @@ const fn may_ask(action: PlatformAction, who: Standing<'_>) -> bool {
         | PlatformAction::WriteVaultKey => platform,
         PlatformAction::CreateApp | PlatformAction::ReadAppToChange => person || agent,
         PlatformAction::EraseUser => platform || person,
+        PlatformAction::RecordVaultEntry => false,
     }
 }
 
@@ -1345,16 +1345,6 @@ impl Asked<'_> {
         Ok((self.vault_key_named(app, user, handle)?, handle))
     }
 
-    /// The platform's record of an entry, which compares against nothing, so it can only name a key that has none yet
-    /// and can't go over a written one (S-DOOR-03).
-    fn record_vault_entry(&self) -> Result<Decided, PlatformRefusal> {
-        let (key, _) = self.vault_key()?;
-        if let Some(current) = self.facts.vault.get(&key) {
-            return Err(PlatformRefusal::StaleVersion { current: *current });
-        }
-        Ok(Decided::moved(vec![Fact::Change(OutsideChange::VaultSealed { key })]))
-    }
-
     /// It finds only what was sealed under this very key, with no fallback to another app's or another user's, or
     /// from a user's to the app's.
     fn read_vault_entry(&self) -> Result<Decided, PlatformRefusal> {
@@ -1372,12 +1362,12 @@ impl Asked<'_> {
     /// key's version is what the input's [`field::EXPECTED`] says, and says the new version as [`field::VERSION`]. A
     /// key at another version is [`PlatformRefusal::StaleVersion`], and the input holds no value.
     fn write_vault_key(&self) -> Result<Decided, PlatformRefusal> {
-        let ([app, handle, expected], [user, decided_at]) = taken_and_maybe(
+        let ([app, handle, expected, decided_at], [user]) = taken_and_maybe(
             self.request,
-            [field::APP, field::HANDLE, field::EXPECTED],
-            [field::USER, field::DECIDED_AT],
+            [field::APP, field::HANDLE, field::EXPECTED, field::DECIDED_AT],
+            [field::USER],
         )?;
-        decided_at.map(a_position).transpose()?;
+        a_position(decided_at)?;
         let expected = a_position(expected)?;
         let key = self.vault_key_named(app, user, handle)?;
         let current = self.facts.vault.get(&key).copied().unwrap_or(0);
@@ -1604,7 +1594,7 @@ impl Asked<'_> {
             PlatformAction::RecordIdentity => self.record_identity(),
             PlatformAction::ReadIdentity => self.read_identity(),
             PlatformAction::RevokeIdentity => self.revoke_identity(),
-            PlatformAction::RecordVaultEntry => self.record_vault_entry(),
+            PlatformAction::RecordVaultEntry => Err(PlatformRefusal::NotAllowed),
             PlatformAction::ReadVaultEntry => self.read_vault_entry(),
             PlatformAction::WriteVaultKey => self.write_vault_key(),
             PlatformAction::ReadCommit => self.read_commit(),

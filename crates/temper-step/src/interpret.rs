@@ -4100,6 +4100,47 @@ pub fn actions_it_sends_to_input<'a>(action: &'a Action, key: &Name) -> Vec<(&'a
     sends.collect()
 }
 
+/// The length a wait or a status's timer declares, as the step reads it before any record: its `after` when that is a
+/// value written in the app, and nothing when it reads a record or the timer is a cron's. What it comes to on a record
+/// is `timer_due`'s to say.
+pub fn declared_wait(timer: &Timer) -> Option<&Value> {
+    match &timer.when {
+        TimerWhen::Wait { after } | TimerWhen::WhileIn { after, .. } => match after {
+            Expr::Literal(value) => Some(value),
+            Expr::Bound { .. }
+            | Expr::This
+            | Expr::OwnId
+            | Expr::Sender
+            | Expr::Table { .. }
+            | Expr::NextTable { .. }
+            | Expr::Input { .. }
+            | Expr::Context { .. }
+            | Expr::CausedBy { .. }
+            | Expr::CallerIs { .. }
+            | Expr::AgentKindIs { .. }
+            | Expr::Field { .. }
+            | Expr::Stamp { .. }
+            | Expr::Unary { .. }
+            | Expr::Binary { .. }
+            | Expr::Many { .. }
+            | Expr::If { .. }
+            | Expr::MakeRecord { .. }
+            | Expr::With { .. }
+            | Expr::MakeMap { .. }
+            | Expr::Put { .. }
+            | Expr::Variant { .. }
+            | Expr::Match { .. }
+            | Expr::Bind { .. }
+            | Expr::Fold { .. }
+            | Expr::Format { .. }
+            | Expr::CronNext { .. }
+            | Expr::Digest { .. }
+            | Expr::Calendar { .. } => None,
+        },
+        TimerWhen::Cron { .. } => None,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FollowOnName<'a> {
     Action(&'a Name, &'a Name),
@@ -4140,6 +4181,78 @@ pub fn names_of_a_follow_on<'a>(sender: &'a Action, follow_on: &'a FollowOn) -> 
         | FollowOn::WhenHolds { .. } => {}
     }
     named
+}
+
+/// What a follow-on of a new action brings into a review of what a version adds, by the step's reading of it: an intent
+/// on the action's own record names that action, a make names the record it makes and that record's first action, and
+/// a timer armed or cancelled names that timer. Nothing else a follow-on does adds a name here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FollowOnAdds<'a> {
+    Record(&'a Name),
+    Action(&'a Name, &'a Name),
+    Timer(&'a Name),
+}
+
+pub fn what_a_follow_on_adds<'a>(sender: &'a Action, follow_on: &'a FollowOn) -> Vec<FollowOnAdds<'a>> {
+    match follow_on {
+        FollowOn::Intent {
+            action: next,
+            on: Target::This,
+            ..
+        } => alloc::vec![FollowOnAdds::Action(&sender.record, next)],
+        FollowOn::Make {
+            record: made,
+            action: first,
+            ..
+        } => alloc::vec![FollowOnAdds::Record(made), FollowOnAdds::Action(made, first)],
+        FollowOn::ArmTimer { timer, .. } | FollowOn::CancelTimer { timer } => alloc::vec![FollowOnAdds::Timer(timer)],
+        FollowOn::Intent { .. }
+        | FollowOn::Message { .. }
+        | FollowOn::ToOtherApp(_)
+        | FollowOn::OutsideCall { .. }
+        | FollowOn::ModuleCall { .. }
+        | FollowOn::Grant(_)
+        | FollowOn::WhenLeft { .. }
+        | FollowOn::WhenHolds { .. } => Vec::new(),
+    }
+}
+
+/// The fields an action sets on its own record, each with what it sets it to, in the order its effects say them.
+pub fn fields_it_sets_on_itself(action: &Action) -> Vec<(&Name, &Expr)> {
+    let set = action.effects.iter().filter_map(|effect| match effect {
+        Effect::Set {
+            on: Target::This,
+            field,
+            value,
+        } => Some((field, value)),
+        Effect::Set { .. } | Effect::Spawn { .. } => None,
+    });
+    set.collect()
+}
+
+/// The variant names an expression spells, as a variant it builds or a literal it holds, walked as `Expr::parts` gives
+/// its children, last first.
+pub fn variants_it_names(expr: &Expr) -> Vec<Name> {
+    let mut found = Vec::new();
+    let mut open = alloc::vec![expr];
+    while let Some(one) = open.pop() {
+        if let Expr::Variant { name, .. } = one {
+            found.push(name.clone());
+        }
+        if let Expr::Literal(Value::Sum { variant, .. }) = one {
+            found.push(variant.clone());
+        }
+        open.extend(one.parts());
+    }
+    found
+}
+
+/// Whether a follow-on reaches out of its app: a call out, a message to another app, or a module's call.
+pub const fn reaches_out_of_its_app(follow_on: &FollowOn) -> bool {
+    matches!(
+        follow_on,
+        FollowOn::OutsideCall { .. } | FollowOn::ToOtherApp(_) | FollowOn::ModuleCall { .. }
+    )
 }
 
 fn name_the_paths<'a>(record: &'a Name, paths: &'a OutcomePaths, named: &mut Vec<FollowOnName<'a>>) {

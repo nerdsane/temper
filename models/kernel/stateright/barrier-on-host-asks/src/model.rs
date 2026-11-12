@@ -1095,7 +1095,7 @@ impl Small for Barrier {
     }
 
     /// A size is words joined by `-`, each changing `base`: 2 live nodes, c and one actor b, 1 change with 2 tries, 1
-    /// move, 1 read, 1 task reply, 1 steal, 1 crash, 1 hand-off. `default` is the size the gate runs.
+    /// move, 1 read, 1 task reply, 1 steal, 1 crash, 1 hand-off. `default` is the size the checks run.
     fn at(size: &str, sets: &[(String, u32)], without: Option<&'static str>) -> Option<Self> {
         let mut chosen = Size {
             name: size.into(),

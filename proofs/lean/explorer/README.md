@@ -175,7 +175,7 @@ This is from reading `crates/temper-check/src/explorer/` at the commit that last
 
 ### On random systems
 
-`agreement/` has 18,000 random systems, written by `gen.py` with seed 7, and keeps what `explore` says of each: how it ended, the depth, the states, the actions never enabled over the states it went on from and a violation's real run. `check.sh` holds Lean to those files. `checks/48-explorer-search` holds the real explorer to them, so the gate needs no Lean.
+`agreement/` has 18,000 random systems, written by `gen.py` with seed 7, and keeps what `explore` says of each: how it ended, the depth, the states, the actions never enabled over the states it went on from and a violation's real run. `check.sh` holds Lean to those files. `checks/48-explorer-search` holds the real explorer to them, so the checks need no Lean.
 
 | Set | What it stresses | End the same | Cut short by moves tried |
 |---|---|---|---|
@@ -210,8 +210,8 @@ The first two are places where the Rust keeps to SPEC and Lean is behind it.
 ## What's not done
 
 - **The Rust.** Nothing connects this model to the Rust explorer. Verus proving that the Rust does this search (C-12) is a separate piece of work, and until then this says nothing about the code that runs. That includes `real_run`: `undoRenamings` is a model of it, and a bug in the Rust's own would still turn a real violation into a defect.
-- **The assumptions, on the real step.** Nothing here shows that v2's real step, rules or `tried` meet them. `SafeToDefer`, `RenamingsAreHarmless` and `KeepsToFootprint` also speak of every value of `State`, unreachable ones included. They can be met, but a real step could fail one on a state no run reaches, even where the search is fine. Until they're shown, decision 50's rule stands: the shortcuts count only once proven, and the gate cross-checks them.
-- **The gate.** `checks/` doesn't run `check.sh` yet, so nothing runs these proofs on main, or holds Lean to `agreement/*.endings`. `checks/48-explorer-search` holds only the Rust to them. C-12's ledger row stays not met (decision 52).
+- **The assumptions, on the real step.** Nothing here shows that v2's real step, rules or `tried` meet them. `SafeToDefer`, `RenamingsAreHarmless` and `KeepsToFootprint` also speak of every value of `State`, unreachable ones included. They can be met, but a real step could fail one on a state no run reaches, even where the search is fine. Until they're shown, decision 50's rule stands: the shortcuts count only once proven, and the checks cross-check them.
+- **The checks.** `checks/` doesn't run `check.sh` yet, so nothing runs these proofs on main, or holds Lean to `agreement/*.endings`. `checks/48-explorer-search` holds only the Rust to them. C-12's ledger row stays not met (decision 52).
 - **Liveness.** Counterexamples to liveness rules and the one fairness predicate aren't modelled.
 - **Branches never taken.** The step is opaque here, so there's nothing to say about branches.
 - **A whole app.** This is one search for one rule. Sharing an app's state budget between its rules, and the app's own "never enabled" line, which lists what every rule's search lists, aren't modelled.

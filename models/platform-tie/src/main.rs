@@ -187,6 +187,9 @@ struct Tenant {
     vault_app: Value,
     /// The version each of the model's vault versions is in this log: 0 before any write.
     versions: Vec<u64>,
+    /// How many writes the vault app's control actor has decided. That actor isn't part of this tie, so each write it carries
+    /// names the next position of that actor's log as the one it was decided at (C1, S-DOOR-03).
+    decided: u64,
     deleted: bool,
 }
 
@@ -263,7 +266,7 @@ impl Real {
         }
         let (app, vault_app) = new_app(&mut self.key, &mut self.made, &mut tenant_log, &site)?;
         self.fresh(app, "the app a vault is written in")?;
-        Ok(Tenant { id, log: tenant_log, site, vault_app, versions: vec![0], deleted: false })
+        Ok(Tenant { id, log: tenant_log, site, vault_app, versions: vec![0], decided: 0, deleted: false })
     }
 }
 
@@ -445,10 +448,13 @@ fn step_both(m: &Platform, s: &State, step: Step, real: &mut Real, reached: &mut
         {
             let wrote_model = next.is_some();
             let t = &mut real.tenants[tenant as usize];
+            t.decided += 1;
             let input = vec![
                 (field::APP.to_owned(), t.vault_app.clone()),
                 (field::HANDLE.to_owned(), text(HANDLE)),
                 (field::EXPECTED.to_owned(), number(t.versions[read as usize])),
+                // The position of the control actor's move that decided it, which the tenant's log takes it on.
+                (field::DECIDED_AT.to_owned(), number(t.decided)),
             ];
             let request = asked(&mut real.key, PlatformAction::WriteVaultKey, input, platform(), None);
             let (reply, wrote) = t.log.ask(&request).map_err(failed)?;

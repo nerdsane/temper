@@ -451,8 +451,8 @@ scenario=replay_folds_under_the_seeds_faults seed=53 commit=e0069c0fb7e2e1a9566f
 
 With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
 outlives its sender, a disk failing reads for a handler's poll, a 409 on a timer entry, a handler holding its thread, a slow
-store and network, an answer lost at the I/O boundary), at the gate's seeds on `work/dstp-c-waits` 3363c84c8, these
-scenarios fail where main's own run does not. They stay in the gate, red where they fail; no scenario, assertion or bound
+store and network, an answer lost at the I/O boundary), at the checks' seeds on `work/dstp-c-waits` 3363c84c8, these
+scenarios fail where main's own run does not. They stay in the checks, red where they fail; no scenario, assertion or bound
 here changed for it. Each line says what it said and why, as far as that is known (routed in
 run/unit-notes/dst-pathologies.md):
 
@@ -465,8 +465,8 @@ run/unit-notes/dst-pathologies.md):
 
 Since a5a8b009a, a scenario's own `Sim::drive` draws the seed's faults between its steps, and every tick of a pass draws
 with its Advance and its Timer, both only while the run's faults are on. Before that, a drive drew none, and a pass drew
-one only after a work step. At the gate's seeds these scenarios fail at a5a8b009a, and they did not fail on main just
-before it (ba3c1e147). They stay in the gate, red where they fail; no scenario, assertion or bound here changed for it.
+one only after a work step. At the checks' seeds these scenarios fail at a5a8b009a, and they did not fail on main just
+before it (ba3c1e147). They stay in the checks, red where they fail; no scenario, assertion or bound here changed for it.
 Each line says what it said and why, as far as that is known:
 
 - `answers_name_their_actor_and_position` seeds 0,1,2,7,68: "a read of what Reflects { actor: "never", position: None } d". Cause: under faults in waits (F: reproduce and triage).
@@ -502,7 +502,7 @@ What ran: each scenario of this folder that pre-push found red here and not on m
 - `receipts_and_reads_wait_for_the_bucket` seed 0, red another way. Now: "the file lands: transition 52: a move on waiting that commits was told Some(Failed { code: Runtime, reflects: Reflects { actor: "waiting", position: None } })". At the base: "the file lands: transition 52: a move on waiting that commits was told Some(Unknown { reflects: Reflects { actor: "waiting", position: None } })".
 - `replay_folds_under_the_seeds_faults` seed 0, red another way. Now: "seed 0, transition 52: a move on timed that commits was told Some(Failed { code: Runtime, reflects: Reflects { actor: "timed", position: None } })". At the base: "seed 0, transition 52: a move on timed that commits was told Some(Unknown { reflects: Reflects { actor: "timed", position: None } })".
 - `replay_folds_what_was_stored_under_a_newer_bundle` seed 0, red another way. Now: "transition 52: a move on shipped that commits was told Some(Failed { code: Runtime, reflects: Reflects { actor: "shipped", position: None } })". At the base: "transition 52: a move on shipped that commits was told Some(Unknown { reflects: Reflects { actor: "shipped", position: None } })".
-- Beyond seeds 0 to 2, at the seeds this file names, 3 more pairs moved, in `effect_that_cannot_apply_is_refused_by_name`, `outcomes_tell_the_truth_under_faults`. Each is in the log, where it failed, with its whole words. Seeds 0 to 2 are the gate's, and the ones pre-push compared.
+- Beyond seeds 0 to 2, at the seeds this file names, 3 more pairs moved, in `effect_that_cannot_apply_is_refused_by_name`, `outcomes_tell_the_truth_under_faults`. Each is in the log, where it failed, with its whole words. Seeds 0 to 2 are the checks', and the ones pre-push compared.
 
 Each pair newly red at seeds 0 to 2, as `dst` printed it at 79b0da5dc:
 

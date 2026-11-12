@@ -155,8 +155,8 @@ scenario=a_commit_writes_what_the_door_let_through_there seed=2 commit=20e3ffcc7
 
 With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
 outlives its sender, a disk failing reads for a handler's poll, a 409 on a timer entry, a handler holding its thread, a slow
-store and network, an answer lost at the I/O boundary), at the gate's seeds on `work/dstp-c-waits` 3363c84c8, these
-scenarios fail where main's own run does not. They stay in the gate, red where they fail; no scenario, assertion or bound
+store and network, an answer lost at the I/O boundary), at the checks' seeds on `work/dstp-c-waits` 3363c84c8, these
+scenarios fail where main's own run does not. They stay in the checks, red where they fail; no scenario, assertion or bound
 here changed for it. Each line says what it said and why, as far as that is known (routed in
 run/unit-notes/dst-pathologies.md):
 
@@ -167,8 +167,8 @@ run/unit-notes/dst-pathologies.md):
 
 Since a5a8b009a, a scenario's own `Sim::drive` draws the seed's faults between its steps, and every tick of a pass draws
 with its Advance and its Timer, both only while the run's faults are on. Before that, a drive drew none, and a pass drew
-one only after a work step. At the gate's seeds these scenarios fail at a5a8b009a, and they did not fail on main just
-before it (ba3c1e147). They stay in the gate, red where they fail; no scenario, assertion or bound here changed for it.
+one only after a work step. At the checks' seeds these scenarios fail at a5a8b009a, and they did not fail on main just
+before it (ba3c1e147). They stay in the checks, red where they fail; no scenario, assertion or bound here changed for it.
 Each line says what it said and why, as far as that is known:
 
 - `a_commit_writes_what_the_door_let_through_there` seeds 0,1: "order-told was asked and said NeverRan(Refused(ShuttingDown)". Cause: under faults in waits (F: reproduce and triage).
@@ -245,7 +245,7 @@ nothing" (both below).
 Green: the plants come out in the next commit, production byte for byte main. The same scenarios with the plants
 out, at b8715bbf8 and in pre-push at 5f777931e (each with main merged as it then was, and with checks that also took
 a replayed receipt as committed, which this branch does not), failed these five seed-runs at seeds 0-2 and passed the
-other 31; this branch's own green run is in the section's last lines. Each stays red, in the gate, for a cause of its
+other 31; this branch's own green run is in the section's last lines. Each stays red, in the checks, for a cause of its
 own, none a scenario's own client:
 
 - `a_commit_writes_what_the_door_let_through_there` seed 0, "transition 478: order-script was asked and said the
