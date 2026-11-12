@@ -37,8 +37,8 @@ impl Invariant for ADeployAsksOnce {
         if self.judge(seen)? == 0 {
             return Err(Broken {
                 invariant: self.name(),
-                what: "no request at a node's front asked a control actor whether the barrier had answered its deploy, \
-                       so this judged nothing"
+                what: "no request at a node's front asked a control actor whether the barrier answered a deploy, so \
+                       this judged nothing"
                     .to_owned(),
             });
         }

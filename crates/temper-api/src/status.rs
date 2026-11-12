@@ -6,9 +6,7 @@ use temper_ir::sorted::SortedMap;
 use temper_ir::values::{Name, Value};
 use temper_kernel::caller::platform_read;
 use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformRefusal, PlatformReply, app_in, field, tenant_in};
-use temper_kernel::status::{
-    AppReading, AppServed, AppState, NodeCommit, NodeReport, cluster_is_durable, reading_of,
-};
+use temper_kernel::status::{AppReading, AppServed, AppState, NodeCommit, NodeReport, cluster_is_durable, reading_of};
 
 use crate::json::{object, quoted};
 use crate::refusal::{Status, answer, of_platform, unavailable};
