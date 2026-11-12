@@ -262,7 +262,13 @@ fn writes(heard: &[Heard]) -> Vec<Written> {
         let Some(Ok(PlatformReply::Applied { position, .. })) = reply_of(ask).map(PlatformReply::from_bytes) else {
             continue;
         };
-        let input = |named: &str| asked.input.iter().find(|(name, _)| name == named).map(|(_, value)| value);
+        let input = |named: &str| {
+            asked
+                .input
+                .iter()
+                .find(|(name, _)| name == named)
+                .map(|(_, value)| value)
+        };
         written.push(Written {
             log: ask.actor.clone(),
             version: position,
@@ -406,7 +412,9 @@ impl Invariant for ValuesSealedAtTheirVersion {
                 None => VaultKey::of_app(app_key, handle.clone()),
             };
             let Some(named) = named else {
-                return Err(Self::broken(format!("{control}'s app has a data key no vault key can be in")));
+                return Err(Self::broken(format!(
+                    "{control}'s app has a data key no vault key can be in"
+                )));
             };
             let sealed = changed.get(&(write.log.clone(), write.version));
             let only_it = sealed.is_some_and(|sealed| {
@@ -424,9 +432,9 @@ impl Invariant for ValuesSealedAtTheirVersion {
                 )));
             }
             if let Some(at) = write.decided_at {
-                let rests_on = decided
-                    .iter()
-                    .any(|decision| decision.control == *control && decision.position == at && decision.user == write.user);
+                let rests_on = decided.iter().any(|decision| {
+                    decision.control == *control && decision.position == at && decision.user == write.user
+                });
                 if !rests_on {
                     return Err(Self::broken(format!(
                         "{} applied at {} a write of {} that rests on {control}'s decision at {at}, which committed no \
