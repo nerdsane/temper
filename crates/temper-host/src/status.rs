@@ -1,10 +1,10 @@
 //! What a node says of itself for a status (S-CLUSTER-07), from what its runtime says of each actor it has a place for
 //! and what its board says each app is served under, as a node's shell reads them.
 
+use temper_ir::built_from;
 use temper_kernel::commit::Serving;
 use temper_kernel::control::ControlReply;
 use temper_kernel::start::{Holding, StartEnded, StoreSaid};
-use temper_ir::built_from;
 use temper_kernel::status::{AppServed, KernelCommit, Placed};
 use temper_kernel::{NodeRow, Row};
 
