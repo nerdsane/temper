@@ -183,6 +183,7 @@ struct Writing<'a> {
 
 /// One move, as far as a Quint action can say it.
 struct Asked {
+    set: Name,
     action: Name,
     record: OpaqueId,
     input: BTreeMap<Name, Value>,
@@ -191,25 +192,29 @@ struct Asked {
 
 fn asked_of(app: &App, one: &AppMove) -> Option<Asked> {
     Some(match one {
-        AppMove::Request { action, record, input } => Asked {
+        AppMove::Request { set, action, record, input } => Asked {
+            set: set.clone(),
             action: action.clone(),
             record: record.clone(),
             input: BTreeMap::clone(input),
             cause: Cause::Request,
         },
         AppMove::Deliver { row, .. } => Asked {
+            set: row.set.clone(),
             action: row.action.clone(),
             record: row.record.clone(),
             input: row.input.clone(),
             cause: row.cause,
         },
         AppMove::Fire { row, .. } => Asked {
+            set: app.timer(&row.timer)?.record.clone(),
             action: app.timer(&row.timer)?.fires.clone(),
             record: row.record.clone(),
             input: row.input.clone(),
             cause: Cause::TimerFire,
         },
         AppMove::Answer { row, path, input } => Asked {
+            set: row.set.clone(),
             action: path.clone()?,
             record: row.record.clone(),
             input: BTreeMap::clone(input),
@@ -237,7 +242,7 @@ impl Writing<'_> {
     fn call(&self, state: &AppState, asked: &Asked) -> Result<(String, Name), String> {
         let declared = self
             .app
-            .action(&asked.action)
+            .action(&asked.set, &asked.action)
             .ok_or_else(|| format!("{} is no action", asked.action.as_str()))?;
         let module = self
             .modules

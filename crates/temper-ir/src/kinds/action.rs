@@ -92,8 +92,11 @@ pub enum FollowOn {
         on: Target,
         input: SortedMap<Name, Expr>,
     },
-    /// A change to another actor of this app (S-WORK-05).
+    /// A change to another actor of this app (S-WORK-05): a move of the record type it names, whose action it is, on the
+    /// record of that type its id names.
     Message {
+        /// The record type of the record it moves, whose action this is (S-IR-05).
+        record: Name,
         action: Name,
         to: Expr,
         input: SortedMap<Name, Expr>,
@@ -158,7 +161,8 @@ pub enum FollowOn {
 
 /*~ verus! { ~*/
 
-/// The moves a follow-on's typed outcome goes on to, each naming an action of the sender's actor.
+/// The moves a follow-on's typed outcome goes on to, each naming an action of the sender's own record type, since each
+/// moves the record the sender moved.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct OutcomePaths {
     /// It was applied, or answered.
