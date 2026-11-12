@@ -1691,6 +1691,10 @@ fn check_timers(app: &App) -> Result<(), LoaderRefusal> {
 fn check_timer(app: &App, timer: &Timer) -> Result<(), LoaderRefusal> {
     let kind = Kind::Timer;
     must_declare(app.record(&timer.record).is_some(), kind, &timer.name, &timer.record)?;
+    // A timer on a status is on one of a root record type's own statuses before anything is asked of what it fires.
+    if let TimerWhen::WhileIn { status, .. } = &timer.when {
+        status_timer_is_placed(app, timer, status)?;
+    }
     // A fire moves the record its arming moved, so what it fires is an action of the timer's own record type.
     let fires = action_in_actor(app, kind, &timer.name, (&timer.record, &timer.record), &timer.fires)?;
     match &timer.when {
@@ -1715,9 +1719,8 @@ fn check_timer(app: &App, timer: &Timer) -> Result<(), LoaderRefusal> {
     }
 }
 
-/// A timer on a status is one of a root record type's own statuses, and fires a move of that type that may start there
-/// and is given nothing, since the step that arms it has nothing to give (S-WORK-01).
-fn check_status_timer(app: &App, timer: &Timer, fires: &Action, status: &Name) -> Result<(), LoaderRefusal> {
+/// A timer on a status is on a root record type, and on one of that type's own statuses (S-WORK-01).
+fn status_timer_is_placed(app: &App, timer: &Timer, status: &Name) -> Result<(), LoaderRefusal> {
     let kind = Kind::Timer;
     let Some(record) = app.record(&timer.record) else {
         return refuse(kind, &timer.name, Problem::Undeclared(timer.record.clone()));
@@ -1729,7 +1732,14 @@ fn check_status_timer(app: &App, timer: &Timer, fires: &Action, status: &Name) -
         Problem::StatusTimerOnAChild(timer.record.clone()),
     )?;
     let declared = record.statuses().is_some_and(|statuses| statuses.contains_key(status));
-    must_declare(declared, kind, &timer.name, status)?;
+    must_declare(declared, kind, &timer.name, status)
+}
+
+/// A timer on a status is one of a root record type's own statuses, and fires a move of that type that may start there
+/// and is given nothing, since the step that arms it has nothing to give (S-WORK-01).
+fn check_status_timer(app: &App, timer: &Timer, fires: &Action, status: &Name) -> Result<(), LoaderRefusal> {
+    let kind = Kind::Timer;
+    status_timer_is_placed(app, timer, status)?;
     refuse_if(
         fires.record != timer.record,
         kind,
