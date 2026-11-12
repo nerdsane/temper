@@ -69,7 +69,7 @@ use temper_ir::kinds::action::{FollowOn, OutcomePaths};
 use temper_ir::kinds::door::{Destination, Door, Reach};
 use temper_ir::kinds::principal::Cause;
 use temper_ir::values::{Name, Time, Value};
-use temper_kernel::commit::{CommitCause, CommitRecord};
+use temper_kernel::commit::CommitRecord;
 use temper_kernel::effects::{AttemptEnd, EffectEntry, EffectOutcome};
 use temper_sim::outside::Heard as Request;
 use temper_step::Planned;
@@ -121,8 +121,7 @@ struct Counts {
     rebuilds: usize,
 }
 
-/// A request heard under a key no log read so far shows: its key and whether it was a repeat of the effect's attempt
-/// (S-DOOR-12's label), as far as its shape could say before the effect was known.
+/// A request heard under a key no log read so far showed then, kept to be judged once one does: its key, and the request.
 #[derive(Clone, Debug)]
 struct Waiting {
     key: String,
@@ -446,11 +445,16 @@ fn journal(
         return Ok(());
     };
     if journaled.outcome.is_some() {
-        return match clause {
-            Clause::Work07 => Err(format!(
+        let done = journaled.queried.values().any(|done| *done);
+        return match (clause, entry) {
+            (Clause::Work07, _) => Err(format!(
                 "{named} at position {at}: journals {entry:?} of effect {key} after its final outcome"
             )),
-            Clause::Door12 => Ok(()),
+            (Clause::Door12, EffectEntry::Started { attempt, .. }) if done => Err(format!(
+                "{named} at position {at}: effect {key} starts attempt {attempt} after its destination's done answer \
+                 was journaled as its outcome"
+            )),
+            (Clause::Door12, _) => Ok(()),
         };
     }
     match (entry, clause) {
@@ -801,12 +805,13 @@ impl Invariant for EffectsRunAfterTheCommit {
             effects,
             attempts,
             queries,
+            outcomes,
             rebuilds,
-            ..
         } = so_far.counts;
         Some(format!(
-            "effects_run_after_the_commit judged {effects} effect(s) and {attempts} attempt(s) and {queries} query(ies) \
-             the outside world heard, each against the bucket ({rebuilds} rebuild(s))"
+            "effects_run_after_the_commit judged {effects} effect(s), {outcomes} outcome(s) in one log at the end, and \
+             {attempts} attempt(s) and {queries} query(ies) the outside world heard, each against the bucket \
+             ({rebuilds} rebuild(s))"
         ))
     }
 }
@@ -908,8 +913,9 @@ impl Invariant for EffectsThatMayRepeatSaySo {
         so_far.queries_waiting = still;
         let heard = seen.outside_heard();
         let mut new: Vec<Waiting> = std::mem::take(&mut so_far.waiting);
-        let hosts = hosts_of(seen);
-        for request in heard.get(so_far.judged..).unwrap_or_default() {
+        let fresh = heard.get(so_far.judged..).unwrap_or_default();
+        let hosts = if fresh.is_empty() { BTreeSet::new() } else { hosts_of(seen) };
+        for request in fresh {
             so_far.judged = so_far.judged.saturating_add(1);
             let Ok(key) = key_of(request) else {
                 continue;
