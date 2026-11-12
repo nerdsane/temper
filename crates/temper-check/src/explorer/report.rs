@@ -114,7 +114,7 @@ pub struct StepAction(String);
 impl StepAction {
     /// As the step's facts list it.
     pub fn of_facts(listed: &str) -> Self {
-        Self(listed.to_string())
+        Self(String::from(listed))
     }
 
     /// As a report prints it.
