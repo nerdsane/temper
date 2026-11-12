@@ -389,7 +389,9 @@ struct SimTurns<R> {
 /// Each connection's work holds its own, on the one door.
 impl<R> Clone for SimTurns<R> {
     fn clone(&self) -> Self {
-        Self { door: self.door.clone() }
+        Self {
+            door: self.door.clone(),
+        }
     }
 }
 
