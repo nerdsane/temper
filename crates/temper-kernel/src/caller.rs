@@ -22,7 +22,6 @@ use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
-use core::fmt;
 use core::mem::size_of;
 
 use temper_ir::encoding::write_u64;
@@ -177,8 +176,7 @@ pub struct VerifyingAsk {
 impl VerifyingAsk {
     /// Whether a node may answer this ask from a reply it kept to the same ask (`keeps`), and not ask again: only the
     /// first, which asks the cluster's log whose a pair is, and nothing asked of a tenant's log.
-    #[must_use]
-    pub fn may_be_kept(&self) -> bool {
+    fn may_be_kept(&self) -> bool {
         matches!(*self.stage, Stage::WhoseIssuer)
             && self.log == CLUSTER_LOG
             && PlatformRequest::from_bytes(&self.body).is_ok_and(|asked| asked.action == PlatformAction::ResolveIssuer)
@@ -186,31 +184,26 @@ impl VerifyingAsk {
 
     /// Whether a node may keep this reply to this ask for the rest of its life, and answer the same ask from it from then
     /// on, at the position it was read at: the cluster's log naming the tenant that claimed the pair, with that tenant's
-    /// log, and no refusal. Nothing changes that once it is written: a claim is never released (`claim_pair`, docs/NOT-WIRED.md) and a
-    /// tenant's id and log are drawn once (`create_tenant`), so a node asking again would hear this, at a later position.
-    /// What can change of a tenant's caller is read next, from its tenant's log, which a deleted tenant's refuses. A pair
-    /// no tenant has claimed is asked again, since one may claim it later, and so is the platform issuer's keys, which
-    /// the platform's own callers read (DST-FINDINGS 202: every request asked this one actor first).
-    #[must_use]
-    pub fn keeps(&self, reply: &[u8]) -> bool {
-        if !self.may_be_kept() {
-            return false;
-        }
+    /// log, and no refusal. Nothing changes that once it is written: a claim is never released (`claim_pair`,
+    /// docs/NOT-WIRED.md) and a tenant's id and log are drawn once (`create_tenant`), so a node asking again would hear
+    /// this, at a later position. What can change of a tenant's caller is read next, from its tenant's log, which a
+    /// deleted tenant's refuses. A pair no tenant has claimed is asked again, since one may claim it later, and so is the
+    /// platform issuer's keys, which the platform's own callers read (DST-FINDINGS 202: every request asked this first).
+    fn keeps(&self, reply: &[u8]) -> bool {
         let Ok(PlatformReply::Found { fact, .. }) = PlatformReply::from_bytes(reply) else {
             return false;
         };
-        field_in(&fact, field::KEYS).is_none()
+        self.may_be_kept()
+            && field_in(&fact, field::KEYS).is_none()
             && field_in(&fact, field::TENANT).and_then(tenant_in).is_some()
             && matches!(field_in(&fact, field::LOG), Some(Value::Text(_)))
     }
 }
 
 /// What the cluster's log said of the pairs tenants claimed, as one life of a node heard it, by the ask that heard it:
-/// the cluster's own state (S-LOG-11), kept under its scope, holding only replies [`VerifyingAsk::keeps`] took.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct HeardClaims {
-    replies: BTreeMap<Vec<u8>, Vec<u8>>,
-}
+/// the cluster's own state (S-LOG-11), kept under its scope, holding only replies `VerifyingAsk::keeps` took.
+#[derive(Default)]
+struct HeardClaims(BTreeMap<Vec<u8>, Vec<u8>>);
 
 impl Scoped for HeardClaims {
     type Scope = ClusterScope;
@@ -221,40 +214,22 @@ impl Scoped for HeardClaims {
 /// keeps nothing, as a process starts with nothing. It holds one reply per pair a tenant claimed, so it grows as the
 /// cluster log's claims do and no faster.
 #[derive(Default)]
-pub struct NodeClaims {
-    heard: ScopedMap<HeardClaims>,
-}
+pub struct NodeClaims(ScopedMap<HeardClaims>);
 
 impl NodeClaims {
     /// The reply kept to this ask, if the door lets it be answered from one and one was kept.
-    #[must_use]
     pub fn reply_to(&self, asked: &VerifyingAsk) -> Option<Vec<u8>> {
-        if !asked.may_be_kept() {
-            return None;
-        }
-        self.heard.get(&mint_cluster())?.replies.get(&asked.body).cloned()
+        let heard = self.0.get(&mint_cluster()).filter(|_| asked.may_be_kept())?;
+        heard.0.get(&asked.body).cloned()
     }
 
     /// Keeps this reply to this ask, if the door says it is one to keep.
     pub fn heard(&mut self, asked: &VerifyingAsk, reply: &[u8]) {
-        if !asked.keeps(reply) {
-            return;
+        if asked.keeps(reply) {
+            let mut heard = self.0.remove(&mint_cluster()).unwrap_or_default();
+            heard.0.insert(asked.body.clone(), reply.to_vec());
+            self.0.insert(&mint_cluster(), heard);
         }
-        let cluster = mint_cluster();
-        if let Some(heard) = self.heard.get_mut(&cluster) {
-            heard.replies.insert(asked.body.clone(), reply.to_vec());
-            return;
-        }
-        let mut heard = HeardClaims::default();
-        heard.replies.insert(asked.body.clone(), reply.to_vec());
-        self.heard.insert(&cluster, heard);
-    }
-}
-
-impl fmt::Debug for NodeClaims {
-    /// That it is one, since nothing walks what it holds.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("NodeClaims")
     }
 }
 

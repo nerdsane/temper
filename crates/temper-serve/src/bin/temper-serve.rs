@@ -738,17 +738,14 @@ impl ShellsNode for Shell {
     fn heard_a_move(&self, actor: &str, ended: CallEnded<'_>) {
         tell_a_moves_end(actor, ended);
     }
+    /// A lock some other thread's panic poisoned keeps nothing: the door's ask is asked again.
     fn kept(&self, asked: &VerifyingAsk) -> Option<Vec<u8>> {
-        self.claims
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .reply_to(asked)
+        self.claims.lock().ok()?.reply_to(asked)
     }
     fn heard_of_the_door(&self, asked: &VerifyingAsk, reply: &[u8]) {
-        self.claims
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .heard(asked, reply);
+        if let Ok(mut claims) = self.claims.lock() {
+            claims.heard(asked, reply);
+        }
     }
 }
 

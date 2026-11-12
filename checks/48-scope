@@ -236,7 +236,7 @@ const SCOPE_FIELDS: [(&str, &str); 4] = [
     ("AppScope", "{ tenant : TenantScope , app : AppId , }"),
     ("ActorScope", "{ app : AppScope , actor : ActorId , }"),
     // There is one cluster, so its scope carries nothing, privately.
-    ("ClusterScope", "{ cluster : ( ) , }"),
+    ("ClusterScope", "( ( ) )"),
 ];
 /// Every fn in the kernel's scope file, whole and with its literals: the `impl` it sits in, and the fn. So one
 /// more can't re-point a handle or write key text from a plain scope, and none of these can change what it does.
@@ -407,8 +407,8 @@ const CLUSTER_SCOPE: &str = "ClusterScope";
 const CLUSTER_SCOPED: &str = "impl Scoped for HeardClaims { type Scope = ClusterScope ; }";
 /// What keeps the claims, each defined once in the caller file as it is here, to the token.
 const CLUSTER_KEPT: [(&str, &str); 2] = [
-    ("HeardClaims", "{ replies : BTreeMap < Vec < u8 > , Vec < u8 > > , }"),
-    ("NodeClaims", "{ heard : ScopedMap < HeardClaims > , }"),
+    ("HeardClaims", "( BTreeMap < Vec < u8 > , Vec < u8 > > )"),
+    ("NodeClaims", "( ScopedMap < HeardClaims > )"),
 ];
 /// Every fn of `NodeClaims` and of the door's ask, whole: what is read under the cluster's scope is only the reply to
 /// the door's first ask, of the cluster's log, whose a pair is; what is kept there is only that log's found claim of a
@@ -416,37 +416,31 @@ const CLUSTER_KEPT: [(&str, &str); 2] = [
 /// it is written; and the cluster's handle leaves neither fn that makes it.
 const CLUSTER_FNS: [(&str, &str); 4] = [
     ("VerifyingAsk", concat!(
-        "# [ must_use ] pub fn may_be_kept ( & self ) - > bool { ",
+        "fn may_be_kept ( & self ) - > bool { ",
         "matches ! ( * self . stage , Stage :: WhoseIssuer ) & & self . log = = CLUSTER_LOG & & ",
         "PlatformRequest :: from_bytes ( & self . body ) . is_ok_and ( | asked | asked . action = = PlatformAction :: ResolveIssuer ) }",
     )),
     ("VerifyingAsk", concat!(
-        "# [ must_use ] pub fn keeps ( & self , reply : & [ u8 ] ) - > bool { ",
-        "if ! self . may_be_kept ( ) { return false ; } ",
+        "fn keeps ( & self , reply : & [ u8 ] ) - > bool { ",
         "let Ok ( PlatformReply :: Found { fact , . . } ) = PlatformReply :: from_bytes ( reply ) else { return false ; } ; ",
-        "field_in ( & fact , field :: KEYS ) . is_none ( ) & & ",
+        "self . may_be_kept ( ) & & field_in ( & fact , field :: KEYS ) . is_none ( ) & & ",
         "field_in ( & fact , field :: TENANT ) . and_then ( tenant_in ) . is_some ( ) & & ",
         "matches ! ( field_in ( & fact , field :: LOG ) , Some ( Value :: Text ( _ ) ) ) }",
     )),
     ("NodeClaims", concat!(
-        "# [ must_use ] pub fn reply_to ( & self , asked : & VerifyingAsk ) - > Option < Vec < u8 > > { ",
-        "if ! asked . may_be_kept ( ) { return None ; } ",
-        "self . heard . get ( & mint_cluster ( ) ) ? . replies . get ( & asked . body ) . cloned ( ) }",
+        "pub fn reply_to ( & self , asked : & VerifyingAsk ) - > Option < Vec < u8 > > { ",
+        "let heard = self . 0 . get ( & mint_cluster ( ) ) . filter ( | _ | asked . may_be_kept ( ) ) ? ; ",
+        "heard . 0 . get ( & asked . body ) . cloned ( ) }",
     )),
     ("NodeClaims", concat!(
-        "pub fn heard ( & mut self , asked : & VerifyingAsk , reply : & [ u8 ] ) { ",
-        "if ! asked . keeps ( reply ) { return ; } ",
-        "let cluster = mint_cluster ( ) ; ",
-        "if let Some ( heard ) = self . heard . get_mut ( & cluster ) { ",
-        "heard . replies . insert ( asked . body . clone ( ) , reply . to_vec ( ) ) ; return ; } ",
-        "let mut heard = HeardClaims :: default ( ) ; ",
-        "heard . replies . insert ( asked . body . clone ( ) , reply . to_vec ( ) ) ; ",
-        "self . heard . insert ( & cluster , heard ) ; }",
+        "pub fn heard ( & mut self , asked : & VerifyingAsk , reply : & [ u8 ] ) { if asked . keeps ( reply ) { ",
+        "let mut heard = self . 0 . remove ( & mint_cluster ( ) ) . unwrap_or_default ( ) ; ",
+        "heard . 0 . insert ( asked . body . clone ( ) , reply . to_vec ( ) ) ; ",
+        "self . 0 . insert ( & mint_cluster ( ) , heard ) ; } }",
     )),
 ];
-/// The trait impls what keeps the claims may have, besides what they derive: which scope keeps `HeardClaims`, and a
-/// `Debug` for `NodeClaims` that reads nothing it holds.
-const CLUSTER_IMPLS: [&str; 2] = ["Scoped for HeardClaims", "fmt :: Debug for NodeClaims"];
+/// The one trait impl what keeps the claims may have, besides what they derive: which scope keeps `HeardClaims`.
+const CLUSTER_IMPLS: [&str; 1] = ["Scoped for HeardClaims"];
 
 /// Who reads an id back, each from what the kernel wrote: the destroyed-key list, and a commit's record.
 const KEY_READ_BACK_BY: [(&str, &str); 2] = [
@@ -1769,12 +1763,9 @@ fn the_cluster_scope_alone(sources: &[Source]) -> Vec<String> {
                     function.name, function.whole
                 )),
             }
-        } else if a_trait_of_theirs
-            && (!CLUSTER_IMPLS.contains(&header) || function.body.split(' ').any(|token| token == "heard"))
-        {
+        } else if a_trait_of_theirs && !CLUSTER_IMPLS.contains(&header) {
             broken.push(format!(
-                "{CALLER_FILE}: `impl {header}` here: what keeps the cluster's claims has only the impls {CLUSTER_IMPLS:?}, \
-                 and its Debug reads nothing it holds"
+                "{CALLER_FILE}: `impl {header}` here: what keeps the cluster's claims has only the impls {CLUSTER_IMPLS:?}"
             ));
         }
     }

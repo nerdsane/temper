@@ -42,6 +42,9 @@ pub struct Front {
     pub store: String,
     /// What the shells in flight ask of their nodes, and what came of it.
     book: Rc<RefCell<Book>>,
+    /// What each node's life keeps of the cluster log's claims of pairs, with that life, as serve's process keeps its
+    /// own: a node's later life, or a node that is down, keeps none of an earlier one's.
+    claims: Rc<RefCell<BTreeMap<u64, (u64, NodeClaims)>>>,
     /// Each caller with a request in flight, its shell going on or its next try to come.
     callers: Vec<Calling>,
     /// The order in which the callers that can go on go on, the seed's.
@@ -70,6 +73,7 @@ impl Front {
             nonces: Schedule::stream(seed, "suite front nonces"),
             store: store.to_owned(),
             book: Rc::new(RefCell::new(Book::default())),
+            claims: Rc::default(),
             callers: vec![],
             order: Schedule::stream(seed, "suite front poll order"),
             next_caller: 0,
@@ -279,7 +283,8 @@ impl Front {
             .collect();
         book.lives = world.nodes().iter().map(|view| (view.id(), view.boots())).collect();
         let lives = book.lives.clone();
-        book.claims
+        self.claims
+            .borrow_mut()
             .retain(|node, (life, _)| lives.iter().any(|(up, now)| up == node && now == life));
     }
 
@@ -321,6 +326,7 @@ impl Front {
                 keeps_a_vault: world.keeps_vaults(),
                 vault: world.vault(node),
                 life: self.book.borrow().life_of(node),
+                claims: Rc::clone(&self.claims),
             };
             let request = (calling.request)(world.elapsed_ms());
             let api = Rc::clone(&self.api);
@@ -382,9 +388,6 @@ pub struct Book {
     last_ask: u64,
     /// Each node up and how many processes it has had, as the front last read them, so one life is told from the next.
     lives: Vec<(u64, u64)>,
-    /// What each node's life keeps of the cluster log's claims of pairs, with that life, as serve's process keeps its
-    /// own: a node's later life, or a node that is down, keeps none of an earlier one's.
-    claims: BTreeMap<u64, (u64, NodeClaims)>,
 }
 
 impl Book {
@@ -442,6 +445,8 @@ struct OnNode {
     /// The life of the node when the try began, whose claims its shell reads and keeps to: a reply its shell hears after
     /// that life ended is not kept, as serve's shell ends with its process.
     life: Option<u64>,
+    /// What each node's life keeps of the cluster log's claims (`Front::claims`).
+    claims: Rc<RefCell<BTreeMap<u64, (u64, NodeClaims)>>>,
 }
 
 impl OnNode {
@@ -611,16 +616,17 @@ impl ShellsNode for OnNode {
     fn heard_no_verdict(&self, _asked: &Admitting, _hash: &str) {}
     fn heard_a_move(&self, _actor: &str, _ended: CallEnded<'_>) {}
     fn kept(&self, asked: &VerifyingAsk) -> Option<Vec<u8>> {
-        let book = self.book.borrow();
-        let (life, claims) = book.claims.get(&self.node)?;
+        let kept = self.claims.borrow();
+        let (life, claims) = kept.get(&self.node)?;
         (Some(*life) == self.life).then(|| claims.reply_to(asked)).flatten()
     }
     fn heard_of_the_door(&self, asked: &VerifyingAsk, reply: &[u8]) {
-        let mut book = self.book.borrow_mut();
-        let Some(life) = self.life.filter(|life| book.life_of(self.node) == Some(*life)) else {
+        let now = self.book.borrow().life_of(self.node);
+        let Some(life) = self.life.filter(|life| now == Some(*life)) else {
             return;
         };
-        let (held, claims) = book.claims.entry(self.node).or_default();
+        let mut kept = self.claims.borrow_mut();
+        let (held, claims) = kept.entry(self.node).or_default();
         if *held != life {
             *held = life;
             *claims = NodeClaims::default();
