@@ -496,11 +496,11 @@ fn cold_read(seed: u64, sizes: Sizes) -> Done<Cold> {
     // goes the same way, held where it is asked or handed on, whatever time its own run took to get here. Without
     // this, the run with ten times the app's other actors met the node's return in the middle of its read, and was handed
     // on where the base's was held: two more reads of the actor's owner record, a forward's, not a cost that grows.
-    let ran_before = run.heard.runs.get(ORDER).copied();
+    let ran_before = run.heard.runs.get(&order).copied();
     run.back(holder)?;
     // While its node came back it stayed as the read must find it: cold, run by nothing.
-    if run.heard.runs.get(ORDER).copied() != ran_before {
-        return Err(format!("{ORDER} ran while its lost node came back, so the read would not find it cold"));
+    if run.heard.runs.get(&order).copied() != ran_before {
+        return Err(format!("{order} ran while its lost node came back, so the read would not find it cold"));
     }
     let asking = NODES.into_iter().find(|node| *node != holder).ok_or("no node is left")?;
     let own_prefix = Sim::<Orders>::bucket_prefix(&order);
@@ -992,9 +992,9 @@ fn pending_keeps_it_loaded(seed: u64, broken: &mut Vec<String>) -> Done<()> {
     // effect ends, one cold load of the actor for nothing): once the kernel cancels it there, this stretch goes and the
     // look holds no runs from the unload on.
     sim.pass(STRETCH_MS, &NODES, &mut heard).map_err(said)?;
-    let ran = heard.runs.get(PAYMENT).copied().unwrap_or(0);
+    let ran = heard.runs.get(&payment).copied().unwrap_or(0);
     sim.pass(STRETCH_MS, &NODES, &mut heard).map_err(said)?;
-    let more = heard.runs.get(PAYMENT).copied().unwrap_or(0).saturating_sub(ran);
+    let more = heard.runs.get(&payment).copied().unwrap_or(0).saturating_sub(ran);
     if more != 0 {
         broken.push(format!(
             "S-CLUSTER-06: seed {seed}: an actor with nothing left pending, past what it had due, ran {more} more times in an idle stretch of {STRETCH_MS} ms"
