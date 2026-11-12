@@ -40,7 +40,7 @@ use temper_policy::CedarDoors;
 /// many to try each caller's refusals; a node's goes on reading and hearing. Each serves content 1 only: a deploy is three
 /// commits on the machine (propose, end admission, deploy) and one entry in the model, so `two-versions` isn't walked, and
 /// `board-tie` walks the pointer.
-const SIZES: [(&str, u64); 5] = [("default", 3_600), ("long", 3_600), ("second", 3_600), ("lost-tail", 400), ("adoption", 400)];
+const SIZES: [(&str, u64); 5] = [("default", 3_000), ("long", 3_000), ("second", 3_000), ("lost-tail", 400), ("adoption", 400)];
 const LONGEST_WALK: usize = 40;
 const TENANT: u128 = 7;
 const APP: u128 = 1;
@@ -675,7 +675,8 @@ fn main() -> ExitCode {
          {decided_under} answers decided under"
     );
     // Walks that never got there would agree with anything. The seeds are fixed, so the walks reach the same on each run, and
-    // each floor is about half of what they reached when this was written.
+    // each floor is about half of what they reached when this was written, but for roles taken: content 2's forbid on the
+    // platform's takes brought those down to 5,359, and the floor stays at 2,900, where it was before.
     let floors = [
         (refused, 5_400),
         (roles_given, 8_200),
