@@ -1,14 +1,19 @@
-//! `checks/49-vault-write-names-its-decision` (S-DOOR-03, S-LOG-11): a tenant's platform log takes a vault write only
-//! as it takes a rename and a delete, from the platform naming the position of the app's control actor's log whose move
-//! decided it (`decided_at`).
+//! `checks/49-vault-write-names-its-decision` (S-DOOR-03, S-LOG-11): a tenant's platform log refuses the platform's two
+//! asks that would put a vault key's version in it naming no position of the app's control actor's log (`decided_at`).
 //!
 //! - On the real platform machine, the cluster's log makes a tenant and claims a pair for it, the tenant's log binds that
 //!   pair to sign people in, and a person signed in under it makes an app. Each is a move its log commits.
-//! - The platform then asks the tenant's log to write a vault key, with the app, the handle and the version it expects
-//!   and no `decided_at`: once a key of the app, once a key of one user of it. Each must be refused, and the log's rows
-//!   must be as they were, byte for byte, with nothing put or deleted.
-//! - The same asks with a `decided_at`, each on the log as it stood before its first ask, must each commit one row, so
-//!   what refused the first is the missing position and nothing else of the ask.
+//! - The platform then asks the tenant's log, once for a key of the app and once for a key of one user of it, each ask on
+//!   the log as that setup left it:
+//!   - WriteVaultKey with the app, the handle and the version it expects, and no `decided_at`;
+//!   - RecordVaultEntry with the app and the handle, which takes no `decided_at` at all.
+//!
+//!   Each must be refused, and the log's rows must be as they were, byte for byte, with nothing put or deleted.
+//! - WriteVaultKey with a `decided_at`, on the same log, must commit one row, so the app, handle and user the asks name
+//!   are ones the log takes a write of, and what refused the WriteVaultKey with none is the missing position.
+//!
+//! It holds that a position is named, not that the control actor's log holds a decision there: a tenant's log reads only
+//! its own actor (S-LOG-01), and `DECIDED_AT` here is a position the platform says it carries.
 //!
 //! The script builds this file as a program. Exit 1 is a broken promise, and exit 2 a check that could not run.
 
@@ -232,9 +237,56 @@ fn the_write(app: &Value, user: Option<&str>, decided_at: Option<u64>) -> Vec<(S
     asked
 }
 
-/// The platform's write of one key with no decided_at is refused and writes nothing, and the same write with one, on the
-/// log as it was, commits one row.
-fn a_write_names_its_decision(
+/// A record of the handle's key, of the app or of one user of it, as RecordVaultEntry takes it: no version it expects and
+/// no position that decided it.
+fn the_record(app: &Value, user: Option<&str>) -> Vec<(String, Value)> {
+    let mut asked = input([(field::APP, app.clone()), (field::HANDLE, text(HANDLE))]);
+    if let Some(user) = user {
+        asked.push((field::USER.to_owned(), Value::User(OpaqueId::new(user.to_owned()))));
+    }
+    asked
+}
+
+/// The platform's ask, on the log as it was, is refused and puts or deletes nothing.
+fn refused_writing_nothing(
+    log: &str,
+    before: &Rows,
+    key: u64,
+    action: PlatformAction,
+    input: Vec<(String, Value)>,
+    what: &str,
+    broken: &mut Vec<String>,
+) -> Result<(), String> {
+    let mut asked = Rows {
+        writes: 0,
+        ..before.clone()
+    };
+    match ask(&mut asked, log, key, action, input, &the_platform())? {
+        PlatformReply::Refused { reason, .. } => {
+            if asked.rows != before.rows || asked.writes != 0 {
+                broken.push(format!(
+                    "the tenant's log refused the platform's {what} ({reason:?}), and still wrote: {} puts or deletes, {} \
+                     commit rows where there were {}",
+                    asked.writes,
+                    asked.commits(),
+                    before.commits()
+                ));
+            }
+        }
+        PlatformReply::Applied { position, .. } => broken.push(format!(
+            "the tenant's log took the platform's {what} and committed it at position {position}: a vault key's version \
+             no control actor's move is named as deciding went in (S-DOOR-03, S-LOG-11)"
+        )),
+        PlatformReply::Found { .. } => broken.push(format!(
+            "the tenant's log answered the platform's {what} as a read, and refused nothing"
+        )),
+    }
+    Ok(())
+}
+
+/// The platform's WriteVaultKey of one key with no decided_at and its RecordVaultEntry of it are each refused and write
+/// nothing, and the WriteVaultKey with a decided_at, on the log as it was, commits one row.
+fn a_version_names_its_decision(
     log: &str,
     before: &Rows,
     app: &Value,
@@ -246,31 +298,12 @@ fn a_write_names_its_decision(
         Some(user) => format!("{user}'s key {HANDLE} of the app"),
         None => format!("the app's key {HANDLE}"),
     };
-    let mut asked = Rows {
-        writes: 0,
-        ..before.clone()
-    };
-    let reply = ask(&mut asked, log, key, PlatformAction::WriteVaultKey, the_write(app, user, None), &the_platform())?;
-    match reply {
-        PlatformReply::Refused { reason, .. } => {
-            if asked.rows != before.rows || asked.writes != 0 {
-                broken.push(format!(
-                    "the tenant's log refused the platform's write of {which} with no decided_at ({reason:?}), and still \
-                     wrote: {} puts or deletes, {} commit rows where there were {}",
-                    asked.writes,
-                    asked.commits(),
-                    before.commits()
-                ));
-            }
-        }
-        PlatformReply::Applied { position, .. } => broken.push(format!(
-            "the tenant's log took the platform's write of {which} with no decided_at and committed it at position \
-             {position}: a vault write no control actor's move is named as deciding went in (S-DOOR-03, S-LOG-11)"
-        )),
-        PlatformReply::Found { .. } => broken.push(format!(
-            "the tenant's log answered the platform's write of {which} with no decided_at as a read, and refused nothing"
-        )),
-    }
+    let unnamed = the_write(app, user, None);
+    let what = format!("write of {which} with no decided_at");
+    refused_writing_nothing(log, before, key, PlatformAction::WriteVaultKey, unnamed, &what, broken)?;
+    let recorded = the_record(app, user);
+    let what = format!("RecordVaultEntry of {which}, which names no decided_at");
+    refused_writing_nothing(log, before, key + 2, PlatformAction::RecordVaultEntry, recorded, &what, broken)?;
     let mut control = Rows {
         writes: 0,
         ..before.clone()
@@ -300,7 +333,7 @@ fn main() -> ExitCode {
     };
     let mut broken = Vec::new();
     for (user, key) in [(None, 10), (Some(USER), 20)] {
-        if let Err(why) = a_write_names_its_decision(&log, &rows, &app, user, key, &mut broken) {
+        if let Err(why) = a_version_names_its_decision(&log, &rows, &app, user, key, &mut broken) {
             return could_not(format!("the tenant's log's machine failed on a vault write: {why}"));
         }
     }
