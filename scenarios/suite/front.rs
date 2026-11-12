@@ -653,7 +653,7 @@ impl Future for Carrying {
 /// is held passes on the node's own clock (`STATUS_WAIT_HELD`), or the run, asked for a transition, takes none, as the
 /// one client's wait ends then (`client::wait`). If the node's life that kept its vault ends while it holds, its caller
 /// hears nothing, as serve's held thread dies with its process.
-struct Held<'a> {
+struct HeldWait<'a> {
     book: Rc<RefCell<Book>>,
     node: u64,
     /// The caller whose try this is.
@@ -667,7 +667,7 @@ struct Held<'a> {
     stalls: u64,
 }
 
-impl Future for Held<'_> {
+impl Future for HeldWait<'_> {
     type Output = ();
     fn poll(self: Pin<&mut Self>, _context: &mut Context<'_>) -> Poll<()> {
         let held = self.get_mut();
@@ -753,11 +753,11 @@ impl ShellsNode for OnNode {
         let report = node_report(self.node, commit, said.actors.clone(), (apps, &said.board));
         Some(vec![report])
     }
-    /// A status wait, held while the run goes on under the seed's schedule, faults and all (`Held`).
+    /// A status wait, held while the run goes on under the seed's schedule, faults and all (`HeldWait`).
     fn hold_until(&self, moved: &dyn Fn(&NodeHeard<'_>) -> bool) -> impl Future<Output = ()> {
         let Milliseconds(longest) = STATUS_WAIT_HELD.value();
         let book = self.book.borrow();
-        Held {
+        HeldWait {
             book: Rc::clone(&self.book),
             node: self.node,
             caller: self.caller,
