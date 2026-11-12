@@ -364,10 +364,11 @@ fn run_checks(tree: &Path, stop_at_red: bool) -> Result<Vec<CheckRun>> {
     run_part(tree, stop_at_red, &Part::Every)
 }
 
-const SCENARIOS_BUILT_FROM: [&str; 7] = [
+const SCENARIOS_BUILT_FROM: [&str; 8] = [
     "crates/",
     "vendor/",
     "scenarios/",
+    "checks/admission-binary/app.qnt",
     "Cargo.lock",
     "Cargo.toml",
     ".cargo/",
@@ -509,7 +510,10 @@ fn run_part(tree: &Path, stop_at_red: bool, part: &Part) -> Result<Vec<CheckRun>
     fs::remove_file(passed_file(&state_dir(tree)?, commit.as_deref().unwrap_or_default())).ok();
     let mut runs = Vec::new();
     let scripts = part.choose_in(tree, check_scripts(tree)?)?;
-    let offline = |script: &PathBuf| fs::read_to_string(script).is_ok_and(|text| text.contains("--offline"));
+    let offline = |script: &PathBuf| {
+        let runs = ["--offline", "-- plant", "checks/*"];
+        fs::read_to_string(script).is_ok_and(|text| runs.iter().any(|word| text.contains(word)))
+    };
     if scripts.iter().any(offline) {
         for unfetched in crates_fetched(tree) {
             println!("  (crates not fetched: {unfetched})");
