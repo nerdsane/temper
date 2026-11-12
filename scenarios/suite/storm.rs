@@ -29,11 +29,11 @@ const NODES: [u64; 3] = [3, 4, 5];
 /// How many steps a storm draws, each as likely, and how many requests of the install path its setup may make before
 /// them: a storm draw.
 const STEPS: [usize; 3] = [40, 80, 160];
-/// How many tries the storm's setup makes at the install path, each of up to its drawn number of requests (STEPS), before
-/// it says nothing was installed: a client refused for now or told nothing under faults installs again, as a real one
-/// would. Measured: with up to six tries, the storm seeds 0-31 that installed needed at most two (seeds 4 and 29, at
-/// c91706561 on ws-8: run/logs/dstp-B/setup-tries-measure-0-31-c91706561.log in the records); this is that, and one more.
-const SETUP_TRIES: usize = 3;
+/// How many tries the storm's setup makes at the install path before it says nothing was installed, the first counting the
+/// start's own pass (`found`) and each of up to its drawn number of requests (STEPS). One, as the setup has always had:
+/// more tries raise this bound, which is held for Sesh (run/held-for-sesh.md in the records, with the measure that would
+/// set it).
+const SETUP_TRIES: usize = 1;
 /// How many records of each app a storm's callers ask of, each as likely: a storm draw.
 const RECORDS: [usize; 3] = [2, 4, 8];
 /// One seed in this many also holds a counter in the simulator's own run scope (tenant 1's app 1), the scope whose actors
@@ -761,13 +761,14 @@ impl Run {
         self.set_up_until(Self::counter_installed, "counter")
     }
 
-    /// The setup's steps until `done`. Each try makes up to the seed's drawn number of requests of the install path, and
-    /// the next goes on from where it left off, the faults still on. When `SETUP_TRIES` of them have not installed the
-    /// `what` it waits for, it fails, naming each: nothing was installed, so nothing could be tested.
+    /// The setup's steps until `done`. Each try makes up to the seed's drawn number of requests of the install path, the
+    /// first counting the start's own pass, and the next goes on from where it left off, the faults still on. When
+    /// `SETUP_TRIES` of them have not installed the `what` it waits for, it fails, naming each: nothing was installed, so
+    /// nothing could be tested.
     fn set_up_until(&mut self, done: fn(&Self) -> bool, what: &str) -> Result<(), Failure> {
         let mut tries = Vec::new();
+        let (mut made, mut through) = (0, 0);
         while !done(self) {
-            let (made, through) = (self.install_requests, self.installs_through);
             while !done(self)
                 && !self.pending.is_empty()
                 && self.install_requests.saturating_sub(made) < self.swarm.setup
@@ -798,6 +799,7 @@ impl Run {
                     tries.join("; ")
                 )));
             }
+            (made, through) = (self.install_requests, self.installs_through);
         }
         Ok(())
     }
