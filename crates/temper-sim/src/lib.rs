@@ -1503,6 +1503,9 @@ pub struct Sim<M: MakesMachine> {
     kit: conformance::Kit,
     /// The partition in force, if one is.
     partition: Option<sustained::Partition>,
+    /// The node a written schedule has cut off from opening connections to the others, if one is
+    /// (`Sim::cut_connections_from`).
+    outbound_cut: Option<u64>,
     /// How many more ordinary moves come before the next draw for a fault.
     moves_before_a_draw: usize,
     /// The kinds of partition this run has not had since it last had them all.
@@ -1778,6 +1781,7 @@ impl<M: MakesMachine> Sim<M> {
             nodes_that_ran: BTreeSet::new(),
             kit: conformance::Kit::new(seed),
             partition: None,
+            outbound_cut: None,
             moves_before_a_draw: 0,
             cut_shapes_left: vec![],
             pinging_again: BTreeSet::new(),

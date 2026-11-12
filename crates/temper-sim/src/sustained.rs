@@ -116,8 +116,22 @@ impl<M: MakesMachine> Sim<M> {
         }
     }
 
-    /// This step would cross the partition in force.
+    /// A written schedule cuts this node off from opening any connection to another node, from now until it says `None`,
+    /// as a partition cuts a side off: what any life of the node would send another node waits on its open, and the
+    /// node's own timers give up on each, while its peers' connections to it stay open, so what they send it arrives and
+    /// its answers go back on them. A fault the schedule places, as a pause is: the seed's own faults go on all the while.
+    pub fn cut_connections_from(&mut self, node: Option<u64>) {
+        self.trace.absorb(&("connections cut from", node));
+        self.outbound_cut = node;
+    }
+
+    /// This step would cross the partition in force, or open a connection from the node a written schedule has cut off.
     pub(super) fn crosses(&self, step: &Step) -> bool {
+        if let (Some(cut), Step::NetOpen(from, _) | Step::NetRefuseOpen(from, _)) = (self.outbound_cut, step)
+            && *from == cut
+        {
+            return true;
+        }
         let Some(cut) = &self.partition else {
             return false;
         };
