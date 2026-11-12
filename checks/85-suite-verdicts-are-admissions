@@ -34,7 +34,7 @@ dir=scenarios/suite/apps
 # Each app held under scenarios/suite/apps, the storm's, those a suite invariant judges before the storm installs them,
 # and the guarded counter a written schedule installs (scenarios/suite/grants_wait.rs), by the name its held record goes
 # by, its author's file and its modules' sources, if any.
-apps=("counter checks/admission-binary/app.qnt" "relay $dir/relay.qnt" "pager $dir/pager.qnt $dir/pager.rs" "ledger $dir/ledger.qnt" "guarded $dir/guarded.qnt" "waits $dir/waits.qnt")
+apps=("counter checks/admission-binary/app.qnt" "relay $dir/relay.qnt" "pager $dir/pager.qnt $dir/pager.rs" "ledger $dir/ledger.qnt" "guarded $dir/guarded.qnt" "waits $dir/waits.qnt" "keyed $dir/keyed.qnt $dir/keyed.rs")
 # Kept between runs, in a directory of this check's own, so that what is linked here is what was built here.
 target="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/85-suite-verdicts-are-admissions}"
 built="$target/suite-verdicts"
