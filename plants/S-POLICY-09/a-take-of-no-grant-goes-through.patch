@@ -1,0 +1,17 @@
+check: a_storm_holds_every_invariant
+why: S-POLICY-09: a take of a grant no one holds is not refused as no such grant: the control actor commits it, so the platform is told 200 for a take of what it never gave, or of what it took already, and believes a grant was there.
+
+diff --git a/crates/temper-kernel/src/control.rs b/crates/temper-kernel/src/control.rs
+index 3bec181aa..cd17e1a2a 100644
+--- a/crates/temper-kernel/src/control.rs
++++ b/crates/temper-kernel/src/control.rs
+@@ -1685,7 +1685,8 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
+     fn refuses_taking(&self, grant: &GrantAsked) -> Option<ControlRefusal> {
+         let live = grants_in(&self.log.commits);
+         let holds = |one: &Grant| one.holder == grant.holder && one.gives == grant.gives && one.scope == grant.scope;
+-        (!live.iter().any(holds)).then_some(ControlRefusal::NoSuchGrant)
++        let _ = live.iter().any(holds);
++        None
+     }
+ 
+     /// One row of a grant, given or taken, as the move of this log at this position, the one its row was made at, and
