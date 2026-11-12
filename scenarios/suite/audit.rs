@@ -140,11 +140,7 @@ impl Audit {
     /// One look: every answer the client has heard and this has not looked at is held to the bucket as it stands now.
     /// `heard` is each ask the client finished, in order; `rebuilt` gives an actor's rows as the bucket's files rebuild
     /// them.
-    pub fn look(
-        &mut self,
-        heard: &[Heard],
-        rebuilt: impl Fn(&str) -> Rebuilt,
-    ) -> Result<Judged, String> {
+    pub fn look(&mut self, heard: &[Heard], rebuilt: impl Fn(&str) -> Rebuilt) -> Result<Judged, String> {
         let mut judged = Judged::default();
         let mut now: BTreeMap<String, Option<BTreeMap<u64, Vec<u8>>>> = BTreeMap::new();
         let mut log_now = |actor: &str| -> Result<Option<BTreeMap<u64, Vec<u8>>>, String> {
@@ -302,9 +298,10 @@ pub fn after_the_storm(run: &Run) -> Result<(), Failure> {
 /// The audit again at the run's end (`Judge::at_the_end`): after a storm's quiet phase, and at a written schedule's
 /// end. By the same rules, every answer the client heard, the quiet phase's among them (each open ask's settling
 /// repeat, and each actor's write it decided), held to the bucket as the end look's snapshot rebuilt it. So a receipt
-/// the quiet phase hears is held to the bucket too, and a storm's receipt is held again after the quiet phase. As at the
-/// look after the storm, only the commit a later ask under a refused or failed write's key was told `Applied` at is not
-/// held against that write (the module's doc says why). It asks no floor of its own: the look after the storm holds that.
+/// the quiet phase hears is held to the bucket too, and a storm's receipt is held again after the quiet phase. As at
+/// the look after the storm, only the commit a later ask under a refused or failed write's key was told `Applied` at is
+/// not held against that write (the module's doc says why). It asks no floor of its own: the look after the storm
+/// holds that.
 pub fn after_the_quiet_phase(seen: &Snapshot) -> Result<(), String> {
     Audit::default()
         .look(Sees::heard(seen), |actor| seen.rebuilt(actor))
