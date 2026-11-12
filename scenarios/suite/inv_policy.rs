@@ -66,7 +66,7 @@ use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecI
 
 use temper_ir::kinds::App;
 use temper_ir::kinds::policy::{Grantable, RoleRef, Who};
-use temper_ir::kinds::principal::{CallerKind, Principal};
+use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::values::{Name, OpaqueId, Value};
 use temper_kernel::asks::Asks;
 use temper_kernel::commit::{CommitCause, CommitRecord, MoveReply, MoveRequest, RefusedFor};
@@ -383,7 +383,8 @@ const RELAY: Table = Table {
 const OPEN_ENTRY: &[&str] = &["open_entry"];
 const AMEND: &[&str] = &["amend"];
 const POST: &[&str] = &["post"];
-const OPEN_AND_AMEND: &[&str] = &["open_entry", "amend"];
+const SETTLE: &[&str] = &["settle"];
+const OPEN_AMEND_AND_SETTLE: &[&str] = &["open_entry", "amend", "settle"];
 /// The ledger's three statements, in `scenarios/suite/apps/ledger.qnt`'s module `ledger`, and what its default deny
 /// leaves.
 const LEDGER_OPEN: &str = "ledger's first statement: Permit CallerPerson MovesOf Entry [open_entry] when Always";
@@ -394,6 +395,7 @@ const LEDGER_AMEND_POSTED: &str =
 const LEDGER_AMEND_ABSENT: &str =
     "ledger's second statement's condition reads the entry, which holds nothing of one that isn't there";
 const LEDGER_POST: &str = "ledger's third statement: Permit HasRole(clerk) MovesOf Entry [post] when Always";
+const LEDGER_SETTLE: &str = "ledger's fourth statement: Permit CallerPerson MovesOf Entry [settle] when Always";
 const LEDGER_POST_LACKS: &str =
     "no statement permits post but to a holder of the clerk role (S-POLICY-01's default deny)";
 
@@ -403,6 +405,15 @@ const LEDGER: Table = Table {
     name: "ledger",
     loaded: apps::ledger,
     rows: &[
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Any,
+            actions: SETTLE,
+            record: "Entry",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: LEDGER_SETTLE,
+        },
         Row {
             who: CallerKind::Person,
             holding: Holding::Any,
@@ -532,7 +543,7 @@ const LEDGER: Table = Table {
         Row {
             who: CallerKind::AgentForPerson,
             holding: Holding::Any,
-            actions: OPEN_AND_AMEND,
+            actions: OPEN_AMEND_AND_SETTLE,
             record: "Entry",
             from: FromState::Any,
             says: Says::Refuse,
@@ -541,7 +552,7 @@ const LEDGER: Table = Table {
         Row {
             who: CallerKind::App,
             holding: Holding::Any,
-            actions: OPEN_AND_AMEND,
+            actions: OPEN_AMEND_AND_SETTLE,
             record: "Entry",
             from: FromState::Any,
             says: Says::Refuse,
@@ -550,7 +561,7 @@ const LEDGER: Table = Table {
         Row {
             who: CallerKind::Platform,
             holding: Holding::Any,
-            actions: OPEN_AND_AMEND,
+            actions: OPEN_AMEND_AND_SETTLE,
             record: "Entry",
             from: FromState::Any,
             says: Says::Refuse,
@@ -559,7 +570,7 @@ const LEDGER: Table = Table {
         Row {
             who: CallerKind::Anonymous,
             holding: Holding::Any,
-            actions: OPEN_AND_AMEND,
+            actions: OPEN_AMEND_AND_SETTLE,
             record: "Entry",
             from: FromState::Any,
             says: Says::Refuse,
@@ -582,8 +593,13 @@ const LEDGER: Table = Table {
             by: PassBy::Role("clerk"),
             on_condition: false,
         },
+        Passes {
+            actions: SETTLE,
+            by: PassBy::Kind(CallerKind::Person),
+            on_condition: false,
+        },
     ],
-    guards: &[],
+    guards: &[("settle", "An entry settles when its time comes.")],
 };
 
 /// Every fixture bundle's table.
@@ -673,9 +689,9 @@ impl Table {
         for passes in self.passes.iter().filter(|passes| passes.actions.contains(&action)) {
             let by = match passes.by {
                 PassBy::Kind(kind) => Who::Caller(kind),
-                PassBy::Role(role) => {
-                    Who::Role(RoleRef(Name::parse(role).map_err(|why| format!("no role {role}: {why:?}"))?))
-                }
+                PassBy::Role(role) => Who::Role(RoleRef(
+                    Name::parse(role).map_err(|why| format!("no role {role}: {why:?}"))?,
+                )),
             };
             who.push(LetThrough {
                 who: by,
@@ -871,7 +887,10 @@ impl PolicyHolds {
         asked.extend(*looked..heard.len());
         for at in asked {
             let (Some(one), Some(&floor)) = (heard.get(at), floors.get(at)) else {
-                return Err(format!("the client's ask {at} is not among the {} it has finished", heard.len()));
+                return Err(format!(
+                    "the client's ask {at} is not among the {} it has finished",
+                    heard.len()
+                ));
             };
             match judge_heard(seen, bundles, one, floor) {
                 Ok(()) => {}
@@ -936,7 +955,7 @@ fn judge_log(
     let mut control: Option<Vec<CommitRecord>> = None;
     for commit in log {
         if judged_at.get(&commit.position) != Some(commit) {
-            judge_commit(seen, bundles, (node, actor), commit, (&stood, &mut control))?;
+            judge_commit(seen, bundles, (node, actor), (commit, log), (&stood, &mut control))?;
             judged_at.insert(commit.position, commit.clone());
         }
         for written in &commit.written {
@@ -952,7 +971,7 @@ fn judge_commit(
     seen: &dyn Sees,
     bundles: &[Bundle],
     (node, actor): (u64, &str),
-    commit: &CommitRecord,
+    (commit, log): (&CommitRecord, &[CommitRecord]),
     (stood, control): (&Stood, &mut Option<Vec<CommitRecord>>),
 ) -> Result<(), Unjudged> {
     // The kernel's own commit decides nothing of the app's policy (S-AUTH-04).
@@ -969,7 +988,18 @@ fn judge_commit(
         )));
     };
     let table = table_of(bundle)?;
-    let who = commit.principal.kind();
+    // A timer's fire runs as the identity its arming commit stored, after any restart (S-AUTH-07): it is held to the
+    // table as that commit's principal, so a fire that ran as anyone else is judged by what its arming was permitted.
+    // A fire whose arming this log doesn't hold is held as its own commit names it.
+    let armed = if cause == Cause::TimerFire {
+        commit
+            .caused_by
+            .and_then(|armed_at| log.iter().find(|one| one.position == armed_at))
+    } else {
+        None
+    };
+    let principal = armed.map_or(&commit.principal, |armed| &armed.principal);
+    let who = principal.kind();
     let action = commit.action.as_str();
     let mut roles = |record: &str| -> Result<Vec<BTreeSet<String>>, Unjudged> {
         if !table.turns_on(who, record, action).0 {
@@ -978,7 +1008,7 @@ fn judge_commit(
         if control.is_none() {
             *control = Some(control_log(seen, actor).map_err(Unjudged::NotYet)?);
         }
-        Ok(roles_held(control.as_deref().unwrap_or_default(), &commit.principal)?)
+        Ok(roles_held(control.as_deref().unwrap_or_default(), principal)?)
     };
     match &commit.refused {
         Some(reason @ (RefusedFor::PolicyRefused | RefusedFor::EngineError { .. })) => {
@@ -1115,7 +1145,11 @@ fn states_since(
         states.push(State::Absent);
     }
     for (at, commit) in log.iter().enumerate() {
-        for written in commit.written.iter().filter(|written| written.record == name && written.id == *id) {
+        for written in commit
+            .written
+            .iter()
+            .filter(|written| written.record == name && written.id == *id)
+        {
             fields = Some(written.fields.clone());
         }
         if at.saturating_add(1) >= floor {
@@ -1186,7 +1220,9 @@ fn longest_log(seen: &dyn Sees, actor: &str) -> Result<Vec<CommitRecord>, String
             continue;
         }
         if seen.disk_damaged(node) {
-            return Err(format!("{actor} on node {node}: its disk was changed by a fault where it lay"));
+            return Err(format!(
+                "{actor} on node {node}: its disk was changed by a fault where it lay"
+            ));
         }
         if let Some(log) = seen.served_log(node, actor)?
             && log.len() > longest.len()
@@ -1250,7 +1286,10 @@ fn judge_heard(seen: &dyn Sees, bundles: &[Bundle], heard: &Heard, floor: usize)
     // where a row turns on them.
     let (on_roles, on_state) = table.turns_on(who, &record, action);
     let held = if on_roles {
-        roles_held(&control_log(seen, &heard.actor).map_err(Unjudged::NotYet)?, &request.principal)?
+        roles_held(
+            &control_log(seen, &heard.actor).map_err(Unjudged::NotYet)?,
+            &request.principal,
+        )?
     } else {
         vec![BTreeSet::new()]
     };
