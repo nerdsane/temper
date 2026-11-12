@@ -73,15 +73,6 @@ impl Txn for Rows {
     }
 }
 
-impl Rows {
-    /// Every commit of this actor's log, in order.
-    fn commits(&self) -> Result<Vec<CommitRecord>, String> {
-        let rows = self.0.iter().filter(|(key, _)| key.starts_with(LOG_PREFIX));
-        rows.map(|(_, row)| CommitRecord::from_row(row).map_err(|why| format!("a row does not read: {why:?}")))
-            .collect()
-    }
-}
-
 /// One record's first move, by ann, with n = 7, on the real machine under the real door: the input its commit stored for
 /// its module call.
 fn asked_input(app: &App, set: &str) -> Result<Value, String> {
