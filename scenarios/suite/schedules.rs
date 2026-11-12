@@ -97,7 +97,7 @@ fn move_of(
         return Err(failed(
             run,
             seed,
-            "the storm drew no tenant to place a counter in".to_owned(),
+            "nothing tested: the storm's setup installed no counter through the front to place a race on".to_owned(),
         ));
     };
     let principal = apps::caller(place.tenant, CallerKind::Person);

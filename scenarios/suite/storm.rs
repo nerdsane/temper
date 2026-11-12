@@ -175,8 +175,9 @@ impl Scenario for Judge {
     }
 }
 
-/// What a storm made through the front for one tenant: the tenant as its answer named it (which names its platform log too), the
-/// issuer it binds to it that signs its people in, and each app made in it, by the storm's app it is and its id.
+/// What a storm made through the front for one tenant: the tenant as its answer named it (which names its platform log
+/// too), the issuer it binds to it that signs its people in, and each app made in it, by the storm's app it is and its
+/// id.
 #[derive(Clone, Debug)]
 pub struct Made {
     pub tenant: String,
