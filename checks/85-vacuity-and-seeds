@@ -13,6 +13,8 @@
 #   by no state: refused at the vacuity step, naming the crate's add by its type and the bounds (DST findings 197).
 # - two-adds-both-live.qnt, the same with both enabled: admitted, its basis saying each of its 2 actions is enabled, though
 #   each type's add never moves in the other type's search.
+# - two-fits-past-budget.qnt, read-inputs.qnt's lamp as a shelf beside a crate that declares a move named `fit` too:
+#   admitted, its basis saying the vacuity of the shelf's fit was not shown, by its type, and no checker defect.
 # - read-inputs.qnt, every move of which is live, whose first move's guard reads its fourteen switches, so the search has
 #   16,384 assignments of them, past what it may try: admitted, its basis saying the vacuity of each move was not shown,
 #   since its search stopped at its budget before it covered its bounds (decision 153).
@@ -105,7 +107,7 @@ esac
 said="$(admit two-adds-one-dead.qnt)" || exit 2
 first="${said%%$'\n'*}"
 case "$first" in
-    *"refused "*": the vacuity and seed checks: action add of Crate has no enabling state within the explorer's bounds"*"bounds: "*)
+    *"refused "*": the vacuity and seed checks: action add of Crate has no enabling state within the explorer's bounds"*"the actions of Crate: "*"bounds: "*)
         echo "vacuity-and-seeds: two-adds-one-dead.qnt: refused, naming the crate's add and the bounds" ;;
     *) fail "two-adds-one-dead.qnt was not refused for the crate's add, by its type, with the bounds: $first" ;;
 esac
@@ -118,6 +120,17 @@ case "$first" in
 esac
 grep -q "^bound vacuity: each of 0 rules reads what some move writes, and each of 2 actions is enabled" <<<"$said" ||
     fail "two-adds-both-live.qnt's basis does not say both adds are enabled"
+said="$(admit two-fits-past-budget.qnt)" || exit 2
+first="${said%%$'\n'*}"
+case "$first" in
+    "admission: admitted "*) echo "vacuity-and-seeds: two-fits-past-budget.qnt: admitted, the shelf's search stopping at its budget" ;;
+    *) fail "two-fits-past-budget.qnt, every move of which is live, was not admitted: $first" ;;
+esac
+grep -qE "^bound vacuity: vacuity not shown for fit of Shelf: its search stopped at its budget: " <<<"$said" ||
+    fail "two-fits-past-budget.qnt's basis does not say the vacuity of the shelf's fit was not shown, by its type"
+if grep -qi "checker defect" <<<"$said"; then
+    fail "two-fits-past-budget.qnt's basis names a checker defect: $(grep -i 'checker defect' <<<"$said" | head -1)"
+fi
 
 said="$(admit read-inputs.qnt)" || exit 2
 first="${said%%$'\n'*}"
