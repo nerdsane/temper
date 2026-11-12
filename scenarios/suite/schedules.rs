@@ -617,9 +617,10 @@ fn settled_before_its_timer(run: &mut Run, seed: u64, wait: &str) -> Tried {
     }
     // What the race can break, said of each log of the wait: a fire of the arming the settle cancelled.
     for (node, log) in logs_of(run, seed, &actor)? {
-        let fired = log.iter().map(|(_, commit)| commit).find(|commit| {
-            commit.fired.as_ref() == Some(&lapsing) && commit.caused_by == Some(armed_at)
-        });
+        let fired = log
+            .iter()
+            .map(|(_, commit)| commit)
+            .find(|commit| commit.fired.as_ref() == Some(&lapsing) && commit.caused_by == Some(armed_at));
         if let Some(fire) = fired {
             let said = format!(
                 "node {node}'s log of {wait} holds a fire of the arming of {LAPSING} its open made at {armed_at}, at \
@@ -641,7 +642,9 @@ pub fn a_wait_settled_before_its_timer(seed: u64) -> Ending {
     if let Err(failure) = run.set_up_the_waits() {
         return run.ended(Some(failure));
     }
-    tried(run, |run, at| settled_before_its_timer(run, seed, &format!("w-settled-{at}")))
+    tried(run, |run, at| {
+        settled_before_its_timer(run, seed, &format!("w-settled-{at}"))
+    })
 }
 
 pub fn two_writes_to_one_record_from_two_nodes_at_once(seed: u64) -> Ending {
