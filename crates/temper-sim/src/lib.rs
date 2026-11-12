@@ -45,7 +45,8 @@ use temper_host::Given;
 pub use temper_host::Hosted;
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::grants::{GrantsAsk, NodeGrants};
-use temper_host::modules::{FoundBundles, FoundIn, ModulesStore};
+pub use temper_host::modules::{BesideABundle, ModulesStore};
+use temper_host::modules::{FoundBundles, FoundIn};
 use temper_host::node_task;
 use temper_host::pointers::{
     BoardApp, FactsOf, NodeFacts, NodeWork, PointerTurns, barrier_key, unheard_key, waiting_key, waits_for_grants,
