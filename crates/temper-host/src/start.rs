@@ -14,6 +14,7 @@ use temper_ir::limits::BOOT_ASK_AGAIN;
 use temper_kernel::platform::a_start_told_on_nothing;
 use temper_kernel::scope::{InputError, RunningScope};
 use temper_kernel::start::{NodeStarts, OperatorConfig};
+use temper_kernel::MachineError;
 
 /// What a node's start does next. Each decision is the start's: a driver only does what this says and tells the start
 /// what came of it.
@@ -50,7 +51,7 @@ pub enum StartSaid {
     /// A listing of the cluster's log's files failed, so it was no answer.
     ListingFailed,
     /// The cluster's log could not read what the start asked, for this.
-    AskUnread(InputError),
+    AskUnread(MachineError),
 }
 
 impl Starting {
