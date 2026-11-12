@@ -1,12 +1,3 @@
-//! The Temper library for Quint, its one normative file (S-IR-02, S-IR-03). `TEXT` is that file: what
-//! ships with the kernel, what an authoring tool writes out as `temper.qnt` beside a spec, and what the
-//! pinned Quint reads in the gate.
-//!
-//! It lists every form a declaration may take, read as literal syntax with nothing evaluated, and the
-//! closed operators, in `temper_closed_operators`, which `checks/49-quint-skin` holds to what the skin
-//! lowers. `IR_VERSION` versions it, so it can't change outside a bundle's hash (S-IR-03).
-
-/// The file, as Quint reads it.
 pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 14 of it, the IR encoding's version (S-IR-03).
 //
 // An app is one file, importing this with `import temper.* from "./temper"` and nothing else but the modules of that file

@@ -1,8 +1,3 @@
-//! Where the search keeps what it has seen: the full canonical bytes of every state, end to end, and a
-//! table that finds them. Two states count as one only if all of their bytes match, so a hash collision
-//! costs a comparison and never hides a state. States go in in the order the search found them, so this
-//! is its queue as well: a level is a range of indexes here.
-
 use alloc::vec::Vec;
 use core::mem::size_of;
 
@@ -10,18 +5,13 @@ use super::report::Defect;
 
 /*@ verus! { @*/
 
-/// Where one state's bytes end, and how the search first reached it.
 #[derive(Clone, Copy, Debug)]
 struct Entry {
     end: usize,
-    /// The state it was found from. A start state names itself.
     parent: u32,
-    /// Which offered move led here, or for a start state, which start state it is.
     ordinal: u32,
 }
 
-/// One place in the table: part of the state's hash, to rule out most states without reading them, and
-/// its index plus one. Zero means empty.
 #[derive(Clone, Copy, Debug, Default)]
 struct Slot {
     tag: u32,
@@ -32,7 +22,6 @@ struct Slot {
 
 /*@ data { @*/
 
-/// The full canonical states of one search.
 #[derive(Clone, Debug, Default)]
 pub struct StateStore {
     bytes: Vec<u8>,
@@ -40,12 +29,10 @@ pub struct StateStore {
     table: Vec<Slot>,
 }
 
-/// What putting a state in did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Inserted {
     New(u32),
     Seen(u32),
-    /// There is no index left for it, which no budget should let happen.
     Full,
 }
 
@@ -53,7 +40,6 @@ pub enum Inserted {
 
 /*@ verus! { @*/
 
-/// Where an index sits in a list. One a `usize` can't hold misses whatever it is used on.
 pub(super) fn place_of(index: u32) -> usize /*@ named place @*/
 /*@ ensures index as int == place as int, @*/
 {
@@ -64,7 +50,6 @@ pub(super) fn place_of(index: u32) -> usize /*@ named place @*/
 
 /*@ verus! { @*/
 
-/// `count` copies of a value, or the store's defect when memory can't hold them.
 pub(super) fn filled<T: Clone>(value: T, count: usize) -> Result<Vec<T>, Defect> {
     let mut made = Vec::new();
     if made.try_reserve_exact(count).is_err() {
@@ -74,7 +59,6 @@ pub(super) fn filled<T: Clone>(value: T, count: usize) -> Result<Vec<T>, Defect>
     Ok(made)
 }
 
-/// A copy of these.
 pub(super) fn copied(these: &[bool]) -> Vec<bool> /*@ named copy @*/
 /*@ ensures copy@ == these@, @*/
 {
@@ -93,7 +77,6 @@ pub(super) fn copied(these: &[bool]) -> Vec<bool> /*@ named copy @*/
 
 /*@ } @*/
 
-/// A word at a time, as a program reads memory: a state is compared in full, so this need not be strong.
 fn hash_of(bytes: &[u8]) -> u32 {
     let mut hash = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
     let mut mix = |word: u64| {
@@ -113,11 +96,8 @@ fn hash_of(bytes: &[u8]) -> u32 {
 
 /*@ verus! { @*/
 
-/// A state's table tag, which rules out most states without reading them and decides nothing: a state is compared
-/// in full.
 trait Tags {
     fn tag_of(&self, bytes: &[u8]) -> u32;
-    /// The table with twice the room, every state in it, or nothing if memory can't hold it.
     fn twice_as_big(&self, table: &[Slot]) -> Option<Vec<Slot>>;
 }
 
@@ -173,8 +153,6 @@ impl StateStore {
 @*/
 
 impl StateStore {
-    /// How many states it holds.
-    /// A store with nothing in it.
     pub(super) fn empty() -> Self /*@ named store @*/
     /*@
         ensures
@@ -197,7 +175,6 @@ impl StateStore {
         self.entries.is_empty()
     }
 
-    /// The bytes of one state.
     pub fn state(&self, index: u32) -> Option<&[u8]> /*@ named state @*/
     /*@
         ensures
@@ -216,15 +193,11 @@ impl StateStore {
         self.bytes.as_slice().get(start..end)
     }
 
-    /// The state this one was first found from, and which offered move led here. A start state names
-    /// itself, with which start state it is.
     pub fn came_from(&self, index: u32) -> Option<(u32, u32)> {
         let entry = self.entries.get(place_of(index))?;
         Some((entry.parent, entry.ordinal))
     }
 
-    /// The state with these exact bytes, if it is here. A table of 1 or 2 slots can be full, with no empty
-    /// slot to end on, so this reads each slot once at most.
     fn find(&self, tag: u32, bytes: &[u8]) -> Option<u32> /*@ named found @*/
     /*@
         ensures
@@ -252,9 +225,6 @@ impl StateStore {
         None
     }
 
-    /// Puts in a state unless a state with these exact bytes is here already. It looks first, so seeing a
-    /// state again spends nothing here: what `stored_bytes` says depends only on what is stored. Two states are
-    /// one only if all of their bytes match, so no collision hides a state.
     fn insert_tagged<T: Tags>(&mut self, tags: &T, bytes: &[u8], parent: Option<u32>, ordinal: u32) -> Inserted /*@ named inserted @*/
     /*@
         requires
@@ -363,7 +333,6 @@ impl StateStore {
 }
 
 impl StateStore {
-    /// Puts in a state unless a state with these exact bytes is here already.
     pub fn insert(&mut self, bytes: &[u8], parent: Option<u32>, ordinal: u32) -> Inserted /*@ named inserted @*/
     /*@
         requires
@@ -388,8 +357,6 @@ impl StateStore {
         self.insert_tagged(&ByHash, bytes, parent, ordinal)
     }
 
-    /// What this store holds, in bytes: the states, where each ends, and the table. The budget counts this,
-    /// and `Walk::stored_bytes` adds what else a search keeps.
     pub fn stored_bytes(&self) -> u64 {
         let entries = self.entries.len().saturating_mul(size_of::<Entry>());
         let table = self.table.len().saturating_mul(size_of::<Slot>());
@@ -398,18 +365,14 @@ impl StateStore {
     }
 }
 
-/// Do these hold the same bytes?
 pub(super) fn same_bytes(one: &[u8], other: &[u8]) -> bool /*@ named same @*/
 /*@ ensures same ==> one@ == other@, @*/
 {
-    // A slice's own equality compares many bytes at a time, where a loop here read one: a search compares every state it
-    // meets again in full.
     let same = <[u8] as PartialEq>::eq(one, other);
     /*@ proof { if same { assert(one@ =~= other@); } } @*/
     same
 }
 
-/// What a store tags its states with: a hash, and where it goes in the table.
 struct ByHash;
 
 /*@ } @*/

@@ -1,10 +1,3 @@
-//! What a proof's steps have shown, scope by scope, and whether it has ended as a proof must (C-12,
-//! S-VERIFY-03). `Run` in `mod.rs` reads each command and works out what it concludes, and this is what
-//! it may then do with that: a scope's steps can't be named once it closes, what a scope shows counts at
-//! the top only as an implication, and a proof that ends anywhere but on `false` at the top, cut short
-//! among them, earns no token. The theorem in `proofs/lean/checker` is about a checker that does this,
-//! and `checks/49-core-proofs` proves that this one does.
-
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
@@ -14,18 +7,14 @@ use super::verdict::{ProofAccepted, RunEnd, accept};
 
 /*@ verus! { @*/
 
-/// One open scope: what it supposes, and the steps visible only until it closes.
 pub(super) struct Scope<'t> {
     pub(super) assumption: TermId,
     pub(super) names: Vec<&'t str>,
 }
 
-/// One proof's steps so far.
 pub(super) struct Steps<'t> {
-    /// What each visible step concluded.
     pub(super) visible: BTreeMap<&'t str, TermId>,
     pub(super) scopes: Vec<Scope<'t>>,
-    /// The last conclusion reached outside any scope.
     pub(super) last_at_top: Option<TermId>,
 }
 
@@ -52,7 +41,6 @@ impl<'t> Steps<'t> {
         }
     }
 
-    /// What this visible step concluded.
     pub(super) fn visible(&self, name: &'t str) -> Option<TermId> /*@ named seen @*/
     /*@
         requires
@@ -63,8 +51,6 @@ impl<'t> Steps<'t> {
         self.visible.get(&name).copied()
     }
 
-    /// Records a step's conclusion under its name, in the innermost scope open. A name given twice among
-    /// what is visible is refused.
     pub(super) fn conclude(&mut self, name: &'t str, concluded: TermId) -> bool /*@ named fresh_name @*/
     /*@
         requires
@@ -98,7 +84,6 @@ impl<'t> Steps<'t> {
         true
     }
 
-    /// Opens a scope: `assumption` holds until it closes.
     pub(super) fn open(&mut self, assumption: TermId)
     /*@
         ensures
@@ -117,8 +102,6 @@ impl<'t> Steps<'t> {
         /*@ proof { assert(self.scopes@.drop_last() =~= old(self).scopes@); } @*/
     }
 
-    /// Closes the innermost scope and says what it supposed, or nothing if none is open. What it held is
-    /// gone: no later step can name a step of it.
     pub(super) fn close(&mut self) -> Option<TermId> /*@ named supposed @*/
     /*@
         requires
@@ -186,7 +169,6 @@ impl<'t> Steps<'t> {
         Some(scope.assumption)
     }
 
-    /// What each open scope supposes, outermost first.
     pub(super) fn open_assumptions(&self) -> Vec<TermId> /*@ named open @*/
     /*@
         ensures
@@ -206,8 +188,6 @@ impl<'t> Steps<'t> {
         open
     }
 
-    /// The token a proof earns, if it has ended as a proof must: named for this question, with no scope
-    /// open and its last step at the top on `false`. A proof cut short ends any other way.
     pub(super) fn earned(&self, names_this_obligation: bool) -> Option<ProofAccepted> /*@ named token @*/
     /*@
         ensures

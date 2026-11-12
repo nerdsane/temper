@@ -1,10 +1,3 @@
-//! What the text of a question means, for `checks/49-core-proofs`: nothing here compiles to anything.
-//!
-//! A question is text, and `checker/text.rs` says how that text reads. So what a term's text means is what the tree the
-//! reader reads from it means (`denote`, as Lean's `Checker.eval` has it). Every function `truth_text.rs` and
-//! `sorted_terms.rs` write text with is proved here to mean what its operation means, over any model, and to be read as
-//! one term, by the reader's own grammar (`printed_reads_back`).
-
 /*@ use crate::checker::text::{Read, digit, digits_from, digits_value, has_prefix, number_in_range, past_minus, all_at, ends_word, is_a_tester, items_at, most_nested, nesting, number_word, one_at, past_blank, past_comment, read_written, reads_written, says, symbol_byte, text_of_word, whitespace_width, word_end}; @*/
 /*@ use super::truth_text::{all_are, any_is, arithmetic_of, at_least_none_of, between_of, bound_of, call_of, chosen_truth, comparison_of, decimal_of, digit_char, equal_of, implies_of, is_distinct_literal, is_inside, ite_of, kept_of, not_of, number_in_word, number_said, number_written, one_call, one_operator, spaced, tester_of, two_call, under_not, what_is_inside, what_is_under_not, worked_out}; @*/
 /*@ use vstd::prelude::*; @*/

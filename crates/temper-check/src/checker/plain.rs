@@ -1,7 +1,3 @@
-//! Why a question's facts are what Lean's `isPlainFact` asks: no free variable and no solver's skolem. The reader
-//! promises each fact is the term its text says, and what a question's text can say has neither. It holds no code:
-//! rustc reads this file as comments.
-
 /*@ verus! { @*/
 
 /*@

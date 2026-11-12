@@ -1,13 +1,3 @@
-//! The install gate's steps, in order (S-VERIFY-01), and the bundle's hash. Until a step's unit lands, the gate
-//! admits nothing it can't check. The evolution check compares a version with the one its `parent` file names, as the
-//! files of that version beside it hold it, and a first version with nothing; it reads no host state (S-VERIFY-07), so
-//! what needs a count of stored records is refused whether or not any are stored. A step that only adds refusals joins
-//! when it lands. Each step that lands takes its place here, and the verdict's basis names every step not run.
-
-//!
-//! What a gate decides of a bundle with no tool is here, in the core, and what takes tools is `temper-admission`'s,
-//! which hands this its rule step: so a run that names no solver reads as admission does, with nothing linked of it.
-
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -45,46 +35,28 @@ pub const MODULES: &str = "the modules the spec names, each proved and built fro
 pub const REVIEW: &str = "module review";
 pub const VACUITY: &str = "the vacuity and seed checks";
 
-/// Every step, as S-VERIFY-01 lists them.
 pub const STEPS: &[&str] = &[PARSE, RULE_VERDICTS, STORED_RECORDS, MODULES, REVIEW, VACUITY];
 
-/// The refusal while no solver was found to ask, which counts as the step failing.
 const NO_SOLVER: &str = "a verdict for every rule: no solver was named to run, so this step can't run";
-/// Why a run that names no prover or toolchain can't judge a module, which counts as the step failing.
 const NO_MODULE_TOOLS: &str = "no prover or toolchain was named to run, so this step can't run";
-/// A bundle whose spec is not text is refused by what reads it, whatever that comes to.
 const NOT_TEXT: &str = "parse and type-check into canonical IR: the spec is not UTF-8";
-/// What a bundle's bytes are called when they are one spec alone.
 const THE_SPEC: &str = "spec.qnt";
-/// Why a bundle with modules is refused with no reviewer configured.
 const NO_REVIEWER: &str = "no reviewer is configured, and a bundle with modules needs a pass on each";
-/// Why a bundle the loader took is refused all the same: nothing could serve it.
 const NO_STORED_FORM: &str = "its IR has no canonical bytes for a node to serve";
-/// What the evolution check compared for a first version, whose proposal names no parent: no move commits while the
-/// pointer names no bundle, and a deploy commits only from the parent its proposal named. So no record, timer or intent
-/// of the app is stored, nothing is compared and no log position is read (S-EVOLVE-02, S-VERIFY-07).
 pub const FIRST_VERSION_COMPARED: &str = "the evolution check against stored records: a first version, its proposal's parent none: compared with no earlier version, since a move commits only under a deployed pointer, so no record, timer or intent is stored; read at no log position";
 
-/// A bundle that says it holds several files and doesn't.
 const NOT_A_BUNDLE: &str =
     "parse and type-check into canonical IR: these bytes open as a bundle of files and are not one";
 
-/// A bundle's content hash, in hex: of the bundle alone, as its author proposes it, and none of the evidence of the
-/// version it replaces that admission may be given beside it.
 pub fn bundle_hash(bundle: &[u8]) -> String {
     temper_ir::hash::bundle_hash(&split(bundle).bundle)
 }
 
-/// What admission is given, apart: the bundle, as its author proposes it and its hash names it, and the version it
-/// replaces, as the evidence beside it holds that version's bytes.
 struct Split {
     bundle: Vec<u8>,
     replaced: Option<Vec<u8>>,
 }
 
-/// These bytes apart: the bundle is these bytes with each file under [`REPLACED`] taken out where it stands, so it is
-/// byte for byte what its author proposes with those files left out, whatever their order. Bytes that hold no such file
-/// are a bundle alone, as they came.
 fn split(input: &[u8]) -> Split {
     let alone = || Split {
         bundle: input.to_vec(),
@@ -117,9 +89,6 @@ fn split(input: &[u8]) -> Split {
     }
 }
 
-/// A bundle's bytes, from its spec and the module sources it names. One file alone is its own bytes. Several are each
-/// in the order of their paths, after a line with its length and its path, so one set of files has one hash and nothing
-/// an author wrote can read as the start of another file.
 pub fn bundle_of_files(files: &[BundleFile]) -> Vec<u8> {
     if let [one] = files {
         return one.text.as_bytes().to_vec();
@@ -135,8 +104,6 @@ pub fn bundle_of_files(files: &[BundleFile]) -> Vec<u8> {
     bytes
 }
 
-/// The files a bundle's bytes hold, or `None` if they begin as [`bundle_of_files`] writes several and don't go on so.
-/// Bytes whose first line is no file's heading are one spec alone, since no spec's first line is a length and a path.
 fn files_of_bundle(text: &str) -> Option<Vec<BundleFile>> {
     let one_spec = || {
         alloc::vec![BundleFile {
@@ -159,7 +126,6 @@ fn files_of_bundle(text: &str) -> Option<Vec<BundleFile>> {
     Some(if files.is_empty() { one_spec() } else { files })
 }
 
-/// The file at the start of a bundle of several, and what follows it.
 fn one_file(text: &str) -> Option<(BundleFile, &str)> {
     let (heading, after) = text.split_once('\n')?;
     let (length, path) = heading.split_once(' ')?;
@@ -172,12 +138,8 @@ fn one_file(text: &str) -> Option<(BundleFile, &str)> {
     Some((file, rest))
 }
 
-/// What a bundle's bytes held: what the one loader took, the sources beside it for the module steps, and the hash its
-/// `parent` file names, if it names a version it replaces.
 type Loaded = (Admitted, Vec<BundleFile>, Option<String>);
 
-/// These bytes through the one loader, which turns a skin into IR and runs only here and in the gate. The sources come
-/// back beside what it took, for the module steps to be given, and the version it replaces, which no loader reads.
 fn load_bundle(bundle: &str) -> Result<Loaded, NotLoaded> {
     let mut files = files_of_bundle(bundle).ok_or(NotLoaded::NotABundle)?;
     let named = match files.iter().position(|file| is_the_parent(&file.path)) {
@@ -197,23 +159,15 @@ fn load_bundle(bundle: &str) -> Result<Loaded, NotLoaded> {
     Ok((admitted, files, named))
 }
 
-/// Why the one loader took no bundle from these bytes.
 enum NotLoaded {
-    /// They hold several files, and don't go on as a bundle of them does.
     NotABundle,
-    /// Their `parent` file names no bundle's hash.
     NoParentHash,
-    /// The loader refused what they hold.
     Refused(LoadRefusal),
 }
 
-/// Why a bundle's `parent` file is refused.
 const NO_PARENT_HASH: &str =
     "parse and type-check into canonical IR: its parent file names no bundle's hash, in lower-case hex";
 
-/// The version a bundle replaces, by the hash its `parent` file names and the evidence of it admission was given: its IR,
-/// as the one loader makes it of the bytes that version was proposed as, and its hash's own bytes. None for a first
-/// version, and why the comparison can't run otherwise, which refuses the bundle.
 fn the_version_replaced(named: Option<&str>, replaced: Option<&[u8]>) -> Result<Option<(App, Vec<u8>)>, String> {
     let (named, replaced) = match (named, replaced) {
         (None, None) => return Ok(None),
@@ -245,27 +199,19 @@ fn the_version_replaced(named: Option<&str>, replaced: Option<&[u8]>) -> Result<
     Ok(Some((admitted.ir, hash)))
 }
 
-/// What the steps made of these bytes.
 pub struct Judged {
     pub refused_at: Option<String>,
     pub rules: Vec<RuleVerdict>,
     pub bounds: Vec<String>,
     pub steps_not_run: Vec<String>,
-    /// What the loader took, if it took these bytes, which its policy sheet is rendered from.
     pub admitted: Option<Admitted>,
-    /// What the review step made of the bundle's modules.
     pub review: ModuleReviews,
-    /// What a node may run of each module, `<name> <hash of what admission compiled>`, once every module passed.
     pub modules: Vec<String>,
-    /// What those modules trust and do not prove, a line for each function of f64's and f32's each one calls as opaque,
-    /// once every module passed: what the verdict's trusted base names beside the kernel's (Sesh, decision 175).
     pub trusted: Vec<String>,
-    /// The version the evolution check compared these bytes with, by its hash in hex, if it compared them with one.
     pub compared_with: Option<String>,
 }
 
 impl Judged {
-    /// Refused for this, at this step, which is the first of the steps not run.
     pub fn stopped_at(step: &str, why: String) -> Self {
         Judged {
             refused_at: Some(why),
@@ -284,9 +230,6 @@ impl Judged {
         }
     }
 
-    /// Past every step that can refuse it today: a first version with no rule and no module has nothing the rules'
-    /// verdicts, the modules' proofs or their review could say, and its evolution check compared it with no earlier
-    /// version. What has not run is named: the vacuity and seed checks, which only add refusals.
     fn admitted_with_nothing_to_ask() -> Self {
         Judged {
             refused_at: None,
@@ -301,9 +244,6 @@ impl Judged {
         }
     }
 
-    /// Past the rules' step with every rule admitted; the evolution check after it says what it compared. What has not
-    /// run is named: the vacuity and seed checks, which Sesh lets a first version with rules and no modules be admitted
-    /// without while they have not landed (decision 115).
     pub fn past_the_rules(rules: Vec<RuleVerdict>, bounds: Vec<String>) -> Self {
         Judged {
             refused_at: None,
@@ -319,30 +259,23 @@ impl Judged {
     }
 }
 
-/// What the last step, the vacuity and seed checks (S-VERIFY-10), made of an app the steps before it passed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LastStep {
-    /// Why it refuses the bundle, if it does.
     pub refused: Option<String>,
-    /// What it ran and found, for the verdict's basis, each a line with no line's end in it.
     pub bounds: Vec<String>,
-    /// Every part of it ran, the seeds included. Until then the basis names the step as not run.
     pub whole: bool,
 }
 
 impl LastStep {
-    /// Nothing of it ran, as when no tool it needs was named.
     pub fn not_run() -> Self {
         Self::default()
     }
 }
 
-/// These steps, but the one named.
 fn all_but(steps: Vec<String>, gone: &str) -> Vec<String> {
     steps.into_iter().filter(|step| step != gone).collect()
 }
 
-/// A bundle past every step before the last, with what the last made of it.
 fn after_the_last(mut judged: Judged, last: LastStep) -> Judged {
     judged.bounds.extend(last.bounds);
     if last.refused.is_some() || last.whole {
@@ -354,9 +287,6 @@ fn after_the_last(mut judged: Judged, last: LastStep) -> Judged {
     judged
 }
 
-/// What comes after the first step, with what gives a bundle's rules their verdicts, what judges its modules and what
-/// runs the last step. A bundle a step refused goes no further, so no module is built or sent to a reviewer for a bundle
-/// its rules refused, and the last step sees only what passed every step before it.
 fn judge_loaded(
     (app, parent): (&App, Option<&Parent<'_>>),
     sources: &[BundleFile],
@@ -408,23 +338,15 @@ fn judge_loaded(
     after_the_last(judged, last_step(app))
 }
 
-/// The version a proposal replaces, as its deploy left it: its IR and its hash, which a converter names.
 pub struct Parent<'a> {
     pub app: &'a App,
     pub hash: &'a [u8],
 }
 
-/// Why a version whose records strand is refused, though S-EVOLVE-02 sends such records to Quarantine: no pass after
-/// a deploy sends them there yet, and a record left in a state its version does not hold is the silent strand this
-/// step is for (L2-167).
 const STRANDS_REFUSED: &str = "no pass after a deploy sends a stranded record to Quarantine yet, so a version whose stored records would strand is refused";
 
-/// Why a version whose rules differ from its parent's is refused: whether a new rule holds of every state the old
-/// version allows takes the prover over both versions, which has not landed, and a step that can't run fails.
 const RULES_CHANGED: &str = "a rule that is new or changed in this version would have to hold of every state the old version allows, which takes the prover over both versions, and that has not landed";
 
-/// The evolution check of this version against the one it replaces (S-EVOLVE-02): what it compared, or why it refuses,
-/// each line naming the record type, which part of the strand definition it fails and what would fix it (S-EVOLVE-13).
 pub fn compared_with(app: &App, parent: &Parent<'_>) -> Result<Vec<String>, String> {
     let compared = compare(parent.app, app, parent.hash);
     let mut said: Vec<String> = compared.refused.iter().map(|refused| refused.says()).collect();
@@ -444,33 +366,16 @@ pub fn compared_with(app: &App, parent: &Parent<'_>) -> Result<Vec<String>, Stri
     )])
 }
 
-/// Why a version is refused over one that declares converters: the kernel converts a record only by the served
-/// version's converter from the version that last wrote it, so a record the old version's converters had not yet taken
-/// would reach this one unconverted. It lifts when converters chain across versions.
 const OVER_CONVERTERS: &str = "the version this replaces declares converters, and the kernel converts a record only by the served version's converter from the version that last wrote it, so a record those converters had not yet taken would reach this version unconverted: converters chained across versions have not landed, so no version goes over one that declares a converter";
 
-/// Why a version that declares a converter is refused (DST-FINDINGS 196): the loader writes a converter's `from_version`
-/// as the hash's own bytes and the kernel compares it with the hash's text, so no converter a spec declares runs, and
-/// the records it would take strand. It lifts when the two take one form.
 const CONVERTERS_DO_NOT_RUN: &str = "this version declares a converter, and no converter a spec declares runs yet: the loader writes its from_version as the hash's bytes and the kernel compares it with the hash's text (DST-FINDINGS 196), so the records it would take strand: leave it out until the two agree";
 
-/// Why a version that is not additive is refused: it waits for the app's approver (S-EVOLVE-06), and no move gives an
-/// approver's answer on a change yet (S-POLICY-06). It lifts with that move.
 const NOT_ADDITIVE: &str = "a change that is not additive waits for the app's approver (S-EVOLVE-06), and no move gives an approver's answer on a change yet (S-POLICY-06), so only an additive version goes over a deployed one: keep what the old version has and add beside it";
 
-/// What an admitted version over its parent was compared for, the strand definition's clauses each (S-EVOLVE-02). The two
-/// that `compared_with` names as not checked hold here by what the step required: this version keeps every action and
-/// timer of the old one as it was, and its rules, and adds no move off a status the old one left final, so every state
-/// the old version reaches, as every stored record is (each move was checked), this one reaches from its initial moves
-/// too, where the rule step admitted those rules, and a state that could move under the old version still can.
 const KEPT_AND_REACHED: &str = "every status, field, timer and action its records, timers and intents can hold is this version's, and no type changes its group or gains a unique key; this version keeps each type's fields, with their marks and initial values, its status field and its unique keys, every action and timer of that one as it was, and its rules, its policy only widens, and no move of its own leaves a status that one left final, so every state that one reaches, as each stored record is, this one reaches, where the rule step admitted those rules, and a stored record that could move under that one still can; not checked: whether a stored record that could not move under that one, though its status has an outgoing move, ever can, which is that version's own and needs the prover over it; no stored record was counted or read, so none is listed; read at no log position";
 
-/// Why a version is refused for a new move off a status the old version left final: a stored record in that status
-/// now has an outgoing move, and whether it can ever meet that move's guard takes the prover over both versions, which
-/// has not landed, so it would be a state that can never move although it has an outgoing action (S-EVOLVE-02).
 const OFF_A_FINAL_STATUS: &str = "the old version left it final, so a stored record there now has an outgoing move, and whether it can ever take it needs the prover over both versions, which has not landed: start the move from a status the old version already leaves, or from one this version adds";
 
-/// The statuses a move of this action leaves, none for an initial one.
 fn statuses_it_leaves(action: &Action) -> &[Name] {
     match &action.sources {
         Sources::Absent => &[],
@@ -478,7 +383,6 @@ fn statuses_it_leaves(action: &Action) -> &[Name] {
     }
 }
 
-/// The new moves of this version that leave a status of a type the old version left final, in words.
 fn moves_off_a_final_status(old: &App, new: &App) -> Vec<String> {
     let from = statuses_it_leaves;
     let mut said = Vec::new();
@@ -507,13 +411,8 @@ fn moves_off_a_final_status(old: &App, new: &App) -> Vec<String> {
     said
 }
 
-/// Why a version over a deployed one that adds more than one group is refused (S-EVOLVE-07): until Sesh answers whether
-/// a later version may carry several when one task needs them, it stays as SPEC writes it. Items are linked only by a
-/// reference one certainly makes to another, so a link missed refuses more, never less.
 const ONE_CONCERN: &str = "a proposal carries one concern, and these groups of what this version adds are linked by no reference among them (S-EVOLVE-07): propose each as a version of its own";
 
-/// One thing a version adds over the one it replaces, as S-EVOLVE-07 groups them. A type's fields and statuses go with
-/// the type when the type is new.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Added {
     Record(Name),
@@ -527,8 +426,6 @@ enum Added {
 }
 
 impl Added {
-    /// The item in words, a statement by what it is about, since where it stands in the list moves with the policy's
-    /// built-in statements.
     fn says(&self, new: &App) -> String {
         match self {
             Self::Record(record) => format!("the type {}", record.as_str()),
@@ -547,7 +444,6 @@ impl Added {
     }
 }
 
-/// A statement in words: whether it permits or forbids, whom, and what it is about.
 fn statement_said(statement: &Statement) -> String {
     let decides = match statement.decision {
         Decision::Permit => "the permit",
@@ -575,7 +471,6 @@ fn statement_said(statement: &Statement) -> String {
     }
 }
 
-/// What this version adds over the old one.
 fn added(old: &App, new: &App) -> Vec<Added> {
     let mut added = Vec::new();
     for now in &new.records {
@@ -616,8 +511,6 @@ fn added(old: &App, new: &App) -> Vec<Added> {
     added
 }
 
-/// The added items this one certainly names: what a move of an action leaves, sets or starts, what a timer is on and
-/// fires, and what a statement is about or of.
 fn named_by(item: &Added, new: &App) -> Vec<Added> {
     let mut named = Vec::new();
     match item {
@@ -647,8 +540,6 @@ fn named_by(item: &Added, new: &App) -> Vec<Added> {
             }
             for follow_on in &action.follow_ons {
                 match follow_on {
-                    // A later move on its own record; one on a child, or a message, names a type this can't read
-                    // for certain here, so it links nothing.
                     FollowOn::Intent {
                         action: next,
                         on: Target::This,
@@ -715,7 +606,6 @@ fn named_by(item: &Added, new: &App) -> Vec<Added> {
     named
 }
 
-/// The names of the sum values this expression writes, at any depth.
 fn variants_in(expr: &Expr) -> Vec<Name> {
     let mut found = Vec::new();
     let mut open = alloc::vec![expr];
@@ -731,7 +621,6 @@ fn variants_in(expr: &Expr) -> Vec<Name> {
     found
 }
 
-/// What this version adds, in groups linked by the references among the added items (S-EVOLVE-07), each in words.
 fn concerns(old: &App, new: &App) -> Vec<Vec<String>> {
     let items = added(old, new);
     let mut group: Vec<usize> = (0..items.len()).collect();
@@ -774,9 +663,6 @@ fn concerns(old: &App, new: &App) -> Vec<Vec<String>> {
     groups
 }
 
-/// The evolution step for a version over this parent: the comparison (S-EVOLVE-02), and what this gate refuses beside it
-/// until what it needs lands, a version over converters, a version with one, and one that is not additive. A refusal
-/// names the version compared with, as its basis does when it passes, so neither is read as a verdict over another.
 fn over_the_parent(app: &App, parent: &Parent<'_>, judged: Judged) -> Judged {
     let Judged { rules, mut bounds, .. } = judged;
     let compared = compared_with(app, parent);
@@ -825,9 +711,6 @@ fn over_the_parent(app: &App, parent: &Parent<'_>, judged: Judged) -> Judged {
     }
 }
 
-/// What this version takes away or changes of the old one, beyond what the comparison judges, in words: a field, an
-/// action, a timer, a policy statement, group or role, a module, an import, a destination or a limit. A new policy
-/// statement may permit, which widens and is additive (S-EVOLVE-06, S-POLICY-07), and may not forbid.
 fn not_additive(old: &App, new: &App) -> Vec<String> {
     let mut taken = Vec::new();
     for was in &old.records {
@@ -867,7 +750,6 @@ fn not_additive(old: &App, new: &App) -> Vec<String> {
             taken.push(format!("the timer {} changes or is removed", was.name.as_str()));
         }
     }
-    // A timer on a status is armed by the move that enters it, so a stored record already there would have none.
     for now in new.timers.iter().filter(|timer| old.timer(&timer.name).is_none()) {
         if let TimerWhen::WhileIn { status, .. } = &now.when {
             let held = old.record(&now.record).and_then(Record::statuses);
@@ -931,8 +813,6 @@ fn not_additive(old: &App, new: &App) -> Vec<String> {
     taken
 }
 
-/// Is this field of the old type kept whole in the new one? Its status field may gain statuses, as an additive version
-/// may, and keeps every one it had with its payload; anything else of a field stays exactly as it was.
 fn kept(field: &Field, (was, now): (&Record, &Record)) -> bool {
     let Some(kept) = now.field(&field.name) else {
         return false;
@@ -952,7 +832,6 @@ fn kept(field: &Field, (was, now): (&Record, &Record)) -> bool {
     statuses_kept && has.is_some() && rest == *kept
 }
 
-/// The same action in both versions, but for its one sentence, which no rule reads.
 fn same_action(was: &Action, now: &Action) -> bool {
     let Action {
         name,
@@ -975,7 +854,6 @@ fn same_action(was: &Action, now: &Action) -> bool {
         && *published == now.published
 }
 
-/// The source a contract names, which the loader held the bundle to.
 fn source_named<'a>(contract: &ModuleContract, files: &'a [BundleFile]) -> Option<&'a str> {
     let named = files
         .iter()
@@ -983,8 +861,6 @@ fn source_named<'a>(contract: &ModuleContract, files: &'a [BundleFile]) -> Optio
     named.map(|file| file.text.as_str())
 }
 
-/// What a reviewer is given of one module comes to this hash: its contract and its source, so a change to either is a
-/// new question, and an answer on the old one counts for nothing.
 fn review_input_hash(contract: &ModuleContract, source: &str) -> Option<String> {
     let depth = || DepthLeft::of(RECURSION);
     let contract_bytes = value_to_ir_bytes(contract, depth(), depth()).ok()?;
@@ -993,14 +869,10 @@ fn review_input_hash(contract: &ModuleContract, source: &str) -> Option<String> 
     Some(sha256(&input).hex())
 }
 
-/// A reviewer's text as a verdict's one line holds it.
 fn on_one_line(text: &str) -> String {
     text.replace(['\n', '\r'], " ")
 }
 
-/// The modules' step and then their review (S-MODULE-08, S-MODULE-03, S-VERIFY-08). The review runs only past the
-/// deterministic step, so a pass never admits what that refused. Every module with no answer stored is asked, so what a
-/// proposer hears is all a reviewer has to say at once. A stored rejection already refuses, so nothing more is asked.
 fn judge_modules(app: &App, sources: &[BundleFile], steps: ModuleSteps<'_>) -> Judged {
     let ModuleSteps {
         tools,
@@ -1101,7 +973,6 @@ fn judge_modules(app: &App, sources: &[BundleFile], steps: ModuleSteps<'_>) -> J
         Some(_) => [REVIEW, VACUITY].map(ToString::to_string).to_vec(),
         None => [VACUITY].map(ToString::to_string).to_vec(),
     };
-    // A node runs only what passed every step, so a refused bundle names nothing to run, and nothing it would trust.
     let (modules, trusted) = if refused_at.is_none() {
         (compiled, trusted)
     } else {
@@ -1120,7 +991,6 @@ fn judge_modules(app: &App, sources: &[BundleFile], steps: ModuleSteps<'_>) -> J
     }
 }
 
-/// Each module a stored or fresh answer rejects, with what that answer said.
 fn rejections_said(review: &ModuleReviews) -> Vec<(String, String)> {
     let rejected = review.answers.iter().filter_map(|one| match &one.answer {
         ReviewAnswer::Pass => None,
@@ -1129,8 +999,6 @@ fn rejections_said(review: &ModuleReviews) -> Vec<(String, String)> {
     rejected.collect()
 }
 
-/// What stands in for the module steps in a run that names no prover or toolchain: each module fails, a step that can't
-/// run counting as failed.
 struct NoModuleTools;
 
 impl ModuleTools for NoModuleTools {
@@ -1139,8 +1007,6 @@ impl ModuleTools for NoModuleTools {
     }
 }
 
-/// What the gate makes of these bytes, given its rule step, what judges its modules and its last step: a bundle, with the
-/// files of the version it replaces beside it if it names one.
 pub fn judge_with_modules(
     bundle: &[u8],
     rule_step: impl FnOnce(&App) -> Judged,
@@ -1162,7 +1028,6 @@ pub fn judge_with_modules(
             Judged::stopped_at(PARSE, format!("{PARSE}: {refusal:?}{instead}"))
         }
         Ok((admitted, sources, named)) => {
-            // The comparison can't run without the version it replaces, so nothing past the first step runs either.
             let replaced = match the_version_replaced(named.as_deref(), replaced.as_deref()) {
                 Ok(replaced) => replaced,
                 Err(why) => return Judged::stopped_at(RULE_VERDICTS, format!("{STORED_RECORDS}: {why}")),
@@ -1177,8 +1042,6 @@ pub fn judge_with_modules(
     }
 }
 
-/// What the gate makes of these bytes, given its rule step and its last step, in a run that has nothing to judge a module
-/// with.
 pub fn judge(
     bundle: &[u8],
     rule_step: impl FnOnce(&App) -> Judged,
@@ -1192,8 +1055,6 @@ pub fn judge(
     judge_with_modules(bundle, rule_step, steps, last_step)
 }
 
-/// The verdict on a bundle from nothing but its bytes, with no solver and no module tool named: past its first step a
-/// rule or a module stops this, a step that can't run counting as failed.
 pub fn verdict_on(bundle: &[u8], pinned_tools: Vec<PinnedTool>) -> VerdictRecord {
     let judged = judge(
         bundle,
@@ -1203,12 +1064,8 @@ pub fn verdict_on(bundle: &[u8], pinned_tools: Vec<PinnedTool>) -> VerdictRecord
     verdict_record_of(bundle, judged, pinned_tools)
 }
 
-/// The record of what the gate made of a bundle, with the policy sheet of one the loader took (S-POLICY-08), which shows
-/// every verdict and what it rests on. No check off the admission path has run on a bundle still here. It reads no
-/// clock, variable or machine.
 pub fn verdict_record_of(bundle: &[u8], judged: Judged, pinned_tools: Vec<PinnedTool>) -> VerdictRecord {
     let list = |lines: &[&str]| lines.iter().map(ToString::to_string).collect();
-    // The kernel's trusted base, and what this bundle's modules call of f64's and f32's, as opaque.
     let mut trusted_base: Vec<String> = list(&TRUSTED_BASE);
     trusted_base.extend(judged.trusted);
     let mut record = VerdictRecord {
@@ -1254,51 +1111,35 @@ pub fn verdict_record_of(bundle: &[u8], judged: Judged, pinned_tools: Vec<Pinned
     record
 }
 
-/// What the review contract asks of a reviewer about one module (S-VERIFY-08).
 #[derive(Clone, Copy, Debug)]
 pub struct ReviewAsk<'a> {
     pub contract: &'a ModuleContract,
-    /// The module's Rust source, as the bundle holds it.
     pub source: &'a str,
-    /// The hash of what this ask gives the reviewer, in hex.
     pub input_hash: &'a str,
 }
 
-/// The one review seam (D22): a configured reviewer endpoint speaking one review contract, with Jev as the shipped one.
-/// It sits at the I/O boundary, since a reviewer is a service outside admission.
 pub trait Reviewer {
-    /// The reviewer's version: for Jev, its model and question-set versions.
     fn version(&self) -> String;
-    /// What it answers of this module, or `None` if no answer came.
     fn review(&mut self, ask: &ReviewAsk<'_>) -> Option<ReviewAnswer>;
 }
 
-/// Why a module's own steps did not take it (S-MODULE-08, S-MODULE-03): each says what its author can act on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModuleStepFailed {
-    /// Its source holds what only generated text may, or is not closed in its own place.
     Source(&'static str),
-    /// Its source names this, a way to have Verus trust what it did not prove or to reach past its one import.
     Names(&'static str),
-    /// What its contract declares has no form the step generates, in words naming which part.
     NoForm(String),
-    /// Past the depth the step reads a contract or a constraint to.
     Limit(LimitReached),
-    /// A tool the step runs could not run: which, what it was doing, and how it failed.
     CouldNotRun {
         tool: &'static str,
         doing: &'static str,
         kind: String,
     },
-    /// A tool ran and did not do what it was run for, with what it said, where it ran taken out.
     Refused {
         tool: &'static str,
         would_not: &'static str,
         said: String,
     },
-    /// This run names no prover or toolchain, so the step can't run.
     NoTools,
-    /// Nothing here compiles a module for a node.
     NoCompiler,
 }
 
@@ -1321,7 +1162,6 @@ impl fmt::Display for ModuleStepFailed {
     }
 }
 
-/// A check or a tool that reports in words takes the step's own.
 impl From<ModuleStepFailed> for String {
     fn from(failed: ModuleStepFailed) -> Self {
         failed.to_string()
@@ -1334,35 +1174,22 @@ impl From<LimitReached> for ModuleStepFailed {
     }
 }
 
-/// What proves and builds a module, Verus and the one pinned toolchain, which run as processes outside this crate
-/// (S-MODULE-03, S-MODULE-08).
 pub trait ModuleTools {
-    /// Proves this source against this contract and builds it, or says why that failed.
     fn prove_and_build(&mut self, contract: &ModuleContract, source: &str) -> Result<(), ModuleStepFailed>;
-    /// What a node runs of the module last built for this contract, compiled for its engine by the pinned compiler, by
-    /// the hash a verdict names it under, in hex (S-MODULE-03, C-15).
     fn compile_for_a_node(&mut self, _: &ModuleContract) -> Result<String, ModuleStepFailed> {
         Err(ModuleStepFailed::NoCompiler)
     }
-    /// What a verdict names as trusted for this module, its source proved and built: a line for each function of f64's
-    /// and f32's the source calls as opaque, with why it is trusted (Sesh, decision 175). None, for tools that give a
-    /// module nothing of either.
     fn trusted_calls(&self, _: &ModuleContract, _: &str) -> Vec<String> {
         Vec::new()
     }
 }
 
-/// What a bundle's modules are judged with.
 pub struct ModuleSteps<'a> {
     pub tools: &'a mut dyn ModuleTools,
-    /// The configured reviewer, if one is.
     pub reviewer: Option<&'a mut dyn Reviewer>,
-    /// The answers an earlier verdict on this bundle holds, which are read here and never asked again.
     pub stored: &'a [StoredReview],
 }
 
-/// The verdict on a bundle whose modules are judged by these steps, the review step among them (S-VERIFY-08), with no
-/// solver named.
 pub fn verdict_with_modules(bundle: &[u8], pinned_tools: Vec<PinnedTool>, steps: ModuleSteps<'_>) -> VerdictRecord {
     let judged = judge_with_modules(
         bundle,
