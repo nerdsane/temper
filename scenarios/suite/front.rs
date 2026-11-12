@@ -230,7 +230,18 @@ pub fn under_way(answer: &ApiAnswer) -> bool {
 /// caller asks again under its key until it does (decision 191 (o)).
 #[must_use]
 pub fn confirmed(answer: &ApiAnswer) -> bool {
-    std::str::from_utf8(&answer.body).is_ok_and(|body| body.contains(r#""nodes_confirmed":true"#))
+    let Ok(body) = std::str::from_utf8(&answer.body) else {
+        return false;
+    };
+    let needle = r#""nodes_confirmed""#;
+    let Some(at) = body.find(needle) else {
+        return false;
+    };
+    let after = &body[at.saturating_add(needle.len())..];
+    after
+        .trim_start()
+        .strip_prefix(':')
+        .is_some_and(|value| value.trim_start().starts_with("true"))
 }
 
 /// That an answer says its node can't answer now (503), which is how the API answers a request a fault kept from its end.
