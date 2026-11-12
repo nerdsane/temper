@@ -812,7 +812,11 @@ impl Run {
                     "0".to_owned(),
                 ));
                 let value = a_value(self.swarm.seed, &format!("suite the platform's key of {tenant}, {app}"));
-                (format!("/tenants/{}/apps/{id}/vault/{APP_KEY}", made.tenant), platform, value)
+                (
+                    format!("/tenants/{}/apps/{id}/vault/{APP_KEY}", made.tenant),
+                    platform,
+                    value,
+                )
             }
             _ => return Ok(false),
         };
