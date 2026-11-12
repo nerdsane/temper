@@ -2231,6 +2231,10 @@ impl MoveMachine {
         &self.serving
     }
 
+    pub(crate) const fn table(&self) -> &TransitionTable {
+        &self.table
+    }
+
     /// From here on this serves what the app's pointer names at this position, with this table if that is another
     /// bundle than the one it serves. The door was made over the old table, so it goes with it: a door left behind is
     /// the old bundle's forbid deciding on (S-POLICY-01, L2-112).
