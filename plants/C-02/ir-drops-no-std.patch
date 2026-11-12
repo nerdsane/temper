@@ -1,4 +1,5 @@
 check: 40-core-build
+line: could not compile `temper-ir`
 why: the IR crate stops being no_std, so only the build with no operating system can see it.
 
 diff --git a/crates/temper-ir/src/lib.rs b/crates/temper-ir/src/lib.rs

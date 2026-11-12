@@ -46,16 +46,9 @@ async fn within<T>(work: impl Future<Output = T>, deadline: impl Future<Output =
     .await
 }
 
+/// The method this word names, as HTTP says it.
 fn method_of(word: &str) -> Option<Method> {
-    match word {
-        "GET" => Some(Method::Get),
-        "HEAD" => Some(Method::Head),
-        "POST" => Some(Method::Post),
-        "PUT" => Some(Method::Put),
-        "PATCH" => Some(Method::Patch),
-        "DELETE" => Some(Method::Delete),
-        _ => None,
-    }
+    Method::ALL.into_iter().find(|method| method.word() == word)
 }
 
 /// One text field of a request.
@@ -150,7 +143,7 @@ impl DoorCall {
         }
         Some(Self {
             destination: request.destination.clone(),
-            method: method_of(request.method.word())?,
+            method: request.method,
             path: request.path.clone(),
             key: key.to_owned(),
             headers: request.headers.clone(),

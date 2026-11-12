@@ -19,6 +19,8 @@
 //! takes no stand-in for ("does not currently support `assume_specification` for a provided method"), and the trait
 //! itself is vstd's to declare. So a call of one is refused, naming it, and saying to call the type's own method.
 
+use temper_ir::limits::STAND_IN_LINES;
+
 /// Where a function or type a module may call opaque comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum CoreHome {
@@ -73,8 +75,6 @@ const NOT_SUPPORTED: &str = "` is not supported";
 const DECLARES: &str = "= help: the following declaration may resolve this error:";
 /// What Verus says of an item that is a type.
 const A_TYPE: &str = "to this type with the `external_type_specification` attribute";
-/// The most lines a stand-in Verus declares may take: its attributes, its signature and its bounds.
-const MOST_LINES: usize = 32;
 /// What a stand-in may never hold, as a word: a promise, a way to trust what is not proved, or a body.
 const NEVER: &[&str] = &[
     "requires",
@@ -142,7 +142,8 @@ pub fn asked_in(said: &str) -> Result<Vec<StandIn>, String> {
 fn declared_in(said: &[&str]) -> Option<String> {
     let from = said.iter().position(|line| line.trim_start().starts_with(DECLARES))?;
     let mut held = Vec::new();
-    for line in said.get(from..)?.get(1..)?.iter().take(MOST_LINES) {
+    let most = usize::try_from(STAND_IN_LINES.value().0).ok()?;
+    for line in said.get(from..)?.get(1..)?.iter().take(most) {
         let text = line.trim();
         if text.is_empty() {
             return None;
