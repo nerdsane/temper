@@ -1088,6 +1088,7 @@ impl RedCases {
             file: "plants/S-X-01/a-bug.patch".to_string(),
             check: "49-reads".to_string(),
             invariant: None,
+            line: None,
             by: None,
         };
         let found = self.history.plant(&plant);
