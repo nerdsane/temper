@@ -8,7 +8,9 @@ use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
-use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, ModulePaths, OutcomePaths, Require, Sources, Target};
+use temper_ir::kinds::action::{
+    Action, Effect, FollowOn, GrantChange, ModulePaths, OutcomePaths, Require, Sources, Target,
+};
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::{
     Destination, Door, DoorMark, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, StatusQuery, StreamDecoder,

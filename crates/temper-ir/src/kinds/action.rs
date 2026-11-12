@@ -214,7 +214,7 @@ impl OutcomePaths {
 /// The moves a module call's outcome goes on to (S-MODULE-06, decision 191 (g)): for each outcome an ordered list of
 /// candidate moves, each an action of the sender's own record type, and the first whose guard holds over the result is
 /// the one taken. An empty list moves nothing, and a list of one reads as one path does.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct ModulePaths {
     /// It answered.
     pub applied: Vec<Name>,
@@ -224,7 +224,7 @@ pub struct ModulePaths {
 }
 
 /// A copy of a list of names, name by name.
-fn copy_of_names(names: &Vec<Name>) -> Vec<Name> /*~ named copy ~*/
+fn copy_of_names(names: &[Name]) -> Vec<Name> /*~ named copy ~*/
 /*~ ensures copy@ == names@, ~*/
 {
     let mut copy = Vec::new();
@@ -240,9 +240,11 @@ fn copy_of_names(names: &Vec<Name>) -> Vec<Name> /*~ named copy ~*/
         decreases names@.len() - at,
     ~*/
     {
-        copy.push(names[at].clone());
+        if let Some(name) = names.get(at) {
+            copy.push(name.clone());
+        }
         /*~ proof { assert(copy@ =~= names@.take(at + 1)); } ~*/
-        at += 1;
+        at = at.saturating_add(1);
     }
     /*~ proof { assert(names@.take(names@.len() as int) =~= names@); } ~*/
     copy
@@ -258,27 +260,16 @@ impl Clone for ModulePaths {
             copy.refused@ == self.refused@,
     ~*/ {
         Self {
-            applied: copy_of_names(&self.applied),
-            failed: copy_of_names(&self.failed),
-            unknown: copy_of_names(&self.unknown),
-            refused: copy_of_names(&self.refused),
+            applied: copy_of_names(self.applied.as_slice()),
+            failed: copy_of_names(self.failed.as_slice()),
+            unknown: copy_of_names(self.unknown.as_slice()),
+            refused: copy_of_names(self.refused.as_slice()),
         }
     }
 }
 
 /*~ } ~*/
 //@ } // verus!
-
-impl Default for ModulePaths {
-    fn default() -> Self {
-        Self {
-            applied: Vec::new(),
-            failed: Vec::new(),
-            unknown: Vec::new(),
-            refused: Vec::new(),
-        }
-    }
-}
 
 impl ModulePaths {
     /// Each candidate of each outcome, in order.

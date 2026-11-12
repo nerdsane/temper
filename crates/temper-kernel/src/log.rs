@@ -585,7 +585,12 @@ pub(crate) fn write_follow_on(follow_on: &Planned<Value>, out: &mut Vec<u8>) -> 
             out.push(b'f');
             write(module, out)?;
             write_value(input, out)?;
-            for candidates in [&outcomes.applied, &outcomes.failed, &outcomes.unknown, &outcomes.refused] {
+            for candidates in [
+                &outcomes.applied,
+                &outcomes.failed,
+                &outcomes.unknown,
+                &outcomes.refused,
+            ] {
                 put_count(candidates.len(), out);
                 for candidate in candidates {
                     write(candidate, out)?;
