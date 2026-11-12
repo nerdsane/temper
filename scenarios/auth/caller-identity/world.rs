@@ -1052,10 +1052,16 @@ pub fn note_touch(note: &str) -> Vec<u8> {
 
 /// A move on a note, as a request gives it.
 pub fn asked_move(action: &str, note: &str, key: &str, input: Vec<(String, Value)>) -> AskedMove {
+    asked_move_of("Note", action, note, key, input)
+}
+
+/// A move of one record type's action on a record of that type, as a request gives it: an action is named by its record
+/// type and its name, and a permit is for that pair (S-IR-05, S-POLICY-02).
+pub fn asked_move_of(set: &str, action: &str, record: &str, key: &str, input: Vec<(String, Value)>) -> AskedMove {
     AskedMove {
-        set: name("Note"),
+        set: name(set),
         action: name(action),
-        record: OpaqueId::new(note.to_owned()),
+        record: OpaqueId::new(record.to_owned()),
         input,
         key: key.to_owned(),
         trace_context: format!("trace of {key}").into_bytes(),
