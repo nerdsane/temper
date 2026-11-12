@@ -1,7 +1,8 @@
 //! The apps a storm loads, each through production's one loader as an author's file is: the suite's own fixtures, the
 //! counter checks/admission-binary runs through admission (a keyed write on one record, `bump`, among its moves) and a
 //! relay (relay.qnt: a message to the record its input names). Each tenant of a storm holds one of each, under its own
-//! app's scope, as a node is started with an app's bundles.
+//! app's scope, as a node is started with an app's bundles. A written schedule may load one more, a guarded counter
+//! (guarded.qnt: a counter whose stop takes a role, so its policy reads a grant), which the storm's own mix never asks of.
 use temper_check::loader::{BundleFile, generate_marked_part, load};
 use temper_check::loader_checks::Ceilings;
 use temper_ir::hash::sha256;
@@ -19,6 +20,8 @@ use temper_sim::Request;
 const COUNTER: &str = include_str!("../../../checks/admission-binary/app.qnt");
 /// The relay's text.
 const RELAY: &str = include_str!("relay.qnt");
+/// The guarded counter's text.
+const GUARDED: &str = include_str!("guarded.qnt");
 
 /// An app a storm can load, as the one loader made it and as a node holds it.
 pub struct Loaded {
@@ -36,6 +39,11 @@ pub fn counter() -> Result<Loaded, String> {
 /// The relay, through the real generator and the one loader.
 pub fn relay() -> Result<Loaded, String> {
     loaded("relay.qnt", RELAY)
+}
+
+/// The guarded counter, through the real generator and the one loader.
+pub fn guarded() -> Result<Loaded, String> {
+    loaded("guarded.qnt", GUARDED)
 }
 
 /// An app's text, through the real generator and the one loader, held as a node holds it before any deploy.
