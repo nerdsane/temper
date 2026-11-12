@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use temper_ir::hash::sha256;
-use temper_ir::kinds::action::{Action, Effect, FollowOn, OutcomePaths, Sources, Target};
+use temper_ir::kinds::action::{Action, Effect, FollowOn, ModulePaths, Sources, Target};
 use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{ActionRef, Decision, Policy, RecordRef, Statement, What, Who};
@@ -167,12 +167,12 @@ fn any_status() -> Sources {
     Sources::Statuses(STATUSES.iter().map(|one| name(one)).collect())
 }
 
-fn paths() -> OutcomePaths {
-    OutcomePaths {
-        applied: Some(name(TOOK_ANSWER)),
-        failed: Some(name(CALL_FAILED)),
-        unknown: None,
-        refused: Some(name(CALL_REFUSED)),
+fn paths() -> ModulePaths {
+    ModulePaths {
+        applied: vec![name(TOOK_ANSWER)],
+        failed: vec![name(CALL_FAILED)],
+        unknown: vec![],
+        refused: vec![name(CALL_REFUSED)],
     }
 }
 

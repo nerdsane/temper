@@ -1544,7 +1544,15 @@ impl ValueSide for OnSortedTerms<'_> {
             InputSource::Server(ServerSource::Principal) => self.principal(),
             InputSource::Server(ServerSource::ActingFor) => self.acting_for(),
             InputSource::Caller | InputSource::Server(ServerSource::StoredBytes) => {
-                let name = word_with(&word_with("i_", &action.name), key);
+                // A name another type declares a move of too is said with its type, under a prefix of its own, so no two
+                // moves' inputs share a constant and an app whose move names are its own asks what it asked (decision
+                // 191 (o); DST findings 197).
+                let named = if self.app.shares_move_name(action) {
+                    word_with(&word_with("iq_", &action.record), &action.name)
+                } else {
+                    word_with("i_", &action.name)
+                };
+                let name = word_with(&named, key);
                 self.given(&name, &[], &declared.ty, DepthLeft::of(RECURSION))
             }
         }

@@ -713,7 +713,13 @@ impl CallerDoor {
     #[must_use]
     pub fn ask_of_subject(&self, caller: &VerifiedCaller, subject: &str) -> Option<Vec<u8>> {
         let person = caller.identity.as_ref()?;
-        let first = self.id_of_person(person.tenant, (&person.issuer, subject.as_bytes()), 0)?;
+        self.ask_of_subject_in(person.tenant, &person.issuer, subject)
+    }
+
+    /// The same, for the platform, of a person this tenant's issuer knows by this subject.
+    #[must_use]
+    pub fn ask_of_subject_in(&self, tenant: TenantId, issuer: &str, subject: &str) -> Option<Vec<u8>> {
+        let first = self.id_of_person(tenant, (issuer, subject.as_bytes()), 0)?;
         platform_read(
             PlatformAction::ReadStanding,
             alloc::vec![(String::from(field::USER), Value::User(first))],
@@ -723,13 +729,24 @@ impl CallerDoor {
     /// The id that subject goes by now, from what the tenant's log said to [`Self::ask_of_subject`].
     #[must_use]
     pub fn id_of_subject(&self, caller: &VerifiedCaller, subject: &str, reply: &PlatformReply) -> Option<OpaqueId> {
+        let person = caller.identity.as_ref()?;
+        self.id_of_subject_in(person.tenant, &person.issuer, subject, reply)
+    }
+
+    /// The same, from what the tenant's log said to [`Self::ask_of_subject_in`].
+    #[must_use]
+    pub fn id_of_subject_in(
+        &self,
+        tenant: TenantId,
+        issuer: &str,
+        subject: &str,
+        reply: &PlatformReply,
+    ) -> Option<OpaqueId> {
         let PlatformReply::Found { fact, .. } = reply else {
             return None;
         };
-        let person = caller.identity.as_ref()?;
         let erasures = field_in(fact, field::ERASURES).and_then(|count| a_position(count).ok());
-        let at = (&*person.issuer, subject.as_bytes());
-        self.id_of_person(person.tenant, at, erasures.unwrap_or(0))
+        self.id_of_person(tenant, (issuer, subject.as_bytes()), erasures.unwrap_or(0))
     }
 
     /// The move a verified caller's request makes: who it runs as comes from the verification alone, never from

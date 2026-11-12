@@ -25,7 +25,7 @@ use temper_ir::json::{
     Json, JsonRefusal, as_its_type, field_from_json, field_to_json, fields_to_json, from_json, key_as_its_type, key_from_json,
     to_json,
 };
-use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePaths, Require, Sources, Target};
+use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, ModulePaths, OutcomePaths, Require, Sources, Target};
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::{
     Destination, Door, DoorMark, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, StatusQuery, StreamDecoder,
@@ -491,7 +491,7 @@ fn whole_app() -> App {
         FollowOn::ModuleCall {
             module: name("score"),
             input: input("amount"),
-            paths: to_paid.clone(),
+            paths: one_each(to_paid.clone()),
         },
         FollowOn::Grant(Box::new(GrantChange {
             gives: true,
@@ -2338,7 +2338,7 @@ fn action_breaks() -> Vec<Break> {
                 the_action(app, "Close").follow_ons.push(FollowOn::ModuleCall {
                     module: name("ghost"),
                     input: number(1),
-                    paths: OutcomePaths::default(),
+                    paths: ModulePaths::default(),
                 });
             },
             kind: Kind::Action,
@@ -3809,7 +3809,7 @@ fn action_places() -> Vec<Place> {
             let call = FollowOn::ModuleCall {
                 module: name("score"),
                 input: expr,
-                paths: OutcomePaths::default(),
+                paths: ModulePaths::default(),
             };
             close_follows(app, call);
         }),
@@ -4193,7 +4193,7 @@ fn with_paths() -> Vec<(&'static str, fn(OutcomePaths) -> FollowOn)> {
         ("a module call", |paths| FollowOn::ModuleCall {
             module: name("score"),
             input: number(1),
-            paths,
+            paths: one_each(paths),
         }),
         ("a grant", |paths| {
             FollowOn::Grant(Box::new(GrantChange {
@@ -4207,6 +4207,16 @@ fn with_paths() -> Vec<(&'static str, fn(OutcomePaths) -> FollowOn)> {
             }))
         }),
     ]
+}
+
+/// A module call's paths, each outcome's one move as a list of it, or of none.
+fn one_each(paths: OutcomePaths) -> ModulePaths {
+    ModulePaths {
+        applied: paths.applied.into_iter().collect(),
+        failed: paths.failed.into_iter().collect(),
+        unknown: paths.unknown.into_iter().collect(),
+        refused: paths.refused.into_iter().collect(),
+    }
 }
 
 /// A path to this action for this one outcome.
@@ -6016,7 +6026,7 @@ fn pay_follow_ons(paths: &OutcomePaths, gives: Grantable, scope: Option<Expr>) -
         FollowOn::ModuleCall {
             module: name("score"),
             input: asks("AskScore", [(name("total"), this_field("Order", "total"))].into()),
-            paths: paths.clone(),
+            paths: one_each(outcome_paths("settled", "settled", "settled", "settled")),
         },
         FollowOn::Grant(Box::new(GrantChange {
             gives: true,
@@ -6415,6 +6425,27 @@ fn as_each_form_writes(spec: &str, score: &str, charge: &str, broken: &mut Vec<S
             same_as_written(four_paths, &pay, &Some(&written), broken);
         }
         None => broken.push(format!("changing {one_path:?} to {four_paths:?} no longer loads")),
+    }
+    // A module call's candidates, each outcome's list by itself and in its order, an empty one among them.
+    let one_each_list = "applied: [\"settled\"], failed: [\"settled\"], unknown: [\"settled\"], refused: [\"settled\"],";
+    let lists = "applied: [\"settled\", \"close\"], failed: [\"close\"], unknown: [], refused: [\"remind\", \"pay\"],";
+    match loads(one_each_list, lists) {
+        Some(ir) => {
+            let pay = ir.action(&name("Order"), &name("pay")).map(|pay| &pay.follow_ons);
+            let mut written = pay_follow_ons(&settled, staff(), None);
+            for one in &mut written {
+                if let FollowOn::ModuleCall { paths, .. } = one {
+                    *paths = ModulePaths {
+                        applied: vec![name("settled"), name("close")],
+                        failed: vec![name("close")],
+                        unknown: Vec::new(),
+                        refused: vec![name("remind"), name("pay")],
+                    };
+                }
+            }
+            same_as_written(lists, &pay, &Some(&written), broken);
+        }
+        None => broken.push(format!("changing {one_each_list:?} to {lists:?} no longer loads")),
     }
     let (sse_from, sse_to) = ("DeltasInNewlineJson", "DeltasInServerSentEvents");
     match loads(sse_from, sse_to) {

@@ -40,8 +40,9 @@ use std::sync::Arc;
 use temper_check::vacuity::inputs_nothing_reads;
 use temper_io::shared::{Once, Shared};
 use temper_ir::errors::LimitReached;
+use temper_ir::hash::{bytes_of_hex, hex_of};
 use temper_ir::kinds::App;
-use temper_ir::kinds::action::{Action, OutcomePaths, Sources};
+use temper_ir::kinds::action::{Action, ModulePaths, OutcomePaths, Sources};
 use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::rule::{Rule, RuleForm};
@@ -311,8 +312,9 @@ pub struct QueuedRow {
     pub sent_by: Option<Name>,
     pub on_applied: Option<Name>,
     pub on_refused: Option<Name>,
-    /// A make if missing's path when its record is there already, which is its applied one (decision 146).
-    pub on_there: Option<Name>,
+    /// Is it a make if missing? One that finds its record there is told it is there, not refused, and goes back by its
+    /// applied path, if it names one (decision 146): its own mark, since whether it names any path says nothing of it.
+    pub if_missing: bool,
     /// Which of two armings it is, when a delivery leaves a copy of what it delivered.
     pub arming: bool,
 }
@@ -788,9 +790,6 @@ fn renamed_answer(row: &AnswerRow, renaming: &Renaming) -> AnswerRow {
 /// What starts the explorer's stand-in for an id the kernel mints. The explorer's other ids are slots and their children.
 const STAND_IN_MARK: char = '~';
 
-/// The hex digits a stand-in writes its sender's id in.
-const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
-
 /// The explorer's stand-in for the id the kernel mints for a make. The kernel's is a digest of the sending actor by its
 /// type and id, the commit's key, its position and the make's step, so it names no record but that make's (decisions 174
 /// and 191 (p)). This one is the sender's type and id, and the first count of that sender's stand-ins that nothing in the
@@ -799,25 +798,16 @@ const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
 /// renaming that renames the sender renames it too (`renamed_id`). It reads the state's records, so what a move that makes
 /// one leaves pending is kept under them (`pending_after`).
 fn minted_stand_in(state: &AppState, sender_type: &Name, sender: &OpaqueId) -> OpaqueId {
-    let named = |id: &OpaqueId| {
-        state.records.values().any(|rows| rows.contains_key(id))
-            || state.lanes().iter().any(|(lane, rows)| {
-                lane.from.id == *id
-                    || lane.to.id == *id
-                    || rows.iter().any(|row| row.record == *id || row.sender == *id)
-            })
-    };
-    // At most this many ids are named, so one of the counts up to it is free.
-    let records = state.records.values().map(BTreeMap::len).fold(0, usize::saturating_add);
-    let taken = state
-        .lanes()
-        .values()
-        .map(|rows| rows.len().saturating_mul(2).saturating_add(2))
-        .fold(records, usize::saturating_add);
-    (0..=taken)
+    let mut named: BTreeSet<&OpaqueId> = state.records.values().flat_map(BTreeMap::keys).collect();
+    for (lane, rows) in state.lanes() {
+        named.extend([&lane.from.id, &lane.to.id]);
+        named.extend(rows.iter().flat_map(|row| [&row.record, &row.sender]));
+    }
+    // Each named id is at most one count's stand-in, so of one count more than there are named ids, one is free.
+    (0..=named.len())
         .map(|count| stand_in(count, sender_type.as_str(), sender))
-        .find(|id| !named(id))
-        .unwrap_or_else(|| stand_in(taken.saturating_add(1), sender_type.as_str(), sender))
+        .find(|id| !named.contains(id))
+        .unwrap_or_else(|| stand_in(named.len(), sender_type.as_str(), sender))
 }
 
 /// A stand-in's text: its mark, its count, its sender's type, and its sender's id in hex, since an id's text may hold what
@@ -828,36 +818,16 @@ fn stand_in(count: usize, sender_type: &str, sender: &OpaqueId) -> OpaqueId {
     text.push('-');
     text.push_str(sender_type);
     text.push('-');
-    for byte in sender.as_bytes() {
-        for digit in [byte >> 4, byte & 0x0f] {
-            if let Some(written) = HEX_DIGITS.get(usize::from(digit)) {
-                text.push(char::from(*written));
-            }
-        }
-    }
+    text.push_str(&hex_of(sender.as_bytes()));
     OpaqueId::new(text)
 }
 
 /// A stand-in's count, its sender's type and its sender's id, as `stand_in` wrote them, or nothing for any other id.
 fn stand_in_parts(id: &str) -> Option<(usize, &str, OpaqueId)> {
-    let mut parts = id.strip_prefix(STAND_IN_MARK)?.splitn(3, '-');
-    let count = parts.next()?.parse().ok()?;
-    let sender_type = parts.next()?;
-    let hex = parts.next()?.as_bytes();
-    let bytes: Option<Vec<u8>> = hex
-        .chunks(2)
-        .map(|pair| match pair {
-            [high, low] => Some(hex_value(*high)?.checked_mul(16)?.checked_add(hex_value(*low)?)?),
-            _ => None,
-        })
-        .collect();
-    let sender = String::from_utf8(bytes?).ok()?;
-    Some((count, sender_type, OpaqueId::new(sender)))
-}
-
-fn hex_value(digit: u8) -> Option<u8> {
-    let at = HEX_DIGITS.iter().position(|one| *one == digit)?;
-    u8::try_from(at).ok()
+    let (count, rest) = id.strip_prefix(STAND_IN_MARK)?.split_once('-')?;
+    let (sender_type, hex) = rest.split_once('-')?;
+    let sender = String::from_utf8(bytes_of_hex(hex)?).ok()?;
+    Some((count.parse().ok()?, sender_type, OpaqueId::new(sender)))
 }
 
 /// By its full canonical bytes, as the search tells states apart.
@@ -1311,6 +1281,17 @@ fn caller_keys(input: &InputSchema) -> impl Iterator<Item = (&Name, &Type)> {
     from_caller.map(|key| (&key.name, &key.ty))
 }
 
+/// What the search names an action by, in its facts and so in every report and in what vacuity matches: its name, or
+/// where another record type declares a move of that name too, its name and its type, so that each names one action
+/// (decision 191 (o), S-IR-05; DST findings 197). An action is never matched by its name alone.
+pub fn action_label(app: &App, action: &Action) -> String {
+    if app.shares_move_name(action) {
+        format!("{} of {}", action.name.as_str(), action.record.as_str())
+    } else {
+        action.name.as_str().to_string()
+    }
+}
+
 /// The search's reading of the app, worked out once.
 fn facts_of(
     app: &App,
@@ -1331,7 +1312,7 @@ fn facts_of(
             action_inputs.push((index, inputs.len()));
             inputs.push(InputFacts {
                 // Words for a report's reader: no code reads this back, so it is no identifier.
-                name: format!("{} of {}", key.as_str(), action.name.as_str()),
+                name: format!("{} of {}", key.as_str(), action_label(app, action)),
                 kind: match kind_of_key(app, &compared, action, key, ty, principal, widened) {
                     // An id picks a record, so it keeps every value an id may take.
                     kind @ InputKind::Id { .. } => kind,
@@ -1348,8 +1329,12 @@ fn facts_of(
                 },
             });
         }
-        branches.push(action.name.as_str().to_string());
-        branches.push(format!("{}_refused", action.name.as_str()));
+        let label = action_label(app, action);
+        branches.push(label.clone());
+        branches.push(match label.split_once(" of ") {
+            Some((name, record)) => format!("{name}_refused of {record}"),
+            None => format!("{label}_refused"),
+        });
     }
     // Inputs of no action, so they multiply nothing, and they print as bounds with the rest.
     let one = |name: &str, value: Value| InputFacts {
@@ -1367,11 +1352,7 @@ fn facts_of(
             .map(|record| record.name.as_str().to_string())
             .collect(),
         messages: messages_of(app),
-        actions: app
-            .actions
-            .iter()
-            .map(|action| action.name.as_str().to_string())
-            .collect(),
+        actions: app.actions.iter().map(|action| action_label(app, action)).collect(),
         action_inputs,
         branches,
         inputs,
@@ -1781,8 +1762,10 @@ impl AppOnTheStep {
         after
     }
 
-    /// What a move leaves pending, worked out once for what was pending before it and what it did. A search makes few
-    /// of these for all the states it reaches, since what a move changes of them doesn't depend on the records.
+    /// What a move leaves pending, worked out once for what was pending before it, what it did, and the little of the
+    /// records it reads: whether a refused make if missing finds its record there, and for a move that makes a minted
+    /// record the records themselves, which its stand-in reads. A search makes few of these for all the states it
+    /// reaches, since what most moves change of them doesn't depend on the records.
     fn pending_after(&self, state: &AppState, one_move: &AppMove, ran: Option<&Ran>) -> Option<Pending> {
         let mut key = Vec::new();
         with_room(&mut key, state.lanes.plain_bytes().len());
@@ -1804,7 +1787,14 @@ impl AppOnTheStep {
                     key.extend_from_slice(&state.records.number(&self.met).to_le_bytes());
                 }
             }
-            Some(Ran::Refused) => key.push(b'r'),
+            Some(Ran::Refused) => {
+                key.push(b'r');
+                // A refused make if missing goes back by its applied path when its record is there, which is read of the
+                // records, so the key holds that answer too (`finds_its_record`).
+                if let AppMove::Deliver { row, .. } = one_move {
+                    key.push(u8::from(self.finds_its_record(state, row)));
+                }
+            }
             Some(Ran::BrokeRule(_)) => key.push(b'b'),
             None => key.push(b'n'),
         }
@@ -1851,7 +1841,7 @@ impl AppOnTheStep {
                     }
                     Some(Ran::Refused) => {
                         let path = if self.finds_its_record(state, row) {
-                            row.on_there.as_ref()
+                            row.on_applied.as_ref()
                         } else {
                             row.on_refused.as_ref()
                         };
@@ -1928,7 +1918,7 @@ impl AppOnTheStep {
                     sent_by: None,
                     on_applied: None,
                     on_refused: None,
-                    on_there: None,
+                    if_missing: false,
                     arming: false,
                 };
                 let lane = Lane {
@@ -1964,7 +1954,7 @@ impl AppOnTheStep {
                     sent_by: Some(actor_type.clone()),
                     on_applied: paths.applied.clone(),
                     on_refused: paths.refused.clone(),
-                    on_there: None,
+                    if_missing: false,
                     arming: false,
                 };
                 push_queued(state, lane, row, delivered);
@@ -2014,7 +2004,7 @@ impl AppOnTheStep {
                     sent_by: Some(actor_type.clone()),
                     on_applied: paths.applied.clone(),
                     on_refused: paths.refused.clone(),
-                    on_there: if *if_missing { paths.applied.clone() } else { None },
+                    if_missing: *if_missing,
                     arming: false,
                 };
                 push_queued(state, lane, row, delivered);
@@ -2041,7 +2031,7 @@ impl AppOnTheStep {
             }
             Planned::ModuleCall { paths, .. } => {
                 let answers = state.answers.write();
-                answers.push(answer_row((actor_type, action), record, Cause::ModuleAnswer, paths));
+                answers.push(module_answer_row((actor_type, action), record, paths));
                 answers.sort();
             }
             Planned::ToOtherApp { paths, .. } | Planned::Grant { paths, .. } => {
@@ -2057,7 +2047,7 @@ impl AppOnTheStep {
     /// Whether this row is a make if missing that finds the record it names there, which the step refuses as it refuses
     /// any first move there, and which goes back by its applied path.
     fn finds_its_record(&self, state: &AppState, row: &QueuedRow) -> bool {
-        row.on_there.is_some()
+        row.if_missing
             && state
                 .records
                 .get(&row.set)
@@ -2080,7 +2070,7 @@ impl AppOnTheStep {
             sent_by: None,
             on_applied: None,
             on_refused: None,
-            on_there: None,
+            if_missing: false,
             arming: false,
         };
         let lane = Lane {
@@ -2209,6 +2199,25 @@ fn answer_row((set, action): (&Name, &Name), record: &OpaqueId, cause: Cause, pa
     }
 }
 
+/// A module call's answer row: every candidate of every outcome is a move its answer may take, and an outcome with no
+/// candidate may end it here (S-MODULE-06).
+fn module_answer_row((set, action): (&Name, &Name), record: &OpaqueId, paths: &ModulePaths) -> AnswerRow {
+    let mut named: Vec<Name> = paths.named().cloned().collect();
+    let may_end_here = [&paths.applied, &paths.failed, &paths.unknown, &paths.refused]
+        .iter()
+        .any(|candidates| candidates.is_empty());
+    named.sort();
+    named.dedup();
+    AnswerRow {
+        maker: action.clone(),
+        set: set.clone(),
+        record: record.clone(),
+        cause: Cause::ModuleAnswer,
+        paths: named,
+        may_end_here,
+    }
+}
+
 impl TimerRow {
     fn same_timer(&self, other: &TimerRow) -> bool {
         self.timer == other.timer && self.record == other.record && self.input == other.input
@@ -2308,6 +2317,12 @@ impl ExploreStep for AppOnTheStep {
                 rows.push(row_of(FollowOn::Answer, 0, delivers));
             }
         }
+    }
+
+    /// The action's name as the app declares it, from the list its facts' labels are made of (`action_label`), so that
+    /// a label is only ever printed.
+    fn action_name(&self, action: usize) -> Option<Name> {
+        self.app().actions.get(action).map(|one| one.name.clone())
     }
 
     fn action_runs_in(&self, action: usize, instance: &Instance<Pick>) -> bool {
@@ -2754,7 +2769,7 @@ fn put_queued(row: &QueuedRow, out: &mut Vec<u8>) {
     put_optional_name(row.sent_by.as_ref(), out);
     put_optional_name(row.on_applied.as_ref(), out);
     put_optional_name(row.on_refused.as_ref(), out);
-    put_optional_name(row.on_there.as_ref(), out);
+    out.push(u8::from(row.if_missing));
     out.push(u8::from(row.arming));
 }
 
@@ -2836,7 +2851,7 @@ fn put_queued_renamed(met: &Met, row: &QueuedRow, renaming: &Renaming, out: &mut
     put_optional_name(row.sent_by.as_ref(), out);
     put_optional_name(row.on_applied.as_ref(), out);
     put_optional_name(row.on_refused.as_ref(), out);
-    put_optional_name(row.on_there.as_ref(), out);
+    out.push(u8::from(row.if_missing));
     out.push(u8::from(row.arming));
 }
 
@@ -3253,7 +3268,7 @@ impl<'a> Reader<'a> {
             sent_by: self.optional_name()?,
             on_applied: self.optional_name()?,
             on_refused: self.optional_name()?,
-            on_there: self.optional_name()?,
+            if_missing: self.flag()?,
             arming: self.flag()?,
         })
     }

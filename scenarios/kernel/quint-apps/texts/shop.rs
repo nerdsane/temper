@@ -238,6 +238,9 @@ module order_record {
   pure val settled_paths: Paths = {
     applied: Some("settled"), failed: Some("settled"), unknown: Some("settled"), refused: Some("settled"),
   }
+  pure val settled_module_paths: ModulePaths = {
+    applied: ["settled"], failed: ["settled"], unknown: ["settled"], refused: ["settled"],
+  }
 
   pure def open_order_guard(i: OpenIn, c: Ctx): bool = and {
     require(i.total >= 0, "A total is never below zero."),
@@ -286,7 +289,7 @@ module order_record {
         ArmTimer({ timer: "by_field", input: DoRemind(Nothing) }),
         CancelTimer("nightly"),
         CallOutside({ destination: "payments", request: AskCharge({ amount: i.amount }), paths: settled_paths }),
-        RunModule({ mod: "score", input: AskScore({ total: v.self.total }), paths: settled_paths }),
+        RunModule({ mod: "score", input: AskScore({ total: v.self.total }), paths: settled_module_paths }),
         GiveGrant({ holder: v.self.owner, what: GrantGroup("staff"), scope: None, expiry: Some(c.now), budget: None, paths: settled_paths }),
         TakeGrant({ holder: v.self.owner, what: GrantKeyUse({ mod: "charge", destination: "payments" }), scope: None, expiry: None, budget: Some(3), paths: no_paths }),
       ],

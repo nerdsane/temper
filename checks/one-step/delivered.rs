@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 use temper_ir::json::{Json, to_json};
 use temper_ir::kinds::App;
-use temper_ir::kinds::action::OutcomePaths;
+use temper_ir::kinds::action::{ModulePaths, OutcomePaths};
 use temper_ir::kinds::principal::Cause;
 use temper_ir::limits::{Count, DepthLeft, RECURSION};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
@@ -94,7 +94,10 @@ pub fn deliver_follow_on<R: FixtureLog>(
             let call = Planned::ModuleCall {
                 module: Name::parse(MODULE)?,
                 input: Value::Record(BTreeMap::new().into()),
-                paths: asking.paths(),
+                paths: ModulePaths {
+                    applied: vec![asking.request.action.clone()],
+                    ..ModulePaths::default()
+                },
             };
             let mut commit = asking.commit(rows.next_position(), Some(own), call);
             commit.asked_modules = vec![AskedModule {

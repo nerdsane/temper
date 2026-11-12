@@ -126,8 +126,8 @@ const LIBRARY_FILE: &str = "crates/temper-quint/src/library.rs";
 /// Where the number `IR_VERSION` holds is written.
 const LIMITS_FILE: &str = "crates/temper-ir/src/limits.rs";
 /// The version the theorems below state the forms of, with a row of its own in `LIBRARY_BY_VERSION`.
-const STATED_VERSION: u64 = 13;
-const LIBRARY_BY_VERSION: [(u64, &str); 13] = [
+const STATED_VERSION: u64 = 14;
+const LIBRARY_BY_VERSION: [(u64, &str); 14] = [
     (1, "0e63731888669f6d151c2703478cc07c42baace3746a83b93b3941339db958bc"),
     (2, "361caee90841ae370c858c9a0980d54bbe1b7fbf12106ffdc439fb0edafba048"),
     (3, "fed582d84d1974e3be7a656f1030cc2e041b97bd51b1518498423998c491e064"),
@@ -141,6 +141,7 @@ const LIBRARY_BY_VERSION: [(u64, &str); 13] = [
     (11, "fd76954be9af1cddf9dc9aa2811ad06ee916af86d0780167a76dfb718ca9fedb"),
     (12, "7895350095edcf5ff60cdb1ca1bfeefd62d312f44062d4bc978fc40b8adc34f4"),
     (13, "9d9fc4f96bee30b3a48b6c6859883f33eed92142c9f35d0bd86098cb8b67d803"),
+    (14, "33235020bc2c6abaf278080cd429527a4e015d6de786ba1bd5da097cb03f453a"),
 ];
 /// What a signature's line starts with.
 const SIGNATURES: [&str; 6] = ["fn ", "pub fn ", "pub(crate) fn ", "const fn ", "pub const fn ", ") -> "];
@@ -1022,6 +1023,17 @@ pub mod encoding_theorems {
             forall|one: OutcomePaths, other: OutcomePaths| #[trigger] one.same_as(&other) == match (one, other) { (OutcomePaths { applied: applied, failed: failed, unknown: unknown, refused: refused }, OutcomePaths { applied: applied_b, failed: failed_b, unknown: unknown_b, refused: refused_b }) => applied.same_as(&applied_b) && failed.same_as(&failed_b) && unknown.same_as(&unknown_b) && refused.same_as(&refused_b) },
     {
         assert forall|one: OutcomePaths| #[trigger] one.encoded() == match one { OutcomePaths { applied: applied, failed: failed, unknown: unknown, refused: refused } => applied.encoded() + failed.encoded() + unknown.encoded() + refused.encoded() } by {
+            lemma_fields4(one.applied, one.failed, one.unknown, one.refused);
+        }
+    }
+
+    proof fn pins_of_ModulePaths()
+        ensures
+            forall|one: ModulePaths| #[trigger] one.encoded() == match one { ModulePaths { applied: applied, failed: failed, unknown: unknown, refused: refused } => applied.encoded() + failed.encoded() + unknown.encoded() + refused.encoded() },
+            forall|one: ModulePaths, levels: nat| #[trigger] one.is_value(levels) == match one { ModulePaths { applied: applied, failed: failed, unknown: unknown, refused: refused } => levels > 1 && applied.is_value((levels - 2) as nat) && failed.is_value((levels - 2) as nat) && unknown.is_value((levels - 2) as nat) && refused.is_value((levels - 2) as nat) },
+            forall|one: ModulePaths, other: ModulePaths| #[trigger] one.same_as(&other) == match (one, other) { (ModulePaths { applied: applied, failed: failed, unknown: unknown, refused: refused }, ModulePaths { applied: applied_b, failed: failed_b, unknown: unknown_b, refused: refused_b }) => applied.same_as(&applied_b) && failed.same_as(&failed_b) && unknown.same_as(&unknown_b) && refused.same_as(&refused_b) },
+    {
+        assert forall|one: ModulePaths| #[trigger] one.encoded() == match one { ModulePaths { applied: applied, failed: failed, unknown: unknown, refused: refused } => applied.encoded() + failed.encoded() + unknown.encoded() + refused.encoded() } by {
             lemma_fields4(one.applied, one.failed, one.unknown, one.refused);
         }
     }

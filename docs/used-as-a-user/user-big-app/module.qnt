@@ -23,7 +23,7 @@ module part_record {
   pure val marks: List[Mark] = [AlternateId({ name: "sku", fields: ["sku"] })]
 
   pure def list_part_guard(i: ListIn, c: Ctx): bool = require(i.price >= 0, "A part's price is never below zero.")
-  pure def list_part_apply(i: ListIn, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { status: Stocked, sku: i.sku, stock: 0, price: i.price }, follow: [RunModule({ mod: "markup", input: PriceIt({ cost: i.price }), paths: { ...no_paths, applied: Some("priced") } })] }
+  pure def list_part_apply(i: ListIn, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { status: Stocked, sku: i.sku, stock: 0, price: i.price }, follow: [RunModule({ mod: "markup", input: PriceIt({ cost: i.price }), paths: { ...no_module_paths, applied: ["priced"] } })] }
   pure def receive_guard(t: Row, i: CountIn, c: Ctx): bool = require(i.count >= 1, "A delivery holds at least one.")
   pure def receive_apply(t: Row, i: CountIn, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, stock: t.stock + i.count }, follow: [] }
   pure def take_guard(t: Row, i: CountIn, c: Ctx): bool = and {
