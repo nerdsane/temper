@@ -660,11 +660,12 @@ impl ShellsNode for Shell {
         self.vault.is_some()
     }
     fn carry_out(&self, change: Journaled, value: &[u8]) -> impl Future<Output = bool> {
-        // The vault goes out over this host's network, whose every future is ready when it is made, so its change runs to
+        // The vault goes out over this host's network, whose every future is ready on its first poll, so its change runs to
         // its end here, on this connection's thread, over the shell's own vault: nothing needs it beyond this call.
-        let carried = self.vault.as_ref().is_some_and(|vault| {
-            temper_io::listen::on_this_thread(vault.carry_out(&change, value)).is_ok()
-        });
+        let carried = self
+            .vault
+            .as_ref()
+            .is_some_and(|vault| temper_io::listen::on_this_thread(vault.carry_out(&change, value)).is_ok());
         core::future::ready(carried)
     }
     /// What admission, a program of its own, wrote of this bundle in this app's store, under the verdicts directory the
