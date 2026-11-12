@@ -1,6 +1,3 @@
-//! What a run has done, as `runCommands` and `accepts` in `Checker/Proof.lean` say it, kept apart from what a run is so
-//! that a proof of one command reads none of it. It holds no code: rustc reads this file as comments.
-
 /*@ verus! { @*/
 
 /*@

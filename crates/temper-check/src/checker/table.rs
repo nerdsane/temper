@@ -1,30 +1,7 @@
-//! The rule table: every rule the small checker applies, one row each, and nothing else counts as a
-//! proof step (S-VERIFY-03). C-12 takes the Lean proof of these rules' soundness and the Verus proof
-//! that the Rust applies exactly them from this one table.
-//!
-//! A row is of one of two forms.
-//!
-//! - A schema row states its rule as data, and `schema.rs` applies it by matching and building what the
-//!   row says: its variables with their kinds, the shapes of its premises and arguments, and its
-//!   conclusion. Reading a row is reading the rule.
-//! - A computed row names code in `apply.rs` or `arith.rs`, for what a schema can't say, such as a list
-//!   of any length or a polynomial's normal form, with its statement in words.
-//!
-//! A schema's variable kinds are `Bool`, `Int`, `Any` (any one sort, which the row's terms must fit, and
-//! `Element` is this too), `Array` (a map), `Index` (a sort that keys a map) and `List` (a list of Booleans). A
-//! `List` variable's value
-//! is the operator's own list, or its identity for none (`true` under `and`, `false` under `or`), and it
-//! spreads into the list it is written in. `singleton_elim` takes a list of one back to its one item.
-//!
-//! The names are those of the solver's proof rules where they mean the same, which keeps translating a
-//! solver's proof a matter of little more than syntax. A rule a solver has and this table lacks is
-//! refused as unknown, and the verdict is true but not yet proven.
-
 use super::hash::{Hash, sha256};
 
 /*@ verus! { @*/
 
-/// The computed rules, each one named by a row below.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Computed {
     Resolution,
@@ -74,7 +51,6 @@ pub enum Computed {
 
 /*@ verus! { @*/
 
-/// How a row's rule is applied.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Form {
     Schema {
@@ -89,14 +65,12 @@ pub enum Form {
     },
 }
 
-/// One rule.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Row {
     pub name: &'static str,
     pub form: Form,
 }
 
-/// The row of that name, if these rows have one.
 pub fn row_among<'a>(rows: &'a [Row], name: &str) -> Option<&'a Row> /*@ named found @*/
 /*@
     ensures
@@ -146,19 +120,15 @@ const fn computed(name: &'static str, rule: Computed, statement: &'static str) -
     }
 }
 
-/// A rewrite: a schema with no premises whose arguments are its variables.
 const fn rewrite(name: &'static str, vars: &'static str, args: &'static str, conclusion: &'static str) -> Row {
     schema(name, vars, "", args, conclusion)
 }
 
-/// A clause or fact read off the shape of one premise.
 const fn from_premise(name: &'static str, vars: &'static str, premise: &'static str, conclusion: &'static str) -> Row {
     schema(name, vars, premise, "", conclusion)
 }
 
-/// Every rule there is.
 pub const RULES: [Row; 154] = [
-    // ---- logic: one premise's shape gives a clause or a fact ----
     rewrite("split", "(F Bool)", "F", "(or F (not F))"),
     schema("eq_resolve", "(F Bool) (G Bool)", "F (= F G)", "", "G"),
     schema("modus_ponens", "(F Bool) (G Bool)", "F (=> F G)", "", "G"),
@@ -209,7 +179,6 @@ pub const RULES: [Row; 154] = [
         "(not (ite C F G))",
         "(or C (not G))",
     ),
-    // ---- logic: the clauses of a formula's shape ----
     rewrite(
         "cnf_implies_pos",
         "(F Bool) (G Bool)",
@@ -302,7 +271,6 @@ pub const RULES: [Row; 154] = [
         "(ite C F G)",
         "(or (ite C F G) (not F) (not G))",
     ),
-    // ---- equality ----
     rewrite("refl", "(t Any)", "t", "(= t t)"),
     from_premise("true_intro", "(F Bool)", "F", "(= F true)"),
     schema(
@@ -321,7 +289,6 @@ pub const RULES: [Row; 154] = [
         "(ite C t s)",
         "(ite C (= (ite C t s) t) (= (ite C t s) s))",
     ),
-    // ---- rewrites of logic ----
     rewrite("bool-double-not-elim", "(t Bool)", "t", "(= (not (not t)) t)"),
     from_premise("bool-not-true", "(t Bool)", "(= t false)", "(= (not t) true)"),
     from_premise("bool-not-false", "(t Bool)", "(= t true)", "(= (not t) false)"),
@@ -510,7 +477,6 @@ pub const RULES: [Row; 154] = [
         "t s",
         "(= (distinct t s) (not (= t s)))",
     ),
-    // ---- rewrites of integers ----
     rewrite("arith-elim-gt", "(t Int) (s Int)", "t s", "(= (> t s) (not (>= s t)))"),
     rewrite("arith-elim-lt", "(t Int) (s Int)", "t s", "(= (< t s) (not (>= t s)))"),
     rewrite(
@@ -562,7 +528,6 @@ pub const RULES: [Row; 154] = [
         "c t s r",
         "(= (<= (ite c t s) r) (ite c (<= t r) (<= s r)))",
     ),
-    // ---- arrays ----
     rewrite(
         "array-read-over-write",
         "(a Array) (i Index) (e Element)",
@@ -613,7 +578,6 @@ pub const RULES: [Row; 154] = [
         "(select (store a i e) i)",
         "(= (select (store a i e) i) e)",
     ),
-    // ---- clauses ----
     computed(
         "resolution",
         Computed::Resolution,
@@ -633,7 +597,6 @@ pub const RULES: [Row; 154] = [
     ),
     computed("and_elim", Computed::AndElim, "from (and F0 .. Fn) and i: Fi"),
     computed("and_intro", Computed::AndIntro, "from F0 .. Fn: (and F0 .. Fn)"),
-    // An `and`'s item is the one between the items before it and those after, each a `List`.
     rewrite(
         "cnf_and_pos",
         "(xs List) (F Bool) (ys List)",
@@ -651,7 +614,6 @@ pub const RULES: [Row; 154] = [
         "xs F ys",
         "(or (or xs F ys) (not F))",
     ),
-    // ---- equalities ----
     computed(
         "symm",
         Computed::Symm,
@@ -756,7 +718,6 @@ pub const RULES: [Row; 154] = [
         "for (= (= (* c x) k) false) and n, over integers: it holds, where c is a literal and k lies strictly between \
          (* c n) and (* c (+ n 1)), so no integer's multiple by c is k",
     ),
-    // ---- quantifiers ----
     computed(
         "instantiate",
         Computed::Instantiate,
@@ -805,7 +766,6 @@ pub const RULES: [Row; 154] = [
         Computed::QuantMergePrenex,
         "(= (Q xs (Q ys .. F)) (Q (xs ys ..) F)) through all of Q's own nesting in the body, no variable bound twice",
     ),
-    // ---- datatypes ----
     computed(
         "dt_split",
         Computed::DtSplit,
@@ -837,7 +797,6 @@ pub const RULES: [Row; 154] = [
         Computed::DtConsEqClash,
         "(= (= t s) false) where t and s are constructor terms that differ as values",
     ),
-    // ---- lemmas ----
     computed(
         "lemma",
         Computed::Lemma,
@@ -846,8 +805,6 @@ pub const RULES: [Row; 154] = [
     ),
 ];
 
-/// What the rows say, one line each, for a reader outside this crate: the Lean statement of the rules
-/// is taken from this text (C-12), and a change to any row changes the checker's identity below.
 pub fn table_text() -> alloc::string::String {
     let mut text = alloc::string::String::new();
     for row in &RULES {
@@ -883,8 +840,6 @@ pub fn table_text() -> alloc::string::String {
 
 /*@ data { @*/
 
-/// Which checker this is: its code's version and the hash of its table. A stored proof counts only
-/// under the checker that accepted it (S-VERIFY-03), so changing either re-checks every stored proof.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CheckerId {
     pub version: &'static str,
@@ -893,7 +848,6 @@ pub struct CheckerId {
 
 /*@ } @*/
 
-/// This checker. Its version moves whenever what the code accepts changes without the table changing.
 pub fn this_checker() -> CheckerId {
     CheckerId {
         version: "small-checker-7",
@@ -901,7 +855,6 @@ pub fn this_checker() -> CheckerId {
     }
 }
 
-/// How many rows a table has, counted as a limit counts. A loop, since a constant's evaluation stops at 128 calls deep.
 const fn rows(table: &[Row]) -> u64 {
     let mut counted: u64 = 0;
     let mut left = table;
@@ -912,12 +865,6 @@ const fn rows(table: &[Row]) -> u64 {
     counted
 }
 
-// A table with a row added or taken out is another checker, which this release's key doesn't name, and admission
-// refuses every bundle under it. So the build stops here, on an array of none where one is wanted, until the key moves
-// with the table (S-EVOLVE-12): the next `PROOF_CHECKER_VERSION`, this table's rows in `PROOF_CHECKER_ROWS` and its hash
-// in `PROOF_CHECKER_TABLE`, in `temper-ir`; that number in `this_checker` above; and the new pair as a new row of
-// `CHECKER_RELEASES` in `checks/admission-binary/fixtures.rs`, where `checks/44-admission-no-modes` prints the hash. An
-// old row never changes, since a verdict stored under it must still mean what it meant.
 const _: [(); 1] = [(); if rows(&RULES) == temper_ir::limits::PROOF_CHECKER_ROWS.value().0 {
     1
 } else {
