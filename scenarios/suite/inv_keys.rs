@@ -24,18 +24,12 @@
 //! The forms are this file's own, as an observer writes them, and none of production's is read to judge it. Base64 is
 //! not scanned yet: no path here writes the key in it, and a plant that does belongs to S-DOOR-02's own scan.
 //!
-//! S-DOOR-10's own route is qa, so neither covers its row. Both hold S-DOOR-02's "a secret value ... exists only inside
-//! the vault and at the two crossings that use it", which counts once a plant of it is caught.
-//!
-//! check = "a_storm_holds_every_invariant"
-//! invariant = "the_key_goes_where_bound"
-//! covers = ["S-DOOR-02"] owner = "outside-door"
-//! route = "dst"
-//!
-//! check = "a_storm_holds_every_invariant"
-//! invariant = "the_key_stays_inside"
-//! covers = ["S-DOOR-02"] owner = "outside-door"
-//! route = "dst"
+//! Neither claims a row yet. Both hold a slice of S-DOOR-02's "a secret value ... exists only inside the vault and at the
+//! two crossings that use it": one canary, plain and hex, in three places. The row asks more (base64 and URL escaping,
+//! the process environment, every byte a run exports, and its own named plant, a failed send that logs the request
+//! after the key was attached), and its SPEC default holds it in promises/held.txt, so it stays unmet in the ledger
+//! until that is in or Sesh says this slice counts. S-DOOR-10's own route is qa. The plants another hand wrote against
+//! these two, each caught, land with the covers line that names the row.
 
 use super::invariant::{Broken, Invariant, Observed, Sees, Snapshot, SpecId};
 
@@ -87,7 +81,7 @@ impl Invariant for KeyGoesWhereBound {
         "the_key_goes_where_bound"
     }
     fn covers(&self) -> &'static [SpecId] {
-        &["S-DOOR-02"]
+        &[]
     }
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
         let forms = forms();
@@ -144,7 +138,7 @@ impl Invariant for KeyStaysInside {
         "the_key_stays_inside"
     }
     fn covers(&self) -> &'static [SpecId] {
-        &["S-DOOR-02"]
+        &[]
     }
     /// Nothing while the run goes on: every row is read once, at the end.
     fn check(&self, _seen: &Observed<'_>) -> Result<(), Broken> {

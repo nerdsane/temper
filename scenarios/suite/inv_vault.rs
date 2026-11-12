@@ -219,7 +219,7 @@ const KEYED_WRITERS: Writers = Writers {
     name: "keyed",
     loaded: apps::keyed,
     permits: &[CallerKind::Person],
-    because: "keyed's third statement: Permit CallerPerson ChangesOfApp(AppWriteVaultKey) when Always",
+    because: "keyed.qnt's third statement: { decide: Permit, who: CallerPerson, what: ChangesOfApp(AppWriteVaultKey), when: Always }",
 };
 
 /// Every fixture bundle whose statements name a vault write, each with its table.
