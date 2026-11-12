@@ -622,6 +622,7 @@ impl Run {
             is,
             to,
             ended: None,
+            request: None,
         });
         let asked = client::ask_to(&mut self.sim, &mut self.judge, to, ask);
         let mut heard = self.judge.asking.take();
@@ -657,6 +658,7 @@ impl Run {
             is,
             to: To::Prefer(node),
             ended: None,
+            request: None,
         });
         let sent = client::send_now(&mut self.sim, &mut self.judge, node, ask);
         let heard = self.judge.asking.take();

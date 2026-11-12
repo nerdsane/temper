@@ -112,6 +112,7 @@ pub fn every() -> Vec<Box<dyn Invariant>> {
         Box::new(super::inv_tenant::NoTenantCrossed::default()),
         Box::new(super::inv_policy::PolicyHolds::default()),
         Box::new(super::inv_durable::LaterAnswersSeeAReceipt),
+        Box::new(super::inv_deploy::ADeployAsksOnce),
     ]
 }
 
@@ -124,6 +125,9 @@ pub struct Heard {
     pub is: Asks,
     pub to: To,
     pub ended: Option<Event>,
+    /// Which HTTP request at a node's front this ask was made for, by its number among them, or none for the storm's
+    /// own asks at a door.
+    pub request: Option<u64>,
 }
 
 impl Heard {

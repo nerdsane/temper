@@ -29,6 +29,8 @@ pub struct Front {
     nonces: Schedule,
     /// The name of the storm's store of admission's verdicts, which its nodes also read (`temper_sim::BundleStore::at`).
     pub store: String,
+    /// How many requests its fronts have taken, which numbers each.
+    requests: u64,
 }
 
 impl Front {
@@ -43,6 +45,7 @@ impl Front {
             api: Api::new(KeyMaterial::from_bytes(bytes)),
             nonces: Schedule::stream(seed, "suite front nonces"),
             store: store.to_owned(),
+            requests: 0,
         }
     }
 
@@ -61,6 +64,8 @@ struct OnNode<'r> {
     judge: RefCell<&'r mut Judge>,
     node: u64,
     nonce: Nonce,
+    /// This request's number among the requests at every node's front, which each ask it makes is kept under.
+    request: u64,
     /// Where admission journals its verdicts.
     store: &'r str,
     /// What the simulator stopped on, for after the shell's loop.
@@ -85,6 +90,7 @@ impl OnNode<'_> {
             is,
             to: To::Prefer(self.node),
             ended: None,
+            request: Some(self.request),
         });
         let ask = Ask { way, is, actor, body };
         let asked = client::ask_once(&mut **sim, &mut **judge, self.node, ask);
@@ -176,11 +182,13 @@ pub fn http(
     request: &ApiRequest,
 ) -> Result<ApiAnswer, Failure> {
     let nonce = front.nonce();
+    front.requests = front.requests.saturating_add(1);
     let on = OnNode {
         sim: RefCell::new(sim),
         judge: RefCell::new(judge),
         node,
         nonce,
+        request: front.requests,
         store: &front.store,
         stopped: RefCell::new(None),
     };
