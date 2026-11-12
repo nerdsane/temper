@@ -353,91 +353,14 @@ fn scans(root: &Path, member: &Member, reads: Option<&Reads>) -> Vec<(String, cr
     let in_dir = source_files(&member.dir, root).into_iter().map(|path| real_path(&path));
     let mut files: BTreeSet<PathBuf> = in_dir.collect();
     files.extend(reads.into_iter().flat_map(|r| r.files.iter().cloned()));
-    let mut scanned = Vec::new();
-    let (mut data, mut code) = (BTreeSet::new(), BTreeSet::new());
-    let mut unknown = false;
+    let mut out = Vec::new();
     for path in files.iter().filter(|path| member.build_script.as_ref() != Some(*path)) {
         if let Ok(bytes) = fs::read(path) {
             let shown = path.strip_prefix(root).unwrap_or(path).display().to_string();
-            let one = scan(&String::from_utf8_lossy(&bytes));
-            // A Rust file the scan could not read whole may hold an include it can't see, so it reads as one.
-            if is_rust(path) && (one.unterminated || included(path, &one, &mut data, &mut code)) {
-                unknown = true;
-            }
-            scanned.push((path, shown, one));
+            out.push((shown, scan(&String::from_utf8_lossy(&bytes))));
         }
-    }
-    let mut out = Vec::new();
-    for (path, shown, mut one) in scanned {
-        // A file no Rust source names but as data, by a literal `include_str!` or `include_bytes!` path, is none
-        // rustc parses, so a literal of Rust's that never closes there is no file it would refuse: Quint's primed
-        // variables in a fixture's marked part read so. A Rust file, one any source names as code (`include!`, a
-        // module's `path`), and any file of a crate that may name code in a way this can't read, stay refused.
-        if !unknown && !is_rust(path) && data.contains(path) && !code.contains(path) {
-            one.unterminated = false;
-        }
-        out.push((shown, one));
     }
     out
-}
-
-fn is_rust(path: &Path) -> bool {
-    path.extension().is_some_and(|extension| extension == "rs")
-}
-
-/// The files a Rust source names by a literal path in `include_str!` or `include_bytes!`, which the compiler reads as
-/// data, and in `include!` or an attribute's `path = "..."` (a module's `#[path]`), which it reads as code, each
-/// resolved from the source's own directory as the compiler resolves it. It answers whether the source may name code
-/// another way this can't read: an `include!` whose argument is no plain literal (`concat!`, a raw string, a macro's
-/// `$p`), or an attribute's `path =` that is no plain literal. Then nothing the crate reads is cleared as data.
-fn included(
-    source: &Path,
-    scanned: &crate::source::Scan,
-    data: &mut BTreeSet<PathBuf>,
-    code: &mut BTreeSet<PathBuf>,
-) -> bool {
-    let tokens = &scanned.tokens;
-    let Some(dir) = source.parent() else {
-        return true;
-    };
-    let plain = |literal: Option<&String>| {
-        literal
-            .and_then(|literal| literal.strip_prefix('"'))
-            .and_then(|literal| literal.strip_suffix('"'))
-            .filter(|path| !path.contains('\\'))
-            .map(|path| real_path(&dir.join(path)))
-    };
-    let is = |at: usize, word: &str| tokens.get(at).is_some_and(|token| token == word);
-    let mut unknown = false;
-    // How deep inside an attribute's brackets the reading is, `#[` or `#![` opening one.
-    let mut in_attribute = 0_usize;
-    for (at, token) in tokens.iter().enumerate() {
-        let after_a_hash = is(at.wrapping_sub(1), "#");
-        let opens_an_attribute = after_a_hash || (is(at.wrapping_sub(1), "!") && is(at.wrapping_sub(2), "#"));
-        match token.as_str() {
-            "[" if in_attribute > 0 || opens_an_attribute => in_attribute += 1,
-            "]" if in_attribute > 0 => in_attribute -= 1,
-            "include_str" | "include_bytes" if is(at + 1, "!") => {
-                if let (true, Some(path)) = (is(at + 2, "("), plain(tokens.get(at + 3))) {
-                    data.insert(path);
-                }
-            }
-            "include" if is(at + 1, "!") => match (is(at + 2, "("), plain(tokens.get(at + 3))) {
-                (true, Some(path)) => {
-                    code.insert(path);
-                }
-                _ => unknown = true,
-            },
-            "path" if in_attribute > 0 && is(at + 1, "=") => match plain(tokens.get(at + 2)) {
-                Some(path) => {
-                    code.insert(path);
-                }
-                None => unknown = true,
-            },
-            _ => {}
-        }
-    }
-    unknown
 }
 
 fn unreadable(file: &str, scanned: &crate::source::Scan) -> Option<String> {

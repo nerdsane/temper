@@ -32,6 +32,9 @@ use temper_step::{Planned, TransitionTable};
 use under_the_door::under_the_door;
 
 const WAITS: &str = include_str!("waits.qnt");
+/// The storm's waits (scenarios/suite/apps/waits.qnt), which its crate reads with no marked part, as relay.qnt is read,
+/// since a marked part's primed Quint variables read to checks/41-crate-graph as a Rust literal that never closes.
+const STORM_WAITS: &str = include_str!("../../scenarios/suite/apps/waits.qnt");
 const TIMER: &str = "lapsing";
 const FIRES: &str = "lapse";
 const WAIT_MS: u64 = 30_000;
@@ -379,7 +382,34 @@ fn check(broken: &mut Vec<String>) -> Result<(), Stopped> {
     leaves_it_alone("a close from Settled", &moves_on.ask("close")?, broken);
     refused_forms(broken);
     refused_ir(&app, broken);
+    the_storm_runs_these_waits(broken);
     Ok(())
+}
+
+/// The storm runs these waits: its copy is byte for byte this fixture as its author wrote it, this file with each of
+/// its marked parts taken out, from the line break before the part's first marker to the end of its last.
+fn the_storm_runs_these_waits(broken: &mut Vec<String>) {
+    const BEGIN: &str = "// temper:generated begin";
+    const END: &str = "// temper:generated end";
+    let mut authored = String::new();
+    let mut rest = WAITS;
+    while let Some(begin) = rest.find(BEGIN) {
+        let Some(end) = rest[begin..].find(END) else {
+            broken.push("this fixture's marked part has no end marker".to_string());
+            return;
+        };
+        let cut = rest[..begin].rfind('\n').unwrap_or(begin);
+        authored.push_str(&rest[..cut]);
+        rest = &rest[begin + end + END.len()..];
+    }
+    authored.push_str(rest);
+    if STORM_WAITS != authored {
+        broken.push(
+            "scenarios/suite/apps/waits.qnt is not this fixture's authored text byte for byte, so the storm runs other \
+             waits than these"
+                .to_string(),
+        );
+    }
 }
 
 /// The fixture's timer on Waiting, to change.
