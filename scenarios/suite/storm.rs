@@ -20,7 +20,7 @@ use super::caller::{Claims, Issuer};
 use super::front::{self, Front};
 use super::invariant::{self, Heard, Invariant, Observed, Snapshot};
 use crate::Ending;
-use crate::client::{self, Asked, Asks, To};
+use crate::client::{self, Ask, Asked, Asks, To, Way};
 use temper_ir::kinds::principal::CallerKind;
 use temper_kernel::claims::GrantedMove;
 use temper_kernel::commit::{AskedOfASet, Conditional, MoveRequest};
