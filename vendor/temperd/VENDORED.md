@@ -172,7 +172,7 @@ production code run in DST, and none copies temperd's logic into v2. Each is dro
   epoch's snapshot listing, a failed read counting as `Older`) and the paging `listed` were `temperd_runtime::node::Node`'s
   methods, and are moved here as written. They are generic over a `NodeReads` trait: the node's clock, its execution's
   views and its store. `OpenWork` and `Standing` move with them. `Node` implements `NodeReads` with the same reads as
-  before, keeps its methods as one-line calls, and `pub use`s the two types, so `temper-serve` doesn't change. No
+  before, keeps its methods as one-line calls, and `pub use`s the two types, so `temper-serve` needed no change when they moved. No
   behaviour changes. v2's simulator held a copy of each rule for its `NodeFacts` (inventory A1-6, E-L6), and with this it
   can run production's rules over its own reads. The determinism linter's `SIMULATOR` list names the module. Its
   `HOST` list names the module too, for temper-host's one `NodeFacts`, which runs these rules over any node's reads
