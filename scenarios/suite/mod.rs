@@ -8,6 +8,7 @@ mod inv_door;
 mod inv_grants;
 mod inv_holder;
 mod inv_no_gap;
+mod inv_policy;
 mod inv_tenant;
 mod inv_timers_messages;
 pub mod invariant;

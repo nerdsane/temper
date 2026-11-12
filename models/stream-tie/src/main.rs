@@ -278,7 +278,7 @@ fn started(given: &NodeBundles, rows: &Rows) -> Result<ServedMachine, MachineErr
 
 /// What a handler of this machine answers, as a host asks it: what it answers from its node as well as its log first.
 fn answer(machine: &mut ServedMachine, given: &NodeBundles, request: &[u8], txn: &mut Rows) -> Result<Vec<u8>, MachineError> {
-    match machine.handle_on_node(request, given, txn) {
+    match machine.handle_on_node(request, given, &CedarDoors, txn) {
         Some(replied) => replied,
         None => machine.handle(request, txn),
     }

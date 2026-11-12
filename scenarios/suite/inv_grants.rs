@@ -268,7 +268,8 @@ fn taken_up(at: usize, heard: &Heard) -> TakenUp<'_> {
             },
             decided_on,
         ) => (false, false, decided_on),
-        (MoveReply::Refused { .. }, _) => return TakenUp::No,
+        // A move that stopped before its key was looked up decided nothing.
+        (MoveReply::Refused { .. } | MoveReply::BeforeItsKey { .. }, _) => return TakenUp::No,
     };
     TakenUp::Yes(Box::new(Decided {
         at,

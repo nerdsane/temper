@@ -303,7 +303,7 @@ fn holds_permit(served: &Policy, caller: &Principal, action: &Name) -> bool {
         };
         let covers_action = match &statement.what {
             What::Moves { actions, .. } => actions.iter().any(|named| named.0 == *action),
-            What::Reads { .. } | What::ReadsOfApp(_) => false,
+            What::Reads { .. } | What::ReadsOfApp(_) | What::ChangesOfApp(_) => false,
         };
         statement.decision == Decision::Permit && covers_kind && covers_action
     })

@@ -135,6 +135,9 @@ const HOST: &[Rule] = &[
         "temper_egress::effects::status_heard",
         "temperd_execution::FirePace",
         "temperd_execution::actor",
+        // A node's facts (decision 188): the rules temper_host's one NodeFacts runs over a node's reads, which reads
+        // nothing but the `NodeReads` it is handed.
+        "temperd_execution::facts",
         "temperd_messaging::NeverRan",
         "temperd_messaging::SendError",
         "temperd_ownership::Activation",
