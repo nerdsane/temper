@@ -50,7 +50,7 @@ enum Wants {
 
 const APPS: &[(&str, &[Wants])] = &[
     ("jot.qnt", &[Wants::NoRefusedSend]),
-    ("there2.qnt", &[Wants::Broken("a_box_is_never_hit")]),
+    ("there2.qnt", &[Wants::NoRefusedSend, Wants::Broken("a_box_is_never_hit")]),
     ("there3.qnt", &[Wants::NoRefusedSend]),
     ("there4.qnt", &[Wants::NoRefusedSend, Wants::Holds("a_box_never_misses")]),
 ];
