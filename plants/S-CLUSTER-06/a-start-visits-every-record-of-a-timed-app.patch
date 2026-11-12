@@ -1,0 +1,18 @@
+check: 83-start-read-idle
+by: plantwriter
+why: S-CLUSTER-06 (the row's own planted defect): an actor of an app that declares a timer starts by folding every commit of its log, every record it ever wrote, where a start reads only the end of its log, so with ten times the records and the same timers, intents and log tail, what a start reads grows tenfold.
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index 4296ebec1..46132b70f 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -3876,7 +3876,8 @@ impl ActorMachine for MoveMachine {
+         let Some(first_record) = self.table.app().records.first() else {
+             return Ok(());
+         };
+-        let tail = match commits_of_the_tail(txn) {
++        let timed = !self.table.app().timers.is_empty();
++        let tail = match if timed { every_commit(txn) } else { commits_of_the_tail(txn) } {
+             Ok(tail) => tail,
+             Err(why) => {
+                 blamed_on_a_row(why, txn)?;
