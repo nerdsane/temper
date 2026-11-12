@@ -92,8 +92,8 @@ use crate::refusal::{
     refused_naming, refused_past, telling, unavailable,
 };
 use crate::route::{Describing, actor_of};
-use crate::source::{CLAIMED_BUNDLE_HEADER, CLAIMED_HASH_DIFFERS};
 pub use crate::route::{Route, route_of};
+use crate::source::{CLAIMED_BUNDLE_HEADER, CLAIMED_HASH_DIFFERS};
 pub use crate::status::{NodeAsk, NodeHeard};
 use crate::status::{StatusAsked, StatusAt};
 
