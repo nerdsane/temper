@@ -36,8 +36,8 @@ scenario=a_page_shows_what_the_door_lets_through seed=1 commit=52a72530d8cfa0d48
 
 Since a5a8b009a, a scenario's own `Sim::drive` draws the seed's faults between its steps, and every tick of a pass draws
 with its Advance and its Timer, both only while the run's faults are on. Before that, a drive drew none, and a pass drew
-one only after a work step. At the gate's seeds these scenarios fail at a5a8b009a, and they did not fail on main just
-before it (ba3c1e147). They stay in the gate, red where they fail; no scenario, assertion or bound here changed for it.
+one only after a work step. At the checks' seeds these scenarios fail at a5a8b009a, and they did not fail on main just
+before it (ba3c1e147). They stay in the checks, red where they fail; no scenario, assertion or bound here changed for it.
 Each line says what it said and why, as far as that is known:
 
 - `a_page_at_the_windows_edge_says_so` seeds 0: "4 rounds of the nodes up settled nothing asked of drawn-orde". Cause: under faults in waits (F: reproduce and triage).

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Every planted bug, on every gate run: each one's check must fail on an assertion.
+# Every planted bug, on every run of the checks: each one's check must fail on an assertion.
 # covers = ["C-07"]
 # route = "structure"
 set -euo pipefail

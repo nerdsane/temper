@@ -2,7 +2,7 @@
 //! a `.systems` file under `proofs/lean/explorer/agreement` is one system, and the same line of its
 //! `.endings` file is what Lean's `explore` says of it: how it ended, the depth, the states, the actions
 //! never enabled, and a violation's real run. `proofs/lean/explorer/check.sh` holds Lean to that file and
-//! this holds the explorer to it, so the gate needs no Lean.
+//! this holds the explorer to it, so the checks need no Lean.
 //!
 //! One difference is known, and it is counted here and not hidden. Each move tried counts as an explored
 //! state in the explorer (S-VERIFY-04), and Lean has no count of moves, or any ending for an action past its

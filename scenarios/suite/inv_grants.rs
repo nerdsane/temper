@@ -103,7 +103,7 @@ use temper_kernel::platform::CLUSTER_LOG;
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_sim::Event;
 
-/// The SPEC IDs this invariant covers: none until its plant is caught within the gate's seeds (the doc above).
+/// The SPEC IDs this invariant covers: none until its plant is caught within the checks' seeds (the doc above).
 pub const fn covers() -> &'static [SpecId] {
     &[]
 }

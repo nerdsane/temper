@@ -16,7 +16,7 @@ DFS with symmetry over nodes on four threads, as check 75 runs it. Every count i
 | `reply-c3` | 15,611 | 0.2 | M-2, M-3, M-5 checked, as `../messages`'s |
 | `reply-s1` | 15,094,178 | - | every property checked, as `../messages`'s |
 | `reply-slice` MAX_AREA=8; `reply-o0` MAX_AREA=8; `reply-c3` MAX_AREA=8 | 5,684,209; 487,691; 15,611 | - | the bound cuts nothing with G-POS in |
-| `reply-o0` WORK=SendO G_RECHECK=out | 1,759,994 | 11.0 | M-3, M-4 and S-2m FAIL, complete: MF-2's rule taken out by name, as a gate row can pin it |
+| `reply-o0` WORK=SendO G_RECHECK=out | 1,759,994 | 11.0 | M-3, M-4 and S-2m FAIL, complete: MF-2's rule taken out by name, as a check row can pin it |
 
 Races (`races/`, `../messages/races` renamed, four threads): 12 of 12 as required.
 
@@ -42,7 +42,7 @@ Races (`races/`, `../messages/races` renamed, four threads): 12 of 12 as require
 | `control-o0-merges-off`, `control-slice-merges-off` (R13 and R18's demotion out, the rule in) | each named | hold: 920,811 and 19,670,313 states | panicked, from the round's own edit (R18 half out, its area forgotten under a holder); here the area stays while a node is at it |
 | `control-o0-r13-r18-off` | `reply-o0` | holds, 1,672,687 states, the round's count | the same |
 
-With G-POS out a part lands each time it is taken, so even bounded at eight records an area makes the space hundreds of millions of states at `reply-slice` and `reply-o0`, and no full search of a G-POS plant ends: not there, and not at `reply-c3` either, three messages and no fault, where `control-c3-max-area` holds at 15,611 states (the control's), `area-position-unchecked-c3` fails M-1 (47) and M-3 (47) and `rule-g-pos-out-c3` M-1 (36) and M-3 (36), each found before the stop at 155 and 164 million states. Each G-POS catch above is a failure found before a stop, and the shortest run (`area-position-unchecked-o0@M-1`) is 7 steps. So no gate row can pin G-POS's removal with a complete search; G-RECHECK's can (`reply-o0` with G_RECHECK=out, 1,759,994 states, complete).
+With G-POS out a part lands each time it is taken, so even bounded at eight records an area makes the space hundreds of millions of states at `reply-slice` and `reply-o0`, and no full search of a G-POS plant ends: not there, and not at `reply-c3` either, three messages and no fault, where `control-c3-max-area` holds at 15,611 states (the control's), `area-position-unchecked-c3` fails M-1 (47) and M-3 (47) and `rule-g-pos-out-c3` M-1 (36) and M-3 (36), each found before the stop at 155 and 164 million states. Each G-POS catch above is a failure found before a stop, and the shortest run (`area-position-unchecked-o0@M-1`) is 7 steps. So no check row can pin G-POS's removal with a complete search; G-RECHECK's can (`reply-o0` with G_RECHECK=out, 1,759,994 states, complete).
 
 ### The rest of the round's plants
 

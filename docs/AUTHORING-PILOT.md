@@ -1,6 +1,6 @@
 # The authoring pilot (B-15)
 
-Can a fresh agent write a v2 app from a plain description? What follows is what ran, on what, and what did not. The numbers are in `checks/authoring-pilot/ratchet.txt`, and `checks/83-authoring-pilot` prints them as `judged elsewhere: ` lines, the one kind of line `temper-v2` shows of a check that passes, so they are in the gate's output. They are in no gate's record, and `temper-v2 status` does not show them.
+Can a fresh agent write a v2 app from a plain description? What follows is what ran, on what, and what did not. The numbers are in `checks/authoring-pilot/ratchet.txt`, and `checks/83-authoring-pilot` prints them as `judged elsewhere: ` lines, the one kind of line `temper-v2` shows of a check that passes, so they are in the checks' output. They are in no gate's record, and `temper-v2 status` does not show them.
 
 ## What it found
 
@@ -69,5 +69,5 @@ Sessions' transcripts stay on the laptop, under `~/.cache/temper-authoring-pilot
 - Admission's later steps: a bundle's basis still names the evolution check and the vacuity and seed checks as not run.
 - Sessions on any other model, on modules, or on a real corpus app.
 - Anything that runs these sessions again: `docs/NOT-WIRED.md` says so. A rise can only be seen by a run of `sessions.py`, which cost $24 and $35 for the two sets here.
-- The whole gate: only `checks/83-authoring-pilot` and `checks/50-ledger` ran. The first passed on the merged tree, and it exited 1 when one bundle was changed by hand on a workspace to hold a construct the skin refuses. That shows it can fail, and is no plant. What `sessions.py report` says of a rise was seen on made-up run files on a scratch copy, on the laptop, and no real run has risen. A try's refusal of a file with no rule was seen with a scripted `admit`, and no session has met it.
+- All the checks: only `checks/83-authoring-pilot` and `checks/50-ledger` ran. The first passed on the merged tree, and it exited 1 when one bundle was changed by hand on a workspace to hold a construct the skin refuses. That shows it can fail, and is no plant. What `sessions.py report` says of a rise was seen on made-up run files on a scratch copy, on the laptop, and no real run has risen. A try's refusal of a file with no rule was seen with a scripted `admit`, and no session has met it.
 - `orders` or `leave` on the real machine: their runs were cut off when the workspaces stopped answering. `pages` ran on one seed, and nothing ran under a fault.

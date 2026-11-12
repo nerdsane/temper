@@ -21,11 +21,11 @@ scenario=fixture_readings_match_the_key seed=245 commit=9f8a936dd7766098c3785460
 
 Unfinished at that commit, for you to fill in: `compare_move` and `replay_moves` in `crates/temper-check/src/one_meaning.rs`; `MachineFrom::machine` handing `T::watch()` to its machine, and `MoveMachine` telling that watch each move it decides, with the records it decided on and what the step gave (`MoveWatch` in `crates/temper-kernel/src/commit.rs`).
 
-The app and the key are Rust text, `SPEC` in `fixture_app.rs` and `KEY` in `fixture_key.rs`, the one copy of each: this crate may compile only Rust and its binary reads no file. The gate's Quint comparison takes that text from between the quotes and writes it beside the library.
+The app and the key are Rust text, `SPEC` in `fixture_app.rs` and `KEY` in `fixture_key.rs`, the one copy of each: this crate may compile only Rust and its binary reads no file. The checks' Quint comparison takes that text from between the quotes and writes it beside the library.
 
 `fixture_readings_match_the_key` runs with duplicated messages off: with them on, a request ran twice and the key's next record no longer held, because a key dedups nothing yet (S-COMMIT-03). So nothing here compares a repeat under its key.
 
 ## Not here
 
 - The policy encoding against Cedar, on every request: Cedar's door is on main now, but the prover's encoding of policy is not, so there is nothing yet to compare it with. It waits on that encoding (C-07's default for a machine not yet built).
-- What a scenario can't run, since its binary takes nothing from the OS but its arguments and exit code: the official Quint simulator's reading of the fixture app against its key, Quint traces and paths as Quint tests, the evaluator against a real solver, Stateright and TLC on the corpus, and Ethos and Logos. Those are gate checks.
+- What a scenario can't run, since its binary takes nothing from the OS but its arguments and exit code: the official Quint simulator's reading of the fixture app against its key, Quint traces and paths as Quint tests, the evaluator against a real solver, Stateright and TLC on the corpus, and Ethos and Logos. Those are for the checks.

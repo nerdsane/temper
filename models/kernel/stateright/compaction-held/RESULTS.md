@@ -1,6 +1,6 @@
 # Results of the compaction-held model
 
-10 November 2026, one thread for each search, under a 10G address-space cap, by plain ssh since every run slot in the pool was taken. The searches and races ran on workspace temper-v2-10 at `0d1207904`, and the plants on temper-v2-4 at `1a7858ecf`, which has the same model source. The seconds are only a guide: both machines were shared, at loads of 30 to 50 on 16 cores. Every search below ran to its end. "holds" means the search finished with the property holding at that size; nothing here is a proof. `checks/79-models-of-the-rest` pins each word and each state count of the three gate rows: `default`, `three-moves` and `races`.
+10 November 2026, one thread for each search, under a 10G address-space cap, by plain ssh since every run slot in the pool was taken. The searches and races ran on workspace temper-v2-10 at `0d1207904`, and the plants on temper-v2-4 at `1a7858ecf`, which has the same model source. The seconds are only a guide: both machines were shared, at loads of 30 to 50 on 16 cores. Every search below ran to its end. "holds" means the search finished with the property holding at that size; nothing here is a proof. `checks/79-models-of-the-rest` pins each word and each state count of the three check rows: `default`, `three-moves` and `races`.
 
 ## Searches
 

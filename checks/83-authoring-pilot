@@ -5,7 +5,7 @@
 # tries to a passing admission, the sessions passed, the refusal classes met on the way and the share of moves with no logic in
 # modules. A run past the stated margin on any of those, over the stated sessions, is printed for Sesh, and no number is ever red
 # (B-15's default). Each of these lines opens `judged elsewhere: `, the one kind of line `temper-v2` shows of a check that passes,
-# so they are in the gate's output. They are in no gate's record, and `temper-v2 status` does not show them.
+# so they are in the checks' output. They are in no gate's record, and `temper-v2 status` does not show them.
 #
 # What can be red: the three bundles those sessions wrote must still be admitted, through the real generator and the real
 # admission, so a parser change that refuses a construct they use fails this. And a corpus that shrank is a promise kept by
