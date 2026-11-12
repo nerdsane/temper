@@ -691,7 +691,12 @@ impl Run {
     /// are the storm's own asks, which the quiet phase asks again by this request, under its key, if none was answered.
     /// What the caller was told is the front's answer: a 503, or no answer at all, told it nothing of its move, whatever
     /// the shell heard of it, so the storm holds that move unanswered, and its quiet phase asks it again.
-    fn the_callers(&mut self, request: &Request, (before, to): (usize, To), answer: Option<&temper_api::ApiAnswer>) -> Asked {
+    fn the_callers(
+        &mut self,
+        request: &Request,
+        (before, to): (usize, To),
+        answer: Option<&temper_api::ApiAnswer>,
+    ) -> Asked {
         let told = answer.is_some_and(|answer| !front::unavailable(answer));
         let mut ended = None;
         for at in before..self.judge.heard.len() {
