@@ -23,6 +23,23 @@ use crate::loader_checks::{Ceilings, LoaderRefusal, check_app};
 const QUINT_SKIN: &str = ".qnt";
 /// What a module source is called.
 const MODULE_SOURCE: &str = ".rs";
+/// The file of a bundle that names the version it replaces, by that version's hash in hex, as the bundle's hash covers
+/// its parent's (S-EVOLVE-08). The one loader reads no such file: the gate takes it off first. A bundle with none is a
+/// first version.
+pub const PARENT: &str = "parent";
+/// Where admission's input may hold, beside a bundle's own files, the files of the version it replaces: the bytes that
+/// version was proposed as, which must hash to what the `parent` file names. They are evidence, part of no bundle.
+pub const REPLACED: &str = "parent/";
+
+/// Is this a bundle's `parent` file?
+pub fn is_the_parent(path: &str) -> bool {
+    path == PARENT
+}
+
+/// The path, in the version a bundle replaces, of this file of admission's input, if it is one of that version's.
+pub fn of_the_replaced(path: &str) -> Option<&str> {
+    path.strip_prefix(REPLACED)
+}
 
 /// One authored file of a bundle: its path inside the bundle and its text.
 #[derive(Clone, Debug, PartialEq, Eq)]
