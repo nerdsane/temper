@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Each outcome of a module call names an ordered list of candidate moves, and the first whose guard holds over the result
-# is taken (S-MODULE-06's words, Sesh's decision 191 (g): "a failed run takes the app's own failed move"). The fixture's
+# is taken (S-MODULE-06's words, which decision 191 (g) takes: so a failed run takes the app's own failed move). The fixture's
 # module call names, for its answer, `done` guarded on a result that worked and `failed` guarded on one that did not;
 # through the real generator and the one loader it loads with that list, and on the real machine under the real Cedar door
 # a result that worked takes done and one that did not takes failed. A first candidate whose guard holds and whose move
 # the policy refuses leaves the outcome refused, the second not taken in its place; a result no candidate's guard takes
-# moves nothing, journaled refused; and a one-move list reads as one path does (checks/module-candidates/candidates.rs).
+# moves nothing, journaled refused; a one-move list reads as one path does; a late answer, after the record has moved on,
+# takes the candidate from the status it is in now; and a candidate the answer can't be the input of is passed over
+# (checks/module-candidates/candidates.rs).
 # The machine's part is S-MODULE-06's, whose route is the suite's; this check holds the vocabulary's part, the list a
 # module call's outcome names.
 # Exit 1 means a promise is broken, and exit 2 means this could not run.

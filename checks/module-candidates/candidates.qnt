@@ -3,7 +3,10 @@
 // worked, and its answer's two candidates are done, guarded on success, and failed, guarded on failure, so a failed
 // result takes the app's own failed move. A Probe's first candidate's guard holds but no statement permits it, and its
 // second is not taken. A Picky's two candidates each want another answer than the one it gets, so nothing moves. A
-// Single names one move for its answer, as a one-move list reads: a failure its guard refuses moves nothing.
+// Single names one move for its answer, as a one-move list reads: a failure its guard refuses moves nothing. A Late
+// is cancelled before its answer comes, so its first candidate, from the status that asked, does not hold, and its
+// second, from Cancelled, is taken: the late outcome, decided against the current state. A Shaped's first candidate
+// takes a count the answer does not hold, so its second, which takes what the answer says, is taken.
 module job_record {
   import temper.* from "./temper"
 
@@ -144,12 +147,82 @@ module single_record {
   // temper:generated end
 }
 
+module late_record {
+  import temper.* from "./temper"
+
+  type LateId = Id
+  type Phase = Asked | Cancelled | Finished | FinishedLate
+  type Row = { phase: Phase, said: str }
+  type Msg = NoMsgs
+  type Ask = { n: int }
+  type AskIn = { n: int }
+  type ResultIn = { ok: bool, said: str }
+
+  pure val record: RecordDecl = { name: "Late", status: "phase" }
+  pure val moves: List[MoveDecl[Phase]] = [
+    { name: "ask", from: FirstMove },
+    { name: "cancel", from: Statuses([Asked]) },
+    { name: "finish", from: Statuses([Asked]) },
+    { name: "finish_late", from: Statuses([Cancelled]) },
+  ]
+  pure val on_time_or_late: ModulePaths = { applied: ["finish", "finish_late"], failed: [], unknown: [], refused: [] }
+
+  pure def ask_guard(i: AskIn, c: Ctx): bool = true
+  pure def ask_apply(i: AskIn, c: Ctx): Move[Row, Do, Msg, Ask] = {
+    next: { phase: Asked, said: "" },
+    follow: [RunModule({ mod: "worker", input: { n: i.n }, paths: on_time_or_late })],
+  }
+  pure def cancel_guard(t: Row, i: NoInput, c: Ctx): bool = true
+  pure def cancel_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, phase: Cancelled }, follow: [] }
+  pure def finish_guard(t: Row, i: ResultIn, c: Ctx): bool = require(by_module_answer(c), "Only the module's answer ends it.")
+  pure def finish_apply(t: Row, i: ResultIn, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, phase: Finished, said: i.said }, follow: [] }
+  pure def finish_late_guard(t: Row, i: ResultIn, c: Ctx): bool = require(by_module_answer(c), "Only the module's answer ends it.")
+  pure def finish_late_apply(t: Row, i: ResultIn, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, phase: FinishedLate, said: i.said }, follow: [] }
+  // temper:generated begin
+  // temper:generated end
+}
+
+module shaped_record {
+  import temper.* from "./temper"
+
+  type ShapedId = Id
+  type Phase = Asked | Counted | Said
+  type Row = { phase: Phase, said: str, count: int }
+  type Msg = NoMsgs
+  type Ask = { n: int }
+  type AskIn = { n: int }
+  type CountIn = { count: int }
+  type SaidIn = { said: str }
+
+  pure val record: RecordDecl = { name: "Shaped", status: "phase" }
+  pure val moves: List[MoveDecl[Phase]] = [
+    { name: "ask", from: FirstMove },
+    { name: "counted", from: Statuses([Asked]) },
+    { name: "said_it", from: Statuses([Asked]) },
+  ]
+  pure val count_or_said: ModulePaths = { applied: ["counted", "said_it"], failed: [], unknown: [], refused: [] }
+
+  pure def ask_guard(i: AskIn, c: Ctx): bool = true
+  pure def ask_apply(i: AskIn, c: Ctx): Move[Row, Do, Msg, Ask] = {
+    next: { phase: Asked, said: "", count: 0 },
+    follow: [RunModule({ mod: "worker", input: { n: i.n }, paths: count_or_said })],
+  }
+  pure def counted_guard(t: Row, i: CountIn, c: Ctx): bool = require(by_module_answer(c), "Only the module's answer ends it.")
+  pure def counted_apply(t: Row, i: CountIn, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, phase: Counted, count: i.count }, follow: [] }
+  pure def said_it_guard(t: Row, i: SaidIn, c: Ctx): bool = require(by_module_answer(c), "Only the module's answer ends it.")
+  pure def said_it_apply(t: Row, i: SaidIn, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, phase: Said, said: i.said }, follow: [] }
+  // temper:generated begin
+  // temper:generated end
+}
+
 module candidates {
   import temper.* from "./temper"
   import job_record as job_record
   import probe_record as probe_record
   import picky_record as picky_record
   import single_record as single_record
+  import late_record as late_record
+  import shaped_record as shaped_record
 
   type WorkIn = { n: int }
   type WorkOut = { ok: bool, said: str }
@@ -161,6 +234,8 @@ module candidates {
     { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Probe", moves: ["ask", "fallback"] }), when: Always },
     { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Picky", moves: ["ask", "take_a", "take_b"] }), when: Always },
     { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Single", moves: ["ask", "done_only"] }), when: Always },
+    { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Late", moves: ["ask", "cancel", "finish", "finish_late"] }), when: Always },
+    { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Shaped", moves: ["ask", "counted", "said_it"] }), when: Always },
   ]
   // temper:generated begin
   // temper:generated end

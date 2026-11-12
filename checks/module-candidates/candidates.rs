@@ -11,7 +11,10 @@
 //!   and nothing moves, and its second candidate, `fallback`, is not taken in its place;
 //! - a Picky's two candidates each want another answer: no guard holds, so the outcome is journaled refused and nothing
 //!   moves;
-//! - a Single names one move, as a one-move list reads: a failure its guard refuses moves nothing.
+//! - a Single names one move, as a one-move list reads: a failure its guard refuses moves nothing;
+//! - a Late is cancelled before its answer comes: its first candidate, from the status that asked, does not hold, and its
+//!   second, from Cancelled, is taken, the late outcome decided against the current state;
+//! - a Shaped's first candidate takes a count the answer does not hold, so its second, which takes what it says, is taken.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -94,24 +97,19 @@ struct Came {
     status: String,
 }
 
-/// One record's first move, by ann, on the real machine under the real door; then the module's answer, as the task that
-/// ran it hands it to the actor.
-fn ask_and_answer(app: &App, (set, id): (&str, &str), answer: Value) -> Result<Came, String> {
-    let serving = Serving {
-        bundle: "candidates".to_string(),
-        control_position: 1,
-    };
-    let door = CedarDoor::new(app, POLICY_WORK.value());
-    let mut machine =
-        MoveMachine::new(TransitionTable::new(app.clone()), serving).under_policy(Box::new(door), Authority::default());
-    let mut rows = Rows::default();
+/// One move of one record, by ann, on the real machine under the real door: where it was applied.
+fn move_by_ann(
+    (machine, rows): (&mut MoveMachine, &mut Rows),
+    (set, id, action): (&str, &str, &str),
+    input: Vec<(String, Value)>,
+) -> Result<u64, String> {
     let request = MoveRequest {
         set: name(set),
-        action: name("ask"),
+        action: name(action),
         record: OpaqueId::new(id.to_string()),
-        input: [("n".to_string(), Value::Int(Int::from_i128(7)))].into_iter().collect(),
+        input,
         principal: Principal::verified(CallerKind::Person, OpaqueId::new("ann".to_string()), None),
-        key: format!("candidates-{set}-{id}"),
+        key: format!("candidates-{set}-{id}-{action}"),
         trace_context: Vec::new(),
         platform_positions: Vec::new(),
     };
@@ -120,12 +118,31 @@ fn ask_and_answer(app: &App, (set, id): (&str, &str), answer: Value) -> Result<C
         .to_bytes()
         .map_err(|why| format!("{set} {id}: {why:?}"))?;
     let reply = machine
-        .handle(&body, &mut rows)
-        .map_err(|why| format!("{set} {id}'s ask: the machine failed: {why:?}"))?;
-    let reply = MoveReply::from_bytes(&reply).map_err(|why| format!("{set} {id}: {why:?}"))?;
-    let MoveReply::Applied { position } = reply else {
-        return Err(format!("{set} {id}'s ask was not applied: {reply:?}"));
+        .handle(&body, rows)
+        .map_err(|why| format!("{set} {id}'s {action}: the machine failed: {why:?}"))?;
+    match MoveReply::from_bytes(&reply).map_err(|why| format!("{set} {id}: {why:?}"))? {
+        MoveReply::Applied { position } => Ok(position),
+        other => Err(format!("{set} {id}'s {action} was not applied: {other:?}")),
+    }
+}
+
+/// One record's first move, by ann, on the real machine under the real door, then each of these moves of ann's; then
+/// the module's answer, as the task that ran it hands it to the actor.
+fn ask_and_answer(app: &App, (set, id): (&str, &str), then: &[&str], answer: Value) -> Result<Came, String> {
+    let serving = Serving {
+        bundle: "candidates".to_string(),
+        control_position: 1,
     };
+    let door = CedarDoor::new(app, POLICY_WORK.value());
+    let mut machine =
+        MoveMachine::new(TransitionTable::new(app.clone()), serving).under_policy(Box::new(door), Authority::default());
+    let mut rows = Rows::default();
+    let seven = vec![("n".to_string(), Value::Int(Int::from_i128(7)))];
+    let position = move_by_ann((&mut machine, &mut rows), (set, id, "ask"), seven)?;
+    let mut last = position;
+    for action in then {
+        last = move_by_ann((&mut machine, &mut rows), (set, id, action), Vec::new())?;
+    }
     let row = rows
         .get(&log_key(position))
         .map_err(|why| format!("{why:?}"))?
@@ -155,7 +172,7 @@ fn ask_and_answer(app: &App, (set, id): (&str, &str), answer: Value) -> Result<C
     }
     let after = commits
         .iter()
-        .filter(|one| one.position > position)
+        .filter(|one| one.position > last)
         .map(|one| (one.action.as_str().to_string(), one.refused.clone()))
         .collect();
     Ok(Came { after, status })
@@ -230,16 +247,20 @@ fn main() -> ExitCode {
     let mut broken = Vec::new();
     let guard = |why: &RefusedFor| matches!(why, RefusedFor::Guard { .. });
 
-    let worked = ask_and_answer(&app, ("Job", "worked"), result(true, "fine"));
+    let worked = ask_and_answer(&app, ("Job", "worked"), &[], result(true, "fine"));
     took(&worked, "a Job's result that worked", "done", "Done", &mut broken);
-    let did_not = ask_and_answer(&app, ("Job", "did-not"), result(false, "it broke"));
+    let did_not = ask_and_answer(&app, ("Job", "did-not"), &[], result(false, "it broke"));
     took(&did_not, "a Job's result that did not work", "failed", "Failed", &mut broken);
-    let probe = ask_and_answer(&app, ("Probe", "first"), result(true, "any"));
+    let late = ask_and_answer(&app, ("Late", "cancelled"), &["cancel"], result(true, "late"));
+    took(&late, "a Late's answer after it was cancelled", "finish_late", "FinishedLate", &mut broken);
+    let shaped = ask_and_answer(&app, ("Shaped", "said"), &[], result(true, "words"));
+    took(&shaped, "a Shaped's answer, which holds no count", "said_it", "Said", &mut broken);
+    let probe = ask_and_answer(&app, ("Probe", "first"), &[], result(true, "any"));
     let policy = |why: &RefusedFor| matches!(why, RefusedFor::PolicyRefused);
     moved_nothing(&probe, ("a Probe's result, whose first candidate no statement permits", "forbidden", "Asked"), policy, &mut broken);
-    let picky = ask_and_answer(&app, ("Picky", "neither"), result(true, "c"));
+    let picky = ask_and_answer(&app, ("Picky", "neither"), &[], result(true, "c"));
     moved_nothing(&picky, ("a Picky's result that no candidate's guard takes", "take_b", "Asked"), guard, &mut broken);
-    let single = ask_and_answer(&app, ("Single", "one"), result(false, "it broke"));
+    let single = ask_and_answer(&app, ("Single", "one"), &[], result(false, "it broke"));
     moved_nothing(&single, ("a Single's failure, under its one move", "done_only", "Asked"), guard, &mut broken);
 
     if broken.is_empty() {
