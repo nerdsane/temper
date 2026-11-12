@@ -44,6 +44,7 @@ pub fn at_the_door<M: MakesMachine>(
         None => AtTheDoor::ListingFailed,
         Some(true) => AtTheDoor::ToTheActor,
         Some(false) => {
+            let given = &AtItsTime(given, mono_ms);
             let held = running.as_ref().ok();
             let pointer = held.and_then(|one| on_board(&board_key(one, NodeRow::Pointer)?));
             // A control actor says what its own log says, so it waits for no read of it.
@@ -56,8 +57,7 @@ pub fn at_the_door<M: MakesMachine>(
             let mut machine = M::machine();
             let told = machine.runs_in(running.clone()).and_then(|()| {
                 told_what_it_serves(&mut machine, given, &running);
-                let at = AtItsTime(given, mono_ms);
-                machine.follow_the_pointer(pointer.as_deref(), &at, &temper_policy::CedarDoors, held)?;
+                machine.follow_the_pointer(pointer.as_deref(), given, &temper_policy::CedarDoors, held)?;
                 if let Ok(running) = &running {
                     machine.answers_through(&temper_policy::CedarDoors, running);
                 }
