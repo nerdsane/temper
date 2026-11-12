@@ -11,7 +11,7 @@ use temper_ir::verdict_record::VerdictRecord;
 use temper_kernel::admitted::verdicts_among;
 use temper_kernel::outcome::CallEnded;
 use temper_kernel::outside::Journaled;
-use temper_kernel::seal::{KeyMaterial, Nonce};
+use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce};
 use temper_kernel::status::NodeReport;
 use temper_sim::{Event, Failure, Schedule};
 
@@ -31,16 +31,23 @@ pub struct Front {
     pub store: String,
 }
 
+/// The cluster's root key the seed draws, which every node of its run is configured with, as each of serve's reads its
+/// `--root-key`: its routes, its key table and its vault all read the one key.
+#[must_use]
+pub fn cluster_root(seed: u64) -> KeyBytes {
+    let mut keys = Schedule::stream(seed, "suite cluster root key");
+    let mut bytes = KeyBytes::default();
+    for byte in &mut bytes {
+        *byte = u8::try_from(keys.choose(256)).unwrap_or(0);
+    }
+    bytes
+}
+
 impl Front {
     #[must_use]
-    pub fn of(seed: u64, store: &str) -> Self {
-        let mut keys = Schedule::stream(seed, "suite cluster root key");
-        let mut bytes = [0; 32];
-        for byte in &mut bytes {
-            *byte = u8::try_from(keys.choose(256)).unwrap_or(0);
-        }
+    pub fn of(seed: u64, root: KeyBytes, store: &str) -> Self {
         Self {
-            api: Api::new(KeyMaterial::from_bytes(bytes)),
+            api: Api::new(KeyMaterial::from_bytes(root)),
             nonces: Schedule::stream(seed, "suite front nonces"),
             store: store.to_owned(),
         }
@@ -194,7 +201,11 @@ pub fn http(
 /// A POST under a key of its own, under this credential if it presents one.
 #[must_use]
 pub fn post(route: &str, key: &str, credential: Option<&str>, body: &str) -> ApiRequest {
-    let mut headers = vec![("Idempotency-Key".to_owned(), key.to_owned())];
+    // A request that changes nothing carries no key.
+    let mut headers = vec![];
+    if !key.is_empty() {
+        headers.push(("Idempotency-Key".to_owned(), key.to_owned()));
+    }
     if let Some(credential) = credential {
         headers.push(("Authorization".to_owned(), format!("Bearer {credential}")));
     }

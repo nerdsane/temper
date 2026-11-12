@@ -10,10 +10,14 @@
 //! seed draws, as it draws the storm's length; a setup that installs nothing in that many fails the seed. Every
 //! invariant (`invariant::every`) is checked after every transition of the run,
 //! whatever took it.
+use core::net::{IpAddr, Ipv4Addr};
 use temper_ir::kinds::App;
 use temper_kernel::commit::MoveReply;
 use temper_kernel::platform::PlatformMachine;
-use temper_sim::{BundleStore, Event, Failure, Options, Request, Scenario, Schedule, Sim, Step, World};
+use temper_sim::outside::Outside;
+use temper_sim::{
+    BundleStore, Event, Failure, Options, OutsideWork, Request, Scenario, Schedule, Sim, Step, VaultAt, World,
+};
 
 use super::apps::{self, Loaded, Place};
 use super::caller::{Claims, Issuer};
@@ -189,6 +193,8 @@ pub struct Made {
     pub tenant: String,
     pub issuer: Issuer,
     pub apps: Vec<(usize, String)>,
+    /// The id its person goes by, as the front told them who they are (`POST /api/authorize`), once it has.
+    pub person: Option<String>,
 }
 
 /// A request of the install path.
@@ -202,6 +208,11 @@ enum Install {
     App(usize, usize),
     /// One of its people proposes the bundle of this one of its made apps, which the operator ran admission on first.
     Deploy(usize, usize),
+    /// Its person asks the front who they are, about this one of its made apps, once its bundle is deployed.
+    Whom(usize, usize),
+    /// Its person writes their own per-user key of this one of its made apps, once they know who they are (S-DOOR-03,
+    /// decision 192 (d) item 4): the value the request holds is sealed by the node's vault before it is answered.
+    OwnKey(usize, usize),
 }
 
 /// A request of the install path the storm has not yet heard go through, under the key it was first sent with, which
@@ -216,6 +227,18 @@ struct Pending {
 const AUDIENCE: &str = "records";
 /// The apps the storm makes in each tenant, by readable name.
 const APP_NAMES: [&str; 2] = ["counter", "relay"];
+/// The handle of each person's own per-user key in each app: a name, not a bound.
+const OWN_KEY: &str = "token";
+/// How many letters the value of each person's own key holds, each the seed's: a size, not a bound.
+const OWN_KEY_VALUE_CHARS: usize = 24;
+/// The operator's object store, off every node, where each node's vault keeps the key table and the sealed values, as
+/// a node is told of it (`--vault-store`): its host, the address the run's one outside world gives that name, and its
+/// address with the path every object's name starts with. Names, not bounds.
+const STORE_HOST: &str = "store.cluster.example";
+const STORE_ADDRESS: IpAddr = IpAddr::V4(Ipv4Addr::new(93, 184, 216, 40));
+const STORE: &str = "http://store.cluster.example/vault";
+/// The cluster's name, one segment, which every key's object on the store is under (serve's `--bucket`): a name.
+const CLUSTER: &str = "suite-cluster";
 
 impl Judge {
     /// The run is over: every invariant's last look, at what an observer saw of it once its quiet phase was over, with
@@ -309,11 +332,24 @@ impl Run {
             at: at.clone(),
             read: apps::stored,
         };
+        // The run's one outside world, which every node reaches, with the operator's store in it, and the root key every
+        // node is configured with, which its routes, its key table and its vault read. With an outside world the
+        // simulator runs each node's outside work, so the seam is on.
+        let world = Outside::new(seed);
+        world.name(STORE_HOST, vec![vec![STORE_ADDRESS]]);
+        world.keeps_objects(STORE_ADDRESS);
+        let root = front::cluster_root(seed);
         let options = Options {
             nodes: swarm.nodes.clone(),
             apps: held,
             operator,
             store: Some(store),
+            outside: Some(OutsideWork { world, doors: vec![] }),
+            root_key: Some(root),
+            vault: Some(VaultAt {
+                store: STORE.to_owned(),
+                cluster: CLUSTER.to_owned(),
+            }),
             ..Options::default()
         };
         let mut judge = Judge {
@@ -333,7 +369,7 @@ impl Run {
         let mut run = Self {
             sim,
             judge,
-            front: Front::of(seed, &at),
+            front: Front::of(seed, root, &at),
             platform,
             made: vec![],
             draw: Schedule::stream(seed, "suite storm steps"),
@@ -408,7 +444,11 @@ impl Run {
         let platform = (self.platform.clone(), "platform".to_owned(), "operator".to_owned());
         let made = match is {
             Install::Tenant => None,
-            Install::Issuer(tenant) | Install::App(tenant, _) | Install::Deploy(tenant, _) => {
+            Install::Issuer(tenant)
+            | Install::App(tenant, _)
+            | Install::Deploy(tenant, _)
+            | Install::Whom(tenant, _)
+            | Install::OwnKey(tenant, _) => {
                 let Some(made) = self.made.get(tenant).cloned() else {
                     return Ok(false);
                 };
@@ -419,6 +459,7 @@ impl Run {
             let subject = format!("person-of-{}", made.tenant);
             (made.issuer.clone(), AUDIENCE.to_owned(), subject)
         });
+        let mut headers = vec![];
         let (path, signer, body) = match (is, made.as_ref(), person) {
             (Install::Tenant, _, _) => ("/tenants".to_owned(), platform, "{}".to_owned()),
             (Install::Issuer(_), Some(made), _) => (
@@ -448,9 +489,37 @@ impl Run {
                 apps::admit(&self.front.store, &place.actor(""), fixture);
                 (format!("/apps/{id}/bundles"), person, fixture.written.clone())
             }
+            (Install::Whom(_, app), Some(made), Some(person)) => {
+                let Some(id) = made.apps.iter().find(|(made, _)| *made == app).map(|(_, id)| id) else {
+                    return Ok(false);
+                };
+                (
+                    "/api/authorize".to_owned(),
+                    person,
+                    format!(r#"{{"app":"{id}","moves":[]}}"#),
+                )
+            }
+            (Install::OwnKey(tenant, app), Some(made), Some(person)) => {
+                let (Some(id), Some(user)) = (
+                    made.apps.iter().find(|(made, _)| *made == app).map(|(_, id)| id),
+                    made.person.as_ref(),
+                ) else {
+                    return Ok(false);
+                };
+                // A person's first write of their key, at version 0, its value the seed's.
+                headers.push((temper_api::kernel_routes::VAULT_EXPECTED_HEADER.to_owned(), "0".to_owned()));
+                headers.push((temper_api::kernel_routes::VAULT_USER_HEADER.to_owned(), user.clone()));
+                let mut drawn = Schedule::stream(self.swarm.seed, &format!("suite own key of {tenant}, {app}"));
+                let value: String = (0..OWN_KEY_VALUE_CHARS)
+                    .map(|_| char::from(b'a'.saturating_add(u8::try_from(drawn.choose(26)).unwrap_or(0))))
+                    .collect();
+                (format!("/apps/{id}/vault/{OWN_KEY}"), person, value)
+            }
             _ => return Ok(false),
         };
-        let heard = self.at_a_door(&path, &key, &signer, &body)?;
+        // A read of who one is takes no key, since it changes nothing.
+        let key = if matches!(is, Install::Whom(..)) { String::new() } else { key };
+        let heard = self.at_a_door(&path, (&key, &headers), &signer, &body)?;
         self.last_install_heard = heard.as_ref().map(|answer| answer.status);
         let Some(answer) = heard else {
             return Ok(false);
@@ -476,6 +545,7 @@ impl Run {
                     tenant,
                     issuer,
                     apps: vec![],
+                    person: None,
                 });
                 self.pending_install(Install::Issuer(self.made.len().saturating_sub(1)));
             }
@@ -517,7 +587,18 @@ impl Run {
                     }
                     self.judge.served.push((place.control(), fixture.hash.clone()));
                 }
+                self.pending_install(Install::Whom(tenant, app));
             }
+            Install::Whom(tenant, app) => {
+                let Some(caller) = front::said(answer, "caller") else {
+                    return Err(self.failed(format!("an authorize answer names no caller: {answer:?}")));
+                };
+                if let Some(made) = self.made.get_mut(tenant) {
+                    made.person = Some(caller);
+                }
+                self.pending_install(Install::OwnKey(tenant, app));
+            }
+            Install::OwnKey(..) => {}
         }
         Ok(())
     }
@@ -548,7 +629,7 @@ impl Run {
     fn at_a_door(
         &mut self,
         path: &str,
-        key: &str,
+        (key, headers): (&str, &[(String, String)]),
         (issuer, audience, subject): &(Issuer, String, String),
         body: &str,
     ) -> Result<Option<temper_api::ApiAnswer>, Failure> {
@@ -565,7 +646,8 @@ impl Run {
             first,
             |sim, judge, node| {
                 let claims = Claims::of(audience, subject, sim.world().elapsed_ms());
-                let request = front::post(path, key, Some(&issuer.signed(&claims)), body);
+                let mut request = front::post(path, key, Some(&issuer.signed(&claims)), body);
+                request.headers.extend(headers.iter().cloned());
                 front::http((sim, judge), front, node, &request)
             },
             front::unavailable,

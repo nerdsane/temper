@@ -26,6 +26,7 @@ mod recording;
 mod roll;
 mod runs;
 mod sustained;
+pub mod vault;
 mod watch;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -89,6 +90,7 @@ use temperd_ownership::store::{Operation, Response};
 use temperd_ownership::{APP_MARK, Effect, Now, Process, RequestId, Timing};
 pub use temperd_storage::failure::{Failure as StoreFailure, FailureKind as StoreFailureKind};
 use temperd_storage::node::Notice;
+pub use vault::VaultAt;
 pub use watch::{
     BootSeen, CutSeen, CutShape, ENDED_EARLY, FullBootSeen, FullSeen, HeldBack, InstallSeen, LossSeen, RollSeen,
     TurnSeen, Watch,
@@ -507,6 +509,11 @@ pub struct Options {
     pub outside: Option<OutsideWork>,
     /// What each node finds of each app's modules. A node's outside work runs them, so a run with these has `outside` too.
     pub modules: Vec<ModulesOfApp>,
+    /// The cluster's root key, as each node's program reads it from its configuration (serve's `--root-key`). None by
+    /// default.
+    pub root_key: Option<temper_kernel::seal::KeyBytes>,
+    /// Where each node keeps the key table and the vault, as a node's program is told (`--vault-store`). None by default.
+    pub vault: Option<VaultAt>,
 }
 
 /// What a node finds of one app's modules, each as a verdict named it: the name of an actor of that app, the app, and for each
@@ -559,6 +566,8 @@ impl Default for Options {
             keep_log: false,
             outside: None,
             modules: vec![],
+            root_key: None,
+            vault: None,
             bundle: None,
             apps: vec![],
             stored_apps: vec![],
@@ -610,6 +619,8 @@ impl Debug for Options {
             .field("plant_illegal_steps", &self.plant_illegal_steps.is_some())
             .field("keep_log", &self.keep_log)
             .field("outside", &self.outside.is_some())
+            .field("root_key", &self.root_key.is_some())
+            .field("vault", &self.vault)
             .field("bundle", &self.bundle.is_some())
             .field("apps", &self.apps.len())
             .field("bucket_ceiling", &self.bucket_ceiling)
@@ -1137,6 +1148,8 @@ pub struct World<'a> {
     panics: &'a [HandlerPanic],
     seam: bool,
     outside: Option<&'a outside::Outside>,
+    vault: Option<&'a VaultAt>,
+    root_key: Option<temper_kernel::seal::KeyBytes>,
 }
 impl World<'_> {
     /// Every whole request the outside world's services have read so far, in order, as each service's own log would show
@@ -1145,6 +1158,18 @@ impl World<'_> {
     #[must_use]
     pub fn outside_heard(&self) -> Vec<outside::Heard> {
         self.outside.map(outside::Outside::heard).unwrap_or_default()
+    }
+    /// What the operator's object stores in the run's outside world hold, by each object's target, as someone with access
+    /// to a store reads it, taking no step. Nothing without an outside world.
+    #[must_use]
+    pub fn store_objects(&self) -> BTreeMap<String, Vec<u8>> {
+        self.outside.map(outside::Outside::objects).unwrap_or_default()
+    }
+    /// The cluster's name each node was told its key table is under, and the root key each was configured with, if the
+    /// run tells its nodes of a vault: the operator's configuration, which a restore of the store reads it by.
+    #[must_use]
+    pub fn vault_configured(&self) -> Option<(&str, temper_kernel::seal::KeyBytes)> {
+        Some((self.vault?.cluster.as_str(), self.root_key?))
     }
     /// A drawn `DiskReadsFail` has this node's disk fail its reads now, and its end is not taken yet: the run's own record
     /// of that fault, as `disk_damaged` is of a changed disk.
@@ -3114,6 +3139,8 @@ impl<M: MakesMachine> Sim<M> {
             panics: &self.cluster.panics,
             seam: self.options.seam,
             outside: self.options.outside.as_ref().map(|work| &work.world),
+            vault: self.options.vault.as_ref(),
+            root_key: self.options.root_key,
         }
     }
 
@@ -4784,6 +4811,8 @@ impl<M: MakesMachine> Sim<M> {
             panics: &self.cluster.panics,
             seam: self.options.seam,
             outside: self.options.outside.as_ref().map(|work| &work.world),
+            vault: self.options.vault.as_ref(),
+            root_key: self.options.root_key,
         };
         // The library judges every event of every run, a damaged disk's included: it reads no rows from a node
         // whose disk was damaged, and the rest of what that node and every other does is held to every property.
