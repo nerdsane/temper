@@ -3,19 +3,19 @@ why: S-IR-04: the loader admits a make whose id is not the maker's own, an id a 
 by: plantwriter
 
 diff --git a/crates/temper-check/src/loader_checks.rs b/crates/temper-check/src/loader_checks.rs
-index 5a0425431..c20bddc1b 100644
+index 74a7bcc7b..cc7df19fb 100644
 --- a/crates/temper-check/src/loader_checks.rs
 +++ b/crates/temper-check/src/loader_checks.rs
-@@ -1369,12 +1369,6 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
-                 &action.name,
-                 Problem::MakesNoRootRecord(record.clone()),
+@@ -1371,12 +1371,6 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
              )?;
--            refuse_if(
--                !is_the_own_id(id),
--                kind,
--                &action.name,
--                Problem::MadeIdNotOwnOrMinted(record.clone()),
--            )?;
-             refuse_if(
-                 *record == action.record,
-                 kind,
+             // A make's id is one the kernel mints, or the maker's own as it is (decisions 174 and 191 (p)).
+             if let Some(id) = id {
+-                refuse_if(
+-                    !is_the_own_id(id),
+-                    kind,
+-                    &action.name,
+-                    Problem::MadeIdNotOwnOrMinted(record.clone()),
+-                )?;
+                 refuse_if(
+                     *record == action.record,
+                     kind,

@@ -1636,6 +1636,16 @@ pub enum Planned<T> {
         paths: OutcomePaths,
         if_missing: bool,
     },
+    /// A make that left its id to the kernel, by the type it makes (decisions 174 and 191 (p)). The sender's commit stores
+    /// it so, beside that make's key, and its id is the one that stored key mints, so every holder that reads the commit
+    /// sends the make to one record, of the type the commit stored (S-COMMIT-05).
+    MakeMinted {
+        record: Name,
+        action: Name,
+        input: BTreeMap<Name, T>,
+        paths: OutcomePaths,
+        if_missing: bool,
+    },
 }
 
 /// What one action did: the actor's next tables, which records it wrote, and what it left for later.
@@ -1676,8 +1686,14 @@ pub open spec fn plans<T>(declared: FollowOn, planned: Planned<T>) -> bool {
         },
         (FollowOn::ModuleCall { module, .. }, Planned::ModuleCall { module: named, .. }) => module@ == named@,
         (FollowOn::Grant(change), Planned::Grant { gives, .. }) => change.gives == gives,
-        (FollowOn::Make { action, if_missing, .. }, Planned::Make { action: named, if_missing: made_if_missing, .. }) => {
-            action@ == named@ && if_missing == made_if_missing
+        (FollowOn::Make { id, action, if_missing, .. }, Planned::Make { action: named, if_missing: made_if_missing, .. }) => {
+            id is Some && action@ == named@ && if_missing == made_if_missing
+        },
+        (
+            FollowOn::Make { record, id, action, if_missing, .. },
+            Planned::MakeMinted { record: made, action: named, if_missing: made_if_missing, .. },
+        ) => {
+            id is None && record@ == made@ && action@ == named@ && if_missing == made_if_missing
         },
         _ => false,
     }
@@ -2246,12 +2262,23 @@ pub closed spec fn plan_means<S: ValueSide>(
             &&& on_paths == change.paths
         },
         (
-            FollowOn::Make { record, id: given, action: target, input, paths, if_missing },
+            FollowOn::Make { record, id: Some(given), action: target, input, paths, if_missing },
             Planned::Make { action: named, to, input: given_input, paths: on_paths, if_missing: made_if_missing },
         ) => {
             &&& named == target
             &&& means::<S>(answers, given, frame, levels) matches Some(own)
             &&& answers(Asked::IdOf(record, own)) == Some(to)
+            &&& fields_mean::<S>(answers, input@, frame, levels) == Some(given_input@)
+            &&& on_paths == paths
+            &&& made_if_missing == if_missing
+        },
+        // An id left to the kernel is planned by the type it makes, for the sender's commit to mint (decision 174).
+        (
+            FollowOn::Make { record, id: None, action: target, input, paths, if_missing },
+            Planned::MakeMinted { record: made, action: named, input: given_input, paths: on_paths, if_missing: made_if_missing },
+        ) => {
+            &&& made == record
+            &&& named == target
             &&& fields_mean::<S>(answers, input@, frame, levels) == Some(given_input@)
             &&& on_paths == paths
             &&& made_if_missing == if_missing
@@ -3820,17 +3847,27 @@ fn plan<S: ValueSide>(
             input,
             paths,
             if_missing,
-        } => {
+        } => match given {
             // The maker's own id, typed, as an id of the type it makes: no text is parsed here (decision 191 (p)).
-            let own = evaluate(side, given, frame, depth.child())?;
-            Planned::Make {
+            Some(given) => {
+                let own = evaluate(side, given, frame, depth.child())?;
+                Planned::Make {
+                    action: target.clone(),
+                    to: side.id_of(record, &own)?,
+                    input: fields_of(side, input, frame, depth)?,
+                    paths: paths.clone(),
+                    if_missing: *if_missing,
+                }
+            }
+            // The kernel mints it at the sender's commit, from what keys this make (decision 174).
+            None => Planned::MakeMinted {
+                record: record.clone(),
                 action: target.clone(),
-                to: side.id_of(record, &own)?,
                 input: fields_of(side, input, frame, depth)?,
                 paths: paths.clone(),
                 if_missing: *if_missing,
-            }
-        }
+            },
+        },
         // A condition on the follow-on after it is the step's own to read, and plans nothing.
         FollowOn::WhenLeft { .. } | FollowOn::WhenHolds { .. } => {
             return Err(StepError::WrongType {

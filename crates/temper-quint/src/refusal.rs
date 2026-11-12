@@ -198,6 +198,9 @@ pub enum Reason {
     /// A make's id that is neither the maker's own id, `own_id(c)` as it is, nor one the kernel mints: an id a field or
     /// the input holds, or one built from anything (S-IR-02, S-WORK-05, decision 191 (p)).
     MadeIdNotOwnOrMinted,
+    /// `minted_id` read other than as a make's whole `id`: it says the kernel mints that id, and stands for no value
+    /// (decisions 174 and 191 (p)).
+    MintedIdOutsideAMake,
     /// The whole input read as a value, and not one key.
     WholeInputRead,
     /// The whole context read as a value, and not `now` or `principal`.
