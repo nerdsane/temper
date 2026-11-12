@@ -564,6 +564,9 @@ fn planned_said(follow_ons: &[Planned<Value>]) -> Vec<String> {
             Planned::GiveUp { .. } => "give up".to_string(),
             Planned::Make {
                 action, if_missing, ..
+            }
+            | Planned::MakeMinted {
+                action, if_missing, ..
             } => format!(
                 "make {}{}",
                 if *if_missing { "if missing " } else { "" },

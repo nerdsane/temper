@@ -779,6 +779,20 @@ fn renamed_answer(row: &AnswerRow, renaming: &Renaming) -> AnswerRow {
     }
 }
 
+/// An id of this record type that no record of the state and no message waiting on a lane names, as an id the kernel
+/// mints for a make is a digest of what keys that make, which nothing else names (decision 174).
+fn unnamed_id(state: &AppState, record: &Name) -> OpaqueId {
+    let named = |id: &OpaqueId| {
+        state.record(record, id).is_some() || state.lanes().values().flatten().any(|row| row.record == *id)
+    };
+    let rows = state.records.get(record).map_or(0, BTreeMap::len);
+    let taken = state.lanes().values().map(Vec::len).fold(rows, usize::saturating_add);
+    (0..=taken)
+        .map(|n| OpaqueId::new(format!("minted-{n}")))
+        .find(|id| !named(id))
+        .unwrap_or_else(|| OpaqueId::new(format!("minted-{taken}-more")))
+}
+
 /// By its full canonical bytes, as the search tells states apart.
 impl Hash for AppState {
     fn hash<H: Hasher>(&self, hasher: &mut H) {
@@ -1858,20 +1872,36 @@ impl AppOnTheStep {
                 };
                 push_queued(state, lane, row, delivered);
             }
-            // A make is a message to the actor its type and id name, whoever sends it, as the kernel sends it.
+            // A make is a message to the actor its type and id name, whoever sends it, as the kernel sends it. One whose
+            // id the kernel mints goes to the type it names, under an id no record or message of this state names, as a
+            // minted id is a digest of what keys that make, which nothing else names (decisions 174 and 191 (p); the
+            // made-records model's `a_minted_make_is_never_turned_back`).
             Planned::Make {
                 action: target,
-                to,
                 input,
                 paths,
                 if_missing,
+                ..
+            }
+            | Planned::MakeMinted {
+                action: target,
+                input,
+                paths,
+                if_missing,
+                ..
             } => {
-                let to_id = if let Value::Id { id, .. } = to {
-                    id.clone()
+                let made_by_target = self.record_of(target).unwrap_or(&actor.record);
+                let (receiver, to_id) = if let Planned::MakeMinted { record: made, .. } = follow_on {
+                    (made, unnamed_id(state, made))
+                } else if let Planned::Make {
+                    to: Value::Id { id, .. },
+                    ..
+                } = follow_on
+                {
+                    (made_by_target, id.clone())
                 } else {
-                    OpaqueId::new(format!("{to:?}"))
+                    (made_by_target, OpaqueId::new(format!("{follow_on:?}")))
                 };
-                let receiver = self.record_of(target).unwrap_or(&actor.record);
                 let lane = Lane {
                     from: actor.clone(),
                     to: self.actor_of(receiver, &to_id),

@@ -568,7 +568,18 @@ fn following() -> Vec<(&'static str, FollowOn)> {
             "make_a_record",
             FollowOn::Make {
                 record: name(RECORD),
-                id: Expr::OwnId,
+                id: Some(Expr::OwnId),
+                action: name("make"),
+                input: input_of_one().into(),
+                paths: paths(),
+                if_missing: false,
+            },
+        ),
+        (
+            "make_under_a_minted_id",
+            FollowOn::Make {
+                record: name(RECORD),
+                id: None,
                 action: name("make"),
                 input: input_of_one().into(),
                 paths: paths(),
@@ -579,7 +590,7 @@ fn following() -> Vec<(&'static str, FollowOn)> {
             "make_if_missing",
             FollowOn::Make {
                 record: name(RECORD),
-                id: Expr::OwnId,
+                id: Some(Expr::OwnId),
                 action: name("make"),
                 input: input_of_one().into(),
                 paths: paths(),
