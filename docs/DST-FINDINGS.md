@@ -954,6 +954,15 @@ This record starts from what was written down by 9 November, so some details are
   - `HandlerFailed => FailureCode::Store` in `crates/temper-kernel/src/history.rs`.
 - **Fixed:** part (a), this push: `NodeGrants::before_asking` gives a found app its place on the first ask of any of its actors but its control actor (`found_place`, as `on_commit` gives one on its control actor's commit), so it says to ask that control actor, and both shells wait for the answer before handing on the request. The red, `checks/44-serve-runs` from `work/restart-503-red`, passes with it, on ws-10. Part (b) is not fixed: it stays as finding 125 leaves it, Sesh's open question of what code a handler's failure is told, since the runtime says only that a handler failed. With (a), a request whose actor the node it reached holds no longer meets a machine that has heard nothing of its grants, unless the ask for them itself fails. Still open: a machine of the app that another node holds decides under that node's place, which this doesn't fill, so if that node restarted and found the app, the first request it decides can still fail so (the rule-11 review of ae9b1642d, its O1); the red runs one node and doesn't reach it. The red shows (b) only while (a) stands, since it compares status codes. Finding 181's last open case, an app found as the node runs and asked before a request no more once heard, is the same following's.
 
+## 196. A converter a Quint spec declares never runs: the loader and the kernel write its version in two forms
+
+- **Scenario:** none yet. `checks/44-serve-evolves` will show it red with a converting second version whose stored record is not converted, in the push that fixes it.
+- **Found at:** main d30f34746.
+- **Found by:** (e) reading, by stream evolve-deploy while wiring a version over a deployed one.
+- **Wrong:** a converter's `from_version` names the version it converts from. The loader lowers a spec's `from_version` literal to the hash's own 32 bytes (`crates/temper-quint/src/lower_app.rs`, `literal_hash` and `hash_from_hex`). The kernel compares it with the bytes of the hash's hex text, 64 of them (`crates/temper-kernel/src/commit.rs`, `LogSoFar::fold_commit`: `converter.from_version.as_slice() == commit.bundle.as_bytes()`, where `commit.bundle` is a `String`). The two never match, so no converter a spec declares runs, and a record it should take is read under the new version unconverted (L2-167's silent strand). `scenarios/kernel/deploy-one-node` converts only because it builds its IR in Rust with the hex text's bytes (`FIRST.as_bytes()`).
+- **Where:** our code: the loader and the kernel.
+- **Fixed:** open. Until it is, the gate refuses a version that declares a converter, failing closed (`CONVERTERS_DO_NOT_RUN` in `crates/temper-check/src/gate.rs`), so nothing is admitted that would strand this way.
+
 # Part 2: bugs in the DST harness itself
 
 ## 191. At a stopped node's exit, the harness's `fired` skipped the harm an earlier step had left, which `landed()` still counted
