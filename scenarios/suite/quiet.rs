@@ -89,9 +89,10 @@ pub fn settle(run: &mut Run) -> Result<(), Failure> {
     }
     // Each request of the install path the storm left goes through within its own bound, one at a time in its order, as
     // its caller sends it again under its key. One that goes through may bring the next (an app's deploy after its make),
-    // which has its own bound in turn. It waits on no more requests than the install path can hold, each going through
-    // once (`Run::install_tree_holds`), so a request that comes back after it went through fails here by name and never
-    // keeps the phase going.
+    // which has its own bound in turn. A request that goes through again under the key it already went through under
+    // fails by name as it does (`Run::install`), so one that comes back even once is caught; and the phase waits on no
+    // more requests than the install path can hold (`Run::install_tree_holds`), so it ends even if requests kept coming
+    // back under keys of their own.
     let holds = run.install_tree_holds();
     let mut waited_on: usize = 0;
     while run.installs_pending() > 0 {

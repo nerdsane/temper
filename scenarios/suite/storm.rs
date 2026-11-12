@@ -15,7 +15,7 @@
 //! on to its end before anything looks at what the storm left. Every invariant (`invariant::every`) is checked after
 //! every transition of the run, whatever took it.
 use core::net::{IpAddr, Ipv4Addr};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use temper_ir::kinds::App;
 use temper_kernel::commit::MoveReply;
@@ -565,6 +565,9 @@ pub struct Run {
     fixtures: Vec<Loaded>,
     /// What of the install path has not yet gone through.
     pending: Vec<Pending>,
+    /// The key of each request of the install path that has gone through: one that goes through again under its key
+    /// has come back after it went through.
+    gone_through: BTreeSet<String>,
     /// Each actor one of the storm's callers asked of at a node's door.
     callers: Vec<String>,
     /// How many requests of the install path the run has made, each with its tries.
@@ -693,6 +696,7 @@ impl Run {
             fixtures: [counter, relay, pager, waits, keyed].into_iter().chain(more).collect(),
             outside: outside.clone(),
             pending: vec![],
+            gone_through: BTreeSet::new(),
             callers: vec![],
             install_requests: 0,
             installs_through: 0,
@@ -766,6 +770,7 @@ impl Run {
         let Some(Pending { is, key }) = self.pending.get(at).cloned() else {
             return Ok(false);
         };
+        let queued_under = key.clone();
         self.install_requests = self.install_requests.saturating_add(1);
         let platform = (self.platform.clone(), "platform".to_owned(), "operator".to_owned());
         let made = match is {
@@ -924,6 +929,11 @@ impl Run {
         };
         if !through {
             return Ok(false);
+        }
+        if !self.gone_through.insert(queued_under.clone()) {
+            return Err(self.failed(format!(
+                "the install path's {is:?} went through again under its key {queued_under}, after it had gone through"
+            )));
         }
         self.installs_through = self.installs_through.saturating_add(1);
         self.pending.remove(at);
@@ -1495,8 +1505,8 @@ impl Run {
     }
 
     /// How many requests the install path can hold in all, each going through once: for each of the run's tenants, one
-    /// of each kind of its own, and one of each app's kind for each app it can make. A run that waits on more has a
-    /// request that came back after it went through.
+    /// of each kind of its own, and one of each app's kind for each app it can make. A run that waits on more has
+    /// requests that kept coming back.
     #[must_use]
     pub fn install_tree_holds(&self) -> usize {
         let (of_apps, of_its_own): (Vec<Install>, Vec<Install>) =
