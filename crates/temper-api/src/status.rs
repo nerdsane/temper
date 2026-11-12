@@ -208,7 +208,10 @@ fn next_ask(mut reading: Box<Reading>) -> Turn {
 
 /// The log of this tenant, as the cluster's log lists its tenants.
 pub(crate) fn log_of_tenant(fact: &BTreeMap<Name, Value>, tenant: TenantId) -> Option<String> {
-    tenants_of(fact)?.into_iter().find(|listed| listed.tenant == tenant).map(|listed| listed.log)
+    tenants_of(fact)?
+        .into_iter()
+        .find(|listed| listed.tenant == tenant)
+        .map(|listed| listed.log)
 }
 
 fn tenants_of(fact: &BTreeMap<Name, Value>) -> Option<Vec<ListedTenant>> {

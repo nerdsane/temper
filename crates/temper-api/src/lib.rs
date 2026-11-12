@@ -2638,7 +2638,12 @@ impl Api {
         }
     }
 
-    fn heard_holder_in_tenant(&self, reply: Option<PlatformReply>, mut asked: Box<PlatformGranting>, log: String) -> Turn {
+    fn heard_holder_in_tenant(
+        &self,
+        reply: Option<PlatformReply>,
+        mut asked: Box<PlatformGranting>,
+        log: String,
+    ) -> Turn {
         let told = match reply {
             Some(PlatformReply::Refused { reason, .. }) => return done(of_platform(&reason)),
             Some(told) => told,
@@ -2647,7 +2652,10 @@ impl Api {
         let (HolderNamed::Subject(subject), Some(issuer)) = (&asked.holder, &asked.platform.issuer) else {
             return done(unavailable());
         };
-        match self.door.id_of_subject_in(asked.platform.tenant, issuer, subject, &told) {
+        match self
+            .door
+            .id_of_subject_in(asked.platform.tenant, issuer, subject, &told)
+        {
             Some(holder) => {
                 asked.holder = HolderNamed::Id(holder);
                 Self::platform_grant(asked, log)
