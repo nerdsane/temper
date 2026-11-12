@@ -547,19 +547,31 @@ impl Added {
     }
 }
 
-/// A statement in words: whether it permits or forbids, and what it is about.
+/// A statement in words: whether it permits or forbids, whom, and what it is about.
 fn statement_said(statement: &Statement) -> String {
     let decides = match statement.decision {
         Decision::Permit => "the permit",
         Decision::Forbid => "the forbid",
     };
+    let whom = match &statement.who {
+        Who::Caller(kind) => format!("{kind:?} callers").to_lowercase(),
+        Who::AgentOfKind(kind) => format!("agents of kind {}", kind.as_str()),
+        Who::Group(group) => format!("the group {}", group.0.as_str()),
+        Who::Role(role) => format!("the role {}", role.0.as_str()),
+        Who::ImportedApp(alias) => format!("the app {}", alias.as_str()),
+        Who::Owners => String::from("the app's owners"),
+    };
     match &statement.what {
         What::Moves { record, actions } => {
             let moves: Vec<&str> = actions.iter().map(|action| action.0.as_str()).collect();
-            format!("{decides} on {}'s {}", record.0.as_str(), moves.join(" and "))
+            format!(
+                "{decides} for {whom} on {}'s {}",
+                record.0.as_str(),
+                moves.join(" and ")
+            )
         }
-        What::Reads { record, .. } => format!("{decides} to read {}", record.0.as_str()),
-        What::ReadsOfApp(_) | What::ChangesOfApp(_) => format!("{decides} on the app"),
+        What::Reads { record, .. } => format!("{decides} for {whom} to read {}", record.0.as_str()),
+        What::ReadsOfApp(_) | What::ChangesOfApp(_) => format!("{decides} for {whom} on the app"),
     }
 }
 
