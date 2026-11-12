@@ -98,7 +98,10 @@ pub enum Reason {
     TransitionInsideOneStep,
     VerifierNotShipped,
 
-    TypeMismatch { expected: TypeWord, found: TypeWord },
+    TypeMismatch {
+        expected: TypeWord,
+        found: TypeWord,
+    },
     OrderingOrArithmeticOnAnId,
     LabelsDiffer,
     InfiniteType,

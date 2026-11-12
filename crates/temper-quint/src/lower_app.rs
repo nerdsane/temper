@@ -2286,7 +2286,13 @@ impl<'p, 'a> Reading<'p, 'a> {
         if ask == *wanted {
             return Ok(input);
         }
-        if let (IrType::Sum(variants), Ir::Variant { name, payload: Some(payload) }) = (&ask, &input)
+        if let (
+            IrType::Sum(variants),
+            Ir::Variant {
+                name,
+                payload: Some(payload),
+            },
+        ) = (&ask, &input)
             && variants.get(name).and_then(Option::as_ref) == Some(wanted)
         {
             return Ok((**payload).clone());
