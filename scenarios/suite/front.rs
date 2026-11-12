@@ -505,12 +505,16 @@ impl Future for Carrying {
         let Some((kept, carrying)) = this.carrying.as_mut() else {
             return Poll::Ready(false);
         };
+        // The life that kept the vault is looked at first: its work dies with it, whatever was under way.
+        let book = this.book.borrow();
+        let still = book.vaults.iter().any(|(node, now)| *node == this.node && now.is(kept));
+        if !still {
+            return Poll::Ready(false);
+        }
         if let Poll::Ready(carried) = carrying.as_mut().poll(context) {
             return Poll::Ready(carried);
         }
-        let book = this.book.borrow();
-        let still = book.vaults.iter().any(|(node, now)| *node == this.node && now.is(kept));
-        if !still || book.elapsed_ms >= this.until_ms || book.stalls > this.stalls {
+        if book.elapsed_ms >= this.until_ms || book.stalls > this.stalls {
             return Poll::Ready(false);
         }
         Poll::Pending

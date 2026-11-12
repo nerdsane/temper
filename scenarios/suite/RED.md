@@ -129,3 +129,8 @@ at eede64c9c and seeds 2 and 5 at ebb8a3cf6 ended on `POST /apps/<id>/bundles wa
 read it), and seed 4 installs nothing (the draw, above), so none of those counts here. After main 28ad08a22 was merged
 (12feef44d), seed 3 passes (trace 6e3c763e128bf811) and seed 0 ends on the audit floor ("its look after the storm held no
 receipt to the bucket"), the kind "The storm committed nothing" above; seeds 1, 2, 4 and 5 were not run there.
+After main f364c90c2 (module calls and the concurrent front) was merged, seed 3 ends on that audit floor too (trace
+86128eada474460d), as main f364c90c2 does on its own (trace f669df5e37758357; B, ws-9): seed 3 draws FLYING=4, which
+is DST-FINDINGS 202's class above. Seed 0 there passes the setup with the vault and ends on the audit floor, where main's
+installs nothing. So no seed of these stands as the vault's own red or green after that merge; the one red-then-green is
+seed 3 at 4ac4a967e and 12feef44d.
