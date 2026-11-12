@@ -1020,15 +1020,12 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         NodeGrants::new()
     };
     let (bundles, outside_work) = bundles_of(&settings.apps, &settings.overdue_fires, &mut api, (&host, &mut grants))?;
-    let mut given = Given::from(bundles);
+    let mut given = Given::from(bundles).following_grants_by(grants.follower());
     if let Some(stores) = &settings.stores {
         given = given.finding_others_in(BundleStore {
             at: stores.clone(),
             read: stored_in,
         });
-        if let Some(follower) = grants.follower() {
-            given = given.following_grants_by(follower);
-        }
         api.find_others_in(Box::new(AdmissionStores(stores.clone())));
     }
     // How each start here ends and each unload, for a status (S-CLUSTER-07): told from the node's first start on.
