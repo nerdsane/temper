@@ -1887,10 +1887,10 @@ impl Run {
     /// the record itself, its history (`$history`) or its commits (`$commits`); or a list of its type. A read asks for
     /// no change, so it takes no key, and its caller tries it again as a write's caller does. What the front tells it is
     /// held to what production answers a read with: done, no such record (a record's read or its history's), not
-    /// allowed, or unavailable; and a record's read or its history's told done names the position it reflects. What a read reflects is the invariants' to judge, by what the one
-    /// client heard its shell ask of the record's actor (inv_durable's and inv_holder's read arms, and the audit's read
-    /// rule, S-LOG-02); whether a read's decision is its app's policy's (S-READ-01) is a suite invariant of its own, not
-    /// this step's.
+    /// allowed, or unavailable; and a record's read or its history's told done names the position it reflects. What a
+    /// read reflects is the invariants' to judge, by what the one client heard its shell ask of the record's actor
+    /// (inv_durable's and inv_holder's read arms, and the audit's read rule, S-LOG-02); whether a read's decision is its
+    /// app's policy's (S-READ-01) is a suite invariant of its own, not this step's.
     fn a_read(&mut self) -> Result<(), Failure> {
         let at = self.reads_draw.choose(self.places.len().max(1));
         let installed: Vec<(Place, &[&str])> = self
