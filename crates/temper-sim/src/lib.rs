@@ -26,6 +26,7 @@ mod recording;
 mod roll;
 mod runs;
 mod sustained;
+pub mod vault;
 mod watch;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -91,6 +92,7 @@ use temperd_ownership::store::{Operation, Response};
 use temperd_ownership::{APP_MARK, Effect, Now, Process, RequestId, Timing};
 pub use temperd_storage::failure::{Failure as StoreFailure, FailureKind as StoreFailureKind};
 use temperd_storage::node::Notice;
+pub use vault::{NodeVault, VaultAt, VaultDraws};
 pub use watch::{
     BootSeen, CutSeen, CutShape, ENDED_EARLY, FullBootSeen, FullSeen, HeldBack, InstallSeen, LossSeen, RollSeen,
     TurnSeen, Watch,
@@ -519,6 +521,13 @@ pub struct Options {
     pub outside: Option<OutsideWork>,
     /// What each node finds of each app's modules. A node's outside work runs them, so a run with these has `outside` too.
     pub modules: Vec<ModulesOfApp>,
+    /// The cluster's root key, as each node's program reads it from its configuration (serve's `--root-key`). None by
+    /// default.
+    pub root_key: Option<temper_kernel::seal::KeyBytes>,
+    /// Where each node keeps the key table and the vault, as a node's program is told (`--vault-store`). With it, each
+    /// life of each node keeps the real vault over the world `VaultAt` names under `root_key` ([`Sim::vault`]), so a run
+    /// with it has a root key too. It turns no seam on: only `outside` does. None by default.
+    pub vault: Option<VaultAt>,
 }
 
 /// What a node finds of one app's modules, each as a verdict named it: the name of an actor of that app, the app, and for each
@@ -572,6 +581,8 @@ impl Default for Options {
             keep_log: false,
             outside: None,
             modules: vec![],
+            root_key: None,
+            vault: None,
             bundle: None,
             apps: vec![],
             stored_apps: vec![],
@@ -688,6 +699,8 @@ impl Debug for Options {
             .field("plant_illegal_steps", &self.plant_illegal_steps.is_some())
             .field("keep_log", &self.keep_log)
             .field("outside", &self.outside.is_some())
+            .field("root_key", &self.root_key.is_some())
+            .field("vault", &self.vault)
             .field("bundle", &self.bundle.is_some())
             .field("apps", &self.apps.len())
             .field("bucket_ceiling", &self.bucket_ceiling)
@@ -967,6 +980,8 @@ pub type RowsOrFailure = Result<Option<Vec<Row>>, ReadFailed>;
 /// What checks may read of a cluster, whichever actor it runs.
 trait Peek {
     fn booted(&self, node: u64) -> bool;
+    /// How many times this node has booted: which life of it runs now.
+    fn boots(&self, node: u64) -> u64;
     fn up(&self, node: u64) -> bool;
     fn paused(&self, node: u64) -> bool;
     fn can_serve(&self, node: u64) -> bool;
@@ -994,6 +1009,9 @@ impl<A: SimActor> Peek for Cluster<A> {
     }
     fn booted(&self, node: u64) -> bool {
         Self::booted(self, node)
+    }
+    fn boots(&self, node: u64) -> u64 {
+        Self::boots(self, node)
     }
     /// A process that has stopped serving, and waits only to be replaced, is not up.
     fn up(&self, node: u64) -> bool {
@@ -1235,17 +1253,51 @@ pub struct World<'a> {
     seam: bool,
     outside: Option<&'a outside::Outside>,
     kernel_commit: Option<&'a KernelCommit>,
+    vault: Option<&'a VaultAt>,
+    root_key: Option<temper_kernel::seal::KeyBytes>,
+    vaults: &'a vault::Vaults,
+    seed: u64,
     /// The nodes a written schedule's cut keeps one from opening a connection to the other now, if one does, and when on
     /// the run's clock the cut ends.
     connections_cut: Option<((u64, u64), u64)>,
 }
 impl World<'_> {
+    /// Whether each node keeps a vault, as a node does that its program was told of one (`Options::vault`).
+    #[must_use]
+    pub const fn keeps_vaults(&self) -> bool {
+        self.vault.is_some()
+    }
+    /// The vault this node keeps for its life now, as its program made it (`temper-serve`'s `vault_of`): none if the run
+    /// keeps none or the node is down. A life's vault dies with it, and the next life of its node makes its own.
+    #[must_use]
+    pub fn vault(&self, node: u64) -> Option<NodeVault> {
+        let (Some(at), Some(root)) = (self.vault, self.root_key) else {
+            return None;
+        };
+        if !self.cluster.booted(node) {
+            return None;
+        }
+        self.vaults
+            .of_a_life((self.seed, node, self.cluster.boots(node)), at, root)
+    }
     /// Every whole request the outside world's services have read so far, in order, as each service's own log would show
     /// it: where it reached, what it named, and its headers and body. A scenario reads what a destination received, or how
     /// many times one idempotency key came, from these (`Heard::header`). Nothing without an outside world.
     #[must_use]
     pub fn outside_heard(&self) -> Vec<outside::Heard> {
         self.outside.map(outside::Outside::heard).unwrap_or_default()
+    }
+    /// What the operator's object stores in the world the run's vault is told of hold, by each object's target, as
+    /// someone with access to a store reads it, taking no step. Nothing without a vault.
+    #[must_use]
+    pub fn store_objects(&self) -> BTreeMap<String, Vec<u8>> {
+        self.vault.map(|at| at.world.objects()).unwrap_or_default()
+    }
+    /// The cluster's name each node was told its key table is under, and the root key each was configured with, if the
+    /// run tells its nodes of a vault: the operator's configuration, which a restore of the store reads it by.
+    #[must_use]
+    pub fn vault_configured(&self) -> Option<(&str, temper_kernel::seal::KeyBytes)> {
+        Some((self.vault?.cluster.as_str(), self.root_key?))
     }
     /// A drawn `DiskReadsFail` has this node's disk fail its reads now, and its end is not taken yet: the run's own record
     /// of that fault, as `disk_damaged` is of a changed disk.
@@ -1274,23 +1326,26 @@ impl World<'_> {
             up.retain(|n| self.cluster.up(*n));
             up.sort_by_key(|n| !self.cluster.can_serve(*n));
         }
-        up.into_iter()
-            .map(|id| NodeView {
-                cluster: self.cluster,
-                id,
-                starts: self.starts.get(&id),
-                reports: self
-                    .programs
-                    .get(&id)
-                    .and_then(|program| program.reports.as_deref())
-                    .unwrap_or_default(),
-                hears_its_commits: self
-                    .programs
-                    .get(&id)
-                    .is_some_and(node_work::ProgramOfALife::runs_off_handlers),
-                kernel_commit: self.kernel_commit,
-            })
-            .collect()
+        up.into_iter().filter_map(|id| self.node(id)).collect()
+    }
+    /// This node's view while it has a process, as `nodes` gives each node up: `None` for a node with none, which has no
+    /// clock, door or program to read.
+    fn node(&self, id: u64) -> Option<NodeView<'_>> {
+        self.cluster.booted(id).then(|| NodeView {
+            cluster: self.cluster,
+            id,
+            starts: self.starts.get(&id),
+            reports: self
+                .programs
+                .get(&id)
+                .and_then(|program| program.reports.as_deref())
+                .unwrap_or_default(),
+            hears_its_commits: self
+                .programs
+                .get(&id)
+                .is_some_and(node_work::ProgramOfALife::runs_off_handlers),
+            kernel_commit: self.kernel_commit,
+        })
     }
     /// The epoch the bucket's owner record names, which a claim moves.
     #[must_use]
@@ -1479,14 +1534,14 @@ impl PointersOfALife {
 struct OnThisNode<'a, A: SimActor> {
     cluster: &'a Cluster<A>,
     node: u64,
+    /// The node's wall clock as it is made (`Sim::wall_on`), which no step moves while its facts are read.
+    now_ms: u64,
 }
 
 impl<A: SimActor> NodeReads for OnThisNode<'_, A> {
     /// The node's own wall clock, skewed as its machine's is, as serve's turn reads `Node::now_ms`.
     fn now_ms(&self) -> u64 {
-        self.cluster
-            .now_on(self.node)
-            .map_or_else(|| self.cluster.elapsed_ms(), |now| now.wall_ms)
+        self.now_ms
     }
     fn view_of(&self, actor: &str) -> Option<View> {
         self.cluster
@@ -1774,6 +1829,8 @@ pub struct Sim<M: MakesMachine> {
     log: Vec<String>,
     /// Every node's outside work, if this run gives it any (`Options::outside`).
     outside_work: node_work::NodesWork,
+    /// The vault each node keeps for its life now, if this run tells its nodes of one (`Options::vault`).
+    vaults: vault::Vaults,
     /// Each app of the run with outside work on a node, by its key prefix, and the doors it declares: as a node's program
     /// starts it, an app it is started with that declares a destination or has modules (`node_task::asks_outside`).
     outside_apps: Vec<(String, Vec<Door>)>,
@@ -1945,6 +2002,7 @@ impl<M: MakesMachine> Sim<M> {
             plant_fired: false,
             log: vec![],
             outside_work: node_work::NodesWork::default(),
+            vaults: vault::Vaults::default(),
             outside_apps: vec![],
             api_hosts: vec![],
             kernel_commit: None,
@@ -2043,6 +2101,14 @@ impl<M: MakesMachine> Sim<M> {
             }
         }
         sim.outside_apps = sim.apps_with_outside_work(&modules);
+        // A node told of a vault it can't make one from does not serve, as serve's `vault_of` refuses to start it.
+        if let Some(at) = &sim.options.vault {
+            let made = match sim.options.root_key {
+                Some(root) => vault::can_be_made(at, root),
+                None => Err("a run with a vault has no root key"),
+            };
+            made.map_err(|why| sim.failure(why.to_owned()))?;
+        }
         // Each name of the cluster's API as serve takes `--api-name`: a host alone, or no node starts.
         for name in &sim.options.api_names {
             let Some(host) = host_alone(name) else {
@@ -2403,7 +2469,10 @@ impl<M: MakesMachine> Sim<M> {
     /// through it: one that ended took the request and its connection with it.
     fn asks_before_a_request(&mut self, node: u64, actor: &str, scenario: &mut impl Scenario) -> Result<bool, Failure> {
         let life = self.cluster.boots(node);
-        let now_ms = self.wall_on(node);
+        // A node with no process by now has ended the life that took the request, and the request went with it.
+        let Some(now_ms) = self.wall_on(node) else {
+            return Ok(false);
+        };
         let asks = self.grants.get(&node).map_or_else(Vec::new, |grants| {
             let mut asks = grants.before_a_request(now_ms);
             if let Ok(running) = mint_running(&runtime_name(actor)) {
@@ -2558,16 +2627,24 @@ impl<M: MakesMachine> Sim<M> {
         }
         let name = runtime_name(actor);
         let has_files = self.door_lists(from, &name, scenario)?;
-        // The door reads its node's own clock, as a real node's reads `Node::now_ms` and a handler here reads its node's.
-        let now_ms = self.wall_on(from);
-        let on_board = |key: &[u8]| self.cluster.board_get(from, key);
-        // The door is the node's, so what it decides under is what that life of the node was started with.
-        let given = self.cluster.given_of(from);
-        let told = match at_the_door::<M>(given.as_ref(), mint_running(&name), (has_files, on_board), body, now_ms) {
-            AtTheDoor::ToTheActor => return self.handed_to_the_actor(from, actor, body, scenario).map(|()| from),
-            AtTheDoor::Answered(reply) => Ok(reply),
-            AtTheDoor::ListingFailed => Err(SendError::NeverRan(NeverRan::NoConnection)),
-            AtTheDoor::Unreadable(why) => Err(SendError::Handler(why.0)),
+        // The door reads its node's own clock, as a real node's reads `Node::now_ms` and a handler here reads its node's. A
+        // node whose process is gone by now decides nothing: its caller hears the connection go, as one whose node died
+        // with its listing out does.
+        let told = match self.wall_on(from) {
+            None => Err(SendError::NeverRan(NeverRan::NoConnection)),
+            Some(now_ms) => {
+                let on_board = |key: &[u8]| self.cluster.board_get(from, key);
+                // The door is the node's, so what it decides under is what that life of the node was started with.
+                let given = self.cluster.given_of(from);
+                match at_the_door::<M>(given.as_ref(), mint_running(&name), (has_files, on_board), body, now_ms) {
+                    AtTheDoor::ToTheActor => {
+                        return self.handed_to_the_actor(from, actor, body, scenario).map(|()| from);
+                    }
+                    AtTheDoor::Answered(reply) => Ok(reply),
+                    AtTheDoor::ListingFailed => Err(SendError::NeverRan(NeverRan::NoConnection)),
+                    AtTheDoor::Unreadable(why) => Err(SendError::Handler(why.0)),
+                }
+            }
         };
         self.next_call += 1;
         let (call, actor, body) = (self.next_call, actor.to_owned(), body.to_vec());
@@ -3241,6 +3318,14 @@ impl<M: MakesMachine> Sim<M> {
     pub fn reading_modules_in(&mut self, modules: ModulesStore) {
         self.modules_store = Some(modules);
     }
+
+    /// The vault this node keeps for its life now, as its program made it (`World::vault`): none if the run keeps none or
+    /// the node is down.
+    #[must_use]
+    pub fn vault(&self, node: u64) -> Option<NodeVault> {
+        self.world().vault(node)
+    }
+
     /// The world as it stands.
     #[must_use]
     pub fn world(&self) -> World<'_> {
@@ -3257,6 +3342,10 @@ impl<M: MakesMachine> Sim<M> {
             seam: self.options.seam,
             outside: self.options.outside.as_ref().map(|work| &work.world),
             kernel_commit: self.kernel_commit.as_ref(),
+            vault: self.options.vault.as_ref(),
+            root_key: self.options.root_key,
+            vaults: &self.vaults,
+            seed: self.seed,
             connections_cut: self.cut_now(),
         }
     }
@@ -4407,11 +4496,16 @@ impl<M: MakesMachine> Sim<M> {
             if self.cluster.mono_ms(node) < life.next_turn_ms {
                 return Ok(false);
             }
+            // A node with no process takes no turn.
+            let Some(now_ms) = self.wall_on(node) else {
+                return Ok(false);
+            };
             life.turn_open = true;
             let board = self.cluster.board_rows(node);
             let facts = OnThisNode {
                 cluster: &self.cluster,
                 node,
+                now_ms,
             };
             let begun = life.turns.begin(&board, &FactsOf(&facts));
             begun.map_err(|why| self.failure(format!("a node's pointers: {why:?}")))?;
@@ -4598,6 +4692,9 @@ impl<M: MakesMachine> Sim<M> {
         if let Some(work) = &self.options.outside {
             work.world.tell_time(self.cluster.elapsed_ms());
         }
+        if let Some(at) = &self.options.vault {
+            at.world.tell_time(self.cluster.elapsed_ms());
+        }
         self.deaths += up.into_iter().filter(|n| !self.cluster.booted(*n)).count() as u64;
         let outputs = self.cluster.take_outputs();
         for output in &outputs {
@@ -4695,7 +4792,11 @@ impl<M: MakesMachine> Sim<M> {
         for node in self.up() {
             let boots = self.cluster.boots(node);
             self.program_of_this_life(node);
-            let (wall_ms, mono_ms) = (self.wall_on(node), self.cluster.mono_ms(node));
+            // A node that lost its process in an earlier node's turn takes none.
+            let Some(wall_ms) = self.wall_on(node) else {
+                continue;
+            };
+            let mono_ms = self.cluster.mono_ms(node);
             let Some(asked) = self
                 .programs
                 .get_mut(&node)
@@ -4829,11 +4930,10 @@ impl<M: MakesMachine> Sim<M> {
         self.cluster.start_node_with(node, Arc::new(held));
     }
     /// This node's own wall clock, skewed as its machine's is, which what a real node runs reads as `Node::now_ms`: its
-    /// door, its start's asks and its following of grants. A node with no process has none, and the cluster's stands in.
-    fn wall_on(&self, node: u64) -> u64 {
-        self.cluster
-            .now_on(node)
-            .map_or_else(|| self.cluster.elapsed_ms(), |now| now.wall_ms)
+    /// door, its start's asks, its following of grants and its pointer turns. It is the node's view's
+    /// (`NodeView::wall_ms`), the one read of it. A node with no process has none, and nothing on it reads one.
+    fn wall_on(&self, node: u64) -> Option<u64> {
+        self.world().node(node).and_then(|view| view.wall_ms())
     }
 
     /// Each node's turn at following its apps' grants, as a real node's program does (`temper_host::grants::NodeGrants`):
@@ -4861,10 +4961,13 @@ impl<M: MakesMachine> Sim<M> {
         // each turn of its pointers (DST-FINDINGS 161): an app the node found as it ran among them, looked for among the
         // actors it holds, each by the runtime's own name, as serve's program lists them.
         for (node, grants) in &self.grants {
-            if self.cluster.booted(*node) && !self.cluster.paused(*node) {
+            if let Some(now_ms) = self.wall_on(*node)
+                && !self.cluster.paused(*node)
+            {
                 let facts = OnThisNode {
                     cluster: &self.cluster,
                     node: *node,
+                    now_ms,
                 };
                 let held = || {
                     let held = FactsOf(&facts).held_under("");
@@ -4952,6 +5055,10 @@ impl<M: MakesMachine> Sim<M> {
             seam: self.options.seam,
             outside: self.options.outside.as_ref().map(|work| &work.world),
             kernel_commit: self.kernel_commit.as_ref(),
+            vault: self.options.vault.as_ref(),
+            root_key: self.options.root_key,
+            vaults: &self.vaults,
+            seed: self.seed,
             connections_cut: self.cut_now(),
         };
         // The library judges every event of every run, a damaged disk's included: it reads no rows from a node

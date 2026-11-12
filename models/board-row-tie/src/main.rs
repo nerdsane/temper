@@ -71,7 +71,9 @@ impl Txn for Rows {
         let under = self.rows.iter().filter(|(key, _)| key.starts_with(prefix) && key.as_slice() >= start);
         Ok(under.take(most).map(|(key, value)| (key.clone(), value.clone())).collect())
     }
-    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) {}
+    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) -> Result<(), MachineError> {
+        Ok(())
+    }
     fn set_timer(&mut self, _name: &str, _deadline_ms: u64, _payload: &[u8], _retries: u32) -> Result<(), MachineError> {
         Ok(())
     }
@@ -120,8 +122,8 @@ impl Txn for OnBoard<'_> {
     fn list(&mut self, prefix: &[u8], start: &[u8], most: usize) -> Result<Vec<Row>, MachineError> {
         self.rows.list(prefix, start, most)
     }
-    fn send(&mut self, to: &str, id: u64, body: Vec<u8>) {
-        self.rows.send(to, id, body);
+    fn send(&mut self, to: &str, id: u64, body: Vec<u8>) -> Result<(), MachineError> {
+        self.rows.send(to, id, body)
     }
     fn set_timer(&mut self, name: &str, deadline_ms: u64, payload: &[u8], retries: u32) -> Result<(), MachineError> {
         self.rows.set_timer(name, deadline_ms, payload, retries)

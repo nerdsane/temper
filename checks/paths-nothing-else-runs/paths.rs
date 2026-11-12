@@ -292,10 +292,7 @@ fn main() -> ExitCode {
     );
     let leaves: [(&str, fn(&mut NothingStored) -> Result<(), MachineError>); 3] = [
         ("a delete", |txn| txn.delete(b"any key")),
-        ("a send", |txn| {
-            txn.send("anyone", 1, Vec::new());
-            Ok(())
-        }),
+        ("a send", |txn| txn.send("anyone", 1, Vec::new())),
         ("a timer cancelled", |txn| txn.cancel_timer("any timer")),
     ];
     for (what, leave) in leaves {
