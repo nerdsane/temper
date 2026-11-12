@@ -746,7 +746,8 @@ impl Run {
                 self.pending_install(Install::Issuer(self.made.len().saturating_sub(1)));
             }
             Install::Issuer(tenant) => {
-                for app in (0..APP_NAMES.len()).filter(|app| *app != PAGER) {
+                // The pager and the keyed app come after the first pass, below, and only there: each is made once.
+                for app in (0..APP_NAMES.len()).filter(|app| *app != PAGER && *app != KEYED) {
                     self.pending_install(Install::App(tenant, app));
                 }
                 if self.first_pass_over {
