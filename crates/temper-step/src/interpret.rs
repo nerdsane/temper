@@ -1,15 +1,3 @@
-//! The one step: what an expression means, and what one action does (S-VERIFY-05, C-01).
-//!
-//! This file holds the one `match` that gives the IR's kinds their meaning, [`cedar_form`] says what those of a
-//! policy statement's condition mean in Cedar's forms, and [`reads_and_writes`] says what an app's moves read and
-//! write, by where its kinds put each expression. It runs over any
-//! [`ValueSide`]: the runtime, the simulator and the explorer pass values through `one_move::step`, and
-//! the prover calls [`transition`] and [`evaluate`] with solver terms. A guard, an effect and a follow-on
-//! all read the records as they were before the move, so the next records are one expression.
-//!
-//! A timer's wait is the one thing read later: it is read as the move leaves its record, since a first
-//! move arms a timer on a record that did not exist before it.
-
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
@@ -39,17 +27,14 @@ pub mod reads_and_writes;
 
 /*@ verus! { @*/
 
-/// One actor's records: per record type, a map from each id to its record.
 pub type Tables<T> = BTreeMap<Name, T>;
 
-/// One thing a binder holds, with what the binders around it hold.
 struct Binding<'a, T> {
     name: &'a Name,
     value: T,
     outer: Option<&'a Binding<'a, T>>,
 }
 
-/// What an expression may read where it sits.
 pub struct Frame<'a, T> {
     app: &'a App,
     tables: &'a Tables<T>,
@@ -143,7 +128,6 @@ impl<'a, T> Frame<'a, T> {
     }
     @*/
 
-    /// `Expr::Table` reads `tables`, and nothing else can be read until a method below adds it.
     pub fn over(app: &'a App, tables: &'a Tables<T>) -> Self /*@ named fresh @*/
     /*@
         ensures
@@ -164,7 +148,6 @@ impl<'a, T> Frame<'a, T> {
         }
     }
 
-    /// `Expr::This` reads this record, and a child's id is made from this id.
     pub fn reading_this(self, this: &'a T, id: &'a T) -> Self /*@ named it_reads @*/
     /*@
         ensures
@@ -182,8 +165,6 @@ impl<'a, T> Frame<'a, T> {
         }
     }
 
-    /// A first move's frame: no record yet for `Expr::This` to read, and the id the move makes it under, which is what
-    /// its make's id reads as its own id (S-IR-02, decision 164 (s)).
     pub fn reading_own_id(self, id: &'a T) -> Self /*@ named it_reads @*/
     /*@
         ensures
@@ -199,7 +180,6 @@ impl<'a, T> Frame<'a, T> {
         }
     }
 
-    /// `Expr::NextTable` reads these tables: a step rule's records after the move.
     pub fn reading_next(self, next_tables: &'a Tables<T>) -> Self /*@ named it_reads @*/
     /*@
         ensures
@@ -694,7 +674,6 @@ pub closed spec fn means<S: ValueSide>(
 }
 @*/
 
-/// A copy of a term, which is that term.
 fn copy_of<S: ValueSide>(one: &S::Term) -> S::Term /*@ named copy @*/
 /*@
     requires
@@ -736,7 +715,6 @@ impl<'a, T> Frame<'a, T> {
     }
 }
 
-/// The record type of this table, if this is a table.
 fn record_of_table(table: &Expr) -> Option<&Name> /*@ named found @*/
 /*@
     ensures
@@ -777,7 +755,6 @@ fn record_of_table(table: &Expr) -> Option<&Name> /*@ named found @*/
     }
 }
 
-/// The record type of the table these are the keys of, if they are.
 fn record_of_keys(keys: &Expr) -> Option<&Name> /*@ named found @*/
 /*@
     ensures
@@ -829,7 +806,6 @@ fn record_of_keys(keys: &Expr) -> Option<&Name> /*@ named found @*/
     }
 }
 
-/// The value of one expression, with this many levels for it: past them it stops.
 pub fn evaluate<S: ValueSide>(
     side: &mut S,
     expr: &Expr,
@@ -860,12 +836,10 @@ pub fn evaluate<S: ValueSide>(
             Some(this) => Ok(copy_of::<S>(this)),
             None => Err(StepError::NoRecordHere),
         },
-        // The move's own record's id, as the frame holds it: what a make's id may read.
         Expr::OwnId => match frame.this_id {
             Some(id) => Ok(copy_of::<S>(id)),
             None => Err(StepError::NoRecordHere),
         },
-        // The record whose message this move takes, as the kernel hands it (decision 191 (j)).
         Expr::Sender => side.sender(),
         Expr::Table(record) => match table_of(frame.tables, record) {
             Ok(table) => Ok(copy_of::<S>(table)),
@@ -900,7 +874,6 @@ pub fn evaluate<S: ValueSide>(
             unary(side, *op, &one)
         }
         Expr::Binary(BinaryOp::ChildId, one, two) => {
-            // A child's parent, said as the move's own record, is that record's id.
             let first = match &**one {
                 Expr::This => match frame.this_id {
                     Some(id) => copy_of::<S>(id),
@@ -941,7 +914,6 @@ pub fn evaluate<S: ValueSide>(
         }
         Expr::Binary(BinaryOp::Implies, one, two) => {
             let first = evaluate(side, one, frame, below.child())?;
-            // What `implies` has settled by its first side, its second never runs for.
             let second = side.choose(
                 &first,
                 |side: &mut S| -> Step<S::Term> /*@ named chosen @*/
@@ -1014,8 +986,6 @@ pub fn evaluate<S: ValueSide>(
             let second = evaluate(side, two, frame, below.child())?;
             binary(side, *op, &first, &second)
         }
-        // `and` and `or` stop at the first item that settles them, so a later item that would stop the
-        // run does not run for a value an earlier one ruled out.
         Expr::Many(ManyOp::And, items) => {
             let mut all = side.literal(&Value::Bool(true))?;
             for item in /*@ it: @*/ items.iter()
@@ -1232,8 +1202,6 @@ pub fn evaluate<S: ValueSide>(
         },
         Expr::Match { on, arms } => {
             let on = evaluate(side, on, frame, below.child())?;
-            // From the last arm back: an arm's own variant runs its body, and any other leaves what the
-            // arms after it gave. So only the arm a value takes runs over values.
             let mut later: Step<S::Term> = side.no_matching_arm();
             for arm in /*@ it: @*/ arms.iter().rev()
             /*@
@@ -1389,7 +1357,6 @@ pub fn evaluate<S: ValueSide>(
     }
 }
 
-/// What each field of a record means, under its name.
 pub(crate) fn fields_of<S: ValueSide>(
     side: &mut S,
     fields: &SortedMap<Name, Expr>,
@@ -1480,7 +1447,6 @@ fn unary<S: ValueSide>(side: &mut S, op: UnaryOp, one: &S::Term) -> Step<S::Term
     }
 }
 
-/// An operator on both its sides. `second` is, for `implies`, the choice its first side made.
 fn binary<S: ValueSide>(side: &mut S, op: BinaryOp, first: &S::Term, second: &S::Term) -> Step<S::Term> /*@ named made @*/
 /*@
     requires
@@ -1539,43 +1505,25 @@ fn cron_next<S: ValueSide>(side: &mut S, timer: &Timer, after: &S::Term) -> Step
 
 /*@ } @*/
 
-// ---- one action ----
-
 /*@ data { @*/
 
-/// Why a move is refused. A refused move changes nothing, and each of these says why in the app's terms.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
-    /// The app has no such action.
     UndeclaredAction,
-    /// An initial action on a record that exists.
     RecordExists,
-    /// An action on an existing record, and it is not there.
     NoSuchRecord,
-    /// The record's status is none this action may start from.
     WrongStatus,
-    /// A guard's condition is false.
     Guard { sentence: Sentence },
-    /// An effect names a child of the entity group that is not there.
     NoSuchChild { record: Name },
-    /// An effect spawns a child that is already there.
     ChildExists { record: Name },
-    /// The next records would break this rule (S-VERIFY-06).
     RuleBroken { rule: Name, sentence: Sentence },
-    /// This rule could not be read on the next records, and a rule nobody could read is not a rule that
-    /// held.
     RuleUnreadable { rule: Name, why: StepError },
-    /// One of the action's declared effects could not be applied, and this names it (S-COMMIT-02).
     EffectCannotApply { effect: Name },
-    /// What the action asks of the record, or a guard, could not be evaluated.
     CouldNotRun(StepError),
 }
 
-/// What a move leaves for after its commit: nothing here has run (S-WORK-08). The commit holds it, and
-/// each one ends in a typed outcome on its own path (S-WORK-09).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Planned<T> {
-    /// A later move on the same actor: on its own record, or on this child.
     Intent {
         action: Name,
         on: Option<(Name, T)>,
@@ -1621,14 +1569,10 @@ pub enum Planned<T> {
         budget: Option<T>,
         paths: OutcomePaths,
     },
-    /// A value of a unique key this commit gave up, on its way to the actor that holds it (S-COMMIT-04). The kernel
-    /// makes this beside what the step left, and no action declares it, so no step plans one and it takes no path.
     GiveUp {
         to: T,
         slot: Vec<u8>,
     },
-    /// A record of another type made by a message to the id the sender gave, as an id of that type, whose actor its
-    /// type and id name (decision 146). Made if missing, a refusal for a record that is there takes the applied path.
     Make {
         action: Name,
         to: T,
@@ -1636,9 +1580,6 @@ pub enum Planned<T> {
         paths: OutcomePaths,
         if_missing: bool,
     },
-    /// A make that left its id to the kernel, by the type it makes (decisions 174 and 191 (p)). The sender's commit stores
-    /// it so, beside that make's key, and its id is the one that stored key mints, so every holder that reads the commit
-    /// sends the make to one record, of the type the commit stored (S-COMMIT-05).
     MakeMinted {
         record: Name,
         action: Name,
@@ -1648,18 +1589,14 @@ pub enum Planned<T> {
     },
 }
 
-/// What one action did: the actor's next tables, which records it wrote, and what it left for later.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Transition<T> {
     pub next: Tables<T>,
     pub written: Vec<(Name, T)>,
     pub follow_ons: Vec<Planned<T>>,
-    /// What the step itself leaves of each timer declared on a status of the move's own type, which no follow-on
-    /// names: an arming where the move enters that status, a cancel where it leaves it (S-WORK-01).
     pub status_timers: Vec<Planned<T>>,
 }
 
-/// A move either happens or is refused.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Decided<T> {
     Applied(Transition<T>),
@@ -2798,14 +2735,10 @@ fn stop_short<T>(refusal: Refusal) -> Step<Decided<T>> /*@ named stopped @*/
     Ok(Decided::Refused(refusal))
 }
 
-/// What stops the step when a declared effect can't go on: over values [`one_move`](crate::one_move) refuses
-/// the move by this name, and over solver terms it stays what stopped the formula.
 fn cannot_apply(effect: &Name) -> StepError {
     StepError::EffectCannotApply { effect: effect.clone() }
 }
 
-/// A first record of a type: its declared initial values and the commit's time as both stamps. Effects
-/// then fill what has no initial value, and the loader refuses a first move that leaves one out.
 fn blank_record<S: ValueSide>(
     side: &mut S,
     record: &Record,
@@ -2845,7 +2778,6 @@ fn blank_record<S: ValueSide>(
     side.stamped(&made, Stamp::Updated, now)
 }
 
-/// What an effect and a follow-on read of the move they are of.
 struct OnMove<'m, 'f, T> {
     app: &'m App,
     action: &'m Action,
@@ -2854,7 +2786,6 @@ struct OnMove<'m, 'f, T> {
     depth: &'m Below,
 }
 
-/// A move's writes as they build up: the next tables, and which records they touched.
 struct Writes<'a, S: ValueSide> {
     next: Tables<S::Term>,
     written: Vec<(Name, S::Term)>,
@@ -2952,7 +2883,6 @@ impl<S: ValueSide> Writes<'_, S> {
     }
 }
 
-/// Is this record's status one of these?
 fn starts_from<S: ValueSide>(side: &mut S, record: &Record, this: &S::Term, from: &[Name]) -> Step<S::Term> /*@ named may @*/
 /*@
     ensures
@@ -2997,9 +2927,6 @@ fn starts_from<S: ValueSide>(side: &mut S, record: &Record, this: &S::Term, from
     Ok(may_start)
 }
 
-/// The one step of one action on one record, with this many levels for each expression. It checks where the action
-/// may start and its guard, and computes the next records and the follow-ons. The rules are `rule_checks`', on what
-/// this returns.
 pub fn transition<S: ValueSide>(
     side: &mut S,
     app: &App,
@@ -3242,9 +3169,6 @@ pub fn transition<S: ValueSide>(
         }
     }
     let mut follow_ons = Vec::new();
-    // Whether the follow-on at hand is one the move leaves: exactly when no condition stands right before it, or the
-    // `WhenLeft` that does names the status the move leaves its record in, or the `WhenHolds` that does reads a value
-    // that holds its variant.
     let mut kept = true;
     for follow_on in /*@ it: @*/ action.follow_ons.iter()
     /*@
@@ -3307,7 +3231,6 @@ pub fn transition<S: ValueSide>(
                 let condition = left_in(side, record, action, statuses.as_slice(), &id, &writes.next)?;
                 kept = side.follows(&condition)?;
             }
-            // Read on the records before the move, as the follow-on after it reads its own expressions.
             FollowOn::WhenHolds { of, variant } => {
                 let Ok(value) = evaluate(side, of, &frame, depth.child()) else {
                     return Err(cannot_apply(follow_on_named(follow_on, action)));
@@ -3345,8 +3268,6 @@ pub fn transition<S: ValueSide>(
         }
     }
     @*/
-    // What the move leaves of each timer on a status of its own type is the step's own to work out, from the status its
-    // record was in and the one the move leaves it in (S-WORK-01).
     let status_timers = status_plans(side, &on, record, &this, &exists, &writes.next)?;
     /*@
     proof {
@@ -3367,7 +3288,6 @@ pub fn transition<S: ValueSide>(
     }))
 }
 
-/// What names a follow-on that could not be planned: where it goes, or the action that declares it.
 fn follow_on_named<'a>(follow_on: &'a FollowOn, action: &'a Action) -> &'a Name {
     match follow_on {
         FollowOn::Intent { action, .. } | FollowOn::Message { action, .. } => action,
@@ -3376,13 +3296,10 @@ fn follow_on_named<'a>(follow_on: &'a FollowOn, action: &'a Action) -> &'a Name 
         FollowOn::OutsideCall { destination, .. } => destination,
         FollowOn::ModuleCall { module, .. } => module,
         FollowOn::Make { record, .. } => record,
-        // A change of a grant goes nowhere of its own, nor does a condition, so the action that declares it says which.
         FollowOn::Grant(_) | FollowOn::WhenLeft { .. } | FollowOn::WhenHolds { .. } => &action.name,
     }
 }
 
-/// Whether the move leaves its own record in one of these statuses: its status on what the move leaves, in the set of
-/// them, as a term.
 fn left_in<S: ValueSide>(
     side: &mut S,
     record: &Record,
@@ -3428,7 +3345,6 @@ fn left_in<S: ValueSide>(
     side.contains(&set, &left)
 }
 
-/// Whether the move's own record was in this status before the move, as a term: there, and in it.
 fn was_in<S: ValueSide>(
     side: &mut S,
     action: &Action,
@@ -3471,7 +3387,6 @@ fn was_in<S: ValueSide>(
     )
 }
 
-/// Whether the move leaves its own record in this status, as a term.
 fn is_left_in<S: ValueSide>(
     side: &mut S,
     record: &Record,
@@ -3494,7 +3409,6 @@ fn is_left_in<S: ValueSide>(
     side.is_variant(&left, status)
 }
 
-/// The status a timer is declared on, when it is declared on a status of this action's own type.
 fn status_of_its_own<'a>(timer: &'a Timer, action: &Action) -> Option<&'a Name> /*@ named found @*/
 /*@
     ensures
@@ -3514,10 +3428,6 @@ fn status_of_its_own<'a>(timer: &'a Timer, action: &Action) -> Option<&'a Name> 
     }
 }
 
-/// What the move leaves of each timer the app declares on a status of the move's own type, in the order the app declares
-/// them: an arming where the move enters that status, then a cancel where it leaves it, each as `follows` keeps it, and
-/// nothing of any other timer (S-WORK-01, decision 191 (p) item 4). No follow-on names such a timer, so this is the
-/// only way one is armed or cancelled.
 fn status_plans<S: ValueSide>(
     side: &mut S,
     on: &OnMove<'_, '_, S::Term>,
@@ -3574,7 +3484,6 @@ fn status_plans<S: ValueSide>(
             /*@ let ghost no_then = no; @*/
             /*@ let ghost none_then = none; @*/
             /*@ proof { assert(no_then == none_then); } @*/
-            // In it now and not before.
             let Ok(enters) = side.choose(
                 &was,
                 |_side: &mut S| -> Step<S::Term> /*@ named chosen @*/
@@ -3594,7 +3503,6 @@ fn status_plans<S: ValueSide>(
             ) else {
                 return Err(cannot_apply(&timer.name));
             };
-            // In it before and not now.
             let Ok(leaves) = side.choose(
                 &was,
                 |_side: &mut S| -> Step<S::Term> /*@ named chosen @*/
@@ -3752,7 +3660,6 @@ fn optional<S: ValueSide>(
     }
 }
 
-/// A follow-on as data, with its expressions read on the records before the move.
 fn plan<S: ValueSide>(
     side: &mut S,
     on: &OnMove<'_, '_, S::Term>,
@@ -3789,8 +3696,6 @@ fn plan<S: ValueSide>(
                 input: fields_of(side, input, frame, depth)?,
             }
         }
-        // A message moves the record of its move's record type that its id names, so the id it goes to is of that type
-        // (S-IR-05, decision 191 (o)).
         FollowOn::Message {
             record,
             action: target,
@@ -3855,7 +3760,6 @@ fn plan<S: ValueSide>(
             paths,
             if_missing,
         } => match given {
-            // The maker's own id, typed, as an id of the type it makes: no text is parsed here (decision 191 (p)).
             Some(given) => {
                 let own = evaluate(side, given, frame, depth.child())?;
                 Planned::Make {
@@ -3866,7 +3770,6 @@ fn plan<S: ValueSide>(
                     if_missing: *if_missing,
                 }
             }
-            // The kernel mints it at the sender's commit, from what keys this make (decision 174).
             None => Planned::MakeMinted {
                 record: record.clone(),
                 action: target.clone(),
@@ -3875,7 +3778,6 @@ fn plan<S: ValueSide>(
                 if_missing: *if_missing,
             },
         },
-        // A condition on the follow-on after it is the step's own to read, and plans nothing.
         FollowOn::WhenLeft { .. } | FollowOn::WhenHolds { .. } => {
             return Err(StepError::WrongType {
                 operation: "a condition on a follow-on, which plans nothing",
@@ -3884,7 +3786,6 @@ fn plan<S: ValueSide>(
     })
 }
 
-/// When a timer armed by this move comes due, from the commit's time.
 fn timer_due<S: ValueSide>(
     side: &mut S,
     app: &App,
@@ -3905,7 +3806,6 @@ fn timer_due<S: ValueSide>(
 {
     let now = side.now()?;
     match &timer.when {
-        // A status's wait is read as a delay's, on what the move that enters the status leaves.
         TimerWhen::Wait { after } | TimerWhen::WhileIn { after, .. } => {
             let own = if timer.record.same(&action.record) {
                 Some(side.get(table_of(next, &action.record)?, id)?)
@@ -3925,11 +3825,6 @@ fn timer_due<S: ValueSide>(
 
 /*@ } @*/
 
-// ---- what the loader reads of a condition ----
-
-/// The parts a condition is made of by a connective, each with whether its being true counts against the whole:
-/// what `not` holds and what `implies` is given do, and the rest stand as they are. Nothing for any other
-/// condition. What the connectives mean is the step's, so the loader's checks ask here (S-AUTH-08).
 pub fn connective_parts(expr: &Expr) -> Option<Vec<(&Expr, bool)>> {
     if let Expr::Unary(UnaryOp::Not, inner) = expr {
         return Some(alloc::vec![(inner.as_ref(), true)]);
@@ -3943,9 +3838,6 @@ pub fn connective_parts(expr: &Expr) -> Option<Vec<(&Expr, bool)>> {
     None
 }
 
-// ---- what the explorer reads of an app ----
-
-/// Does this read the commit's time anywhere?
 #[must_use]
 pub fn reads_commit_time(expr: &Expr) -> bool {
     let mut pending = alloc::vec![expr];
@@ -3958,7 +3850,6 @@ pub fn reads_commit_time(expr: &Expr) -> bool {
     false
 }
 
-/// Each literal this expression compares something with, for what a search tries as an input (S-VERIFY-04).
 pub fn compared_literals(expr: &Expr) -> Vec<&Value> {
     let mut literals = Vec::new();
     let mut pending = alloc::vec![expr];
@@ -3985,8 +3876,6 @@ pub fn compared_literals(expr: &Expr) -> Vec<&Value> {
     literals
 }
 
-/// Each literal member of a set or a list this expression asks whether something is in, written as a literal set or
-/// list or made of literals, so the vacuity search gives an input from a named set its members (S-VERIFY-10).
 pub fn set_members(expr: &Expr) -> Vec<&Value> {
     let mut members = Vec::new();
     let mut pending = alloc::vec![expr];
@@ -4011,7 +3900,6 @@ pub fn set_members(expr: &Expr) -> Vec<&Value> {
     members
 }
 
-/// The type of each table this expression goes through by its ids, once for each time it does (S-VERIFY-04).
 pub fn tables_gone_through(expr: &Expr) -> Vec<&Name> {
     let mut tables = Vec::new();
     let mut pending = alloc::vec![expr];
@@ -4026,8 +3914,6 @@ pub fn tables_gone_through(expr: &Expr) -> Vec<&Name> {
     tables
 }
 
-/// The tables a count on this side of a comparison goes through: of a set or a list, or a fold, so that it grows with
-/// the records a search holds.
 pub fn tables_counted(side: &Expr) -> Vec<&Name> {
     let mut tables = Vec::new();
     let mut pending = alloc::vec![side];
@@ -4073,7 +3959,6 @@ pub fn tables_counted(side: &Expr) -> Vec<&Name> {
     tables
 }
 
-/// The whole number this expression is, if the spec writes it as one.
 fn literal_int(expr: &Expr) -> Option<&Int> {
     match expr {
         Expr::Literal(Value::Int(number)) => Some(number),
@@ -4110,9 +3995,6 @@ fn literal_int(expr: &Expr) -> Option<&Int> {
     }
 }
 
-/// How many records of each type this expression takes to break, past what it names: a count of them it compares with
-/// a number takes one more than that number, on either side and under any comparison, up to what a search could reach,
-/// and a table it goes through N times at once takes N, one for each thing it can tell apart (S-VERIFY-04).
 pub fn records_it_takes(expr: &Expr) -> Vec<(&Name, usize)> {
     let mut takes = Vec::new();
     let mut pending = alloc::vec![expr];
@@ -4153,9 +4035,6 @@ pub fn records_it_takes(expr: &Expr) -> Vec<(&Name, usize)> {
     takes
 }
 
-/// For each follow-on a move of this action may plan, in order, whether it happens only on a condition: whether a
-/// `WhenLeft` or a `WhenHolds` stands right before it. A run over solver terms keeps each such one and notes its
-/// condition in order, so this says which of what it planned that condition is for.
 pub fn planned_on_a_condition(action: &Action) -> Vec<bool> {
     let mut each = Vec::new();
     let mut after_a_condition = false;
@@ -4179,7 +4058,6 @@ pub fn planned_on_a_condition(action: &Action) -> Vec<bool> {
     each
 }
 
-/// The action of each intent, each message and each make this action sends, by its record type and its name.
 pub fn actions_it_sends_to(action: &Action) -> Vec<(&Name, &Name)> {
     let sends = action.follow_ons.iter().filter_map(|follow_on| match follow_on {
         FollowOn::Intent { action: sent, on, .. } => Some((on_record(action, on), sent)),
@@ -4196,7 +4074,6 @@ pub fn actions_it_sends_to(action: &Action) -> Vec<(&Name, &Name)> {
     sends.collect()
 }
 
-/// The action of each message this action sends to the id in this input key, by its record type and its name.
 pub fn actions_it_sends_to_input<'a>(action: &'a Action, key: &Name) -> Vec<(&'a Name, &'a Name)> {
     let sends = action.follow_ons.iter().filter_map(|follow_on| match follow_on {
         FollowOn::Message {
@@ -4220,16 +4097,12 @@ pub fn actions_it_sends_to_input<'a>(action: &'a Action, key: &Name) -> Vec<(&'a
     sends.collect()
 }
 
-/// One name of its app a follow-on leaves work for: an action an intent or a message moves, or that an outcome path of
-/// a message or a call goes to, or a timer it arms. A version that comes after must still hold each.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FollowOnName<'a> {
-    /// An action, by its record type and its name.
     Action(&'a Name, &'a Name),
     Timer(&'a Name),
 }
 
-/// The record type an intent moves: the action's own, or a child's.
 fn on_record<'a>(action: &'a Action, on: &'a Target) -> &'a Name {
     match on {
         Target::This => &action.record,
@@ -4237,11 +4110,6 @@ fn on_record<'a>(action: &'a Action, on: &'a Target) -> &'a Name {
     }
 }
 
-/// What this follow-on names of its app, in the order it names them: an intent's action, a message's or a make's action
-/// and then its paths, a call's paths, an armed timer. A follow-on to another app, a timer's cancel and a grant name none,
-/// nor does a condition on the follow-on after it, which the step reads in the move's commit and no work holds after it.
-/// Each path is an action of the record type of `sender`, the action that declares the follow-on, since it moves the
-/// record that action moved.
 pub fn names_of_a_follow_on<'a>(sender: &'a Action, follow_on: &'a FollowOn) -> Vec<FollowOnName<'a>> {
     let mut named = Vec::new();
     match follow_on {
@@ -4268,7 +4136,6 @@ pub fn names_of_a_follow_on<'a>(sender: &'a Action, follow_on: &'a FollowOn) -> 
     named
 }
 
-/// The actions an outcome's paths go to: applied, failed, unknown, refused, each of the sender's record type.
 fn name_the_paths<'a>(record: &'a Name, paths: &'a OutcomePaths, named: &mut Vec<FollowOnName<'a>>) {
     let each = [&paths.applied, &paths.failed, &paths.unknown, &paths.refused];
     named.extend(

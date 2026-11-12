@@ -121,7 +121,7 @@ pub fn owner_gives<M: MakesMachine, S: Scenario>(
     grants: Vec<GrantAsked>,
 ) -> Result<Result<(), String>, Failure> {
     let formed = |asked: &ControlRequest| asked.to_bytes().map_err(|why| format!("no form: {why:?}"));
-    let first = ControlRequest::first_owner(0, owner.id().clone()).map_err(|why| format!("{why:?}"));
+    let first = ControlRequest::maker(0, owner.id().clone()).map_err(|why| format!("{why:?}"));
     let mut asks = vec![("the first owner".to_owned(), first)];
     for (count, grant) in grants.into_iter().enumerate() {
         let what = format!("{:?} to {}", grant.gives, grant.holder.as_str());
