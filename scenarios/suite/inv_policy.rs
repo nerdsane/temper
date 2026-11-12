@@ -779,8 +779,73 @@ const LEDGER: Table = Table {
     guards: &[("settle", "An entry settles when its time comes.")],
 };
 
+/// The waits' moves: the five a caller asks, and the one its timer on Waiting fires as whoever moved it there.
+const WAIT_MOVES: &[&str] = &["open", "poke", "settle", "reopen", "close", "lapse"];
+/// The waits' one statement of moves, in `checks/status-timers/waits.qnt`'s module `waits` (its other is of reads).
+const WAITS_STATEMENT: &str =
+    "waits' first statement: Permit CallerPerson MovesOf Wait [open, poke, settle, reopen, close, lapse] when Always";
+
+/// The waits (`scenarios/suite/apps/waits.qnt`, checks/status-timers/waits.qnt's authored text).
+const WAITS: Table = Table {
+    name: "waits",
+    loaded: apps::waits,
+    rows: &[
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Any,
+            actions: WAIT_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: WAITS_STATEMENT,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Any,
+            actions: WAIT_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_AGENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Any,
+            actions: WAIT_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_APP,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Any,
+            actions: WAIT_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_PLATFORM,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Any,
+            actions: WAIT_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_ONE,
+        },
+    ],
+    passes: &[Passes {
+        actions: WAIT_MOVES,
+        by: PassBy::Kind(CallerKind::Person),
+        on_condition: false,
+    }],
+    guards: &[("lapse", "A wait lapses only by its timer.")],
+};
+
 /// Every fixture bundle's table.
-const TABLES: [&Table; 5] = [&COUNTER, &RELAY, &PAGER, &LEDGER, &GUARDED];
+const TABLES: [&Table; 6] = [&COUNTER, &RELAY, &PAGER, &LEDGER, &GUARDED, &WAITS];
 
 /// A table, with the bundle the storm loads it as.
 struct Bundle {

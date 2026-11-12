@@ -138,6 +138,8 @@ fn is_authored(module: &Indexed<'_>) -> bool {
     !module.is_library
 }
 
+/// Whether a module call's input, as its contract takes it, holds the own id only as it is: as the whole input, or as one
+/// whole field of the record it is (decision 193 (a)).
 fn own_id_only_as_it_is(input: &Ir) -> bool {
     if matches!(input, Ir::OwnId) {
         return true;
@@ -2008,13 +2010,22 @@ impl<'p, 'a> Reading<'p, 'a> {
             },
             "RunModule" => {
                 let named = self.literal_name(module, payload, "mod")?;
-                let read = self.reading_own_id(|reading| value_of_field(reading, "input"));
-                let input = if let Ok(input) = &read
-                    && own_id_only_as_it_is(&input.expr)
+                // The own id is judged in what the module is given, the input as its contract takes it (decision
+                // 193 (a), DST findings 195): where the record's Ask is a sum, that is the payload of the variant.
+                let taken = match self.reading_own_id(|reading| value_of_field(reading, "input")) {
+                    Ok(input) => {
+                        let span = self.literal_field(module, payload, "input")?.span;
+                        let taken = self.input_as_its_contract_takes(module, &named, input.expr, span)?;
+                        Ok(taken)
+                    }
+                    Err(refused) => Err(refused),
+                };
+                let input = if let Ok(input) = &taken
+                    && own_id_only_as_it_is(input)
                 {
-                    input.expr.clone()
+                    input.clone()
                 } else {
-                    match (value_of_field(self, "input"), read) {
+                    match (value_of_field(self, "input"), taken) {
                         (Err(refused), _) | (Ok(_), Err(refused)) => return Err(refused),
                         (Ok(_), Ok(_)) => {
                             let span = self.literal_field(module, payload, "input")?.span;
@@ -2022,8 +2033,6 @@ impl<'p, 'a> Reading<'p, 'a> {
                         }
                     }
                 };
-                let span = self.literal_field(module, payload, "input")?.span;
-                let input = self.input_as_its_contract_takes(module, &named, input, span)?;
                 FollowOn::ModuleCall {
                     module: named,
                     input,

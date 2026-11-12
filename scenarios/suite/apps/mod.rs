@@ -1,11 +1,12 @@
 //! The apps a storm loads, each through production's one loader as an author's file is: the counter
 //! checks/admission-binary runs through admission (a keyed write on one record, `bump`, among its moves, and a rule),
-//! the suite's own relay (relay.qnt: a message to the record its input names) and its pager (pager.qnt: a move that asks
-//! a calling module's run, pager.rs, of two door calls). Each of a storm's tenants installs one of each through the
-//! front, under the verdict the real admission program journals on it, which is held beside it (`counter.verdict`,
-//! `relay.verdict`, `pager.verdict`), with what admission compiled of each module it names (`pager.artefact`, hex as
-//! admission writes it), and which checks/85-suite-verdicts-are-admissions holds to what admission journals now, as
-//! production reads it, so no solver and no compiler runs in a storm. A node reads a bundle it was not started with,
+//! the suite's own relay (relay.qnt: a message to the record its input names), its pager (pager.qnt: a move that asks
+//! a calling module's run, pager.rs, of two door calls), and the waits of checks/49-status-timers (a timer declared on
+//! a status, which the step arms and cancels, decision 191 (p) item 4). Each of a storm's tenants installs one of each
+//! through the front, under the verdict the real admission program journals on it, which is held beside it
+//! (`counter.verdict`, `relay.verdict`, `pager.verdict`, `waits.verdict`), with what admission compiled of each module
+//! it names (`pager.artefact`, hex as admission writes it), and which checks/85-suite-verdicts-are-admissions holds to
+//! what admission journals now, as production reads it, so no solver and no compiler runs in a storm. A node reads a bundle it was not started with,
 //! and its modules, from what admission journaled for that app, as temper-serve's program reads its store. The ledger
 //! (ledger.qnt), whose policy turns on a role and a state, loads the same way for inv_policy's table; the storm installs
 //! it once its grant step does. A written schedule may install one more the same way, a guarded counter (guarded.qnt: a
@@ -53,6 +54,11 @@ const LEDGER_VERDICT: &str = include_str!("ledger.verdict");
 const GUARDED: &str = include_str!("guarded.qnt");
 /// What the real admission program journals on the guarded counter's bundle.
 const GUARDED_VERDICT: &str = include_str!("guarded.verdict");
+/// The waits' text: the authored part of checks/status-timers/waits.qnt, its marked part left for the generator as
+/// relay.qnt's is, which checks/49-status-timers holds byte for byte to that file's.
+const WAITS: &str = include_str!("waits.qnt");
+/// What the real admission program journals on the waits' bundle.
+const WAITS_VERDICT: &str = include_str!("waits.verdict");
 
 /// An app a storm can install, as the one loader made it, with what admission journals on it.
 pub struct Loaded {
@@ -76,6 +82,11 @@ pub fn counter() -> Result<Loaded, String> {
 /// The relay, through the real generator and the one loader.
 pub fn relay() -> Result<Loaded, String> {
     loaded(("relay.qnt", RELAY), &[], (RELAY_VERDICT, &[]))
+}
+
+/// The waits, through the real generator and the one loader.
+pub fn waits() -> Result<Loaded, String> {
+    loaded(("waits.qnt", WAITS), &[], (WAITS_VERDICT, &[]))
 }
 
 /// The pager and its module's source, one bundle, through the real generator and the one loader.
@@ -273,9 +284,35 @@ impl Place {
 /// app's policy may refuse.
 #[must_use]
 pub fn caller(tenant: u128, kind: CallerKind) -> Principal {
-    let id = OpaqueId::new(format!("{}-of-t{tenant}", kind_word(kind)));
-    let person = matches!(kind, CallerKind::Person | CallerKind::AgentForPerson).then(|| id.clone());
-    Principal::verified(kind, id, person)
+    caller_as(tenant, kind, 0)
+}
+
+/// The same, as one of the tenant's people by number: person 0 is its apps' maker. The number goes in the caller's id,
+/// so a request carries whose it is to a node's front (`person_in`), which signs it in as that person. An agent acts
+/// for that person, whose id is not its own (S-AUTH-08: it holds that person's grants and none by its own id).
+#[must_use]
+pub fn caller_as(tenant: u128, kind: CallerKind, person: usize) -> Principal {
+    let id = OpaqueId::new(format!("{}-{person}-of-t{tenant}", kind_word(kind)));
+    let acts_for = match kind {
+        CallerKind::Person => Some(id.clone()),
+        CallerKind::AgentForPerson => Some(OpaqueId::new(format!(
+            "{}-{person}-of-t{tenant}",
+            kind_word(CallerKind::Person)
+        ))),
+        CallerKind::App | CallerKind::Anonymous | CallerKind::Platform => None,
+    };
+    Principal::verified(kind, id, acts_for)
+}
+
+/// Which of its tenant's people a caller `caller_as` made is: 0, its apps' maker, for any other id.
+#[must_use]
+pub fn person_in(principal: &Principal) -> usize {
+    let id = principal.id().as_str();
+    let number = id
+        .split_once('-')
+        .and_then(|(_, rest)| rest.split_once("-of-"))
+        .map(|(number, _)| number);
+    number.and_then(|number| number.parse().ok()).unwrap_or(0)
 }
 
 /// A word for a kind of caller, in its id.

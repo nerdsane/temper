@@ -28,18 +28,31 @@
 //!   owner record names holds each at most once, where any receipt for it says, and not at all if it was told refused
 //!   or failed, and two receipts never name one position.
 //!
+//! - A wait settled before its timer. On the waits fixture (scenarios/suite/apps/waits.qnt), not the counter: a person
+//!   opens a wait, which the step arms its status's timer for (S-WORK-01), and settles it, a move out of Waiting that
+//!   cancels that arming, before the arming is due; then the seed's own steps, its faults on, run the clock past the
+//!   old arming's due time by a lease and the widest skew. That a settle came before the due time, its commit
+//!   cancelling the arming the open made, is the race; with either told anything but committed, or the settle late, it
+//!   was not placed. The one thing it can break: a fire of the cancelled arming (S-WORK-02: a fire applies only while
+//!   its arming is live), which `fires_only_live_armings` judges at every step and this says again of each log of the
+//!   wait at its end. The storm's own draw reached this on no seed (the plant run at 1f6337fec: of 46 seeds to the
+//!   run's end, 28 waits opened and none was settled before its timer), and the seed's report line (`note: ...
+//!   judged:`) counts the settle as a move out of the timed status before its timer.
+//!
 //! It names no SPEC promise until a plant registered for it shows it can fail (run/unit-notes/new-dst-design.md); what
-//! each holds is S-COMMIT-03's.
+//! each of the counter's holds is S-COMMIT-03's, and what the wait's holds is S-WORK-02's.
 use super::apps::{self, Place};
 use super::invariant::ServedLog;
 use super::storm::Run;
 use crate::Ending;
 use crate::client::{Asked, To};
 use temper_ir::kinds::principal::CallerKind;
-use temper_kernel::commit::CommitKey;
+use temper_ir::values::{Name, Time, Value};
+use temper_kernel::commit::{CommitKey, CommitRecord};
 use temper_kernel::outcome::WriteOutcome;
 use temper_kernel::served::ServedMachine;
 use temper_sim::{DRIVE_STEPS, Failure, IoId, Request, Schedule, Sim, Step, StoreKind, WIDEST_SKEW_MS};
+use temper_step::Planned;
 
 /// How many of the holder's upload requests reach the bucket before it stops, each as likely: a schedule draw.
 const UPLOAD_LANDED: [usize; 4] = [0, 1, 2, 3];
@@ -478,6 +491,210 @@ fn two_writes_to_one_record_at_once(run: &mut Run, seed: u64, counter: &str) -> 
     Ok(())
 }
 
+/// The waits fixture's record type, and the timer its step arms on Waiting (scenarios/suite/apps/waits.qnt).
+const WAIT: &str = "Wait";
+const LAPSING: &str = "lapsing";
+
+/// Where the waits a schedule moves are: the first waits app the storm's setup installed through the front.
+fn waits_place(run: &Run) -> Option<Place> {
+    run.places.iter().find_map(|tenant| tenant.waits)
+}
+
+/// A move of this wait by a person of its tenant, under this key: each of the waits' moves takes no input.
+fn wait_move(run: &Run, seed: u64, wait: &str, action: &str, key: &str) -> Result<Request, Failure> {
+    let Some(place) = waits_place(run) else {
+        return Err(failed(
+            run,
+            seed,
+            "nothing tested: the storm's setup installed no waits through the front to place a race on".to_owned(),
+        ));
+    };
+    let principal = apps::caller(place.tenant, CallerKind::Person);
+    apps::a_move(place, (WAIT, wait), (action, vec![]), principal, key).map_err(|why| failed(run, seed, why))
+}
+
+/// Each node's log of this actor, of the nodes that serve one now.
+fn logs_of(run: &Run, seed: u64, actor: &str) -> Result<Vec<(u64, ServedLog)>, Failure> {
+    let read = run.observed(|seen| {
+        let mut logs = vec![];
+        for node in seen.nodes() {
+            if let Some(log) = seen.log(node, actor)? {
+                logs.push((node, log));
+            }
+        }
+        Ok::<_, String>(logs)
+    });
+    read.map_err(|why| failed(run, seed, why))
+}
+
+/// A time as milliseconds, if it reads as a count of them.
+fn ms_of(time: &Time) -> Option<u64> {
+    time.0.small().and_then(|ms| u64::try_from(ms).ok())
+}
+
+/// The commit under this key, of the one log of the wait that holds it once at the position its receipt named.
+fn committed_at<'a>(logs: &'a [(u64, ServedLog)], key: &str, position: u64) -> Option<&'a CommitRecord> {
+    logs.iter().find_map(|(_, log)| {
+        let keyed = keyed_in(log, key);
+        (keyed == [position])
+            .then(|| {
+                log.iter()
+                    .map(|(_, commit)| commit)
+                    .find(|commit| commit.position == position)
+            })
+            .flatten()
+    })
+}
+
+/// What a wait's move was told, if it was told it committed: the position its receipt names.
+fn committed(said: Option<&WriteOutcome>) -> Option<u64> {
+    match said {
+        Some(WriteOutcome::Committed { receipt }) => Some(receipt.position),
+        _ => None,
+    }
+}
+
+/// Each wait a try of this run moved, by the try, as the schedule names it.
+fn wait_named(at: usize) -> String {
+    format!("w-settled-{at}")
+}
+
+/// Each wait the tries up to this one moved, asked once more (a poke, which a wait no longer waiting refuses) until a
+/// node that holds it serves its log, up to `TRIES` asks of each, as a caller asks again: the schedule runs on under its
+/// faults past its last ask, so a node that decided a wait's moves may be gone by its end, and a log no node shows
+/// judges nothing (`grants_reach_in_time` holds each answered move to a look that reads it). Returns this try's wait's
+/// logs as the nodes that serve one show them then.
+fn shown_again(run: &mut Run, seed: u64, place: Place, at: usize) -> Result<Vec<(u64, ServedLog)>, Missed> {
+    let mut logs = vec![];
+    for one in 0..=at {
+        let wait = wait_named(one);
+        let actor = place.record(WAIT, &wait);
+        let look = wait_move(run, seed, &wait, "poke", &format!("{wait}-look"))?;
+        for _ in 0..TRIES {
+            run.ask(To::Any, &look)?;
+            let held = run.sim.world().owner(&actor).and_then(|(holder, _)| holder);
+            logs = logs_of(run, seed, &actor)?;
+            if held.is_some_and(|holder| logs.iter().any(|(node, _)| *node == holder)) {
+                break;
+            }
+        }
+    }
+    Ok(logs)
+}
+
+fn settled_before_its_timer(run: &mut Run, seed: u64, at: usize) -> Tried {
+    let wait = &wait_named(at);
+    let Some(place) = waits_place(run) else {
+        return Err(Missed::Placing(failed(
+            run,
+            seed,
+            "the storm's setup installed no waits: nothing tested".to_owned(),
+        )));
+    };
+    let actor = place.record(WAIT, wait);
+    let lapsing = Name::parse(LAPSING).map_err(|why| failed(run, seed, format!("{LAPSING}: {why:?}")))?;
+    let placing = |run: &Run, said: String| Missed::Placing(failed(run, seed, format!("{said}: nothing tested")));
+    let (open_key, settle_key) = (format!("{wait}-open"), format!("{wait}-settle"));
+    let open = wait_move(run, seed, wait, "open", &open_key)?;
+    let opened = told(&run.ask(To::Any, &open)?);
+    let Some(armed_at) = committed(opened.as_ref()) else {
+        return Err(placing(run, format!("{wait}'s open was told {opened:?}")));
+    };
+    // The arming the open made, as the log that holds the open serves it: its due time.
+    let logs = logs_of(run, seed, &actor)?;
+    let due = committed_at(&logs, &open_key, armed_at).and_then(|commit| {
+        commit.follow_ons.iter().find_map(|one| match one {
+            Planned::ArmTimer {
+                timer,
+                at: Value::Time(at),
+                ..
+            } if *timer == lapsing => ms_of(at),
+            _ => None,
+        })
+    });
+    let Some(due) = due else {
+        return Err(placing(
+            run,
+            format!("no log of {wait} holds its open at {armed_at} arming {LAPSING}"),
+        ));
+    };
+    let settle = wait_move(run, seed, wait, "settle", &settle_key)?;
+    let settled = told(&run.ask(To::Any, &settle)?);
+    let Some(settled_at) = committed(settled.as_ref()) else {
+        return Err(placing(run, format!("{wait}'s settle was told {settled:?}")));
+    };
+    // The race: the settle committed before the arming was due, and its commit cancels it.
+    let logs = logs_of(run, seed, &actor)?;
+    let Some(commit) = committed_at(&logs, &settle_key, settled_at) else {
+        return Err(placing(
+            run,
+            format!("no log of {wait} holds its settle once at {settled_at}"),
+        ));
+    };
+    let cancels = commit
+        .follow_ons
+        .iter()
+        .any(|one| matches!(one, Planned::CancelTimer { timer } if *timer == lapsing));
+    let when = ms_of(&commit.commit_time);
+    if !cancels || when.is_none_or(|when| when >= due) {
+        let said = format!(
+            "{wait}'s settle at {settled_at}, at {when:?}, cancels {LAPSING}: {cancels}, and the open's arming is due at \
+             {due}"
+        );
+        return Err(placing(run, said));
+    }
+    // The seed's own steps, its faults on, until the clock with no skew is past the old arming's due time by a lease and
+    // the widest skew: by then a holder whose clock is that far behind has had a lease to deliver it.
+    let past = due.saturating_add(WIDEST_SKEW_MS).saturating_add(run.sim.lease_ms());
+    for _ in 0..DRIVE_STEPS {
+        if run.sim.world().wall_ms() >= past {
+            break;
+        }
+        run.steps(1)?;
+    }
+    if run.sim.world().wall_ms() < past {
+        let said = format!("the run's clock was not past {past} after {DRIVE_STEPS} of the seed's steps");
+        return Err(Missed::Unjudged(failed(run, seed, format!("{said}: nothing tested"))));
+    }
+    // What the race can break, said of each log of the wait as far as its settle: a fire of the arming the settle
+    // cancelled. With none that far, what it holds can't be read.
+    let logs = shown_again(run, seed, place, at)?;
+    if !logs
+        .iter()
+        .any(|(_, log)| log.iter().any(|(_, commit)| commit.position >= settled_at))
+    {
+        let said = format!("no node serves {wait}'s log as far as its settle at {settled_at} at the end");
+        return Err(Missed::Unjudged(failed(run, seed, format!("{said}: nothing tested"))));
+    }
+    for (node, log) in logs {
+        let fired = log
+            .iter()
+            .map(|(_, commit)| commit)
+            .find(|commit| commit.fired.as_ref() == Some(&lapsing) && commit.caused_by == Some(armed_at));
+        if let Some(fire) = fired {
+            let said = format!(
+                "node {node}'s log of {wait} holds a fire of the arming of {LAPSING} its open made at {armed_at}, at \
+                 {}, which its settle at {settled_at} had cancelled",
+                fire.position
+            );
+            return Err(Missed::Broke(failed(run, seed, said)));
+        }
+    }
+    Ok(())
+}
+
+pub fn a_wait_settled_before_its_timer(seed: u64) -> Ending {
+    let mut run = match Run::start(seed) {
+        Ok(run) => run,
+        Err(ending) => return ending,
+    };
+    // Its apps come in through the front, as the storm's do, under the same faults, until it has waits to race on.
+    if let Err(failure) = run.set_up_the_waits() {
+        return run.ended(Some(failure));
+    }
+    tried(run, |run, at| settled_before_its_timer(run, seed, at))
+}
+
 pub fn two_writes_to_one_record_from_two_nodes_at_once(seed: u64) -> Ending {
     scheduled(seed, "two", two_writes_to_one_record_at_once)
 }
@@ -501,9 +718,14 @@ fn scheduled(seed: u64, name: &str, schedule: fn(&mut Run, u64, &str) -> Tried) 
     if let Err(failure) = run.set_up_a_counter() {
         return run.ended(Some(failure));
     }
+    tried(run, |run, at| schedule(run, seed, &format!("c-{name}-{at}")))
+}
+
+/// A schedule placed on a fresh record until it is reached or `TRIES` have missed, and the run's end.
+fn tried(mut run: Run, mut schedule: impl FnMut(&mut Run, usize) -> Tried) -> Ending {
     let mut missed = vec![];
     for at in 0..TRIES {
-        match schedule(&mut run, seed, &format!("c-{name}-{at}")) {
+        match schedule(&mut run, at) {
             Ok(()) => return run.ended(None),
             Err(Missed::Broke(failure) | Missed::Unjudged(failure)) => return run.ended(Some(failure)),
             Err(Missed::Placing(failure)) => missed.push(failure),

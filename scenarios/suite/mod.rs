@@ -16,6 +16,7 @@ mod inv_modules;
 mod inv_no_gap;
 mod inv_no_panic;
 mod inv_policy;
+mod inv_status_timers;
 mod inv_tenant;
 mod inv_timers_messages;
 mod inv_vault;
@@ -54,6 +55,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_start_waits_for_its_apps_grants",
         run: a_start_waits_for_its_apps_grants,
+    },
+    Entry {
+        name: "a_wait_settled_before_its_timer",
+        run: schedules::a_wait_settled_before_its_timer,
     },
 ];
 
