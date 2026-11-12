@@ -656,6 +656,7 @@ impl Run {
         };
         let options = Options {
             steps: STEPS,
+            seam: true,
             outside: Some(OutsideWork {
                 world: outside.clone(),
                 doors: doors(),

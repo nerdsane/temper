@@ -119,6 +119,9 @@ pub fn every() -> Vec<Box<dyn Invariant>> {
         Box::new(super::inv_tenant::NoTenantCrossed::default()),
         Box::new(super::inv_policy::PolicyHolds::default()),
         Box::new(super::inv_durable::LaterAnswersSeeAReceipt::default()),
+        Box::new(super::inv_modules::DoorCallsJournaledOnce::default()),
+        Box::new(super::inv_modules::EachCallEndsOnce::default()),
+        Box::new(super::inv_modules::SendsOnceAJournaledStart::default()),
     ]
 }
 
@@ -472,6 +475,13 @@ impl<'a> Observed<'a> {
         self.world.disk_damaged(node)
     }
 
+    /// Every whole request the outside world's services read, in the order they read them: what each service's own log
+    /// would show of what reached it, below the I/O boundary (`World::outside_heard`). None in a run with no outside world.
+    #[must_use]
+    pub fn outside_heard(&self) -> Vec<temper_sim::outside::Heard> {
+        self.world.outside_heard()
+    }
+
     /// The key a log keeps the commit at this position under.
     #[must_use]
     pub fn log_key(position: u64) -> Vec<u8> {
@@ -590,8 +600,6 @@ pub struct Snapshot {
     /// Each actor a client asked of, with its rows as the bucket's files rebuilt them when this was taken, for the
     /// audit's look after the quiet phase (audit.rs).
     rebuilt: BTreeMap<String, BucketRows>,
-    /// Which of `heard` are a storm move's own asks whose caller the front told nothing (`Judge::told_nothing`).
-    told_nothing: Vec<usize>,
     wall_ms: u64,
     /// The run's seed, the transition it was taken at, and the run's trace so far, for a failure it shows.
     pub seed: u64,
@@ -605,20 +613,6 @@ impl Snapshot {
     pub fn holding_the_bucket(mut self, rebuilt: BTreeMap<String, BucketRows>) -> Self {
         self.rebuilt = rebuilt;
         self
-    }
-
-    /// The same, knowing which of its finished asks are a storm move's own whose caller the front told nothing
-    /// (`Judge::told_nothing`), by their places in what the client heard.
-    #[must_use]
-    pub fn told_nothing(mut self, at: Vec<usize>) -> Self {
-        self.told_nothing = at;
-        self
-    }
-
-    /// Which of its finished asks are a storm move's own whose caller the front told nothing.
-    #[must_use]
-    pub fn told_nothing_at(&self) -> &[usize] {
-        &self.told_nothing
     }
 
     /// This actor's rows as the bucket's files rebuilt them when this was taken: an error for an actor it read nothing
@@ -694,7 +688,6 @@ impl Snapshot {
             each_node,
             stored,
             rebuilt: BTreeMap::new(),
-            told_nothing: vec![],
             actors: seen.actors().to_vec(),
             heard: seen.heard.clone(),
             asking: seen.asking.to_vec(),

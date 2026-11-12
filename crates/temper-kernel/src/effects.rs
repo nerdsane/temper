@@ -30,7 +30,7 @@ use crate::MachineError;
 use crate::commit::CommitRecord;
 use crate::keys::hex_of;
 use crate::log::{Reader, put_bytes, put_count, put_text, read_value, write_value};
-use crate::module_call::ModuleEnded;
+use crate::module_call::{DoorHeard, DoorRequest, ModuleEnded, read_place};
 
 /// The name of an actor's one wake-up behind pending work on the seam (S-WORK-01). It is no name a timer an app
 /// declares could have, since a declared name holds no `-`.
@@ -342,6 +342,18 @@ pub enum EffectAsk {
         ended: ModuleEnded,
         instructions: Count,
     },
+    /// The run of a calling module keyed so asks for its door call at this place, under this holder's epoch, having run
+    /// this many instructions. It answers with a [`crate::module_call::DoorGoAhead`]: the reply its journal holds there,
+    /// the go-ahead for a start it journals now, or a stop (S-MODULE-11).
+    DoorCall {
+        key: String,
+        place: u32,
+        request: DoorRequest,
+        epoch: u64,
+        instructions: Count,
+    },
+    /// That door call ended. It answers with what the journal holds of it then, which the module is handed.
+    DoorEnded { key: String, place: u32, heard: DoorHeard },
 }
 
 fn put_input(input: &[(String, Value)], out: &mut Vec<u8>) -> Result<(), InputError> {
@@ -461,6 +473,26 @@ impl EffectAsk {
                 ended.put(&mut out)?;
                 put_number(instructions.0, &mut out);
             }
+            Self::DoorCall {
+                key,
+                place,
+                request,
+                epoch,
+                instructions,
+            } => {
+                out.push(b'd');
+                put_text(key, &mut out)?;
+                put_number(u64::from(*place), &mut out);
+                request.put(&mut out)?;
+                put_number(*epoch, &mut out);
+                put_number(instructions.0, &mut out);
+            }
+            Self::DoorEnded { key, place, heard } => {
+                out.push(b'f');
+                put_text(key, &mut out)?;
+                put_number(u64::from(*place), &mut out);
+                heard.put(&mut out)?;
+            }
         }
         Ok(out)
     }
@@ -503,6 +535,18 @@ impl EffectAsk {
                 module: reader.name()?,
                 ended: ModuleEnded::read(&mut reader)?,
                 instructions: Count(reader.number()?),
+            },
+            b'd' => Self::DoorCall {
+                key: reader.text()?,
+                place: read_place(&mut reader)?,
+                request: DoorRequest::read(&mut reader)?,
+                epoch: reader.number()?,
+                instructions: Count(reader.number()?),
+            },
+            b'f' => Self::DoorEnded {
+                key: reader.text()?,
+                place: read_place(&mut reader)?,
+                heard: DoorHeard::read(&mut reader)?,
             },
             _ => {
                 return Err(InputError::Malformed {

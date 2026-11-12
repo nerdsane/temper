@@ -8,6 +8,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use temper_ir::errors::{InputError, LimitReached};
+use temper_ir::hash::sha256;
 use temper_ir::json::{from_json, json_from_text};
 use temper_ir::kinds::App;
 use temper_ir::kinds::BundleLimit;
@@ -16,15 +17,17 @@ use temper_ir::kinds::module::ModuleContract;
 use temper_ir::kinds::principal::Principal;
 use temper_ir::limits::{
     Bytes, Count, DepthLeft, EFFECT_WAKE_AFTER, MODULE_CALL_INPUT_CEILING, MODULE_CALL_INSTRUCTIONS_CEILING,
-    MODULE_CALL_MEMORY_CEILING, MODULE_RUN_CALLS_CEILING, RECURSION,
+    MODULE_CALL_MEMORY_CEILING, MODULE_REPLY_JOURNALED, MODULE_RUN_CALLS_CEILING, Milliseconds, RECURSION,
 };
 use temper_ir::schema::InputSource;
 use temper_ir::values::{Name, OpaqueId, Type, Value};
 
 use temper_step::Planned;
 
+use crate::MachineError;
 use crate::commit::CommitRecord;
-use crate::log::{Reader, put_count, put_text, read_value, write_value};
+use crate::effects::{effect_key_text, effect_step_key};
+use crate::log::{Reader, feed, put_bytes, put_count, put_text, read_value, write_value};
 use crate::outcome::ReadOutcome;
 
 /// What one call of a module runs under: what its bundle declares, and never more than the operator's ceiling. A
@@ -87,6 +90,12 @@ pub enum FailedCall {
     /// The component has no such call, or its call does not take these inputs: what admission refuses, kept out of a
     /// node's way all the same, or an input the interface can't carry.
     CouldNotCall,
+    /// A calling module's run asked for a door call past its contract's most calls, so it ended with no result, its earlier
+    /// calls' effects standing (S-MODULE-09).
+    PastMostCalls,
+    /// A calling module's run, run again from its first line, asked at a place a call whose request differs from the one
+    /// its journal holds there, so it ended with nothing sent (S-MODULE-11).
+    RequestDiffered,
 }
 
 /// What a commit journals of how one module call came out. Replay reads this and runs nothing (S-COMMIT-05).
@@ -142,7 +151,371 @@ pub enum InputRefusedFor {
     OverInputLimit(LimitReached),
 }
 
+/// How a calling module's door call asks, the kernel's one form for every calling module (S-MODULE-02).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DoorMethod {
+    Get,
+    Head,
+    Post,
+    Put,
+    Patch,
+    Delete,
+}
+
+/// One door call a calling module's run makes, as the module asked it: a destination its contract declares, and below that
+/// destination's fixed prefix, the rest of the path and the query, the headers and the body. It holds no secret, since a
+/// module can't read one, and the door attaches a destination's key by its declared place (S-DOOR-10).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DoorRequest {
+    pub destination: Name,
+    pub method: DoorMethod,
+    pub path: String,
+    pub headers: Vec<(String, String)>,
+    pub body: String,
+}
+
+/// What the door's function returns to a calling module, as the run's journal holds it, and a replay hands back by place
+/// (S-MODULE-11). A status of 0 says there was no answer to read one from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DoorReply {
+    /// A 2xx, with its body as text.
+    Answered { status: u16, body: String },
+    /// Any other answer, or a 2xx whose body is not text or is past what a journal holds.
+    Failed { status: u16 },
+    /// The door refused it, so nothing left on the hop it names, or its destination is not one its contract declares.
+    Refused,
+    /// What it did there is not known: the connection broke, the deadline came first, or the life that sent it is gone.
+    Unknown,
+}
+
+/// How a door call ended, as the node that sent it heard it. The body is undecoded here, so the machine is what first reads
+/// it, and what it journals is what the module gets.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DoorHeard {
+    Answered { status: u16, body: Vec<u8> },
+    Failed { status: u16 },
+    Refused,
+    Unknown,
+}
+
+/// What a commit journals of a calling module's run's door calls, each named by the run's stored key and its place, the
+/// ordinal of its door call in the run (S-MODULE-11).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DoorEntry {
+    /// The call at this place starts under this holder's epoch, its request's digest journaled before it is sent. The gated
+    /// reply to this commit is its node's go-ahead, and only that node sends it, once.
+    Started {
+        key: String,
+        place: u32,
+        digest: Vec<u8>,
+        epoch: u64,
+    },
+    /// That call ended, and the module is handed this.
+    Ended { key: String, place: u32, reply: DoorReply },
+}
+
 /*@ } @*/
+
+impl DoorMethod {
+    /// The method's word, as HTTP says it.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Get => "GET",
+            Self::Head => "HEAD",
+            Self::Post => "POST",
+            Self::Put => "PUT",
+            Self::Patch => "PATCH",
+            Self::Delete => "DELETE",
+        }
+    }
+
+    /// Every method, in the order the door's function's variant lists them.
+    pub const ALL: [Self; 6] = [Self::Get, Self::Head, Self::Post, Self::Put, Self::Patch, Self::Delete];
+
+    const fn tag(self) -> u8 {
+        match self {
+            Self::Get => b'g',
+            Self::Head => b'h',
+            Self::Post => b'p',
+            Self::Put => b'u',
+            Self::Patch => b'a',
+            Self::Delete => b'd',
+        }
+    }
+
+    fn from_tag(tag: u8) -> Result<Self, InputError> {
+        Self::ALL
+            .into_iter()
+            .find(|one| one.tag() == tag)
+            .ok_or(InputError::Malformed {
+                reading: "a door call's method",
+            })
+    }
+}
+
+impl DoorRequest {
+    pub(crate) fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
+        put_text(self.destination.as_str(), out)?;
+        out.push(self.method.tag());
+        put_text(&self.path, out)?;
+        put_count(self.headers.len(), out);
+        for (header, value) in &self.headers {
+            put_text(header, out)?;
+            put_text(value, out)?;
+        }
+        put_text(&self.body, out)
+    }
+
+    pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
+        let destination = reader.name()?;
+        let method = DoorMethod::from_tag(reader.byte()?)?;
+        let path = reader.text()?;
+        let mut headers = Vec::new();
+        for _ in 0..reader.number()? {
+            headers.push((reader.text()?, reader.text()?));
+        }
+        Ok(Self {
+            destination,
+            method,
+            path,
+            headers,
+            body: reader.text()?,
+        })
+    }
+
+    /// What the journal holds of this request: a digest of all of it, each part framed so two can't read as one. A
+    /// request holds no secret, so nothing here needs a handle in a secret's place.
+    pub fn digest(&self) -> Vec<u8> {
+        let mut fed = Vec::new();
+        feed(self.destination.as_str().as_bytes(), &mut fed);
+        feed(self.method.word().as_bytes(), &mut fed);
+        feed(self.path.as_bytes(), &mut fed);
+        for (header, value) in &self.headers {
+            feed(header.as_bytes(), &mut fed);
+            feed(value.as_bytes(), &mut fed);
+        }
+        feed(self.body.as_bytes(), &mut fed);
+        sha256(&fed).0.to_vec()
+    }
+}
+
+impl DoorReply {
+    /// The same end as its node would have heard it, which is how a journal spells it.
+    fn as_heard(&self) -> DoorHeard {
+        match self {
+            Self::Answered { status, body } => DoorHeard::Answered {
+                status: *status,
+                body: body.as_bytes().to_vec(),
+            },
+            Self::Failed { status } => DoorHeard::Failed { status: *status },
+            Self::Refused => DoorHeard::Refused,
+            Self::Unknown => DoorHeard::Unknown,
+        }
+    }
+
+    pub(crate) fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
+        self.as_heard().put(out)
+    }
+
+    pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
+        Ok(match DoorHeard::read(reader)? {
+            DoorHeard::Answered { status, body } => Self::Answered {
+                status,
+                body: String::from_utf8(body).map_err(|_| InputError::Malformed {
+                    reading: "a door call's reply as text",
+                })?,
+            },
+            DoorHeard::Failed { status } => Self::Failed { status },
+            DoorHeard::Refused => Self::Refused,
+            DoorHeard::Unknown => Self::Unknown,
+        })
+    }
+}
+
+impl DoorHeard {
+    pub(crate) fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
+        match self {
+            Self::Answered { status, body } => {
+                out.push(b'a');
+                temper_ir::encoding::write_u64(u64::from(*status), out);
+                put_bytes(body, out)?;
+            }
+            Self::Failed { status } => {
+                out.push(b'f');
+                temper_ir::encoding::write_u64(u64::from(*status), out);
+            }
+            Self::Refused => out.push(b'r'),
+            Self::Unknown => out.push(b'u'),
+        }
+        Ok(())
+    }
+
+    pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
+        let status = |reader: &mut Reader<'_>| {
+            u16::try_from(reader.number()?).map_err(|_| InputError::Malformed {
+                reading: "a door call's status",
+            })
+        };
+        Ok(match reader.byte()? {
+            b'a' => Self::Answered {
+                status: status(reader)?,
+                body: reader.bytes()?,
+            },
+            b'f' => Self::Failed {
+                status: status(reader)?,
+            },
+            b'r' => Self::Refused,
+            b'u' => Self::Unknown,
+            _ => {
+                return Err(InputError::Malformed {
+                    reading: "how a door call was heard to end",
+                });
+            }
+        })
+    }
+
+    /// What the module is handed of this: an answer's body as text, within what a journal holds of one reply (C-04). A
+    /// body that is not text, or is longer, is a typed failure under its status.
+    pub fn as_the_module_reads_it(self) -> DoorReply {
+        match self {
+            Self::Answered { status, body } => {
+                let length = u64::try_from(body.len()).unwrap_or(u64::MAX);
+                let fits = MODULE_REPLY_JOURNALED.within(Bytes(length)).is_ok();
+                match String::from_utf8(body) {
+                    Ok(body) if fits => DoorReply::Answered { status, body },
+                    Ok(_) | Err(_) => DoorReply::Failed { status },
+                }
+            }
+            Self::Failed { status } => DoorReply::Failed { status },
+            Self::Refused => DoorReply::Refused,
+            Self::Unknown => DoorReply::Unknown,
+        }
+    }
+}
+
+/// The kernel said a run is not to go on: it has ended, or it is not this holder's. The host drops its instance, and what
+/// the run came to is what the journal says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RunStopped;
+
+/// Writes what a commit row holds of its door calls.
+/// The key a run's door call at this place goes out under, as its idempotency key, at every node and on every replay: the
+/// run's own stored key and the place, never worked out from anything else (S-MODULE-11, S-WORK-07). What a destination
+/// is sent and what an observer of it reads name a call by this.
+pub fn door_call_key(run: &str, place: u32) -> Result<String, InputError> {
+    Ok(effect_key_text(&effect_step_key(run, b'k', place)?))
+}
+
+pub(crate) fn put_door_journal(journal: &[DoorEntry], out: &mut Vec<u8>) -> Result<(), InputError> {
+    put_count(journal.len(), out);
+    for entry in journal {
+        match entry {
+            DoorEntry::Started {
+                key,
+                place,
+                digest,
+                epoch,
+            } => {
+                out.push(b's');
+                put_text(key, out)?;
+                temper_ir::encoding::write_u64(u64::from(*place), out);
+                put_bytes(digest, out)?;
+                temper_ir::encoding::write_u64(*epoch, out);
+            }
+            DoorEntry::Ended { key, place, reply } => {
+                out.push(b'e');
+                put_text(key, out)?;
+                temper_ir::encoding::write_u64(u64::from(*place), out);
+                reply.put(out)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A door call's place, as a row or an ask holds it.
+pub(crate) fn read_place(reader: &mut Reader<'_>) -> Result<u32, InputError> {
+    u32::try_from(reader.number()?).map_err(|_| InputError::Malformed {
+        reading: "a door call's place",
+    })
+}
+
+/// Reads the form [`put_door_journal`] writes.
+pub(crate) fn read_door_journal(reader: &mut Reader<'_>) -> Result<Vec<DoorEntry>, InputError> {
+    let mut journal = Vec::new();
+    for _ in 0..reader.number()? {
+        journal.push(match reader.byte()? {
+            b's' => DoorEntry::Started {
+                key: reader.text()?,
+                place: read_place(reader)?,
+                digest: reader.bytes()?,
+                epoch: reader.number()?,
+            },
+            b'e' => DoorEntry::Ended {
+                key: reader.text()?,
+                place: read_place(reader)?,
+                reply: DoorReply::read(reader)?,
+            },
+            _ => {
+                return Err(InputError::Malformed {
+                    reading: "what a commit journals of a door call",
+                });
+            }
+        });
+    }
+    Ok(journal)
+}
+
+/// The answer to a run's door call ask, [`crate::effects::EffectAsk::DoorCall`] or
+/// [`crate::effects::EffectAsk::DoorEnded`], which only a gate let go.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DoorGoAhead {
+    /// Hand the module this, as the run's journal holds it.
+    Reply(DoorReply),
+    /// The call's start is journaled: this node may send it, once, under this key, held to this deadline.
+    Send { key: String, deadline: Milliseconds },
+    /// The run is not to go on: it has ended, or it is not this holder's.
+    Stop,
+}
+
+impl DoorGoAhead {
+    pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
+        let mut out = Vec::new();
+        match self {
+            Self::Reply(reply) => {
+                out.push(b'r');
+                reply.put(&mut out)?;
+            }
+            Self::Send { key, deadline } => {
+                out.push(b's');
+                put_text(key, &mut out)?;
+                temper_ir::encoding::write_u64(deadline.0, &mut out);
+            }
+            Self::Stop => out.push(b'x'),
+        }
+        Ok(out)
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
+        let mut reader = Reader::over(bytes);
+        let go = match reader.byte()? {
+            b'r' => Self::Reply(DoorReply::read(&mut reader)?),
+            b's' => Self::Send {
+                key: reader.text()?,
+                deadline: Milliseconds(reader.number()?),
+            },
+            b'x' => Self::Stop,
+            _ => {
+                return Err(InputError::Malformed {
+                    reading: "a door call's go-ahead",
+                }
+                .into());
+            }
+        };
+        reader.finished()?;
+        Ok(go)
+    }
+}
 
 const fn failed_tag(failed: FailedCall) -> u8 {
     match failed {
@@ -152,6 +525,8 @@ const fn failed_tag(failed: FailedCall) -> u8 {
         FailedCall::PastDeadline => b'd',
         FailedCall::AnswerDidNotDecode => b'a',
         FailedCall::CouldNotCall => b'c',
+        FailedCall::PastMostCalls => b'p',
+        FailedCall::RequestDiffered => b'x',
     }
 }
 
@@ -163,6 +538,8 @@ fn failed_from_tag(tag: u8) -> Result<FailedCall, InputError> {
         b'd' => Ok(FailedCall::PastDeadline),
         b'a' => Ok(FailedCall::AnswerDidNotDecode),
         b'c' => Ok(FailedCall::CouldNotCall),
+        b'p' => Ok(FailedCall::PastMostCalls),
+        b'x' => Ok(FailedCall::RequestDiffered),
         _ => Err(InputError::Malformed {
             reading: "how a module call failed",
         }),
@@ -291,6 +668,15 @@ pub(crate) struct WaitingCall {
     pub(crate) position: u64,
     /// The time of that commit, or of the outcome before it, from when its wake-up counts.
     moved_at: u64,
+    /// For a calling module's run, each door call its journal holds, by place.
+    pub(crate) door: Vec<DoorPlace>,
+}
+
+/// What a run's journal holds of one door call: its request's digest, and its reply once it ended.
+#[derive(Clone, Debug)]
+pub(crate) struct DoorPlace {
+    pub(crate) digest: Vec<u8>,
+    pub(crate) reply: Option<DoorReply>,
 }
 
 /// The calls of a log with no outcome yet, in the order their commits ask them. Only the first is in flight.
@@ -329,6 +715,37 @@ impl CallsSoFar {
             );
         }
         self.journal(&commit.module_journal, time);
+        self.door_calls(&commit.door_journal, time);
+    }
+
+    /// Folds in what a commit at this time journals of a run's door calls. A start goes at the next place and an end at a
+    /// place with a start and no end, so the journal of a run reads one way whatever order its asks came in.
+    pub(crate) fn door_calls(&mut self, entries: &[DoorEntry], time: u64) {
+        for entry in entries {
+            let key = match entry {
+                DoorEntry::Started { key, .. } | DoorEntry::Ended { key, .. } => key,
+            };
+            let Some(run) = self.waiting.iter_mut().find(|one| one.asked.key == *key) else {
+                continue;
+            };
+            match entry {
+                DoorEntry::Started { place, digest, .. } => {
+                    if usize::try_from(*place).is_ok_and(|place| place == run.door.len()) {
+                        run.door.push(DoorPlace {
+                            digest: digest.clone(),
+                            reply: None,
+                        });
+                    }
+                }
+                DoorEntry::Ended { place, reply, .. } => {
+                    let at = usize::try_from(*place).ok().and_then(|place| run.door.get_mut(place));
+                    if let Some(at) = at.filter(|at| at.reply.is_none()) {
+                        at.reply = Some(reply.clone());
+                    }
+                }
+            }
+            run.moved_at = time;
+        }
     }
 
     /// Folds in these entries of a commit at this time. Each ends its call, and what comes next starts its wait now.
@@ -373,6 +790,7 @@ impl CallsSoFar {
                 trace_context: trace_context.to_vec(),
                 position,
                 moved_at: time,
+                door: Vec::new(),
             });
         }
     }

@@ -16,8 +16,9 @@
 //!   lag, and a take may have come between. A write breaks it only if the table refuses it under every one, and a
 //!   refusal only if the table permits it under every one. So a write by a caller no grant the client asked for gave
 //!   the role breaks it, and a refusal of a move only a role permits is never judged here: whether a grant reached the
-//!   node in time is S-POLICY-04's, which inv_grants holds for the moves its client heard. An agent's roles are its
-//!   person's (decision 134), which this file doesn't work out, so an agent may have held any role.
+//!   node in time is S-POLICY-04's, which inv_grants holds for the moves its client heard. An agent acting for a
+//!   person holds that person's grants and none by its own id (S-AUTH-08, S-POLICY-03, decision 134), so its roles are
+//!   read from the grants the client asked for naming that person.
 //! - The record's state: a commit's, the record as the log's commits before it left it. A refusal a client heard
 //!   doesn't say how far the log had come (Sesh, decision 99), so its record may have stood in any state from the log
 //!   as the last look before its ask saw it to the log as served now, and it is judged under each.
@@ -396,6 +397,77 @@ const RELAY: Table = Table {
     ],
 };
 
+/// The pager's page's moves.
+const PAGE_MOVES: &[&str] = &["ask", "ask_again", "took", "call_failed", "call_refused"];
+/// The pager's one statement of moves, in `scenarios/suite/apps/pager.qnt`'s module `pager` (its other is of reads,
+/// which no move is).
+const PAGER_STATEMENT: &str = "pager's first statement: Permit CallerPerson MovesOf Page [ask, ask_again, took, call_failed, call_refused] when Always";
+/// What the pager's answer moves' guards say: only the module's answer ends a page's call.
+const ONLY_THE_ANSWER: &str = "Only the module's answer ends it.";
+
+/// The pager (`scenarios/suite/apps/pager.qnt`).
+const PAGER: Table = Table {
+    name: "pager",
+    loaded: apps::pager,
+    rows: &[
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Any,
+            actions: PAGE_MOVES,
+            record: "Page",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: PAGER_STATEMENT,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Any,
+            actions: PAGE_MOVES,
+            record: "Page",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_AGENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Any,
+            actions: PAGE_MOVES,
+            record: "Page",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_APP,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Any,
+            actions: PAGE_MOVES,
+            record: "Page",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_PLATFORM,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Any,
+            actions: PAGE_MOVES,
+            record: "Page",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_ONE,
+        },
+    ],
+    passes: &[Passes {
+        actions: PAGE_MOVES,
+        by: PassBy::Kind(CallerKind::Person),
+        on_condition: false,
+    }],
+    guards: &[
+        ("took", ONLY_THE_ANSWER),
+        ("call_failed", ONLY_THE_ANSWER),
+        ("call_refused", ONLY_THE_ANSWER),
+    ],
+};
+
 /// The ledger's moves.
 const OPEN_ENTRY: &[&str] = &["open_entry"];
 const AMEND: &[&str] = &["amend"];
@@ -631,7 +703,7 @@ const LEDGER: Table = Table {
 };
 
 /// Every fixture bundle's table.
-const TABLES: [&Table; 3] = [&COUNTER, &RELAY, &LEDGER];
+const TABLES: [&Table; 4] = [&COUNTER, &RELAY, &PAGER, &LEDGER];
 
 /// A table, with the bundle the storm loads it as.
 struct Bundle {
@@ -711,15 +783,6 @@ impl Table {
         Ok(said)
     }
 
-    /// Every role a row of this table turns on.
-    fn roles(&self) -> BTreeSet<String> {
-        let named = self.rows.iter().filter_map(|row| match row.holding {
-            Holding::Holds(role) | Holding::Lacks(role) => Some(role.to_owned()),
-            Holding::Any => None,
-        });
-        named.collect()
-    }
-
     /// Who the permits of this action let through, as a policy refusal of it says would pass.
     fn would_pass(&self, action: &str) -> Result<Vec<LetThrough>, String> {
         let mut who = vec![];
@@ -763,8 +826,9 @@ struct Kept {
     /// How long each actor's log was at the last look, as the longest a node served it: what a move asked after that
     /// look found, at the least.
     lengths: BTreeMap<String, usize>,
-    /// For each ask the client sent, in order, how long its actor's log was at the last look before any look saw it.
-    floors: Vec<usize>,
+    /// For each ask the client sent, by its id, how long its actor's log was at the last look before any look saw it:
+    /// many go on at once, and they finish in the order their ends are heard, not the order sent.
+    floors: BTreeMap<u64, usize>,
     /// Each finished ask, by its place among the client's, whose judging needs a log that didn't read: judged at a
     /// later look, and at the run's end it must have been.
     pending: BTreeMap<usize, String>,
@@ -862,9 +926,17 @@ impl PolicyHolds {
         } = &mut *kept;
         let bundles = bundles.as_deref().unwrap_or_default();
         // How far each ask's actor's log had come by the last look before any look saw the ask.
-        let sent = seen.sent();
-        for ask in sent.get(floors.len()..).unwrap_or_default() {
-            floors.push(lengths.get(&ask.actor).copied().unwrap_or(0));
+        // Each ask no look has seen finish, finished since or going on: what finished before was seen then.
+        let new_or_going = seen
+            .heard()
+            .get(*looked..)
+            .unwrap_or_default()
+            .iter()
+            .chain(seen.asking());
+        for ask in new_or_going {
+            floors
+                .entry(ask.id)
+                .or_insert_with(|| lengths.get(&ask.actor).copied().unwrap_or(0));
         }
         let mut to_read: BTreeSet<(u64, String)> = unread.keys().cloned().collect();
         // Each actor each node owns now, by what its status reports.
@@ -923,7 +995,7 @@ impl PolicyHolds {
         let mut asked: Vec<usize> = std::mem::take(pending).into_keys().collect();
         asked.extend(*looked..heard.len());
         for at in asked {
-            let (Some(one), Some(&floor)) = (heard.get(at), floors.get(at)) else {
+            let (Some(one), Some(&floor)) = (heard.get(at), heard.get(at).and_then(|one| floors.get(&one.id))) else {
                 return Err(format!(
                     "the client's ask {at} is not among the {} it has finished",
                     heard.len()
@@ -1067,7 +1139,7 @@ fn judge_commit(
         if !table.turns_on(who, record, action).0 {
             return Ok(vec![BTreeSet::new()]);
         }
-        Ok(roles_seen(seen, actor, principal, table)?)
+        Ok(roles_seen(seen, actor, principal)?)
     };
     match &commit.refused {
         Some(reason @ (RefusedFor::PolicyRefused | RefusedFor::EngineError { .. })) => {
@@ -1229,13 +1301,21 @@ fn states_since(
 /// log: at most every role a grant the client asked for gave this caller, whether or not its answer came back, and at
 /// least none, since a node decides under the grants it has adopted, which S-POLICY-04 lets lag the control log, and a
 /// take may have come between. A role no grant the client asked for gave this caller, it can't have held, since a role
-/// comes only from a grant (S-POLICY-03). A caller who is an agent acting for a person holds its person's roles
-/// (decision 134), which this file doesn't work out, so it may have held any role the table names: no write of an
-/// agent's breaks it here, a gap the storm's agents (one caller in four, an agent or no one) leave open.
-fn roles_seen(seen: &dyn Sees, actor: &str, who: &Principal, table: &Table) -> Result<Vec<BTreeSet<String>>, String> {
-    if who.kind() == CallerKind::AgentForPerson {
-        return Ok(vec![BTreeSet::new(), table.roles()]);
-    }
+/// comes only from a grant (S-POLICY-03).
+///
+/// Whose grants those are is SPEC's rule, applied to what the client saw: "an agent acting for a person holds that
+/// person's grants (roles and groups) at the policy door, and none by its own id" (S-AUTH-08 and S-POLICY-03, Sesh's
+/// decision 134, "I think it gets the person's roles."). Any other caller holds the grants that name it. An agent
+/// acting for no one holds none.
+fn roles_seen(seen: &dyn Sees, actor: &str, who: &Principal) -> Result<Vec<BTreeSet<String>>, String> {
+    let named = if who.kind() == CallerKind::AgentForPerson {
+        who.person()
+    } else {
+        Some(who.id())
+    };
+    let Some(named) = named else {
+        return Ok(vec![BTreeSet::new()]);
+    };
     let Ok(RunningScope::Actor(handle)) = mint_running(actor) else {
         return Err(format!("{actor} is no actor of an app"));
     };
@@ -1243,7 +1323,7 @@ fn roles_seen(seen: &dyn Sees, actor: &str, who: &Principal, table: &Table) -> R
     let mut given = BTreeSet::new();
     for ask in seen.sent().into_iter().filter(|ask| ask.actor == control) {
         if let Ok(ControlRequest::Give { grant, .. }) = ControlRequest::from_bytes(&ask.body)
-            && grant.holder == *who.id()
+            && grant.holder == *named
             && let Grantable::Role(RoleRef(role)) = &grant.gives
         {
             given.insert(role.as_str().to_owned());
@@ -1333,7 +1413,7 @@ fn judge_heard(seen: &dyn Sees, bundles: &[Bundle], heard: &Heard, floor: usize)
     // where a row turns on them.
     let (on_roles, on_state) = table.turns_on(who, &record, action);
     let held = if on_roles {
-        roles_seen(seen, &heard.actor, &request.principal, table)?
+        roles_seen(seen, &heard.actor, &request.principal)?
     } else {
         vec![BTreeSet::new()]
     };
