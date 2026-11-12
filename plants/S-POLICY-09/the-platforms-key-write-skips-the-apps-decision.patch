@@ -1,0 +1,21 @@
+check: a_storm_holds_every_invariant
+invariant: values_sealed_at_their_version
+by: plantwriter
+why: S-POLICY-09, every change of an app permitted at the position it records, and S-DOOR-03, a vault write decided by the app's control actor: the platform's own write of an app's key goes straight to the tenant's log, and the app's control actor never decides it. So it is journaled with no decided_at, a change of the app that rests on no decision of the app.
+
+diff --git a/crates/temper-api/src/lib.rs b/crates/temper-api/src/lib.rs
+index 373985cbe..0be764996 100644
+--- a/crates/temper-api/src/lib.rs
++++ b/crates/temper-api/src/lib.rs
+@@ -2090,7 +2090,10 @@ impl Api {
+             return done(of_platform(&PlatformRefusal::NoSuch));
+         };
+         writing.log = log.clone();
+-        Self::ask_log_of_app(log, app, At::KeyToWrite { writing })
++        match platform_asks(writing.key, PlatformAction::WriteVaultKey, writing.input) {
++            Some(body) => asking(log, body, At::WritingVaultKey),
++            None => done(unavailable()),
++        }
+     }
+ 
+     fn heard_vault_write(reply: Option<PlatformReply>) -> Turn {
