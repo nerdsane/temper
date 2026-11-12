@@ -513,9 +513,16 @@ impl ActorMachine for ServedMachine {
         self.moves()?.told_on_nothing(running, request, now_ms)
     }
 
+    /// A caller's write that stops here, on grants its node hasn't heard or a bundle it doesn't hold, stopped before its
+    /// key was looked up, and is answered so (DST findings 185).
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        self.decide_under_the_grants(txn.now())?;
-        self.moves()?.handle(request, txn)
+        if let Err(why) = self.decide_under_the_grants(txn.now()) {
+            return MoveMachine::before_its_key(request, why);
+        }
+        match self.moves() {
+            Ok(moves) => moves.handle(request, txn),
+            Err(why) => MoveMachine::before_its_key(request, why),
+        }
     }
 
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
