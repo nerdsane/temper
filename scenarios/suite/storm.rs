@@ -3,16 +3,12 @@
 //! caller's request through the one client (crates/temper-scenarios/src/client.rs) at a node's real door, or a step of
 //! the seed's own schedule, which draws the faults of the simulator's fault model by its weights. Every invariant
 //! (`invariant::every`) is checked after every transition of the run, whatever took it.
-#![expect(
-    dead_code,
-    reason = "the storm's calls for quiet.rs and schedules.rs, which come next (run/unit-notes/new-dst-design.md)"
-)]
 use temper_ir::kinds::App;
 use temper_kernel::served::ServedMachine;
 use temper_sim::{Failure, Options, Request, Scenario, Schedule, Sim, Step, World};
 
 use super::apps::{self, Place};
-use super::invariant::{self, Heard, Invariant, Observed};
+use super::invariant::{self, Heard, Invariant, Observed, Snapshot};
 use crate::Ending;
 use crate::client::{self, Ask, Asked, Asks, To, Way};
 use temper_ir::kinds::principal::CallerKind;
@@ -168,6 +164,26 @@ impl Scenario for Judge {
     }
 }
 
+impl Judge {
+    /// The run is over: every invariant's last look, at what an observer saw of it once its quiet phase was over, with
+    /// no handle to the run.
+    pub fn at_the_end(&self, seen: Snapshot) -> Result<(), Failure> {
+        for invariant in &self.invariants {
+            let covers = invariant.covers().join(", ");
+            invariant.at_the_end(&seen).map_err(|broken| Failure {
+                seed: seen.seed,
+                transition: seen.transition,
+                message: format!(
+                    "{} ({covers}) broke at the run's end: {}",
+                    broken.invariant, broken.what
+                ),
+                trace: seen.trace.clone(),
+            })?;
+        }
+        Ok(())
+    }
+}
+
 /// One storm's run: production's nodes under the seed's faults, and the judge that watches them.
 pub struct Run {
     pub sim: Sim<ServedMachine>,
@@ -250,6 +266,55 @@ impl Run {
     /// One step a schedule names.
     pub fn apply(&mut self, step: Step) -> Result<(), Failure> {
         self.sim.apply(step, &mut self.judge)
+    }
+
+    /// One try of exactly this node at its door, sent now and nothing waited for, as a written schedule sends one: what
+    /// comes of it comes under what runs next. It is kept among what the client asked, with nothing heard of it, since
+    /// it waited for nothing; a schedule that means to hear its end asks it again under its key.
+    pub fn send_now(&mut self, node: u64, request: &Request) -> Result<(), Failure> {
+        if !self.judge.actors.contains(&request.actor) {
+            self.judge.actors.push(request.actor.clone());
+        }
+        let is = Asks::of(&request.body);
+        let ask = Ask {
+            way: Way::Door,
+            is,
+            actor: &request.actor,
+            body: &request.body,
+        };
+        self.judge.asking = Some(Heard {
+            actor: request.actor.clone(),
+            body: request.body.clone(),
+            is,
+            to: To::Prefer(node),
+            ended: None,
+        });
+        let sent = client::send_now(&mut self.sim, &mut self.judge, node, ask);
+        let heard = self.judge.asking.take();
+        self.judge.heard.extend(heard);
+        sent
+    }
+
+    /// One step of those `allowed` that moves work along, if there is one, with the seed's faults drawn after it while the
+    /// run's faults are on, as `Sim::drive` draws them: a schedule holds back one kind of step this way and nothing else.
+    /// Returns whether it took one.
+    pub fn drive_one(&mut self, allowed: impl Fn(&Step) -> bool) -> Result<bool, Failure> {
+        let before = self.sim.world().transition();
+        self.sim
+            .drive(&mut self.judge, allowed, |world| world.transition() > before)
+    }
+
+    /// What an observer sees now, as the invariants see it after each step, read by `look`.
+    pub fn observed<T>(&self, look: impl FnOnce(&Observed<'_>) -> T) -> T {
+        let world = self.sim.world();
+        let judge = &self.judge;
+        let seen = Observed::of(
+            &world,
+            (&judge.heard, judge.asking.as_ref()),
+            &judge.actors,
+            (&judge.apps, &judge.served),
+        );
+        look(&seen)
     }
 
     /// This many steps of the seed's own schedule, its faults among them.
@@ -376,9 +441,26 @@ impl Run {
         self.swarm.tenants.get(at).copied()
     }
 
-    /// How the run ended: what broke, if anything did.
+    /// What an observer sees of the run now, read once into plain data, for its invariants' look at its end.
+    #[must_use]
+    pub fn snapshot(&self) -> Snapshot {
+        let world = self.sim.world();
+        let judge = &self.judge;
+        let seen = Observed::of(
+            &world,
+            (&judge.heard, judge.asking.as_ref()),
+            &judge.actors,
+            (&judge.apps, &judge.served),
+        );
+        Snapshot::of(&seen, (self.sim.seed(), world.transition(), self.sim.trace_hash()))
+    }
+
+    /// How the run ended: what broke, if anything did, its invariants' look at its end among it. A run that ends with
+    /// nothing broken has that look here, as the storm's entry has it after its quiet phase, so what an invariant put
+    /// off till a later look is judged before any run that holds them passes.
     #[must_use]
     pub fn ended(&self, failure: Option<Failure>) -> Ending {
+        let failure = failure.or_else(|| self.judge.at_the_end(self.snapshot()).err());
         match failure {
             Some(failure) => Ending::failed(
                 failure.trace,

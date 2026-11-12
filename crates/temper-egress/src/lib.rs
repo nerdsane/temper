@@ -2,6 +2,7 @@
 
 pub mod authorities;
 pub mod client;
+pub mod cluster_api;
 pub mod door;
 pub mod effects;
 pub mod secret;

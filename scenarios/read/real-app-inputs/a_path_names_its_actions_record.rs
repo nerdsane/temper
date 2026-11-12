@@ -18,7 +18,7 @@ const TAG: &str = "Tag";
 /// How many notes the seed's faults get, each beside what must not go through.
 const WORK: u64 = 8;
 
-const WRITE: &str = r#"{"says":"a note","tag":"t0","billed_to":"a","seen_by":"p","urgency":"Low","sizes":[],"maybe_sizes":[],"labels":[],"weights":[],"place":{"shelf":"s","slot":"None"},"due":0,"wait":0,"done":false,"total":"0"}"#;
+const WRITE: &str = r#"{"says":"a note","tag":"t0","billed_to":"a","seen_by":"p","urgency":"Low","sizes":[],"maybe_sizes":[],"labels":[],"weights":[],"place":{"shelf":"s"},"due":0,"wait":0,"done":false,"total":"0"}"#;
 
 /// How many commits each set's actor holds under this id.
 fn logs_of(world: &mut World<SampleNode>, actors: &str, id: &str) -> Result<Vec<(String, usize)>, Stop> {

@@ -146,6 +146,11 @@ pub struct AppReading {
     pub failed_actors: Vec<ActorFailure>,
     /// The bundle it serves: the latest any node's program names for it, or none if no node's does.
     pub bundle: Option<String>,
+    /// The latest position of its control log that every node holding any of its actors serves under, which is what a
+    /// deploy's caller waits for (S-EVOLVE-03, decision 191 (o)): none while one of them serves none of its bundles,
+    /// or while no node serves it at all. A node that holds none of its actors decides nothing for it, so it doesn't
+    /// count.
+    pub adopted_through: Option<u64>,
     /// The earliest timer any node knows of among its actors. An actor no node holds has none to say.
     pub next_due_ms: Option<u64>,
     /// Each node that holds any of its actors.
@@ -221,8 +226,16 @@ fn state_of(latest: &BTreeMap<&str, &ActorReport>) -> AppState {
     })
 }
 
+/// What this node's program serves the app each of whose actors' names starts with `actors` under, if it serves it.
+fn served_on<'a>(node: &'a NodeReport, actors: &str) -> Option<&'a Serving> {
+    node.apps
+        .iter()
+        .find(|app| app.actors == actors)
+        .map(|app| &app.serving)
+}
+
 /// What every node's word comes to for the app each of whose actors' names starts with `actors`.
-pub fn reading_of(actors: &str, nodes: &[NodeReport]) -> AppReading {
+pub fn reading_of<'a>(actors: &str, nodes: &'a [NodeReport]) -> AppReading {
     let latest = latest_of(actors, nodes);
     let failed_actors = latest
         .iter()
@@ -246,15 +259,30 @@ pub fn reading_of(actors: &str, nodes: &[NodeReport]) -> AppReading {
             commit: node.commit.clone(),
         })
         .collect();
-    let served = nodes.iter().flat_map(|node| &node.apps);
-    let bundle = served
-        .filter(|app| app.actors == actors)
-        .max_by_key(|app| app.serving.control_position)
-        .map(|app| app.serving.bundle.clone());
+    let served_by = |node: &'a NodeReport| served_on(node, actors);
+    let latest_served = nodes
+        .iter()
+        .filter_map(served_by)
+        .max_by_key(|serving| serving.control_position);
+    let bundle = latest_served.map(|serving| serving.bundle.clone());
+    // Each node that holds any of its actors, by what it serves the app under; with none holding any, whatever the
+    // latest any node serves is what the next to load one of them reads.
+    let held_under: Vec<Option<u64>> = nodes
+        .iter()
+        .filter(holds_any)
+        .map(|node| served_by(node).map(|serving| serving.control_position))
+        .collect();
+    let adopted_through = if held_under.is_empty() {
+        latest_served.map(|serving| serving.control_position)
+    } else {
+        let positions: Option<Vec<u64>> = held_under.into_iter().collect();
+        positions.and_then(|positions| positions.into_iter().min())
+    };
     AppReading {
         state: state_of(&latest),
         failed_actors,
         bundle,
+        adopted_through,
         next_due_ms: latest.values().filter_map(|one| one.next_due_ms).min(),
         holders,
     }

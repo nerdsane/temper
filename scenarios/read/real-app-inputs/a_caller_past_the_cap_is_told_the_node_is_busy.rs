@@ -34,7 +34,7 @@ const TURNS: usize = 8;
 
 fn write_of(says: &str) -> String {
     format!(
-        r#"{{"says":"{says}","tag":"t0","billed_to":"a","seen_by":"p","urgency":"Low","sizes":[],"maybe_sizes":[],"labels":[],"weights":[],"place":{{"shelf":"s","slot":"None"}},"due":0,"wait":0,"done":false,"total":"0"}}"#
+        r#"{{"says":"{says}","tag":"t0","billed_to":"a","seen_by":"p","urgency":"Low","sizes":[],"maybe_sizes":[],"labels":[],"weights":[],"place":{{"shelf":"s"}},"due":0,"wait":0,"done":false,"total":"0"}}"#
     )
 }
 

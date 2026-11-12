@@ -266,3 +266,17 @@ Each line says what it said and why, as far as that is known:
 - `a_quint_message_if_any_goes_to_the_desk_its_field_names` seeds 0: "Ticket-t-alone was asked and said the caller's node died". Cause: under faults in waits (F: reproduce and triage).
 - `a_quint_timer_fires_on_its_own` seeds 0: "two attempts were due and 1 fired". Cause: a timer promise under faults in waits (F: reproduce and triage).
 - `a_stopped_rule_refuses_every_move` seeds 0,305: "Tally-edge-tally was asked 8 times and said NeverRan(NoConne". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps).
+
+## Frozen reds under decision 191 (p) 3: a make's id is typed (made-ids stream, 11 November)
+
+A make's id is the maker's own id or one the kernel mints, and never text (decision 191 (p) 3). These three scenarios' fixture,
+texts/tours.qnt, makes its tickets, passes and venues under ids taken from a tour's fields (`t.code`, `t.venue`), which typed made
+ids refuse, so the one loader refuses it before anything runs. They are frozen (decision 189) and tours.qnt is not edited, at the
+lead's ruling (about 5:20 pm): they are recorded here as frozen reds, red at work/made-ids-typed 62c032d69 on
+ws-3 by run/pre-push.sh, and stay so until the suite covers their promises (S-COMMIT-01, S-COMMIT-04, S-WORK-05) and D deletes
+them. One record per natural key, a venue of one name across tours, is what a declared unique value's claim is for (S-COMMIT-04).
+checks/quint-skin/apps/tours.qnt is the same app with typed make ids, which checks/49-quint-walks-the-step and 49-quint-skin read.
+
+- `a_quint_make_lands_once_under_retries_and_crashes` seeds 0,1,2: "the one loader refused tours.qnt: Spec(Refusal { location: Location { line: 238, column: 7 }, reason: TypeMismatch { expected: Id, found: Str }". Cause: its fixture makes records under ids taken from fields, which typed made ids refuse (decision 191 (p) 3).
+- `a_quint_make_if_missing_on_a_record_there_changes_nothing` seeds 0,1,2: the same refusal. Cause: the same.
+- `two_quint_types_sharing_an_id_stay_two_records` seeds 0,1,2: the same refusal. Cause: the same.

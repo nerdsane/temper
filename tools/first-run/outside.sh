@@ -4,7 +4,8 @@
 # Bucket, admission and node are separate processes. A move asks an outside call, the node's own work carries it out through
 # the door, and how it ended is the next move on the record. It asks example.com, the name kept for such examples, for its
 # front page, and something there on a port that takes nothing. With OUTSIDE_ON_THIS_MACHINE set it asks nothing off this
-# machine, which is what checks/44-serve-outside runs.
+# machine, which is what checks/44-serve-outside runs. With OUTSIDE_API_NAME set the node is told that name is this
+# cluster's own API (--api-name), as checks/44-serve-own-api runs it with the name its loopback destination calls.
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 built=${CARGO_TARGET_DIR:-$root/target}/debug
@@ -37,7 +38,8 @@ start_node() {
     "$built/temper-serve" --listen ":$port" --bucket-endpoint "$endpoint" --bucket "$bucket" \
         --bucket-keys "$bucket_keys" --node 1 --data "$base/data" --root-key "$keys/root" \
         --platform-issuer "$keys/operator-issuer" --messaging ":$((port + 1))" --node-authority "$keys/node-authority.pem" \
-        --node-certificate "$keys/node.pem" --node-key "$keys/node-key.pem" "$@" >>"$base/out/node.log" 2>&1 &
+        --node-certificate "$keys/node.pem" --node-key "$keys/node-key.pem" \
+        ${OUTSIDE_API_NAME:+--api-name "$OUTSIDE_API_NAME"} "$@" >>"$base/out/node.log" 2>&1 &
     pid=$!
     echo "\$ temper-serve --listen :$port --bucket-endpoint $endpoint --bucket $bucket --data $base/data $*  # pid $pid"
 }

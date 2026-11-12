@@ -279,6 +279,33 @@ impl StartEnded {
             Self::Ready { epoch, .. } | Self::Failed { epoch, .. } => *epoch,
         }
     }
+
+    /// A hook that ended under this epoch with this said by its instance: ready if that is what a ready start says.
+    pub fn of_hook(epoch: u64, said: &[u8]) -> Self {
+        match ready_said(said) {
+            Some((read, cost)) => Self::Ready { epoch, read, cost },
+            None => Self::Failed {
+                epoch,
+                why: StartFailure::of_hook(core::str::from_utf8(said).unwrap_or_default()),
+            },
+        }
+    }
+
+    /// A hook that ended under this epoch with this error, and no instance.
+    pub fn hook_failed(epoch: u64, error: &str) -> Self {
+        Self::Failed {
+            epoch,
+            why: StartFailure::of_hook(error),
+        }
+    }
+
+    /// A start under this epoch whose store gave up on it, as the runtime says that comes to.
+    pub fn store_failed(epoch: u64, said: StoreSaid) -> Self {
+        Self::Failed {
+            epoch,
+            why: StartFailure::of_store(said),
+        }
+    }
 }
 
 /*@ data { @*/
@@ -432,28 +459,19 @@ impl NodeStarts {
 
     /// This actor's hook ended, with this said by its instance.
     pub fn hook_said(&mut self, actor: &str, epoch: u64, said: &[u8]) {
-        let ended = match ready_said(said) {
-            Some((read, cost)) => StartEnded::Ready { epoch, read, cost },
-            None => StartEnded::Failed {
-                epoch,
-                why: StartFailure::of_hook(core::str::from_utf8(said).unwrap_or_default()),
-            },
-        };
-        self.ended.insert(String::from(actor), ended);
+        self.ended.insert(String::from(actor), StartEnded::of_hook(epoch, said));
     }
 
     /// This actor's hook ended with this error, and there is no instance.
     pub fn hook_failed(&mut self, actor: &str, epoch: u64, error: &str) {
-        let why = StartFailure::of_hook(error);
         self.ended
-            .insert(String::from(actor), StartEnded::Failed { epoch, why });
+            .insert(String::from(actor), StartEnded::hook_failed(epoch, error));
     }
 
     /// This actor's store gave up on it here, under this epoch, and this is what the runtime says that comes to.
     pub fn store_failed(&mut self, actor: &str, epoch: u64, said: StoreSaid) {
-        let why = StartFailure::of_store(said);
         self.ended
-            .insert(String::from(actor), StartEnded::Failed { epoch, why });
+            .insert(String::from(actor), StartEnded::store_failed(epoch, said));
     }
 
     /// How this actor's start stands, given how this node holds it now.

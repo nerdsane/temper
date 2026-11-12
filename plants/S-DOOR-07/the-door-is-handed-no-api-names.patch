@@ -1,0 +1,19 @@
+check: 44-serve-own-api
+why: S-DOOR-07: serve still takes and checks each --api-name and carries the names to every app's outside work, but makes that app's egress door with none of them, as before decision 191 (h), so an app's call to this cluster's own API is never refused as the cluster's API; the real-node check must fail.
+
+diff --git a/crates/temper-serve/src/bin/temper-serve.rs b/crates/temper-serve/src/bin/temper-serve.rs
+index 97c21f7fc..b487728e3 100644
+--- a/crates/temper-serve/src/bin/temper-serve.rs
++++ b/crates/temper-serve/src/bin/temper-serve.rs
+@@ -1022,10 +1022,9 @@ mod outside {
+             modules: ModulesHere,
+             (seed, trusted, api_names): (KeyBytes, Authorities, Vec<String>),
+         ) -> Self {
+-            let refused: Vec<&str> = api_names.iter().map(String::as_str).collect();
+             Self {
+                 node,
+-                door: EgressDoor::new(Client::on_this_host(&trusted), doors, &refused),
++                door: EgressDoor::new(Client::on_this_host(&trusted), doors, &[]),
+                 trusted,
+                 api_names,
+                 doors: doors.to_vec(),

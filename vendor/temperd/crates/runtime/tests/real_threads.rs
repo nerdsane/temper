@@ -363,7 +363,7 @@ impl Node {
             }
             Event::Stopped(reason) => panic!("the node stopped: {reason}"),
             Event::HandedOff(actor) => self.handed_off.push(actor),
-            Event::StartEnded { .. } => {}
+            Event::StartEnded { .. } | Event::Unloaded { .. } => {}
             Event::LeaseReady => {}
             other => panic!("this node has no Messaging: {other:?}"),
         }

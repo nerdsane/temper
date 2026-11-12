@@ -107,6 +107,8 @@ fn at_depth(expr: &Expr, depth: DepthLeft) -> String {
         Expr::Literal(value) => printed_value(value),
         Expr::Bound(name) => name.as_str().to_string(),
         Expr::This => "this".to_string(),
+        Expr::OwnId => "this one's own id".to_string(),
+        Expr::Sender => "the record whose message this is".to_string(),
         Expr::Table(record) => format!("every {}", record.as_str()),
         Expr::NextTable(record) => format!("every {} after the move", record.as_str()),
         Expr::Input(key) => format!("input {}", key.as_str()),
