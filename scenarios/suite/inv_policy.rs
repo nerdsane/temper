@@ -54,7 +54,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
 use super::apps::{self, Loaded};
-use super::invariant::{Broken, Heard, Invariant, Observed, SpecId};
+use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId};
 
 use temper_ir::kinds::App;
 use temper_ir::kinds::policy::Who;
@@ -82,7 +82,7 @@ enum Says {
 /// The states of its record a row holds from. A row that held from one state only would be another variant here, and
 /// would need that state: a commit's log gives it, and a policy refusal its client heard doesn't (decision 99).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum From {
+enum FromState {
     /// Every state, the record's absence included: the statement the row comes from has no condition, and the default
     /// deny has none.
     Any,
@@ -95,7 +95,7 @@ struct Row {
     who: CallerKind,
     actions: &'static [&'static str],
     record: &'static str,
-    from: From,
+    from: FromState,
     says: Says,
     because: &'static str,
 }
@@ -132,7 +132,7 @@ const COUNTER: Table = Table {
             who: CallerKind::Person,
             actions: COUNTER_MOVES,
             record: "Counter",
-            from: From::Any,
+            from: FromState::Any,
             says: Says::Permit,
             because: COUNTER_STATEMENT,
         },
@@ -140,7 +140,7 @@ const COUNTER: Table = Table {
             who: CallerKind::AgentForPerson,
             actions: COUNTER_MOVES,
             record: "Counter",
-            from: From::Any,
+            from: FromState::Any,
             says: Says::Refuse,
             because: NO_AGENT,
         },
@@ -148,7 +148,7 @@ const COUNTER: Table = Table {
             who: CallerKind::App,
             actions: COUNTER_MOVES,
             record: "Counter",
-            from: From::Any,
+            from: FromState::Any,
             says: Says::Refuse,
             because: NO_APP,
         },
@@ -156,7 +156,7 @@ const COUNTER: Table = Table {
             who: CallerKind::Platform,
             actions: COUNTER_MOVES,
             record: "Counter",
-            from: From::Any,
+            from: FromState::Any,
             says: Says::Refuse,
             because: NO_PLATFORM,
         },
@@ -164,7 +164,7 @@ const COUNTER: Table = Table {
             who: CallerKind::Anonymous,
             actions: COUNTER_MOVES,
             record: "Counter",
-            from: From::Any,
+            from: FromState::Any,
             says: Says::Refuse,
             because: NO_ONE,
         },
@@ -193,7 +193,7 @@ const RELAY: Table = Table {
             who: CallerKind::Person,
             actions: DESK_MOVES,
             record: "Desk",
-            from: From::Any,
+            from: FromState::Any,
             says: Says::Permit,
             because: RELAY_DESK,
         },
@@ -201,7 +201,7 @@ const RELAY: Table = Table {
             who: CallerKind::AgentForPerson,
             actions: DESK_MOVES,
             record: "Desk",
-            from: From::Any,
+            from: FromState::Any,
             says: Says::Refuse,
             because: NO_AGENT,
         },
@@ -209,7 +209,7 @@ const RELAY: Table = Table {
             who: CallerKind::App,
             actions: DESK_MOVES,
             record: "Desk",
-            from: From::Any,
+            from: FromState::Any,
             says: Says::Refuse,
             because: NO_APP,
         },
@@ -217,7 +217,7 @@ const RELAY: Table = Table {
             who: CallerKind::Platform,
             actions: DESK_MOVES,
             record: "Desk",
-            from: From::Any,
+            from: FromState::Any,
             says: Says::Refuse,
             because: NO_PLATFORM,
         },
@@ -225,7 +225,7 @@ const RELAY: Table = Table {
             who: CallerKind::Anonymous,
             actions: DESK_MOVES,
             record: "Desk",
-            from: From::Any,
+            from: FromState::Any,
             says: Says::Refuse,
             because: NO_ONE,
         },
@@ -233,7 +233,7 @@ const RELAY: Table = Table {
             who: CallerKind::Person,
             actions: RUNNER_MOVES,
             record: "Runner",
-            from: From::Any,
+            from: FromState::Any,
             says: Says::Permit,
             because: RELAY_RUNNER,
         },
@@ -241,7 +241,7 @@ const RELAY: Table = Table {
             who: CallerKind::AgentForPerson,
             actions: RUNNER_MOVES,
             record: "Runner",
-            from: From::Any,
+            from: FromState::Any,
             says: Says::Refuse,
             because: NO_AGENT,
         },
@@ -249,7 +249,7 @@ const RELAY: Table = Table {
             who: CallerKind::App,
             actions: RUNNER_MOVES,
             record: "Runner",
-            from: From::Any,
+            from: FromState::Any,
             says: Says::Refuse,
             because: NO_APP,
         },
@@ -257,7 +257,7 @@ const RELAY: Table = Table {
             who: CallerKind::Platform,
             actions: RUNNER_MOVES,
             record: "Runner",
-            from: From::Any,
+            from: FromState::Any,
             says: Says::Refuse,
             because: NO_PLATFORM,
         },
@@ -265,7 +265,7 @@ const RELAY: Table = Table {
             who: CallerKind::Anonymous,
             actions: RUNNER_MOVES,
             record: "Runner",
-            from: From::Any,
+            from: FromState::Any,
             says: Says::Refuse,
             because: NO_ONE,
         },
@@ -282,7 +282,8 @@ const TABLES: [&Table; 2] = [&COUNTER, &RELAY];
 
 /// A table, with the bundle the storm loads it as.
 struct Bundle {
-    table: &'static Table,
+    /// Its table, by its place in [`TABLES`]: the look after the quiet phase holds no reference (checks/dst-guards).
+    table: usize,
     hash: String,
     app: App,
 }
@@ -311,7 +312,10 @@ impl Table {
     /// The callers this table permits this action to from every state, as a policy refusal says who would pass.
     fn would_pass(&self, record: &str, action: &str) -> Vec<LetThrough> {
         let permits = self.rows.iter().filter(|row| {
-            row.says == Says::Permit && row.record == record && row.actions.contains(&action) && row.from == From::Any
+            row.says == Says::Permit
+                && row.record == record
+                && row.actions.contains(&action)
+                && row.from == FromState::Any
         });
         let each = permits.map(|row| LetThrough {
             who: Who::Caller(row.who),
@@ -361,7 +365,7 @@ impl Invariant for PolicyHolds {
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
         self.look(seen).map_err(|what| self.broken(what))
     }
-    fn at_the_end(&self, seen: &Observed<'_>) -> Result<(), Broken> {
+    fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
         self.look(seen).map_err(|what| self.broken(what))?;
         let kept = self
             .kept
@@ -395,7 +399,7 @@ impl PolicyHolds {
 
     /// One look: each log each node holds, and each one no look could read before, read now and judged where it reads;
     /// then each ask the client finished since the last look.
-    fn look(&self, seen: &Observed<'_>) -> Result<(), String> {
+    fn look(&self, seen: &dyn Sees) -> Result<(), String> {
         let mut kept = self
             .kept
             .lock()
@@ -473,15 +477,23 @@ impl PolicyHolds {
 /// Each fixture the storm loads, as it loads it.
 fn bundles() -> Result<Vec<Bundle>, String> {
     let mut made = vec![];
-    for table in TABLES {
+    for (at, table) in TABLES.iter().enumerate() {
         let loaded = (table.loaded)().map_err(|why| format!("the {} fixture did not load: {why}", table.name))?;
         made.push(Bundle {
-            table,
+            table: at,
             hash: loaded.hash,
             app: loaded.app,
         });
     }
     Ok(made)
+}
+
+/// The table of this bundle.
+fn table_of(bundle: &Bundle) -> Result<&'static Table, String> {
+    TABLES
+        .get(bundle.table)
+        .copied()
+        .ok_or_else(|| format!("no table is at place {} of TABLES", bundle.table))
 }
 
 /// Whether this runtime name is of an actor of an app's records: not a tenant's platform log, nor an app's control
@@ -510,7 +522,7 @@ fn judge_commit(bundles: &[Bundle], (node, actor): (u64, &str), commit: &CommitR
             commit.bundle
         ));
     };
-    let table = bundle.table;
+    let table = table_of(bundle)?;
     let who = commit.principal.kind();
     let action = commit.action.as_str();
     match &commit.refused {
@@ -590,7 +602,7 @@ fn judge_commit(bundles: &[Bundle], (node, actor): (u64, &str), commit: &CommitR
 
 /// One ask the client finished, held to its bundle's table by what its client heard: an applied move the table
 /// refuses, a policy refusal of one it permits, and what a refusal names.
-fn judge_heard(seen: &Observed<'_>, bundles: &[Bundle], heard: &Heard) -> Result<(), String> {
+fn judge_heard(seen: &dyn Sees, bundles: &[Bundle], heard: &Heard) -> Result<(), String> {
     let Some(Event::Answered { node, reply, .. }) = &heard.ended else {
         return Ok(());
     };
@@ -614,7 +626,7 @@ fn judge_heard(seen: &Observed<'_>, bundles: &[Bundle], heard: &Heard) -> Result
             at()
         ));
     };
-    let table = bundle.table;
+    let table = table_of(bundle)?;
     let who = request.principal.kind();
     let action = request.action.as_str();
     // A move of no action the app declares is refused before any policy (UndeclaredAction), and names none.
