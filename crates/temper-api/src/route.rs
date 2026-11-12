@@ -170,7 +170,8 @@ impl Route {
             | Self::History { app, .. }
             | Self::Described { app, .. }
             | Self::List { app, .. }
-            | Self::NotServedYet { app, .. } => Some(*app),
+            | Self::NotServedYet { app, .. }
+            | Self::AppStatus { app, .. } => Some(*app),
             Self::Status { app, .. } => *app,
             Self::MakeTenant
             | Self::BindIssuer { .. }
