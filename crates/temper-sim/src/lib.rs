@@ -4101,8 +4101,10 @@ impl<M: MakesMachine> Sim<M> {
         self.outside_turns(scenario)?;
         self.node_turns(scenario)
     }
-    /// A node whose runtime stopped exits once the step that stopped it is taken, as a real node's process does
-    /// (`std::process::exit(1)` on `Event::Stopped`). Its engine, program, listings, asks and connections go with it.
+    /// A node whose runtime stopped exits, as a real node's process does (`std::process::exit(1)` on `Event::Stopped`),
+    /// at the end of the `take` that heard the stop at the latest: after that step's checks, its events and its start
+    /// turns, any of whose own `take`s may take the exit sooner. Its engine, program, listings, asks and connections go
+    /// with it.
     /// What it already sent goes on, as a request already at the store does. Its work left on its way would otherwise
     /// keep the harness from seeing it stopped, so that nothing would bring it back until that work drained. The crash
     /// is the process's own end, no fault's: none of its harm is counted. Only the life that stopped exits. A step taken
@@ -4373,8 +4375,9 @@ impl<M: MakesMachine> Sim<M> {
         }
         self.watch_before(&step).map_err(|message| self.failure(message))?;
         let seen = step.clone();
-        // A node the roll stops at its turn is no fault's doing.
-        let rolls_own = matches!(step, Step::Crash(n) if self.roll_is_stopping(n) || self.exiting_now == Some(n));
+        // A node the roll stops at its turn is no fault's doing, and nor is a stopped node's own exit.
+        let exits_own = matches!(step, Step::Crash(n) if self.exiting_now == Some(n));
+        let rolls_own = matches!(step, Step::Crash(n) if self.roll_is_stopping(n));
         let harms_before = self.cluster.landed.len();
         self.note_step(&step);
         self.trace.absorb(&step);
@@ -4421,12 +4424,11 @@ impl<M: MakesMachine> Sim<M> {
         ran.map_err(|message| self.failure(message))?;
         self.note_damage(&seen).map_err(|message| self.failure(message))?;
         self.note_refusals();
-        if rolls_own {
-            // An exit's crash is its process's own end, so the harness's records of it, the last on its list, go: no
-            // reader of harm, `fired` included, counts them.
-            if self.exiting_now.is_some() {
-                self.cluster.landed.truncate(harms_before);
-            }
+        // An exit's crash is its process's own end, so the harness's records of it, the last on its list, go: no reader
+        // of harm counts them, and what an earlier step left still reaches `fired`. The roll's own stop skips to the end.
+        if exits_own {
+            self.cluster.landed.truncate(harms_before);
+        } else if rolls_own {
             self.landed_seen = self.cluster.landed.len();
         }
         self.note_landed();
