@@ -10,7 +10,7 @@ tool z3 4.15.4 1bfaf5bbe81fd0b7800500ee08eef426aaabe18f8b9c4c4c32adffcd72f86cd5
 tool verus 0.2026.10.26 1208c995c8e5244577693eba311d34bc2050c4acf984e10c4c7baf2003abff14
 tool module_compile 0.1.0 5701ecc8c051749c13cf0a0de6a4164a40c848e2ebdaf285ab46a0c9707f4f01
 tool rustc 1.99.1 b53b780f77f952062f8ca8a3b70aef2390b1e45ad91939be94afdc9543026853
-tool seeds development-build 0008a8e723b8ad5259c14835af7e9a07ea991a458dc4383ecfc96641aa146321
+tool seeds development-build 1a8360ab9e2b7c53d74305cf81e1bea4b0b4893dbb27cc4cf90e126dce4ad470
 tool rust_verify 0.2026.10.26 7dc66fc35b1ef434d7db3d17f4a7bc9fe1f40b896cbe18a1193820270fa462f6
 tool verus_z3 4.16.0 e583c4186a45e72411fa2cb2048401eed03f0f8e5f24694676a8f6271a50b765
 trusted-base every kernel crate outside the core, checked by simulation and QA
@@ -28,7 +28,7 @@ not-yet-proven that the checker's Rust applies exactly the rule table: checks/49
 not-yet-proven the translation from an app to its logic questions: checks/49-lean-translation proves valid questions mean the rule holds in Lean's model of the IR, checks/49-lean-link that an accepted proof makes a question valid, and checks/49-core-proofs which moves each question asks about and what it asks; left: that sorted_terms.rs writes each operation's meaning as its text, and that Lean's model is the Rust step, which checks/49-lean-meaning only samples
 not-yet-proven the step function: checks/49-core-proofs proves what one action decides and what each check reads, in terms of its operations, and integers.rs's arithmetic; left: what each other operation gives, in on_values.rs, on_terms.rs and sorted_terms.rs
 not-yet-proven the explorer's search: checks/49-lean-explorer proves the search and its shortcuts for any step function, and checks/49-core-proofs that the Rust does it as far as its reported runs, what it covers, what its reports hold, what a liveness search that finds no run has missed, what one search runs over, what each is left of the app's budget and that it renames only by renamings; left: how a report prints what it holds, Setting::of and OnThisApp, and explore_app, which tells the search what an app's moves, states and rules are
-bound the evolution check against stored records: a first version, its proposal's parent none: compared with no earlier version, since a move commits only under a deployed pointer and a proposal over one is refused at its route, so no record, timer or intent is stored; read at no log position
+bound the evolution check against stored records: a first version, its proposal's parent none: compared with no earlier version, since a move commits only under a deployed pointer, so no record, timer or intent is stored; read at no log position
 bound vacuity: each of 0 rules reads what some move writes, and each of 5 actions is enabled
 bound vacuity: one value tried of each input nothing reads but to copy it where nothing reads it: from of take
 bound vacuity: the actions of Desk, Runner: nothing new was left; explored to depth 9: 172 states, 2607 moves tried, 438 generated, 301 bytes per state; bounds: 2 records of Desk; 2 records of Runner; from of take in [Text(fresh)]; desk of send_run in [s0, s1, s4]; every commit's time in [0]; every move's principal in [Principal(Principal { kind: Person, id: OpaqueId(the_explorer, 12), acting_for: None, agent_kind: None })]; renamed: Desk, Runner; not renamed: none; depth at most 18446744073709551615, explored states at most 15000, bytes per state under 12700; actions never enabled: none (only over the 172 of 172 states it expanded); branches never taken: none (only over the 172 of 172 states it expanded)
@@ -153,7 +153,7 @@ sheet | z3 4.15.4 1bfaf5bbe81fd0b7800500ee08eef426aaabe18f8b9c4c4c32adffcd72f86c
 sheet | verus 0.2026.10.26 1208c995c8e5244577693eba311d34bc2050c4acf984e10c4c7baf2003abff14 |
 sheet | module_compile 0.1.0 5701ecc8c051749c13cf0a0de6a4164a40c848e2ebdaf285ab46a0c9707f4f01 |
 sheet | rustc 1.99.1 b53b780f77f952062f8ca8a3b70aef2390b1e45ad91939be94afdc9543026853 |
-sheet | seeds development-build 0008a8e723b8ad5259c14835af7e9a07ea991a458dc4383ecfc96641aa146321 |
+sheet | seeds development-build 1a8360ab9e2b7c53d74305cf81e1bea4b0b4893dbb27cc4cf90e126dce4ad470 |
 sheet | rust_verify 0.2026.10.26 7dc66fc35b1ef434d7db3d17f4a7bc9fe1f40b896cbe18a1193820270fa462f6 |
 sheet | verus_z3 4.16.0 e583c4186a45e72411fa2cb2048401eed03f0f8e5f24694676a8f6271a50b765 |
 sheet 
@@ -186,7 +186,7 @@ sheet
 sheet ## Bounds
 sheet | Bounds |
 sheet | --- |
-sheet | the evolution check against stored records: a first version, its proposal's parent none: compared with no earlier version, since a move commits only under a deployed pointer and a proposal over one is refused at its route, so no record, timer or intent is stored; read at no log position |
+sheet | the evolution check against stored records: a first version, its proposal's parent none: compared with no earlier version, since a move commits only under a deployed pointer, so no record, timer or intent is stored; read at no log position |
 sheet | vacuity: each of 0 rules reads what some move writes, and each of 5 actions is enabled |
 sheet | vacuity: one value tried of each input nothing reads but to copy it where nothing reads it: from of take |
 sheet | vacuity: the actions of Desk, Runner: nothing new was left; explored to depth 9: 172 states, 2607 moves tried, 438 generated, 301 bytes per state; bounds: 2 records of Desk; 2 records of Runner; from of take in [Text(fresh)]; desk of send_run in [s0, s1, s4]; every commit's time in [0]; every move's principal in [Principal(Principal { kind: Person, id: OpaqueId(the_explorer, 12), acting_for: None, agent_kind: None })]; renamed: Desk, Runner; not renamed: none; depth at most 18446744073709551615, explored states at most 15000, bytes per state under 12700; actions never enabled: none (only over the 172 of 172 states it expanded); branches never taken: none (only over the 172 of 172 states it expanded) |
