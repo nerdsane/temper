@@ -1,9 +1,3 @@
-//! Why Lean's polynomial normal form is one function of its monomials, whichever order a sum and a product are
-//! worked out in. `arith.rs` keeps a polynomial as a sorted map and folds a product from the left, and Lean keeps a
-//! list and folds it from the right, so what `arith::arith_poly_norm` proves of them goes through what is here: two
-//! polynomials are one if each monomial has one coefficient in both (`same_coef`), and every operation Lean has
-//! says what it does to that. It holds no code: rustc reads this file as comments.
-
 /*@ verus! { @*/
 
 /*@

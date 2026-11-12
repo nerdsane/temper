@@ -1,11 +1,3 @@
-//! The one small evaluator (S-VERIFY-05): what a term of the step over solver terms comes to on a move's concrete
-//! values, which the invariant compares with what the step over values did, and the gate with a real solver.
-//!
-//! It shares nothing with the step over values but the value types and the library's opaque functions, so a value-trait
-//! operation that means something else over values is seen to. A term reads the way a run over values does: in order, an
-//! `ite` only down the branch it takes, and a stop wherever the value side would have stopped, which refuses the move.
-//! Its integers are `i128`, as a term's are, and a number past that is no answer, which never counts as agreeing.
-
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -20,12 +12,9 @@ use temper_step::terms::{NameId, Node, Op, Quantifier, TermId, Terms};
 
 use crate::obligation::on_terms::{CALENDAR_PARTS, Definition, SIGNATURE, TEXT_PREFIX, WORD_PREFIX, Way, small_number};
 
-/// Why a term has no value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NotRead {
-    /// Over values this would have stopped the move, so the move is refused.
     Stopped,
-    /// It is past what this evaluator can read, which says nothing about the move.
     NoAnswer,
 }
 
@@ -45,7 +34,6 @@ fn count_of(items: usize) -> Result<Value, NotRead> {
     i128::try_from(items).map(number).map_err(|_| NotRead::NoAnswer)
 }
 
-/// A count of milliseconds is never below zero, and a number that would be one stops.
 fn milliseconds(count: i128) -> Result<Value, NotRead> {
     if count < 0 {
         return Err(NotRead::Stopped);
@@ -103,7 +91,6 @@ fn as_number(value: &Value) -> Result<i128, NotRead> {
     }
 }
 
-/// What a value of the library's format reads as.
 fn in_a_format(value: &Value) -> String {
     match value {
         Value::Text(text) => String::from(text.as_str()),
@@ -156,8 +143,6 @@ fn calendar_part(part: &str, moment: &Int) -> Result<Value, NotRead> {
     Ok(number(i128::from(found)))
 }
 
-/// What the function named means on its arguments' values. One of the signature's on values it has no meaning for
-/// stops, as a value of the wrong type does over values.
 fn meaning(function: &str, args: &[Value]) -> Result<Value, NotRead> {
     match (function, args) {
         ("of_truth" | "truth_of", [held @ Value::Bool(_)]) | ("of_number", [held @ Value::Int(_)]) => Ok(held.clone()),
@@ -286,7 +271,6 @@ fn compared(args: &[Value], holds: fn(&i128, &i128) -> bool) -> Result<Value, No
     Ok(truth(holds(first, second)))
 }
 
-/// What an operator of the language means on its arguments' values. `ite` is not here, since it reads one branch.
 fn operator(op: Op, args: &[Value]) -> Result<Value, NotRead> {
     match op {
         Op::Not => match args {
@@ -331,14 +315,11 @@ fn operator(op: Op, args: &[Value]) -> Result<Value, NotRead> {
     }
 }
 
-/// The evaluator, over one arena and what its variables hold on one move.
 pub struct Evaluator<'a> {
     terms: &'a Terms,
     definitions: &'a BTreeMap<NameId, Definition>,
     assigned: BTreeMap<TermId, Value>,
-    /// The variables a body is being read under, whose values change as it goes.
     bound: Vec<TermId>,
-    /// What each term that reads none of those came to, since terms share their parts.
     known: BTreeMap<TermId, Value>,
     work: u64,
 }
@@ -359,12 +340,10 @@ impl<'a> Evaluator<'a> {
         }
     }
 
-    /// What this term comes to.
     pub fn read(&mut self, term: TermId) -> Result<Value, NotRead> {
         self.read_at(term, DepthLeft::of(RECURSION))
     }
 
-    /// Whether a truth holds, reading it as a condition.
     pub fn holds(&mut self, term: TermId) -> Result<bool, NotRead> {
         match self.read(term)? {
             Value::Bool(holds) => Ok(holds),
@@ -458,8 +437,6 @@ impl<'a> Evaluator<'a> {
         Ok(read)
     }
 
-    /// `forall x. x in over => body`, or `exists x. x in over and body`, over the items in the value side's order,
-    /// stopping at the first that settles it.
     fn quantified(
         &mut self,
         quantifier: Quantifier,
@@ -509,7 +486,6 @@ impl<'a> Evaluator<'a> {
         answer
     }
 
-    /// A `filter`, `transform` or `fold` function: its body read for each item, in the value side's order.
     fn run_over(&mut self, definition: &Definition, args: &[TermId], depth: DepthLeft) -> Result<Value, NotRead> {
         let below = depth.deeper().map_err(|_| NotRead::NoAnswer)?;
         let over = args.first().ok_or(NotRead::NoAnswer)?;

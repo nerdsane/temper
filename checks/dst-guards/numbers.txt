@@ -19,6 +19,7 @@ crates/temper-sim/src/admission_seeds.rs WORK_BETWEEN_FAULTS 7 | base
 crates/temper-sim/src/admission_seeds.rs run_seed.steps STEPS_PER_SEED | base
 crates/temper-sim/src/assertions/properties.rs PROPERTIES sha256:9a2bb05078579627 | base
 crates/temper-sim/src/assertions/report.rs KERNEL_SEEDS 16 | base
+crates/temper-sim/src/assertions/report.rs FULL_NAME_SEEDS 8 | new: seeds of the plain machine whose caller names each actor in full, as the storm names its apps' actors, held to keep every property (DST-FINDINGS 178)
 crates/temper-sim/src/assertions/report.rs SEEDS 64 | base
 crates/temper-sim/src/assertions/report.rs TIMER_DUE_IN_MS 1_000 | base
 crates/temper-sim/src/conformance/mod.rs CRASH_IN_COMMIT_ODDS 600 | base
