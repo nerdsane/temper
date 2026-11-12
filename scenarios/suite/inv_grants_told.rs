@@ -124,7 +124,9 @@ impl GrantsHeldAsTold {
             };
             let now = match (gives, declared, &told, was) {
                 (_, _, Told::Other(reply), _) => {
-                    return Err(wrong(format!("a give or take is answered a commit or a refusal, not {reply}")));
+                    return Err(wrong(format!(
+                        "a give or take is answered a commit or a refusal, not {reply}"
+                    )));
                 }
                 (_, _, Told::NeverRan, held) => held,
                 // A role the bundle does not declare is never given, and so never there to take.
@@ -132,7 +134,9 @@ impl GrantsHeldAsTold {
                 (true, false, Told::Refused(ControlRefusal::BadGrant), held)
                 | (false, false, Told::Refused(ControlRefusal::NoSuchGrant), held) => held,
                 (_, false, ..) => {
-                    return Err(wrong("the app's bundle declares no such role, so it is no grant to give or take".to_owned()));
+                    return Err(wrong(
+                        "the app's bundle declares no such role, so it is no grant to give or take".to_owned(),
+                    ));
                 }
                 // Told nothing, a give may have gone through and a take may have: neither takes away what a give
                 // adds, nor adds what a take takes away.
