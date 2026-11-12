@@ -692,8 +692,9 @@ impl Run {
     /// are the storm's own asks, which the quiet phase asks again by this request, under its key, if none was answered.
     /// What the caller was told is the front's answer: a 503, or no answer at all, told it nothing of its move, whatever
     /// the shell heard of it, so the storm holds that move unanswered, and its quiet phase asks it again. Any other answer
-    /// is held to what the shell heard last of the move: a 200 is a receipt at the position the kernel committed it at,
-    /// and a receipt the kernel gave is told as one, so a front that tells its caller other than its kernel said fails.
+    /// is held to what the shell heard last of the move: a 200 is a receipt at the position the kernel committed it at, a
+    /// receipt the kernel gave is told as one, and an outcome the kernel could not tell yet is told only as a 503, so a
+    /// front that tells its caller other than its kernel said fails.
     fn the_callers(
         &mut self,
         request: &Request,
@@ -706,23 +707,28 @@ impl Run {
                 .rev()
                 .filter_map(|at| self.judge.heard.get(at))
                 .find(|heard| heard.actor == request.actor);
-            let committed_at = last
-                .and_then(|heard| {
-                    let (actor, ended) = heard.ended.as_ref()?.call_ended()?;
-                    Some(write_outcome(actor, heard.is, ended))
-                })
-                .and_then(|outcome| match outcome {
-                    WriteOutcome::Committed { receipt } => Some(receipt.position),
-                    _ => None,
-                });
+            let outcome = last.and_then(|heard| {
+                let (actor, ended) = heard.ended.as_ref()?.call_ended()?;
+                Some(write_outcome(actor, heard.is, ended))
+            });
+            let committed_at = match &outcome {
+                Some(WriteOutcome::Committed { receipt }) => Some(receipt.position),
+                _ => None,
+            };
+            // A kernel that could not tell yet is told as one (a 503), never as any other answer (S-COMMIT-02).
+            let unknown = matches!(outcome, Some(WriteOutcome::Unknown { .. }));
             let told_at = front::done(answer).then(|| position_told(answer));
-            if told_at != committed_at.map(Some) {
+            if unknown || told_at != committed_at.map(Some) {
                 return Err(self.failed(format!(
                     "{}'s move was told {} {} by the front, where its shell heard {}",
                     request.actor,
                     answer.status,
                     String::from_utf8_lossy(&answer.body),
-                    committed_at.map_or_else(|| "no receipt".to_owned(), |at| format!("a receipt at {at}"))
+                    if unknown {
+                        "that the kernel could not tell yet".to_owned()
+                    } else {
+                        committed_at.map_or_else(|| "no receipt".to_owned(), |at| format!("a receipt at {at}"))
+                    }
                 )));
             }
         }
