@@ -1,4 +1,5 @@
 check: 41-crate-graph
+line: temper-bundle is on edition 2018, not the workspace's 2024
 why: a crate on an older edition, where rustc reads some literals differently from any later one.
 
 diff --git a/crates/temper-bundle/Cargo.toml b/crates/temper-bundle/Cargo.toml

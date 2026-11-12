@@ -1,4 +1,5 @@
 check: 42-no-escapes
+line: Verus trust escape verifier external
 why: a Verus trust escape in another spelling, under a cfg plain rustc never sets.
 
 diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs

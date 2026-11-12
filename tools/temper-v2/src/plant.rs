@@ -20,6 +20,7 @@ use crate::{
 
 const NOT_A_PLANT: [&str; 6] = ["checks/", "tools/", "plants/", "promises/", ".claude/", "AGENTS.md"];
 const SCENARIO_ITSELF: [&str; 2] = ["scenarios/", "crates/temper-scenarios/"];
+const HEADER_KEYS: [&str; 5] = ["check:", "why:", "invariant:", "by:", "line:"];
 
 pub fn slots() -> usize {
     thread::available_parallelism().map_or(1, |n| (n.get() / 4).max(1))
@@ -63,7 +64,7 @@ pub fn load(root: &Path, tree: &Tree) -> Vec<Plant> {
             name: name.to_string(),
             check: check.unwrap_or_default().trim().to_string(),
             invariant: invariant.map(|i| i.trim().to_string()),
-            line: line.map(str::trim).filter(|l| !l.is_empty()).map(str::to_string),
+            line: line.map(|l| l.trim().to_string()),
             by: by.map(str::trim).filter(|b| !b.is_empty()).map(str::to_string),
             file,
         });
@@ -263,7 +264,9 @@ impl Bench {
             let why = format!("{} does not pass without the plant", plant.check);
             return Ok(("error", why));
         };
-        let patch = fs::read_to_string(self.worktree.join(&plant.file)).unwrap_or_default();
+        let Ok(patch) = git(&self.worktree, &["show", &format!("HEAD:{}", plant.file)]) else {
+            return Ok(("error", format!("{} does not read at this commit", plant.file)));
+        };
         if let Some(why) = unfit_line(plant, said_clean, &patch) {
             return Ok(("error", why));
         }
@@ -302,6 +305,9 @@ impl Bench {
 
 pub fn unfit_line(plant: &Plant, said_clean: &str, patch: &str) -> Option<String> {
     let line = plant.line.as_deref()?;
+    if line.is_empty() {
+        return Some("its header line `line:` names no text".to_string());
+    }
     if plant.invariant.is_some() {
         return Some("it names both an invariant and a line, and only one judges it".to_string());
     }
@@ -311,10 +317,11 @@ pub fn unfit_line(plant: &Plant, said_clean: &str, patch: &str) -> Option<String
             plant.check
         ));
     }
-    let added = patch.lines().filter(|l| l.starts_with('+') && !l.starts_with("+++ "));
-    if added.map(|l| &l[1..]).any(|l| l.contains(line)) {
+    let header = |l: &&str| HEADER_KEYS.iter().any(|key| l.starts_with(key));
+    if patch.lines().filter(|l| !header(l)).any(|l| l.contains(line)) {
         return Some(format!(
-            "its line {line:?} is text the patch adds, so the check echoing the patch would count"
+            "its line {line:?} is text of the patch itself, so a check that echoes the patch or a path it names \
+             would count"
         ));
     }
     None
@@ -493,12 +500,12 @@ pub fn judged_cases() -> (usize, Vec<String>) {
 }
 
 type LineCase<'a> = (&'a str, &'a str, bool, &'a str, i32, &'a str, &'a str);
-type FitCase<'a> = (&'a str, Option<&'a str>, &'a str, &'a str, bool);
+type FitCase<'a> = (&'a str, &'a str, Option<&'a str>, &'a str, &'a str, bool);
 
 fn line_cases() -> (usize, Vec<String>) {
     let line = "Verus trust escape";
-    let its_own = "kernel: crates/temper-step/src/lib.rs: Verus trust escape assume_new";
-    let another = "kernel: crates/temper-step/src/lib.rs: \"pré\": non-ASCII outside a literal";
+    let its_own = "no-escapes: crates/temper-step/src/lib.rs: Verus trust escape assume_new";
+    let another = "no-escapes: crates/temper-step/src/lib.rs: \"pré\": non-ASCII outside a literal";
     let script = "42-no-escapes";
     let storm = "a_storm_holds_every_invariant";
     let at_seed = "a_storm_holds_every_invariant seed 3 trace h FAILED: transition 41: two holders at position 7";
@@ -580,35 +587,72 @@ fn line_cases() -> (usize, Vec<String>) {
             "missed",
         ),
     ];
-    let added = "+ignore!(Tracked::assume_new());";
-    let fit_cases: [FitCase<'_>; 5] = [
-        ("its line is said only with the plant", None, "", added, false),
+    let diff =
+        |body: &str| format!("diff --git a/x.rs b/x.rs\n--- a/x.rs\n+++ b/x.rs\n@@ -1 +1,2 @@\n fn f() {{}}\n{body}\n");
+    let added = diff("+ignore!(Tracked::assume_new());");
+    let echoed = diff("+// a Verus trust escape here");
+    let plus_plus = diff("+++ a Verus trust escape here");
+    let taken_out = diff("-// a Verus trust escape here");
+    let in_why = format!("check: 42-no-escapes\nwhy: a Verus trust escape\n\n{added}");
+    let in_path = added.replace("x.rs", "Verus trust escape.rs");
+    let one_holder = Some("one_holder_at_a_position");
+    let fit_cases: [FitCase<'_>; 9] = [
         (
-            "its check says its line without the plant too",
-            None,
-            its_own,
-            added,
-            true,
-        ),
-        (
-            "its line is text the patch adds",
+            "its line is said only with the plant",
+            line,
             None,
             "",
-            "+// a Verus trust escape here",
+            added.as_str(),
+            false,
+        ),
+        (
+            "its line is only in the plant's why",
+            line,
+            None,
+            "",
+            in_why.as_str(),
+            false,
+        ),
+        (
+            "its check says its line without the plant too",
+            line,
+            None,
+            its_own,
+            added.as_str(),
+            true,
+        ),
+        ("its line is text the patch adds", line, None, "", echoed.as_str(), true),
+        (
+            "its line is in an added line that starts ++",
+            line,
+            None,
+            "",
+            plus_plus.as_str(),
             true,
         ),
         (
             "its line is in what the patch takes out",
+            line,
             None,
             "",
-            "-// a Verus trust escape here",
-            false,
+            taken_out.as_str(),
+            true,
         ),
         (
-            "it names an invariant and a line",
-            Some("one_holder_at_a_position"),
+            "its line is in a path the patch names",
+            line,
+            None,
             "",
-            added,
+            in_path.as_str(),
+            true,
+        ),
+        ("its header line `line:` is empty", "", None, "", added.as_str(), true),
+        (
+            "it names an invariant and a line",
+            line,
+            one_holder,
+            "",
+            added.as_str(),
             true,
         ),
     ];
@@ -621,7 +665,7 @@ fn line_cases() -> (usize, Vec<String>) {
             ));
         }
     }
-    for (what, invariant, said_clean, patch, refused) in fit_cases {
+    for (what, line, invariant, said_clean, patch, refused) in fit_cases {
         let plant = Plant {
             id: "C-16".to_string(),
             name: "a-plant".to_string(),

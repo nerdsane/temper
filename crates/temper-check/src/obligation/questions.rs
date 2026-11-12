@@ -1274,7 +1274,8 @@ impl<'a> Asks<'a> for OnSortedTerms<'a> {
     }
 }
 
-fn kind_of(rule: &Rule) -> RuleKind {
+/// Whether a rule is a safety rule or a liveness one, by its form: the one reading admission and the questions share.
+pub fn kind_of(rule: &Rule) -> RuleKind {
     match rule.form {
         RuleForm::Liveness { .. } | RuleForm::RecordLiveness { .. } => RuleKind::Liveness,
         RuleForm::SingleRecord { .. }
@@ -1359,14 +1360,10 @@ fn reach_of_tables(app: &App, tables: &[Name], over: &[&Expr]) -> Reach {
     // over the root's keys by one binder and reads no table's keys otherwise: a count, a sum, or a binder over a child's
     // keys alone, reads every actor's records (DST findings 205).
     let mut counts = (0_u64, 0_u64);
-    for expr in over {
-        count_binders_over(root, expr, &mut counts);
-    }
-    let (binders, keys_read) = counts;
-    if binders == 1 && keys_read == 1 {
-        Reach::OneActor
-    } else {
-        Reach::AcrossActorsUncovered
+    over.iter().for_each(|expr| count_binders_over(root, expr, &mut counts));
+    match counts {
+        (1, 1) => Reach::OneActor,
+        _ => Reach::AcrossActorsUncovered,
     }
 }
 

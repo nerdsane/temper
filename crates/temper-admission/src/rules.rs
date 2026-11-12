@@ -10,10 +10,10 @@ use std::string::ToString;
 
 use temper_check::checker::basis::{Basis, issue};
 use temper_check::checker::table::this_checker;
-use temper_check::checker::verdict::{Assumes, Exploration, Facts, ProofOutcome, RefusedAs, RuleKind, Verdict};
+use temper_check::checker::verdict::{Assumes, Exploration, Facts, ProofOutcome, RefusedAs, Verdict};
 use temper_check::explorer::report::{Ending, Report};
 use temper_check::explorer::{AppReport, Budget, explore_app};
-use temper_check::obligation::{Asking, NoQuestion, obligations_of, reach_of};
+use temper_check::obligation::{Asking, NoQuestion, kind_of, obligations_of, reach_of};
 use temper_ir::kinds::App;
 use temper_ir::kinds::rule::{Rule, RuleForm};
 use temper_ir::verdict_record::{RuleOutcome, RuleVerdict};
@@ -114,16 +114,6 @@ fn no_question_text(why: NoQuestion) -> &'static str {
         NoQuestion::PolicyIsReadByItsOwnCheck => "a rule about the policy is its own check's, which is not joined yet",
         NoQuestion::ReadsWhatHasNoForm => "it reads what the proof language has no form for",
         NoQuestion::StepCouldNotRun => "the step could not run over solver terms",
-    }
-}
-
-fn kind_of(rule: &Rule) -> RuleKind {
-    match rule.form {
-        RuleForm::Liveness { .. } | RuleForm::RecordLiveness { .. } => RuleKind::Liveness,
-        RuleForm::SingleRecord { .. }
-        | RuleForm::CrossRecord { .. }
-        | RuleForm::Step { .. }
-        | RuleForm::Policy { .. } => RuleKind::Safety,
     }
 }
 

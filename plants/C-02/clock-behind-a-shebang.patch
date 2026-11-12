@@ -1,4 +1,5 @@
 check: 40-core-build
+line: crates/temper-step/src/hidden.rs names std
 why: a module opens with a shebang line rustc drops, holding a quote a scan would read as opening a string.
 
 diff --git a/crates/temper-step/src/hidden.rs b/crates/temper-step/src/hidden.rs

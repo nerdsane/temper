@@ -1,4 +1,5 @@
 check: 42-no-escapes
+line: lint suppression #[expect]
 why: a lifetime with a raw string's name, so a scan that reads a raw string there never sees the attribute.
 
 diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs

@@ -74,6 +74,13 @@ scenario=a_storm_holds_every_invariant seed=14 commit=ebffd6aee89fa027a4a55bf1d7
 scenario=a_storm_holds_every_invariant seed=25 commit=ebffd6aee89fa027a4a55bf1d7a8388a82b089d2 assertion=transition 20507: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: Judged { receipts: 0, refusals: 3, reads: 0, unjudged: 248 }
 scenario=a_storm_holds_every_invariant seed=61 commit=ebffd6aee89fa027a4a55bf1d7a8388a82b089d2 assertion=transition 72692: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: Judged { receipts: 0, refusals: 0, reads: 0, unjudged: 532 }
 
+At 823b8a8b7 (outside-door's landing of S-DOOR-10, which adds the keyed app to the storm) seed 2 fails so too, where
+it passed at 89b91e419, the commit before it. The background checks' after-each-landing run at 823b8a8b7 shows no other
+seed newly red against 89b91e419. The keyed app's install requests and its request kind shift the seed's draws, and
+this seed now falls in this class. Run once at 823b8a8b7, through ws-run:
+
+scenario=a_storm_holds_every_invariant seed=2 commit=823b8a8b7045c5142029aa5c064f581bfc3298f4 assertion=transition 21906: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: Judged { receipts: 0, refusals: 0, reads: 0, unjudged: 322 }
+
 ## A keyed resend of a first bundle that had deployed was refused (DST-FINDINGS 198, owners-kernel's)
 
 The maker's `POST /apps/<app>/bundles` deployed on its first try, whose answer was lost when the caller's node died; its
@@ -100,6 +107,13 @@ two_writes_to_one_record_from_two_nodes_at_once (B's, with the concurrent front)
 after-each-landing run, at its seeds 0-2: seed 0 installed nothing, and at seeds 1 and 2 none of its 3 tries placed its
 race, the last "c-two-2's start was told None", as both older schedules' seed 1 there. It says "nothing tested" when
 its race isn't placed, never a pass.
+
+a_wait_settled_before_its_timer joins them at seed 1 after sim-vault-2's landing A (23829527e), whose install path asks
+two more requests of each made app after Whom and so can move a storm start's draws: the background checks'
+after-each-landing run at 63b44c207 says "in 3 tries, none placed its race; the last: w-settled-2's open was told None:
+nothing tested", where bcd3888a7 had seed 1 green and seeds 0 and 2 red. Which change moved it is not shown: the
+platform's vault route (owners-kernel's) landed in the same span, and no run between them splits the two. It is the
+placement class above, not a broken promise (the lead, 12 November).
 
 ## Slow seeds
 
