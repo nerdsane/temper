@@ -748,7 +748,6 @@ fn tell_a_moves_end(actor: &str, ended: CallEnded<'_>) {
     }
 }
 
-/// What an actor's answer gives what reads no reply as nothing having come.
 /// What a start said, in the words this program says it in.
 fn start_said(said: &StartSaid) -> String {
     match said {
@@ -757,6 +756,7 @@ fn start_said(said: &StartSaid) -> String {
     }
 }
 
+/// What an actor's answer gives what reads no reply as nothing having come.
 fn reply_of(asked: Asked) -> Option<Vec<u8>> {
     match asked {
         Asked::Replied(reply) => Some(reply),
