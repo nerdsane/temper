@@ -14,4 +14,4 @@ temper-ir = { path = "../temper-ir" }
 temper-kernel = { path = "../temper-kernel" }
 temper-module-engine = { path = "../temper-module-engine" }
 temper-module-load = { path = "../temper-module-load" }
-wasmtime = { version = "=36.0.20", default-features = false, features = ["component-model", "runtime", "std"] }
+wasmtime = { version = "=36.0.20", default-features = false, features = ["async", "component-model", "runtime", "std"] }

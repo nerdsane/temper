@@ -207,6 +207,7 @@ pub fn run(seed: u64) -> Ending {
     outside.end_seeded_faults();
     let options = Options {
         steps: STEPS_UNDER_FAULTS,
+        seam: true,
         outside: Some(OutsideWork {
             world: outside.clone(),
             doors: doors(),
