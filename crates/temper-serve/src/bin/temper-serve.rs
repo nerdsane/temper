@@ -514,7 +514,7 @@ struct Shell {
     started_verdicts: ScopedMap<VerdictsAt>,
     /// Where admission keeps each app's store, by the app's key prefix.
     stores: Option<String>,
-    vault: NodeVault,
+    vault: Option<Vault<RootKey, ShellDraws>>,
     /// What this life of the node follows of its apps' grants, which a machine may be waiting on.
     grants: NodeGrants,
     /// What makes each request's nonce its own: a digest of the root key's file, this node, this boot, and how many came
@@ -586,9 +586,15 @@ impl Shell {
     }
 }
 
-/// The vault a node keeps, if its operator named a store for one: its shell's, which carries a change out over it, and
-/// its outside work's, which reads a keyed call's key from it (S-DOOR-10).
-type NodeVault = Option<Arc<Vault<RootKey, ShellDraws>>>;
+/// Where a node's vault is, if its operator named a store for one: the store, the bucket and the root key's seed, which
+/// its shell opens its own vault by, and its outside work a vault of its own for each key it reads (S-DOOR-10). A read
+/// draws nothing, so the two share nothing.
+#[derive(Clone)]
+struct VaultAt {
+    store: String,
+    bucket: String,
+    seed: KeyBytes,
+}
 
 /// The vault's randomness on this node: a digest of the root key's file, this node, this boot and how many came before
 /// it, since a program of ours reads no other source, and only who holds the root can work it out.
@@ -618,18 +624,15 @@ impl Draws for ShellDraws {
 /// The vault this node keeps on the operator's store, if it was told of one: under the root key, in the bucket's name,
 /// with [`ShellDraws`] for its randomness.
 fn vault_of(
-    settings: &Settings,
-    seed: KeyBytes,
+    at: Option<&VaultAt>,
     (node, boot): (u64, u64),
     trusted: &Authorities,
-) -> Result<NodeVault, WillNotServe> {
-    let Some(store) = &settings.vault_store else {
+) -> Result<Option<Vault<RootKey, ShellDraws>>, WillNotServe> {
+    let Some(VaultAt { store, bucket, seed }) = at else {
         return Ok(None);
     };
-    let table = KeyTable::new(
-        &settings.bucket,
-        RootKey::from_configuration(KeyMaterial::from_bytes(seed)),
-    )
+    let seed = *seed;
+    let table = KeyTable::new(bucket, RootKey::from_configuration(KeyMaterial::from_bytes(seed)))
     .map_err(|_| WillNotServe::Malformed("--bucket is no one segment"))?;
     let draw = ShellDraws {
         seed,
@@ -640,7 +643,7 @@ fn vault_of(
     let client = Client::on_this_host(trusted);
     let vault = Vault::new(client, store, table, draw)
         .map_err(|_| WillNotServe::Malformed("--vault-store is no URL the one parse takes"))?;
-    Ok(Some(Arc::new(vault)))
+    Ok(Some(vault))
 }
 
 /// This node as its shell meets it while it answers a request, the one answer loop a simulated node's runs too
@@ -834,8 +837,8 @@ struct OutsideBegins {
     trusted: Authorities,
     /// This cluster's own API names, which the door refuses (S-DOOR-07).
     api_names: Vec<String>,
-    /// The node's vault, which a call that asks for a key reads that key's value from (S-DOOR-03, S-DOOR-10).
-    vault: NodeVault,
+    /// Where the node's vault is, which a call that asks for a key reads that key's value from (S-DOOR-03, S-DOOR-10).
+    vault: Option<VaultAt>,
     /// What it follows of each app's grants from then on: those it was started with, and those it finds as it runs.
     grants: NodeGrants,
 }
@@ -1038,7 +1041,8 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         })?,
         None => Authorities::none(),
     };
-    let vault = vault_of(&settings, seed, (node_number, boot), &trusted)?;
+    let vault_at = (settings.vault_store.clone()).map(|store| VaultAt { store, bucket: settings.bucket.clone(), seed });
+    let vault = vault_of(vault_at.as_ref(), (node_number, boot), &trusted)?;
     let shell = Shell {
         api,
         node,
@@ -1047,7 +1051,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         status: status.clone(),
         started_verdicts: settings.started_with.verdicts_by_app()?,
         stores: settings.stores,
-        vault: vault.clone(),
+        vault,
         grants: grants.clone(),
         seed,
         node_number,
@@ -1086,7 +1090,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         jitter,
         trusted,
         api_names: settings.api_names,
-        vault,
+        vault: vault_at,
         grants,
     };
     let config = OperatorConfig {
@@ -1159,7 +1163,7 @@ mod outside {
     use temper_wasm::{AppModules, DeadlineClock, ModuleDoor, ModuleHost, run_in_its_app};
     use temperd_runtime::node::{Asked, Confirmed, Node, on_a_thread, run_here};
 
-    use super::{NodeVault, WillNotServe, as_loaded, node_failed, say};
+    use super::{VaultAt, WillNotServe, as_loaded, node_failed, say, vault_of};
 
     type ThisNode = Node<Hosted<PlatformMachine>>;
 
@@ -1185,8 +1189,8 @@ mod outside {
         /// The names this cluster's own API answers under, as its operator named them, which the door refuses on every
         /// hop (S-DOOR-07).
         pub api_names: Vec<String>,
-        /// The node's vault, if it keeps one.
-        pub vault: NodeVault,
+        /// Where the node's vault is, if it keeps one.
+        pub vault: Option<VaultAt>,
     }
 
     impl OnThisHost {
@@ -1329,13 +1333,14 @@ mod outside {
             self.modules.found.as_ref()?.bundle_of(app)
         }
 
-        /// The node's vault reads the value off its store, on a thread of its own, as each of this host's calls holds its
-        /// thread until done. A node started with no `--vault-store` keeps no vault, and holds no value.
+        /// A vault of the node's own store reads the value off it, on a thread of its own, as each of this host's calls
+        /// holds its thread until done; a read draws nothing, so node and boot name no draw. A node started with no
+        /// `--vault-store` keeps no vault, and holds no value.
         fn read_key<'a>(&'a self, key: &'a VaultKey, version: u64) -> Keying<'a> {
-            let (vault, key) = (self.held.vault.clone(), key.clone());
-            Box::pin(on_a_thread(move || match vault {
-                Some(vault) => run_here(Box::pin(async move { vault.read(&key, version).await })),
-                None => Err(VaultFailed::NoSuchValue),
+            let (held, key) = (self.held.clone(), key.clone());
+            Box::pin(on_a_thread(move || match vault_of(held.vault.as_ref(), (0, 0), &held.trusted) {
+                Ok(Some(vault)) => run_here(Box::pin(async move { vault.read(&key, version).await })),
+                Ok(None) | Err(_) => Err(VaultFailed::NoSuchValue),
             }))
         }
     }
