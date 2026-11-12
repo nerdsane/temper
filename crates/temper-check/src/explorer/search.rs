@@ -15,7 +15,7 @@ use temper_step::explore::{AppFacts, ExploreStep, Instance, Renaming, RuleAt, Ta
 use super::bounds::{Renamings, renamings};
 use super::replay::{replay_taking, run_that_breaks_the_rule};
 /*@ use super::replay::{is_a_bug, is_among, is_real_run}; @*/
-use super::report::{Bounds, BrokenRun, BudgetKind, Defect, Ending, RefusedSend, Report};
+use super::report::{Bounds, BrokenRun, BudgetKind, Defect, Ending, RefusedSend, Report, StepAction};
 use super::store::{Inserted, StateStore, copied, filled, place_of, same_bytes};
 
 /// Whether two states that differ only by renaming records of one type count as one. Admission's search
@@ -1898,7 +1898,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             LevelsEnd::RanOutOfBudget(kind) => Ending::RanOutOfBudget(kind),
             LevelsEnd::AssignmentsPastBudget { action, product } => match self.action_names.get(action) {
                 Some(name) => Ending::AssignmentsPastBudget {
-                    action: name.clone(),
+                    action: StepAction::of_facts(name),
                     product,
                     budget: self.limits.states_budget,
                 },

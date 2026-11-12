@@ -98,14 +98,36 @@ pub enum Ending<M> {
     /// One action has more assignments of its inputs than this budget holds, each counting as one
     /// explored state, so nothing ran. `product` is `None` when it does not fit in 64 bits.
     AssignmentsPastBudget {
-        /// The action, as the step names it: by its type too where another type declares a move of that name (DST
-        /// findings 197).
-        action: String,
+        action: StepAction,
         product: Option<u64>,
         budget: BudgetKind,
     },
     /// What it found can't stand, so the bundle is refused and the checker is what is wrong.
     CheckerDefect(Defect),
+}
+
+/// An action as a search's step names it in its facts: its name, or where another record type declares a move of that
+/// name too, its name and its type (DST findings 197). It is what a report prints, and no identifier is read from it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StepAction(String);
+
+impl StepAction {
+    /// As the step's facts list it.
+    pub fn of_facts(listed: &str) -> Self {
+        Self(listed.to_string())
+    }
+
+    /// As a report prints it.
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+/// A step's action reads the same as its facts' text.
+impl PartialEq<str> for StepAction {
+    fn eq(&self, text: &str) -> bool {
+        self.0 == text
+    }
 }
 
 /// Every bound of one search, as it printed them.
