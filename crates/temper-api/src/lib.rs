@@ -22,8 +22,8 @@ use temper_ir::kinds::App;
 use temper_ir::kinds::policy::{AppChange, AppPart, Grantable, GroupRef, RoleRef};
 use temper_ir::kinds::principal::Principal;
 use temper_ir::limits::{
-    Bytes, Count, DEPLOY_ANSWER_ASK_AGAIN, DEPLOY_ANSWER_ASKS, DepthLeft, IDEMPOTENCY_KEY, Limit,
-    MOVES_ONE_AUTHORIZE_ASKS, PROPOSALS_OF_ONE_REQUEST, RECURSION, REQUEST_BODY,
+    Bytes, Count, DepthLeft, IDEMPOTENCY_KEY, Limit, MOVES_ONE_AUTHORIZE_ASKS, PROPOSALS_OF_ONE_REQUEST, RECURSION,
+    REQUEST_BODY,
 };
 use temper_ir::scope::{ActorId, AppId, TenantId};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
@@ -345,7 +345,6 @@ struct Proposing {
     ended_unknown: u64,
     check_only: bool,
     wait_ms: Option<u64>,
-    answer_asks: Attempts,
     refused_at: Option<String>,
 }
 
@@ -2140,7 +2139,6 @@ impl Api {
             parent: String::new(),
             position: 0,
             tries: Attempts::of(PROPOSALS_OF_ONE_REQUEST),
-            answer_asks: Attempts::of(DEPLOY_ANSWER_ASKS),
             ended_unknown: 0,
             check_only,
             wait_ms,
@@ -2176,7 +2174,7 @@ impl Api {
             return done(unavailable());
         };
         if position > 0 && bundle == proposing.hash && !proposing.check_only {
-            return Self::ask_the_answer(position, proposing, 0);
+            return Self::ask_the_answer(position, proposing);
         }
         proposing.parent = bundle;
         if proposing.check_only {
@@ -2317,41 +2315,33 @@ impl Api {
 
     fn heard_deploy(reply: Option<ControlReply>, proposing: Box<Proposing>) -> Turn {
         match reply {
-            Some(ControlReply::Committed { position }) => Self::ask_the_answer(position, proposing, 0),
+            Some(ControlReply::Committed { position }) => Self::ask_the_answer(position, proposing),
             Some(ControlReply::Conflict { .. }) => done(refused(Status::Conflict, "conflict")),
             Some(ControlReply::Refused { reason }) => done(of_control(&reason)),
             Some(_) | None => done(unavailable()),
         }
     }
 
-    fn ask_the_answer(deploy: u64, proposing: Box<Proposing>, after_ms: u64) -> Turn {
+    fn ask_the_answer(deploy: u64, proposing: Box<Proposing>) -> Turn {
         let Ok(body) = (ControlRequest::AnswerOf { deploy }).to_bytes() else {
             return done(unavailable());
         };
         Turn::Ask(Asking {
             actor: proposing.control.clone(),
             body,
-            wait_ms: after_ms,
+            wait_ms: 0,
             at: Box::new(At::DeployAnswer { proposing }),
         })
     }
 
-    fn heard_deploy_answer(
-        reply: Option<ControlReply>,
-        head: Option<&HeadNamed>,
-        mut proposing: Box<Proposing>,
-    ) -> Turn {
+    fn heard_deploy_answer(reply: Option<ControlReply>, head: Option<&HeadNamed>, proposing: Box<Proposing>) -> Turn {
         match reply {
             Some(ControlReply::Answered { position, bundle }) => {
                 done(Self::bundle_answer(&bundle, position, CONFIRMED, head))
             }
-            Some(ControlReply::Waiting { position }) => match proposing.answer_asks.spend() {
-                Some(left) => {
-                    proposing.answer_asks = left;
-                    Self::ask_the_answer(position, proposing, DEPLOY_ANSWER_ASK_AGAIN.value().0)
-                }
-                None => done(Self::bundle_answer(&proposing.hash, position, NOT_YET_CONFIRMED, head)),
-            },
+            Some(ControlReply::Waiting { position }) => {
+                done(Self::bundle_answer(&proposing.hash, position, NOT_YET_CONFIRMED, head))
+            }
             Some(ControlReply::Refused { reason }) => done(of_control(&reason)),
             Some(_) | None => done(unavailable()),
         }
