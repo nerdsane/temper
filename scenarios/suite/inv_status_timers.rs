@@ -84,8 +84,8 @@ fn timers_on_a_status(app: &App) -> Vec<(&Name, &Name, &Name)> {
 /// The status a written record holds, by its type's status field.
 fn status_of<'a>(app: &App, record: &Name, fields: &'a BTreeMap<Name, Value>) -> Option<&'a Name> {
     let field = &app.record(record)?.status;
-    if let Value::Variant { name, .. } = fields.get(field)? {
-        Some(name)
+    if let Value::Sum { variant, .. } = fields.get(field)? {
+        Some(variant)
     } else {
         None
     }
@@ -134,7 +134,9 @@ fn judge(
     let fires = commit.fired.as_ref() == Some(timer);
     let (at, timer, status, id) = (commit.position, timer.as_str(), status.as_str(), id.as_str());
     if fires && !was {
-        return Err(format!("the fire of {timer} at {at} applied on {id}, which had left {status}"));
+        return Err(format!(
+            "the fire of {timer} at {at} applied on {id}, which had left {status}"
+        ));
     }
     match (was, after) {
         (false, true) if !arms || cancels => Err(format!(

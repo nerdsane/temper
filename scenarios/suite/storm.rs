@@ -1005,12 +1005,7 @@ impl Run {
             2 => (tenant.counter?, COUNTER_SET, "stop", vec![]),
             3 => (tenant.relay?, DESK_SET, "open_desk", vec![]),
             // A wait: opened, poked, settled, reopened or closed, each by its caller; its timer's fire is the step's.
-            at @ 5..=9 => (
-                tenant.waits?,
-                WAIT_SET,
-                *WAIT_MOVES.get(at.saturating_sub(5))?,
-                vec![],
-            ),
+            at @ 5..=9 => (tenant.waits?, WAIT_SET, *WAIT_MOVES.get(at.saturating_sub(5))?, vec![]),
             _ => {
                 // A runner's desk is one of its own app's, or now and then another tenant's, by its whole name.
                 let desk = format!("r{}", self.draw.choose(self.swarm.records.max(1)));
