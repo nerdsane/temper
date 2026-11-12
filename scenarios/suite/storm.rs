@@ -455,9 +455,7 @@ impl Run {
         let Some(answer) = heard else {
             return Ok(false);
         };
-        // A deploy answers at once with whether every node has it yet; one that says not stays pending, to be sent again
-        // under its key, as a caller that waits for it does (decision 191 (o)).
-        if !front::done(&answer) || (matches!(is, Install::Deploy(..)) && !front::confirmed(&answer)) {
+        if !front::done(&answer) {
             return Ok(false);
         }
         self.installs_through = self.installs_through.saturating_add(1);
