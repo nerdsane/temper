@@ -76,7 +76,7 @@ authors of the proof wrote these plants, many of them from what a reviewer's aud
 have had no independent round of their own.
 `check.sh` runs all of this, `plants/RESULTS.txt` keeps where each bug broke the proof, and `AXIOMS.txt`
 keeps the `#print axioms` output of every main theorem. `checks/49-lean-translation` runs `check.sh` on
-every gate run.
+every run of the checks.
 
 `checks/49-lean-meaning` is decision 51's comparison. Apps in this model's part of the IR, which the real
 loader admits, and steps on them go through the real Rust step and through `Meaning`, and after every step

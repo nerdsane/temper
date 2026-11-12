@@ -1,8 +1,8 @@
 # barrier-on-host-asks: runs
 
-10 November 2026, on workspaces temper-v2-4 (the gate's rows and the calibration) and temper-v2-9 (the other sizes), through `./results.sh`, on this folder as committed. Each run's line is in `runs.log`, which git leaves out. Nothing here is a proof. "holds" means the search finished with the property holding at that size. "no result" means the search stopped, which is never a pass. Every witness was reached in every run below, unless its row says not.
+10 November 2026, on workspaces temper-v2-4 (the check rows and the calibration) and temper-v2-9 (the other sizes), through `./results.sh`, on this folder as committed. Each run's line is in `runs.log`, which git leaves out. Nothing here is a proof. "holds" means the search finished with the property holding at that size. "no result" means the search stopped, which is never a pass. Every witness was reached in every run below, unless its row says not.
 
-## The gate's size
+## The checks' size
 
 `default` is 3 lives (two up, one that may join at any moment), the control actor c and one actor b, 1 change with 2 tries, 1 move, 1 handler read, 1 task reply, 1 steal, no crash and 1 hand-off. `checks/79-models-of-the-rest` pins these three rows.
 

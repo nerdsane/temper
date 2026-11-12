@@ -139,8 +139,8 @@ scenario=a_refusal_says_nothing_its_caller_may_not_read seed=3 commit=bd9461f2de
 
 Since a5a8b009a, a scenario's own `Sim::drive` draws the seed's faults between its steps, and every tick of a pass draws
 with its Advance and its Timer, both only while the run's faults are on. Before that, a drive drew none, and a pass drew
-one only after a work step. At the gate's seeds these scenarios fail at a5a8b009a, and they did not fail on main just
-before it (ba3c1e147). They stay in the gate, red where they fail; no scenario, assertion or bound here changed for it.
+one only after a work step. At the checks' seeds these scenarios fail at a5a8b009a, and they did not fail on main just
+before it (ba3c1e147). They stay in the checks, red where they fail; no scenario, assertion or bound here changed for it.
 Each line says what it said and why, as far as that is known:
 
 - `a_forbid_names_its_statement` seeds 0: "t1 was asked and ended in Some(NotAnswered { node: 1, call:". Cause: under faults in waits (F: reproduce and triage).

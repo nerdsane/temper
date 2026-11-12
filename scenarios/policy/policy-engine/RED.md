@@ -177,8 +177,8 @@ scenario=record_fields_named_like_the_request seed=2 commit=bf858e90c1d8fab866be
 
 Since a5a8b009a, a scenario's own `Sim::drive` draws the seed's faults between its steps, and every tick of a pass draws
 with its Advance and its Timer, both only while the run's faults are on. Before that, a drive drew none, and a pass drew
-one only after a work step. At the gate's seeds these scenarios fail at a5a8b009a, and they did not fail on main just
-before it (ba3c1e147). They stay in the gate, red where they fail; no scenario, assertion or bound here changed for it.
+one only after a work step. At the checks' seeds these scenarios fail at a5a8b009a, and they did not fail on main just
+before it (ba3c1e147). They stay in the checks, red where they fail; no scenario, assertion or bound here changed for it.
 Each line says what it said and why, as far as that is known:
 
 - `a_condition_decides_what_it_says` seeds 0,1,2: "alice moving DialOpen on d0 must end as Applied, and it was". Cause: under faults in waits (F: reproduce and triage).
@@ -222,4 +222,4 @@ What ran: each scenario of this folder that pre-push found red here and not on m
 - `over_large_request_is_an_engine_error` seed 0, red another way. Now: "transition 98: alice moving AccountOpen on Account-small must end as Applied, and it was told the caller's node died". At the base: "transition 52: alice moving AccountOpen on Account-small must end as Applied, and it was told Unknown("the caller's node died")".
 - `record_fields_named_like_the_request` seed 0, red another way. Now: "transition 182: alice moving NoteOpen on Note-n0 must end as Applied, and it was told NeverRan(NoConnection)". At the base: "transition 52: alice moving NoteOpen on Note-n0 must end as Applied, and it was told Unknown("the caller's node died")".
 - `record_with_the_callers_id_merges_nothing` seed 0, red another way. Now: "transition 191: alice moving PersonOpen on Person-alice must end as Applied, and it was told NeverRan(NoConnection)". At the base: "transition 52: alice moving PersonOpen on Person-alice must end as Applied, and it was told Unknown("the caller's node died")".
-- Beyond seeds 0 to 2, at the seeds this file names, 1 more pair moved, in `acting_for_is_the_person_behind_the_move`. Each is in the log, where it failed, with its whole words. Seeds 0 to 2 are the gate's, and the ones pre-push compared.
+- Beyond seeds 0 to 2, at the seeds this file names, 1 more pair moved, in `acting_for_is_the_person_behind_the_move`. Each is in the log, where it failed, with its whole words. Seeds 0 to 2 are the checks', and the ones pre-push compared.

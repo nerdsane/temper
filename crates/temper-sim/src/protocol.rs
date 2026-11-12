@@ -11,7 +11,7 @@
 //! it checks by their names in section 4.10, and each function has the shape the models' steps have:
 //! its guards, then its effect. `checks/72-trace-check-against-the-model` walks the log model and
 //! holds this copy to it both ways: what the model allows this allows, and what the model forbids on
-//! the steps they share this refuses. So a change to one that the other does not make fails the gate.
+//! the steps they share this refuses. So a change to one that the other does not make fails the checks.
 //!
 //! A guard rests on what the store did, not on what the program says about it. The store's steps
 //! (`EpochWritten`, `StoreReceive`) come from the store. `Durable` and `Bind` are the program's words,

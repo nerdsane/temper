@@ -343,7 +343,7 @@ and each keeps only what is Bool-sorted, as `checkedConclusion` does.
 
 ## Where the two differ
 
-C-12 wants Verus to prove the Rust applies exactly these rules, and the gate to fail if they disagree.
+C-12 wants Verus to prove the Rust applies exactly these rules, and the checks to fail if they disagree.
 These are the differences known. `both.py` and the cases find a difference where they reach, and only
 Verus can say there are no others.
 
@@ -371,7 +371,7 @@ Verus can say there are no others.
   has `.app .and []`, and a row of `Singleton` or `List` has no `Row` in Lean: no row of the table writes either but as
   `Lists.lean` does, and that is read off the table, not proved. `is_key` answers for a sort outside the table where Lean
   has no such sort, and `sig_fits` is why a run has none. An independent read of the two, rule by rule, found no other.
-- **The gate runs these only where it has Lean.** `checks/49-lean-checker` runs `check.sh`, and a machine with
+- **The checks run these only where they have Lean.** `checks/49-lean-checker` runs `check.sh`, and a machine with
   no Lean can't pass it. So `checks/43-small-checker` also holds the Rust checker to every case here, with no
   Lean, though only `check.sh` holds the two to each other.
 - **The two tables are one only where the data is.** `Rows.lean` comes from the Rust table's schema rows,
@@ -427,7 +427,7 @@ python3 -I translate/rows_from_table.py <table.rs>   # writes Rows.lean, RuleTab
 proof-gate translate <question> --cvc5 <path>   # a question's proof, for stored/
 ```
 
-`check.sh` runs Lean in the same memory-limited scope the gate's checks use, since `temper-v2` has no
+`check.sh` runs Lean in the same memory-limited scope the checks use, since `temper-v2` has no
 command for it. `translate/proof_to_lean.py` is untrusted, as every translator is.
 
 ## Where things are
