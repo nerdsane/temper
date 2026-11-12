@@ -218,11 +218,13 @@ pub trait ActorMachine {
     /// Run one request, and return the reply.
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError>;
     /// What this request comes to if this machine answers it from its node as well as its log, as an app's control actor
-    /// does. Every other request of every other machine is [`Self::handle`]'s.
+    /// does, deciding by the door of the version its pointer names, made as any actor's is. Every other request of every
+    /// other machine is [`Self::handle`]'s.
     fn handle_on_node(
         &mut self,
         _request: &[u8],
         _given: &impl served::FindsTables,
+        _doors: &impl MakesDoors,
         _txn: &mut impl OnNode,
     ) -> Option<Result<Vec<u8>, MachineError>> {
         None
