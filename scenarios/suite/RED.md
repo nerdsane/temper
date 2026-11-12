@@ -106,3 +106,17 @@ where that run's time went, and it is no loop: 34 minutes all in setup, one or t
 judge every heard ask at every look: door_holds took 1,024 s of 2,020, a_later_answer_sees_a_receipt 574 s and
 no_tenant_crossed 210 s. So it is the draw, as above, and a per-look cost of the invariants that grows with what was
 heard.
+
+## The node keeps no vault (sim-vault, S-DOOR-03)
+
+At 4ac4a967e the storm has one outside world with the operator's store and tells each node of its vault and root key, but
+no simulated node keeps a vault: the front's shell says it keeps none, so a person's write of their own per-user key is
+never sealed and is answered 503 under its key every time, and the install path never goes through. From the scenarios
+binary that `temper-v2 dst` runs, at that commit, on ws-3 (opt-level 0, `env -i`, an empty directory):
+
+scenario=a_storm_holds_every_invariant seed=3 commit=4ac4a967eb0a4db7ed4d1d48bae4e53de49f02d8 assertion=transition 41192: a request of the install path the storm left with no answer had not gone through within 193000 ms, the faults stopped
+scenario=a_storm_holds_every_invariant seed=5 commit=4ac4a967eb0a4db7ed4d1d48bae4e53de49f02d8 assertion=transition 17488: a request of the install path the storm left with no answer had not gone through within 193000 ms, the faults stopped
+
+Both pass at the green, where each node's life keeps the real vault and the shell carries out on it. Seeds 0, 1 and 2 meet
+DST-FINDINGS 198 (a resent first bundle refused 403, owners-kernel's) at one commit or the other, and seed 4 installs
+nothing (the draw, above), so neither counts here.
