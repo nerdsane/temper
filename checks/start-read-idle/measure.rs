@@ -34,6 +34,7 @@ use temper_ir::kinds::App;
 use temper_ir::limits::{ACTOR_IDLE_PERIOD, LOG_TAIL_COMMITS, Milliseconds};
 use temper_ir::schema::{InputKey, InputSchema, InputSource};
 use temper_ir::values::{Int, Name, OpaqueId, Type, Value};
+use temper_kernel::claims::name_at_the_door;
 use temper_kernel::commit::{MachineFrom, MoveReply, MoveRequest, MoveTable, Serving};
 use temper_kernel::outcome::ReadRequest;
 use temper_kernel::platform::PlatformMachine;
@@ -329,11 +330,12 @@ impl Run {
         self.heard.ended.get(body).cloned().ok_or_else(|| format!("{actor} was asked and said nothing"))
     }
 
-    fn moved(&mut self, from: u64, actor: &str, action: &str, input: Vec<(String, Value)>) -> Done<u64> {
+    fn moved(&mut self, from: u64, id: &str, action: &str, input: Vec<(String, Value)>) -> Done<u64> {
         self.next_key += 1;
+        let actor = &at_the_door(id);
         let request = MoveRequest {
             action: name(action),
-            record: OpaqueId::new(actor.to_owned()),
+            record: OpaqueId::new(id.to_owned()),
             input,
             principal: the_agent(),
             key: format!("key-{}", self.next_key),
@@ -350,10 +352,11 @@ impl Run {
         }
     }
 
-    fn read(&mut self, from: u64, actor: &str) -> Done<()> {
+    fn read(&mut self, from: u64, id: &str) -> Done<()> {
+        let actor = &at_the_door(id);
         let request = ReadRequest {
             record: name("Order"),
-            id: OpaqueId::new(actor.to_owned()),
+            id: OpaqueId::new(id.to_owned()),
             principal: the_agent(),
         };
         let body = request.to_bytes().map_err(|why| format!("{why:?}"))?;
@@ -434,7 +437,13 @@ fn on_slow_network(work: BucketWork) -> u64 {
     work.trips() * SLOW_NETWORK_TRIP_MS
 }
 
+/// The order's id. Its actor is the one the door names, as a real request reaches it (S-COMMIT-04, DST findings 171).
 const ORDER: &str = "order-1";
+
+/// The actor the door names for the order with this id.
+fn at_the_door(id: &str) -> String {
+    name_at_the_door(&name("Order"), id)
+}
 
 /// Builds the fixture, lets it go cold with its holder's disk gone, so nothing is left to it but the bucket, and reads it
 /// from another node, twice.
@@ -459,28 +468,29 @@ fn cold_read(seed: u64, sizes: Sizes) -> Done<Cold> {
         run.moved(1, &actor, "Note", vec![])?;
     }
     run.pass(4 * IDLE_MS)?;
-    if !run.heard.unloaded.contains(ORDER) {
-        return Err(format!("{ORDER} did not unload, so nothing is measured"));
+    let order = at_the_door(ORDER);
+    if !run.heard.unloaded.contains(&order) {
+        return Err(format!("{order} did not unload, so nothing is measured"));
     }
-    let holder = *run.heard.held_on.get(ORDER).ok_or("nothing ever held it")?;
+    let holder = *run.heard.held_on.get(&order).ok_or("nothing ever held it")?;
     run.sim.apply(Step::LoseNode(holder), &mut run.heard).map_err(said)?;
     run.pass(PAST_ANY_LEASE_MS)?;
     let asking = NODES.into_iter().find(|node| *node != holder).ok_or("no node is left")?;
-    let own_prefix = Sim::<Orders>::bucket_prefix(ORDER);
-    let others_prefix = Sim::<Orders>::bucket_prefix("other-");
+    let own_prefix = Sim::<Orders>::bucket_prefix(&order);
+    let others_prefix = Sim::<Orders>::bucket_prefix(&at_the_door("other-"));
     let others_prefix = others_prefix.trim_end_matches('/').to_owned();
     let before = (run.work_total(), run.work_under(&own_prefix), run.work_under(&others_prefix));
-    run.heard.held_on.remove(ORDER);
+    run.heard.held_on.remove(&order);
     run.read(asking, ORDER)?;
     let own = minus(run.work_under(&own_prefix), before.1);
     let all = minus(run.work_total(), before.0);
     let other_actors = minus(run.work_under(&others_prefix), before.2);
-    let held_on = *run.heard.held_on.get(ORDER).ok_or("a read of a cold actor restored nothing")?;
+    let held_on = *run.heard.held_on.get(&order).ok_or("a read of a cold actor restored nothing")?;
     let start = {
         let world = run.sim.world();
         let nodes = world.nodes();
         let holding = nodes.iter().find(|one| one.id() == held_on).ok_or("its holder is gone")?;
-        holding.read_by_start(ORDER).ok_or("its start did not end ready")?
+        holding.read_by_start(&order).ok_or("its start did not end ready")?
     };
     let elsewhere = minus(all, own);
     let before_warm = (run.work_total(), run.work_under(&own_prefix));
@@ -524,7 +534,8 @@ fn idle_stretch(seed: u64, count: u64, unloaded: bool) -> Done<Idle> {
     }
     // The stated idle period, past what is left of the last commits' work on their way to the bucket.
     run.pass(ACTOR_IDLE_PERIOD.value().0)?;
-    for actor in &actors {
+    let named: Vec<String> = actors.iter().map(|id| at_the_door(id)).collect();
+    for actor in &named {
         if unloaded != run.heard.unloaded.contains(actor) {
             return Err(format!("{actor} was to be unloaded {unloaded} and has not gone that way"));
         }
@@ -532,13 +543,13 @@ fn idle_stretch(seed: u64, count: u64, unloaded: bool) -> Done<Idle> {
     if unloaded {
         let world = run.sim.world();
         for node in world.nodes() {
-            let holding: Vec<String> = node.actors().into_iter().filter(|actor| actors.contains(actor)).collect();
+            let holding: Vec<String> = node.actors().into_iter().filter(|actor| named.contains(actor)).collect();
             if !holding.is_empty() {
                 return Err(format!("node {} still has a place for {holding:?} once they have unloaded", node.id()));
             }
         }
     }
-    let prefix = Sim::<Orders>::bucket_prefix("idle-");
+    let prefix = Sim::<Orders>::bucket_prefix(&at_the_door("idle-"));
     let prefix = prefix.trim_end_matches('/').to_owned();
     let (actors_before, all_before) = (run.work_under(&prefix), run.work_total());
     let (runs_before, frames_before): (u64, u64) = (run.heard.runs.values().sum(), run.heard.frames);
@@ -567,10 +578,11 @@ fn one_due_among_many(seed: u64, others: u64, broken: &mut Vec<String>) -> Done<
     }
     run.moved(1, "due-1", "Soon", vec![])?;
     run.pass(4 * IDLE_MS)?;
-    if !run.heard.unloaded.contains("due-1") {
+    let due = at_the_door("due-1");
+    if !run.heard.unloaded.contains(&due) {
         return Err("the actor due soon did not unload, so nothing is measured".to_owned());
     }
-    let prefix = Sim::<Orders>::bucket_prefix("idle-");
+    let prefix = Sim::<Orders>::bucket_prefix(&at_the_door("idle-"));
     let prefix = prefix.trim_end_matches('/').to_owned();
     let before = run.work_under(&prefix);
     let runs_before = run.heard.runs.clone();
@@ -581,12 +593,12 @@ fn one_due_among_many(seed: u64, others: u64, broken: &mut Vec<String>) -> Done<
             "S-CLUSTER-06: seed {seed}: finding one due actor asked the bucket of the others' keys: {read:?}"
         ));
     }
-    for actor in &actors {
-        if run.heard.runs.get(actor) != runs_before.get(actor) {
+    for actor in actors.iter().map(|id| at_the_door(id)) {
+        if run.heard.runs.get(&actor) != runs_before.get(&actor) {
             broken.push(format!("S-CLUSTER-06: seed {seed}: {actor} had nothing due and ran"));
         }
     }
-    if run.heard.fires.get("due-1").copied().unwrap_or(0) == 0 {
+    if run.heard.fires.get(&due).copied().unwrap_or(0) == 0 {
         broken.push(format!("S-CLUSTER-06: seed {seed}: the due actor's timer did not fire with nothing else asking"));
     }
     Ok(())
@@ -665,7 +677,8 @@ impl Txn for Rows {
 /// What one machine, as a node makes it for an actor of an app it holds, still holds once it has run these moves and is
 /// about to be dropped.
 fn kept_after(held: &HeldBundle, lines: u64) -> Done<u64> {
-    let running = mint_running("t00000000000000000000000000000001-a00000000000000000000000000000001-order-1")
+    let app = "t00000000000000000000000000000001-a00000000000000000000000000000001";
+    let running = mint_running(&format!("{app}-{}", at_the_door(ORDER)))
         .map_err(|why| format!("{why:?}"))?;
     let mut rows = Rows::default();
     let mut machine = PlatformMachine::default();
@@ -917,14 +930,15 @@ fn pending_keeps_it_loaded(seed: u64, broken: &mut Vec<String>) -> Done<()> {
     }
     .to_bytes()
     .map_err(|why| format!("{why:?}"))?;
-    sim.call(1, PAYMENT, &body, &mut heard).map_err(said)?;
+    let payment = name_at_the_door(&name("Payment"), PAYMENT);
+    sim.call(1, &payment, &body, &mut heard).map_err(said)?;
     sim.drive(&mut heard, |_| true, |_| false).map_err(said)?;
     let mut waited_ms = 0;
     while world.heard().len() <= BUSY_TURNS {
         if waited_ms > STRETCH_MS {
             return Err(format!("the far side heard {} attempts in {waited_ms} ms", world.heard().len()));
         }
-        if heard.unloaded.contains(PAYMENT) {
+        if heard.unloaded.contains(&payment) {
             broken.push(format!(
                 "S-CLUSTER-06: seed {seed}: a node unloaded an actor after {} attempts with its effect pending",
                 world.heard().len()
@@ -936,7 +950,7 @@ fn pending_keeps_it_loaded(seed: u64, broken: &mut Vec<String>) -> Done<()> {
     }
     println!("pending, seed {seed}: the actor stayed loaded through {} attempts over {waited_ms} ms", world.heard().len());
     sim.pass(4 * IDLE_MS, &NODES, &mut heard).map_err(said)?;
-    if !heard.unloaded.contains(PAYMENT) {
+    if !heard.unloaded.contains(&payment) {
         broken.push(format!(
             "S-CLUSTER-06: seed {seed}: an actor with nothing left pending did not unload in {} ms, with its idle period {IDLE_MS} ms",
             4 * IDLE_MS

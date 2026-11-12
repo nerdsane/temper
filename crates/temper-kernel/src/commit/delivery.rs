@@ -77,6 +77,8 @@ pub(in crate::commit) struct Pending {
     follow_on: Planned<Value>,
     /// The record that commit moved, whose declared paths an outcome takes.
     record: OpaqueId,
+    /// That record's type, so a message names its sender to its receiver as an id of its type (decision 191 (j)).
+    of_type: Name,
     /// That commit's time, from which a message's bound is counted.
     at: Time,
     principal: Principal,
@@ -154,6 +156,10 @@ impl Pending {
         }
         let copy = Copy {
             from: String::from(from),
+            sender: Value::Id {
+                record: self.of_type.clone(),
+                id: self.record.clone(),
+            },
             sent_at: self.position,
             step: self.step,
             key: self.key.clone(),
@@ -169,6 +175,9 @@ impl Pending {
 struct Copy {
     /// The bare name of the actor that sent it, which its answer comes back to.
     from: String,
+    /// The record whose move sent it, as an id of its type: what its receiver's move reads as its sender, which this
+    /// kernel writes from the sending commit, so no app writes it (S-WORK-05, decision 191 (j)).
+    sender: Value,
     sent_at: u64,
     step: u64,
     key: CommitKey,
@@ -191,6 +200,7 @@ impl Copy {
     fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = alloc::vec![b'd'];
         put_text(&self.from, &mut out)?;
+        write_value(&self.sender, &mut out)?;
         write_u64(self.sent_at, &mut out);
         write_u64(self.step, &mut out);
         self.key.put(&mut out)?;
@@ -218,6 +228,13 @@ impl Copy {
             .into());
         };
         let from = reader.text()?;
+        let sender = read_value(&mut reader)?;
+        if !matches!(sender, Value::Id { .. }) {
+            return Err(InputError::Malformed {
+                reading: "a copy of a message's sender",
+            }
+            .into());
+        }
         let sent_at = reader.number()?;
         let step = reader.number()?;
         let key = CommitKey::read(&mut reader)?;
@@ -241,6 +258,7 @@ impl Copy {
         reader.finished()?;
         Ok(Self {
             from,
+            sender,
             sent_at,
             step,
             key,
@@ -312,6 +330,7 @@ impl LogSoFar {
                     key: key.clone(),
                     follow_on: follow_on.clone(),
                     record: own.id.clone(),
+                    of_type: own.record.clone(),
                     at: commit.commit_time.clone(),
                     principal: commit.principal.clone(),
                     trace_context: commit.trace_context.clone(),
@@ -473,6 +492,7 @@ impl MoveMachine {
         let carried = Carried {
             key: intent.key.clone(),
             message_outcome: None,
+            sender: None,
         };
         let asked = (&request, Cause::IntentDelivery, Some(intent.position), Some(carried));
         let position = log.next_position;
@@ -522,9 +542,11 @@ impl MoveMachine {
         if let Some(path) = path {
             let no_input = BTreeMap::new();
             let request = message.move_of(path.clone(), message.record.clone(), &no_input);
+            // How a message ended came from no record's move, so this move has no sender.
             let carried = Carried {
                 key,
                 message_outcome: Some(outcome),
+                sender: None,
             };
             let asked = (&request, Cause::Message, Some(message.position), Some(carried));
             self.commit_journaling(position, log, asked, None, (Vec::new(), Vec::new()), txn)?;
@@ -570,9 +592,11 @@ impl MoveMachine {
                     MessageEnded::Applied
                 }
                 Asks::Move(request) => {
+                    // The receiver's move reads the record that sent it, as this kernel wrote it in the copy.
                     let carried = Carried {
                         key: copy.key.clone(),
                         message_outcome: None,
+                        sender: Some(copy.sender.clone()),
                     };
                     let asked = (request.as_ref(), Cause::Message, None, Some(carried));
                     let position = log.next_position;

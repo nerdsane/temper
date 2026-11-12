@@ -2011,7 +2011,12 @@ impl<'p, 'a> Reading<'p, 'a> {
             },
             "Make" | "MakeIfMissing" => {
                 let record = self.literal_name(module, payload, "record")?;
-                let id = value_of_field(self, "id")?;
+                let id = self.reading_own_id(|reading| value_of_field(reading, "id"))?;
+                // A make's id is typed: the maker's own id, as it is, and no other id, text or value (decision 191 (p)).
+                if !matches!(id.expr, Ir::OwnId) {
+                    let span = self.literal_field(module, payload, "id")?.span;
+                    return self.lowering.refuse(module, span, Reason::MadeIdNotOwnOrMinted);
+                }
                 let (action, input, _) =
                     self.read_move_value(module, self.literal_field(module, payload, "msg")?, env, below.child())?;
                 let paths = self.read_paths(module, self.literal_field(module, payload, "paths")?)?;
@@ -2038,6 +2043,16 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
         };
         Ok((holds, follow_on))
+    }
+
+    /// Lowers what `read` reads where a move may read its own id, by `own_id`: a make's id, and no other place, a message's
+    /// input included, since a receiver reads its sender from the kernel (S-IR-02, S-WORK-05, decisions 164 (s), 191 (j)).
+    fn reading_own_id<T>(&mut self, read: impl FnOnce(&mut Self) -> Result<T, Refusal>) -> Result<T, Refusal> {
+        let before = self.lowering.own_id_readable;
+        self.lowering.own_id_readable = true;
+        let read = read(self);
+        self.lowering.own_id_readable = before;
+        read
     }
 
     fn lower_child_key(

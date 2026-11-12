@@ -45,6 +45,12 @@ pub struct Plant {
     pub name: String,
     pub file: String,
     pub check: String,
+    /// The suite invariant that must catch it, from a header line `invariant: <name>`: it is caught only when that
+    /// invariant is the one that broke.
+    pub invariant: Option<String>,
+    /// Who wrote it, from a header line `by: <stream>`, which a plant against a suite invariant must have: the
+    /// ledger refuses one whose author is that invariant's owner.
+    pub by: Option<String>,
 }
 
 /// `plants/<ID>/<name>.patch` as its ID and name, for any other file under `plants/`, nothing.
@@ -68,11 +74,16 @@ pub fn load(root: &Path, tree: &Tree) -> Vec<Plant> {
         let Some((id, name)) = plant_path(&file) else { continue };
         let text = tree.read(root, &file).unwrap_or_default();
         let header = text.lines().take_while(|l| !l.starts_with("diff --git"));
-        let check = header.into_iter().find_map(|l| l.strip_prefix("check:"));
+        let header: Vec<&str> = header.collect();
+        let check = header.iter().find_map(|l| l.strip_prefix("check:"));
+        let invariant = header.iter().find_map(|l| l.strip_prefix("invariant:"));
+        let by = header.iter().find_map(|l| l.strip_prefix("by:"));
         plants.push(Plant {
             id: id.to_string(),
             name: name.to_string(),
             check: check.unwrap_or_default().trim().to_string(),
+            invariant: invariant.map(|i| i.trim().to_string()),
+            by: by.map(str::trim).filter(|b| !b.is_empty()).map(str::to_string),
             file,
         });
     }
@@ -327,14 +338,175 @@ impl Bench {
         if tree_hash(&self.worktree)? != tree {
             return Ok(("error", "the tree changed while the plant built or ran".to_string()));
         }
-        let lines: Vec<&str> = text.lines().filter(|l| !l.ends_with(": ok")).collect();
-        let detail = lines.join(" | ");
-        Ok(match code {
-            1 => ("caught", detail),
-            0 => ("missed", "the check passes with the bug in".to_string()),
-            _ => ("error", format!("exit {code}, not an assertion: {detail}")),
-        })
+        Ok(judged(&plant.check, plant.invariant.as_deref(), code, &text))
     }
+}
+
+/// The verdict of a run with a plant in: caught when an assertion failed (exit 1), and, for a plant filed against a
+/// suite invariant, only when that invariant is the one that broke, as the storm names a failure:
+/// `<invariant> (<covers>) broke: <what>`. Another invariant's break, or a judge of the simulator's own, is a miss of
+/// the one the plant names.
+pub fn judged(check: &str, invariant: Option<&str>, code: i32, text: &str) -> (&'static str, String) {
+    let lines: Vec<&str> = text.lines().filter(|l| !l.ends_with(": ok")).collect();
+    let detail = lines.join(" | ");
+    match (code, invariant) {
+        (1, None) => ("caught", detail),
+        (1, Some(invariant)) if lines.iter().any(|l| broke(l, check, invariant)) => ("caught", detail),
+        (1, Some(invariant)) => (
+            "missed",
+            format!("it failed, but {invariant} is not what broke: {detail}"),
+        ),
+        (0, _) => ("missed", "the check passes with the bug in".to_string()),
+        _ => ("error", format!("exit {code}, not an assertion: {detail}")),
+    }
+}
+
+/// This line is the check's own failed seed, as `temper-v2 dst` prints it (`<check> seed <n> trace <hash> FAILED:
+/// <what failed>`), and what failed begins with this invariant's break, after the storm's `transition <n>: ` if it has
+/// one: its name, ` (`, its covers, and `) broke: `. A break named later on the line, in another's words, or on a seed
+/// that crashed, is not one.
+fn broke(line: &str, check: &str, invariant: &str) -> bool {
+    let Some(rest) = line.strip_prefix(&format!("{check} seed ")) else {
+        return false;
+    };
+    let Some((seed, rest)) = rest.split_once(" trace ") else {
+        return false;
+    };
+    let Some((hash, said)) = rest.split_once(" FAILED: ") else {
+        return false;
+    };
+    let digits = !seed.is_empty() && seed.bytes().all(|b| b.is_ascii_digit());
+    if !digits || hash.is_empty() || hash.contains(' ') {
+        return false;
+    }
+    let after_transition = said.strip_prefix("transition ").and_then(|t| {
+        let (number, tail) = t.split_once(": ")?;
+        (!number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())).then_some(tail)
+    });
+    let said = after_transition.unwrap_or(said);
+    let Some(covers) = said.strip_prefix(&format!("{invariant} (")) else {
+        return false;
+    };
+    covers.find(") broke: ").is_some_and(|end| !covers[..end].contains('('))
+}
+
+/// One case of the plant runner's rules: what it is, the plant's check and invariant, the run's exit code and output, and
+/// the verdict it must get.
+type Case<'a> = (&'a str, &'a str, Option<&'a str>, i32, &'a str, &'a str);
+
+/// The plant runner's own rules, on lines a run could print: what `plant all` counts as caught and what it refuses.
+pub fn judged_cases() -> (usize, Vec<String>) {
+    let failed = "a_storm_holds_every_invariant seed 3 trace h FAILED: transition 41: one_holder_at_a_position (S-LOG-01) broke: two";
+    let storm = "a_storm_holds_every_invariant";
+    let hyphened =
+        "a_storm_holds_every_invariant seed 1 trace h FAILED: transition 3: one-holder (S-LOG-01) broke: two";
+    let inside = "a_storm_holds_every_invariant seed 1 trace h FAILED: transition 3: a_log_has_no_gap () broke: \
+                  its text says one_holder_at_a_position (S-LOG-01) broke: two";
+    let elsewhere =
+        "another_scenario seed 1 trace h FAILED: transition 3: one_holder_at_a_position (S-LOG-01) broke: two";
+    let crashed = "a_storm_holds_every_invariant seed 2 CRASHED, which is not red: exit 1 with no failed assertion: \
+                   x trace h FAILED: transition 3: one_holder_at_a_position (S-LOG-01) broke: two";
+    let cases: [Case<'_>; 12] = [
+        (
+            "an assertion, for a plant that names no invariant",
+            storm,
+            None,
+            1,
+            failed,
+            "caught",
+        ),
+        (
+            "its invariant broke",
+            storm,
+            Some("one_holder_at_a_position"),
+            1,
+            failed,
+            "caught",
+        ),
+        (
+            "another invariant broke",
+            storm,
+            Some("a_log_has_no_gap"),
+            1,
+            failed,
+            "missed",
+        ),
+        (
+            "a name that ends another's",
+            storm,
+            Some("at_a_position"),
+            1,
+            failed,
+            "missed",
+        ),
+        (
+            "a name that ends another's after a hyphen",
+            storm,
+            Some("holder"),
+            1,
+            hyphened,
+            "missed",
+        ),
+        (
+            "the simulator's own judge failed it",
+            storm,
+            Some("one_holder_at_a_position"),
+            1,
+            "a_storm_holds_every_invariant seed 1 trace h FAILED: trace check: G-ACK is broken",
+            "missed",
+        ),
+        (
+            "its name, but not as a break",
+            storm,
+            Some("one_holder_at_a_position"),
+            1,
+            "a_storm_holds_every_invariant seed 1 trace h FAILED: one_holder_at_a_position (S-LOG-01) held",
+            "missed",
+        ),
+        (
+            "the check passes",
+            storm,
+            Some("one_holder_at_a_position"),
+            0,
+            "",
+            "missed",
+        ),
+        ("a crash", storm, Some("one_holder_at_a_position"), 2, failed, "error"),
+        (
+            "a break named inside another invariant's words",
+            storm,
+            Some("one_holder_at_a_position"),
+            1,
+            inside,
+            "missed",
+        ),
+        (
+            "its break on another scenario's line",
+            storm,
+            Some("one_holder_at_a_position"),
+            1,
+            elsewhere,
+            "missed",
+        ),
+        (
+            "a crashed seed whose text holds a break",
+            storm,
+            Some("one_holder_at_a_position"),
+            1,
+            crashed,
+            "missed",
+        ),
+    ];
+    let mut broken = vec![];
+    for (what, check, invariant, code, text, want) in cases {
+        let (got, _) = judged(check, invariant, code, text);
+        if got != want {
+            broken.push(format!(
+                "the plant runner's rules: when {what}, a plant must be {want}, and was {got}"
+            ));
+        }
+    }
+    (cases.len(), broken)
 }
 
 fn failure(what: &str, stderr: &[u8]) -> String {
