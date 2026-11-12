@@ -206,17 +206,25 @@ fn next_ask(mut reading: Box<Reading>) -> Turn {
     }
 }
 
-fn heard_tenants(asked: StatusAsked, reply: Option<PlatformReply>) -> Turn {
-    let Some(PlatformReply::Found { fact, .. }) = reply else {
-        return done(unavailable());
-    };
-    let tenants = listed(&fact, field::TENANTS, |fields| {
+/// The log of this tenant, as the cluster's log lists its tenants.
+pub(crate) fn log_of_tenant(fact: &BTreeMap<Name, Value>, tenant: TenantId) -> Option<String> {
+    tenants_of(fact)?.into_iter().find(|listed| listed.tenant == tenant).map(|listed| listed.log)
+}
+
+fn tenants_of(fact: &BTreeMap<Name, Value>) -> Option<Vec<ListedTenant>> {
+    listed(fact, field::TENANTS, |fields| {
         Some(ListedTenant {
             tenant: tenant_in(value_of(fields, field::TENANT)?)?,
             log: text_in(fields, field::LOG)?,
         })
-    });
-    let Some(mut left) = tenants else {
+    })
+}
+
+fn heard_tenants(asked: StatusAsked, reply: Option<PlatformReply>) -> Turn {
+    let Some(PlatformReply::Found { fact, .. }) = reply else {
+        return done(unavailable());
+    };
+    let Some(mut left) = tenants_of(&fact) else {
         return done(unavailable());
     };
     left.reverse();
