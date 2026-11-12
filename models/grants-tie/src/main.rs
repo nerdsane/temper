@@ -677,13 +677,13 @@ fn main() -> ExitCode {
     // Walks that never got there would agree with anything. The seeds are fixed, so the walks reach the same on each run, and
     // each floor is about half of what they reached when this was written.
     let floors = [
-        (refused, 5_300),
-        (roles_given, 8_100),
-        (roles_taken, 2_900),
+        (refused, 5_400),
+        (roles_given, 8_200),
+        (roles_taken, 2_600),
         (owner_passed_on, 1_400),
         (platform_gave, 4_000),
-        (refused_by_the_version, 4_300),
-        (named_owner_refused, 500),
+        (refused_by_the_version, 4_500),
+        (named_owner_refused, 570),
         (lost, 150),
         (older_heard, 130),
         (decided_under, 6_000),

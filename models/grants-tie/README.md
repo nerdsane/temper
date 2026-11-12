@@ -39,19 +39,19 @@ nothing about a node.
 
 Once its walks agree, it takes each rule its row in `walks.txt` names out of the model in turn
 (`Grants::at(size, &[], Some(rule))`) and must find a walk where the machine still keeps it, or it exits 1 saying the rule
-isn't walked. What it found, on stderr, against owners-out's code (`work/kernel-owners-door` @ `467f6218b` with
-`eb0b7513c`, merged at `9acb879bc`), on workspace-temper-v2-7 on 11 November:
+isn't walked. What it found, on stderr, against owners-out's code (`work/kernel-owners-door` @ `84ec4e951`, merged at
+`7955324fe`), on workspace-temper-v2-7 on 11 November:
 
 | Rule taken out of the model | The first walk that differs |
 |---|---|
 | `the_door_asks_the_served_policy` | `default` seed 1: the second person, who holds no role, gives the member the role owner, and the machine refuses it, `PolicyRefused` |
-| `no_kernel_rule_keys_on_a_role_called_owner` | `second` seed 1: the agent for the maker, who holds the role owner, gives the maker the role editor where the version gives owner nothing, and the machine refuses it, `PolicyRefused` |
+| `no_kernel_rule_keys_on_a_role_called_owner` | `second` seed 1: the maker, who holds the role owner, gives the second person the role editor where the version gives owner nothing, and the machine refuses it, `PolicyRefused` |
 | `a_node_keeps_the_newest_it_heard` | `lost-tail` seed 1: the node hears an older answer last, and is at 3 in the model and has adopted 4 of the machine's |
 
-That run's line: 102,368 steps, 31,600 rows landed, 10,599 refusals, 16,279 roles given, 5,953 taken, 2,927 owners given to
-another, 8,004 roles the platform gave, 8,647 refusals of what the version doesn't permit, 1,043 refusals of a holder of the
+That run's line: 102,705 steps, 31,600 rows landed, 10,936 refusals, 16,456 roles given, 5,359 taken, 2,928 owners given to
+another, 8,156 roles the platform gave, 9,081 refusals of what the version doesn't permit, 1,142 refusals of a holder of the
 role called owner where the version gives it nothing, 304 tails lost, 269 older answers heard and 12,412 answers decided
-under. Each floor is about half of that.
+under, at `7955324fe`. Each floor is about half of that.
 
 Before decision 191 (l) this walked `../kernel/stateright/grants`, an owner model since deleted (decision 192 (d)), and held the code to six rules. Three of them
 were owner rules that went with owners: `only_an_owner_changes_the_owners`, `the_last_owner_is_never_taken` and
