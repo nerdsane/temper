@@ -118,11 +118,12 @@ if [ -n "${OUTSIDE_ON_THIS_MACHINE:-}" ]; then
     # refusal land first, every time (all 9 tries of 3 runs on ws-4). So the kill follows the ask at once, and the race is
     # shown placed by when the refusal comes. By S-WORK-01 a lost node's pending effect waits
     # EFFECT_WAKE_AFTER (30 s) before the next life tries it, so a refusal under 20 s after the kill was journaled before
-    # it, and that try placed nothing. About one try in two places nothing (4 of 9 on ws-4), and such a try ends in a few
-    # seconds, so eight tries, then the step fails rather than pass without the recovery it names. Only the try that
+    # it, and that try placed nothing. About 0.45 of tries place nothing (4 of 9 on ws-4), each in a few seconds, so up to
+    # twelve tries (all twelve miss about once in 14,000 runs), then the step fails rather than pass without the
+    # recovery it names. Only the try that
     # placed the race prints its "reached TellRefused" line, which checks/44-serve-outside counts.
     lives=2 placed=
-    for try in 1 2 3 4 5 6 7 8; do
+    for try in 1 2 3 4 5 6 7 8 9 10 11 12; do
         after="/apps/$app/tdata/Note('after$try')"
         call ann POST "$after/App.write" "$(body '{"says":"outlives its node"}')"
         call ann POST "$after/App.tell_inside" "$(body '{}')"
@@ -140,7 +141,7 @@ if [ -n "${OUTSIDE_ON_THIS_MACHINE:-}" ]; then
         fi
         echo "try $try: refused $took s after the kill, sooner than a lost node's pending effect waits, so this try placed nothing"
     done
-    [ -n "$placed" ] || { echo "the race was not placed in 8 tries: the call was refused before each kill"; failed=1; }
+    [ -n "$placed" ] || { echo "the race was not placed in 12 tries: the call was refused before each kill"; failed=1; }
     echo "\$ kill -9 $pid"; kill -9 "$pid"; wait "$pid" 2>/dev/null
     rm -f "$keys/curl.conf"
     exit $failed
