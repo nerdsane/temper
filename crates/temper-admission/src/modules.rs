@@ -205,9 +205,19 @@ pub fn module_source_refusal(source: &str) -> Option<ModuleStepFailed> {
         Ok(words) => words,
         Err(why) => return Some(why),
     };
-    let escape = TRUST_ESCAPES.iter().find(|word| words.contains(**word))?;
-    Some(ModuleStepFailed::Names(escape))
+    if let Some(escape) = TRUST_ESCAPES.iter().find(|word| words.contains(**word)) {
+        return Some(ModuleStepFailed::Names(escape));
+    }
+    let starts = TRUST_PREFIXES
+        .iter()
+        .find(|start| words.iter().any(|word| word.starts_with(**start)))?;
+    Some(ModuleStepFailed::Names(starts))
 }
+
+/// How a name an author's source may not hold starts: `assume_specification`, `external_body`,
+/// `external_type_specification` and the like, each a way to have Verus trust what it did not prove, as a stand-in with
+/// an `ensures` a source writes of a function of core's would be (the 197 (a) review).
+const TRUST_PREFIXES: &[&str] = &["assume_", "external_"];
 
 /// Each function of f64's and f32's this source calls, each as opaque (decision 175), or why the source is refused
 /// before anything runs.

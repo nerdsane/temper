@@ -501,7 +501,7 @@ fn stand_ins_as_verus_declares(broken: &mut Vec<String>) {
     let refused = [
         ("one that promises", "error: `core::char::methods::impl&%0::from_u32` is not supported\n   = help: the following declaration may resolve this error:\n           pub assume_specification [std::char::methods::<impl char>::from_u32] (_0: u32) -> (r: std::option::Option<char>)\n           ensures r.is_none();\n", "is not one that promises nothing"),
         ("a body", "error: `core::char::methods::impl&%0::from_u32` is not supported\n   = help: the following declaration may resolve this error:\n           pub assume_specification [std::char::methods::<impl char>::from_u32] (_0: u32) -> std::option::Option<char> { None };\n", "is not one that promises nothing"),
-        ("core::arch's", "error: `core::arch::wasm32::memory_grow` is not supported\n", "is core::arch's"),
+        ("core::arch's", "error: `core::core_arch::wasm32::memory::memory_grow` is not supported\n", "is core::arch's"),
         ("an inherited method", "error: `core::char::decode::impl&%0%default%count` is not supported (note: ...)\n", "count, which a type of core::char::decode inherits from its trait"),
         ("the standard library's own", "error: `std::time::Instant::now` is not supported\n", "is neither core's nor alloc's"),
         ("one with none declared", "error: `core::str::impl&%0::trim` is not supported\nerror: aborting due to 1 previous error\n", "declares no stand-in"),

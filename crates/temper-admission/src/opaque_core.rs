@@ -168,7 +168,8 @@ fn stand_in(item: &str, declared: Option<String>, is_type: bool) -> Result<Stand
             "{item} is neither core's nor alloc's, and only theirs may a module call without proof (decision 197 (a))"
         ));
     };
-    if item.starts_with("core::arch::") {
+    // Verus names an item by where it is defined, and core::arch's are defined under core::core_arch.
+    if item.starts_with("core::arch::") || item.starts_with("core::core_arch::") {
         return Err(format!(
             "{item} is core::arch's, whose target intrinsics no module may call (decision 197 (a))"
         ));
