@@ -1073,7 +1073,9 @@ fn position_told(answer: &temper_api::ApiAnswer) -> Option<u64> {
     let key = r#""position""#;
     let after = &body[body.find(key)?.saturating_add(key.len())..];
     let digits = after.trim_start().strip_prefix(':')?.trim_start();
-    digits[..digits.find(|c: char| !c.is_ascii_digit()).unwrap_or(digits.len())].parse().ok()
+    digits[..digits.find(|c: char| !c.is_ascii_digit()).unwrap_or(digits.len())]
+        .parse()
+        .ok()
 }
 
 /// An answer that says its try stopped before its key was looked up, which settles nothing of the ask (DST findings 185).
