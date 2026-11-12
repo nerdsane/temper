@@ -190,12 +190,18 @@ fn moved_nothing(
     }
 }
 
-fn loaded(text: &str) -> Result<App, String> {
+fn loaded(text: &str, worker: &str) -> Result<App, String> {
     let written = generate_marked_part(text).map_err(|refusal| format!("{refusal:?}"))?;
-    let files = [BundleFile {
-        path: "candidates.qnt".to_string(),
-        text: written,
-    }];
+    let files = [
+        BundleFile {
+            path: "candidates.qnt".to_string(),
+            text: written,
+        },
+        BundleFile {
+            path: "worker.rs".to_string(),
+            text: worker.to_string(),
+        },
+    ];
     load(&files, &CEILINGS)
         .map(|admitted| admitted.ir)
         .map_err(|refusal| format!("{refusal:?}"))
@@ -207,11 +213,14 @@ fn main() -> ExitCode {
         eprintln!("module-candidates: needs the fixture's directory");
         return ExitCode::from(2);
     };
-    let Ok(spec) = fs::read_to_string(Path::new(dir).join("candidates.qnt")) else {
+    let (Ok(spec), Ok(worker)) = (
+        fs::read_to_string(Path::new(dir).join("candidates.qnt")),
+        fs::read_to_string(Path::new(dir).join("worker.rs")),
+    ) else {
         eprintln!("module-candidates: the fixture is not there");
         return ExitCode::from(2);
     };
-    let app = match loaded(&spec) {
+    let app = match loaded(&spec, &worker) {
         Ok(app) => app,
         Err(why) => {
             println!("module-candidates: the one loader refused the fixture, whose module call names a list of candidates: {why}");

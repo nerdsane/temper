@@ -154,7 +154,7 @@ module candidates {
   type WorkIn = { n: int }
   type WorkOut = { ok: bool, said: str }
   pure val modules: List[ModuleDecl] = [
-    { name: "worker", source_hash: "4f1b2c0d8a9e7f6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b", form: PureModule, input: "WorkIn", answer: "WorkOut", constraints: [] },
+    { name: "worker", source_hash: "79c45a3c2253bd9c098de6d25e031f9f75d7b71135056f087cfb3aa6f2798592", form: PureModule, input: "WorkIn", answer: "WorkOut", constraints: [] },
   ]
   pure val statements: List[Statement] = [
     { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Job", moves: ["ask", "done", "failed"] }), when: Always },
