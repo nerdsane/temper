@@ -3,13 +3,14 @@
 # the real temper-serve, on a real bucket, keeping the key table and the vault's sealed values on a store of its own over
 # the kernel's one client. Bucket, store and node are separate processes. The platform's route is
 # POST /tenants/{tenant}/apps/{app}/vault/{handle}, taking the person route's headers and raw body. The app's maker first
-# deploys a bundle whose policy permits a person to write its keys (S-POLICY-09), so that what refuses a person on the
-# platform's route is the route and not the policy. On that route the platform's write of an app key takes its version by
-# compare-and-set and its sealed value is on the store at that version; a write against an old version is refused; a
-# person is kept out; the platform is still kept out of the person's route; and the value is in no file the run left and
-# no line the node said, in plain text, hex or base64. No fault runs here, and the simulator is where the faults are
-# (scenarios/door/vault). Exit 1 means a promise is broken, a node that has no such route among them, and exit 2 that
-# this could not run.
+# deploys a bundle whose policy permits a person to write its keys (S-POLICY-09). On that route the platform's write of an
+# app key takes its version by compare-and-set and its sealed value is on the store at that version; a write against an
+# old version is refused; a person's write of the same key on the person route then takes a version of its own, which
+# shows the bundle served and its policy permitting her, so that what refuses her on the platform's route next is that
+# route and not the policy; the platform is still kept out of the person's route; and the value is in no file the run
+# left and no line the node said, in plain text, hex or base64. No fault runs here, and the simulator is where the
+# faults are (scenarios/door/vault). Exit 1 means a promise is broken, a node that has no such route among them, and
+# exit 2 that this could not run.
 # covers = ["S-DOOR-03"]
 # route = "runtime"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
@@ -133,9 +134,9 @@ app=$(said app)
 [ -n "$app" ] || wrong "a new app says no id: $(cut -c1-200 "$work/out/said")"
 listed() { curl -s "http://127.0.0.1:$store_port/vault?list-type=2" | tr '<' '\n' | sed -n 's/^Key>//p'; }
 
-# Its maker brings the first bundle, whose policy permits a person to write the app's keys, so that what refuses ann on
-# the platform's route below is that route and not the policy: admitted into the app's own store, proposed and deployed
-# over HTTP as tools/first-run does, and waited for until the node serves it.
+# Its maker brings the first bundle, whose policy permits a person to write the app's keys: admitted into the app's own
+# store, proposed and deployed over HTTP as tools/first-run does, and waited for until the node serves it. The wait can
+# end without that, so what shows it served is ann's own write on the person route below.
 width() { printf '%32s' "$1" | tr ' ' 0; }
 PATH=$tools "$built/temper-admission" --bundle "$root/docs/first-run/vault.qnt" \
     --store "$work/stores/t$(width "$tenant")-a$(width "$app")-" >"$work/out/admission" 2>&1
@@ -167,7 +168,14 @@ listed | grep -q "/app/api_token/$version$" || wrong "the platform's write's sea
 call platform "$platform_route" "$work/out/value" "x-temper-vault-version: 0"
 expect 409 "the platform's write that compares against an old version"
 [ "$(said code)" = stale_version ] || wrong "a write against an old version is $(said code), and the route's stale_version"
-# At the version the key now holds, so that nothing but who calls can refuse it.
+# Ann writes the same key on the person route at the platform's version. An app that serves no bundle refuses her there by
+# its policy, with the same 403 not_allowed the platform's route gives a person, so her 200 shows the bundle served and
+# its policy permitting her, and that the two routes write one key under one compare-and-set.
+call ann "/apps/$app/vault/api_token" "$work/out/value" "x-temper-vault-version: $version"
+expect 200 "a person's write on the person route, which the served policy permits"
+version=$(sed -n 's/.*"version":\([0-9]*\).*/\1/p' "$work/out/said")
+[ -n "$version" ] || wrong "a person's write says no version: $(cut -c1-200 "$work/out/said")"
+# At the version the key now holds, under the policy just shown to permit her, so that nothing but the route can refuse it.
 call ann "$platform_route" "$work/out/value" "x-temper-vault-version: $version"
 expect 403 "a person's write on the platform's route"
 [ "$(said code)" = not_allowed ] || wrong "a person on the platform's route is $(said code), and the route's not_allowed"
