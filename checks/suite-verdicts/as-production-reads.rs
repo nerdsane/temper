@@ -11,10 +11,10 @@
 //!   changes with every change to what it links (temper-sim and below);
 //! - the bounds that say how each seed ran (`bound seeds: ...`): its traces, commits and the faults it landed;
 //!
-//! and the policy sheet's rows that show those two (`sheet | seeds <version> <hash> |`, `sheet | seeds: ... |`),
-//! which production hands an app's approver as text with the rest of its sheet and reads nothing in (S-POLICY-08).
-//! They are the seed program's provenance, not what the record says of the app, and a build of temper-sim and below
-//! changes them.
+//! and, of the policy sheet, the one row that shows the record's own seed tool line, exactly
+//! (`sheet | seeds <version> <hash> |`): the hash of the seed program's build, its provenance, which every build of
+//! temper-sim and below moves. Every other sheet row is held, those of how each seed ran among them, since the sheet is
+//! what an app's approver is shown (S-POLICY-08).
 //!
 //! Every other field is held equal, read or not. That those two are unread is checked here by name, in the code of each
 //! production crate (each under crates/ but admission's own two, temper-admission and temper-check, which write records,
@@ -45,20 +45,20 @@ const RECORD_FNS: [&str; 2] = ["pub fn read(text: &str)", "pub fn text(&self)"];
 const SHEET_READER: (&str, &str) = ("crates/temper-kernel/src/policy.rs", "pub fn sheet_for<'a>(");
 
 /// A record as production reads it: all of it, less the two kinds of line only admission's seed program writes, and the
-/// sheet's rows that show them.
+/// sheet's one row that shows its seed program's build.
 fn as_read(record: &VerdictRecord) -> VerdictRecord {
     let mut read = record.clone();
+    let builds: Vec<String> = record
+        .basis
+        .pinned_tools
+        .iter()
+        .filter(|tool| tool.name == SEED_TOOL)
+        .map(|tool| format!("| {} {} {} |", tool.name, tool.version, tool.sha256))
+        .collect();
     read.basis.pinned_tools.retain(|tool| tool.name != SEED_TOOL);
     read.basis.bounds.retain(|bound| !bound.starts_with(SEED_BOUND));
-    read.sheet.retain(|row| !shows_the_seed_program(row));
+    read.sheet.retain(|row| !builds.contains(row));
     read
-}
-
-/// Whether a sheet row shows one of the seed program's own lines: its pinned tool (`| seeds <version> <hash> |`) or a
-/// bound of how a seed ran (`| seeds: ... |`).
-fn shows_the_seed_program(row: &str) -> bool {
-    let shown = row.strip_prefix("| ").unwrap_or(row);
-    shown.starts_with(&format!("{SEED_TOOL} ")) || shown.starts_with(SEED_BOUND)
 }
 
 /// What differs, to production, between the held record and the fresh one.
