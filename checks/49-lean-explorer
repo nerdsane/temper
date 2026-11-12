@@ -19,5 +19,5 @@ if [ ! -x "$lean/lean" ]; then
     exit 2
 fi
 export PATH="$lean:$PATH"
-# The gate has already put this check in a memory-limited box.
+# The checks have already put this check in a memory-limited box.
 LEAN_EXPLORER_IN_BOX=1 exec proofs/lean/explorer/check.sh

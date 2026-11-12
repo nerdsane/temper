@@ -1,6 +1,6 @@
 # The suite's reds
 
-Decision 189: a red the suite finds is a finding, and it stays in the gate with its cause. Nothing in the storm, its
+Decision 189: a red the suite finds is a finding, and it stays in the checks with its cause. Nothing in the storm, its
 invariants or its bounds was changed to step around any of them.
 
 The red lines below are the storm's red seeds at main ebffd6aee, as the background checks' after-each-landing `60-dst` printed them (seeds
@@ -91,11 +91,14 @@ answers as the client's), after which rule B can judge them.
 
 ## A give of a grant its holder holds was written again (DST-FINDINGS 204)
 
-The grant step holds each give and take to what the front told the platform before. A give of an approver its holder
-already holds is answered 200 and written as a second row, where SPEC's reading of S-POLICY-03 (decision 157) says it
-changes nothing and is refused as no change. Seed 40 at 27b9e2383 on `work/dstp-B-suite-grants-2` fails so at
-transition 13084 (run/logs/dstp-B/grants-green-40-63.log in the records); the full run at the landed commit gives the
-rest.
+`grants_held_as_told` (inv_grants_told.rs) holds each give and take the platform asks of an app's control actor to what
+that actor told of the grant before. A give of an approver its holder already holds is committed and written as a
+second row, where SPEC's reading of S-POLICY-03 (decision 157) says it changes nothing and is refused as no change.
+Seed 40 at a61827266 on `work/dstp-B-grants-told` fails so at transition 19556 (run/logs/dstp-B/grants-told-green-
+a61827266.log in the records); a61827266 differs from the landed invariant in its covers line and the review's fixes,
+none on that path. At a6e228cd0, with main merged at 63b44c207, seeds 40 and 23 end first on the audit's floor
+(DST-FINDINGS 202's class), so neither reaches the repeat give; the 0-63 result comes from the background checks at
+the landing commit. owners-kernel's fix (work/owners-kernel-204) refuses it as `no_change`, which this invariant takes as no change.
 
 ## The written schedules' placement (a2-placement's)
 

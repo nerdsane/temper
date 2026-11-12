@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 
 use temper_ir::kinds::App;
 use temper_kernel::commit::MoveReply;
+use temper_kernel::control::{ControlReply, ControlRequest};
 use temper_kernel::platform::PlatformMachine;
 use temper_sim::outside::{Answer, Outside};
 use temper_sim::{
@@ -371,6 +372,13 @@ enum Install {
     /// Its person writes their own per-user key of this one of its made apps, once they know who they are (S-DOOR-03,
     /// decision 192 (d) item 4): the value the request holds is sealed by the node's vault before it is answered.
     OwnKey(usize, usize),
+    /// Its person writes a key of this one of its made apps that the app's policy does not let them write (S-DOOR-03,
+    /// finding 183): the app's own key, scoped to no user. It is through once it is refused as the policy refuses it, and
+    /// one that goes through ends the run.
+    TheAppsKey(usize, usize),
+    /// Its person writes the per-user key of a user other than themselves, which the app's policy does not let them
+    /// write either (S-POLICY-09's built-ins, finding 183). Through as `TheAppsKey` is.
+    AnothersKey(usize, usize),
     /// Its person writes the keyed app's own key, the one its bundle binds to its destination (S-DOOR-03, S-DOOR-10):
     /// the value the keyed app's calls go out with, which inv_keys.rs knows.
     AppKey(usize),
@@ -422,6 +430,9 @@ const KEYED: usize = 4;
 const OWN_KEY: &str = "token";
 /// How many letters the value of each person's own key holds, each the seed's: a size, not a bound.
 const OWN_KEY_VALUE_CHARS: usize = 24;
+/// The code the API refuses a write with that the app's policy does not permit its caller (`ControlRefusal::PolicyRefused`,
+/// S-POLICY-06): a name.
+const NOT_PERMITTED: &str = "not_allowed";
 /// The operator's object store, off every node, where each node's vault keeps the key table and the sealed values, as
 /// a node is told of it (`--vault-store`): its host, the address the run's one outside world gives that name, and its
 /// address with the path every object's name starts with. Names, not bounds.
@@ -500,8 +511,6 @@ pub struct Run {
     people_draw: Schedule,
     /// What each grant step asks, on a stream of its own.
     grants_draw: Schedule,
-    /// What the front has told the platform of each approver grant it gave or took, by app and person.
-    approvers: Vec<((Place, usize), Held)>,
     asked: u64,
     /// Each actor a caller has written to, with its app's place, its record's type and its id.
     written: Vec<(String, (Place, String, String))>,
@@ -638,7 +647,6 @@ impl Run {
             draw: Schedule::stream(seed, "suite storm steps"),
             people_draw: Schedule::stream(seed, "suite storm people"),
             grants_draw: Schedule::stream(seed, "suite storm grants"),
-            approvers: vec![],
             asked: 0,
             written: vec![],
             opened: vec![],
@@ -730,6 +738,8 @@ impl Run {
             | Install::Deploy(tenant, _)
             | Install::Whom(tenant, _)
             | Install::OwnKey(tenant, _)
+            | Install::TheAppsKey(tenant, _)
+            | Install::AnothersKey(tenant, _)
             | Install::AppKey(tenant) => {
                 let Some(made) = self.made.get(tenant).cloned() else {
                     return Ok(false);
@@ -785,20 +795,31 @@ impl Run {
                     format!(r#"{{"app":"{id}","moves":[]}}"#),
                 )
             }
-            (Install::OwnKey(tenant, app), Some(made), Some(person)) => {
+            (
+                Install::OwnKey(tenant, app) | Install::TheAppsKey(tenant, app) | Install::AnothersKey(tenant, app),
+                Some(made),
+                Some(person),
+            ) => {
                 let (Some(id), Some(user)) = (
                     made.apps.iter().find(|(made, _)| *made == app).map(|(_, id)| id),
                     made.person.as_ref(),
                 ) else {
                     return Ok(false);
                 };
-                // A person's first write of their key, at version 0, its value the seed's.
+                // A person's first write of a key, at version 0, its value the seed's.
                 headers.push((
                     temper_api::kernel_routes::VAULT_EXPECTED_HEADER.to_owned(),
                     "0".to_owned(),
                 ));
-                headers.push((temper_api::kernel_routes::VAULT_USER_HEADER.to_owned(), user.clone()));
-                let mut drawn = Schedule::stream(self.swarm.seed, &format!("suite own key of {tenant}, {app}"));
+                let (user, whose) = match is {
+                    Install::OwnKey(..) => (Some(user.clone()), "own"),
+                    Install::AnothersKey(..) => (Some(format!("other-than-{user}")), "another's"),
+                    _ => (None, "the app's"),
+                };
+                if let Some(user) = user {
+                    headers.push((temper_api::kernel_routes::VAULT_USER_HEADER.to_owned(), user));
+                }
+                let mut drawn = Schedule::stream(self.swarm.seed, &format!("suite {whose} key of {tenant}, {app}"));
                 let value: String = (0..OWN_KEY_VALUE_CHARS)
                     .map(|_| char::from(b'a'.saturating_add(u8::try_from(drawn.choose(26)).unwrap_or(0))))
                     .collect();
@@ -827,12 +848,30 @@ impl Run {
         } else {
             key
         };
-        let heard = self.at_a_door(&path, (&key, &headers), &signer, &body)?;
+        // A write the app's policy refuses is through once it is refused so, and one that goes through ends the run.
+        let refused = matches!(is, Install::TheAppsKey(..) | Install::AnothersKey(..));
+        let heard = if refused {
+            self.at_a_door_refused_only_as(&path, (&key, &headers), &signer, &body, &[NOT_PERMITTED])?
+        } else {
+            self.at_a_door(&path, (&key, &headers), &signer, &body)?
+        };
         self.last_install_heard = heard.as_ref().map(|answer| answer.status);
         let Some(answer) = heard else {
             return Ok(false);
         };
-        if !front::done(&answer) {
+        if refused && front::done(&answer) {
+            return Err(self.failed(format!(
+                "POST {path}, a write of a key the app's policy does not let its person write (finding 183), went \
+                 through: {}",
+                String::from_utf8_lossy(&answer.body)
+            )));
+        }
+        let through = if refused {
+            front::said(&answer, "code").is_some_and(|code| code == NOT_PERMITTED)
+        } else {
+            front::done(&answer)
+        };
+        if !through {
             return Ok(false);
         }
         self.installs_through = self.installs_through.saturating_add(1);
@@ -927,11 +966,18 @@ impl Run {
                     made.person = Some(caller);
                 }
                 self.pending_install(Install::OwnKey(tenant, app));
+                // Keyed's policy lets its person write the app's keys (keyed.qnt's `ChangesOfApp(AppWriteVaultKey)`, which
+                // the kernel asks of every write but a person's of their own per-user key), so neither write the others'
+                // policies refuse is refused there: its person writes the app's own key, the one its calls go out with,
+                // and that goes through (`AppKey`). Every other app's policy refuses both.
                 if app == KEYED {
                     self.pending_install(Install::AppKey(tenant));
+                } else {
+                    self.pending_install(Install::TheAppsKey(tenant, app));
+                    self.pending_install(Install::AnothersKey(tenant, app));
                 }
             }
-            Install::OwnKey(..) | Install::AppKey(..) => {}
+            Install::OwnKey(..) | Install::TheAppsKey(..) | Install::AnothersKey(..) | Install::AppKey(..) => {}
         }
         Ok(())
     }
@@ -975,10 +1021,23 @@ impl Run {
         &mut self,
         path: &str,
         (key, headers): (&str, &[(String, String)]),
-        (issuer, audience, subject): &(Issuer, String, String),
+        signer: &(Issuer, String, String),
         body: &str,
         refusals: &[&str],
     ) -> Result<Option<temper_api::ApiAnswer>, Failure> {
+        self.at_a_door_as(path, (key, headers), signer, body, refusals)
+            .map(|(_, heard)| heard)
+    }
+
+    /// The same, with the number of the caller that asked it, which names its shell's asks (`Heard::front_request`).
+    fn at_a_door_as(
+        &mut self,
+        path: &str,
+        (key, headers): (&str, &[(String, String)]),
+        (issuer, audience, subject): &(Issuer, String, String),
+        body: &str,
+        refusals: &[&str],
+    ) -> Result<(u64, Option<temper_api::ApiAnswer>), Failure> {
         let first = self
             .swarm
             .nodes
@@ -991,7 +1050,7 @@ impl Run {
             subject: subject.clone(),
             program: None,
         };
-        let heard = self.at_the_front(first, path, (key, headers), Some(&signer), body)?;
+        let (caller, heard) = self.at_the_front_by(first, path, (key, headers), Some(&signer), body)?;
         if let Some(answer) = heard.as_ref()
             && !front::done(answer)
             && !front::under_way(answer)
@@ -1004,7 +1063,7 @@ impl Run {
                 String::from_utf8_lossy(&answer.body)
             )));
         }
-        Ok(heard)
+        Ok((caller, heard))
     }
 
     /// One POST at a node's front, by production's shell loop, under its key: its first try at the node `first` names
@@ -1012,16 +1071,17 @@ impl Run {
     /// after a `503`, by the one client's rule for a write under a key (`client::Tries`), for as long as a node promises
     /// its caller of an ask. What it gives is the last try's answer, whatever it says, or none if no node took work in
     /// all that time. Every other request in flight at the fronts goes on meanwhile.
-    fn at_the_front(
+    /// It gives the number of the caller that asked it too, which names its shell's asks (`Heard::front_request`).
+    fn at_the_front_by(
         &mut self,
         first: To,
         path: &str,
         (key, headers): (&str, &[(String, String)]),
         signer: Option<&Signer>,
         body: &str,
-    ) -> Result<Option<temper_api::ApiAnswer>, Failure> {
+    ) -> Result<(u64, Option<temper_api::ApiAnswer>), Failure> {
         let caller = self.a_caller(first, None, (path, key, signer, body), headers);
-        self.until_over(caller)
+        Ok((caller, self.until_over(caller)?))
     }
 
     /// A caller at the fronts, its tries begun now: its number, by which `drive` says it is over.
@@ -1678,13 +1738,11 @@ impl Run {
     /// a node's front (`POST /tenants/<tenant>/apps/<app>/grants`, and its `/take`; S-POLICY-03, S-POLICY-09,
     /// S-POLICY-10), its choices on a stream of its own. It asks for an approver, which a bundle need not declare, or now
     /// and then for a role no app of the storm's declares, which is refused as no grant its bundle can give, and its take
-    /// as no such grant. What the front tells it is held to what it told before: an approver given is held until it is
-    /// taken; a give of one already held changes nothing and is refused as no change (Sesh's reading, decision 157); a
-    /// take of one held goes through, and of one not held is refused as no such grant; and a give or take the front told
-    /// nothing of leaves a held one held after a give and one not held not held after a take, and is unknown otherwise,
-    /// until the next answer. No grant changes a decision of the storm's apps, whose policies let every person move: this
-    /// holds the grants themselves, written and answered under the seed's faults, and nothing of their effect until the
-    /// ledger's roles join the storm.
+    /// as no such grant. What the app's control actor answers, grant by grant, is held to what it told before by
+    /// `grants_held_as_told` (inv_grants_told.rs); this step holds the front's answer to the platform to that actor's reply,
+    /// as production answers it. No grant changes a decision of the storm's apps, whose policies let every person move:
+    /// this holds the grants themselves, written and answered under the seed's faults, and nothing of their effect until
+    /// the ledger's roles join the storm.
     fn a_grant(&mut self) -> Result<(), Failure> {
         let at = self.grants_draw.choose(self.places.len().max(1));
         let installed: Vec<Place> = self
@@ -1723,52 +1781,42 @@ impl Run {
         );
         let key = self.a_key();
         let platform = (self.platform.clone(), "platform".to_owned(), "operator".to_owned());
-        let refusals = ["bad_grant", "no_such_grant"];
-        let heard = self.at_a_door_refused_only_as(&path, (&key, &[]), &platform, &body, &refusals)?;
-        let told = heard.as_ref().filter(|answer| !front::unavailable(answer));
-        let code = told.and_then(|answer| front::said(answer, "code"));
-        let at = (place, person);
-        let was = self
-            .approvers
-            .iter()
-            .find(|(of, _)| *of == at)
-            .map_or(Held::No, |(_, held)| *held);
-        let wrong = |why: &str| format!("POST {path} {body} was told {heard:?}, where {why}");
-        let now = match (role, take, told.map(front::done), code.as_deref(), was) {
-            // A role no bundle of these declares is never given, so a give of it is refused as no grant its bundle can
-            // give, and a take of it as no such grant; told nothing, it is still not held.
-            (true, _, None, _, held)
-            | (true, false, Some(false), Some("bad_grant"), held)
-            | (true, true, Some(false), Some("no_such_grant"), held) => held,
-            (true, ..) => return Err(self.failed(wrong("no app of the storm's declares that role"))),
-            // Told nothing, a give may have gone through and a take may have: neither takes away what a give adds, nor
-            // adds what a take takes away.
-            (false, false, None, _, Held::Yes) => Held::Yes,
-            (false, true, None, _, Held::No) => Held::No,
-            (false, _, None, _, _) => Held::Unknown,
-            // An approver given is held. One its holder already holds changes nothing and is refused as no change
-            // (S-POLICY-03, Sesh's reading, decision 157), which production writes as a second row and answers 200
-            // (DST-FINDINGS 204).
-            (false, false, Some(true), _, Held::No | Held::Unknown) => Held::Yes,
-            (false, false, Some(true), _, Held::Yes) => {
-                return Err(self.failed(wrong(
-                    "its holder held that grant already, as the front had told the platform: a give of a grant its \
-                     holder holds changes nothing and is refused as no change (S-POLICY-03, decision 157; \
-                     DST-FINDINGS 204)",
-                )));
-            }
-            // A take of one held goes through, and of one not held is refused as no such grant; either may follow an
-            // unknown.
-            (false, true, Some(true), _, Held::Yes | Held::Unknown) => Held::No,
-            (false, true, Some(false), Some("no_such_grant"), Held::No | Held::Unknown) => Held::No,
-            (false, ..) => {
-                return Err(self.failed(wrong(&format!(
-                    "the front had told the platform that grant was {was:?}"
-                ))));
-            }
+        let refusals = ["bad_grant", "no_such_grant", "no_change"];
+        let (caller, heard) = self.at_a_door_as(&path, (&key, &[]), &platform, &body, &refusals)?;
+        // What the front told the platform is what the control actor answered its shell, as production answers it
+        // (`temper_api::refusal::of_control`): a 200 for a commit, a refusal's own answer for a refusal, and for an ask
+        // with no answer a 503 or nothing. What that actor's answers are, grant by grant, `grants_held_as_told` holds.
+        let Some(answer) = heard.as_ref().filter(|answer| !front::unavailable(answer)) else {
+            return Ok(());
         };
-        self.approvers.retain(|(of, _)| *of != at);
-        self.approvers.push((at, now));
+        let control = place.control();
+        let asked = self.judge.heard.iter().rev().find(|one| {
+            one.front_request == Some(caller)
+                && one.actor == control
+                && matches!(
+                    ControlRequest::from_bytes(&one.body),
+                    Ok(ControlRequest::Give { .. } | ControlRequest::Take { .. })
+                )
+        });
+        let replied = asked.and_then(|one| match &one.ended {
+            Some(Event::Answered { reply, .. }) => ControlReply::from_bytes(reply).ok(),
+            _ => None,
+        });
+        let as_answered = |production: &temper_api::ApiAnswer| {
+            production.status == answer.status && front::said(production, "code") == front::said(answer, "code")
+        };
+        let faithful = match &replied {
+            Some(ControlReply::Committed { .. }) => front::done(answer),
+            Some(ControlReply::Refused { reason }) => as_answered(&temper_api::refusal::of_control(reason)),
+            _ => false,
+        };
+        if !faithful {
+            return Err(self.failed(format!(
+                "POST {path} {body} was told {} {}, where its app's control actor answered {replied:?}",
+                answer.status,
+                String::from_utf8_lossy(&answer.body)
+            )));
+        }
         Ok(())
     }
 
@@ -1838,17 +1886,6 @@ pub fn move_of(body: &[u8]) -> Option<MoveRequest> {
     AskedOfASet::from_bytes(body)
         .ok()
         .and_then(|asked| move_of(&asked.asked))
-}
-
-/// What the front has told the platform of a grant it gave or took.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Held {
-    /// Given, and not taken since.
-    Yes,
-    /// Never given, or taken since.
-    No,
-    /// The front told nothing of the last give or take.
-    Unknown,
 }
 
 /// The subject a tenant's person signs in as, the tenant by the id the API named it by: person 0 is its apps' maker.

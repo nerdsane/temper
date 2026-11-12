@@ -255,8 +255,8 @@ scenario=a_message_from_each_of_two_types_one_id_is_taken_twice seed=3 commit=6f
 
 Since a5a8b009a, a scenario's own `Sim::drive` draws the seed's faults between its steps, and every tick of a pass draws
 with its Advance and its Timer, both only while the run's faults are on. Before that, a drive drew none, and a pass drew
-one only after a work step. At the gate's seeds these scenarios fail at a5a8b009a, and they did not fail on main just
-before it (ba3c1e147). They stay in the gate, red where they fail; no scenario, assertion or bound here changed for it.
+one only after a work step. At the checks' seeds these scenarios fail at a5a8b009a, and they did not fail on main just
+before it (ba3c1e147). They stay in the checks, red where they fail; no scenario, assertion or bound here changed for it.
 Each line says what it said and why, as far as that is known:
 
 - `a_message_from_each_of_two_types_one_id_is_taken_twice` seeds 2: "Desk-d1's history went to the client 4 times under the seed'". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps).

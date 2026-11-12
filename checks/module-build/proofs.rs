@@ -51,7 +51,7 @@ pub fn call(input: Input) -> (answer: Option<Answer>)
 "##;
 
 /// Each module its contract must refuse, and what it shows.
-const REFUSED: [(&str, &str); 14] = [
+const REFUSED: [(&str, &str); 15] = [
     (
         "a module that returns a value its contract forbids",
         "pub fn call(input: Input) -> (answer: Option<Answer>)\n    ensures answer matches Some(a) ==> a >= 0,\n{\n    Some(-1)\n}\n",
@@ -87,6 +87,10 @@ const REFUSED: [(&str, &str); 14] = [
     (
         "an assumed spec of something else",
         "pub assume_specification[ crate::the_contract_holds ](input: Input) -> (answer: Option<Answer>);\npub fn call(input: Input) -> Option<Answer> { Some(-1) }\n",
+    ),
+    (
+        "a source's own stand-in for a function of core's, which promises what no call gives",
+        "pub assume_specification [<char>::from_u32] (_0: u32) -> (r: Option<char>)\n    ensures false;\npub fn call(input: Input) -> (answer: Option<Answer>)\n    ensures answer matches Some(a) ==> a >= 0,\n{\n    match char::from_u32(0) {\n        Some(_) => Some(-1),\n        None => Some(-1),\n    }\n}\n",
     ),
     (
         "a macro, which could spell anything",

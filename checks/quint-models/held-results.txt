@@ -1,6 +1,6 @@
-# What TLC finds in each Quint model under models/kernel/quint-held, read by checks/85-quint-models-on-tlc on every gate run,
+# What TLC finds in each Quint model under models/kernel/quint-held, read by checks/85-quint-models-on-tlc on every run of the checks,
 # through that folder's own runner (its check.py --rows this file). The form is results.txt's beside this. These are the rows of
-# models/kernel/quint-held/results.txt, held here so the gate's expectations change only as results.txt's do, with Sesh's words.
+# models/kernel/quint-held/results.txt, held here so the checks' expectations change only as results.txt's do, with Sesh's words.
 #
 # C-11's bound check is two rows: the fence at the reply taken out for a holder at epoch 3 or later (G-RECHECK-PAST-3) finds
 # nothing at the default size, whose epoch stops at 3, and breaks an_answered_commit_survives_every_later_restore at STEALS=2,

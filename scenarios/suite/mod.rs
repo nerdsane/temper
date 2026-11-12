@@ -11,6 +11,7 @@ mod grants_wait;
 mod inv_door;
 mod inv_durable;
 mod inv_grants;
+mod inv_grants_told;
 mod inv_holder;
 mod inv_keys;
 mod inv_modules;

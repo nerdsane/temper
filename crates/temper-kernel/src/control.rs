@@ -523,6 +523,8 @@ pub enum ControlRefusal {
     KeyConflict,
     /// What it names as a bundle or a parent is no bundle's hash.
     NotABundle,
+    /// Its holder holds this grant already, as given, so giving it changes nothing (S-POLICY-03, decision 157).
+    NoChange,
     /// The machine could not do this.
     CouldNotRun { why: String },
 }
@@ -574,6 +576,7 @@ impl ControlRefusal {
             Self::NoKey => out.push(b'y'),
             Self::KeyConflict => out.push(b'k'),
             Self::NotABundle => out.push(b'h'),
+            Self::NoChange => out.push(b'd'),
             Self::CouldNotRun { why } => {
                 out.push(b'x');
                 put_text(why, out)?;
@@ -600,6 +603,7 @@ impl ControlRefusal {
             b'y' => Self::NoKey,
             b'k' => Self::KeyConflict,
             b'h' => Self::NotABundle,
+            b'd' => Self::NoChange,
             b'x' => Self::CouldNotRun { why: reader.text()? },
             _ => {
                 return Err(InputError::Malformed {
@@ -1678,7 +1682,18 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
         if self.is_erased(&grant.holder) {
             return Some(ControlRefusal::Erased);
         }
-        (!self.can_be_given(grant)).then_some(ControlRefusal::BadGrant)
+        if !self.can_be_given(grant) {
+            return Some(ControlRefusal::BadGrant);
+        }
+        let live = grants_in(&self.log.commits);
+        let held = |one: &Grant| {
+            one.holder == grant.holder
+                && one.gives == grant.gives
+                && one.scope == grant.scope
+                && one.expiry == grant.expiry
+                && one.budget == grant.budget
+        };
+        live.iter().any(held).then_some(ControlRefusal::NoChange)
     }
 
     /// Why this grant can't be taken, if it can't, from a caller who may take it.

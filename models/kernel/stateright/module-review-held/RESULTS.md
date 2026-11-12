@@ -67,7 +67,7 @@ The three new catches, each a shortest run:
 - `ends-unknown-while-its-holder-runs`: propose, begin, journal the start unknown under the holder that began it. A bundle with nothing wrong is refused.
 - `readmission-keeps-the-old-verdict-new-verifier-refuses`: bundle 0 proposed, both modules asked and passed, admitted under verifier 0, a new verifier, and the re-admission keeps the first verdict: admitted, though the new verifier's steps refuse it.
 
-`readmission-keeps-the-old-verdict` at `default` is explained, and is right to hold there: at `default` both verifiers' steps pass bundle 0 and refuse bundle 1, so a re-admission's verdict under the new verifier is the first verdict, and keeping it changes nothing. The same plant at `new-verifier-refuses`, the row above it, is caught, and `checks/79-models-of-the-rest` runs that size, so the gate catches it.
+`readmission-keeps-the-old-verdict` at `default` is explained, and is right to hold there: at `default` both verifiers' steps pass bundle 0 and refuse bundle 1, so a re-admission's verdict under the new verifier is the first verdict, and keeping it changes nothing. The same plant at `new-verifier-refuses`, the row above it, is caught, and `checks/79-models-of-the-rest` runs that size, so the checks catch it.
 
 ## Not run
 

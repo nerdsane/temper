@@ -202,6 +202,7 @@ pub fn of_control(reason: &ControlRefusal) -> ApiAnswer {
         ControlRefusal::Erased => refused(Status::Refused, "erased"),
         ControlRefusal::NoSuchGrant => refused(Status::NotFound, "no_such_grant"),
         ControlRefusal::BadGrant => refused(Status::Refused, "bad_grant"),
+        ControlRefusal::NoChange => refused(Status::Refused, "no_change"),
         ControlRefusal::NotThatContent => refused(Status::Conflict, "not_that_content"),
         ControlRefusal::NoKey => refused(Status::Refused, "no_key"),
         ControlRefusal::NotABundle => refused(Status::Refused, "not_a_bundle"),
