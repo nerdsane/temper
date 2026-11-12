@@ -3,12 +3,12 @@
 Decision 189: a red the suite finds is a finding, and it stays in the gate with its cause. Nothing in the storm, its
 invariants or its bounds was changed to step around any of them.
 
-The `scenario=` lines below are the storm's seeds 0-63 at 365411652 on `work/dstp-B-suite-install`, as `temper-v2 dst`
-printed them on a clean tree through `ws-run` on ws-9, at opt-level 0: 39 passed, 17 installed nothing, 7 failed the
+The red lines below are the storm's seeds 0-63 at 365411652 on `work/dstp-B-suite-install`, as `temper-v2 dst` printed
+each failure on a clean tree through `ws-run` on ws-9, at opt-level 0: 39 passed, 17 installed nothing, 7 failed the
 audit's floor, and seed 44 had no ending within two hours (below). That commit's setup is this landing's (one try of
 the seed's drawn budget, the start's own pass inside it), but it is before main's owners out (bc8219983), the later
 merges of main, and finding 198, so the landing commit's own lines replace these from the full run on main at the
-landed commit, which follows. Seeds 0-2 of the landing commit itself ran in its pre-push.
+landed commit, which follows. Seeds 0-2 of the landing commit itself run in its pre-push before it lands.
 
 ## Nothing installed under the seed's faults (the draw; stream C's per-seed draw is next)
 
@@ -49,9 +49,10 @@ scenario=a_storm_holds_every_invariant seed=60 commit=3654116520877570f2cb992739
 
 The audit (scenarios/suite/audit.rs) keeps its strict floor: a storm whose look after the storm holds no receipt to the
 bucket fails, since an audit that judged no receipt has shown nothing. At these seeds the storm installed an app but
-made only a few moves, and none committed. Traced at 047f9a9fc (scratch prints, never pushed), each move ended unknown,
-failed for its runtime, unanswered, refused by the app's rules or for no such record: seed 9 asked 1 move, seed 61 4
-(three refused by the policy, one for no such record), seed 22 9 and seed 0 13. The fix is the storm's: at least one
+made only a few moves, and none committed. Traced on scratch 486649b79 (prints over 7f91982b1, never pushed) at seeds 9,
+22 and 61, and at seed 0, which then failed so too: each move ended unknown, failed for its runtime, unanswered, refused
+by the app's rules or for no such record (seed 9 asked 1 move, seed 61 4, three refused by the policy and one for no
+such record, seed 22 9 and seed 0 13). Seeds 8, 14, 25 and 34 are not traced. The fix is the storm's: at least one
 committing request after its first install (B's, next).
 
 scenario=a_storm_holds_every_invariant seed=8 commit=3654116520877570f2cb9927395892d4ef3a6e5e assertion=transition 28708: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: Judged { receipts: 0, refusals: 14, reads: 0, unjudged: 193 }
@@ -80,8 +81,9 @@ answers as the client's), after which rule B can judge them.
 ## The written schedules' placement (a2-placement's)
 
 At seed 1 both schedules install their counter in their setup's first try and then fail to place their race: "in 3
-tries, none placed its race". On main they fail at seed 1 too, another way. Stream a2-placement's branch fixes placement
-and merges this.
+tries, none placed its race" (pre-push at bdfbd3d2b, at opt-level 0). On main they fail at seed 1 too, another way. No
+red line of these is here yet: the full run at the landed commit gives them. Stream a2-placement's branch fixes
+placement and merges this.
 
 ## Slow seeds
 
@@ -90,8 +92,9 @@ under faults: at 365411652, seed 51 took about an hour (501,872 transitions) and
 transitions, 40 requests), seed 39 about half an hour.
 
 Seed 44: no ending within two hours at 365411652 (stopped at 2 h 0 min, which the dst tool counts as a crash, not red).
-Its timed run (scratch 7294eed5a on ws-9, never pushed; run/logs/dstp-B/seed-44-timed-7294eed5a.log in the records)
-shows where the time went, and it is no loop: 34 minutes all in setup, one or two of five nodes up, 35,804 s simulated,
+A timed run of it on a scratch build whose setup took up to six tries (7294eed5a on ws-9, never pushed; its log,
+run/logs/dstp-B/seed-44-timed-7294eed5a.log in the records, stops at 34 minutes, when the workspace was needed) shows
+where that run's time went, and it is no loop: 34 minutes all in setup, one or two of five nodes up, 35,804 s simulated,
 587 asks heard, and each 40,000 looks of the judge slower than the last (114, 269, 424 and 584 s), since the invariants
 judge every heard ask at every look: door_holds took 1,024 s of 2,020, a_later_answer_sees_a_receipt 574 s and
 no_tenant_crossed 210 s. So it is the draw, as above, and a per-look cost of the invariants that grows with what was
