@@ -21,7 +21,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use temper_api::http::{Framing, frame, framed};
-use temper_api::shell::{self, AskEnded, KeptReplies, ShellsNode};
+use temper_api::shell::{self, AskEnded, ShellsNode};
 use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, FindsBundles, NodeHeard};
 use temper_egress::authorities::Authorities;
 use temper_egress::client::Client;
@@ -46,6 +46,7 @@ use temper_ir::limits::{Count, DepthLeft, Milliseconds, RECURSION, STATUS_WAIT_H
 use temper_ir::values::{Name, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{serving_verdict, verdicts_among};
+use temper_kernel::caller::{NodeClaims, VerifyingAsk};
 use temper_kernel::commit::MoveReply;
 use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::keys::{KeyTable, RootKey};
@@ -524,9 +525,9 @@ struct Shell {
     node_number: u64,
     boot: u64,
     requests: AtomicU64,
-    /// What this life of the node keeps of the replies its shell answers an ask from without asking again: this
-    /// process's, so it goes when the process does.
-    kept: Mutex<KeptReplies>,
+    /// What this life of the node keeps of the cluster log's claims of pairs, for the door's first ask: this process's,
+    /// so it goes when the process does.
+    claims: Mutex<NodeClaims>,
 }
 
 impl Shell {
@@ -737,14 +738,17 @@ impl ShellsNode for Shell {
     fn heard_a_move(&self, actor: &str, ended: CallEnded<'_>) {
         tell_a_moves_end(actor, ended);
     }
-    fn kept(&self, actor: &str, body: &[u8]) -> Option<Vec<u8>> {
-        self.kept.lock().unwrap_or_else(PoisonError::into_inner).to(actor, body)
-    }
-    fn keep(&self, actor: &str, body: &[u8], reply: &[u8]) {
-        self.kept
+    fn kept(&self, asked: &VerifyingAsk) -> Option<Vec<u8>> {
+        self.claims
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .keep(actor, body, reply);
+            .reply_to(asked)
+    }
+    fn heard_of_the_door(&self, asked: &VerifyingAsk, reply: &[u8]) {
+        self.claims
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .heard(asked, reply);
     }
 }
 
@@ -1059,7 +1063,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         node_number,
         boot,
         requests: AtomicU64::new(0),
-        kept: Mutex::new(KeptReplies::default()),
+        claims: Mutex::new(NodeClaims::default()),
     };
     // What the program below reads of the node and of each app's following, its own handles on the same, so the shell
     // goes to the listener now.

@@ -19,8 +19,10 @@
 //! destruction does not yet put a value out of root's reach.
 
 use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use core::fmt;
 use core::mem::size_of;
 
 use temper_ir::encoding::write_u64;
@@ -37,6 +39,7 @@ use crate::platform::{
     field, field_in, is_set, tenant_in,
 };
 use crate::presentation::{Presented, presented_in};
+use crate::scope::{ClusterScope, Scoped, ScopedMap, mint_cluster};
 use crate::seal::{KeyMaterial, Nonce, NonceBytes, keyed_digest, open, seal};
 
 const AUTHORIZATION: &str = "authorization";
@@ -197,6 +200,59 @@ impl VerifyingAsk {
         field_in(&fact, field::KEYS).is_none()
             && field_in(&fact, field::TENANT).and_then(tenant_in).is_some()
             && matches!(field_in(&fact, field::LOG), Some(Value::Text(_)))
+    }
+}
+
+/// What the cluster's log said of the pairs tenants claimed, as one life of a node heard it, by the ask that heard it:
+/// the cluster's own state (S-LOG-11), kept under its scope, holding only replies [`VerifyingAsk::keeps`] took.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HeardClaims {
+    replies: BTreeMap<Vec<u8>, Vec<u8>>,
+}
+
+impl Scoped for HeardClaims {
+    type Scope = ClusterScope;
+}
+
+/// What one life of a node keeps of the cluster log's claims of pairs, so that the door's first ask of a claimed pair
+/// is answered from what was heard, at the position it was read at, and not asked again (DST-FINDINGS 202). A new life
+/// keeps nothing, as a process starts with nothing. It holds one reply per pair a tenant claimed, so it grows as the
+/// cluster log's claims do and no faster.
+#[derive(Default)]
+pub struct NodeClaims {
+    heard: ScopedMap<HeardClaims>,
+}
+
+impl NodeClaims {
+    /// The reply kept to this ask, if the door lets it be answered from one and one was kept.
+    #[must_use]
+    pub fn reply_to(&self, asked: &VerifyingAsk) -> Option<Vec<u8>> {
+        if !asked.may_be_kept() {
+            return None;
+        }
+        self.heard.get(&mint_cluster())?.replies.get(&asked.body).cloned()
+    }
+
+    /// Keeps this reply to this ask, if the door says it is one to keep.
+    pub fn heard(&mut self, asked: &VerifyingAsk, reply: &[u8]) {
+        if !asked.keeps(reply) {
+            return;
+        }
+        let cluster = mint_cluster();
+        if let Some(heard) = self.heard.get_mut(&cluster) {
+            heard.replies.insert(asked.body.clone(), reply.to_vec());
+            return;
+        }
+        let mut heard = HeardClaims::default();
+        heard.replies.insert(asked.body.clone(), reply.to_vec());
+        self.heard.insert(&cluster, heard);
+    }
+}
+
+impl fmt::Debug for NodeClaims {
+    /// That it is one, since nothing walks what it holds.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("NodeClaims")
     }
 }
 

@@ -1,9 +1,9 @@
 use core::future::Future;
-use std::collections::BTreeMap;
 
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{Load, decide_load};
 use temper_kernel::asks::Asks;
+use temper_kernel::caller::VerifyingAsk;
 use temper_kernel::control::ControlRequest;
 use temper_kernel::outcome::CallEnded;
 use temper_kernel::outside::Journaled;
@@ -50,31 +50,11 @@ pub trait ShellsNode {
     fn heard_a_move(&self, actor: &str, ended: CallEnded<'_>);
     fn reports(&self, apps: &[String]) -> Option<Vec<NodeReport>>;
     fn hold_until(&self, moved: &dyn Fn(&NodeHeard<'_>) -> bool) -> impl Future<Output = ()>;
-    /// The reply this life of the node kept to this ask of this actor (`keep`), if it kept one. A new life keeps nothing.
-    fn kept(&self, actor: &str, body: &[u8]) -> Option<Vec<u8>>;
-    /// Keep this reply to this ask of this actor for the rest of this life of the node, as the API says it may
-    /// (`Asking::keeps`).
-    fn keep(&self, actor: &str, body: &[u8], reply: &[u8]);
-}
-
-/// What one life of a node keeps of the replies its shell answers an ask from without asking again (`Asking::keeps`),
-/// by the actor asked and what it was asked. A new life starts with none, as a process starts with nothing. It holds
-/// only what the cluster's log said of a pair a tenant claimed, one reply per pair, so it grows as that log's claims do
-/// and no faster.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct KeptReplies(BTreeMap<(String, Vec<u8>), Vec<u8>>);
-
-impl KeptReplies {
-    /// The reply kept to this ask of this actor, if one was.
-    #[must_use]
-    pub fn to(&self, actor: &str, body: &[u8]) -> Option<Vec<u8>> {
-        self.0.get(&(actor.to_owned(), body.to_vec())).cloned()
-    }
-
-    /// Keeps this reply to this ask of this actor.
-    pub fn keep(&mut self, actor: &str, body: &[u8], reply: &[u8]) {
-        self.0.insert((actor.to_owned(), body.to_vec()), reply.to_vec());
-    }
+    /// The reply this life of the node kept to this ask of the door's, from its `NodeClaims`
+    /// (`temper_kernel::caller`), which says what may be answered so. A new life keeps nothing.
+    fn kept(&self, asked: &VerifyingAsk) -> Option<Vec<u8>>;
+    /// This reply was heard to this ask of the door's, for this life of the node's `NodeClaims` to keep if it says so.
+    fn heard_of_the_door(&self, asked: &VerifyingAsk, reply: &[u8]);
 }
 
 pub async fn answer(api: &Api, node: &impl ShellsNode, request: &ApiRequest) -> ApiAnswer {
@@ -116,20 +96,17 @@ pub async fn answer(api: &Api, node: &impl ShellsNode, request: &ApiRequest) -> 
     }
 }
 
-/// What this ask came to: the reply this life of the node kept to it, if the API lets it answer the ask from one and it
-/// kept one, or else what the ask of its actor ended with, kept for the rest of the life if the API says it is one to
-/// keep (DST-FINDINGS 202: every request asked the cluster's log first, so a fault on its holder failed them all).
+/// What this ask came to: for an ask of the door's, the reply this life of the node kept to it, if it kept one, or else
+/// what the ask of its actor ended with, which the door's own asks hand to what the node keeps (DST-FINDINGS 202: every
+/// request asked the cluster's log first, so a fault on its holder failed them all).
 async fn asked_or_kept(node: &impl ShellsNode, asking: &Asking) -> AskEnded {
-    if asking.may_be_kept()
-        && let Some(reply) = node.kept(&asking.actor, &asking.body)
-    {
+    let door = asking.of_the_door();
+    if let Some(reply) = door.and_then(|door| node.kept(door)) {
         return AskEnded::Replied(reply);
     }
     let asked = node.ask(&asking.actor, &asking.body).await;
-    if let AskEnded::Replied(reply) = &asked
-        && asking.keeps(reply)
-    {
-        node.keep(&asking.actor, &asking.body, reply);
+    if let (Some(door), AskEnded::Replied(reply)) = (door, &asked) {
+        node.heard_of_the_door(door, reply);
     }
     asked
 }

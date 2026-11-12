@@ -16,10 +16,11 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use temper_api::shell::{self, AskEnded, KeptReplies, ShellsNode};
+use temper_api::shell::{self, AskEnded, ShellsNode};
 use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, NodeHeard};
 use temper_ir::verdict_record::VerdictRecord;
 use temper_kernel::admitted::verdicts_among;
+use temper_kernel::caller::{NodeClaims, VerifyingAsk};
 use temper_kernel::outcome::CallEnded;
 use temper_kernel::outside::Journaled;
 use temper_kernel::platform::PlatformMachine;
@@ -278,7 +279,7 @@ impl Front {
             .collect();
         book.lives = world.nodes().iter().map(|view| (view.id(), view.boots())).collect();
         let lives = book.lives.clone();
-        book.kept
+        book.claims
             .retain(|node, (life, _)| lives.iter().any(|(up, now)| up == node && now == life));
     }
 
@@ -381,9 +382,9 @@ pub struct Book {
     last_ask: u64,
     /// Each node up and how many processes it has had, as the front last read them, so one life is told from the next.
     lives: Vec<(u64, u64)>,
-    /// What each node's life keeps of the replies its shell answers an ask from without asking again, with that life, as
-    /// serve's process keeps its own: a node's later life, or a node that is down, keeps none of an earlier one's.
-    kept: BTreeMap<u64, (u64, KeptReplies)>,
+    /// What each node's life keeps of the cluster log's claims of pairs, with that life, as serve's process keeps its
+    /// own: a node's later life, or a node that is down, keeps none of an earlier one's.
+    claims: BTreeMap<u64, (u64, NodeClaims)>,
 }
 
 impl Book {
@@ -438,8 +439,8 @@ struct OnNode {
     /// as serve's dies with its process.
     keeps_a_vault: bool,
     vault: Option<NodeVault>,
-    /// The life of the node when the try began, whose kept replies its shell reads and keeps to: a reply its shell
-    /// hears after that life ended is not kept, as serve's shell ends with its process.
+    /// The life of the node when the try began, whose claims its shell reads and keeps to: a reply its shell hears after
+    /// that life ended is not kept, as serve's shell ends with its process.
     life: Option<u64>,
 }
 
@@ -609,25 +610,22 @@ impl ShellsNode for OnNode {
     }
     fn heard_no_verdict(&self, _asked: &Admitting, _hash: &str) {}
     fn heard_a_move(&self, _actor: &str, _ended: CallEnded<'_>) {}
-    fn kept(&self, actor: &str, body: &[u8]) -> Option<Vec<u8>> {
+    fn kept(&self, asked: &VerifyingAsk) -> Option<Vec<u8>> {
         let book = self.book.borrow();
-        let (life, kept) = book.kept.get(&self.node)?;
-        (Some(*life) == self.life).then(|| kept.to(actor, body)).flatten()
+        let (life, claims) = book.claims.get(&self.node)?;
+        (Some(*life) == self.life).then(|| claims.reply_to(asked)).flatten()
     }
-    fn keep(&self, actor: &str, body: &[u8], reply: &[u8]) {
+    fn heard_of_the_door(&self, asked: &VerifyingAsk, reply: &[u8]) {
         let mut book = self.book.borrow_mut();
         let Some(life) = self.life.filter(|life| book.life_of(self.node) == Some(*life)) else {
             return;
         };
-        let (held, kept) = book
-            .kept
-            .entry(self.node)
-            .or_insert_with(|| (life, KeptReplies::default()));
+        let (held, claims) = book.claims.entry(self.node).or_default();
         if *held != life {
             *held = life;
-            *kept = KeptReplies::default();
+            *claims = NodeClaims::default();
         }
-        kept.keep(actor, body, reply);
+        claims.heard(asked, reply);
     }
 }
 

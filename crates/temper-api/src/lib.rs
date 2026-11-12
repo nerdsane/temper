@@ -171,14 +171,14 @@ impl Asking {
         }
     }
 
-    /// Whether a node may answer this ask from a reply it kept for its life, as the door says (`VerifyingAsk::may_be_kept`).
-    pub fn may_be_kept(&self) -> bool {
-        matches!(self.at.as_ref(), At::Verifying { door, .. } if door.may_be_kept())
-    }
-
-    /// Whether a node keeps this reply to this ask for the rest of its life, as the door says (`VerifyingAsk::keeps`).
-    pub fn keeps(&self, reply: &[u8]) -> bool {
-        matches!(self.at.as_ref(), At::Verifying { door, .. } if door.keeps(reply))
+    /// The door's own ask, if this is one, which says whether a node may answer it from what it kept
+    /// (`temper_kernel::caller::NodeClaims`).
+    pub fn of_the_door(&self) -> Option<&VerifyingAsk> {
+        if let At::Verifying { door, .. } = self.at.as_ref() {
+            Some(door)
+        } else {
+            None
+        }
     }
 
     pub fn status_apps(&self) -> Vec<String> {
