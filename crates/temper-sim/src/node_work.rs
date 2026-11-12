@@ -32,6 +32,7 @@ use temper_kernel::start::{OperatorConfig, StartReport};
 use temper_wasm::{AppModules, ModuleDoor, ModuleHost, NamedArtefact, run_in_its_app};
 use temperd_dst::Schedule;
 
+use crate::vault::NodeVault;
 use crate::{ModuleRun, scenario_name};
 
 /// What each node holds of each app's modules, as a verdict named them, reached only through an app's handle.
@@ -88,6 +89,8 @@ struct Seam {
     found: Option<FoundBundles>,
     /// The names this cluster's API answers under, which an app found as the node runs refuses on its doors too.
     api_names: Vec<String>,
+    /// The vault this life of the node keeps, if the run tells its nodes of one, which a call that asks for a key reads.
+    vault: Option<NodeVault>,
 }
 
 impl Seam {
@@ -193,6 +196,7 @@ impl NodeSeam for Seam {
             host: Some(Arc::clone(host)),
             found: self.found.clone(),
             api_names: self.api_names.clone(),
+            vault: self.vault.clone(),
         })
     }
 
@@ -207,11 +211,17 @@ impl NodeSeam for Seam {
         self.found.as_ref()?.bundle_of(app)
     }
 
-    /// A simulated node keeps no vault yet, as a node started with no `--vault-store` keeps none, so it holds no value:
-    /// a call that asks for a key goes with none, and the door sends nothing (decision 173). `docs/NOT-WIRED.md` says
-    /// what reads each node's vault over the run's store here.
-    fn read_key<'a>(&'a self, _key: &'a VaultKey, _version: u64) -> Keying<'a> {
-        Box::pin(std::future::ready(Err(VaultFailed::NoSuchValue)))
+    /// This life of the node's own vault reads the value off the run's store, over the run's outside world, as serve's
+    /// does over its sockets, its steps going on as the run moves. A node of a run that keeps no vault, as one started with
+    /// no `--vault-store`, holds no value.
+    fn read_key<'a>(&'a self, key: &'a VaultKey, version: u64) -> Keying<'a> {
+        let vault = self.vault.clone();
+        Box::pin(async move {
+            match vault {
+                Some(vault) => vault.0.read(key, version).await,
+                None => Err(VaultFailed::NoSuchValue),
+            }
+        })
     }
 }
 
@@ -238,6 +248,8 @@ pub(crate) struct Reach<'a> {
     /// What this node's life finds in the run's store as it runs, that store, and the engine an app found there has its
     /// modules loaded by: the node's program finds such an app's work by these (`temper_host::node_task::OutsideWork`).
     pub(crate) finding: Option<(FoundIn, FoundBundles, &'a Arc<FoundEngine>)>,
+    /// The vault this life of the node keeps, if the run tells its nodes of one (`Options::vault`).
+    pub(crate) vault: Option<NodeVault>,
 }
 
 /// Every node's outside work in a run.
@@ -299,6 +311,7 @@ impl NodesWork {
                     host: None,
                     found: None,
                     api_names: reach.api_names.to_vec(),
+                    vault: reach.vault.clone(),
                 };
                 (prefix.clone(), seam)
             });
@@ -317,6 +330,7 @@ impl NodesWork {
                     host: Some(Arc::clone(host)),
                     found: Some(found.clone()),
                     api_names: reach.api_names.to_vec(),
+                    vault: reach.vault.clone(),
                 };
                 work = work.finding_others_by(found_in.clone(), seam);
             }
