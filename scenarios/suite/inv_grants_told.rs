@@ -99,7 +99,12 @@ impl GrantsHeldAsTold {
             .map_err(|_| broken("a check before this one panicked".to_owned()))?;
         let heard = seen.heard();
         let from = kept.looked;
-        for one in heard.get(from..).unwrap_or_default().iter().filter(|one| is_control(&one.actor)) {
+        for one in heard
+            .get(from..)
+            .unwrap_or_default()
+            .iter()
+            .filter(|one| is_control(&one.actor))
+        {
             let Ok(asked @ (ControlRequest::Give { .. } | ControlRequest::Take { .. })) =
                 ControlRequest::from_bytes(&one.body)
             else {
