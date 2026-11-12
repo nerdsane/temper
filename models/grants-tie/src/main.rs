@@ -6,14 +6,16 @@
 //! and what it doesn't.
 //!
 //! Since decision 191 (l) the app has no owners: who may give or take a role is what the policy of the version the pointer
-//! names permits (S-POLICY-09). The app here serves one version from the start, the model's content 1, as UniKon's ports say
-//! it: the role `owner` may make every change, and the platform, as UniKon's control plane calls, may give and take roles.
+//! names permits (S-POLICY-09). The app here serves one version from the start: at most sizes the model's content 1, as
+//! UniKon's ports say it, where the role `owner` may make every change; at `second` the model's content 2, where the role
+//! `editor` may and the role `owner` may do nothing. At both the platform, as UniKon's control plane calls, may give and take
+//! roles.
 #[path = "../../kernel/stateright/grants-held/src/model.rs"]
 mod model;
 #[path = "../../kernel/stateright/grants-held/src/props.rs"]
 mod props;
 
-use model::{Asked, Authority, Change, Entry, Grants, INSTALL, Role, ROLES, State, Step, Who, entries, fold, permitted};
+use model::{Asked, Authority, Change, Entry, Grants, Role, ROLES, State, Step, Who, entries, fold, permitted};
 use small::Small;
 use stateright::Model;
 use std::collections::{BTreeMap, BTreeSet};
@@ -38,7 +40,7 @@ use temper_policy::CedarDoors;
 /// many to try each caller's refusals; a node's goes on reading and hearing. Each serves content 1 only: a deploy is three
 /// commits on the machine (propose, end admission, deploy) and one entry in the model, so `two-versions` isn't walked, and
 /// `board-tie` walks the pointer.
-const SIZES: [(&str, u64); 4] = [("default", 3_000), ("long", 3_000), ("lost-tail", 400), ("adoption", 400)];
+const SIZES: [(&str, u64); 5] = [("default", 3_000), ("long", 3_000), ("second", 3_000), ("lost-tail", 400), ("adoption", 400)];
 const LONGEST_WALK: usize = 40;
 const TENANT: u128 = 7;
 const APP: u128 = 1;
@@ -203,17 +205,20 @@ fn gives_what_is_held(held: &Authority, entry: Entry) -> bool {
     }
 }
 
-/// The app's one version, the model's content 1, as UniKon's ports say it: the role owner may give and take any role and read
-/// the grants, and the platform, as UniKon's control plane calls, may give and take roles. These are the app's own statements;
-/// the library's built-ins, under them, give no grant (S-POLICY-09).
-fn held() -> HeldBundle {
+/// The app's one version, the model's content `first`. At content 1, as UniKon's ports say it, the role owner may give and
+/// take any role and read the grants. At content 2 the role editor may, and the role owner may nothing. At both the platform,
+/// as UniKon's control plane calls, may give and take roles. These are the app's own statements; the library's built-ins,
+/// under them, give no grant (S-POLICY-09). Content 2's forbid on taking the editor role names a grant's role, which no
+/// statement of a change can say, so its takes of that role aren't walked (`not_walked`).
+fn held(first: u8) -> HeldBundle {
     let statement = |who, what| Statement { decision: Decision::Permit, who, what, condition: None };
-    let owner = || temper_ir::kinds::policy::Who::Role(RoleRef(name(role_name(Role::Owner))));
+    let changes = if first == 1 { Role::Owner } else { Role::Editor };
+    let role = || temper_ir::kinds::policy::Who::Role(RoleRef(name(role_name(changes))));
     let platform = || temper_ir::kinds::policy::Who::Caller(CallerKind::Platform);
     let statements = vec![
-        statement(owner(), What::ChangesOfApp(AppChange::GiveGrant)),
-        statement(owner(), What::ChangesOfApp(AppChange::TakeGrant)),
-        statement(owner(), What::ReadsOfApp(AppPart::Grants)),
+        statement(role(), What::ChangesOfApp(AppChange::GiveGrant)),
+        statement(role(), What::ChangesOfApp(AppChange::TakeGrant)),
+        statement(role(), What::ReadsOfApp(AppPart::Grants)),
         statement(platform(), What::ChangesOfApp(AppChange::GiveGrant)),
         statement(platform(), What::ChangesOfApp(AppChange::TakeGrant)),
     ];
@@ -229,7 +234,12 @@ fn held() -> HeldBundle {
         policy: Policy { groups: vec![], roles: ROLES.iter().map(|r| name(role_name(*r))).collect(), statements },
         limits: vec![],
     };
-    HeldBundle::of(app, Serving { bundle: format!("{:064x}", 1), control_position: 0 })
+    HeldBundle::of(app, Serving { bundle: format!("{:064x}", first), control_position: 0 })
+}
+
+/// A move the walk leaves out: content 2's take of the editor role, which its forbid refuses and no code statement can say.
+fn not_walked(held: &Authority, entry: Entry) -> bool {
+    held.content == 2 && matches!(entry, Entry::TakeRole { role: Role::Editor, .. })
 }
 
 fn control_name() -> String {
@@ -261,8 +271,13 @@ impl Real {
     /// The app as UniKon's install leaves it, the model's `INSTALL`: the platform records its maker from its create-app commit
     /// (position 0, where the model has the maker's first deploy, which the machine serves from the start), and gives the maker
     /// the role owner (position 1). Each node has adopted both, as the model's nodes start.
-    fn new(nodes: u8) -> Result<Self, String> {
-        if !held().reads_grants() {
+    fn new(m: &Grants) -> Result<Self, String> {
+        let (nodes, install) = (m.size.nodes, m.install());
+        let first = match install.first() {
+            Some(Entry::Deploy { content, .. }) => *content,
+            _ => return Err("the model's install deploys nothing".into()),
+        };
+        if !held(first).reads_grants() {
             return Err("the app reads no grant, so no node would follow them".into());
         }
         let running = mint_running(&control_name()).map_err(|why| format!("{why:?}"))?;
@@ -270,7 +285,7 @@ impl Real {
             return Err("a control actor's name is no actor's".into());
         };
         let mut given = NodeBundles::default();
-        given.hold(&actor.app(), held());
+        given.hold(&actor.app(), held(first));
         let rows = Rows { rows: BTreeMap::new(), epoch: 1, running: Some(running) };
         let machine = Self::started(&rows, &given).map_err(|why| format!("{why:?}"))?;
         let nodes = (0..nodes)
@@ -281,7 +296,7 @@ impl Real {
             .collect();
         let mut real = Self { machine, given, rows, tail: None, nodes, key: 0 };
         let maker = ControlRequest::maker(0, id(Who::Maker)).map_err(|why| format!("{why:?}"))?;
-        let Entry::GiveRole { by, to, role: r } = INSTALL[1] else {
+        let Some(&Entry::GiveRole { by, to, role: r }) = install.get(1) else {
             return Err("the model's install gives no role".into());
         };
         let give = ControlRequest::Give { grant: GrantAsked::of(id(to), role(r)), principal: principal(by).ok_or("no platform")?, key: "install".into() };
@@ -506,6 +521,7 @@ struct Reached {
     owner_passed_on: usize,
     platform_gave: usize,
     refused_by_the_version: usize,
+    named_owner_refused: usize,
     lost: usize,
     older_heard: usize,
     decided_under: usize,
@@ -526,6 +542,8 @@ impl Reached {
                 };
                 if change.is_some_and(|(by, change)| !permitted(&held, by, change, true)) {
                     self.refused_by_the_version += 1;
+                    let holds_owner = change.and_then(|(by, _)| by.holds_the_grants_of()).is_some_and(|p| held.holds(p, Role::Owner));
+                    self.named_owner_refused += usize::from(held.content == 2 && holds_owner);
                 }
             }
             (Step::Land, Some(next)) => {
@@ -560,7 +578,7 @@ impl Reached {
 fn walk(size: &str, seed: u64, without: Option<&'static str>, reached: &mut Reached) -> Result<(), String> {
     let m = Grants::at(size, &[], without).ok_or("no such size")?;
     let mut s = m.init_states().remove(0);
-    let mut real = Real::new(m.size.nodes)?;
+    let mut real = Real::new(&m)?;
     let mut random = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
     let mut taken = vec![];
     let mut draw = |range: usize| {
@@ -583,7 +601,8 @@ fn walk(size: &str, seed: u64, without: Option<&'static str>, reached: &mut Reac
         if s.tail.is_none() && s.log.len() < most {
             let tried = if m.size.plain_changes { plain.to_vec() } else { entries(&m.size, &s) };
             let held = fold(&s.log);
-            steps.extend(tried.into_iter().filter(|entry| request(*entry, 0).is_some() && !gives_what_is_held(&held, *entry)).map(Step::Do));
+            let asked = |entry: &Entry| request(*entry, 0).is_some() && !gives_what_is_held(&held, *entry) && !not_walked(&held, *entry);
+            steps.extend(tried.into_iter().filter(asked).map(Step::Do));
         }
         if steps.is_empty() {
             break;
@@ -645,10 +664,12 @@ fn main() -> ExitCode {
             }
         }
     }
-    let Reached { steps, landed, refused, roles_given, roles_taken, owner_passed_on, platform_gave, refused_by_the_version, lost, older_heard, decided_under } = reached;
+    let Reached { steps, landed, refused, roles_given, roles_taken, owner_passed_on, platform_gave, refused_by_the_version, named_owner_refused, lost, older_heard, decided_under } =
+        reached;
     let said = format!(
         "{steps} steps, {landed} rows landed, {refused} refusals, {roles_given} roles given, {roles_taken} roles taken, {owner_passed_on} owners given to another, \
-         {platform_gave} roles the platform gave, {refused_by_the_version} refusals of what the version doesn't permit, {lost} tails lost, {older_heard} older answers heard, \
+         {platform_gave} roles the platform gave, {refused_by_the_version} refusals of what the version doesn't permit, \
+         {named_owner_refused} refusals of a holder of the role called owner where the version gives it nothing, {lost} tails lost, {older_heard} older answers heard, \
          {decided_under} answers decided under"
     );
     // Walks that never got there would agree with anything. The seeds are fixed, so the walks reach the same on each run, and
@@ -660,6 +681,7 @@ fn main() -> ExitCode {
         (owner_passed_on, 1_300),
         (platform_gave, 2_200),
         (refused_by_the_version, 2_700),
+        (named_owner_refused, 0),
         (lost, 150),
         (older_heard, 130),
         (decided_under, 6_000),

@@ -440,6 +440,11 @@ impl Isolation {
         if bundle.is_none() && op.needs_a_bundle() {
             return Refused;
         }
+        // The platform's grants are an app's own statements', which exist only in a bundle, so before its first one only the
+        // maker's install holds anything (S-POLICY-09, B1).
+        if who == Who::Platform && matches!(op, Op::Grant { .. } | Op::Revoke { .. }) && bundle.is_none() {
+            return Refused;
+        }
         let order = |id: Id| w.orders.get(&self.key(Kind::Order, app, id));
         match op {
             Op::Read { id } => order(id).map_or(NotFound, |o| Value(*o)),

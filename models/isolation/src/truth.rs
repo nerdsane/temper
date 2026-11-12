@@ -49,7 +49,7 @@ impl AppState {
         let allowed = match op {
             Op::Read { .. } => holds(Level::Reader),
             Op::Create { .. } | Op::Update { .. } | Op::Arm { .. } | Op::Send { .. } => holds(Level::Writer),
-            Op::Grant { .. } | Op::Revoke { .. } => who == Who::Platform || holds(Level::Changer),
+            Op::Grant { .. } | Op::Revoke { .. } => (who == Who::Platform && self.status != Status::NoBundle) || holds(Level::Changer),
             Op::Deploy { .. } => holds(Level::Changer),
             Op::Delete => who == Who::Platform || holds(Level::Changer),
         };

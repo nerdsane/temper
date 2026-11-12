@@ -39,10 +39,14 @@ fn each_change_was_permitted_by_the_policy_it_was_decided_under(_: &Grants, s: &
 }
 
 /// S-EVOLVE-01, kept in the kernel (decision 191 (k), #6): only a person, or an agent acting for one, deploys, whatever a
-/// version's statements say.
+/// version's statements say, by a deploy or by an answer that serves a version.
 fn only_a_person_or_their_agent_deployed(_: &Grants, s: &State) -> bool {
+    let a_person_or_their_agent = |by: Who| by.is_a_person() || by == Who::AgentForMaker;
     s.log.iter().all(|entry| match *entry {
-        Entry::Deploy { by, .. } => by.is_a_person() || by == Who::AgentForMaker,
+        Entry::Deploy { by, .. } => a_person_or_their_agent(by),
+        Entry::Answer { by, decision, .. } => {
+            !matches!(asked_of(s, decision), Some(Asked::Widening(_))) || a_person_or_their_agent(by)
+        }
         _ => true,
     })
 }
@@ -380,6 +384,10 @@ pub fn all() -> Vec<Property<Grants>> {
         }),
         Property::sometimes("the_platform_gives_a_role", |m: &Grants, s: &State| {
             after_the_start(m, s, |entry| matches!(entry, Entry::GiveRole { by: Who::Platform, .. }))
+        }),
+        Property::sometimes("the_role_owner_does_nothing_where_the_version_gives_it_nothing", |_: &Grants, s: &State| {
+            let held = fold(&s.log);
+            held.content == 2 && held.holds(Who::Maker, Role::Owner) && !permitted(&held, Who::Maker, Change::Give(Role::Editor), true)
         }),
         Property::sometimes("a_member_deploys_where_the_policy_lets_anyone", |_: &Grants, s: &State| {
             s.log.iter().any(|entry| matches!(entry, Entry::Deploy { by: Who::Member, .. }))

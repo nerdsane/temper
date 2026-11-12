@@ -167,7 +167,13 @@ pub struct State {
 /// An app as UniKon installs it: its maker deploys the first bundle, and its control plane, as the platform, gives the maker
 /// the role the bundle's policy calls owner, which that bundle's own statements permit it (the grant route the lead recommends
 /// to Sesh; S-POLICY-09's built-ins don't give the platform grants).
-pub const INSTALL: [Entry; 2] = [Entry::Deploy { by: Who::Maker, content: 1 }, Entry::GiveRole { by: Who::Platform, to: Who::Maker, role: Role::Owner }];
+pub const INSTALL: [Entry; 2] = install(1);
+
+/// The install with this content as its first bundle: `second` starts at content 2, whose statements give the role owner
+/// nothing, so a holder of a role an app happens to call owner is searched where it may do nothing.
+pub const fn install(first: u8) -> [Entry; 2] {
+    [Entry::Deploy { by: Who::Maker, content: first }, Entry::GiveRole { by: Who::Platform, to: Who::Maker, role: Role::Owner }]
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Step {
@@ -195,8 +201,10 @@ pub struct Size {
     pub nodes: u8,
     /// Only the maker giving and taking the member's role, so the search is about what nodes do with it.
     pub plain_changes: bool,
-    /// Whether the log starts with `INSTALL`, or empty, with no bundle served.
+    /// Whether the log starts with an install, or empty, with no bundle served.
     pub installed: bool,
+    /// The content the install deploys first.
+    pub first: u8,
 }
 
 #[derive(Clone, Debug)]
@@ -262,8 +270,8 @@ fn apply(held: &mut Authority, log: &[Entry], entry: Entry) {
 // What each version's bundle says, one statement to an arm, to be read against SPEC. Content 0 is no bundle, so no statement.
 // Content 1 is as UniKon's ports say it: the role owner may make every change (`HasRole("owner")`), and the platform, as
 // UniKon's control plane calls, may give and take roles, which is how the maker comes to hold owner at the install. Content 2
-// says much: the role editor may make every change, anyone may deploy, and anyone may answer an approval it may make; the role
-// owner may do nothing, the platform nothing, and no one may take the editor role.
+// says much: the role editor may make every change, anyone may deploy, anyone may answer an approval it may make, and the
+// platform may give and take roles; the role owner may do nothing, and no one may take the editor role.
 
 pub fn a_role_may(content: u8, role: Role, _change: Change) -> bool {
     matches!((content, role), (1, Role::Owner) | (2, Role::Editor))
@@ -279,7 +287,7 @@ pub fn anyone_may_answer(content: u8) -> bool {
 }
 
 pub fn the_platform_may(content: u8, change: Change) -> bool {
-    content == 1 && matches!(change, Change::Give(_) | Change::Take(_))
+    matches!(content, 1 | 2) && matches!(change, Change::Give(_) | Change::Take(_))
 }
 
 pub fn forbids(content: u8, _who: Who, change: Change) -> bool {
@@ -334,6 +342,7 @@ pub const SHEET: &[(u8, bool, Names, &[Change])] = &[
     (1, true, Names::Holder(Role::Owner), &[Change::Deploy, Change::Give(Role::Owner), Change::Give(Role::Editor), Change::Take(Role::Owner), Change::Take(Role::Editor), Change::Link]),
     (2, true, Names::Holder(Role::Editor), &[Change::Deploy, Change::Give(Role::Owner), Change::Give(Role::Editor), Change::Take(Role::Owner), Change::Take(Role::Editor), Change::Link]),
     (2, true, Names::Anyone, &[Change::Deploy]),
+    (2, true, Names::ThePlatform, &[Change::Give(Role::Owner), Change::Give(Role::Editor), Change::Take(Role::Owner), Change::Take(Role::Editor)]),
     (2, false, Names::Anyone, &[Change::Take(Role::Editor)]),
 ];
 
@@ -561,6 +570,13 @@ impl Grants {
                 if matches!(asked, Asked::Widening(content) if content == shown) {
                     return true;
                 }
+                // An answer that serves a version is a deploy, which only a person or an agent for one makes (S-EVOLVE-01).
+                if matches!(asked, Asked::Widening(_))
+                    && self.has("only_a_person_or_their_agent_deploys")
+                    && !(by.is_a_person() || by == Who::AgentForMaker)
+                {
+                    return true;
+                }
                 // What the kernel keeps of who approves, whatever a statement says (S-POLICY-05, decision 191 (q)).
                 let kind_refused = match by {
                     Who::Guest => self.has("a_link_never_counts_toward_an_approval"),
@@ -633,6 +649,11 @@ impl Grants {
     pub fn start(&self) -> u8 {
         if self.size.installed { INSTALL.len() as u8 } else { 0 }
     }
+
+    /// The entries the log starts with.
+    pub fn install(&self) -> Vec<Entry> {
+        if self.size.installed { install(self.size.first).to_vec() } else { vec![] }
+    }
 }
 
 /// Who makes this entry, if a caller does: the asker of a role, the giver, the deployer, the answerer.
@@ -695,7 +716,7 @@ impl Model for Grants {
     type Action = Step;
 
     fn init_states(&self) -> Vec<State> {
-        let log: Vec<Entry> = if self.size.installed { INSTALL.to_vec() } else { vec![] };
+        let log: Vec<Entry> = self.install();
         let start = log.len() as u8;
         let node = NodeView { position: start, ..NodeView::default() };
         vec![State {
@@ -864,11 +885,13 @@ impl Small for Grants {
             nodes: 0,
             plain_changes: false,
             installed: true,
+            first: 1,
         };
         let mut chosen = match size {
             "default" => base,
             "two-versions" => Size { contents: 2, ..base },
             "install" => Size { contents: 2, installed: false, ..base },
+            "second" => Size { contents: 2, first: 2, ..base },
             "lost-tail" => Size { entries: 2, tails_lost: 1, nodes: 1, plain_changes: true, ..base },
             "adoption" => Size { entries: 2, nodes: 2, plain_changes: true, ..base },
             "lease" => Size { entries: 2, leases_lost: 1, nodes: 2, plain_changes: true, ..base },
@@ -892,7 +915,7 @@ impl Small for Grants {
     fn describe(&self) -> String {
         let c = &self.size;
         format!(
-            "one app, size {} (ENTRIES {}, TAILS_LOST {}, LEASES_LOST {}, CONTENTS {}, NODES {}, PLAIN_CHANGES {}, INSTALLED {}){}",
+            "one app, size {} (ENTRIES {}, TAILS_LOST {}, LEASES_LOST {}, CONTENTS {}, NODES {}, PLAIN_CHANGES {}, INSTALLED {}, FIRST {}){}",
             c.name,
             c.entries,
             c.tails_lost,
@@ -901,6 +924,7 @@ impl Small for Grants {
             c.nodes,
             c.plain_changes,
             c.installed,
+            c.first,
             self.without.map_or(String::new(), |rule| format!(", without {rule}")),
         )
     }
