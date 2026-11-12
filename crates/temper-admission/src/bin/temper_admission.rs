@@ -75,9 +75,9 @@ fn inputs(args: &[String]) -> Result<Inputs<'_>, WillNotRun> {
     })
 }
 
-/// The version this would replace, as the verdict this program wrote on it in this store under this release's key holds
-/// it: the one a node of this release serves it under.
-fn replaced(store: &str, parent: &str) -> Result<Replaced, WillNotRun> {
+/// Where this program wrote its verdict on the version this would replace, in this store under this release's key: the
+/// verdict a node of this release serves it under. Only a hash names one, so nothing else names a path here.
+fn parent_verdict(store: &str, parent: &str) -> Result<(String, VerdictKey), WillNotRun> {
     let named = Hash::of_hex(parent).filter(|hash| hash.hex() == parent);
     let Some(hash) = named else {
         return Err(WillNotRun::Parent(format!("{parent} is no bundle's hash")));
@@ -86,13 +86,14 @@ fn replaced(store: &str, parent: &str) -> Result<Replaced, WillNotRun> {
         bundle: hash.hex(),
         versions: THIS_RELEASE,
     };
-    let path = format!("{store}/{}/{}", key.bundle, key.file_name());
-    let read = read_bytes(&path).map_err(|failure| {
-        WillNotRun::Parent(format!("its verdict at {path}: {} ({})", failure.doing, failure.kind))
-    })?;
+    Ok((format!("{store}/{}/{}", key.bundle, key.file_name()), key))
+}
+
+/// The version this would replace, as the verdict read from this path holds it.
+fn replaced(read: Vec<u8>, path: &str, key: &VerdictKey) -> Result<Replaced, WillNotRun> {
     let text = String::from_utf8(read).map_err(|_| WillNotRun::Parent(format!("its verdict at {path} is not text")))?;
     let record = VerdictRecord::read(&text)
-        .filter(|record| record.key == key)
+        .filter(|record| record.key == *key)
         .ok_or_else(|| WillNotRun::Parent(format!("{path} holds no verdict on it")))?;
     Replaced::of_verdict(&record).map_err(WillNotRun::Parent)
 }
@@ -111,7 +112,16 @@ fn run(args: &[String]) -> Result<bool, WillNotRun> {
         return Err(WillNotRun::OtherChecker);
     }
     let bundle = read_bytes(inputs.bundle).map_err(WillNotRun::Bundle)?;
-    let parent = inputs.parent.map(|parent| replaced(inputs.store, parent)).transpose()?;
+    let parent = match inputs.parent {
+        None => None,
+        Some(parent) => {
+            let (path, key) = parent_verdict(inputs.store, parent)?;
+            let read = read_bytes(&path).map_err(|failure| {
+                WillNotRun::Parent(format!("its verdict at {path}: {} ({})", failure.doing, failure.kind))
+            })?;
+            Some(replaced(read, &path, &key)?)
+        }
+    };
     let reviewer = match inputs.stand_in_passes {
         None => StandInReviewer::default(),
         Some(list) => {

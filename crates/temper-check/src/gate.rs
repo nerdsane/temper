@@ -17,7 +17,7 @@ use temper_ir::encoding::{from_ir_bytes, value_to_ir_bytes};
 use temper_ir::errors::LimitReached;
 use temper_ir::hash::{Hash, sha256};
 use temper_ir::kinds::App;
-use temper_ir::kinds::action::Action;
+use temper_ir::kinds::action::{Action, Sources};
 use temper_ir::kinds::module::ModuleContract;
 use temper_ir::kinds::policy::Decision;
 use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, DepthLeft, RECURSION};
@@ -386,6 +386,44 @@ const CONVERTERS_DO_NOT_RUN: &str = "this version declares a converter, and no c
 /// approver's answer on a change yet (S-POLICY-06). It lifts with that move.
 const NOT_ADDITIVE: &str = "a change that is not additive waits for the app's approver (S-EVOLVE-06), and no move gives an approver's answer on a change yet (S-POLICY-06), so only an additive version goes over a deployed one: keep what the old version has and add beside it";
 
+/// What an admitted version over its parent was compared for, the strand definition's clauses each (S-EVOLVE-02). The two
+/// that `compared_with` names as not checked hold here by what the step required: this version keeps every action and
+/// timer of the old one as it was, and its rules, and adds no move off a status the old one left final, so every state
+/// the old version reaches, as every stored record is (each move was checked), this one reaches from its initial moves
+/// too, where the rule step admitted those rules, and a state that could move under the old version still can.
+const KEPT_AND_REACHED: &str = "every status, field, timer and action its records, timers and intents can hold is this version's, and no type changes its group or gains a unique key; this version keeps every action and timer of that one as it was, and its rules, its policy only widens, and no move of its own leaves a status that one left final, so every state that one reaches, as each stored record is, this one reaches, where the rule step admitted those rules, and a state that could move still can; no stored record was counted or read, so none is listed; read at no log position";
+
+/// Why a version is refused for a new move off a status the old version left final: a stored record in that status
+/// now has an outgoing move, and whether it can ever meet that move's guard takes the prover over both versions, which
+/// has not landed, so it would be a state that can never move although it has an outgoing action (S-EVOLVE-02).
+const OFF_A_FINAL_STATUS: &str = "the old version left it final, so a stored record there now has an outgoing move, and whether it can ever take it needs the prover over both versions, which has not landed: start the move from a status the old version already leaves, or from a new one";
+
+/// The new moves of this version that leave a status of a type the old version left final, in words.
+fn moves_off_a_final_status(old: &App, new: &App) -> Vec<String> {
+    let from = |action: &Action| match &action.sources {
+        Sources::Absent => &[][..],
+        Sources::Statuses(statuses) | Sources::Opening(statuses) => statuses.as_slice(),
+    };
+    let mut said = Vec::new();
+    for now in new.actions.iter().filter(|action| old.action(&action.name).is_none()) {
+        if old.record(&now.record).is_none() {
+            continue;
+        }
+        let on_the_type = || old.actions.iter().filter(|was| was.record == now.record);
+        for status in from(now) {
+            if !on_the_type().any(|was| from(was).contains(status)) {
+                said.push(format!(
+                    "the move {} leaves {} in {}: {OFF_A_FINAL_STATUS}",
+                    now.name.as_str(),
+                    now.record.as_str(),
+                    status.as_str()
+                ));
+            }
+        }
+    }
+    said
+}
+
 /// The evolution step for a version over this parent: the comparison (S-EVOLVE-02), and what this gate refuses beside it
 /// until what it needs lands, a version over converters, a version with one, and one that is not additive. A refusal
 /// names the version compared with, as its basis does when it passes, so neither is read as a verdict over another.
@@ -404,6 +442,7 @@ fn over_the_parent(app: &App, parent: &Parent<'_>, judged: Judged) -> Judged {
     for converter in &app.converters {
         said.push(format!("{}: {CONVERTERS_DO_NOT_RUN}", converter.record.as_str()));
     }
+    said.extend(moves_off_a_final_status(parent.app, app));
     let taken = not_additive(parent.app, app);
     if !taken.is_empty() {
         said.push(format!(
@@ -412,8 +451,8 @@ fn over_the_parent(app: &App, parent: &Parent<'_>, judged: Judged) -> Judged {
         ));
     }
     match compared {
-        Ok(lines) if said.is_empty() => {
-            bounds.extend(lines);
+        Ok(_) if said.is_empty() => {
+            bounds.push(format!("{COMPARED_WITH}{}: {KEPT_AND_REACHED}", in_hex(parent.hash)));
             Judged {
                 rules,
                 bounds,

@@ -83,8 +83,13 @@ esac
 second_hash=$(sed -n 's/^second version: \([0-9a-f]*\) at .*/\1/p' "$printed")
 verdict=$(find "$work/run/stores" -path "*/${second_hash:-none}/*.verdict" | head -n 1)
 if [ -n "$second_hash" ] && [ -n "$verdict" ]; then
-    grep -q "^bound the evolution check against stored records: compared with the version of hash $first: " "$verdict" ||
-        wrong "the additive version's verdict does not say it was compared with the first version"
+    compared=$(grep "^bound the evolution check against stored records: compared with the version of hash $first: " "$verdict")
+    [ -n "$compared" ] || wrong "the additive version's verdict does not say it was compared with the first version"
+    # What it was compared for is every clause of the strand definition, none left as not checked.
+    for words in "no move of its own leaves a status that one left final" "a state that could move still can"; do
+        [ -z "$compared" ] || grep -qF -- "$words" <<<"$compared" || wrong "the additive version's verdict does not say \"$words\": ${compared:0:400}"
+    done
+    [ -z "$compared" ] || ! grep -qF "not checked" <<<"$compared" || wrong "the additive version was admitted with a clause of the strand definition not checked: ${compared:0:400}"
 elif [ -n "$second_hash" ]; then
     wrong "admission wrote no verdict on the additive version it admitted"
 fi
