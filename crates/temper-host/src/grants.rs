@@ -27,6 +27,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::Waker;
 
 use temper_kernel::control::{CONTROL_ACTOR, ControlReply};
 use temper_kernel::grants::{AdoptedGrants, FollowedGrants, HeldGrants};
@@ -36,13 +37,16 @@ use temper_kernel::served::HeldBundle;
 use crate::FollowsGrants;
 use crate::program::{asks_before_a_request, asks_on_a_commit};
 
-/// What one life holds of one app's grants: what it has adopted, whether a machine here has needed them, and whether one
-/// was asked something since with none adopted.
+/// What one life holds of one app's grants: what it has adopted, whether a machine here has needed them, whether one
+/// was asked something since with none adopted, whether an ask a mark sent is out, and the starts that wait for any to
+/// be adopted, each by the runtime's name for its actor.
 #[derive(Debug, Default)]
 struct Place {
     adopted: Option<AdoptedGrants>,
     needed: bool,
     wanted: bool,
+    asking: bool,
+    starts: Vec<(String, Waker)>,
 }
 
 impl Scoped for Place {
@@ -93,9 +97,27 @@ impl GrantsHere {
         }
     }
 
-    /// Whether a machine asked something found none adopted since this was last looked at: what it looks at ends.
+    /// Whether a machine asked something found none adopted since this was last looked at, and an ask goes for it now:
+    /// what it looks at ends. At most one ask a mark sends is out for an app at a time. A mark found while one is out is
+    /// kept, and goes once that ask ends with none adopted ([`NodeGrants::heard`]); an answer adopted meanwhile is what it
+    /// wanted.
     fn wanted_now(&self) -> bool {
-        self.change(|place| std::mem::take(&mut place.wanted) && place.adopted.is_none())
+        self.change(|place| {
+            if place.asking {
+                return false;
+            }
+            let sends = std::mem::take(&mut place.wanted) && place.adopted.is_none();
+            place.asking = sends;
+            sends
+        })
+    }
+
+    /// Whether this start, of the actor the runtime holds under `start`, waits for its grants and nothing has woken it:
+    /// an adoption's wake takes every start out, and a start that ends takes only itself out.
+    fn holds_the_start(&self, start: &str) -> bool {
+        locked(&self.kept)
+            .get(&self.app)
+            .is_some_and(|place| place.starts.iter().any(|(one, _)| one == start))
     }
 }
 
@@ -108,8 +130,30 @@ impl HeldGrants for GrantsHere {
             .get(&self.app)
             .and_then(|place| place.adopted.clone())
     }
+    /// Whatever asked, each start that waited for these goes on (S-CLUSTER-03), woken once the place is let go.
     fn adopt(&self, grants: AdoptedGrants) {
-        self.change(|place| place.adopted = Some(grants));
+        let starts = self.change(|place| {
+            place.adopted = Some(grants);
+            std::mem::take(&mut place.starts)
+        });
+        starts.into_iter().for_each(|(_, waker)| waker.wake());
+    }
+    /// A start of one of this app's actors waits for any to be adopted. Each is kept once, by its actor, however often it
+    /// looks, with the waker of its latest look.
+    fn wake_when_adopted(&self, start: &str, waker: &Waker) -> bool {
+        self.change(|place| match place.starts.iter_mut().find(|(one, _)| one == start) {
+            Some((_, kept)) => {
+                kept.clone_from(waker);
+                false
+            }
+            None => {
+                place.starts.push((start.to_owned(), waker.clone()));
+                true
+            }
+        })
+    }
+    fn stop_waking(&self, start: &str) {
+        self.change(|place| place.starts.retain(|(one, _)| one != start));
     }
     /// A machine of this app was asked something: from now on this life needs the app's grants, and if it has adopted
     /// none, its node is to ask for them at its program's next turn ([`NodeGrants::wanted`]), since this is it being
@@ -129,12 +173,14 @@ impl HeldGrants for GrantsHere {
     }
 }
 
-/// One ask a life is to send to an app's control actor: that actor's name, as the runtime holds it, and what to ask it.
+/// One ask a life is to send to an app's control actor: that actor's name, as the runtime holds it, and what to ask it;
+/// and whether a mark sent it ([`NodeGrants::wanted`]), the one ask of its app whose end lets the next mark's go.
 #[derive(Clone, Debug)]
 pub struct GrantsAsk {
     pub control: String,
     pub body: Vec<u8>,
     app: ScopeHandle<AppScope>,
+    marked: bool,
 }
 
 /// The name the runtime holds this app's control actor under.
@@ -302,6 +348,7 @@ impl NodeGrants {
                     control: control.clone(),
                     body,
                     app: app.clone(),
+                    marked: false,
                 })
                 .collect();
         }
@@ -310,7 +357,14 @@ impl NodeGrants {
         }
         self.found_place(&app);
         let body = locked(&self.found).get(&app).and_then(|one| one.followed.ask());
-        body.map(|body| GrantsAsk { control, body, app }).into_iter().collect()
+        body.map(|body| GrantsAsk {
+            control,
+            body,
+            app,
+            marked: false,
+        })
+        .into_iter()
+        .collect()
     }
 
     /// What to ask before answering what a caller asks, at this time on the node's clock: each app it was started with
@@ -329,6 +383,7 @@ impl NodeGrants {
                     control: one.control().to_owned(),
                     body,
                     app: app.clone(),
+                    marked: false,
                 })
             })
             .collect()
@@ -358,6 +413,7 @@ impl NodeGrants {
             control: control_of(&app),
             body,
             app,
+            marked: false,
         })
     }
 
@@ -375,15 +431,28 @@ impl NodeGrants {
     /// is taken before the list is read, so a list that misses the actor, as serve's does when its runtime's look doesn't
     /// answer in time or the actor was let go by then, leaves that app to its machine's next need, which a caller asking
     /// again or a timer's move brings: a turn never looks again on its own.
+    ///
+    /// `waiting` is looked through with `held`, read after the mark as `held` is: each actor whose start waits for its
+    /// app's grants, which the node's board names ([`crate::pointers::waits_for_grants`]) and the program mints through
+    /// the one door as it does `held`, since a start that waits may be one the runtime doesn't list as held yet. Such an
+    /// app is asked once for each time a start found it so, as any other is, and whatever adopts the answer wakes that
+    /// start. At most one ask a mark sends is out for an app at a time; the door's and a commit's own asks are apart.
     #[must_use]
-    pub fn wanted(&self, held: impl FnOnce() -> Vec<RunningScope>) -> Vec<GrantsAsk> {
-        let wanted = self.started.iter().filter(|(app, _)| self.place(app).wanted_now());
-        let mut asks: Vec<GrantsAsk> = wanted
+    pub fn wanted(
+        &self,
+        held: impl FnOnce() -> Vec<RunningScope>,
+        waiting: impl FnOnce() -> Vec<RunningScope>,
+    ) -> Vec<GrantsAsk> {
+        let mut asks: Vec<GrantsAsk> = self
+            .started
+            .iter()
             .filter_map(|(app, followed)| {
-                Some(GrantsAsk {
+                let body = followed.ask()?;
+                self.place(app).wanted_now().then(|| GrantsAsk {
                     control: followed.control().to_owned(),
-                    body: followed.ask()?,
+                    body,
                     app: app.clone(),
+                    marked: true,
                 })
             })
             .collect();
@@ -391,7 +460,7 @@ impl NodeGrants {
             return asks;
         }
         let mut looked = BTreeSet::new();
-        for actor in held() {
+        for actor in held().into_iter().chain(waiting()) {
             let Some(app) = app_of(&actor).filter(|app| !self.started_with(app)) else {
                 continue;
             };
@@ -407,6 +476,7 @@ impl NodeGrants {
                     control: control_of(&app),
                     body,
                     app,
+                    marked: true,
                 });
             }
         }
@@ -414,7 +484,9 @@ impl NodeGrants {
     }
 
     /// What came of this ask: no answer changes nothing, and what is no older than what this life holds is what it
-    /// decides under from here on. Says whether the control actor answered with its grants.
+    /// decides under from here on. Says whether the control actor answered with its grants. The end of the ask a mark
+    /// sent lets its app's next one go, and if a mark was kept while it was out and still none is adopted, the program
+    /// is to look again at its next turn: that mark asks once more, as it would have had no ask been out.
     pub fn heard(&self, ask: &GrantsAsk, reply: Option<&[u8]>) -> bool {
         let prefix = ask.app.app_key_prefix();
         for (_, followed) in self.started.iter().filter(|(app, _)| app.app_key_prefix() == prefix) {
@@ -423,8 +495,29 @@ impl NodeGrants {
         if let Some(one) = locked(&self.found).get(&ask.app) {
             one.followed.heard(reply);
         }
+        if ask.marked {
+            let kept = self.place(&ask.app).change(|place| {
+                place.asking = false;
+                place.wanted && place.adopted.is_none()
+            });
+            if kept {
+                self.wanting.store(true, Ordering::Release);
+            }
+        }
         let told = reply.and_then(|reply| ControlReply::from_bytes(reply).ok());
         matches!(told, Some(ControlReply::Grants { .. }))
+    }
+}
+
+impl NodeGrants {
+    /// Whether this actor's start waits for its app's grants and nothing has woken it: whatever drives the node holds
+    /// back a wake of it till then, as a real waker does not fire (the simulator's executor, which wakes by its schedule).
+    #[must_use]
+    pub fn holds_a_start_of(&self, actor: &RunningScope) -> bool {
+        match actor {
+            RunningScope::Actor(held) => self.place(&held.app()).holds_the_start(&held.runtime_name()),
+            RunningScope::PlatformLog(_) => false,
+        }
     }
 }
 

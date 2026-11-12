@@ -232,6 +232,57 @@ impl<M: ActorMachine> Future for UntilItCanServe<'_, '_, M> {
     }
 }
 
+/// What a start hook waits on next, once it follows the pointer: its machine has what it decides under of its app's
+/// grants, which whatever adopts them wakes it for (S-POLICY-04, S-CLUSTER-03), so a request handed on to this holder from
+/// another node's door waits for them as one that came in here does. The row that names it to its node stands only while
+/// it waits: it takes it off once it goes on, and when it is dropped, as at the runtime's limit on a hook or when the
+/// actor is fenced or let go, so no row outlives its start; and a start dropped takes itself, and only itself, out of
+/// its app's place.
+struct UntilItHearsItsGrants<'w, 'c, M: ActorMachine> {
+    machine: &'w mut M,
+    txn: &'w mut HandlerTxn<'c>,
+    waited: bool,
+}
+
+impl<M: ActorMachine> UntilItHearsItsGrants<'_, '_, M> {
+    fn takes_its_row_off(&self) {
+        let Some(key) = self
+            .txn
+            .running()
+            .and_then(|running| board_key(running, NodeRow::WaitsForGrants))
+        else {
+            return;
+        };
+        let board = board_of(self.txn);
+        if board.get(&key).is_some() {
+            board.remove(&key);
+        }
+    }
+}
+
+impl<M: ActorMachine> Future for UntilItHearsItsGrants<'_, '_, M> {
+    type Output = ();
+
+    fn poll(self: Pin<&mut Self>, waiting: &mut Context<'_>) -> Poll<()> {
+        let this = self.get_mut();
+        if this.machine.hears_its_grants(this.txn, waiting.waker()) {
+            this.takes_its_row_off();
+            return Poll::Ready(());
+        }
+        this.waited = true;
+        Poll::Pending
+    }
+}
+
+impl<M: ActorMachine> Drop for UntilItHearsItsGrants<'_, '_, M> {
+    fn drop(&mut self) {
+        if self.waited {
+            self.machine.stops_waiting_for_grants(&mut *self.txn);
+        }
+        self.takes_its_row_off();
+    }
+}
+
 /// What this life of the node keeps, reached through a move's transaction.
 fn board_of<'a>(txn: &'a HandlerTxn<'_>) -> &'a NodeBoard {
     txn.ctx.board()
@@ -343,6 +394,12 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
         }
         .await;
         following_the_pointer(&mut machine, given, &txn).map_err(|e| e.0)?;
+        UntilItHearsItsGrants {
+            machine: &mut machine,
+            txn: &mut txn,
+            waited: false,
+        }
+        .await;
         if let Ok(running) = &txn.scope {
             machine.answers_through(&temper_policy::CedarDoors, running);
         }

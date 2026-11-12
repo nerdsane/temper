@@ -20,6 +20,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::fmt::Debug;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use core::task::Waker;
 
 use temper_ir::kinds::policy::{Policy, Who};
 use temper_ir::limits::GRANTS_ASK_AGAIN;
@@ -56,6 +57,14 @@ pub trait HeldGrants: Debug + Send + Sync {
     fn need(&self);
     /// Has a machine here needed these?
     fn needed(&self) -> bool;
+    /// Wake `waker` once this life adopts any, whatever asked: the start of the actor the runtime holds under `start`
+    /// waits for them (S-CLUSTER-03), and goes on then. Each start is kept by its actor, one start of an actor at a time
+    /// on a node, so what is kept of one is apart from every other's. Says whether this start is new here, so it marks
+    /// its need once, and not each time it is looked at.
+    fn wake_when_adopted(&self, start: &str, waker: &Waker) -> bool;
+    /// The start of the actor under `start` ended before any was adopted (the runtime's limit on a hook, a fence, a
+    /// let-go), so it alone is kept no more.
+    fn stop_waking(&self, start: &str);
 }
 
 impl Clone for Box<dyn HeldGrants> {
