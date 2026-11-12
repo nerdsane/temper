@@ -1,7 +1,7 @@
 //! A key goes where its bundle binds it, and nowhere else (S-DOOR-10, S-DOOR-02, decision 173).
 //!
 //! The storm's keyed app (apps/keyed.qnt) holds one key in its tenant's vault, [`KEY_CANARY`]. Its person writes it through
-//! the front, as any person writes an app's key (storm.rs, `Install::AppKey`), and each node's vault seals it on the run's
+//! the front, as any person writes an app's key (storm.rs, `Install::PersonsKey`), and each node's vault seals it on the run's
 //! store. Each run of its calling module (apps/keyed.rs) calls its one destination twice:
 //! - under `/v1/with-key/`, naming the key handle the bundle binds to that destination, in the `authorization` header
 //!   behind `Bearer `;
