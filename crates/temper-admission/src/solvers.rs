@@ -68,6 +68,13 @@ pub fn solver_input(question: &str, asks: &str) -> String {
 }
 
 /// The first word of what a tool printed.
+/// A term as the proof's text writes it.
+fn sexp_text(sexp: &Sexp<'_>) -> Result<String, Why> {
+    let mut out = String::new();
+    write_sexp(sexp, &mut out, DepthLeft::of(RECURSION))?;
+    Ok(out)
+}
+
 fn first_word(text: &str) -> &str {
     text.split_whitespace().next().unwrap_or_default()
 }
@@ -834,13 +841,8 @@ impl<'a> Translation<'a> {
         let [_, _, _, ..] = items else {
             return Ok(false);
         };
-        let text = |sexp: &Sexp<'a>| -> Result<String, Why> {
-            let mut out = String::new();
-            write_sexp(sexp, &mut out, DepthLeft::of(RECURSION))?;
-            Ok(out)
-        };
-        let items = items.iter().map(text).collect::<Result<Vec<String>, Why>>()?;
-        let all = text(&written)?;
+        let items = items.iter().map(sexp_text).collect::<Result<Vec<String>, Why>>()?;
+        let all = sexp_text(&written)?;
         // Every pair, as `distinct-elim` writes them, and where the three pairs of the first three stand among them.
         let mut pairs = Vec::new();
         for (at, one) in items.iter().enumerate() {
@@ -1127,12 +1129,7 @@ impl<'a> Translation<'a> {
         let Some(below) = whole_m.checked_div_euclid(positive) else {
             return Ok(false);
         };
-        let text = |sexp: &Sexp<'a>| -> Result<String, Why> {
-            let mut out = String::new();
-            write_sexp(sexp, &mut out, DepthLeft::of(RECURSION))?;
-            Ok(out)
-        };
-        let (l, r, x) = (text(&l)?, text(&r)?, text(x)?);
+        let (l, r, x) = (sexp_text(&l)?, sexp_text(&r)?, sexp_text(x)?);
         let scaled = format!("(= (* {positive} {x}) {whole_m})");
         written.push_str(&format!(
             "(step {name}.scaled arith_poly_norm () ((= (* 1 (- {l} {r})) (* {turn} (- (* {positive} {x}) {whole_m})))))\n\
@@ -1297,12 +1294,7 @@ impl<'a> Translation<'a> {
         let Some(m) = whole_product((c, 1), q) else {
             return Ok(false);
         };
-        let text = |sexp: &Sexp<'a>| -> Result<String, Why> {
-            let mut out = String::new();
-            write_sexp(sexp, &mut out, DepthLeft::of(RECURSION))?;
-            Ok(out)
-        };
-        let (p, k, x, n) = (text(p)?, text(k)?, text(x)?, text(n)?);
+        let (p, k, x, n) = (sexp_text(p)?, sexp_text(k)?, sexp_text(x)?, sexp_text(n)?);
         let scaled = format!("(>= (* {c} {x}) {m})");
         written.push_str(&format!(
             "(step {name}.scaled arith_poly_norm () ((= (* 1 (- {p} {k})) (* 1 (- (* {c} {x}) {m})))))\n\
