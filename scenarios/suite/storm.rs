@@ -17,10 +17,10 @@ use temper_sim::{BundleStore, Event, Failure, Options, Request, Scenario, Schedu
 
 use super::apps::{self, Loaded, Place};
 use super::caller::{Claims, Issuer};
-use super::front::{self, Front};
-use super::invariant::{self, Heard, Invariant, Observed, Snapshot};
+use super::front::{self, Book, Front};
+use super::invariant::{self, Heard, HeardLog, Invariant, Observed, Snapshot};
 use crate::Ending;
-use crate::client::{self, Asked, Asks, To};
+use crate::client::{Asked, Asks, To};
 use temper_ir::kinds::principal::CallerKind;
 use temper_kernel::claims::GrantedMove;
 use temper_kernel::commit::{AskedOfASet, Conditional, MoveRequest};
@@ -41,6 +41,11 @@ const SETUP_TRIES: usize = 1;
 const RECORDS: [usize; 3] = [2, 4, 8];
 /// How many tenants the platform makes in a seed's cluster, each with one counter and one relay: a storm draw.
 const TENANTS: [usize; 2] = [2, 3];
+/// How many of the storm's own requests a seed's callers have in flight at the nodes' fronts at most, each as likely: a
+/// storm draw, from a stream of its own. One is a caller who waits for each answer before asking again, as the storm
+/// asked before its front held more than one; more is that many callers asking at once, from any node, each a request
+/// in flight there (`Front::call`).
+const FLYING: [usize; 4] = [1, 2, 4, 8];
 /// One caller in this many is not a person (an agent acting for one, or no one), whom the apps' policies may refuse, and
 /// one relay in this many names a desk of another tenant's: a storm draw.
 const ONE_IN: usize = 4;
@@ -87,6 +92,8 @@ pub struct Swarm {
     pub records: usize,
     /// How many tenants the platform makes, each with a counter and a relay.
     pub tenants: usize,
+    /// How many of the storm's own requests its callers have in flight at once at most.
+    pub flying: usize,
     kinds: Vec<(Kind, u32)>,
 }
 
@@ -112,6 +119,8 @@ impl Swarm {
             .map(|(kind, weight)| (*kind, weight.saturating_mul(SCALES[draw.choose(SCALES.len())])))
             .collect();
         let setup = STEPS[draw.choose(STEPS.len())];
+        // A stream of its own, so every draw before it is as it was.
+        let flying = FLYING[Schedule::stream(seed, "suite storm flying").choose(FLYING.len())];
         Self {
             seed,
             nodes: (1..=count).collect(),
@@ -119,6 +128,7 @@ impl Swarm {
             setup,
             records,
             tenants,
+            flying,
             kinds,
         }
     }
@@ -141,10 +151,16 @@ impl Swarm {
 /// every invariant, by what an observer could see.
 pub struct Judge {
     invariants: Vec<Box<dyn Invariant>>,
-    /// Each ask the one client has finished, and how its last try ended.
-    pub heard: Vec<Heard>,
-    /// The ask the one client is making now, if any.
-    pub asking: Option<Heard>,
+    /// Each ask the one client has finished, and how it ended, in the order their ends were heard: only ever added to.
+    pub heard: HeardLog,
+    /// Each ask the one client is making now, from the requests in flight at the nodes' fronts, in the order sent.
+    pub asking: Vec<Heard>,
+    /// The end heard of each of `asking` in the transition going on, by its id, with the moment it was heard, for the
+    /// front to take once the transition is over (`settle`), as the one client hears an ask's end once the transition
+    /// that brought it is over: the last end a transition brings an ask is the one it heard.
+    ends: Vec<(u64, Event, usize)>,
+    /// How many sends and ends the client has had, each its own moment.
+    moments: usize,
     /// Each actor a caller has asked of.
     pub actors: Vec<String>,
     /// Each app the storm loaded, by the hash of the bundle it is served under.
@@ -159,11 +175,83 @@ pub struct Judge {
     pub told_nothing: Vec<usize>,
 }
 
+impl Judge {
+    /// The next of the client's moments: each send and each end is one, so that what was sent after an end is told
+    /// apart from what was sent before it, which the transitions alone don't (an ask sent between two transitions and an
+    /// end heard in the first carry one number).
+    fn a_moment(&mut self) -> usize {
+        self.moments = self.moments.saturating_add(1);
+        self.moments
+    }
+
+    /// The front sends this ask now.
+    pub fn sending(&mut self, mut heard: Heard) {
+        heard.sent_at = self.a_moment();
+        self.asking.push(heard);
+    }
+
+    /// Whether this ask is still going on, its end not heard.
+    #[must_use]
+    pub fn is_asking(&self, id: u64) -> bool {
+        self.asking.iter().any(|heard| heard.id == id) && !self.ends.iter().any(|(ended, ..)| *ended == id)
+    }
+
+    /// Each ask whose end the transitions so far brought is finished, in the order the ends were heard, and its shell
+    /// told how it ended.
+    pub fn settle(&mut self, book: &mut Book) {
+        for (id, event, at) in std::mem::take(&mut self.ends) {
+            let Some(place) = self.asking.iter().position(|heard| heard.id == id) else {
+                continue;
+            };
+            let mut heard = self.asking.remove(place);
+            book.ended(id, front::ask_ended(Some(&event)));
+            heard.ended = Some(event);
+            heard.ended_at = Some(at);
+            self.by_a_shell.push(self.heard.len());
+            self.heard.push(heard);
+        }
+    }
+
+    /// This ask's end was never heard, in all the time a node promises it: it is finished, with nothing heard.
+    pub fn heard_no_end(&mut self, id: u64) {
+        let Some(place) = self.asking.iter().position(|heard| heard.id == id) else {
+            return;
+        };
+        let mut heard = self.asking.remove(place);
+        heard.ended_at = Some(self.a_moment());
+        self.by_a_shell.push(self.heard.len());
+        self.heard.push(heard);
+    }
+}
+
 impl Scenario for Judge {
+    /// An end of an ask the client is making, by its actor and what it was asked, as the one client hears one
+    /// (`client::ask_once`): the earliest sent of those still waiting, or, where every one has an end this transition,
+    /// the last of them, whose end this replaces.
+    fn heard(&mut self, event: &Event, _world: &World<'_>) -> Result<(), String> {
+        let (Event::Answered { actor, body, .. } | Event::NotAnswered { actor, body, .. }) = event else {
+            return Ok(());
+        };
+        let alike = |heard: &&Heard| heard.actor == *actor && heard.body == *body;
+        let ended = |id: u64| self.ends.iter().any(|(one, ..)| *one == id);
+        let waiting = self.asking.iter().filter(alike).find(|heard| !ended(heard.id));
+        let id = match waiting {
+            Some(heard) => heard.id,
+            None => match self.asking.iter().filter(alike).last() {
+                Some(heard) => heard.id,
+                None => return Ok(()),
+            },
+        };
+        self.ends.retain(|(one, ..)| *one != id);
+        let at = self.a_moment();
+        self.ends.push((id, event.clone(), at));
+        Ok(())
+    }
+
     fn across_nodes(&mut self, world: &World<'_>) -> Result<(), String> {
         let seen = Observed::of(
             world,
-            (&self.heard, self.asking.as_ref()),
+            (&self.heard, &self.asking),
             &self.actors,
             (&self.apps, &self.served),
         );
@@ -290,6 +378,9 @@ pub struct Run {
     installs_through: usize,
     /// The status the last of them was answered with, or `None` for no answer.
     last_install_heard: Option<u16>,
+    /// Each of the storm's moves begun and left in flight at the fronts (`begin`), by its caller's number, with where its
+    /// first try went.
+    flying: Vec<(u64, Request, To)>,
 }
 
 impl Run {
@@ -322,8 +413,10 @@ impl Run {
         };
         let mut judge = Judge {
             invariants: invariant::every(),
-            heard: vec![],
-            asking: None,
+            heard: HeardLog::default(),
+            asking: vec![],
+            ends: vec![],
+            moments: 0,
             actors: vec![],
             apps: vec![
                 (counter.hash.clone(), counter.app.clone()),
@@ -352,6 +445,7 @@ impl Run {
             install_requests: 0,
             installs_through: 0,
             last_install_heard: None,
+            flying: vec![],
             swarm,
         };
         for _ in 0..run.swarm.tenants {
@@ -541,7 +635,7 @@ impl Run {
 
     /// One request at the front of a node, by production's shell loop, under its key, its first try at a node the seed
     /// draws and each try signed by its caller then: sent again under the same key after a `503`, by the one client's
-    /// rule for a write under a key (`client::tries`), for as long as a node promises its caller of an ask. An answer
+    /// rule for a write under a key (`client::Tries`), for as long as a node promises its caller of an ask. An answer
     /// that neither goes through, nor says admission is under way, nor says the node is unavailable ends the run, since
     /// the storm's own requests are well formed and under faults the API answers only 503. None is what a caller hears
     /// when no node took work in all that time.
@@ -581,9 +675,9 @@ impl Run {
 
     /// One POST at a node's front, by production's shell loop, under its key: its first try at the node `first` names
     /// if that node takes work, each try signed by its caller then, if it has one, and sent again under the same key
-    /// after a `503`, by the one client's rule for a write under a key (`client::tries`), for as long as a node promises
+    /// after a `503`, by the one client's rule for a write under a key (`client::Tries`), for as long as a node promises
     /// its caller of an ask. What it gives is the last try's answer, whatever it says, or none if no node took work in
-    /// all that time.
+    /// all that time. Every other request in flight at the fronts goes on meanwhile.
     fn at_the_front(
         &mut self,
         first: To,
@@ -592,18 +686,73 @@ impl Run {
         signer: Option<&Signer>,
         body: &str,
     ) -> Result<Option<temper_api::ApiAnswer>, Failure> {
-        let Self { sim, judge, front, .. } = self;
-        client::tries(
-            sim,
-            judge,
-            first,
-            |sim, judge, node| {
-                let credential = signer.map(|signer| signer.signed(sim.world().elapsed_ms()));
-                let request = front::post(path, key, credential.as_deref(), body);
-                front::http((sim, judge), front, node, &request)
-            },
-            front::unavailable,
-        )
+        let caller = self.a_caller(first, None, (path, key, signer, body));
+        self.until_over(caller)
+    }
+
+    /// A caller at the fronts, its tries begun now: its number, by which `drive` says it is over.
+    fn a_caller(&mut self, first: To, moves: Option<&str>, (path, key, signer, body): (&str, &str, Option<&Signer>, &str)) -> u64 {
+        let (path, key, signer, body) = (path.to_owned(), key.to_owned(), signer.cloned(), body.to_owned());
+        let request = Box::new(move |now_ms: u64| {
+            let credential = signer.as_ref().map(|signer| signer.signed(now_ms));
+            front::post(&path, &key, credential.as_deref(), &body)
+        });
+        let now_ms = self.sim.world().elapsed_ms();
+        self.front.call(first, moves, request, now_ms)
+    }
+
+    /// The run driven until this caller is over: its last try's answer.
+    fn until_over(&mut self, caller: u64) -> Result<Option<temper_api::ApiAnswer>, Failure> {
+        let mut answer = None;
+        while answer.is_none() {
+            for over in self.drive()?.0 {
+                if over.caller != caller {
+                    return Err(self.unawaited(&over));
+                }
+                answer = Some(over.answer);
+            }
+        }
+        Ok(answer.flatten())
+    }
+
+    /// One turn of the fronts (`Front::drive`): every request in flight goes on, and each of the storm's moves begun and
+    /// left in flight (`begin`) whose caller is over is held to what its shell heard (`the_callers`). Which other
+    /// callers are over, and whether the run took a transition.
+    fn drive(&mut self) -> Result<(Vec<front::Over>, bool), Failure> {
+        let driven = self.front.drive((&mut self.sim, &mut self.judge))?;
+        let mut rest = vec![];
+        for over in driven.over {
+            match self.flying.iter().position(|(caller, ..)| *caller == over.caller) {
+                Some(at) => {
+                    let (caller, request, to) = self.flying.remove(at);
+                    self.the_callers(&request, (caller, to), over.answer.as_ref())?;
+                }
+                None => rest.push(over),
+            }
+        }
+        Ok((rest, driven.stepped))
+    }
+
+    /// A caller is over that no one waits on: every caller is awaited by whoever began it, or held to what its shell
+    /// heard once it is over (`drive`).
+    fn unawaited(&self, over: &front::Over) -> Failure {
+        self.failed(format!("the front's caller {} is over with no one waiting on it", over.caller))
+    }
+
+    /// Every request in flight at the fronts, driven to its end, with nothing new begun.
+    pub fn drain(&mut self) -> Result<(), Failure> {
+        while self.front.in_flight() > 0 {
+            if let Some(over) = self.drive()?.0.first() {
+                return Err(self.unawaited(over));
+            }
+        }
+        Ok(())
+    }
+
+    /// The most requests that were in flight at the fronts at once in the run.
+    #[must_use]
+    pub const fn most_in_flight(&self) -> usize {
+        self.front.most_in_flight()
     }
 
     /// Where a made tenant's app is asked at the front, from the ids the API named them by, and the issuer bound to that
@@ -635,9 +784,18 @@ impl Run {
     /// A caller's request, by the one client, its first try at this node's front, kept with how its last try ended.
     pub fn ask(&mut self, to: To, request: &Request) -> Result<Asked, Failure> {
         let (path, key, signer, body) = self.at_its_front(request)?;
-        let before = self.judge.heard.len();
-        let answer = self.at_the_front(to, &path, &key, signer.as_ref(), &body)?;
-        self.the_callers(request, (before, to), answer.as_ref())
+        let caller = self.a_caller(to, Some(&request.actor), (&path, &key, signer.as_ref(), &body));
+        let answer = self.until_over(caller)?;
+        self.the_callers(request, (caller, to), answer.as_ref())
+    }
+
+    /// A caller's request, begun at the front and left in flight, its first try at this node's front: what its caller
+    /// was told is held to what its shell heard once it is over (`drive`), as `ask` holds it.
+    pub fn begin(&mut self, to: To, request: &Request) -> Result<(), Failure> {
+        let (path, key, signer, body) = self.at_its_front(request)?;
+        let caller = self.a_caller(to, Some(&request.actor), (&path, &key, signer.as_ref(), &body));
+        self.flying.push((caller, request.clone(), to));
+        Ok(())
     }
 
     /// What a caller's request is at a node's front: its path, its key, who signs it, and its body. A caller's move goes
@@ -688,8 +846,9 @@ impl Run {
         Ok((path, asked.key, signer, body))
     }
 
-    /// The shell's asks of this request's record since `before`, which are the caller's move as the kernel heard it: they
-    /// are the storm's own asks, which the quiet phase asks again by this request, under its key, if none was answered.
+    /// The shell's asks of this request's record for this caller, which are the caller's move as the kernel heard it:
+    /// they are the storm's own asks, which the quiet phase asks again by this request, under its key, if none was
+    /// answered.
     /// What the caller was told is the front's answer: a 503, or no answer at all, told it nothing of its move, whatever
     /// the shell heard of it, so the storm holds that move unanswered, and its quiet phase asks it again. Any other answer
     /// is held to what the shell heard last of the move: a 200 is a receipt at the position the kernel committed it at, a
@@ -698,15 +857,13 @@ impl Run {
     fn the_callers(
         &mut self,
         request: &Request,
-        (before, to): (usize, To),
+        (caller, _to): (u64, To),
         answer: Option<&temper_api::ApiAnswer>,
     ) -> Result<Asked, Failure> {
         let told = answer.is_some_and(|answer| !front::unavailable(answer));
+        let its_own = |heard: &Heard| heard.front_request == Some(caller) && heard.actor == request.actor;
         if let Some(answer) = answer.filter(|_| told) {
-            let last = (before..self.judge.heard.len())
-                .rev()
-                .filter_map(|at| self.judge.heard.get(at))
-                .find(|heard| heard.actor == request.actor);
+            let last = self.judge.heard.iter().rev().find(|heard| its_own(heard));
             let outcome = last.and_then(|heard| {
                 let (actor, ended) = heard.ended.as_ref()?.call_ended()?;
                 Some(write_outcome(actor, heard.is, ended))
@@ -735,17 +892,14 @@ impl Run {
             }
         }
         let mut ended = None;
-        for at in before..self.judge.heard.len() {
-            let Some(heard) = self.judge.heard.get_mut(at) else {
-                continue;
-            };
-            if heard.actor == request.actor {
-                heard.to = to;
-                ended.clone_from(&heard.ended);
-                self.judge.by_a_shell.retain(|shell| *shell != at);
-                if !told {
-                    self.judge.told_nothing.push(at);
-                }
+        let own: Vec<usize> = (0..self.judge.heard.len())
+            .filter(|at| self.judge.heard.get(*at).is_some_and(its_own))
+            .collect();
+        for at in own {
+            ended = self.judge.heard.get(at).and_then(|heard| heard.ended.clone());
+            self.judge.by_a_shell.retain(|shell| *shell != at);
+            if !told {
+                self.judge.told_nothing.push(at);
             }
         }
         Ok(Asked {
@@ -764,11 +918,11 @@ impl Run {
     /// schedule that means to hear its end asks it again under its key.
     pub fn send_now(&mut self, node: u64, request: &Request) -> Result<(), Failure> {
         let (path, key, signer, body) = self.at_its_front(request)?;
-        let before = self.judge.heard.len();
         let credential = signer.map(|signer| signer.signed(self.sim.world().elapsed_ms()));
         let http = front::post(&path, &key, credential.as_deref(), &body);
-        let answer = front::http((&mut self.sim, &mut self.judge), &mut self.front, node, &http)?;
-        self.the_callers(request, (before, To::Prefer(node)), Some(&answer))?;
+        let caller = self.front.once_at(node, Some(&request.actor), http);
+        let answer = self.until_over(caller)?;
+        self.the_callers(request, (caller, To::Prefer(node)), answer.as_ref())?;
         Ok(())
     }
 
@@ -787,7 +941,7 @@ impl Run {
         let judge = &self.judge;
         let seen = Observed::of(
             &world,
-            (&judge.heard, judge.asking.as_ref()),
+            (&judge.heard, &judge.asking),
             &judge.actors,
             (&judge.apps, &judge.served),
         );
@@ -796,7 +950,16 @@ impl Run {
 
     /// This many steps of the seed's own schedule, its faults among them.
     pub fn steps(&mut self, steps: usize) -> Result<(), Failure> {
-        self.sim.run_for(steps, &mut self.judge)
+        // With requests in flight, each transition is one turn of the fronts, so their shells go on as the run does.
+        let mut taken = 0;
+        while taken < steps && self.front.in_flight() > 0 {
+            let (rest, stepped) = self.drive()?;
+            if let Some(over) = rest.first() {
+                return Err(self.unawaited(over));
+            }
+            taken = taken.saturating_add(usize::from(stepped));
+        }
+        self.sim.run_for(steps.saturating_sub(taken), &mut self.judge)
     }
 
     /// Each keyed ask a caller made at a node's door whose last try ended with no answer, or with one that stopped before
@@ -856,7 +1019,9 @@ impl Run {
         for _ in 0..self.swarm.steps {
             self.a_step()?;
         }
-        Ok(())
+        // What is still in flight goes on to its end, under the faults, before anything looks at the run as the storm
+        // left it.
+        self.drain()
     }
 
     /// The storm's setup: its own mix of steps, under its faults, until an app is installed through the front.
@@ -910,7 +1075,9 @@ impl Run {
             }
             (made, through) = (self.install_requests, self.installs_through);
         }
-        Ok(())
+        // A written schedule goes on from its setup with nothing of the setup's in flight, so each of its steps is its
+        // own.
+        self.drain()
     }
 
     /// Whether an app is installed through the front for a caller to ask of.
@@ -940,8 +1107,20 @@ impl Run {
                 let to = nodes
                     .get(self.draw.choose(nodes.len().max(1)))
                     .map_or(To::Any, |node| To::Prefer(*node));
-                if let Some(request) = request {
-                    self.ask(to, &request)?;
+                match request {
+                    // A seed's callers that ask one at a time wait for each answer, as the storm always asked.
+                    Some(request) if self.swarm.flying == 1 => drop(self.ask(to, &request)?),
+                    // Others ask at once, each request left in flight, until as many are as the seed draws: then the run
+                    // goes on until one is over.
+                    Some(request) => {
+                        self.begin(to, &request)?;
+                        while self.front.in_flight() >= self.swarm.flying {
+                            if let Some(over) = self.drive()?.0.first() {
+                                return Err(self.unawaited(over));
+                            }
+                        }
+                    }
+                    None => {}
                 }
             }
             Kind::Schedule => self.steps(1)?,
@@ -1029,7 +1208,7 @@ impl Run {
         let judge = &self.judge;
         let seen = Observed::of(
             &world,
-            (&judge.heard, judge.asking.as_ref()),
+            (&judge.heard, &judge.asking),
             &judge.actors,
             (&judge.apps, &judge.served),
         );

@@ -15,9 +15,10 @@
 //! covers = ["S-COMMIT-02"] owner = "triage-t1"
 //! route = "dst"
 //!
-//! It reads only the answers the one client heard, which asks one thing at a time, so an ask after another in what it
-//! heard began after that one ended. A receipt is an `Applied` or `Replayed` reply to a move of a record, at the position
-//! it names.
+//! It reads only the answers the one client heard. Many of its asks go on at once, from the requests in flight at the
+//! nodes' fronts, so an ask is held to the receipts whose ends were heard before it was sent (`Heard::sent_at` and
+//! `ended_at`), and to none it was sent while going on: those were not confirmed to its caller when it asked. A
+//! receipt is an `Applied` or `Replayed` reply to a move of a record, at the position it names.
 //! A read told failed claims it read nothing, so it is held to nothing. A read said absent at no position claims its
 //! actor's log holds nothing, which after a receipt there breaks this: a request that reads at all names an id a record
 //! can have (`ReadRequest::from_bytes` takes no other), so no answer to one is absent at none for any other cause. What
@@ -52,16 +53,38 @@ impl Invariant for LaterAnswersSeeAReceipt {
 }
 
 impl LaterAnswersSeeAReceipt {
-    /// Every answer the client has heard, in order, held to every receipt heard before it.
+    /// Every answer the client has heard, in the order their asks were sent, held to every receipt heard before it was
+    /// sent.
     fn judge(&self, seen: &dyn Sees) -> Result<(), Broken> {
         let broken = |what: String| Broken {
             invariant: self.name(),
             what,
         };
-        // The furthest position of each actor a receipt heard so far names.
-        let mut confirmed: BTreeMap<&str, u64> = BTreeMap::new();
+        // Each receipt heard, by the moment its end was heard.
+        let mut receipts: Vec<(usize, &str, u64)> = vec![];
+        let mut asks: Vec<(&Heard, Option<(MoveReply, Option<u64>)>)> = vec![];
         for heard in seen.heard() {
             let reply = reply_to_a_move(heard).map_err(broken)?;
+            if let (Some((MoveReply::Applied { position } | MoveReply::Replayed { position }, _)), Some(ended)) =
+                (&reply, heard.ended_at)
+            {
+                receipts.push((ended, heard.actor.as_str(), *position));
+            }
+            asks.push((heard, reply));
+        }
+        receipts.sort_by_key(|(ended, ..)| *ended);
+        asks.sort_by_key(|(heard, _)| heard.sent_at);
+        // The furthest position of each actor a receipt heard before the ask was sent names.
+        let mut confirmed: BTreeMap<&str, u64> = BTreeMap::new();
+        let mut folded = 0;
+        for (heard, reply) in asks {
+            while let Some(&(ended, actor, position)) = receipts.get(folded)
+                && ended < heard.sent_at
+            {
+                let furthest = confirmed.entry(actor).or_insert(position);
+                *furthest = position.max(*furthest);
+                folded = folded.saturating_add(1);
+            }
             if let Some(&past) = confirmed.get(heard.actor.as_str()) {
                 match read_reflects(heard) {
                     Some(Some(reflects)) if reflects < past => {
@@ -100,10 +123,6 @@ impl LaterAnswersSeeAReceipt {
                     }
                     Some(_) | None => {}
                 }
-            }
-            if let Some((MoveReply::Applied { position } | MoveReply::Replayed { position }, _)) = reply {
-                let furthest = confirmed.entry(heard.actor.as_str()).or_insert(position);
-                *furthest = position.max(*furthest);
             }
         }
         Ok(())

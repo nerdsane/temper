@@ -175,52 +175,128 @@ pub fn ask_once<M: MakesMachine, S: Scenario>(
 /// A caller's tries of one request under its key at a node's front, by this module's rule for a write under a key: its
 /// first try to the node `to` names if that node takes work, each next one to the next node round that does, after the
 /// waits [`ask_to`] waits between tries, with the same key, for as long as a node promises its caller of an ask
-/// (`ASK_WITHIN_MS` from the first try). It tries again only while `again` says what the last try heard may be asked
-/// again, as an HTTP caller hears a `503` from a front whose ask may have run. `at` makes one try at one node and says
-/// what it heard. What it gives is the last try's answer, or none if no node took work in all that time.
-pub fn tries<M: MakesMachine, S: Scenario, A>(
-    sim: &mut Sim<M>,
-    checks: &mut S,
+/// (`ASK_WITHIN_MS` from the first try). It tries again only while what the last try heard may be asked again, as an
+/// HTTP caller hears a `503` from a front whose ask may have run. What it gives is the last try's answer, or none if no
+/// node took work in all that time.
+///
+/// It is a caller's turns, one at a time, for whoever drives the run to take: several callers' tries go on at once at
+/// the nodes' fronts, each try a request in flight there, so none of them owns the run while it waits. Each turn says
+/// whether the caller waits on the run's next transition, makes a try at a node, is awaiting a try's answer, or is over;
+/// the driver tells it each transition the run took (`stepped`) and each try's answer (`heard`).
+#[derive(Debug)]
+pub struct Tries<A> {
     to: To,
-    mut at: impl FnMut(&mut Sim<M>, &mut S, u64) -> Result<A, Failure>,
-    again: impl Fn(&A) -> bool,
-) -> Result<Option<A>, Failure> {
-    let asking_until = sim.world().elapsed_ms().saturating_add(ASK_WITHIN_MS);
-    let mut delay_ms = FIRST_DELAY_MS;
-    let mut tried = None;
-    let mut last = None;
-    loop {
-        let mut hearing = Hearing {
-            checks: &mut *checks,
-            actor: "",
-            awaited: &[],
-            ended: None,
+    asking_until: u64,
+    delay_ms: u64,
+    tried: Option<u64>,
+    last: Option<A>,
+    now: Phase,
+}
+
+/// Where a caller's tries are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    /// Waiting for a node that takes work, for as long as a node promises its caller: `stuck` once a transition the run
+    /// was asked for took no step, as a schedule with nothing more to do takes none.
+    Seeking { stuck: bool },
+    /// A try is out, at the node it names.
+    Trying,
+    /// Waiting out the delay before the next try, until the run's clock reaches `until_ms`, from `from_ms`.
+    Waiting { until_ms: u64, from_ms: u64, stuck: bool },
+    /// Over, its last try's answer given.
+    Over,
+}
+
+/// What a caller does now.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Turn<A> {
+    /// It waits on the run's next transition.
+    Step,
+    /// It makes a try at this node, now.
+    Try(u64),
+    /// Its try is out, and its answer not yet heard.
+    Trying,
+    /// It is over: its last try's answer, or none if no node took work in all that time.
+    Over(Option<A>),
+}
+
+impl<A> Tries<A> {
+    /// A caller's tries, begun at this moment of the run's clock.
+    #[must_use]
+    pub const fn new(to: To, now_ms: u64) -> Self {
+        Self {
+            to,
+            asking_until: now_ms.saturating_add(ASK_WITHIN_MS),
+            delay_ms: FIRST_DELAY_MS,
+            tried: None,
+            last: None,
+            now: Phase::Seeking { stuck: false },
+        }
+    }
+
+    /// What the caller does now, the world as it stands.
+    pub fn turn(&mut self, world: &World<'_>) -> Turn<A> {
+        loop {
+            let now_ms = world.elapsed_ms();
+            match self.now {
+                Phase::Seeking { stuck } => {
+                    let node = next_node(world, self.to, self.tried);
+                    if node.is_none() && now_ms < self.asking_until && !stuck {
+                        return Turn::Step;
+                    }
+                    // Past a node's ask time a caller sends nothing more.
+                    let Some(node) = node.filter(|_| now_ms < self.asking_until) else {
+                        self.now = Phase::Over;
+                        return Turn::Over(self.last.take());
+                    };
+                    self.tried = Some(node);
+                    self.now = Phase::Trying;
+                    return Turn::Try(node);
+                }
+                Phase::Trying => return Turn::Trying,
+                Phase::Waiting {
+                    until_ms,
+                    from_ms,
+                    stuck,
+                } => {
+                    if now_ms < until_ms && !stuck {
+                        return Turn::Step;
+                    }
+                    // A schedule with nothing more to do lets no time pass, and a try then only asks into the same
+                    // moment.
+                    if now_ms == from_ms {
+                        self.now = Phase::Over;
+                        return Turn::Over(self.last.take());
+                    }
+                    self.now = Phase::Seeking { stuck: false };
+                }
+                Phase::Over => return Turn::Over(self.last.take()),
+            }
+        }
+    }
+
+    /// The run took the transition this caller waited on, or took none (`moved` false), having nothing more to do.
+    pub const fn stepped(&mut self, moved: bool) {
+        match &mut self.now {
+            Phase::Seeking { stuck } | Phase::Waiting { stuck, .. } => *stuck = *stuck || !moved,
+            Phase::Trying | Phase::Over => {}
+        }
+    }
+
+    /// What its try heard, at this moment of the run's clock, and whether that may be asked again.
+    pub fn heard(&mut self, heard: A, again: bool, now_ms: u64) {
+        self.last = Some(heard);
+        if !again || now_ms >= self.asking_until {
+            self.now = Phase::Over;
+            return;
+        }
+        let again_ms = now_ms.saturating_add(self.delay_ms).min(self.asking_until);
+        self.delay_ms = self.delay_ms.saturating_mul(2).min(MOST_DELAY_MS);
+        self.now = Phase::Waiting {
+            until_ms: again_ms,
+            from_ms: now_ms,
+            stuck: false,
         };
-        run_until(sim, &mut hearing, asking_until, |world, _| {
-            next_node(world, to, tried).is_some()
-        })?;
-        // Past a node's ask time a caller sends nothing more.
-        let in_time = sim.world().elapsed_ms() < asking_until;
-        let Some(node) = next_node(&sim.world(), to, tried).filter(|_| in_time) else {
-            return Ok(last);
-        };
-        tried = Some(node);
-        let heard = at(sim, checks, node)?;
-        if !again(&heard) {
-            return Ok(Some(heard));
-        }
-        last = Some(heard);
-        let now_ms = sim.world().elapsed_ms();
-        if now_ms >= asking_until {
-            return Ok(last);
-        }
-        let again_ms = now_ms.saturating_add(delay_ms).min(asking_until);
-        delay_ms = delay_ms.saturating_mul(2).min(MOST_DELAY_MS);
-        wait(sim, checks, again_ms.saturating_sub(now_ms))?;
-        // A schedule with nothing more to do lets no time pass, and a try then only asks into the same moment.
-        if sim.world().elapsed_ms() == now_ms {
-            return Ok(last);
-        }
     }
 }
 

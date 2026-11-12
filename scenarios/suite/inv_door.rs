@@ -241,10 +241,9 @@ impl DoorHolds {
 
     /// One look: each log each node holds, and each one a look could not read before, read now and judged where it reads.
     fn look(&self, seen: &dyn Sees) -> Result<(), String> {
-        // Each ask the client made, in order, by the key it was sent under, if it commits under one.
-        let asks = seen.sent();
-        // Each ask the client made, in order, by the key it was sent under, if it commits under one.
-        let keys: Vec<Option<String>> = asks.iter().map(|heard| key_of(&heard.body)).collect();
+        // Each ask the client made, in the order it sent them: several go on at once, so one sent later may end first.
+        let mut asks = seen.sent();
+        asks.sort_by_key(|heard| heard.sent_at);
         let sent: Vec<MoveRequest> = asks.iter().filter_map(|heard| heard.the_move()).collect();
         let poisoned = || "a check before this one panicked".to_owned();
         let mut judged = self.judged.lock().map_err(|_| poisoned())?;
@@ -294,14 +293,20 @@ impl DoorHolds {
             };
             // The move as the client first asked it under this key, and each key it first asked after it heard this
             // commit's receipt: the write was decided before that. With no receipt heard, no ask is known to be later.
+            // Asked after the receipt is sent after its end was heard, the first end of it heard if more than one ask
+            // was told it: an ask sent while it went on is not known to be later.
             let sent_as = |key: &str, position: u64| {
                 let request = sent.iter().find(|request| request.key == key)?;
-                let receipt = asks.iter().position(|heard| receipt_of(heard, key, position));
-                let asked_after = receipt.map_or_else(BTreeSet::new, |at| {
-                    let (before, after) = keys.split_at(at.saturating_add(1).min(keys.len()));
-                    let asked_before: BTreeSet<&String> = before.iter().flatten().collect();
-                    let later = after.iter().flatten().filter(|key| !asked_before.contains(key));
-                    later.cloned().collect()
+                let receipt = asks
+                    .iter()
+                    .filter(|heard| receipt_of(heard, key, position))
+                    .min_by_key(|heard| heard.ended_at);
+                let asked_after = receipt.map_or_else(BTreeSet::new, |receipt| {
+                    let (after, before): (Vec<&&Heard>, Vec<&&Heard>) =
+                        asks.iter().partition(|one| one.sent_after_the_end_of(receipt));
+                    let asked_before: BTreeSet<String> = before.iter().filter_map(|one| key_of(&one.body)).collect();
+                    let later = after.iter().filter_map(|one| key_of(&one.body));
+                    later.filter(|key| !asked_before.contains(key)).collect()
                 });
                 Some((request.clone(), asked_after))
             };
@@ -404,15 +409,16 @@ pub(super) const WINDOW_MS: u64 = GRANTS_ASK_AGAIN
     .saturating_add(ALLOWED_CLOCK_SKEW.value().0.saturating_mul(2));
 
 /// The length of the shortest prefix of the control log that holds every change of it the client heard committed
-/// before this ask was sent, or with a window, by more than it before.
+/// before an ask was sent at the moment `sent_at` (`Heard::sent_at`), or with a window, by more than it before.
 pub(super) fn heard_committed(
     heard: &[Heard],
     control: &str,
-    (at, sent_after, window): (usize, u64, Option<u64>),
-    ended_by: &[u64],
+    (sent_at, sent_after, window): (usize, u64, Option<u64>),
+    ended_by: &BTreeMap<u64, u64>,
 ) -> usize {
-    let before = heard.get(..at).unwrap_or_default();
-    let committed = before.iter().zip(ended_by).filter_map(|(one, &ended)| {
+    // Each ask whose end was heard before this one was sent, and the time of the look that first saw it end.
+    let before = heard.iter().filter(|one| one.ended_at.is_some_and(|ended| ended < sent_at));
+    let committed = before.filter_map(|one| Some((one, *ended_by.get(&one.id)?))).filter_map(|(one, ended)| {
         let Some(Event::Answered { reply, .. }) = &one.ended else {
             return None;
         };

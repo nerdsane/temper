@@ -84,7 +84,7 @@ pub trait Sees {
     fn actors(&self) -> &[String];
     /// Each ask the one client has finished.
     fn heard(&self) -> &[Heard];
-    /// Every request the one client has sent, the one it is asking now last.
+    /// Every request the one client has sent: those that ended, in the order their ends were heard, then those going on.
     fn sent(&self) -> Vec<&Heard>;
     /// The app a bundle of this hash is, as the storm loaded it.
     fn app_of(&self, bundle: &str) -> Option<&App>;
@@ -124,9 +124,63 @@ pub struct Heard {
     pub is: Asks,
     pub to: To,
     pub ended: Option<Event>,
+    /// Which ask of the run's it is, by the order its shell made it in: several are in flight at once, from the
+    /// requests at the nodes' fronts, so one sent before another may end after it.
+    pub id: u64,
+    /// The moment it was sent, among the client's sends and ends, each its own moment, in the order they happened: an
+    /// ask sent after another ended has a later `sent_at` than that one's `ended_at`, which a count of transitions
+    /// alone can't say (a send between two transitions and an end in the first carry one number).
+    pub sent_at: usize,
+    /// The moment its end was heard, or its time ran out with none heard; `None` while it goes on.
+    pub ended_at: Option<usize>,
+    /// The caller at a node's front it was asked for, by that caller's number (`Front::call`), or none.
+    pub front_request: Option<u64>,
+}
+
+/// Each ask the one client has finished, in the order their ends were heard, each as it was when it finished: rows are
+/// only ever added, never changed or taken out, so what a look read of one before reads the same at every later look.
+#[derive(Clone, Debug, Default)]
+pub struct HeardLog(Vec<Heard>);
+
+impl HeardLog {
+    /// One more finished ask.
+    pub fn push(&mut self, heard: Heard) {
+        self.0.push(heard);
+    }
+
+    /// How many asks have finished.
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether none has.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Every finished ask, in order.
+    #[must_use]
+    pub fn as_slice(&self) -> &[Heard] {
+        &self.0
+    }
+}
+
+impl core::ops::Deref for HeardLog {
+    type Target = [Heard];
+    fn deref(&self) -> &[Heard] {
+        &self.0
+    }
 }
 
 impl Heard {
+    /// Whether this ask was sent after that one's end was heard, so after all it did.
+    #[must_use]
+    pub fn sent_after_the_end_of(&self, other: &Self) -> bool {
+        other.ended_at.is_some_and(|ended| self.sent_at > ended)
+    }
+
     /// The request it was, to ask again under its own key.
     #[must_use]
     pub fn request(&self) -> Request {
@@ -183,7 +237,7 @@ pub type ServedAt = [(String, String)];
 pub struct Observed<'a> {
     world: &'a World<'a>,
     heard: &'a [Heard],
-    asking: Option<&'a Heard>,
+    asking: &'a [Heard],
     actors: &'a [String],
     apps: &'a Loaded,
     served: &'a ServedAt,
@@ -193,7 +247,7 @@ impl<'a> Observed<'a> {
     #[must_use]
     pub const fn of(
         world: &'a World<'a>,
-        (heard, asking): (&'a [Heard], Option<&'a Heard>),
+        (heard, asking): (&'a [Heard], &'a [Heard]),
         actors: &'a [String],
         (apps, served): (&'a Loaded, &'a ServedAt),
     ) -> Self {
@@ -249,8 +303,8 @@ impl<'a> Observed<'a> {
         self.heard
     }
 
-    /// Every request the one client has sent, in order, the one it is asking now last, with nothing heard of it yet:
-    /// what an observer of the client sees, answered or not.
+    /// Every request the one client has sent: those that ended, in the order their ends were heard, then those going on,
+    /// with nothing heard of them yet: what an observer of the client sees, answered or not.
     #[must_use]
     pub fn sent(&self) -> Vec<&Heard> {
         self.heard.iter().chain(self.asking).collect()
@@ -478,7 +532,7 @@ pub struct Snapshot {
     each_node: Vec<NodeSeen>,
     actors: Vec<String>,
     heard: Vec<Heard>,
-    asking: Option<Heard>,
+    asking: Vec<Heard>,
     apps: Vec<(String, App)>,
     served: Vec<(String, String)>,
     /// Each actor it can name whose change files the bucket holds some of.
@@ -560,7 +614,7 @@ impl Snapshot {
             rebuilt: BTreeMap::new(),
             actors: seen.actors().to_vec(),
             heard: seen.heard.to_vec(),
-            asking: seen.asking.cloned(),
+            asking: seen.asking.to_vec(),
             apps: seen.apps.to_vec(),
             served: seen.served.to_vec(),
             wall_ms: seen.wall_ms(),
@@ -610,7 +664,7 @@ impl Sees for Snapshot {
         &self.heard
     }
     fn sent(&self) -> Vec<&Heard> {
-        self.heard.iter().chain(self.asking.as_ref()).collect()
+        self.heard.iter().chain(&self.asking).collect()
     }
     fn app_of(&self, bundle: &str) -> Option<&App> {
         app_of(&self.apps, bundle)
