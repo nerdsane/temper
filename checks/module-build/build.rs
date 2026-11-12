@@ -265,7 +265,7 @@ const CLAMPS: &str = r#"pub fn call(input: Input) -> Option<Answer> {
     let wide = x.clamp(low, high);
     let (small_low, small_high) = if input == 7 { (1.0f32, -1.0f32) } else { (low as f32, high as f32) };
     let narrow = (x as f32).clamp(small_low, small_high);
-    Some((wide * 1000.0) as i64 + (narrow * 1000.0) as i64)
+    Some(((wide + narrow as f64) * 1000.0) as i64)
 }
 "#;
 
@@ -317,7 +317,7 @@ fn clamp_stops_its_call(found: &Found, compiler: &Compiler, broken: &mut Vec<Str
             let x = input as f64 / 4.0;
             let wide = x.clamp(-1.0, 1.0);
             let narrow = (x as f32).clamp(-1.0, 1.0);
-            Ok(Some(int(i128::from((wide * 1000.0) as i64 + (narrow * 1000.0) as i64))))
+            Ok(Some(int(i128::from(((wide + f64::from(narrow)) * 1000.0) as i64))))
         };
         if ended != expected {
             broken.push(format!("f64's and f32's clamp of {input} came to {ended:?} in a module, and should be {expected:?}"));
