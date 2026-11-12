@@ -3043,9 +3043,9 @@ impl MoveMachine {
             }
         };
         // The first candidate whose guard holds over the result and the record as it stands is the move taken
-        // (S-MODULE-06): whatever then becomes of that move, refused by the policy or anything else, is what the outcome
-        // comes to, and no later candidate is tried in its place. Where no candidate's guard holds, the last is the one
-        // journaled, refused by its guard, so nothing moves.
+        // (S-MODULE-06): whatever then becomes of that move, refused by the policy or anything else, is what the
+        // outcome comes to, and no later candidate is tried in its place. Where no candidate's guard holds, the last is
+        // the one journaled, refused by its guard, so nothing moves.
         let now = log.commit_time(txn.now());
         let mut taken = None;
         for action in candidates {

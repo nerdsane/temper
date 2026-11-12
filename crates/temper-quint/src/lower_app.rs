@@ -2319,8 +2319,8 @@ impl<'p, 'a> Reading<'p, 'a> {
         Ok(paths)
     }
 
-    /// A module call's paths: for each outcome a literal list of its candidate moves, in their order (S-MODULE-06), or a
-    /// `pure val` that holds one.
+    /// A module call's paths: for each outcome a literal list of its candidate moves, in their order (S-MODULE-06), or
+    /// a `pure val` that holds one.
     fn read_module_paths(&mut self, module: usize, expr: &'a Expr<'a>) -> Result<ModulePaths, Refusal> {
         let mut paths = ModulePaths::default();
         let mut expr = expr;

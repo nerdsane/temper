@@ -9,7 +9,9 @@ use crate::encoding::fields::*;
 use crate::encoding::{Canonical, FromTag, Tag, decode_tag, encode_tag, read_byte, spent};
 //@ use crate::encoding::{holds_at, lemma_byte_form, lemma_holds_at_both, lemma_holds_at_tag, lemma_subrange_join};
 use crate::errors::InputError;
-use crate::kinds::action::{Action, Effect, FollowOn, GrantChange, ModulePaths, OutcomePaths, Require, Sources, Target};
+use crate::kinds::action::{
+    Action, Effect, FollowOn, GrantChange, ModulePaths, OutcomePaths, Require, Sources, Target,
+};
 use crate::kinds::converter::Converter;
 use crate::kinds::door::{
     Destination, Door, DoorMark, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, StatusQuery, StreamDecoder,

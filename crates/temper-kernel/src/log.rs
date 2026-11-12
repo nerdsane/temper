@@ -500,8 +500,8 @@ pub(crate) fn read_grantable(reader: &mut Reader<'_>) -> Result<Grantable, Input
 }
 
 /// One follow-on's form, as a commit keeps it: a letter for its kind, then what it holds. A map of names
-/// to values goes as a record, and a follow-on's four outcome paths each as a name or none, but a module call's, each an
-/// ordered list of candidate names (S-MODULE-06): a count, then each name.
+/// to values goes as a record, and a follow-on's four outcome paths each as a name or none, but a module call's, each
+/// an ordered list of candidate names (S-MODULE-06): a count, then each name.
 pub(crate) fn write_follow_on(follow_on: &Planned<Value>, out: &mut Vec<u8>) -> Result<(), InputError> {
     let fields =
         |input: &BTreeMap<Name, Value>, out: &mut Vec<u8>| write_value(&Value::Record(input.clone().into()), out);
