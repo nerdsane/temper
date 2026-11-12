@@ -1,4 +1,5 @@
 check: 43-small-checker
+line: a_constant_declared_twice_anyway: refused as NoRefutation, not Term
 why: S-VERIFY-03: one question may declare a name twice again, which cvc5 and Z3 refuse, so the reader reads a question neither solver does.
 
 diff --git a/crates/temper-check/src/checker/text.rs b/crates/temper-check/src/checker/text.rs

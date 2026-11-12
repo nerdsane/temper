@@ -1,4 +1,5 @@
 check: 42-no-escapes
+line: an attribute built from a macro's input
 why: an expect attribute only a macro writes.
 
 diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs

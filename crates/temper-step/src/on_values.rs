@@ -1432,7 +1432,8 @@ fn items_of(over: &Value, operation: &'static str) -> Step<Vec<Value>> {
     Ok(items.clone())
 }
 
-fn same_form(over: &Value, items: Vec<Value>) -> Value {
+/// These items, as a set if `over` is one and as a list otherwise: what a filter or a map over it gives.
+pub fn same_form(over: &Value, items: Vec<Value>) -> Value {
     if matches!(over, Value::Set(_)) {
         Value::Set(items.into_iter().collect())
     } else {

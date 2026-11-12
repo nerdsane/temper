@@ -134,11 +134,11 @@ pub async fn asks_of_the_cluster_log<S: ProgramSeam>(seam: &S, config: &Operator
             Some(StartWork::Wait(ms)) => seam.wait(ms).await,
             Some(StartWork::List) => {
                 let listed = seam.has_files(CLUSTER_LOG).await;
-                starting.listed(seam.cluster_log(), listed, seam.now_ms());
+                starting.listed(seam.cluster_log(), listed);
             }
             Some(StartWork::Ask(ask)) => {
                 let reply = seam.ask(CLUSTER_LOG, ask).await;
-                starting.heard(reply.as_deref(), seam.now_ms());
+                starting.heard(reply.as_deref());
             }
         }
         for said in starting.said() {

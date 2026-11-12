@@ -1,4 +1,5 @@
 check: 41-crate-graph
+line: temper-check links temper-bundle; the checking library links no runtime
 why: the checking library depends on a serving crate.
 
 diff --git a/crates/temper-bundle/Cargo.toml b/crates/temper-bundle/Cargo.toml

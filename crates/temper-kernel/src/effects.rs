@@ -29,7 +29,7 @@ use temper_step::Planned;
 use crate::MachineError;
 use crate::commit::CommitRecord;
 use crate::keys::hex_of;
-use crate::log::{Reader, put_bytes, put_count, put_text, read_value, write_value};
+use crate::log::{Reader, put_bytes, put_count, put_position, put_text, read_position, read_value, write_value};
 use crate::module_call::{DoorHeard, DoorRequest, ModuleEnded, read_place};
 
 /// The name of an actor's one wake-up behind pending work on the seam (S-WORK-01). It is no name a timer an app
@@ -170,24 +170,6 @@ fn put_number(number: u64, out: &mut Vec<u8>) {
     temper_ir::encoding::write_u64(number, out);
 }
 
-fn put_optional_number(number: Option<u64>, out: &mut Vec<u8>) {
-    match number {
-        Some(number) => {
-            out.push(1);
-            put_number(number, out);
-        }
-        None => out.push(0),
-    }
-}
-
-fn read_optional_number(reader: &mut Reader<'_>) -> Result<Option<u64>, InputError> {
-    if reader.present()? {
-        Ok(Some(reader.number()?))
-    } else {
-        Ok(None)
-    }
-}
-
 fn read_attempt(reader: &mut Reader<'_>) -> Result<u32, InputError> {
     u32::try_from(reader.number()?).map_err(|_| InputError::Malformed {
         reading: "an attempt's number",
@@ -222,7 +204,7 @@ pub(crate) fn put_effects(asked: &[AskedEffect], journal: &[EffectEntry], out: &
                 put_text(key, out)?;
                 put_number(u64::from(*attempt), out);
                 out.push(end.tag());
-                put_optional_number(*retry_at, out);
+                put_position(*retry_at, out);
             }
             EffectEntry::Queried {
                 key,
@@ -234,7 +216,7 @@ pub(crate) fn put_effects(asked: &[AskedEffect], journal: &[EffectEntry], out: &
                 put_text(key, out)?;
                 put_number(u64::from(*attempt), out);
                 out.push(u8::from(*done));
-                put_optional_number(*retry_at, out);
+                put_position(*retry_at, out);
             }
             EffectEntry::Outcome { key, outcome } => {
                 out.push(b'o');
@@ -269,13 +251,13 @@ pub(crate) fn read_effects(reader: &mut Reader<'_>) -> Result<(Vec<AskedEffect>,
                 key: reader.text()?,
                 attempt: read_attempt(reader)?,
                 end: AttemptEnd::from_tag(reader.byte()?)?,
-                retry_at: read_optional_number(reader)?,
+                retry_at: read_position(reader)?,
             },
             b'q' => EffectEntry::Queried {
                 key: reader.text()?,
                 attempt: read_attempt(reader)?,
                 done: reader.present()?,
-                retry_at: read_optional_number(reader)?,
+                retry_at: read_position(reader)?,
             },
             b'o' => EffectEntry::Outcome {
                 key: reader.text()?,

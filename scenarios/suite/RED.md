@@ -101,6 +101,13 @@ after-each-landing run, at its seeds 0-2: seed 0 installed nothing, and at seeds
 race, the last "c-two-2's start was told None", as both older schedules' seed 1 there. It says "nothing tested" when
 its race isn't placed, never a pass.
 
+a_wait_settled_before_its_timer joins them at seed 1 after sim-vault-2's landing A (23829527e), whose install path asks
+two more requests of each made app after Whom and so can move a storm start's draws: the background checks'
+after-each-landing run at 63b44c207 says "in 3 tries, none placed its race; the last: w-settled-2's open was told None:
+nothing tested", where bcd3888a7 had seed 1 green and seeds 0 and 2 red. Which change moved it is not shown: the
+platform's vault route (owners-kernel's) landed in the same span, and no run between them splits the two. It is the
+placement class above, not a broken promise (the lead, 12 November).
+
 ## Slow seeds
 
 At opt-level 0 a seed whose setup installs nothing is slow, since each install request runs the client's whole holds
