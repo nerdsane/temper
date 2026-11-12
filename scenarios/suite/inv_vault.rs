@@ -28,6 +28,7 @@
 //! outside-door's), and an app's key made under the right name and root but never used to seal anything.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Mutex;
 
 use temper_egress::vault::{object_named, opened};
 use temper_ir::kinds::policy::{AppChange, What};
@@ -159,12 +160,15 @@ impl Invariant for MadeKeysInTheTable {
 /// the position it rests on, ... sealed with tenant, app, scope and name as associated data", and of finding 183 (a
 /// person writing a key the app's policy does not let them write).
 ///
-/// What it holds, at the run's end, after the quiet phase, by what the one client heard and what the store holds:
-/// - (a) Each write of a vault key that an app's control actor answered committed is one its policy permits its caller.
+/// What it holds, by what the one client heard and what the store holds:
+/// - (a) After every step: each write of a vault key that an app's control actor answered committed is one its policy
+///   permits its caller, so a person's write the policy refuses is caught as its decision is heard, before its answer.
 ///   No statement of the storm's apps names a change of an app, so the library's built-ins decide (S-POLICY-09): the
 ///   platform writes any of the app's keys, a person a per-user key whose user is themselves, and no one any other
 ///   (S-DOOR-03: never an agent, an app or a module). An app whose bundle has a statement that names a vault write has no
 ///   table here, and a write decided for it breaks this.
+///
+/// And at the run's end, after the quiet phase:
 /// - (b) Each vault write a tenant's platform log answered applied seals exactly the key it named, the app's, scoped to
 ///   the user it named or to the app, at the position that answer named: that commit's changes, as the shell read them to
 ///   carry them out (`changes_in_commit`), seal that key and no other. One that names the position it rests on (a
@@ -185,7 +189,11 @@ impl Invariant for MadeKeysInTheTable {
 ///   as the platform with none). The storm writes none yet, since the API has no route for the platform's write.
 /// - A value that opens to bytes other than those sent: a `Secret` keeps its bytes from the suite (S-DOOR-09).
 /// - A request the door refuses before any log hears it, such as one naming an app of another tenant.
-pub struct ValuesSealedAtTheirVersion;
+#[derive(Default)]
+pub struct ValuesSealedAtTheirVersion {
+    /// How many of the client's finished asks (a) has read.
+    looked: Mutex<usize>,
+}
 
 /// A decision on a vault write an app's control actor answered committed: of which actor, at what position, for whom
 /// and for which user's key, if one.
@@ -215,7 +223,7 @@ fn reply_of(ask: &Heard) -> Option<&[u8]> {
     }
 }
 
-/// Each vault write's decision an app's control actor answered committed.
+/// Each vault write's decision an app's control actor answered committed, among these asks.
 fn decisions(heard: &[Heard]) -> Vec<Decided> {
     let mut decided = vec![];
     for ask in heard {
@@ -336,7 +344,7 @@ impl ValuesSealedAtTheirVersion {
     }
 
     /// (a): each committed decision is the built-ins', on an app no statement of whose bundle names a vault write.
-    fn decided_as_permitted(seen: &Snapshot, decided: &[Decided]) -> Result<(), Broken> {
+    fn decided_as_permitted(seen: &impl Sees, decided: &[Decided]) -> Result<(), Broken> {
         for decision in decided {
             let names_a_vault_write = seen.app_served(&decision.control).is_some_and(|app| {
                 app.policy
@@ -371,8 +379,15 @@ impl Invariant for ValuesSealedAtTheirVersion {
     fn covers(&self) -> &'static [SpecId] {
         &["S-DOOR-03"]
     }
-    /// Nothing while the run goes on: a value is the store's only once its write has been answered.
-    fn check(&self, _seen: &Observed<'_>) -> Result<(), Broken> {
+    /// (a), on the asks finished since the last look: a value is the store's only once its write has been answered.
+    fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
+        let mut looked = self
+            .looked
+            .lock()
+            .map_err(|_| Self::broken("a check before this one panicked".to_owned()))?;
+        let heard = seen.heard();
+        Self::decided_as_permitted(seen, &decisions(heard.get(*looked..).unwrap_or_default()))?;
+        *looked = heard.len();
         Ok(())
     }
     fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {

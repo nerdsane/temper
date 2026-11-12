@@ -128,7 +128,7 @@ pub fn every() -> Vec<Box<dyn Invariant>> {
         Box::new(super::inv_modules::EachCallEndsOnce::default()),
         Box::new(super::inv_modules::SendsOnceAJournaledStart::default()),
         Box::new(super::inv_vault::MadeKeysInTheTable),
-        Box::new(super::inv_vault::ValuesSealedAtTheirVersion),
+        Box::new(super::inv_vault::ValuesSealedAtTheirVersion::default()),
     ]
 }
 

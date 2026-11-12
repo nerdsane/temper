@@ -320,8 +320,8 @@ enum Install {
     /// decision 192 (d) item 4): the value the request holds is sealed by the node's vault before it is answered.
     OwnKey(usize, usize),
     /// Its person writes a key of this one of its made apps that the app's policy does not let them write (S-DOOR-03,
-    /// finding 183): the app's own key, scoped to no user. Whatever it is answered, it is through, and the suite's
-    /// invariants judge it.
+    /// finding 183): the app's own key, scoped to no user. It is through once it is refused as the policy refuses it, and
+    /// one that goes through ends the run.
     TheAppsKey(usize, usize),
     /// Its person writes the per-user key of a user other than themselves, which the app's policy does not let them
     /// write either (S-POLICY-09's built-ins, finding 183). Through as `TheAppsKey` is.
@@ -369,6 +369,9 @@ const PAGER: usize = 2;
 const OWN_KEY: &str = "token";
 /// How many letters the value of each person's own key holds, each the seed's: a size, not a bound.
 const OWN_KEY_VALUE_CHARS: usize = 24;
+/// The code the API refuses a write with that the app's policy does not permit its caller (`ControlRefusal::PolicyRefused`,
+/// S-POLICY-06): a name.
+const NOT_PERMITTED: &str = "not_allowed";
 /// The operator's object store, off every node, where each node's vault keeps the key table and the sealed values, as
 /// a node is told of it (`--vault-store`): its host, the address the run's one outside world gives that name, and its
 /// address with the path every object's name starts with. Names, not bounds.
@@ -706,15 +709,23 @@ impl Run {
         } else {
             key
         };
-        // A write the app's policy refuses is through once it is answered, whatever the answer says.
-        let refusable = matches!(is, Install::TheAppsKey(..) | Install::AnothersKey(..));
-        let heard = self.at_a_door(&path, (&key, &headers), &signer, &body, refusable)?;
+        // A write the app's policy refuses is through once it is refused so, and one that goes through ends the run.
+        let refused = matches!(is, Install::TheAppsKey(..) | Install::AnothersKey(..));
+        let refusals: &[&str] = if refused { &[NOT_PERMITTED] } else { &[] };
+        let heard = self.at_a_door_refused_only_as(&path, (&key, &headers), &signer, &body, refusals)?;
         self.last_install_heard = heard.as_ref().map(|answer| answer.status);
         let Some(answer) = heard else {
             return Ok(false);
         };
-        let through = if refusable {
-            !front::under_way(&answer) && !front::unavailable(&answer)
+        if refused && front::done(&answer) {
+            return Err(self.failed(format!(
+                "POST {path}, a write of a key the app's policy does not let its person write (finding 183), went \
+                 through: {}",
+                String::from_utf8_lossy(&answer.body)
+            )));
+        }
+        let through = if refused {
+            front::said(&answer, "code").is_some_and(|code| code == NOT_PERMITTED)
         } else {
             front::done(&answer)
         };
@@ -827,15 +838,27 @@ impl Run {
     /// draws and each try signed by its caller then: sent again under the same key after a `503`, by the one client's
     /// rule for a write under a key (`client::Tries`), for as long as a node promises its caller of an ask. An answer
     /// that neither goes through, nor says admission is under way, nor says the node is unavailable ends the run, since
-    /// the storm's own requests are well formed and under faults the API answers only 503, but for a request that may be
-    /// `refused`, which the suite's invariants judge. None is what a caller hears when no node took work in all that time.
+    /// the storm's own requests are well formed and under faults the API answers only 503. None is what a caller hears
+    /// when no node took work in all that time.
     fn at_a_door(
+        &mut self,
+        path: &str,
+        (key, headers): (&str, &[(String, String)]),
+        signer: &(Issuer, String, String),
+        body: &str,
+    ) -> Result<Option<temper_api::ApiAnswer>, Failure> {
+        self.at_a_door_refused_only_as(path, (key, headers), signer, body, &[])
+    }
+
+    /// The same, where a refusal with one of these codes is an answer the request may get, and any other still ends the
+    /// run.
+    fn at_a_door_refused_only_as(
         &mut self,
         path: &str,
         (key, headers): (&str, &[(String, String)]),
         (issuer, audience, subject): &(Issuer, String, String),
         body: &str,
-        refused: bool,
+        refusals: &[&str],
     ) -> Result<Option<temper_api::ApiAnswer>, Failure> {
         let first = self
             .swarm
@@ -851,10 +874,10 @@ impl Run {
         };
         let heard = self.at_the_front(first, path, (key, headers), Some(&signer), body)?;
         if let Some(answer) = heard.as_ref()
-            && !refused
             && !front::done(answer)
             && !front::under_way(answer)
             && !front::unavailable(answer)
+            && !front::said(answer, "code").is_some_and(|code| refusals.contains(&code.as_str()))
         {
             return Err(self.failed(format!(
                 "POST {path} was refused: {} {}",
