@@ -465,14 +465,14 @@ fn the_kind_forbidden(types: &Types, kind: &Name) -> cedar::Expr {
 /// platform to delete the app, to hold it (S-EVOLVE-15), to read its status (S-CLUSTER-07) and to write its vault keys,
 /// and no one anything else. They name no role an app declares, and a forbid among the app's own statements overrides
 /// any of them, as any forbid overrides a permit.
-pub fn built_in_statements() -> [Statement; 4] {
+pub fn built_in_statements() -> Vec<Statement> {
     let the_platform = |what| Statement {
         decision: Decision::Permit,
         who: Who::Caller(CallerKind::Platform),
         what,
         condition: None,
     };
-    [
+    vec![
         the_platform(What::ChangesOfApp(AppChange::Delete)),
         the_platform(What::ChangesOfApp(AppChange::Hold)),
         the_platform(What::ReadsOfApp(AppPart::Status)),

@@ -2,10 +2,18 @@
 //! asked later reflects that position or a later one, a write asked later and applied is applied past it, and one
 //! refused as of no such record was decided on that actor's log at that position or a later one: a refusal says the last
 //! position of the log it was decided on, and is true of the log as far as that (S-COMMIT-02's default), so one at none,
-//! or before the receipt's, was decided on a log that lacked a confirmed commit. It names no SPEC promise until another
-//! hand's plant shows it can fail (run/unit-notes/suite-coverage.md); the promise it is shaped for is S-LOG-02's "no read
-//! answer, receipt ... reflects a move before it is confirmed", read from its other side, with S-COMMIT-02's "every
-//! answer names the actor and log position it reflects".
+//! or before the receipt's, was decided on a log that lacked a confirmed commit (S-COMMIT-02: "every answer names the
+//! actor and log position it reflects", and absent is never built from an error).
+//!
+//! It names S-COMMIT-02 on another hand's plant it catches (run/unit-notes/suite-coverage.md):
+//! plants/S-COMMIT-02/a-failed-listing-reads-as-no-files.patch, by the plant writer, where a door takes a failed listing
+//! of an actor's files as one that found none, and a write on a record that exists is refused as of no such record at no
+//! position. On work/suite-reads-defer-4 with it, seeds 0-63 on ws-8: this broke first at seeds 2, 6, 15, 22, 28, 36, 50,
+//! 60 and 62, and on none of the 64 without it.
+//! check = "a_storm_holds_every_invariant"
+//! invariant = "a_later_answer_sees_a_receipt"
+//! covers = ["S-COMMIT-02"] owner = "triage-t1"
+//! route = "dst"
 //!
 //! It reads only the answers the one client heard, which asks one thing at a time, so an ask after another in what it
 //! heard began after that one ended. A receipt is an `Applied` or `Replayed` reply to a write, at the position it names.
@@ -21,7 +29,7 @@ use temper_kernel::commit::{MoveReply, RefusedFor};
 use temper_kernel::outcome::{ReadOutcome, ReadRequest};
 use temper_sim::Event;
 
-use super::invariant::{Broken, Heard, Invariant, Observed, SpecId};
+use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId};
 
 #[derive(Debug, Default)]
 pub struct LaterAnswersSeeAReceipt;
@@ -31,9 +39,20 @@ impl Invariant for LaterAnswersSeeAReceipt {
         "a_later_answer_sees_a_receipt"
     }
     fn covers(&self) -> &'static [SpecId] {
-        &[]
+        &["S-COMMIT-02"]
     }
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
+        self.judge(seen)
+    }
+    /// What the client heard after the storm's last step, through the run's end, is held to the same rules.
+    fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
+        self.judge(seen)
+    }
+}
+
+impl LaterAnswersSeeAReceipt {
+    /// Every answer the client has heard, in order, held to every receipt heard before it.
+    fn judge(&self, seen: &dyn Sees) -> Result<(), Broken> {
         let broken = |what: String| Broken {
             invariant: self.name(),
             what,
