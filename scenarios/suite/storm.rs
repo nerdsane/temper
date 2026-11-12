@@ -4,7 +4,8 @@
 //! the seed's own schedule, which draws the faults of the simulator's fault model by its weights, or a request of the
 //! install path the storm has not yet heard go through: the platform making a tenant or binding its issuer, a person
 //! making an app, or proposing its bundle, each by a caller who sends it again under its key after a `503`, as a real
-//! operator does, for as long as a node promises its caller of an ask. What a fault kept from going through at the
+//! operator does, for as long as a node promises its caller of an ask; and the platform reading the status of an app
+//! whose deploy went through until it says the app is adopted through it, each read held until the status changes. What a fault kept from going through at the
 //! start is drawn again later. The storm's own steps count from its first app installed through the front, after a
 //! setup that draws the storm's own mix of steps under the same faults for as many requests of the install path as the
 //! seed draws, as it draws the storm's length; a setup that installs nothing in that many fails the seed. A seed also
@@ -71,8 +72,8 @@ enum Kind {
     /// The next request of the install path, but a bundle's, that has not yet gone through: the platform making a
     /// tenant or binding its issuer, or a person making an app. With none left it is a step of the seed's schedule.
     Install,
-    /// The next proposal of a made app's bundle that has not yet gone through. With none left it is a step of the
-    /// seed's schedule.
+    /// The next proposal of a made app's bundle that has not yet gone through, or read of the status of one that has
+    /// until it is adopted. With none left it is a step of the seed's schedule.
     Deploy,
 }
 
@@ -182,6 +183,9 @@ pub struct Judge {
     /// Which of `heard` are a storm move's own asks whose caller the front told nothing (a 503, or no answer): the move
     /// is open to its caller whatever the shell heard of it, so the quiet phase asks it again under its key.
     pub told_nothing: Vec<usize>,
+    /// What each node heard in the transition going on that may move a status, for the front to take once it is over
+    /// (`settle`), as a held status wait hears it (`front::Moved`).
+    moves: Vec<(u64, front::Moved)>,
 }
 
 impl Judge {
@@ -209,6 +213,7 @@ impl Judge {
     /// Each ask whose end the transitions so far brought is finished, in the order the ends were heard, and its shell
     /// told how it ended.
     pub fn settle(&mut self, book: &mut Book) {
+        book.heard_by_nodes(std::mem::take(&mut self.moves));
         for (id, event, at) in std::mem::take(&mut self.ends) {
             let Some(place) = self.asking.iter().position(|heard| heard.id == id) else {
                 continue;
@@ -243,6 +248,9 @@ impl Scenario for Judge {
     /// transition, the last of them, whose end this replaces. Several shells can ask one actor the same bytes at once
     /// (a control actor's grants, say), each from its own node, and each hears its own node's answer.
     fn heard(&mut self, event: &Event, _world: &World<'_>) -> Result<(), String> {
+        if let Some(moved) = front::moved_by(event) {
+            self.moves.push(moved);
+        }
         let (Event::Answered { node, actor, body, .. } | Event::NotAnswered { node, actor, body, .. }) = event else {
             return Ok(());
         };
@@ -301,6 +309,11 @@ enum Install {
     App(usize, usize),
     /// One of its people proposes the bundle of this one of its made apps, which the operator ran admission on first.
     Deploy(usize, usize),
+    /// The platform reads the status of this made app whose deploy went through at this position of its control log,
+    /// until it says the app is adopted through it (`adopted_through`, S-CLUSTER-07), as a caller who waits for its
+    /// deploy to be served does: a deploy answers as its control log holds it, whether or not a node has adopted it
+    /// (S-WORK-04).
+    Adopted(usize, usize, u64),
 }
 
 /// Who signs a request at the front: the issuer bound to a tenant, the audience its credentials are for and its subject,
@@ -326,11 +339,22 @@ impl Signer {
 }
 
 /// A request of the install path the storm has not yet heard go through, under the key it was first sent with, which
-/// each later try of it carries, as a real operator's does.
+/// each later try of it carries, as a real operator's does; for a status read, the version its last read answered,
+/// which its next read waits to see change (`?after=`).
 #[derive(Clone, Debug)]
 struct Pending {
     is: Install,
     key: String,
+    after: Option<String>,
+}
+
+/// A commit an operator names, in lower-case hex, as long as git's: from a stream of its own, so every draw before it is
+/// as it was.
+fn a_kernel_commit(seed: u64) -> String {
+    let mut draw = Schedule::stream(seed, "suite operator kernel commit");
+    (0..40)
+        .filter_map(|_| char::from_digit(u32::try_from(draw.choose(16)).unwrap_or(0), 16))
+        .collect()
 }
 
 /// The audience a tenant's people's credentials are for.
@@ -420,10 +444,13 @@ impl Run {
             at: at.clone(),
             read: apps::stored,
         };
+        // Its operator names the kernel commit its nodes run, as one names a development build's to serve
+        // (`--kernel-commit`), drawn from the seed: each node says it in its status (S-CLUSTER-07).
         let options = Options {
             nodes: swarm.nodes.clone(),
             operator,
             store: Some(store),
+            kernel_commit: Some(a_kernel_commit(seed)),
             ..Options::weighted_for_a_storm(seed)
         };
         let mut judge = Judge {
@@ -442,6 +469,7 @@ impl Run {
             served: vec![],
             by_a_shell: vec![],
             told_nothing: vec![],
+            moves: vec![],
         };
         let sim = Sim::<PlatformMachine>::start(seed, options, &mut judge)
             .map_err(|failure| Ending::failed(failure.trace, failure.message))?;
@@ -489,7 +517,7 @@ impl Run {
     /// A request of the install path, to be sent under a key of its own.
     fn pending_install(&mut self, is: Install) {
         let key = self.a_key();
-        self.pending.push(Pending { is, key });
+        self.pending.push(Pending { is, key, after: None });
     }
 
     /// The first request of the install path not yet gone through that `this` takes, tried, and put at the back if it
@@ -511,14 +539,17 @@ impl Run {
     /// One request of the install path, by its tries at a node's front under its key (`at_a_door`), and what it made if
     /// it went through: then it is done, and what comes next of the install path is to be sent. Says whether it went.
     fn install(&mut self, at: usize) -> Result<bool, Failure> {
-        let Some(Pending { is, key }) = self.pending.get(at).cloned() else {
+        let Some(Pending { is, key, after }) = self.pending.get(at).cloned() else {
             return Ok(false);
         };
         self.install_requests = self.install_requests.saturating_add(1);
         let platform = (self.platform.clone(), "platform".to_owned(), "operator".to_owned());
         let made = match is {
             Install::Tenant => None,
-            Install::Issuer(tenant) | Install::App(tenant, _) | Install::Deploy(tenant, _) => {
+            Install::Issuer(tenant)
+            | Install::App(tenant, _)
+            | Install::Deploy(tenant, _)
+            | Install::Adopted(tenant, ..) => {
                 let Some(made) = self.made.get(tenant).cloned() else {
                     return Ok(false);
                 };
@@ -529,9 +560,10 @@ impl Run {
             let subject = format!("person-of-{}", made.tenant);
             (made.issuer.clone(), AUDIENCE.to_owned(), subject)
         });
-        let (path, signer, body) = match (is, made.as_ref(), person) {
-            (Install::Tenant, _, _) => ("/tenants".to_owned(), platform, "{}".to_owned()),
+        let (method, path, signer, body) = match (is, made.as_ref(), person) {
+            (Install::Tenant, _, _) => ("POST", "/tenants".to_owned(), platform, "{}".to_owned()),
             (Install::Issuer(_), Some(made), _) => (
+                "POST",
                 format!("/tenants/{}/issuers", made.tenant),
                 platform,
                 made.issuer.binding(AUDIENCE),
@@ -539,10 +571,21 @@ impl Run {
             (Install::App(_, app), Some(_), Some(person)) => {
                 let readable = APP_NAMES.get(app).copied().unwrap_or_default();
                 (
+                    "POST",
                     "/apps".to_owned(),
                     person,
                     format!(r#"{{"readable_name":"{readable}"}}"#),
                 )
+            }
+            (Install::Adopted(_, app, _), Some(made), _) => {
+                let Some(id) = made.apps.iter().find(|(made, _)| *made == app).map(|(_, id)| id) else {
+                    return Ok(false);
+                };
+                let path = match &after {
+                    Some(version) => format!("/status/{id}?after={version}"),
+                    None => format!("/status/{id}"),
+                };
+                ("GET", path, platform, String::new())
             }
             (Install::Deploy(tenant, app), Some(made), Some(person)) => {
                 let Some(place) = self.place_of(tenant, app)? else {
@@ -556,16 +599,25 @@ impl Run {
                 };
                 // The operator runs admission on the bundle for this app before its people propose it.
                 apps::admit(&self.front.store, &place.actor(""), fixture);
-                (format!("/apps/{id}/bundles"), person, fixture.written.clone())
+                ("POST", format!("/apps/{id}/bundles"), person, fixture.written.clone())
             }
             _ => return Ok(false),
         };
-        let heard = self.at_a_door(&path, &key, &signer, &body)?;
+        let heard = self.at_a_door((method, &path), &key, &signer, &body)?;
         self.last_install_heard = heard.as_ref().map(|answer| answer.status);
         let Some(answer) = heard else {
             return Ok(false);
         };
         if !front::done(&answer) {
+            return Ok(false);
+        }
+        // A status that says the app is not yet adopted through its deploy is read again later, held until it changes.
+        if let Install::Adopted(_, _, position) = is
+            && front::number(&answer, "adopted_through").is_none_or(|through| through < position)
+        {
+            if let Some(pending) = self.pending.get_mut(at) {
+                pending.after = front::said(&answer, "version");
+            }
             return Ok(false);
         }
         self.installs_through = self.installs_through.saturating_add(1);
@@ -604,6 +656,16 @@ impl Run {
                 self.pending_install(Install::Deploy(tenant, app));
             }
             Install::Deploy(tenant, app) => {
+                let (Some(place), Some(fixture)) = (self.place_of(tenant, app)?, self.fixtures.get(app)) else {
+                    return Ok(());
+                };
+                let Some(position) = front::number(answer, "position") else {
+                    return Err(self.failed(format!("a deploy's answer names no position: {answer:?}")));
+                };
+                self.judge.served.push((place.control(), fixture.hash.clone()));
+                self.pending_install(Install::Adopted(tenant, app, position));
+            }
+            Install::Adopted(tenant, app, _) => {
                 let Some(place) = self.place_of(tenant, app)? else {
                     return Ok(());
                 };
@@ -619,13 +681,12 @@ impl Run {
                     });
                     self.places.len().saturating_sub(1)
                 });
-                if let (Some(installed), Some(fixture)) = (self.places.get_mut(at), self.fixtures.get(app)) {
+                if let Some(installed) = self.places.get_mut(at) {
                     if app == 0 {
                         installed.counter = Some(place);
                     } else {
                         installed.relay = Some(place);
                     }
-                    self.judge.served.push((place.control(), fixture.hash.clone()));
                 }
             }
         }
@@ -657,7 +718,7 @@ impl Run {
     /// when no node took work in all that time.
     fn at_a_door(
         &mut self,
-        path: &str,
+        (method, path): (&str, &str),
         key: &str,
         (issuer, audience, subject): &(Issuer, String, String),
         body: &str,
@@ -674,14 +735,14 @@ impl Run {
             subject: subject.clone(),
             program: None,
         };
-        let heard = self.at_the_front(first, path, key, Some(&signer), body)?;
+        let heard = self.at_the_front(first, (method, path), key, Some(&signer), body)?;
         if let Some(answer) = heard.as_ref()
             && !front::done(answer)
             && !front::under_way(answer)
             && !front::unavailable(answer)
         {
             return Err(self.failed(format!(
-                "POST {path} was refused: {} {}",
+                "{method} {path} was refused: {} {}",
                 answer.status,
                 String::from_utf8_lossy(&answer.body)
             )));
@@ -689,20 +750,20 @@ impl Run {
         Ok(heard)
     }
 
-    /// One POST at a node's front, by production's shell loop, under its key: its first try at the node `first` names
-    /// if that node takes work, each try signed by its caller then, if it has one, and sent again under the same key
+    /// One request at a node's front, by production's shell loop, a POST under its key: its first try at the node `first`
+    /// names if that node takes work, each try signed by its caller then, if it has one, and sent again under the same key
     /// after a `503`, by the one client's rule for a write under a key (`client::Tries`), for as long as a node promises
     /// its caller of an ask. What it gives is the last try's answer, whatever it says, or none if no node took work in
     /// all that time. Every other request in flight at the fronts goes on meanwhile.
     fn at_the_front(
         &mut self,
         first: To,
-        path: &str,
+        (method, path): (&str, &str),
         key: &str,
         signer: Option<&Signer>,
         body: &str,
     ) -> Result<Option<temper_api::ApiAnswer>, Failure> {
-        let caller = self.a_caller(first, None, (path, key, signer, body));
+        let caller = self.a_caller(first, None, ((method, path), key, signer, body));
         self.until_over(caller)
     }
 
@@ -711,12 +772,13 @@ impl Run {
         &mut self,
         first: To,
         moves: Option<&str>,
-        (path, key, signer, body): (&str, &str, Option<&Signer>, &str),
+        ((method, path), key, signer, body): ((&str, &str), &str, Option<&Signer>, &str),
     ) -> u64 {
-        let (path, key, signer, body) = (path.to_owned(), key.to_owned(), signer.cloned(), body.to_owned());
+        let (method, path) = (method.to_owned(), path.to_owned());
+        let (key, signer, body) = (key.to_owned(), signer.cloned(), body.to_owned());
         let request = Box::new(move |now_ms: u64| {
             let credential = signer.as_ref().map(|signer| signer.signed(now_ms));
-            front::post(&path, &key, credential.as_deref(), &body)
+            front::request(&method, &path, &key, credential.as_deref(), &body)
         });
         let now_ms = self.sim.world().elapsed_ms();
         self.front.begin_tries(first, moves, request, now_ms)
@@ -802,7 +864,7 @@ impl Run {
     /// A caller's request, by the one client, its first try at this node's front, kept with how its last try ended.
     pub fn ask(&mut self, to: To, request: &Request) -> Result<Asked, Failure> {
         let (path, key, signer, body) = self.at_its_front(request)?;
-        let caller = self.a_caller(to, Some(&request.actor), (&path, &key, signer.as_ref(), &body));
+        let caller = self.a_caller(to, Some(&request.actor), (("POST", &path), &key, signer.as_ref(), &body));
         let answer = self.until_over(caller)?;
         self.the_callers(request, (caller, to), answer.as_ref())
     }
@@ -811,7 +873,7 @@ impl Run {
     /// was told is held to what its shell heard once it is over (`drive`), as `ask` holds it.
     pub fn begin(&mut self, to: To, request: &Request) -> Result<(), Failure> {
         let (path, key, signer, body) = self.at_its_front(request)?;
-        let caller = self.a_caller(to, Some(&request.actor), (&path, &key, signer.as_ref(), &body));
+        let caller = self.a_caller(to, Some(&request.actor), (("POST", &path), &key, signer.as_ref(), &body));
         self.flying.push((caller, request.clone(), to));
         Ok(())
     }
@@ -1170,8 +1232,8 @@ impl Run {
                 }
             }
             Kind::Schedule => self.steps(1)?,
-            Kind::Install => self.install_next(|is| !matches!(is, Install::Deploy(..)))?,
-            Kind::Deploy => self.install_next(|is| matches!(is, Install::Deploy(..)))?,
+            Kind::Install => self.install_next(|is| !matches!(is, Install::Deploy(..) | Install::Adopted(..)))?,
+            Kind::Deploy => self.install_next(|is| matches!(is, Install::Deploy(..) | Install::Adopted(..)))?,
         }
         Ok(())
     }
