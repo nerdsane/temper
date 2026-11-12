@@ -69,13 +69,9 @@ impl StatusHeard {
 
     #[must_use]
     pub fn look(&self, looked: u64, moved: &dyn Fn(&NodeHeard<'_>) -> bool) -> Option<u64> {
-        if self.heard > looked.saturating_add(1) {
-            return None;
-        }
-        if self.heard > looked && self.latest.as_ref().is_some_and(|one| moved(&one.as_heard())) {
-            return None;
-        }
-        Some(self.heard)
+        let missed = self.heard > looked.saturating_add(1);
+        let latest_moves = self.heard > looked && self.latest.as_ref().is_some_and(|one| moved(&one.as_heard()));
+        (!missed && !latest_moves).then_some(self.heard)
     }
 }
 
@@ -155,7 +151,6 @@ pub struct Pointing {
     nodes: Vec<NodeReport>,
     pointers: Vec<(String, u64)>,
     left: Vec<String>,
-    asking: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -301,33 +296,18 @@ pub fn heard(at: StatusAt, reply: Option<&[u8]>) -> Turn {
 }
 
 fn heard_pointer(mut pointing: Box<Pointing>, reply: Option<ControlReply>) -> Turn {
-    if let (Some(actors), Some(ControlReply::Pointer { position, .. })) = (pointing.asking.take(), reply) {
+    if let (Some(actors), Some(ControlReply::Pointer { position, .. })) = (pointing.left.pop(), reply) {
         pointing.pointers.push((actors, position));
     }
     next_pointer(pointing)
 }
 
-fn next_pointer(mut pointing: Box<Pointing>) -> Turn {
-    let Some(actors) = pointing.left.pop() else {
+fn next_pointer(pointing: Box<Pointing>) -> Turn {
+    let (Some(actors), Ok(body)) = (pointing.left.last(), ControlRequest::Pointer.to_bytes()) else {
         return answered(&pointing.reading, &pointing.nodes, &pointing.pointers);
     };
-    let Ok(body) = ControlRequest::Pointer.to_bytes() else {
-        return done(unavailable());
-    };
     let control = format!("{actors}{CONTROL_ACTOR}");
-    pointing.asking = Some(actors);
     status_ask(&control, body, StatusAt::Pointers(pointing))
-}
-
-fn read_apps(reading: &Reading) -> Vec<&ListedApp> {
-    match reading.asked.app {
-        Some(wanted) => reading.apps.iter().filter(|app| app.app == wanted).collect(),
-        None => reading.apps.iter().collect(),
-    }
-}
-
-fn held_by_none(actors: &str, nodes: &[NodeReport]) -> bool {
-    !nodes.iter().any(|node| holds_any_of(node, actors))
 }
 
 fn list_of(items: impl IntoIterator<Item = String>) -> String {
@@ -379,10 +359,7 @@ fn fields_of_status(
     nodes: &[NodeReport],
     pointers: &[(String, u64)],
 ) -> Result<Vec<(&'static str, String)>, ApiAnswer> {
-    let pointer_of = |app: &ListedApp| {
-        let named = pointers.iter().find(|(actors, _)| *actors == app.actors);
-        named.map(|(_, position)| *position)
-    };
+    let pointer_of = |app: &ListedApp| pointers.iter().find(|(actors, _)| *actors == app.actors).map(|(_, at)| *at);
     let read = |app: &ListedApp| app_fields(app, &reading_of(&app.actors, nodes, pointer_of(app)));
     if let Some(wanted) = reading.asked.app {
         return match reading.apps.iter().find(|app| app.app == wanted) {
@@ -426,17 +403,15 @@ fn waiting_on(reading: &Reading) -> Waiting {
 pub fn reported(reading: &Reading, nodes: &[NodeReport]) -> Turn {
     let mut nodes = nodes.to_vec();
     nodes.sort_by_key(|node| node.node);
-    let left = read_apps(reading)
-        .into_iter()
-        .filter(|app| held_by_none(&app.actors, &nodes))
-        .map(|app| app.actors.clone())
-        .collect();
+    let read = |app: &&ListedApp| reading.asked.app.is_none_or(|wanted| app.app == wanted);
+    let held_by_none = |app: &&ListedApp| !nodes.iter().any(|node| holds_any_of(node, &app.actors));
+    let left = reading.apps.iter().filter(read).filter(held_by_none).map(|app| app.actors.clone());
+    let left = left.collect();
     next_pointer(Box::new(Pointing {
         reading: Box::new(reading.clone()),
         nodes,
         pointers: Vec::new(),
         left,
-        asking: None,
     }))
 }
 
