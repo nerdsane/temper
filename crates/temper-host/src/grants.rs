@@ -28,9 +28,9 @@ use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use temper_kernel::Row;
 use temper_kernel::control::{CONTROL_ACTOR, ControlReply};
 use temper_kernel::grants::{AdoptedGrants, FollowedGrants, HeldGrants};
-use temper_kernel::Row;
 use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap, mint_running};
 use temper_kernel::served::HeldBundle;
 
