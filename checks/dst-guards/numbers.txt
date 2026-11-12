@@ -1189,7 +1189,7 @@ scenarios/suite/storm.rs STEPS [40,80,160] | new: storm draw (decision 189): how
 scenarios/suite/storm.rs TENANTS [2,3] | new: storm draw (decision 189): how many tenants a seed's cluster serves
 scenarios/suite/storm.rs of.nodes (1..=count).collect() | new: storm draw: nodes 1 to the count a seed draws from NODES
 scenarios/suite/storm.rs of.steps shorthand:steps | new: storm draw: the length a seed draws from STEPS
-scenarios/suite/storm.rs start.nodes swarm.nodes.clone() | new: storm draw: the swarm's nodes, as Swarm::of drew them
+scenarios/suite/storm.rs start_holding.nodes swarm.nodes.clone() | new: storm draw: the swarm's nodes, as Swarm::of drew them (in Run::start_holding since a written schedule may hold an app of its own there; Run::start is it with none)
 scenarios/tenant/platform-logs-and-apps/a_decision_names_the_positions_it_read.rs options.rates vec![(FaultKind::CrashRestart,40),(FaultKind::Takeover,40)] | base
 scenarios/tenant/platform-logs-and-apps/a_decision_names_the_positions_it_read.rs options.steps LOOK_STEPS | base
 scenarios/tenant/platform-logs-and-apps/a_delete_destroys_each_key_once.rs options.steps LOOK_STEPS | base

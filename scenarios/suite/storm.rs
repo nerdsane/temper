@@ -145,9 +145,19 @@ pub struct Judge {
     pub apps: Vec<(String, App)>,
     /// Each app's control actor, by its runtime name, with the hash of the bundle its app was loaded under there.
     pub served: Vec<(String, String)>,
+    /// Every event since a written schedule began to listen, in order, each with the transition it came at: what an
+    /// observer of the nodes' network and reports heard, for that schedule's own judging. `None` while none listens.
+    pub listened: Option<Vec<(usize, Event)>>,
 }
 
 impl Scenario for Judge {
+    fn heard(&mut self, event: &Event, world: &World<'_>) -> Result<(), String> {
+        if let Some(listened) = self.listened.as_mut() {
+            listened.push((world.transition(), event.clone()));
+        }
+        Ok(())
+    }
+
     fn across_nodes(&mut self, world: &World<'_>) -> Result<(), String> {
         let seen = Observed::of(
             world,
@@ -205,6 +215,12 @@ pub struct Run {
 impl Run {
     /// The seed's cluster up, holding the storm's apps.
     pub fn start(seed: u64) -> Result<Self, Ending> {
+        Self::start_holding(seed, vec![])
+    }
+
+    /// The seed's cluster up, holding the storm's apps and also each of these at its place, as each node is started with
+    /// every app's bundles: a written schedule's own app, which the storm's mix never asks of.
+    pub fn start_holding(seed: u64, more: Vec<(Place, apps::Loaded)>) -> Result<Self, Ending> {
         let swarm = Swarm::of(seed);
         let refused = |why: String| Ending::failed(String::new(), why);
         let (counter, relay) = (apps::counter().map_err(refused)?, apps::relay().map_err(refused)?);
@@ -217,6 +233,12 @@ impl Run {
             served.push((tenant.counter.control(), counter.hash.clone()));
             served.push((tenant.relay.control(), relay.hash.clone()));
         }
+        let mut loaded = vec![(counter.hash, counter.app), (relay.hash, relay.app)];
+        for (place, app) in more {
+            held.push((place.control(), app.bundle));
+            served.push((place.control(), app.hash.clone()));
+            loaded.push((app.hash, app.app));
+        }
         let options = Options {
             nodes: swarm.nodes.clone(),
             apps: held,
@@ -227,8 +249,9 @@ impl Run {
             heard: vec![],
             asking: None,
             actors: vec![],
-            apps: vec![(counter.hash, counter.app), (relay.hash, relay.app)],
+            apps: loaded,
             served,
+            listened: None,
         };
         let sim = Sim::<ServedMachine>::start(seed, options, &mut judge)
             .map_err(|failure| Ending::failed(failure.trace, failure.message))?;
