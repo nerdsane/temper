@@ -488,12 +488,15 @@ impl Future for Until {
     }
 }
 
+/// A vault's carry-out under way, as `NodeVault::carrying` gives it.
+type CarriedOut = Pin<Box<dyn Future<Output = bool>>>;
+
 /// A shell's carry-out on its node's vault, under way: over, not carried out, once the node's life that kept that
 /// vault has ended, the time a node promises an ask has passed, or the run, asked for a transition, took none.
 struct Carrying {
     book: Rc<RefCell<Book>>,
     node: u64,
-    carrying: Option<(NodeVault, Pin<Box<dyn Future<Output = bool>>>)>,
+    carrying: Option<(NodeVault, CarriedOut)>,
     until_ms: u64,
     stalls: u64,
 }
@@ -505,12 +508,16 @@ impl Future for Carrying {
         let Some((kept, carrying)) = this.carrying.as_mut() else {
             return Poll::Ready(false);
         };
+        // The life that kept the vault is looked at first: its work dies with it, whatever was under way.
+        let book = this.book.borrow();
+        let still = book.vaults.iter().any(|(node, now)| *node == this.node && now.is(kept));
+        if !still {
+            return Poll::Ready(false);
+        }
         if let Poll::Ready(carried) = carrying.as_mut().poll(context) {
             return Poll::Ready(carried);
         }
-        let book = this.book.borrow();
-        let still = book.vaults.iter().any(|(node, now)| *node == this.node && now.is(kept));
-        if !still || book.elapsed_ms >= this.until_ms || book.stalls > this.stalls {
+        if book.elapsed_ms >= this.until_ms || book.stalls > this.stalls {
             return Poll::Ready(false);
         }
         Poll::Pending
@@ -582,7 +589,7 @@ impl ShellsNode for OnNode {
     fn hold_until(&self, _moved: &dyn Fn(&NodeHeard<'_>) -> bool) -> impl Future<Output = ()> {
         core::future::ready(())
     }
-    fn say(&self, _said: &str) {}
+    fn heard_no_verdict(&self, _asked: &Admitting, _hash: &str) {}
     fn heard_a_move(&self, _actor: &str, _ended: CallEnded<'_>) {}
 }
 
