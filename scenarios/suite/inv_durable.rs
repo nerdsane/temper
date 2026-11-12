@@ -21,7 +21,7 @@ use temper_kernel::commit::{MoveReply, RefusedFor};
 use temper_kernel::outcome::{ReadOutcome, ReadRequest};
 use temper_sim::Event;
 
-use super::invariant::{Broken, Heard, Invariant, Observed, SpecId};
+use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId};
 
 #[derive(Debug, Default)]
 pub struct LaterAnswersSeeAReceipt;
@@ -34,6 +34,17 @@ impl Invariant for LaterAnswersSeeAReceipt {
         &[]
     }
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
+        self.judge(seen)
+    }
+    /// What the client heard after the storm's last step, through the run's end, is held to the same rules.
+    fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
+        self.judge(seen)
+    }
+}
+
+impl LaterAnswersSeeAReceipt {
+    /// Every answer the client has heard, in order, held to every receipt heard before it.
+    fn judge(&self, seen: &dyn Sees) -> Result<(), Broken> {
         let broken = |what: String| Broken {
             invariant: self.name(),
             what,
