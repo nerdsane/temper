@@ -89,6 +89,14 @@ rule B (a refused or failed write committed nothing, S-COMMIT-02) reads the clie
 HTTP answers to control and platform writes are not among them. That is the storm's next step (front-moves: the front's
 answers as the client's), after which rule B can judge them.
 
+## A give of a grant its holder holds was written again (DST-FINDINGS 204)
+
+The grant step holds each give and take to what the front told the platform before. A give of an approver its holder
+already holds is answered 200 and written as a second row, where SPEC's reading of S-POLICY-03 (decision 157) says it
+changes nothing and is refused as no change. Seed 40 at 27b9e2383 on `work/dstp-B-suite-grants-2` fails so at
+transition 13084 (run/logs/dstp-B/grants-green-40-63.log in the records); the full run at the landed commit gives the
+rest.
+
 ## The written schedules' placement (a2-placement's)
 
 At seed 1 both schedules install their counter in their setup's first try and then fail to place their race: "in 3

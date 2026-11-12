@@ -1079,6 +1079,15 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** production's shell (`crates/temper-api`), which asks the cluster log and the tenant's platform log before a move's record; and how a node's listener holds its callers while it isn't ready (`Sim::held_at_its_node`, after temper-api's `not_ready`).
 - **Not fixed:** for Sesh to judge (the lead, 12 November): whether a node may answer a move from what it last heard of the cluster log, or the storm's callers should spread their requests. The storm keeps the seeds it fails, in `scenarios/suite/RED.md`'s "The storm committed nothing"; nothing in the storm steps around them.
 
+## 204. A give of a grant its holder already holds was written as a second row and answered 200, where SPEC's reading says it changes nothing and is refused
+
+- **Scenario:** the suite's storm, `a_storm_holds_every_invariant`, on `work/dstp-B-suite-grants-2` (B's grant step: the platform gives and takes an approver, or an undeclared role, through the front), seed 40 at transition 13084: `POST /tenants/<t>/apps/<a>/grants {"issuer":..,"subject":"person-1-of-<t>","approver":true}` was told 200 at a position, where the front had told the platform before that person 1 held that approver grant.
+- **Found at:** 27b9e2383 on that branch, over main 393cb08de, at opt-level 0 on ws-10 (trace 5791c42549315103; run/logs/dstp-B/grants-green-40-63.log in the records). The code it meets is main's.
+- **Found by:** (b) DST, with no fault needed: two gives of one approver grant to one person, the first told 200. The grant step's review (run/reviews/work-dstp-B-suite-grants-2-d73f35adf.md) read it in the code first: `give` in crates/temper-kernel/src/control.rs asks `refuses_giving`, which refuses only an erased holder or a grant the bundle can't give, and never whether the holder holds the grant already.
+- **Wrong:** S-POLICY-03, as Sesh read it (decision 157, from the `grants` model): "giving a grant its holder already holds changes nothing and is refused as no change, rather than written as a second row". The kernel writes the second row and the platform is told the grant was given.
+- **Where:** our code: `give` and `refuses_giving` in crates/temper-kernel/src/control.rs; and temper-api's grants routes, whose outcomes (`GRANT_OUTCOMES`) name no refusal for no change, so the API has no answer to give for it yet.
+- **Not fixed:** the kernel's owner's (a refusal for a grant already held, and its typed outcome through temper-api). The storm keeps failing the seeds that reach it, named in `scenarios/suite/RED.md`; nothing in the storm steps around it.
+
 # Part 2: bugs in the DST harness itself
 
 ## 200. The simulator let the run's clock stand in for the wall clock of a node with no process
