@@ -68,6 +68,8 @@ module keyed {
   pure val statements: List[Statement] = [
     { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Job", moves: ["ask", "took", "call_failed", "call_refused"] }), when: Always },
     { decide: Permit, who: CallerPerson, what: ReadsOf({ record: "Job", fields: AllFields }), when: Always },
+    // A person writes the app's own key, which its bundle binds to its destination (S-DOOR-03, S-DOOR-10).
+    { decide: Permit, who: CallerPerson, what: ChangesOfApp(AppWriteVaultKey), when: Always },
   ]
   // temper:generated begin
   // temper:generated end
