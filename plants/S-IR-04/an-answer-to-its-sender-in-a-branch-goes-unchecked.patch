@@ -1,4 +1,5 @@
 check: 49-ir-vocabulary
+line: ir-vocabulary: a message's receiver that answers its sender, held in a branch, by an action of another type was admitted
 why: S-IR-04: the answer-type test sees the sender only as a message's whole receiver, so an answer to the sender held in a branch runs an action of another type and loads, naming an action its sender has none of (decision 191 (j)).
 
 diff --git a/crates/temper-check/src/loader_checks.rs b/crates/temper-check/src/loader_checks.rs

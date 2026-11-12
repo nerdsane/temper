@@ -1,4 +1,5 @@
 check: 49-quint-sample-texts
+line: scenarios/kernel/quint-apps/texts/fuses.rs differs from scenarios/kernel/quint-apps/texts/fuses.qnt
 why: S-IR-02: a sample's const says something its .qnt file does not, so what Quint's tools read is not what the machine runs. The scenarios still compile.
 
 diff --git a/scenarios/kernel/quint-apps/texts/fuses.rs b/scenarios/kernel/quint-apps/texts/fuses.rs

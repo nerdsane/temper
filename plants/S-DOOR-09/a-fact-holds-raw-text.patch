@@ -1,4 +1,5 @@
 check: 44-secret-type
+line: crates/temper-kernel/src/facts.rs: Fact holds `String`, and no fact holds text past its type
 why: S-DOOR-09: a fact gains a form that holds a caller's `String`, so text goes in a commit past every type.
 
 diff --git a/crates/temper-kernel/src/facts.rs b/crates/temper-kernel/src/facts.rs

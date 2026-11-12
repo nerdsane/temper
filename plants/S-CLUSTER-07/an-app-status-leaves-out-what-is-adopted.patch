@@ -1,4 +1,5 @@
 check: 44-serve-status
+line: the platform's waiter did not hear that every node had adopted the deploy
 why: S-CLUSTER-07: an app's status answer leaves out adopted_through, how far every node holding its actors has adopted its deploys, so the platform waiting on a deploy with ?after= is never told the deploy is everywhere.
 
 diff --git a/crates/temper-api/src/status.rs b/crates/temper-api/src/status.rs

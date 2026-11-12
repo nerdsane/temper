@@ -1,4 +1,5 @@
 check: 44-admission-out-of-serve
+line: serve's program names temper_io::write_text, which is no declared input
 why: C-15: decision 99 let serve name the I/O crate's listen, and that is all it gained: the serving program writing its own store, which only admission may, must still fail. It can read the store and can't write it.
 
 diff --git a/crates/temper-serve/src/bin/temper-serve.rs b/crates/temper-serve/src/bin/temper-serve.rs

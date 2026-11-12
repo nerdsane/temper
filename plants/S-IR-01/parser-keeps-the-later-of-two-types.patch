@@ -1,4 +1,5 @@
 check: 49-quint-parser
+line: module m { type T = Set[()] type T = Set[{ a: str }] }
 why: S-IR-01, the variant of a template pasted with no prefix, in the parser: of two type definitions of one name in a module it keeps only the later, so a pasted Member takes the place of the app's own Member and the loader never sees the duplicate it must refuse. Quint's parser keeps both, so our parser must too.
 
 diff --git a/crates/temper-quint-parser/src/parser.rs b/crates/temper-quint-parser/src/parser.rs

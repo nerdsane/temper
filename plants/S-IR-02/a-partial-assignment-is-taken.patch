@@ -1,4 +1,5 @@
 check: 49-quint-skin
+line: quint-skin: a spec with one assignment dropped in its marked part is accepted
 why: S-IR-02: the entry's variant: a partial assignment is accepted, which Quint typechecks and its simulator drops. The loader compares a spec's generated part leaving its assignments out, so an action that assigns one table of two is taken.
 
 diff --git a/crates/temper-quint/src/lib.rs b/crates/temper-quint/src/lib.rs
