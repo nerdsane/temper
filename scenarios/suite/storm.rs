@@ -175,12 +175,11 @@ impl Scenario for Judge {
     }
 }
 
-/// What a storm made through the front for one tenant: the tenant and its platform log as its answer named them, the
+/// What a storm made through the front for one tenant: the tenant as its answer named it (which names its platform log too), the
 /// issuer it binds to it that signs its people in, and each app made in it, by the storm's app it is and its id.
 #[derive(Clone, Debug)]
 pub struct Made {
     pub tenant: String,
-    pub log: String,
     pub issuer: Issuer,
     pub apps: Vec<(usize, String)>,
 }
@@ -344,12 +343,6 @@ impl Run {
         Ok(run)
     }
 
-    /// The run's clock.
-    #[must_use]
-    pub fn now_ms(&self) -> u64 {
-        self.sim.world().elapsed_ms()
-    }
-
     /// The install path, each of its requests tried once, in its order, under the seed's faults: the platform makes each
     /// of the storm's tenants and binds its issuer, and one of that tenant's people makes each of the storm's apps in it
     /// and proposes its bundle. What a fault keeps from going through stays to be drawn again (`Kind::Install`,
@@ -453,13 +446,12 @@ impl Run {
     fn made_by(&mut self, is: Install, answer: &temper_api::ApiAnswer) -> Result<(), Failure> {
         match is {
             Install::Tenant => {
-                let (Some(tenant), Some(log)) = (front::said(answer, "tenant"), front::said(answer, "log")) else {
+                let (Some(tenant), Some(_)) = (front::said(answer, "tenant"), front::said(answer, "log")) else {
                     return Err(self.failed(format!("a made tenant's answer names no tenant or log: {answer:?}")));
                 };
                 let issuer = Issuer::drawn(self.swarm.seed, &format!("https://t{tenant}.example/site"), 1);
                 self.made.push(Made {
                     tenant,
-                    log,
                     issuer,
                     apps: vec![],
                 });
