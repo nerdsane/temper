@@ -777,6 +777,7 @@ fn show_reply(reply: &MoveReply, turn: &dyn Fn(&str) -> String) -> String {
         MoveReply::Applied { position } => format!("applied at {position}"),
         MoveReply::Replayed { position } => format!("replayed {position}"),
         MoveReply::Refused { reason } => format!("refused {}", show_refusal(reason, turn)),
+        MoveReply::BeforeItsKey { why } => format!("before its key: {why}"),
     }
 }
 
