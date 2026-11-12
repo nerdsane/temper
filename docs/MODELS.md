@@ -169,7 +169,7 @@ A model is a design. These are the only ways the program is held to one, and mos
 | A scenario named for the rule | `checks/models-of-the-rest/ties.txt` names the scenario on `main` that holds a rule, and `79` fails if either name stops standing | 14 rules of the new models | The check reads names, and what's in the scenario is the reader's |
 | Named in the README | The README names the code each rule stands for, on `main` or on the branch that brings it | All the new ones | Only a reader can check it |
 
-So `log`, eleven rules of `board`, eleven of `policy-first`, six of `grants`, two of `stream` and five of `platform` are walked against the program, and each new model's README says what it has and what it leaves out. Every walk `docs/MODELS.md` named as worth writing on 9 November is written. What's left untied waits on code that isn't on `main`.
+So `log`, eleven rules of `board`, eleven of `policy-first`, three of `grants-held` (the deleted `grants` had six), two of `stream` and five of `platform` are walked against the program, and each new model's README says what it has and what it leaves out. Every walk `docs/MODELS.md` named as worth writing on 9 November is written. What's left untied waits on code that isn't on `main`.
 
 Of the new models' rules (184 in all, with `module-review-held`'s 12), 35 are walked (`walks.txt`) and 20 have a scenario named (`ties.txt`), with 16 of them in both, so 39 are tied to the program in one of those two ways. The rest have none, most because their code isn't on `main` yet: each README says which unit brings it. **That's the biggest gap on this page**, and only those units close it.
 

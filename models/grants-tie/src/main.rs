@@ -40,7 +40,7 @@ use temper_policy::CedarDoors;
 /// many to try each caller's refusals; a node's goes on reading and hearing. Each serves content 1 only: a deploy is three
 /// commits on the machine (propose, end admission, deploy) and one entry in the model, so `two-versions` isn't walked, and
 /// `board-tie` walks the pointer.
-const SIZES: [(&str, u64); 5] = [("default", 3_000), ("long", 3_000), ("second", 3_000), ("lost-tail", 400), ("adoption", 400)];
+const SIZES: [(&str, u64); 5] = [("default", 3_600), ("long", 3_600), ("second", 3_600), ("lost-tail", 400), ("adoption", 400)];
 const LONGEST_WALK: usize = 40;
 const TENANT: u128 = 7;
 const APP: u128 = 1;
@@ -679,7 +679,7 @@ fn main() -> ExitCode {
     let floors = [
         (refused, 5_400),
         (roles_given, 8_200),
-        (roles_taken, 2_600),
+        (roles_taken, 2_900),
         (owner_passed_on, 1_400),
         (platform_gave, 4_000),
         (refused_by_the_version, 4_500),
