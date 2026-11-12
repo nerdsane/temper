@@ -1909,7 +1909,9 @@ impl History {
                 let ran: Vec<&&DstLine> = lines.iter().filter(|l| l.ran(seed) || failed(l, seed)).collect();
                 if ran.iter().any(|l| failed(l, seed)) {
                     let mismatch = ran.iter().any(|l| l.mismatch.contains(&seed));
-                    let other = ran.iter().any(|l| l.assertion.contains(&seed) || l.crash.contains(&seed));
+                    let other = ran
+                        .iter()
+                        .any(|l| l.assertion.contains(&seed) || l.crash.contains(&seed));
                     if (mismatch && !compared) || (other && !fresh) {
                         return Some((*at, false));
                     }
