@@ -345,10 +345,7 @@ pub fn judged(
             format!("it failed, but {invariant} is not what broke: {detail}"),
         ),
         (1, None, Some(line)) if lines.iter().any(|l| says(l, line)) => ("caught", detail),
-        (1, None, Some(line)) => (
-            "missed",
-            format!("it failed, but not on its line {line:?}: {detail}"),
-        ),
+        (1, None, Some(line)) => ("missed", format!("it failed, but not on its line {line:?}: {detail}")),
         (0, _, _) => ("missed", "the check passes with the bug in".to_string()),
         _ => ("error", format!("exit {code}, not an assertion: {detail}")),
     }
@@ -510,22 +507,110 @@ fn line_cases() -> (usize, Vec<String>) {
     let not_a_seed = "a_storm_holds_every_invariant: two holders at position 7";
     let judged_cases: [LineCase<'_>; 9] = [
         ("the check fails on its line", script, false, line, 1, its_own, "caught"),
-        ("the check fails on another line than its own", script, false, line, 1, another, "missed"),
-        ("its line is only on a line the check calls ok", script, false, line, 1, "Verus trust escape: ok", "missed"),
-        ("the check passes, saying its line", script, false, line, 0, its_own, "missed"),
-        ("the check crashes on its line", script, false, line, 2, its_own, "error"),
-        ("a scenario's failed seed says its line", storm, true, "two holders", 1, at_seed, "caught"),
-        ("a scenario fails on another line than its own", storm, true, "a gap", 1, at_seed, "missed"),
-        ("only a crashed seed's text holds its line", storm, true, "two holders", 1, crashed, "missed"),
-        ("its line is a scenario's, but no failed seed's", storm, true, "two holders", 1, not_a_seed, "missed"),
+        (
+            "the check fails on another line than its own",
+            script,
+            false,
+            line,
+            1,
+            another,
+            "missed",
+        ),
+        (
+            "its line is only on a line the check calls ok",
+            script,
+            false,
+            line,
+            1,
+            "Verus trust escape: ok",
+            "missed",
+        ),
+        (
+            "the check passes, saying its line",
+            script,
+            false,
+            line,
+            0,
+            its_own,
+            "missed",
+        ),
+        (
+            "the check crashes on its line",
+            script,
+            false,
+            line,
+            2,
+            its_own,
+            "error",
+        ),
+        (
+            "a scenario's failed seed says its line",
+            storm,
+            true,
+            "two holders",
+            1,
+            at_seed,
+            "caught",
+        ),
+        (
+            "a scenario fails on another line than its own",
+            storm,
+            true,
+            "a gap",
+            1,
+            at_seed,
+            "missed",
+        ),
+        (
+            "only a crashed seed's text holds its line",
+            storm,
+            true,
+            "two holders",
+            1,
+            crashed,
+            "missed",
+        ),
+        (
+            "its line is a scenario's, but no failed seed's",
+            storm,
+            true,
+            "two holders",
+            1,
+            not_a_seed,
+            "missed",
+        ),
     ];
     let added = "+ignore!(Tracked::assume_new());";
     let fit_cases: [FitCase<'_>; 5] = [
         ("its line is said only with the plant", None, "", added, false),
-        ("its check says its line without the plant too", None, its_own, added, true),
-        ("its line is text the patch adds", None, "", "+// a Verus trust escape here", true),
-        ("its line is in what the patch takes out", None, "", "-// a Verus trust escape here", false),
-        ("it names an invariant and a line", Some("one_holder_at_a_position"), "", added, true),
+        (
+            "its check says its line without the plant too",
+            None,
+            its_own,
+            added,
+            true,
+        ),
+        (
+            "its line is text the patch adds",
+            None,
+            "",
+            "+// a Verus trust escape here",
+            true,
+        ),
+        (
+            "its line is in what the patch takes out",
+            None,
+            "",
+            "-// a Verus trust escape here",
+            false,
+        ),
+        (
+            "it names an invariant and a line",
+            Some("one_holder_at_a_position"),
+            "",
+            added,
+            true,
+        ),
     ];
     let mut broken = vec![];
     for (what, check, scenario, line, code, text, want) in judged_cases {
@@ -548,7 +633,11 @@ fn line_cases() -> (usize, Vec<String>) {
         };
         let got = unfit_line(&plant, said_clean, patch).is_some();
         if got != refused {
-            let (want, was) = if refused { ("refused", "run") } else { ("run", "refused") };
+            let (want, was) = if refused {
+                ("refused", "run")
+            } else {
+                ("run", "refused")
+            };
             broken.push(format!(
                 "the plant runner's rules: when {what}, a plant must be {want}, and was {was}"
             ));
