@@ -264,8 +264,7 @@ impl Bench {
             return Ok(("error", why));
         };
         let patch = fs::read_to_string(self.worktree.join(&plant.file)).unwrap_or_default();
-        let scenario = !self.is_script(&plant.check);
-        if let Some(why) = unfit_line(plant, scenario, said_clean, &patch) {
+        if let Some(why) = unfit_line(plant, said_clean, &patch) {
             return Ok(("error", why));
         }
         self.reset()?;
@@ -295,17 +294,16 @@ impl Bench {
         if tree_hash(&self.worktree)? != tree {
             return Ok(("error", "the tree changed while the plant built or ran".to_string()));
         }
-        Ok(judged(&plant.check, plant.invariant.as_deref(), plant.line.as_deref(), code, &text))
+        let scenario = !self.is_script(&plant.check);
+        let (invariant, line) = (plant.invariant.as_deref(), plant.line.as_deref());
+        Ok(judged(&plant.check, scenario, invariant, line, code, &text))
     }
 }
 
-pub fn unfit_line(plant: &Plant, scenario: bool, said_clean: &str, patch: &str) -> Option<String> {
+pub fn unfit_line(plant: &Plant, said_clean: &str, patch: &str) -> Option<String> {
     let line = plant.line.as_deref()?;
     if plant.invariant.is_some() {
         return Some("it names both an invariant and a line, and only one judges it".to_string());
-    }
-    if scenario {
-        return Some(format!("a plant against the scenario {} names its invariant, not a line", plant.check));
     }
     if said_clean.lines().any(|l| l.contains(line)) {
         return Some(format!(
@@ -324,6 +322,7 @@ pub fn unfit_line(plant: &Plant, scenario: bool, said_clean: &str, patch: &str) 
 
 pub fn judged(
     check: &str,
+    scenario: bool,
     invariant: Option<&str>,
     line: Option<&str>,
     code: i32,
@@ -331,6 +330,13 @@ pub fn judged(
 ) -> (&'static str, String) {
     let lines: Vec<&str> = text.lines().filter(|l| !l.ends_with(": ok")).collect();
     let detail = lines.join(" | ");
+    let says = |l: &&str, line: &str| {
+        if scenario {
+            failed_seed(l, check).is_some_and(|said| said.contains(line))
+        } else {
+            l.contains(line)
+        }
+    };
     match (code, invariant, line) {
         (1, None, None) => ("caught", format!("on exit 1 alone, as it names no line: {detail}")),
         (1, Some(invariant), _) if lines.iter().any(|l| broke(l, check, invariant)) => ("caught", detail),
@@ -338,7 +344,7 @@ pub fn judged(
             "missed",
             format!("it failed, but {invariant} is not what broke: {detail}"),
         ),
-        (1, None, Some(line)) if lines.iter().any(|l| l.contains(line)) => ("caught", detail),
+        (1, None, Some(line)) if lines.iter().any(|l| says(l, line)) => ("caught", detail),
         (1, None, Some(line)) => (
             "missed",
             format!("it failed, but not on its line {line:?}: {detail}"),
@@ -348,20 +354,18 @@ pub fn judged(
     }
 }
 
-fn broke(line: &str, check: &str, invariant: &str) -> bool {
-    let Some(rest) = line.strip_prefix(&format!("{check} seed ")) else {
-        return false;
-    };
-    let Some((seed, rest)) = rest.split_once(" trace ") else {
-        return false;
-    };
-    let Some((hash, said)) = rest.split_once(" FAILED: ") else {
-        return false;
-    };
+fn failed_seed<'a>(line: &'a str, check: &str) -> Option<&'a str> {
+    let rest = line.strip_prefix(&format!("{check} seed "))?;
+    let (seed, rest) = rest.split_once(" trace ")?;
+    let (hash, said) = rest.split_once(" FAILED: ")?;
     let digits = !seed.is_empty() && seed.bytes().all(|b| b.is_ascii_digit());
-    if !digits || hash.is_empty() || hash.contains(' ') {
+    (digits && !hash.is_empty() && !hash.contains(' ')).then_some(said)
+}
+
+fn broke(line: &str, check: &str, invariant: &str) -> bool {
+    let Some(said) = failed_seed(line, check) else {
         return false;
-    }
+    };
     let after_transition = said.strip_prefix("transition ").and_then(|t| {
         let (number, tail) = t.split_once(": ")?;
         (!number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())).then_some(tail)
@@ -479,7 +483,7 @@ pub fn judged_cases() -> (usize, Vec<String>) {
     ];
     let mut broken = vec![];
     for (what, check, invariant, code, text, want) in cases {
-        let (got, _) = judged(check, invariant, None, code, text);
+        let (got, _) = judged(check, true, invariant, None, code, text);
         if got != want {
             broken.push(format!(
                 "the plant runner's rules: when {what}, a plant must be {want}, and was {got}"
@@ -491,39 +495,48 @@ pub fn judged_cases() -> (usize, Vec<String>) {
     (cases.len() + line_cases, broken)
 }
 
-type LineCase<'a> = (&'a str, i32, &'a str, &'a str);
-type FitCase<'a> = (&'a str, Option<&'a str>, bool, &'a str, &'a str, bool);
+type LineCase<'a> = (&'a str, &'a str, bool, &'a str, i32, &'a str, &'a str);
+type FitCase<'a> = (&'a str, Option<&'a str>, &'a str, &'a str, bool);
 
 fn line_cases() -> (usize, Vec<String>) {
     let line = "Verus trust escape";
     let its_own = "kernel: crates/temper-step/src/lib.rs: Verus trust escape assume_new";
     let another = "kernel: crates/temper-step/src/lib.rs: \"pré\": non-ASCII outside a literal";
-    let judged_cases: [LineCase<'_>; 5] = [
-        ("the check fails on its line", 1, its_own, "caught"),
-        ("the check fails on another line than its own", 1, another, "missed"),
-        ("its line is only on a line the check calls ok", 1, "Verus trust escape: ok", "missed"),
-        ("the check passes, saying its line", 0, its_own, "missed"),
-        ("the check crashes on its line", 2, its_own, "error"),
+    let script = "42-no-escapes";
+    let storm = "a_storm_holds_every_invariant";
+    let at_seed = "a_storm_holds_every_invariant seed 3 trace h FAILED: transition 41: two holders at position 7";
+    let crashed = "a_storm_holds_every_invariant seed 2 CRASHED, which is not red: exit 1 with no failed assertion: \
+                   x trace h FAILED: two holders at position 7";
+    let not_a_seed = "a_storm_holds_every_invariant: two holders at position 7";
+    let judged_cases: [LineCase<'_>; 9] = [
+        ("the check fails on its line", script, false, line, 1, its_own, "caught"),
+        ("the check fails on another line than its own", script, false, line, 1, another, "missed"),
+        ("its line is only on a line the check calls ok", script, false, line, 1, "Verus trust escape: ok", "missed"),
+        ("the check passes, saying its line", script, false, line, 0, its_own, "missed"),
+        ("the check crashes on its line", script, false, line, 2, its_own, "error"),
+        ("a scenario's failed seed says its line", storm, true, "two holders", 1, at_seed, "caught"),
+        ("a scenario fails on another line than its own", storm, true, "a gap", 1, at_seed, "missed"),
+        ("only a crashed seed's text holds its line", storm, true, "two holders", 1, crashed, "missed"),
+        ("its line is a scenario's, but no failed seed's", storm, true, "two holders", 1, not_a_seed, "missed"),
     ];
     let added = "+ignore!(Tracked::assume_new());";
-    let fit_cases: [FitCase<'_>; 6] = [
-        ("its line is said only with the plant", None, false, "", added, false),
-        ("its check says its line without the plant too", None, false, its_own, added, true),
-        ("its line is text the patch adds", None, false, "", "+// a Verus trust escape here", true),
-        ("its line is in what the patch takes out", None, false, "", "-// a Verus trust escape here", false),
-        ("it names an invariant and a line", Some("one_holder_at_a_position"), false, "", added, true),
-        ("it names a line against a scenario", None, true, "", added, true),
+    let fit_cases: [FitCase<'_>; 5] = [
+        ("its line is said only with the plant", None, "", added, false),
+        ("its check says its line without the plant too", None, its_own, added, true),
+        ("its line is text the patch adds", None, "", "+// a Verus trust escape here", true),
+        ("its line is in what the patch takes out", None, "", "-// a Verus trust escape here", false),
+        ("it names an invariant and a line", Some("one_holder_at_a_position"), "", added, true),
     ];
     let mut broken = vec![];
-    for (what, code, text, want) in judged_cases {
-        let (got, _) = judged("42-no-escapes", None, Some(line), code, text);
+    for (what, check, scenario, line, code, text, want) in judged_cases {
+        let (got, _) = judged(check, scenario, None, Some(line), code, text);
         if got != want {
             broken.push(format!(
                 "the plant runner's rules: when {what}, a plant must be {want}, and was {got}"
             ));
         }
     }
-    for (what, invariant, scenario, said_clean, patch, refused) in fit_cases {
+    for (what, invariant, said_clean, patch, refused) in fit_cases {
         let plant = Plant {
             id: "C-16".to_string(),
             name: "a-plant".to_string(),
@@ -533,7 +546,7 @@ fn line_cases() -> (usize, Vec<String>) {
             line: Some(line.to_string()),
             by: None,
         };
-        let got = unfit_line(&plant, scenario, said_clean, patch).is_some();
+        let got = unfit_line(&plant, said_clean, patch).is_some();
         if got != refused {
             let (want, was) = if refused { ("refused", "run") } else { ("run", "refused") };
             broken.push(format!(
