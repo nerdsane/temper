@@ -17,7 +17,7 @@ index 8671ab10c..4276fdf7a 100644
  
  [lints]
 diff --git a/crates/temper-admission/src/lib.rs b/crates/temper-admission/src/lib.rs
-index b806ff7d8..a55b58b61 100644
+index 0b04ae884..66af3a911 100644
 --- a/crates/temper-admission/src/lib.rs
 +++ b/crates/temper-admission/src/lib.rs
 @@ -5,6 +5,7 @@
@@ -27,7 +27,7 @@ index b806ff7d8..a55b58b61 100644
 +pub mod mock_txn;
  pub mod modules;
  pub mod mutation;
- pub mod proof_budget;
+ pub mod opaque_std;
 diff --git a/crates/temper-admission/src/mock_txn.rs b/crates/temper-admission/src/mock_txn.rs
 new file mode 100644
 index 000000000..691c39fe4
