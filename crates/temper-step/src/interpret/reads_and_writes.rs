@@ -187,7 +187,7 @@ pub fn follow_on_exprs(follow_on: &FollowOn) -> Vec<&Expr> {
             all
         }
         FollowOn::Make { id, input, .. } => {
-            let mut all = Vec::from([id]);
+            let mut all: Vec<&Expr> = id.iter().collect();
             all.extend(input.iter().map(|(_, value)| value));
             all
         }

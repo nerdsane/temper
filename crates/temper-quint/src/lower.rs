@@ -212,6 +212,58 @@ impl<'p, 'a> Lowering<'p, 'a> {
         }
     }
 
+    /// Whether a make's `id` is the library's `minted_id` of the move's context, which leaves that id to the kernel to
+    /// mint at the sender's commit (decisions 174 and 191 (p)). Anything else is lowered as the id the sender gives.
+    pub fn says_minted_id(
+        &mut self,
+        module: usize,
+        expr: &'a Expr<'a>,
+        env: &Env<'a>,
+        depth: DepthLeft,
+    ) -> Result<bool, Refusal> {
+        let below = depth
+            .deeper()
+            .map_err(|reached| self.limit_at(module, expr.span, reached))?;
+        let (operator, arguments): (&QualifiedName<'a>, Vec<&'a Expr<'a>>) =
+            if let ExprKind::Call { operator, arguments } = &expr.kind {
+                (operator, arguments.iter().collect())
+            } else if let ExprKind::MethodCall {
+                receiver,
+                operator,
+                arguments,
+            } = &expr.kind
+            {
+                let mut all: Vec<&'a Expr<'a>> = vec![&**receiver];
+                all.extend(arguments.iter());
+                (operator, all)
+            } else {
+                return Ok(false);
+            };
+        let named = operator.last().text;
+        if named != "minted_id"
+            || operator
+                .as_plain()
+                .is_some_and(|plain| env.iter().any(|(bound, _)| *bound == plain.text))
+        {
+            return Ok(false);
+        }
+        let Some(Found::Definition { module: behind, .. }) = self.program.find_value(module, operator) else {
+            return Ok(false);
+        };
+        if !self.program.is_from_library(behind) {
+            return Ok(false);
+        }
+        self.used.insert((behind, named));
+        let [of] = arguments.as_slice() else {
+            return self.refuse_named(module, expr.span, Reason::WrongArgumentCount, named);
+        };
+        let of = self.lower(module, of, env, below.child())?;
+        if !matches!(of, Held::Context) {
+            return self.refuse_named(module, expr.span, Reason::WholeContextRead, named);
+        }
+        Ok(true)
+    }
+
     /// Lowers an expression to a value.
     pub fn lower_value(
         &mut self,
@@ -1456,6 +1508,8 @@ impl<'p, 'a> Lowering<'p, 'a> {
             "as_text" | "require" | "rule" | "rule_proved" | "step_rule" | "leads_to" | "leads_to_by" => {
                 self.refuse_named(module, span, Reason::NotLiteral, named)
             }
+            // A make reads it as its whole `id`, before anything lowers that id, so here it stands for no value.
+            "minted_id" => self.refuse_named(module, span, Reason::MintedIdOutsideAMake, named),
             _ => Ok(None),
         }
     }
