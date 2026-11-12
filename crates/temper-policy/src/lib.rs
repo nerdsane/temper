@@ -17,6 +17,7 @@ use cedar_policy_core::extensions::Extensions;
 
 use temper_ir::errors::LimitReached;
 use temper_ir::kinds::App;
+use temper_ir::kinds::policy::AppChange;
 use temper_ir::kinds::principal::{CallerKind, Cause};
 use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::kinds::record::Stamp;
@@ -401,7 +402,13 @@ impl CedarDoor {
         self.afford(compiled.work(&action, values))?;
         let (principal, context, entities) = asked.parts(&compiled.types).ok_or(Undecided::RequestUnbuilt)?;
         let resource = compiled.types.the_app();
-        permitted(compiled, (principal, action, resource), context, &entities)
+        let reached = reached(compiled, (principal, action, resource), context, &entities)?;
+        // The library's built-in for a person's own per-user key (S-POLICY-09) sits under the app's statements: it lets the
+        // write through where none of them decided it, and a forbid of the app's still stops it.
+        let own_key = request.own_key
+            && request.change == AppChange::WriteVaultKey
+            && request.principal.kind == CallerKind::Person;
+        Ok(reached.allowed || (own_key && compiled.decided_by(&reached) == DecidedBy::NoStatement))
     }
 
     fn fields_readable(&self, request: &ReadRequest) -> Result<Vec<Name>, Undecided> {

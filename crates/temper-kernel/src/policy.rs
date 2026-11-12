@@ -264,6 +264,9 @@ pub struct ChangeRequest {
     pub cause: Cause,
     pub now: Time,
     pub change: AppChange,
+    /// That this is a person's write of a per-user vault key whose user is themselves, which the library's built-ins
+    /// permit unless the app's policy forbids it (S-POLICY-09).
+    pub own_key: bool,
 }
 
 impl ChangeRequest {
@@ -275,7 +278,15 @@ impl ChangeRequest {
             cause,
             now,
             change,
+            own_key: false,
         }
+    }
+
+    /// The same request, for a person's write of their own per-user vault key.
+    #[must_use]
+    pub const fn of_own_key(mut self) -> Self {
+        self.own_key = true;
+        self
     }
 }
 

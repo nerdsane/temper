@@ -179,6 +179,8 @@ pub enum ControlRequest {
         change: AppChange,
         principal: Principal,
         key: String,
+        /// For a vault key's write, the user of a per-user key, if it is one.
+        user: Option<OpaqueId>,
     },
 }
 
@@ -341,11 +343,17 @@ impl ControlRequest {
                 write_u64(*proposal, &mut out);
                 write_value(&Value::Principal(principal.clone()), &mut out)?;
             }
-            Self::Change { change, principal, key } => {
+            Self::Change {
+                change,
+                principal,
+                key,
+                user,
+            } => {
                 out.push(b'z');
                 out.push(change.tag());
                 write_value(&Value::Principal(principal.clone()), &mut out)?;
                 put_text(key, &mut out)?;
+                write_optional(user.clone().map(Value::User).as_ref(), &mut out)?;
             }
         }
         Ok(out)
@@ -423,6 +431,11 @@ impl ControlRequest {
                 change: AppChange::of_tag(reader.byte()?).ok_or_else(|| malformed("a change of the app"))?,
                 principal: principal(&mut reader)?,
                 key: reader.text()?,
+                user: match read_optional(&mut reader)? {
+                    None => None,
+                    Some(Value::User(user)) => Some(user),
+                    Some(_) => return Err(malformed("a vault key's user")),
+                },
             },
             _ => return Err(malformed("a control request's form")),
         };
@@ -1398,6 +1411,18 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
     /// While the app serves no bundle it has no policy, and only its maker, or an agent acting for its maker (whose
     /// grants it holds, decision 134), proposes and deploys its first bundle (B1); no one else changes anything.
     fn may_change(&self, change: AppChange, principal: &Principal, now: &Time) -> Result<(), ControlRefusal> {
+        self.may_change_as(change, principal, now, false)
+    }
+
+    /// The same, saying whether this is a person's write of their own per-user vault key, which the library's built-ins
+    /// permit unless the app's policy forbids it (S-POLICY-09).
+    fn may_change_as(
+        &self,
+        change: AppChange,
+        principal: &Principal,
+        now: &Time,
+        own_key: bool,
+    ) -> Result<(), ControlRefusal> {
         let Some((table, serving_in)) = self.served()? else {
             let first_bundle = matches!(change, AppChange::Propose | AppChange::Deploy);
             let maker = self.maker().filter(|maker| !self.is_erased(maker));
@@ -1409,6 +1434,7 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
             };
         };
         let request = ChangeRequest::for_change(principal, Cause::Request, now.clone(), change, &self.authority(now));
+        let request = if own_key { request.of_own_key() } else { request };
         refusal_of(&self.asks.change_permitted(table.app(), serving_in, &request)).map_or(Ok(()), Err)
     }
 
@@ -1528,12 +1554,13 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
 
     /// A change of the app that the tenant's log makes (C1), decided here by the policy of the version the pointer names:
     /// its rename or delete, by whom the policy permits, and a vault key's write, by a person it permits, never an agent,
-    /// an app or a module (S-DOOR-03). The platform holds what the built-in statements give it. A permitted one is
-    /// journaled, and its position is what the platform carries to that log.
+    /// an app or a module (S-DOOR-03). The platform holds what the built-in statements give it, and a person a per-user key
+    /// whose user is themselves, unless the app's policy forbids it. A permitted one is journaled, and its position is
+    /// what the platform carries to that log.
     fn change(
         &self,
         position: u64,
-        change: AppChange,
+        (change, user): (AppChange, Option<&OpaqueId>),
         principal: &Principal,
         key: &str,
         txn: &mut impl Txn,
@@ -1560,7 +1587,10 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
         if let Some(known) = self.known_key(&request)? {
             return Ok(known);
         }
-        if let Err(reason) = self.may_change(change, principal, &self.decided_at(txn)) {
+        let own_key = change == AppChange::WriteVaultKey
+            && principal.kind() == CallerKind::Person
+            && user.is_some_and(|user| user == principal.id());
+        if let Err(reason) = self.may_change_as(change, principal, &self.decided_at(txn), own_key) {
             return refused(reason);
         }
         let fact = Fact::Decided { at: position, change };
@@ -1846,7 +1876,12 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
                 self.record_maker(position, maker, principal, key, txn)
             }
             ControlRequest::Give { grant, principal, .. } => self.give(position, grant, principal, key, txn),
-            ControlRequest::Change { change, principal, .. } => self.change(position, *change, principal, key, txn),
+            ControlRequest::Change {
+                change,
+                principal,
+                user,
+                ..
+            } => self.change(position, (*change, user.as_ref()), principal, key, txn),
             ControlRequest::Take { grant, principal, .. } => self.take(position, grant, principal, key, txn),
             ControlRequest::AskDecision {
                 asked,

@@ -552,6 +552,8 @@ struct KeyWriting {
     key: u64,
     input: Vec<(String, Value)>,
     principal: Principal,
+    /// The user of a per-user key, if it is one.
+    user: Option<OpaqueId>,
 }
 
 /// What a move's answer names of what it ran under.
@@ -1718,8 +1720,8 @@ impl Api {
                         Value::Int(Int::from_i128(i128::from(expected))),
                     ),
                 ];
-                if let Some(user) = user {
-                    input.push((field::USER.to_owned(), Value::User(user)));
+                if let Some(user) = &user {
+                    input.push((field::USER.to_owned(), Value::User(user.clone())));
                 }
                 // The app's control actor decides it by its policy, and the platform carries it (S-DOOR-03, C1).
                 let principal = caller.principal.clone();
@@ -1728,6 +1730,7 @@ impl Api {
                     key,
                     input,
                     principal,
+                    user,
                 });
                 Self::ask_its_log(&caller, app, At::KeyToWrite { writing })
             }
@@ -2074,6 +2077,7 @@ impl Api {
             change: AppChange::WriteVaultKey,
             principal: writing.principal.clone(),
             key: control_key(&writing.key.to_string(), "vault", 0),
+            user: writing.user.clone(),
         };
         Self::ask_control(
             &format!("{actors}{CONTROL_ACTOR}"),
