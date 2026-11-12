@@ -204,22 +204,22 @@ pub fn mono_ms() -> u64 {
 struct HandlerTxn<'a> {
     ctx: &'a mut Ctx,
     scope: Result<RunningScope, InputError>,
-    now_ms: u64,
-    /// The node's monotonic clock as this transaction began, which the window of its app's grants is read at.
-    mono_ms: u64,
+    /// Both of the node's clocks as this transaction began: its wall clock is the move's time, and the window of its
+    /// app's grants is read on its monotonic one.
+    now: Now,
 }
 
 impl<'a> HandlerTxn<'a> {
     fn new(ctx: &'a mut Ctx) -> Self {
-        let Now { wall_ms: now_ms, mono_ms } = Now::sample();
+        let now = Now::sample();
         let scope = running_scope(ctx);
-        Self { ctx, scope, now_ms, mono_ms }
+        Self { ctx, scope, now }
     }
 }
 
 impl Txn for HandlerTxn<'_> {
     fn now(&self) -> u64 {
-        self.now_ms
+        self.now.wall_ms
     }
     fn epoch(&self) -> u64 {
         self.ctx.epoch()
@@ -455,7 +455,7 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
     async fn activate(given: &Given, ctx: &mut Ctx) -> Result<Self, String> {
         let mut machine = M::machine();
         let mut txn = HandlerTxn::new(ctx);
-        let given = &AtItsTime(given, txn.mono_ms);
+        let given = &AtItsTime(given, txn.now.mono_ms);
         machine.runs_in(txn.scope.clone()).map_err(|e| e.0)?;
         told_what_it_serves(&mut machine, given, &txn.scope);
         // The node wakes this once what it waits for is there. Past the runtime's limit on a hook, it gives up.
@@ -510,7 +510,7 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
     }
     async fn handle(&mut self, given: &Given, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
         let mut txn = HandlerTxn::new(ctx);
-        let given = &AtItsTime(given, txn.mono_ms);
+        let given = &AtItsTime(given, txn.now.mono_ms);
         following_the_pointer(&mut self.0, given, &txn).map_err(|e| e.0)?;
         let on_node = self
             .0
@@ -524,13 +524,13 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
     async fn on_timer(&mut self, given: &Given, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
         let timer = due(timer);
         let mut txn = HandlerTxn::new(ctx);
-        following_the_pointer(&mut self.0, &AtItsTime(given, txn.mono_ms), &txn).map_err(|e| e.0)?;
+        following_the_pointer(&mut self.0, &AtItsTime(given, txn.now.mono_ms), &txn).map_err(|e| e.0)?;
         self.0.on_timer(&timer, &mut txn).map_err(|e| e.0)
     }
     async fn on_give_up(&mut self, given: &Given, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
         let timer = due(timer);
         let mut txn = HandlerTxn::new(ctx);
-        following_the_pointer(&mut self.0, &AtItsTime(given, txn.mono_ms), &txn).map_err(|e| e.0)?;
+        following_the_pointer(&mut self.0, &AtItsTime(given, txn.now.mono_ms), &txn).map_err(|e| e.0)?;
         let journaled = self.0.on_give_up(&timer, &mut txn).map_err(|e| e.0)?;
         if journaled {
             txn.ctx.forget_give_up(&timer.name)?;
