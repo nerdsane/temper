@@ -933,6 +933,48 @@ This record starts from what was written down by 9 November, so some details are
   - A control actor's (`handle_on_node`, `run_control`): the same. `ControlLog::read` fails before `known_key`, and temper-api answers every control write that ended with no reply `unavailable`. Only the kernel's `write_outcome`, which the simulator's `Event::write_outcome` and the scenarios' client apply to any body, reads such an end as failed { store }. A suite judge that sends keyed control or platform writes would misread it so; production doesn't.
   - The host's steps before `handle`: can't. `following_the_pointer` errs only for a following actor with no pointer row, or one that is no pointer. Its start waited for that row (`can_serve`), a node's life never removes it, and `Pointers::adopt` puts only a reply that read as `ControlReply::Pointer`. A start that failed is refused `NeverRan(Refused(LoadFailed))` by temperd's messaging, which this fix's never-ran arm hears as unknown under a key.
 
+## 186. Admission's records of one bundle differed by operator: the seed program it runs was built with its tree's paths in its bytes
+
+- **Scenario:** none; checks/85-suite-verdicts-are-admissions, new on `work/dstp-B-suite-install`, which holds the
+  suite's two held verdict records (`scenarios/suite/apps/{counter,relay}.verdict`) to what the real temper-admission
+  journals now.
+- **Found at:** d434de99c (`work/dstp-B-suite-install`, on main 81c29172d). The code is older: every check and operator
+  that builds the seed program for admission builds it with a plain `cargo build -p temper-sim`.
+- **Found by:** (e), the suite-verdict refresh script (run/refresh-suite-verdicts.sh). Its first run, from the ws-8 tree
+  (`~/wt/dstp-B-w8`), rewrote both records the ws-9 tree (`~/wt/dstp-B-w9`) had made, on the same sources: their `tool
+  seeds development-build <sha256>` line and the policy sheet's row of it (30698bb8… against 71f64236…).
+- **Wrong:** admission writes the seed program's sha256 in every verdict it journals (its pinned tools, and the sheet a
+  node hands an app's owner, S-POLICY-08). A development build of `temper-seeds` carries the paths of the tree that built
+  it (debug info, the build directory), so two operators admitting one bundle with the same tools journal different
+  records, against the sameness checks/44-admission-no-modes holds admission to ("the same bytes for the same bundle
+  bytes at any path"). A release build was already path-free (checks/release-integrity builds `temper-seeds` with its
+  paths remapped).
+- **Where:** our code: how the seed program is built for admission's development runs (the checks that run admission,
+  and tools/first-run). Admission's tool lock pins it by the release's stamp, not by a sha256
+  (`crates/temper-admission/src/tool_lock.rs`), so the lock is unchanged.
+- **Fixed, in part:** this push. tools/seeds/pinned.sh builds the seed program as tools/module-compile/pinned.sh builds
+  the module compiler: the tree, the registry and the build directory remapped, one codegen unit, no debug info, symbols
+  stripped, no incremental build, `SOURCE_DATE_EPOCH=0`, under `env -i`. As a testing tool it keeps its debug assertions
+  on in that release build (the lead, 11 November); production's nodes keep their own release build. Check 85 runs
+  admission with it first on the search path, and the held records were refreshed from it: only the seed program's
+  sha256 changed, in its tool line and its sheet row, and no seed's trace, commits or faults landed. The records made in
+  the ws-9 tree pass check 85 in the ws-8 tree, whose refresh then changes nothing: for this build, with debug assertions
+  on, run/logs/dstp-B/refresh-ws9-3490d0304.log and refresh-ws8-623c31f7a.log (and for the build before it,
+  refresh-ws9-49b5617fc.log and refresh-ws8-a227a756a.log).
+- **Still open:** the other places that build the seed program for admission (checks/44-serve-*, 85-vacuity-and-seeds,
+  authoring-pilot/admit, admission-binary/structure.rs, tools/first-run) still build it with their tree's paths; and
+  checks/44-admission-no-modes does not yet show two trees' builds to be one set of bytes. Both are this finding's own
+  commit, after this push.
+
+## 198. A person's keyed resend of a first bundle that had deployed was refused 403 not_allowed, as though nothing of it had committed
+
+- **Scenario:** the suite's storm, `a_storm_holds_every_invariant`, on `work/dstp-B-suite-install` (its install path, through each node's HTTP front and production's shell), at seeds 9 and 14: "POST /apps/<app>/bundles was refused: 403 {"code":"not_allowed"}"; the same line, untraced, at storm seeds 5, 7, 17, 21, 23, 26, 33, 35, 37, 40, 42, 43, 45 and 57 (seeds 0-63 at bdfbd3d2b, opt-level 2, run/logs/dstp-B/storm-seeds0-63-opt2-bdfbd3d2b.log in the records) and at both written schedules' seed 0 (`a_takeover_with_an_upload_in_flight`, `a_stale_permit_after_a_commit_moves_the_log_on`, whose setup goes on until a counter is installed). Seen first on a scratch build of setup tries (3511b3fcc, never pushed) on main 4c4fb1125 and bc8219983 merged; the storm fails a run on any refusal of an install request, since none of them can be refused by a policy the operator chose.
+- **Found at:** 29a9cf764 (`work/dstp-B-suite-install` with main bc8219983, owners out). The code it fails on is main's f263ddecb (S-POLICY-09: a proposal is asked of the policy, `ControlRequest::MayPropose`, before the API says anything of the pointer) with owners out (bc8219983: an app has no built-in owner, and once a bundle is served a person may propose only as that bundle's policy permits).
+- **Found by:** (a) DST, with the fault it needed: the caller's node lost while the deploy's answer was asked. Traced on seed 9 with scratch prints (c91706561 on ws-8, never pushed): the maker's `POST /apps/da17…/bundles` under the key `storm-9`, through node 1's shell, asked the app's control actor `MayPropose` (permitted: nothing is served yet, and the maker brings the first bundle), `Pointer` (position 0), `Propose` (committed at 1), `EndAdmission` (2) and `Deploy` (3), and then `AnswerOf { deploy: 3 }`, which ended `NotAnswered`, "the caller's node died", told unknown, so the client heard 503. Its resend under the same key, as S-COMMIT-03 lets a client send one, asked `MayPropose` again (not answered on node 2, then answered on node 1): refused, since the bundle the pointer now names permits no person to propose. The client was told 403 not_allowed. The control actor's log, as the bucket's files rebuild it, holds `RecordMaker`, `Propose`, `EndAdmission` and `Deploy` at positions 0 to 3.
+- **Wrong:** S-COMMIT-03: a request asked again under its key comes to its first receipt. S-COMMIT-02: an operation "answers a closed typed outcome that never claims more than the kernel knows", and a refusal claims nothing of the move committed. The resend's first try had deployed, and its answer says it was not allowed, so a real operator who resends after a 503, as the API's own outcomes tell them to, is told their bundle was refused when it is the one served.
+- **Where:** our code: `heard_may_propose` and the step before it in `crates/temper-api/src/lib.rs` (the `AppToChange` route's `MayPropose` ask, added by f263ddecb), which ends the request on the policy's refusal before `heard_pointer_of_proposal` reads the pointer, where a keyed repeat of the same hash already served goes to its first answer (`ask_the_answer`). The kernel's own `propose` and `deploy` look up a repeat under the caller's key before they ask the policy (`crates/temper-kernel/src/control.rs`), so the API's ask comes before the kernel's own order.
+- **Not fixed:** stream owners-kernel's (the lead, 12 November): a repeat under its key gets its first receipt before any policy is asked. The storm keeps failing the seeds it reaches, named in `scenarios/suite/RED.md`; nothing in the storm steps around it.
+
 ## 187. An actor's wake-up behind an outside effect stayed set after the effect ended, and loaded the actor for nothing
 
 - **Scenario:** `checks/83-start-read-idle`, its `pending_keeps_it_loaded` (S-CLUSTER-06) with the idle look stream suite-reads wrote on `work/c83-settle` (5cd2ea2a3, not on main): once the payment actor has unloaded with nothing left pending, an idle stretch must run it no more. With the stretch that stood for this finding taken out (scratch 8c3816291), seed 11 "ran 2 more times in an idle stretch of 600000 ms" and seed 12 "ran 3 more times", each a kernel wake's `TimerStarted` and the node's `EffectAsk::Next` run.

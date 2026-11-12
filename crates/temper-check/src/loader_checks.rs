@@ -1337,23 +1337,25 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
         }
         FollowOn::WhenLeft { .. } | FollowOn::WhenHolds { .. } => {}
     }
-    let made_under = match follow_on {
-        FollowOn::Make { id, .. } => id.as_ref(),
+    let (made_under, module_input) = match follow_on {
+        FollowOn::Make { id, .. } => (id.as_ref(), None),
+        FollowOn::ModuleCall { input, .. } => (None, Some(input)),
         FollowOn::Message { .. }
         | FollowOn::Intent { .. }
         | FollowOn::ToOtherApp(_)
         | FollowOn::ArmTimer { .. }
         | FollowOn::CancelTimer { .. }
         | FollowOn::OutsideCall { .. }
-        | FollowOn::ModuleCall { .. }
         | FollowOn::Grant(_)
         | FollowOn::WhenLeft { .. }
-        | FollowOn::WhenHolds { .. } => None,
+        | FollowOn::WhenHolds { .. } => (None, None),
     };
     let own = Site { own_id: true, ..*site };
     for expr in follow_on_exprs(follow_on) {
         if made_under.is_some_and(|id| core::ptr::eq(id, expr)) {
             own.check(expr)?;
+        } else if module_input.is_some_and(|input| core::ptr::eq(input, expr)) {
+            check_module_input(site, &own, expr)?;
         } else {
             site.check(expr)?;
         }
@@ -1363,6 +1365,25 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
 
 const fn is_the_own_id(expr: &Expr) -> bool {
     matches!(expr, Expr::OwnId)
+}
+
+fn check_module_input<'s>(site: &Site<'s>, own: &Site<'s>, input: &Expr) -> Result<(), LoaderRefusal> {
+    if is_the_own_id(input) {
+        return own.check(input);
+    }
+    if let Expr::MakeRecord(fields) = input {
+        let below = match DepthLeft::of(RECURSION).deeper() {
+            Ok(below) => below,
+            Err(reached) => return site.refuse(Problem::Limit(reached)),
+        };
+        let mut scope = Vec::new();
+        for value in fields.values() {
+            let at = if is_the_own_id(value) { own } else { site };
+            walk(value, at, &mut scope, below.child())?;
+        }
+        return Ok(());
+    }
+    site.check(input)
 }
 
 fn check_action_input(

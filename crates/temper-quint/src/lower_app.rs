@@ -134,6 +134,29 @@ fn is_authored(module: &Indexed<'_>) -> bool {
     !module.is_library
 }
 
+fn own_id_only_as_it_is(input: &Ir) -> bool {
+    if matches!(input, Ir::OwnId) {
+        return true;
+    }
+    if let Ir::MakeRecord(fields) = input {
+        return fields
+            .values()
+            .all(|value| matches!(value, Ir::OwnId) || !reads_own_id(value));
+    }
+    !reads_own_id(input)
+}
+
+fn reads_own_id(expr: &Ir) -> bool {
+    let mut left = vec![expr];
+    while let Some(next) = left.pop() {
+        if matches!(next, Ir::OwnId) {
+            return true;
+        }
+        left.extend(next.parts());
+    }
+    false
+}
+
 impl<'p, 'a> Reading<'p, 'a> {
     fn program(&self) -> &'p Program<'a> {
         self.lowering.program
@@ -1975,11 +1998,28 @@ impl<'p, 'a> Reading<'p, 'a> {
                 request: value_of_field(self, "request")?.expr,
                 paths: self.read_paths(module, self.literal_field(module, payload, "paths")?)?,
             },
-            "RunModule" => FollowOn::ModuleCall {
-                module: self.literal_name(module, payload, "mod")?,
-                input: value_of_field(self, "input")?.expr,
-                paths: self.read_module_paths(module, self.literal_field(module, payload, "paths")?)?,
-            },
+            "RunModule" => {
+                let named = self.literal_name(module, payload, "mod")?;
+                let read = self.reading_own_id(|reading| value_of_field(reading, "input"));
+                let input = if let Ok(input) = &read
+                    && own_id_only_as_it_is(&input.expr)
+                {
+                    input.expr.clone()
+                } else {
+                    match (value_of_field(self, "input"), read) {
+                        (Err(refused), _) | (Ok(_), Err(refused)) => return Err(refused),
+                        (Ok(_), Ok(_)) => {
+                            let span = self.literal_field(module, payload, "input")?.span;
+                            return self.lowering.refuse_named(module, span, Reason::OwnIdRead, "own_id");
+                        }
+                    }
+                };
+                FollowOn::ModuleCall {
+                    module: named,
+                    input,
+                    paths: self.read_module_paths(module, self.literal_field(module, payload, "paths")?)?,
+                }
+            }
             "Make" | "MakeIfMissing" => {
                 let record = self.literal_name(module, payload, "record")?;
                 let given = self.literal_field(module, payload, "id")?;
