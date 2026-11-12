@@ -492,6 +492,12 @@ fn stand_ins_as_verus_declares(broken: &mut Vec<String>) {
     if taken.as_ref() != Ok(&wanted) {
         broken.push(format!("what Verus declares for from_u32 and FromUtf16Error came to {taken:?}"));
     }
+    // A type Verus names at each place it is used, with no stand-in declared, is one stand-in, made opaque by its path.
+    let a_type = "error: `alloc::string::FromUtf16Error` is not supported (note: you may be able to add a Verus specification to this type with the `external_type_specification` attribute) (note: ...)\n --> module/proof.rs:3:7\n\n";
+    let twice = asked_in(&a_type.repeat(2)).map(|asked| asked.iter().map(|one| one.declaration().to_string()).collect::<Vec<_>>());
+    if twice.as_ref().map(Vec::as_slice) != Ok(&[wanted[1].0.clone()][..]) {
+        broken.push(format!("a type Verus names twice and declares nothing for came to {twice:?}"));
+    }
     let refused = [
         ("one that promises", "error: `core::char::methods::impl&%0::from_u32` is not supported\n   = help: the following declaration may resolve this error:\n           pub assume_specification [std::char::methods::<impl char>::from_u32] (_0: u32) -> (r: std::option::Option<char>)\n           ensures r.is_none();\n", "is not one that promises nothing"),
         ("a body", "error: `core::char::methods::impl&%0::from_u32` is not supported\n   = help: the following declaration may resolve this error:\n           pub assume_specification [std::char::methods::<impl char>::from_u32] (_0: u32) -> std::option::Option<char> { None };\n", "is not one that promises nothing"),

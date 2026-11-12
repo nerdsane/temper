@@ -71,6 +71,8 @@ const ALLOC_WHY: &str = "alloc's own, as the pinned toolchain builds it, by the 
 const NOT_SUPPORTED: &str = "` is not supported";
 /// What Verus says before the stand-in it declares for one.
 const DECLARES: &str = "= help: the following declaration may resolve this error:";
+/// What Verus says of an item that is a type.
+const A_TYPE: &str = "to this type with the `external_type_specification` attribute";
 /// The most lines a stand-in Verus declares may take: its attributes, its signature and its bounds.
 const MOST_LINES: usize = 32;
 /// What a stand-in may never hold, as a word: a promise, a way to trust what is not proved, or a body.
@@ -104,21 +106,30 @@ const NEVER: &[&str] = &[
 /// something.
 pub fn asked_in(said: &str) -> Result<Vec<StandIn>, String> {
     let lines: Vec<&str> = said.lines().collect();
-    let mut asked = Vec::new();
+    // Each item once, in the order Verus first names it, with a stand-in Verus declares for it where any of its errors
+    // declares one: Verus names one item at each place it is used, and declares a stand-in at no more than one.
+    let mut named: Vec<(&str, Option<String>, bool)> = Vec::new();
     for (at, line) in lines.iter().enumerate() {
-        let Some(item) = line
-            .strip_prefix("error: `")
-            .and_then(|rest| rest.split_once(NOT_SUPPORTED))
-            .map(|(item, _)| item)
-        else {
+        let Some((item, note)) = line.strip_prefix("error: `").and_then(|rest| rest.split_once(NOT_SUPPORTED)) else {
             continue;
         };
         let rest = lines.get(at..).unwrap_or_default().get(1..).unwrap_or_default();
         let until = rest.iter().position(|line| line.starts_with("error")).unwrap_or(rest.len());
         let declared = rest.get(..until).and_then(declared_in);
-        asked.push(stand_in(item, declared)?);
+        let is_type = note.contains(A_TYPE);
+        match named.iter_mut().find(|(seen, ..)| *seen == item) {
+            Some((_, held, _)) => {
+                if held.is_none() {
+                    *held = declared;
+                }
+            }
+            None => named.push((item, declared, is_type)),
+        }
     }
-    Ok(asked)
+    named
+        .into_iter()
+        .map(|(item, declared, is_type)| stand_in(item, declared, is_type))
+        .collect()
 }
 
 /// The stand-in Verus declares in what it said of one item, its lines trimmed, up to the `;` that ends it.
@@ -138,8 +149,10 @@ fn declared_in(said: &[&str]) -> Option<String> {
     None
 }
 
-/// The stand-in for one item Verus named, or why there is none.
-fn stand_in(item: &str, declared: Option<String>) -> Result<StandIn, String> {
+/// The stand-in for one item Verus named, or why there is none. A type Verus declares none for is declared as Verus declares
+/// one, by its own path: one with parameters, or under a module of its home's own, rustc refuses, so Verus does not prove
+/// the module.
+fn stand_in(item: &str, declared: Option<String>, is_type: bool) -> Result<StandIn, String> {
     let home = if item.starts_with("core::") {
         CoreHome::Core
     } else if item.starts_with("alloc::") {
@@ -161,8 +174,10 @@ fn stand_in(item: &str, declared: Option<String>) -> Result<StandIn, String> {
              can't take a stand-in for (decision 197 (a)): call the type's own method"
         ));
     }
-    let Some(declared) = declared else {
-        return Err(format!("the pinned Verus declares no stand-in for {item}"));
+    let declared = match declared {
+        Some(declared) => declared,
+        None if is_type => format!("#[verifier::external_type_specification]\npub struct Ex({item});"),
+        None => return Err(format!("the pinned Verus declares no stand-in for {item}")),
     };
     let shaped = if declared.starts_with("pub assume_specification") {
         function_stand_in(&declared)
