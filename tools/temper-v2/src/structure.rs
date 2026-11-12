@@ -396,7 +396,8 @@ fn included(source: &Path, scanned: &crate::source::Scan, data: &mut BTreeSet<Pa
             "include" => &mut *code,
             _ => continue,
         };
-        let (Some(bang), Some(open), Some(literal)) = (tokens.get(at + 1), tokens.get(at + 2), tokens.get(at + 3)) else {
+        let (Some(bang), Some(open), Some(literal)) = (tokens.get(at + 1), tokens.get(at + 2), tokens.get(at + 3))
+        else {
             continue;
         };
         let path = literal
