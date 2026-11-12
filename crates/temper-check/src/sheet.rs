@@ -460,7 +460,7 @@ fn move_cells(app: &App) -> Vec<MoveCell> {
             .iter()
             .filter(|statement| match &statement.what {
                 What::Moves { actions, .. } => actions.iter().any(|named| named.0 == action.name),
-                What::Reads { .. } | What::ReadsOfApp(_) => false,
+                What::Reads { .. } | What::ReadsOfApp(_) | What::ChangesOfApp(_) => false,
             })
             .collect();
         for from in from_states(&action.sources) {
@@ -508,7 +508,7 @@ fn read_cells(app: &App) -> Vec<ReadCell> {
                                 ReadFields::Only(listed) => listed.contains(&field.name),
                             }
                     }
-                    What::Moves { .. } | What::ReadsOfApp(_) => false,
+                    What::Moves { .. } | What::ReadsOfApp(_) | What::ChangesOfApp(_) => false,
                 };
                 if names_it {
                     cells.push(ReadCell {
@@ -563,6 +563,7 @@ fn what_words(what: &What) -> String {
             }
         },
         What::ReadsOfApp(part) => format!("reads of the app's {}", part.name().as_str()),
+        What::ChangesOfApp(change) => format!("changes of the app: {}", change.name().as_str()),
     }
 }
 

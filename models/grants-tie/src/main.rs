@@ -28,6 +28,7 @@ use temper_kernel::refusal;
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_kernel::served::{HeldBundle, NodeBundles, ServedMachine};
 use temper_kernel::{ActorMachine, MachineError, NodeRow, OnNode, Row, Txn};
+use temper_policy::CedarDoors;
 
 /// Each size's door or nodes, and how many walks of it. A door's walk ends once its log is full, after a few steps, so it takes
 /// many to try each caller's refusals; a node's goes on reading and hearing.
@@ -270,7 +271,7 @@ impl Real {
 
     /// What the control actor answers this, as a handler has it answered on these rows.
     fn handled(&mut self, asked: &[u8], on: &mut Rows) -> Result<Vec<u8>, MachineError> {
-        let answered = self.machine.handle_on_node(asked, &self.given, on);
+        let answered = self.machine.handle_on_node(asked, &self.given, &CedarDoors, on);
         answered.ok_or_else(|| MachineError(String::from("the control actor did not take this")))?
     }
 

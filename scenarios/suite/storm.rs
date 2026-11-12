@@ -11,8 +11,9 @@
 //! invariant (`invariant::every`) is checked after every transition of the run,
 //! whatever took it.
 use temper_ir::kinds::App;
+use temper_kernel::commit::MoveReply;
 use temper_kernel::platform::PlatformMachine;
-use temper_sim::{BundleStore, Failure, Options, Request, Scenario, Schedule, Sim, Step, World};
+use temper_sim::{BundleStore, Event, Failure, Options, Request, Scenario, Schedule, Sim, Step, World};
 
 use super::apps::{self, Loaded, Place};
 use super::caller::{Claims, Issuer};
@@ -670,9 +671,9 @@ impl Run {
         self.sim.run_for(steps, &mut self.judge)
     }
 
-    /// Each keyed ask a caller made at a node's door whose last try ended with no answer: it may have run, or nothing
-    /// was heard of it. A node's shell's ask for a request at its front is its caller's request's, which that caller
-    /// sends again under its key (`install_the_rest`).
+    /// Each keyed ask a caller made at a node's door whose last try ended with no answer, or with one that stopped before
+    /// its key was looked up: it may have run, or nothing was heard of it (DST findings 185). A node's shell's ask for a
+    /// request at its front is its caller's request's, which that caller sends again under its key (`install_the_rest`).
     #[must_use]
     pub fn open(&self) -> Vec<Heard> {
         let by_a_shell = &self.judge.by_a_shell;
@@ -681,7 +682,11 @@ impl Run {
             .heard
             .iter()
             .enumerate()
-            .filter(|(at, heard)| heard.is == Asks::UnderItsKey && !heard.answered() && !by_a_shell.contains(at));
+            .filter(|(at, heard)| {
+                heard.is == Asks::UnderItsKey
+                    && (!heard.answered() || stopped_before_its_key(heard))
+                    && !by_a_shell.contains(at)
+            });
         open.map(|(_, heard)| heard.clone()).collect()
     }
 
@@ -877,4 +882,12 @@ impl Run {
             None => Ending::passed(self.sim.trace_hash()),
         }
     }
+}
+
+/// An answer that says its try stopped before its key was looked up, which settles nothing of the ask (DST findings 185).
+fn stopped_before_its_key(heard: &Heard) -> bool {
+    matches!(
+        &heard.ended,
+        Some(Event::Answered { reply, .. }) if matches!(MoveReply::from_bytes(reply), Ok(MoveReply::BeforeItsKey { .. }))
+    )
 }

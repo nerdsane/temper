@@ -18,7 +18,8 @@ use temper_ir::kinds::expr::{BinaryOp, BindOp, MatchArm as IrArm, UnaryOp};
 use temper_ir::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
 use temper_ir::kinds::module::{Constraint, ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{
-    ActionRef, AppPart, Decision, Grantable, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement, What, Who,
+    ActionRef, AppChange, AppPart, Decision, Grantable, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement,
+    What, Who,
 };
 use temper_ir::kinds::principal::CallerKind;
 use temper_ir::kinds::record::{AlternateId, Field, Record, ShortLived, Superstate, ThirdParty};
@@ -66,7 +67,15 @@ pub struct SpecRead {
 }
 
 /// The names the forms of a record module take, each read by the form it is, and read in no other module.
-pub const RECORD_FORMS: [&str; 6] = ["record", "moves", "marks", "initial", "timers", "wire_names"];
+pub const RECORD_FORMS: [&str; 7] = [
+    "record",
+    "moves",
+    "marks",
+    "initial",
+    "timers",
+    "status_timers",
+    "wire_names",
+];
 /// The names the forms of an app module take, read in no other module.
 pub const APP_FORMS: [&str; 12] = [
     "parents",
@@ -344,6 +353,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             records.push(record);
             actions.extend(self.read_actions(index)?);
             timers.extend(self.read_timers(index)?);
+            timers.extend(self.read_status_timers(index)?);
         }
         self.refuse_arming_as_another_move(&timers)?;
         let authored: Vec<usize> = self
@@ -2011,18 +2021,24 @@ impl<'p, 'a> Reading<'p, 'a> {
             },
             "Make" | "MakeIfMissing" => {
                 let record = self.literal_name(module, payload, "record")?;
-                let id = self.reading_own_id(|reading| value_of_field(reading, "id"))?;
-                // A make's id is typed: the maker's own id, as it is, and no other id, text or value (decision 191 (p)).
-                if !matches!(id.expr, Ir::OwnId) {
-                    let span = self.literal_field(module, payload, "id")?.span;
-                    return self.lowering.refuse(module, span, Reason::MadeIdNotOwnOrMinted);
-                }
+                // A make's id is typed: one the kernel mints, of which nothing is lowered, or the maker's own id as it is,
+                // and no other id, text or value (decisions 174 and 191 (p)).
+                let given = self.literal_field(module, payload, "id")?;
+                let id = if self.lowering.says_minted_id(module, given, env, below.child())? {
+                    None
+                } else {
+                    let own = self.reading_own_id(|reading| value_of_field(reading, "id"))?;
+                    if !matches!(own.expr, Ir::OwnId) {
+                        return self.lowering.refuse(module, given.span, Reason::MadeIdNotOwnOrMinted);
+                    }
+                    Some(own.expr)
+                };
                 let (action, input, _) =
                     self.read_move_value(module, self.literal_field(module, payload, "msg")?, env, below.child())?;
                 let paths = self.read_paths(module, self.literal_field(module, payload, "paths")?)?;
                 FollowOn::Make {
                     record,
-                    id: id.expr,
+                    id,
                     action,
                     input: input.into(),
                     paths,
@@ -2555,6 +2571,47 @@ impl<'p, 'a> Reading<'p, 'a> {
                 name,
                 record: record.clone(),
                 when,
+                fires,
+            });
+        }
+        Ok(made)
+    }
+
+    /// The timers a record module declares on its statuses: each the one timer kind, armed and cancelled by the step as
+    /// its record enters and leaves the status it names (S-WORK-01).
+    fn read_status_timers(&mut self, index: usize) -> Result<Vec<Timer>, Refusal> {
+        let Some(module) = self.program().module(index) else {
+            return Ok(Vec::new());
+        };
+        let Some(record) = self.lowering.records.get(&index).cloned() else {
+            return Ok(Vec::new());
+        };
+        let Some(timers) = value_of(module, "status_timers") else {
+            return Ok(Vec::new());
+        };
+        let Some(items) = list_items(timers) else {
+            return self.not_literal(index, timers.span, "status_timers");
+        };
+        let mut made = Vec::new();
+        for item in items {
+            let name_text = self.literal_text(index, item, "name")?;
+            let name = self.lowering.name_of(index, name_text, item.span)?;
+            let fires = self.literal_text(index, item, "fires")?;
+            let fires = self.move_named(index, fires, item.span)?;
+            let while_in = self.literal_field(index, item, "while_in")?;
+            let Some((label, None)) = constructor_of(while_in) else {
+                return self.not_literal(index, while_in.span, "a status");
+            };
+            let status = self.lowering.wire(index, label, while_in.span)?;
+            let after = self.literal_field(index, item, "after")?;
+            let total = i128::from(self.literal_millis(index, after)?);
+            made.push(Timer {
+                name,
+                record: record.clone(),
+                when: TimerWhen::WhileIn {
+                    status,
+                    after: Ir::Literal(Value::Milliseconds(Int::from_i128(total))),
+                },
                 fires,
             });
         }
@@ -3179,6 +3236,9 @@ impl<'p, 'a> Reading<'p, 'a> {
         if form == "ReadsOfApp" {
             return Ok((What::ReadsOfApp(self.read_app_part(index, payload)?), None));
         }
+        if form == "ChangesOfApp" {
+            return Ok((What::ChangesOfApp(self.read_app_change(index, payload)?), None));
+        }
         let record = self.literal_name(index, payload, "record")?;
         let owner = self.record_module(&record).unwrap_or(index);
         match form {
@@ -3233,7 +3293,27 @@ impl<'p, 'a> Reading<'p, 'a> {
             Some(("AppEventStream", None)) => Ok(AppPart::EventStream),
             Some(("AppPendingWork", None)) => Ok(AppPart::PendingWork),
             Some(("AppVaultKeys", None)) => Ok(AppPart::VaultKeys),
+            Some(("AppStatus", None)) => Ok(AppPart::Status),
+            Some(("AppCommits", None)) => Ok(AppPart::Commits),
             _ => self.not_literal(index, part.span, "ReadsOfApp"),
+        }
+    }
+
+    fn read_app_change(&self, index: usize, change: &'a Expr<'a>) -> Result<AppChange, Refusal> {
+        match constructor_of(change) {
+            Some(("AppPropose", None)) => Ok(AppChange::Propose),
+            Some(("AppDeploy", None)) => Ok(AppChange::Deploy),
+            Some(("AppGiveGrant", None)) => Ok(AppChange::GiveGrant),
+            Some(("AppTakeGrant", None)) => Ok(AppChange::TakeGrant),
+            Some(("AppReadProposals", None)) => Ok(AppChange::ReadProposals),
+            Some(("AppSetApprover", None)) => Ok(AppChange::SetApprover),
+            Some(("AppSetEnvelope", None)) => Ok(AppChange::SetEnvelope),
+            Some(("AppSetStandingPolicy", None)) => Ok(AppChange::SetStandingPolicy),
+            Some(("AppHold", None)) => Ok(AppChange::Hold),
+            Some(("AppRename", None)) => Ok(AppChange::Rename),
+            Some(("AppDelete", None)) => Ok(AppChange::Delete),
+            Some(("AppWriteVaultKey", None)) => Ok(AppChange::WriteVaultKey),
+            _ => self.not_literal(index, change.span, "ChangesOfApp"),
         }
     }
 
