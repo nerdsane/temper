@@ -117,8 +117,8 @@ pub enum Problem {
     NoRecordHere,
     /// What the kernel hands a move is read outside a move.
     ContextOutsideAMove,
-    /// A move's own id is read other than in a make's id (S-IR-02, S-WORK-05, decision 164 (s)), a message's input
-    /// included, whose receiver reads its sender instead (decision 191 (j)).
+    /// A move's own id is read other than in a make's id (S-IR-02, S-WORK-05, decision 164 (s)) or, as it is, in a
+    /// module call's input: in a message's input too, whose receiver reads its sender instead (decision 191 (j)).
     OwnIdOutsideAMakesId,
     /// A make of the sender's own type under the sender's own id, which names the sender itself: the sender's own id
     /// names a record of another type (S-WORK-05, decision 164 (s)).
@@ -1426,8 +1426,9 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
         // A condition is the action's to check, with the follow-on it is for, and what it reads is checked below.
         FollowOn::WhenLeft { .. } | FollowOn::WhenHolds { .. } => {}
     }
-    // A move reads its own id only in a make's id (S-IR-02, S-WORK-05, decision 164 (s)), and never in a message's input,
-    // whose receiver reads its sender from the kernel (decision 191 (j)).
+    // A move reads its own id only in a make's id (S-IR-02, S-WORK-05, decision 164 (s)) and as it is in a module
+    // call's input (S-MODULE-04; the draft for Sesh, work/build/SPEC-DRAFT-module-own-id.md), and never in a message's
+    // input, whose receiver reads its sender from the kernel (decision 191 (j)).
     let made_under = match follow_on {
         FollowOn::Make { id, .. } => Some(id),
         FollowOn::Message { .. }
@@ -1445,6 +1446,8 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
     for expr in follow_on_exprs(follow_on) {
         if made_under.is_some_and(|id| core::ptr::eq(id, expr)) {
             own.check(expr)?;
+        } else if matches!(follow_on, FollowOn::ModuleCall { .. }) {
+            check_module_input(site, &own, expr)?;
         } else {
             site.check(expr)?;
         }
@@ -1455,6 +1458,28 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
 /// Is this the move's own id, as the move reads it, and nothing more: no text of it, and no expression around it?
 const fn is_the_own_id(expr: &Expr) -> bool {
     matches!(expr, Expr::OwnId)
+}
+
+/// A module call's input reads the move's own id only as it is: the whole input, or one whole field of the record it
+/// is. Anywhere else in it, inside an operator included, the own id is refused as it is everywhere but a make's id.
+/// Each field is walked at the depth and in the scope the record's own walk gives it, so no bound loosens.
+fn check_module_input<'s>(site: &Site<'s>, own: &Site<'s>, input: &Expr) -> Result<(), LoaderRefusal> {
+    if is_the_own_id(input) {
+        return own.check(input);
+    }
+    let Expr::MakeRecord(fields) = input else {
+        return site.check(input);
+    };
+    let below = match DepthLeft::of(RECURSION).deeper() {
+        Ok(below) => below,
+        Err(reached) => return site.refuse(Problem::Limit(reached)),
+    };
+    let mut scope = Vec::new();
+    for value in fields.values() {
+        let at = if is_the_own_id(value) { own } else { site };
+        walk(value, at, &mut scope, below.child())?;
+    }
+    Ok(())
 }
 
 fn check_same_actor_action(app: &App, action: &Action, target: &Name) -> Result<(), LoaderRefusal> {
