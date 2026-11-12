@@ -1,0 +1,128 @@
+//! What a caller was told is confirmed, every later answer sees: after a receipt at a position of an actor's log, a read
+//! asked later reflects that position or a later one, a write asked later and applied is applied past it, and one
+//! refused as of no such record was decided on that actor's log at that position or a later one: a refusal says the last
+//! position of the log it was decided on, and is true of the log as far as that (S-COMMIT-02's default), so one at none,
+//! or before the receipt's, was decided on a log that lacked a confirmed commit. It names no SPEC promise until another
+//! hand's plant shows it can fail (run/unit-notes/suite-coverage.md); the promise it is shaped for is S-LOG-02's "no read
+//! answer, receipt ... reflects a move before it is confirmed", read from its other side, with S-COMMIT-02's "every
+//! answer names the actor and log position it reflects".
+//!
+//! It reads only the answers the one client heard, which asks one thing at a time, so an ask after another in what it
+//! heard began after that one ended. A receipt is an `Applied` or `Replayed` reply to a write, at the position it names.
+//! A read told failed claims it read nothing, so it is held to nothing. A read said absent at no position claims its
+//! actor's log holds nothing, which after a receipt there breaks this: a request that reads at all names an id a record
+//! can have (`ReadRequest::from_bytes` takes no other), so no answer to one is absent at none for any other cause. What
+//! others hold already is left to them: that a receipt names a commit the bucket holds (scenarios/suite/audit.rs), and
+//! that answers about one position name one commit there (inv_holder).
+use std::collections::BTreeMap;
+
+use temper_kernel::asks::Asks;
+use temper_kernel::commit::{MoveReply, RefusedFor};
+use temper_kernel::outcome::{ReadOutcome, ReadRequest};
+use temper_sim::Event;
+
+use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId};
+
+#[derive(Debug, Default)]
+pub struct LaterAnswersSeeAReceipt;
+
+impl Invariant for LaterAnswersSeeAReceipt {
+    fn name(&self) -> &'static str {
+        "a_later_answer_sees_a_receipt"
+    }
+    fn covers(&self) -> &'static [SpecId] {
+        &[]
+    }
+    fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
+        self.judge(seen)
+    }
+    /// What the client heard after the storm's last step, through the run's end, is held to the same rules.
+    fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
+        self.judge(seen)
+    }
+}
+
+impl LaterAnswersSeeAReceipt {
+    /// Every answer the client has heard, in order, held to every receipt heard before it.
+    fn judge(&self, seen: &dyn Sees) -> Result<(), Broken> {
+        let broken = |what: String| Broken {
+            invariant: self.name(),
+            what,
+        };
+        // The furthest position of each actor a receipt heard so far names.
+        let mut confirmed: BTreeMap<&str, u64> = BTreeMap::new();
+        for heard in seen.heard() {
+            if let Some(&past) = confirmed.get(heard.actor.as_str()) {
+                match read_reflects(heard) {
+                    Some(Some(reflects)) if reflects < past => {
+                        return Err(broken(format!(
+                            "a read of {} asked after a receipt at position {past} reflects position {reflects}",
+                            heard.actor
+                        )));
+                    }
+                    Some(None) => {
+                        return Err(broken(format!(
+                            "a read of {} asked after a receipt at position {past} was told absent at no position, as \
+                             if its log held nothing",
+                            heard.actor
+                        )));
+                    }
+                    Some(Some(_)) | None => {}
+                }
+                match reply_to_a_write(heard) {
+                    Some((MoveReply::Applied { position }, _)) if position <= past => {
+                        return Err(broken(format!(
+                            "a write on {} asked after a receipt at position {past} was applied at {position}",
+                            heard.actor
+                        )));
+                    }
+                    Some((
+                        MoveReply::Refused {
+                            reason: RefusedFor::NoSuchRecord,
+                        },
+                        decided_on,
+                    )) if decided_on.is_none_or(|position| position < past) => {
+                        return Err(broken(format!(
+                            "a write on {} asked after a receipt at position {past} was refused as of no such record, \
+                             decided on its log at {decided_on:?}",
+                            heard.actor
+                        )));
+                    }
+                    Some(_) | None => {}
+                }
+            }
+            if let Some((MoveReply::Applied { position } | MoveReply::Replayed { position }, _)) =
+                reply_to_a_write(heard)
+            {
+                let furthest = confirmed.entry(heard.actor.as_str()).or_insert(position);
+                *furthest = position.max(*furthest);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What a read's answer says it reflects: found, or absent at a position (`Some(Some(position))`), or absent at none,
+/// its log holding nothing (`Some(None)`). `None` for a read told failed, which claims nothing, and for what is no read
+/// or was not answered.
+fn read_reflects(heard: &Heard) -> Option<Option<u64>> {
+    if ReadRequest::from_bytes(&heard.body).is_err() {
+        return None;
+    }
+    match heard.ended.as_ref()?.read_outcome()? {
+        ReadOutcome::Found { reflects, .. } | ReadOutcome::Absent { reflects } => Some(reflects.position),
+        ReadOutcome::Failed { .. } => None,
+    }
+}
+
+/// The reply a write's ask was answered with, and the last position of the log a refusal says it was decided on, if
+/// its ask asked a write and an answer came.
+fn reply_to_a_write(heard: &Heard) -> Option<(MoveReply, Option<u64>)> {
+    if heard.is == Asks::Nothing {
+        return None;
+    }
+    let Some(Event::Answered { reply, .. }) = heard.ended.as_ref() else {
+        return None;
+    };
+    MoveReply::reflecting(reply).ok()
+}
