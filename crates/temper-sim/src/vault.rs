@@ -90,7 +90,6 @@ impl NodeVault {
     /// This vault carrying out what one commit changed outside every actor, with the value a request presented, as
     /// serve's shell runs `Vault::carry_out`: whether it was, once its steps on the store have ended. Its steps go over
     /// the run's outside world, so it goes on as the run's caller polls it while the run moves.
-    #[must_use]
     pub fn carrying(&self, change: Journaled, value: Vec<u8>) -> Pin<Box<dyn Future<Output = bool>>> {
         let vault = Arc::clone(&self.0);
         Box::pin(async move { vault.carry_out(&change, &value).await.is_ok() })
