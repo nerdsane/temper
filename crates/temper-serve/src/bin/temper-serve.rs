@@ -902,9 +902,10 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     } else {
         NodeGrants::new()
     };
-    let (bundles, outside_work) = settings
-        .started_with
-        .bundles(&settings.overdue_fires, &mut api, (&host, &mut grants))?;
+    let (bundles, outside_work) =
+        settings
+            .started_with
+            .bundles(&settings.overdue_fires, &mut api, (&host, &mut grants))?;
     let mut given = Given::from(bundles).following_grants_by(grants.follower());
     if let Some(stores) = &settings.stores {
         given = given.finding_others_in(BundleStore {
@@ -1418,7 +1419,8 @@ mod startup {
                 let named = Hash::of_hex(hash)?.0;
                 Some((module, named, hash))
             });
-            let (module, named, hash) = named.ok_or(WillNotServe::Malformed("a verdict's module line says no module"))?;
+            let (module, named, hash) =
+                named.ok_or(WillNotServe::Malformed("a verdict's module line says no module"))?;
             let held = read_text(&file_under(&app.verdicts, &[&format!("{hash}.artefact")]));
             let bytes = held.ok().and_then(|text| bytes_of_hex(text.trim())).unwrap_or_default();
             artefacts.push(NamedArtefact { module, named, bytes });
