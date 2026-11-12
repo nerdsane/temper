@@ -878,6 +878,10 @@ pub enum Event {
     Unloaded { node: u64, actor: String },
     /// This actor's start ended on this node, as the release runtime tells whoever runs a node.
     StartEnded { node: u64, actor: String },
+    /// This node's program heard a commit of this actor confirmed, as a real node's program hears each commit its node
+    /// confirms once it runs off its handlers (serve's program: `outside::start`'s `hear_commit`), which a status's hold
+    /// wakes on.
+    CommitConfirmed { node: u64, actor: String },
     /// Storage gave up on this actor on this node, as the release runtime tells whoever runs a node.
     StoreFailed { node: u64, actor: String },
     /// This node's machine is gone, disk and all. If `returns`, a blank one takes its number.
@@ -1147,20 +1151,25 @@ impl NodeView<'_> {
     pub fn read_by_start(&self, actor: &str) -> Option<StartRead> {
         self.starts?.read_by_start(&runtime_name(actor))
     }
-    /// How this node holds this actor now, and the epoch of its activation here if it has one.
-    fn holding(&self, actor: &str) -> (Holding, Option<u64>) {
+    /// How this node has a place for this actor, as serve's status says it, by production's own rule
+    /// (`temper_host::status::placed`): `None` for an actor this node has no place for.
+    fn placed(&self, actor: &str, next_due_ms: Option<u64>) -> Option<Placed> {
         let view = self
             .cluster
             .engine(self.id)
-            .and_then(|e| e.execution().view(&runtime_name(actor)));
-        view.map_or((Holding::NotHeld, None), |view| {
-            let holding = match view.epoch() {
-                Some(epoch) if view.serving() => Holding::Serving { epoch },
-                _ if view.in_its_hook() => Holding::InItsHook,
-                _ => Holding::OnItsWay,
-            };
-            (holding, view.epoch())
-        })
+            .and_then(|e| e.execution().view(&runtime_name(actor)))?;
+        let hold = (view.serving(), view.in_its_hook());
+        Some(temper_host::status::placed(
+            runtime_name(actor),
+            view.epoch(),
+            hold,
+            next_due_ms,
+        ))
+    }
+    /// How this node holds this actor now, and the epoch of its activation here if it has one.
+    fn holding(&self, actor: &str) -> (Holding, Option<u64>) {
+        self.placed(actor, None)
+            .map_or((Holding::NotHeld, None), |placed| (placed.holding, placed.epoch))
     }
     /// How this actor's start stands on this node (S-CLUSTER-03, S-TENANT-05).
     #[must_use]
@@ -1182,14 +1191,16 @@ impl NodeView<'_> {
     /// (S-CLUSTER-07).
     #[must_use]
     pub fn actor_reports(&self) -> Vec<ActorReport> {
+        // Each actor this node has a slot for is told as production's rule tells it. One with no view here, which an
+        // execution never lists, would be told as held by no one, as before.
         let placed = self.actors().into_iter().map(|actor| {
-            let (holding, epoch) = self.holding(&actor);
-            Placed {
-                next_due_ms: self.earliest_timer_ms(&actor),
+            let next_due_ms = self.earliest_timer_ms(&actor);
+            self.placed(&actor, next_due_ms).unwrap_or_else(|| Placed {
                 actor: runtime_name(&actor),
-                holding,
-                epoch,
-            }
+                holding: Holding::NotHeld,
+                epoch: None,
+                next_due_ms,
+            })
         });
         self.starts
             .map_or_else(Vec::new, |starts| starts.actor_reports(placed.collect()))
@@ -4545,6 +4556,10 @@ impl<M: MakesMachine> Sim<M> {
                 self.confirmed_heard
                     .push((*node, activation.actor.clone(), activation.epoch));
                 self.grants_commits.push((*node, activation.actor.clone()));
+                self.news.push(Event::CommitConfirmed {
+                    node: *node,
+                    actor: scenario_name(&activation.actor),
+                });
             }
         }
         self.runs.after_step(&outputs, &self.cluster);
