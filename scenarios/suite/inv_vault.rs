@@ -31,6 +31,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
 use temper_egress::vault::{object_named, opened};
+use temper_ir::kinds::App;
 use temper_ir::kinds::policy::{AppChange, What};
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::scope::AppId;
@@ -43,6 +44,7 @@ use temper_kernel::platform::{PlatformAction, PlatformReply, PlatformRequest, ap
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_kernel::seal::KeyMaterial;
 
+use super::apps::{self, Loaded};
 use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId};
 
 pub struct MadeKeysInTheTable;
@@ -163,10 +165,12 @@ impl Invariant for MadeKeysInTheTable {
 /// What it holds, by what the one client heard and what the store holds:
 /// - (a) After every step: each write of a vault key that an app's control actor answered committed is one its policy
 ///   permits its caller, so a person's write the policy refuses is caught as its decision is heard, before its answer.
-///   No statement of the storm's apps names a change of an app, so the library's built-ins decide (S-POLICY-09): the
-///   platform writes any of the app's keys, a person a per-user key whose user is themselves, and no one any other
-///   (S-DOOR-03: never an agent, an app or a module). An app whose bundle has a statement that names a vault write has no
-///   table here, and a write decided for it breaks this.
+///   The library's built-ins decide where no statement names a vault write (S-POLICY-09): the platform writes any of the
+///   app's keys, a person a per-user key whose user is themselves, and no one any other (S-DOOR-03: never an agent, an
+///   app or a module). A fixture bundle with a statement that names one has a table here ([`WRITERS`]), read off its text
+///   as inv_policy.rs's are, of the kinds of caller that statement lets write any of the app's keys, beside the
+///   built-ins: keyed's, whose person writes the app's own key its calls go out with (S-DOOR-10). An app whose bundle has
+///   such a statement and no table here breaks this when a write is decided for it.
 ///
 /// And at the run's end, after the quiet phase:
 /// - (b) Each vault write a tenant's platform log answered applied seals exactly the key it named, the app's, scoped to
@@ -193,7 +197,33 @@ impl Invariant for MadeKeysInTheTable {
 pub struct ValuesSealedAtTheirVersion {
     /// How many of the client's finished asks (a) has read.
     looked: Mutex<usize>,
+    /// Each table of [`WRITERS`], by its place there, with its bundle's app as the storm loads it, once loaded.
+    writers: Mutex<Option<Vec<(usize, App)>>>,
 }
+
+/// A fixture bundle with a statement that names a vault write, and whom that statement lets write the app's keys: data
+/// its author read off the bundle's text, as inv_policy.rs's tables are. No statement is evaluated here.
+struct Writers {
+    name: &'static str,
+    /// How the storm loads it.
+    loaded: fn() -> Result<Loaded, String>,
+    /// The kinds of caller its statement lets write any of the app's keys, the app's own or any user's, whatever their
+    /// roles, beside what the built-ins let.
+    permits: &'static [CallerKind],
+    /// The statement it is read off.
+    because: &'static str,
+}
+
+/// The keyed app (`scenarios/suite/apps/keyed.qnt`), whose third statement names a vault write.
+const KEYED_WRITERS: Writers = Writers {
+    name: "keyed",
+    loaded: apps::keyed,
+    permits: &[CallerKind::Person],
+    because: "keyed's third statement: Permit CallerPerson ChangesOfApp(AppWriteVaultKey) when Always",
+};
+
+/// Every fixture bundle whose statements name a vault write, each with its table.
+const WRITERS: [&Writers; 1] = [&KEYED_WRITERS];
 
 /// A decision on a vault write an app's control actor answered committed: of which actor, at what position, for whom
 /// and for which user's key, if one.
@@ -325,6 +355,16 @@ fn on_the_store<'a>(stored: &'a BTreeMap<String, Vec<u8>>, object: &str) -> Opti
         .map(|(_, bytes)| bytes.as_slice())
 }
 
+/// Each table of [`WRITERS`], by its place there, with its bundle's app as the storm loads it.
+fn loaded_writers() -> Result<Vec<(usize, App)>, String> {
+    let mut loaded = vec![];
+    for (at, table) in WRITERS.iter().enumerate() {
+        let app = (table.loaded)().map_err(|why| format!("the {} fixture did not load: {why}", table.name))?;
+        loaded.push((at, app.app));
+    }
+    Ok(loaded)
+}
+
 /// Whether the library's built-ins let this caller write a key scoped to this user, or to the app with none
 /// (S-POLICY-09, S-DOOR-03).
 fn built_ins_permit(principal: &Principal, user: Option<&OpaqueId>) -> bool {
@@ -343,21 +383,44 @@ impl ValuesSealedAtTheirVersion {
         }
     }
 
-    /// (a): each committed decision is the built-ins', on an app no statement of whose bundle names a vault write.
-    fn decided_as_permitted(seen: &impl Sees, decided: &[Decided]) -> Result<(), Broken> {
+    /// (a): each committed decision is the built-ins', or, on an app whose bundle has a statement that names a vault
+    /// write, its table's or the built-ins'.
+    fn decided_as_permitted(&self, seen: &impl Sees, decided: &[Decided]) -> Result<(), Broken> {
         for decision in decided {
-            let names_a_vault_write = seen.app_served(&decision.control).is_some_and(|app| {
+            let served = seen.app_served(&decision.control);
+            let names_a_vault_write = served.is_some_and(|app| {
                 app.policy
                     .statements
                     .iter()
                     .any(|statement| statement.what == What::ChangesOfApp(AppChange::WriteVaultKey))
             });
             if names_a_vault_write {
-                return Err(Self::broken(format!(
-                    "{} decided a vault write at {}, and its app's bundle has a statement that names a vault write, \
-                     which no table here holds",
-                    decision.control, decision.position
-                )));
+                let mut writers = self
+                    .writers
+                    .lock()
+                    .map_err(|_| Self::broken("a check before this one panicked".to_owned()))?;
+                if writers.is_none() {
+                    *writers = Some(loaded_writers().map_err(Self::broken)?);
+                }
+                let table = served
+                    .and_then(|app| writers.iter().flatten().find(|(_, loaded)| loaded == app))
+                    .and_then(|(at, _)| WRITERS.get(*at));
+                let Some(table) = table else {
+                    return Err(Self::broken(format!(
+                        "{} decided a vault write at {}, and its app's bundle has a statement that names a vault \
+                         write, which no table here holds",
+                        decision.control, decision.position
+                    )));
+                };
+                let kind = decision.principal.kind();
+                if !table.permits.contains(&kind) && !built_ins_permit(&decision.principal, decision.user.as_ref()) {
+                    return Err(Self::broken(format!(
+                        "{} committed at {} a write of a vault key scoped to {:?} for {:?}, which the {} table does \
+                         not permit ({}), and nor do the built-ins",
+                        decision.control, decision.position, decision.user, decision.principal, table.name, table.because
+                    )));
+                }
+                continue;
             }
             if !built_ins_permit(&decision.principal, decision.user.as_ref()) {
                 return Err(Self::broken(format!(
@@ -386,7 +449,7 @@ impl Invariant for ValuesSealedAtTheirVersion {
             .lock()
             .map_err(|_| Self::broken("a check before this one panicked".to_owned()))?;
         let heard = seen.heard();
-        Self::decided_as_permitted(seen, &decisions(heard.get(*looked..).unwrap_or_default()))?;
+        self.decided_as_permitted(seen, &decisions(heard.get(*looked..).unwrap_or_default()))?;
         *looked = heard.len();
         Ok(())
     }
@@ -398,7 +461,7 @@ impl Invariant for ValuesSealedAtTheirVersion {
             .map_err(|_| Self::broken(format!("the run's cluster name {cluster:?} is no one segment")))?;
         let heard = seen.heard();
         let decided = decisions(heard);
-        Self::decided_as_permitted(seen, &decided)?;
+        self.decided_as_permitted(seen, &decided)?;
         let mut apps: BTreeMap<AppId, (String, KeyId)> = BTreeMap::new();
         for app in made(heard) {
             let (Some(id), Ok(RunningScope::Actor(control))) = (app.app, mint_running(&app.control)) else {
