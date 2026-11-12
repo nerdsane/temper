@@ -9,14 +9,20 @@
 //!
 //! - the seed program's own line among the pinned tools (`tool seeds <version> <hash>`), whose hash is its build's, so it
 //!   changes with every change to what it links (temper-sim and below);
-//! - the bounds that say how each seed ran (`bound seeds: ...`): its traces, commits and the faults it landed.
+//! - the bounds that say how each seed ran (`bound seeds: ...`): its traces, commits and the faults it landed;
+//!
+//! and the policy sheet's rows that show those two (`sheet | seeds <version> <hash> |`, `sheet | seeds: ... |`),
+//! which production hands an app's approver as text with the rest of its sheet and reads nothing in (S-POLICY-08).
+//! They are the seed program's provenance, not what the record says of the app, and a build of temper-sim and below
+//! changes them.
 //!
 //! Every other field is held equal, read or not. That those two are unread is checked here by name, in the code of each
 //! production crate (each under crates/ but admission's own two, temper-admission and temper-check, which write records,
 //! and the harness, temper-sim and temper-scenarios), its comments left out: a file that names `pinned_tools` anywhere,
-//! or `basis.bounds`, or that names `VerdictRecord`, `Basis` or a `.basis` and also names `bounds` at all, fails this,
-//! but where `VerdictRecord` is declared, read and written, since then a line left free here could change what
-//! production does. What this cannot see is a read by no name: the whole record or its basis compared by its derived
+//! or `basis.bounds`, or that names `VerdictRecord`, `Basis` or a `.basis` and also names `bounds` at all, or that reads
+//! a record's `.sheet`, fails this, but where `VerdictRecord` is declared, read and written, and the one place a node
+//! hands the sheet over whole (`temper_kernel::policy`'s `sheet_for`), since then a line left free here could change
+//! what production does. What this cannot see is a read by no name: the whole record or its basis compared by its derived
 //! `PartialEq` or printed by its derived `Debug`, or a field reached by a macro. Exit 1 is a difference or such a read,
 //! and exit 2 that this could not read what it reads.
 
@@ -35,13 +41,24 @@ const NOT_READERS: [&str; 4] = ["temper-admission", "temper-check", "temper-sim"
 /// The one file that may name the two fields, and the functions in it that may: the record's reader and its writer.
 const RECORD_FILE: &str = "crates/temper-ir/src/verdict_record.rs";
 const RECORD_FNS: [&str; 2] = ["pub fn read(text: &str)", "pub fn text(&self)"];
+/// The one place outside the record's own file that may read its sheet, which hands it over whole, as text.
+const SHEET_READER: (&str, &str) = ("crates/temper-kernel/src/policy.rs", "pub fn sheet_for<'a>(");
 
-/// A record as production reads it: all of it, less the two kinds of line only admission's seed program writes.
+/// A record as production reads it: all of it, less the two kinds of line only admission's seed program writes, and the
+/// sheet's rows that show them.
 fn as_read(record: &VerdictRecord) -> VerdictRecord {
     let mut read = record.clone();
     read.basis.pinned_tools.retain(|tool| tool.name != SEED_TOOL);
     read.basis.bounds.retain(|bound| !bound.starts_with(SEED_BOUND));
+    read.sheet.retain(|row| !shows_the_seed_program(row));
     read
+}
+
+/// Whether a sheet row shows one of the seed program's own lines: its pinned tool (`| seeds <version> <hash> |`) or a
+/// bound of how a seed ran (`| seeds: ... |`).
+fn shows_the_seed_program(row: &str) -> bool {
+    let shown = row.strip_prefix("| ").unwrap_or(row);
+    shown.starts_with(&format!("{SEED_TOOL} ")) || shown.starts_with(SEED_BOUND)
 }
 
 /// What differs, to production, between the held record and the fresh one.
@@ -141,12 +158,22 @@ fn names_a_record(text: &str) -> bool {
     })
 }
 
-/// Whether this line's code names one of the two fields left free: the pinned tools by their field's name anywhere, a
-/// basis's bounds by a field access, or, in a file that names a record, any `bounds`.
+/// Whether this line's code names one of the fields with lines left free: the pinned tools by their field's name
+/// anywhere, a basis's bounds by a field access, or, in a file that names a record, any `bounds`; or reads a sheet by a
+/// field access (`.sheet`, not `.sheet_for`).
 fn names_a_free_field(line: &str, in_a_record_file: bool) -> bool {
     let code = code_of(line);
     let squeezed: String = code.chars().filter(|c| !c.is_whitespace()).collect();
-    names(code, "pinned_tools") || squeezed.contains("basis.bounds") || (in_a_record_file && names(code, "bounds"))
+    let reads_a_sheet = squeezed.match_indices(".sheet").any(|(at, word)| {
+        squeezed[at + word.len()..]
+            .chars()
+            .next()
+            .is_none_or(|c| !(c.is_alphanumeric() || c == '_'))
+    });
+    names(code, "pinned_tools")
+        || squeezed.contains("basis.bounds")
+        || (in_a_record_file && names(code, "bounds"))
+        || reads_a_sheet
 }
 
 /// Each place a production crate names a field left free, but in the record's own declaration, reader and writer.
@@ -166,6 +193,8 @@ fn reads_of_free_fields(root: &Path) -> std::io::Result<Vec<String>> {
             let relative = file.strip_prefix(root).unwrap_or(&file).to_string_lossy().into_owned();
             let allowed: Vec<(usize, usize)> = if relative == RECORD_FILE {
                 RECORD_FNS.iter().filter_map(|opening| span_of(&text, opening)).collect()
+            } else if relative == SHEET_READER.0 {
+                span_of(&text, SHEET_READER.1).into_iter().collect()
             } else {
                 Vec::new()
             };
