@@ -140,7 +140,8 @@ impl LaterAnswersSeeAReceipt {
                 let kept = judged.confirmed.entry(heard.actor.clone()).or_default();
                 if kept.last().is_some_and(|(last, _)| *last > ended) {
                     return Err(broken(format!(
-                        "the client's finished asks are not in the order their ends were heard: a receipt of {}                          heard at moment {ended} comes after one heard later",
+                        "the client's finished asks are not in the order their ends were heard: a receipt of {} \
+                         heard at moment {ended} comes after one heard later",
                         heard.actor
                     )));
                 }

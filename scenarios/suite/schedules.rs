@@ -442,7 +442,8 @@ fn two_writes_to_one_record_at_once(run: &mut Run, seed: u64, counter: &str) -> 
         .any(|(sent, ended)| second.iter().any(|(other_sent, other_ended)| sent < other_ended && other_sent < ended));
     if !together {
         let said = format!(
-            "the two bumps' asks of {counter} were never in flight at once: the first's {first:?}, the second's              {second:?}, as sent and ended"
+            "the two bumps' asks of {counter} were never in flight at once: the first's {first:?}, the second's \
+             {second:?}, as sent and ended"
         );
         return Err(not_placed(run, seed, counter, said));
     }
