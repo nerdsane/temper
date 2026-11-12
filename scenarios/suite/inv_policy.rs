@@ -43,7 +43,9 @@
 //! What it doesn't judge, and why:
 //! - A commit the kernel made on its own (S-AUTH-04: a bookkeeping commit writes no record of the app, and a conversion
 //!   takes its authority from its converter).
-//! - An app's control actor, whose requests no statement of the bundle decides.
+//! - An app's control actor. Its requests are no move, and the move table doesn't judge them; a change of the app that a
+//!   statement decides (`ChangesOfApp`: keyed's write of its own vault key, an owner's change request) isn't judged
+//!   here yet. That is the change half's (S-POLICY-09, S-DOOR-10).
 //! - A tenant's platform log.
 //!
 //! A commit under a bundle no table here holds breaks it, so an app or a version added to the storm comes with its
