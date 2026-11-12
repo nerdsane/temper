@@ -4,7 +4,8 @@
 //! As temperd's own audit (`vendor/temperd/crates/dst/src/audit.rs`) reads the bucket with its own reader,
 //! `replay.rs`, and so agrees with storage only when storage is right, this audit takes each actor's rows as
 //! the bucket's files rebuild them by that reader, never as any node's storage serves them. It runs after the storm,
-//! as temperd's audit runs after its storms, and holds every answer the client heard to the bucket as it stands then:
+//! as temperd's audit runs after its storms, and again once the quiet phase is over (`after_the_quiet_phase`, on the
+//! end look's snapshot), and each time holds every answer the client heard to the bucket as it stands then:
 //!
 //! - **A receipt names a confirmed commit (S-LOG-02, its durable half).** When the client heard a write committed at a
 //!   position, the actor's rebuilt log holds an applied commit at that position under the key the write was sent
@@ -18,14 +19,14 @@
 //! Each answer goes to the rule its request's form asks for, as the kernel reads the form (`Heard::is`, which the storm
 //! sets from `Asks::of(&request.body)`, storm.rs's `Run::ask`): a read's to the read rule, a write's to the write rules.
 //! A request whose bytes name a caller's key and that the kernel reads as asking nothing fails the audit, so a misread
-//! form can't take a write past the write rules. It holds each answer at one look after the
-//! storm, not at the moment it was heard, so a receipt given before its upload landed passes if the upload landed by
-//! the look. So it holds S-LOG-02 only in part, that a confirmed commit is in storage; "confirmed before receipt" is not
-//! held here. Whether a confirmed commit stays as it was over later faults is not held here either: that needs a
+//! form can't take a write past the write rules. It holds each answer at a look after the storm, and again after the
+//! quiet phase, not at the moment it was heard, so a receipt given before its upload landed passes if the upload landed
+//! by the look. So it holds S-LOG-02 only in part, that a confirmed commit is in storage; "confirmed before receipt" is
+//! not held here. Whether a confirmed commit stays as it was over later faults is not held here either: that needs a
 //! second look over a stretch of faults, and a plant it catches. What it can't judge it counts as unjudged: a write
 //! whose request names no key the kernel's forms read, a write whose end is unknown, an answer the read rule can't
-//! read, and an ask that ended with nothing heard. The look must hold a receipt, so a storm that heard nothing is no
-//! pass, and that failure says the counts. A pass says nothing more than the storm's trace.
+//! read, and an ask that ended with nothing heard. The look after the storm must hold a receipt, so a storm that heard
+//! nothing is no pass, and that failure says the counts. A pass says nothing more than the storm's trace.
 use std::collections::{BTreeMap, BTreeSet};
 
 use temper_kernel::Row;
@@ -35,7 +36,7 @@ use temper_kernel::log::{LOG_PREFIX, log_key};
 use temper_kernel::outcome::{ReadOutcome, WriteOutcome};
 use temper_sim::{Event, Failure};
 
-use super::invariant::Heard;
+use super::invariant::{Heard, Sees, Snapshot};
 use super::storm::Run;
 use temper_kernel::asks::Asks;
 
@@ -257,4 +258,15 @@ pub fn after_the_storm(run: &Run) -> Result<(), Failure> {
         )));
     }
     Ok(())
+}
+
+/// The audit again once the quiet phase is over, by the same rules: every answer the client heard, the quiet phase's
+/// among them (each open ask's settling repeat, and each actor's write it decided), held to the bucket as the snapshot
+/// taken then rebuilt it. So a receipt the quiet phase hears is held to the bucket too. It asks no floor of its own: the
+/// look after the storm holds that.
+pub fn after_the_quiet_phase(seen: &Snapshot) -> Result<(), String> {
+    Audit::default()
+        .look(Sees::heard(seen), |actor| seen.rebuilt(actor))
+        .map(drop)
+        .map_err(|message| format!("the audit after the quiet phase ({}): {message}", COVERS.join(", ")))
 }
