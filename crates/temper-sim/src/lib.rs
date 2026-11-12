@@ -46,9 +46,7 @@ pub use temper_host::Hosted;
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::grants::{GrantsAsk, NodeGrants};
 use temper_host::node_task;
-use temper_host::pointers::{
-    BoardApp, NodeFacts, NodeWork, OpenWork, PointerTurns, Standing, barrier_key, waiting_key,
-};
+use temper_host::pointers::{BoardApp, FactsOf, NodeFacts, NodeWork, PointerTurns, barrier_key, waiting_key};
 use temper_host::store_said;
 use temper_io::listen::{Held, Ready};
 use temper_ir::encoding::from_ir_bytes;
@@ -79,11 +77,13 @@ use temperd_dst::net::wake_sent;
 use temperd_dst::replay::parse_file_key;
 use temperd_dst::{Bitten, Cluster, Harm, Tuning, stream_seed};
 pub use temperd_dst::{IoId, ReadFailed, Schedule, Step};
+use temperd_execution::core::View;
 use temperd_execution::engine::{Engine, Output as EngineOutput, Work};
+use temperd_execution::facts::NodeReads;
 use temperd_messaging::router::Output;
 use temperd_messaging::wire::answer::Kind as AnswerKind;
 use temperd_messaging::{NeverRan, SendError};
-use temperd_ownership::store::Operation;
+use temperd_ownership::store::{Operation, Response};
 use temperd_ownership::{APP_MARK, Effect, Now, Process, RequestId, Timing};
 pub use temperd_storage::failure::{Failure as StoreFailure, FailureKind as StoreFailureKind};
 use temperd_storage::node::Notice;
@@ -1348,61 +1348,39 @@ impl PointersOfALife {
     }
 }
 
-/// What a node's turn at its apps' pointers reads of the simulated node and bucket, by the same reads as the checks
-/// here. A listing and an owner read therefore take no step of their own and can't fail here. They only say when an
-/// answer may come, and nothing in them can make one come too soon but a read that says what the bucket does not hold.
+/// What a node's turn at its apps' pointers reads of the simulated node and its bucket, its only part of the facts: the
+/// node's clock, what its execution holds, and the bucket's answer to a read (`temperd_execution::facts::NodeReads`). The
+/// rules over those are temperd's own, through `temper_host::pointers::FactsOf`, as a real node's are. A read here takes
+/// no step and can't fail (E-L22 is that step).
 struct OnThisNode<'a, A: SimActor> {
     cluster: &'a Cluster<A>,
     node: u64,
 }
 
-impl<A: SimActor> NodeFacts for OnThisNode<'_, A> {
+impl<A: SimActor> NodeReads for OnThisNode<'_, A> {
     /// The node's own wall clock, skewed as its machine's is, as serve's turn reads `Node::now_ms`.
     fn now_ms(&self) -> u64 {
         self.cluster
             .now_on(self.node)
             .map_or_else(|| self.cluster.elapsed_ms(), |now| now.wall_ms)
     }
-    fn open_work(&self, actor: &str) -> OpenWork {
-        let view = self.cluster.engine(self.node).and_then(|e| e.execution().view(actor));
-        view.map_or_else(OpenWork::default, |view| {
-            let held_with_a_caller = view.tickets.len();
-            let messages = view.running.into_iter().chain(view.tickets).collect();
-            OpenWork {
-                messages,
-                no_caller: view.running_timer || view.held > held_with_a_caller,
-            }
-        })
+    fn view_of(&self, actor: &str) -> Option<View> {
+        self.cluster
+            .engine(self.node)
+            .and_then(|engine| engine.execution().view(actor))
     }
-    fn held_under(&self, prefix: &str) -> Vec<String> {
+    fn views(&self) -> BTreeMap<String, View> {
         let Some(engine) = self.cluster.engine(self.node) else {
-            return vec![];
+            return BTreeMap::new();
         };
-        let actors = engine.execution().actors();
-        actors
-            .filter(|actor| actor.starts_with(prefix))
-            .map(str::to_owned)
+        let execution = engine.execution();
+        execution
+            .actors()
+            .filter_map(|actor| Some((actor.to_owned(), execution.view(actor)?)))
             .collect()
     }
-    fn stored_under(&self, prefix: &str) -> Vec<String> {
-        self.cluster.actors_under(prefix)
-    }
-    fn standing(&self, actor: &str) -> Standing {
-        let Some(owner) = self.cluster.owner_of(actor).filter(|owner| owner.holder.is_some()) else {
-            return Standing::Clean;
-        };
-        let view = self.cluster.engine(self.node).and_then(|e| e.execution().view(actor));
-        let activation = view.and_then(|view| view.activation);
-        if !activation.is_some_and(|held| held.epoch == owner.epoch) {
-            return Standing::Older;
-        }
-        let keys = self.cluster.stored_keys(actor);
-        let mut files = keys.iter().filter_map(|key| parse_file_key(key));
-        if files.any(|file| file.epoch == owner.epoch && file.snapshot) {
-            Standing::Stored
-        } else {
-            Standing::Claimed
-        }
+    fn of_store(&self, operation: Operation) -> Option<Response> {
+        self.cluster.read_now(&operation)
     }
 }
 
@@ -4264,7 +4242,7 @@ impl<M: MakesMachine> Sim<M> {
                 cluster: &self.cluster,
                 node,
             };
-            let begun = life.turns.begin(&board, &facts);
+            let begun = life.turns.begin(&board, &FactsOf(&facts));
             begun.map_err(|why| self.failure(format!("a node's pointers: {why:?}")))?;
             if life.turns.moves_a_row() {
                 self.between_a_turn_and_its_work(node, scenario)?;
@@ -4698,7 +4676,7 @@ impl<M: MakesMachine> Sim<M> {
                     node: *node,
                 };
                 let held = || {
-                    let held = facts.held_under("");
+                    let held = FactsOf(&facts).held_under("");
                     held.iter().filter_map(|actor| mint_running(actor).ok()).collect()
                 };
                 asks.extend(grants.wanted(held).into_iter().map(|ask| (*node, ask)));
