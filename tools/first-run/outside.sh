@@ -115,13 +115,13 @@ phase_of "$inner" TellRefused || failed=1
 if [ -n "${OUTSIDE_ON_THIS_MACHINE:-}" ]; then
     # What needs no far side: a node that dies with a call asked, and comes back to the same refusal. The door refuses a
     # loopback name inside the node, so no far side can be held back, and a read just before the kill lets the door's
-    # refusal land first, every time (all 9 tries of 3 runs on ws-4). So the kill follows the ask at once, and the race is
-    # shown placed by when the refusal comes. By S-WORK-01 a lost node's pending effect waits
-    # EFFECT_WAKE_AFTER (30 s) before the next life tries it, so a refusal under 20 s after the kill was journaled before
-    # it, and that try placed nothing. About 0.45 of tries place nothing (4 of 9 on ws-4), each in a few seconds, so up to
-    # twelve tries (all twelve miss about once in 14,000 runs), then the step fails rather than pass without the
-    # recovery it names. Only the try that
-    # placed the race prints its "reached TellRefused" line, which checks/44-serve-outside counts.
+    # refusal land first, every time (all 9 tries of 3 runs on ws-4). So the kill follows the ask at once, and the next
+    # life's first read decides: a record already refused had its refusal journaled before the kill, and that try placed
+    # nothing; one still open is refused only by the next life, which by S-WORK-01 waits out the lost node's pending
+    # effect (EFFECT_WAKE_AFTER, 30 s) first. About 0.45 of tries place nothing (4 of 9 on ws-4), each in a few seconds,
+    # so up to twelve tries (all twelve miss about once in 14,000 runs), then the step fails rather than pass without the
+    # recovery it names. Only the try that placed the race prints its "reached TellRefused" line, which
+    # checks/44-serve-outside counts.
     lives=2 placed=
     for try in 1 2 3 4 5 6 7 8 9 10 11 12; do
         after="/apps/$app/tdata/Note('after$try')"
@@ -131,15 +131,16 @@ if [ -n "${OUTSIDE_ON_THIS_MACHINE:-}" ]; then
         killed=$SECONDS lives=$((lives + 1))
         start_node --app "$prefix" "$hash" "$store/$hash"
         wait_for_life "$lives"
-        reached=$(phase_of "$after" TellRefused) || { echo "$reached"; failed=1; placed=yes; break; }
-        took=$((SECONDS - killed))
-        if [ "$took" -ge 20 ]; then
-            echo "$reached"
-            echo "the refusal came from the next life, $took s after the kill"
-            placed=yes
-            break
+        call ann GET "$after"
+        if grep -q TellRefused "$base/out/said"; then
+            echo "try $try: refused before the kill, as the next life's first read shows: $(cat "$base/out/said")"
+            continue
         fi
-        echo "try $try: refused $took s after the kill, sooner than a lost node's pending effect waits, so this try placed nothing"
+        reached=$(phase_of "$after" TellRefused) || { echo "$reached"; failed=1; placed=yes; break; }
+        echo "$reached"
+        echo "the refusal came from the next life, $((SECONDS - killed)) s after the kill"
+        placed=yes
+        break
     done
     [ -n "$placed" ] || { echo "the race was not placed in 12 tries: the call was refused before each kill"; failed=1; }
     echo "\$ kill -9 $pid"; kill -9 "$pid"; wait "$pid" 2>/dev/null
