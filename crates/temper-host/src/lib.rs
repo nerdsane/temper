@@ -498,23 +498,13 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
         replied.map_err(|e| e.0)
     }
     async fn on_timer(&mut self, given: &Given, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
-        let timer = DueTimer {
-            name: timer.name,
-            deadline_ms: timer.deadline_ms,
-            attempt: timer.attempt,
-            payload: timer.payload,
-        };
+        let timer = due(timer);
         let mut txn = HandlerTxn::new(ctx);
         following_the_pointer(&mut self.0, given, &txn).map_err(|e| e.0)?;
         self.0.on_timer(&timer, &mut txn).map_err(|e| e.0)
     }
     async fn on_give_up(&mut self, given: &Given, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
-        let timer = DueTimer {
-            name: timer.name,
-            deadline_ms: timer.deadline_ms,
-            attempt: timer.attempt,
-            payload: timer.payload,
-        };
+        let timer = due(timer);
         let mut txn = HandlerTxn::new(ctx);
         following_the_pointer(&mut self.0, given, &txn).map_err(|e| e.0)?;
         let journaled = self.0.on_give_up(&timer, &mut txn).map_err(|e| e.0)?;
@@ -522,5 +512,15 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
             txn.ctx.forget_give_up(&timer.name)?;
         }
         Ok(())
+    }
+}
+
+/// The runtime's due timer as the kernel reads it.
+fn due(timer: Timer) -> DueTimer {
+    DueTimer {
+        name: timer.name,
+        deadline_ms: timer.deadline_ms,
+        attempt: timer.attempt,
+        payload: timer.payload,
     }
 }
