@@ -150,6 +150,99 @@ impl Heard {
     }
 }
 
+/// The client's finished asks as an invariant has read them so far, each kept whole, so that a look reads only the asks
+/// after them once it has found every one of them still there and the same, at its place. If one is not, none counts as
+/// read, and every ask is read afresh: what an invariant judged of the asks it read stands only while they stand.
+#[derive(Debug, Default)]
+pub struct HeardSoFar {
+    read: Vec<Heard>,
+}
+
+impl HeardSoFar {
+    /// How many of these asks, from the first, are the asks read before, each the same now (`Some`), the rest being new;
+    /// or `None` when one read before is not there as it was. Either way, these are the asks read from now on.
+    pub fn read(&mut self, heard: &[Heard]) -> Option<usize> {
+        let before = self.read.len();
+        let same = heard.len() >= before && heard.iter().zip(&self.read).all(|(now, then)| same_ask(now, then));
+        if same {
+            self.read
+                .extend(heard.get(before..).unwrap_or_default().iter().cloned());
+            Some(before)
+        } else {
+            self.read = heard.to_vec();
+            None
+        }
+    }
+
+    /// The asks read so far, in order.
+    #[must_use]
+    pub fn asks(&self) -> &[Heard] {
+        &self.read
+    }
+}
+
+/// Two asks are the same: each field of each, and how each ended, field by field. An ask that ended any way but answered
+/// or not answered is never the same as another here, so an invariant reads it, and every ask after it, again at every
+/// look.
+fn same_ask(now: &Heard, then: &Heard) -> bool {
+    let Heard {
+        actor,
+        body,
+        is,
+        to,
+        ended,
+    } = now;
+    let same_end = match (ended, &then.ended) {
+        (None, None) => true,
+        (
+            Some(Event::Answered {
+                node,
+                call,
+                actor,
+                body,
+                reply,
+            }),
+            Some(Event::Answered {
+                node: was_node,
+                call: was_call,
+                actor: was_actor,
+                body: was_body,
+                reply: was_reply,
+            }),
+        ) => node == was_node && call == was_call && actor == was_actor && body == was_body && reply == was_reply,
+        (
+            Some(Event::NotAnswered {
+                node,
+                call,
+                actor,
+                body,
+                may_have_run,
+                error,
+                told,
+            }),
+            Some(Event::NotAnswered {
+                node: was_node,
+                call: was_call,
+                actor: was_actor,
+                body: was_body,
+                may_have_run: was_may_have_run,
+                error: was_error,
+                told: was_told,
+            }),
+        ) => {
+            node == was_node
+                && call == was_call
+                && actor == was_actor
+                && body == was_body
+                && may_have_run == was_may_have_run
+                && error == was_error
+                && told == was_told
+        }
+        _ => false,
+    };
+    *actor == then.actor && *body == then.body && *is == then.is && *to == then.to && same_end
+}
+
 /// An answer came back to an ask that ended so: its actor replied, whatever the reply said.
 #[must_use]
 pub const fn answered(ended: Option<&Event>) -> bool {

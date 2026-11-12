@@ -24,10 +24,11 @@
 //! others hold already is left to them: that a receipt names a commit the bucket holds (scenarios/suite/audit.rs), and
 //! that answers about one position name one commit there (inv_holder).
 //!
-//! Each answer is judged once, at the first look that sees it: what the client has heard only grows, one finished ask at
-//! a time (`storm::Run` only extends it, as inv_grants reads it too), and an answer is judged by the receipts heard before
-//! it alone, so a later look would judge it the same. What a look carries to the next is what judging the answers after
-//! needs: how many have been judged, and the furthest position a receipt so far names of each actor.
+//! Each answer is judged once, at the first look that sees it: an answer is judged by the receipts heard before it alone,
+//! so a later look that finds every answer judged before still there and the same (`HeardSoFar`) would judge each of
+//! them the same, and judges only those after them. What a look carries to the next is what judging those needs: how
+//! many have been judged, and the furthest position a receipt among them names of each actor. If an answer judged before
+//! is not there as it was, every answer is judged again from the first.
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
@@ -36,18 +37,19 @@ use temper_kernel::commit::{AskedOfASet, Conditional, MoveReply, MoveRequest, Re
 use temper_kernel::outcome::{ReadOutcome, ReadRequest};
 use temper_sim::Event;
 
-use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId};
+use super::invariant::{Broken, Heard, HeardSoFar, Invariant, Observed, Sees, Snapshot, SpecId};
 
 #[derive(Debug, Default)]
 pub struct LaterAnswersSeeAReceipt {
     judged: Mutex<Furthest>,
 }
 
-/// The answers judged so far, from the first: how many, and the furthest position of each actor a receipt among them
-/// names.
+/// The answers judged so far, from the first: the asks read, how many of them are judged, and the furthest position of
+/// each actor a receipt among those names.
 #[derive(Debug, Default)]
 struct Furthest {
-    heard: usize,
+    asks: HeardSoFar,
+    judged: usize,
     confirmed: BTreeMap<String, u64>,
 }
 
@@ -80,14 +82,16 @@ impl LaterAnswersSeeAReceipt {
             .lock()
             .map_err(|_| broken("a check before this one panicked".to_owned()))?;
         let heard = seen.heard();
-        // Fewer answers than were judged are another client's: all of them are judged afresh.
-        if heard.len() < judged.heard {
-            *judged = Furthest::default();
-        }
         let Furthest {
-            heard: so_far,
+            asks,
+            judged: so_far,
             confirmed,
         } = &mut *judged;
+        // An answer judged before that is not there as it was: every answer is judged again.
+        if asks.read(heard).is_none() {
+            *so_far = 0;
+            confirmed.clear();
+        }
         for heard in heard.get(*so_far..).unwrap_or_default() {
             let reply = reply_to_a_move(heard).map_err(broken)?;
             if let Some(&past) = confirmed.get(heard.actor.as_str()) {

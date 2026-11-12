@@ -34,15 +34,16 @@
 //! before any look reads it is never seen.
 //!
 //! A look reads every log as it did, and judges each thing once where what it is judged by can't change: what it carries
-//! to the next is what later looks need. What the client has heard only grows, one finished ask at a time (`storm::Run`
-//! only extends it, as inv_grants reads it too), so each finished ask is read once, at the first look that sees it, for
-//! each tenant any look has told is there: whether its answer names that tenant where its request did not, and whether
-//! its request names it. A tenant first told at a later look is looked for in every ask read before. Each node's log of
-//! an actor keeps the rows a look read, each with the commit it reads as, the first platform log of another tenant it
-//! read, and each tenant it names; a later look that reads those same rows first reads only the rows past them. What a
-//! look judges is then what it judged before: the first answer, in the order heard, that names a tenant told at this
-//! look; and each log read now, row by row, against the tenants told now, what was sent to its actor so far, the one ask
-//! going now among it, and what the messages in its log as read now named.
+//! to the next is what later looks need. Each finished ask is read once, at the first look that sees it, while every ask
+//! read before is still there and the same (`HeardSoFar`; if one is not, every ask is read again), for each tenant some
+//! look has told is there, as it was written then: whether its answer names that tenant where its request did not, and
+//! whether its request names it. A tenant is kept by its id and how the runtime wrote it, so one written another way at
+//! a later look is another to look for; one first told at a later look is looked for in every ask read before. Each
+//! node's log of an actor keeps the rows a look read, each with the commit it reads as, the first platform log of another
+//! tenant it read, and each tenant kept that it names; a later look that reads those same rows first reads only the rows
+//! past them. What a look judges is then what it judged before: the first answer, in the order heard, that names a
+//! tenant told at this look, as this look writes it; and each log read now, row by row, against the tenants told now,
+//! what was sent to its actor so far, the one ask going now among it, and what the messages in its log as read now named.
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
@@ -52,7 +53,7 @@ use temper_kernel::platform::CLUSTER_LOG;
 use temper_kernel::scope::{RunningScope, ScopeHandle, TenantId, TenantScope, mint_running};
 use temper_sim::Event;
 
-use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId, decoded_row};
+use super::invariant::{Broken, Heard, HeardSoFar, Invariant, Observed, Sees, Snapshot, SpecId, decoded_row};
 use super::unread::Unread;
 
 #[derive(Debug, Default)]
@@ -67,35 +68,38 @@ type Tenant = u128;
 /// What a look carries to the next.
 #[derive(Debug, Default)]
 struct Carried {
-    /// Each tenant some look has told is there: how the runtime writes it, and the first of the client's finished asks
-    /// read so far whose answer names it, of an actor of another tenant whose request did not.
-    tenants: BTreeMap<Tenant, TenantSeen>,
-    /// How many of the client's finished asks are read.
-    heard: usize,
-    /// Each actor a finished ask was sent to, and each tenant in `tenants` that one of those asks' requests names.
-    asked: BTreeMap<String, BTreeSet<Tenant>>,
+    /// Each tenant some look has told is there, as written then, by the place it was first told at.
+    told: Vec<TenantSeen>,
+    /// The place in `told` of each tenant told, by its id and how it was written.
+    places: BTreeMap<(Tenant, Written), usize>,
+    /// The client's finished asks read so far.
+    heard: HeardSoFar,
+    /// Each actor a finished ask was sent to, and each tenant told (by its place) that one of those asks' requests names.
+    asked: BTreeMap<String, BTreeSet<usize>>,
     /// Each node's log of each actor, as a look last read it (`RowRead`).
     logs: BTreeMap<(u64, String), Vec<RowRead>>,
-    /// The tenant of each actor's name looked up so far, if its name names a scope.
-    named: BTreeMap<String, Option<Tenant>>,
+    /// The tenant each actor's name looked up so far names, and how the runtime writes it, if its name names a scope.
+    named: BTreeMap<String, Option<(Tenant, Written)>>,
 }
 
-/// A tenant some look has told is there.
+/// A tenant some look has told is there: its id, how it was written, and the first of the client's finished asks read
+/// so far whose answer names it so, of an actor of another tenant whose request did not.
 #[derive(Debug)]
 struct TenantSeen {
+    tenant: Tenant,
     written: Written,
     first_answer: Option<usize>,
 }
 
 /// One row of a node's log of an actor as a look read it: the row as the node holds it, the commit it reads as, the
-/// first platform log it read that is neither the cluster's nor its actor's tenant's, and each tenant in `Carried::tenants`
-/// its bytes name.
+/// first platform log it read that is neither the cluster's nor its actor's tenant's, and each tenant told (by its place)
+/// that its bytes name.
 #[derive(Debug)]
 struct RowRead {
     row: (Vec<u8>, Vec<u8>),
     commit: CommitRecord,
     crossed_read: Option<usize>,
-    names: BTreeSet<Tenant>,
+    names: BTreeSet<usize>,
 }
 
 /// One node's log of one actor read now, by the node and the actor: its rows as read are kept (`Carried::logs`).
@@ -113,7 +117,7 @@ fn tenant_of(actor: &str) -> Option<Tenant> {
 }
 
 /// How the runtime writes a tenant's id: in the names under it, and as a value's text.
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Written {
     name: String,
     value: String,
@@ -144,7 +148,8 @@ fn reply_of(ended: Option<&Event>) -> Option<&[u8]> {
     }
 }
 
-/// This finished ask's answer names this tenant, which its request did not, and its actor is of another tenant.
+/// This finished ask's answer names this tenant, so written, which its request did not, and its actor is of another
+/// tenant.
 fn answer_names(heard: &Heard, (tenant, written): (Tenant, &Written)) -> bool {
     let (Some(own), Some(reply)) = (tenant_of(&heard.actor), reply_of(heard.ended.as_ref())) else {
         return false;
@@ -153,79 +158,90 @@ fn answer_names(heard: &Heard, (tenant, written): (Tenant, &Written)) -> bool {
 }
 
 impl Carried {
-    /// The tenant this actor's name is under, looked up once.
-    fn tenant_of(&mut self, actor: &str) -> Option<Tenant> {
-        if let Some(tenant) = self.named.get(actor) {
-            return *tenant;
+    /// The tenant this actor's name names and how the runtime writes it, looked up once.
+    fn named(&mut self, actor: &str) -> Option<(Tenant, Written)> {
+        if let Some(named) = self.named.get(actor) {
+            return named.clone();
         }
-        let tenant = tenant_of(actor);
-        self.named.insert(actor.to_owned(), tenant);
-        tenant
+        let named = handle_of(actor).map(|handle| (handle.scope().tenant().bits(), Written::of(&handle)));
+        self.named.insert(actor.to_owned(), named.clone());
+        named
     }
 
-    /// Every tenant an observer can tell is there now: each one an actor a client asked of, or a node holds, is under.
-    /// One told for the first time is looked for in every finished ask read and every row kept.
-    fn tenants(&mut self, seen: &dyn Sees) -> BTreeSet<Tenant> {
+    /// The tenant this actor's name is under, looked up once.
+    fn tenant_of(&mut self, actor: &str) -> Option<Tenant> {
+        self.named(actor).map(|(tenant, _)| tenant)
+    }
+
+    /// Every tenant an observer can tell is there now, each by its place in `told`: each one an actor a client asked of,
+    /// or a node holds, is under, written as the last such actor's name has it. One told for the first time so written is
+    /// looked for in every finished ask read and every row kept.
+    fn tenants(&mut self, seen: &dyn Sees) -> BTreeMap<Tenant, usize> {
         let mut actors: Vec<String> = seen.actors().to_vec();
         for node in seen.nodes() {
             actors.extend(seen.held(node));
         }
-        let mut now = BTreeSet::new();
+        let mut now = BTreeMap::new();
         for actor in &actors {
-            let Some(tenant) = self.tenant_of(actor) else {
+            let Some((tenant, written)) = self.named(actor) else {
                 continue;
             };
-            now.insert(tenant);
-            if !self.tenants.contains_key(&tenant)
-                && let Some(handle) = handle_of(actor)
-            {
-                self.told(seen, tenant, Written::of(&handle));
-            }
+            let place = match self.places.get(&(tenant, written.clone())) {
+                Some(place) => *place,
+                None => self.told(tenant, written),
+            };
+            now.insert(tenant, place);
         }
         now
     }
 
-    /// A tenant told for the first time: looked for in each finished ask read so far, and in each row kept.
-    fn told(&mut self, seen: &dyn Sees, tenant: Tenant, written: Written) {
-        let read = seen.heard().get(..self.heard).unwrap_or_default();
+    /// A tenant told for the first time, so written: looked for in each finished ask read so far, and in each row kept.
+    fn told(&mut self, tenant: Tenant, written: Written) -> usize {
+        let place = self.told.len();
+        let read = self.heard.asks();
         let first_answer = read.iter().position(|heard| answer_names(heard, (tenant, &written)));
         for heard in read {
             if written.in_bytes(&heard.body) {
-                self.asked.entry(heard.actor.clone()).or_default().insert(tenant);
+                self.asked.entry(heard.actor.clone()).or_default().insert(place);
             }
         }
         for rows in self.logs.values_mut() {
             for row in rows {
                 if written.in_bytes(&row.row.1) {
-                    row.names.insert(tenant);
+                    row.names.insert(place);
                 }
             }
         }
-        self.tenants.insert(tenant, TenantSeen { written, first_answer });
+        self.places.insert((tenant, written.clone()), place);
+        self.told.push(TenantSeen {
+            tenant,
+            written,
+            first_answer,
+        });
+        place
     }
 
-    /// Each finished ask no look has read yet, read for each tenant told so far.
+    /// Each finished ask no look has read yet, read for each tenant told so far; every ask again, if one read before is
+    /// not there as it was.
     fn hear(&mut self, seen: &dyn Sees) {
         let heard = seen.heard();
-        // Fewer asks than were read are another client's: all of them are read afresh.
-        if heard.len() < self.heard {
-            self.heard = 0;
+        let from = self.heard.read(heard).unwrap_or_else(|| {
             self.asked.clear();
-            for told in self.tenants.values_mut() {
+            for told in &mut self.told {
                 told.first_answer = None;
             }
-        }
-        for (at, one) in heard.iter().enumerate().skip(self.heard) {
-            for (&tenant, told) in &mut self.tenants {
-                if told.first_answer.is_none() && answer_names(one, (tenant, &told.written)) {
+            0
+        });
+        for (at, one) in heard.iter().enumerate().skip(from) {
+            for (place, told) in self.told.iter_mut().enumerate() {
+                if told.first_answer.is_none() && answer_names(one, (told.tenant, &told.written)) {
                     told.first_answer = Some(at);
                 }
                 if told.written.in_bytes(&one.body) {
-                    self.asked.entry(one.actor.clone()).or_default().insert(tenant);
+                    self.asked.entry(one.actor.clone()).or_default().insert(place);
                 }
             }
         }
-        self.heard = heard.len();
     }
 
     /// This node's log of this actor as its rows read now: those that begin as the rows kept for it did are taken as kept,
@@ -245,8 +261,12 @@ impl Carried {
                 let mut read = commit.platform_positions.iter();
                 read.position(|read| read.log != CLUSTER_LOG && self.tenant_of(&read.log) != Some(own))
             });
-            let names = self.tenants.iter().filter(|(_, told)| told.written.in_bytes(&row.1));
-            let names = names.map(|(tenant, _)| *tenant).collect();
+            let names = self
+                .told
+                .iter()
+                .enumerate()
+                .filter(|(_, told)| told.written.in_bytes(&row.1));
+            let names = names.map(|(place, _)| place).collect();
             kept.push(RowRead {
                 row,
                 commit,
@@ -291,22 +311,22 @@ impl NoTenantCrossed {
     }
 
     /// No answer of an actor of one tenant names another, unless its request did: the first answer heard that names a
-    /// tenant told now, and the first such tenant it names.
-    fn answers(&self, seen: &dyn Sees, kept: &Carried, tenants: &BTreeSet<Tenant>) -> Result<(), Broken> {
+    /// tenant told now, as it is written now, and the first such tenant it names.
+    fn answers(&self, seen: &dyn Sees, kept: &Carried, tenants: &BTreeMap<Tenant, usize>) -> Result<(), Broken> {
         let first = tenants
-            .iter()
-            .filter_map(|tenant| kept.tenants.get(tenant).and_then(|told| told.first_answer))
+            .values()
+            .filter_map(|place| kept.told.get(*place).and_then(|told| told.first_answer))
             .min();
         let Some(heard) = first.and_then(|at| seen.heard().get(at)) else {
             return Ok(());
         };
-        let other = tenants.iter().find(|&&other| {
-            kept.tenants
-                .get(&other)
-                .is_some_and(|told| answer_names(heard, (other, &told.written)))
+        let other = tenants.iter().find(|(_, place)| {
+            kept.told
+                .get(**place)
+                .is_some_and(|told| answer_names(heard, (told.tenant, &told.written)))
         });
         match (other, tenant_of(&heard.actor)) {
-            (Some(other), Some(own)) => Err(self.broken(format!(
+            (Some((other, _)), Some(own)) => Err(self.broken(format!(
                 "{}'s answer names tenant {other:x}, which its request did not, and it is tenant {own:x}'s",
                 heard.actor
             ))),
@@ -324,7 +344,7 @@ impl NoTenantCrossed {
         seen: &dyn Sees,
         logs: &[ReadNow],
         kept: &mut Carried,
-        tenants: &BTreeSet<Tenant>,
+        tenants: &BTreeMap<Tenant, usize>,
     ) -> Result<(), Broken> {
         let going = seen.asking();
         for (node, actor) in logs {
@@ -347,18 +367,18 @@ impl NoTenantCrossed {
                 if row.commit.cause.of_move() == Some(Cause::Message) {
                     continue;
                 }
-                let other = tenants.iter().find(|&&other| {
-                    let Some(told) = kept.tenants.get(&other) else {
+                let other = tenants.iter().find(|&(&other, &place)| {
+                    let Some(told) = kept.told.get(place) else {
                         return false;
                     };
                     other != own
-                        && row.names.contains(&other)
+                        && row.names.contains(&place)
                         && !told.written.in_bytes(actor.as_bytes())
-                        && !asked.is_some_and(|asked| asked.contains(&other))
+                        && !asked.is_some_and(|asked| asked.contains(&place))
                         && !going.is_some_and(|heard| told.written.in_bytes(&heard.body))
-                        && !by_message().any(|taken| taken.names.contains(&other))
+                        && !by_message().any(|taken| taken.names.contains(&place))
                 });
-                if let Some(other) = other {
+                if let Some((other, _)) = other {
                     return Err(self.broken(format!(
                         "{actor} on node {node}: its commit at {at} names tenant {other:x}, which no request sent to it, \
                          its name or a message it took named, and it is tenant {own:x}'s"

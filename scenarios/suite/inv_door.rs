@@ -53,17 +53,17 @@
 //!
 //! A look reads every log it read before, as it did, and judges only what is new: what it carries to the next is what
 //! later looks need. Each ask the client finished is read once, for its key, its move and the position its answer is a
-//! receipt at: what the client has heard only grows, one finished ask at a time (`storm::Run` only extends it, as
-//! inv_grants reads it too). Each node's log of an actor keeps the rows a walk of it came to, with each record as those
-//! rows wrote it, so a later look that reads those same rows first, their commits at positions all apart, goes on from
-//! past them: each of their commits was judged, or counted as one it can't judge, at the walk that first came to it, and
-//! is the same commit at its position in `judged_at` that a walk from the first row would find there and pass over.
-//! Any other log is walked from its first row, as before. Each control log keeps the rows it decoded and what they hold,
-//! and is decoded again only when its rows are not the same.
+//! receipt at, while every ask read before is still there and the same (`HeardSoFar`); if one is not, every ask is read
+//! again. Each node's log of an actor keeps the rows a walk of it came to, with each record as those rows wrote it, so a
+//! later look that reads those same rows first, their commits at positions that rose, goes on from past them: `door_holds`
+//! puts each commit it passes in `judged_at` at its position, judged or counted as one it can't judge, so each of theirs
+//! is the commit there that a walk from the first row would find and pass over, writing what it wrote. Any other log, and
+//! one whose last walk broke, is walked from its first row, as before. Each control log keeps the rows it decoded and
+//! what they hold, and is decoded again only when its rows are not the same.
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
-use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId, decoded_row};
+use super::invariant::{Broken, Heard, HeardSoFar, Invariant, Observed, Sees, Snapshot, SpecId, decoded_row};
 
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::Action;
@@ -215,8 +215,8 @@ pub struct DoorHolds {
     /// Each node's log of an actor that a look could not read, with why: read again at every later look until it reads,
     /// and at the run's end it must have.
     unread: Mutex<BTreeMap<(u64, String), String>>,
-    /// Each ask the client has finished, in order, read once.
-    asks: Mutex<Vec<AskRead>>,
+    /// Each ask the client has finished, in order, read once, and those asks as read.
+    asks: Mutex<(HeardSoFar, Vec<AskRead>)>,
     /// How far a walk of each node's log of an actor came (`Walked`).
     walked: Mutex<BTreeMap<(u64, String), Walked>>,
     /// Each node's log of an app's control actor, as last decoded.
@@ -262,13 +262,12 @@ impl DoorHolds {
     fn look(&self, seen: &dyn Sees) -> Result<(), String> {
         let poisoned = || "a check before this one panicked".to_owned();
         // Each ask the client made, in order, read once: those it finished, and the one it is making now.
-        let mut asks = self.asks.lock().map_err(|_| poisoned())?;
+        let mut kept = self.asks.lock().map_err(|_| poisoned())?;
+        let (read_so_far, asks) = &mut *kept;
         let heard = seen.heard();
-        // Fewer asks than were read are another client's: all of them are read afresh.
-        if heard.len() < asks.len() {
-            asks.clear();
-        }
-        let from = asks.len();
+        // Past the asks read before, if each is still there and the same; else from the first.
+        let from = read_so_far.read(heard).filter(|from| *from == asks.len()).unwrap_or(0);
+        asks.truncate(from);
         asks.extend(heard.get(from..).unwrap_or_default().iter().map(AskRead::of));
         let going = seen.asking().map(AskRead::of);
         let every_ask = || asks.iter().chain(going.as_ref());
@@ -360,7 +359,11 @@ impl DoorHolds {
             } else {
                 std::mem::take(&mut walk.stood)
             };
-            door_holds(served, (app_of, sent_as), (at, &mut stood))?;
+            if let Err(why) = door_holds(served, (app_of, sent_as), (at, &mut stood)) {
+                // A walk that broke came to no end: the next walks this log from its first row.
+                *walk = Walked::default();
+                return Err(why);
+            }
             walk.came_to(rows, on_from, &log, stood);
         }
         Ok(())
