@@ -85,6 +85,14 @@ const WAIT_SET: &str = "Wait";
 const WAIT_MOVES: [&str; 5] = ["open", "poke", "settle", "reopen", "close"];
 /// The keyed app's record type.
 const JOB_SET: &str = "Job";
+
+/// A job's ask: the two paths its module calls, under the keyed destination's prefix, each the job's own.
+fn job_ask(job: &str) -> Vec<(String, temper_ir::values::Value)> {
+    vec![
+        ("keyed_path".to_owned(), apps::text(&format!("with-key/{job}"))),
+        ("bare_path".to_owned(), apps::text(&format!("bare/{job}"))),
+    ]
+}
 /// Where the keyed app's one destination answers, in the run's one outside world: api.keyed.example, as keyed.qnt
 /// declares it.
 const KEYED_DESTINATION: (&str, [u8; 4]) = (super::inv_keys::KEYED_HOST, [93, 184, 216, 61]);
@@ -1376,6 +1384,10 @@ impl Run {
         } else if set == WAIT_SET {
             // A wait's poke, which its own statuses may refuse: an answer all the same.
             ("poke", vec![])
+        } else if set == JOB_SET {
+            // A job's ask again, which its own statuses refuse once it was asked, and which runs its module if its first
+            // ask never committed: an answer all the same.
+            ("ask", job_ask(&record))
         } else {
             ("open_desk", vec![])
         };
@@ -1635,20 +1647,9 @@ impl Run {
                     &format!("/v1/with-key/{job}"),
                     Answer::plain(200, super::inv_keys::KEY_CANARY),
                 );
-                let request = apps::a_move(
-                    tenant.keyed?,
-                    (JOB_SET, &job),
-                    (
-                        "ask",
-                        vec![
-                            ("keyed_path".to_owned(), apps::text(&format!("with-key/{job}"))),
-                            ("bare_path".to_owned(), apps::text(&format!("bare/{job}"))),
-                        ],
-                    ),
-                    principal,
-                    &key,
-                )
-                .ok()?;
+                let place = tenant.keyed?;
+                let request = apps::a_move(place, (JOB_SET, &job), ("ask", job_ask(&job)), principal, &key).ok()?;
+                self.wrote(&request.actor, (place, JOB_SET, &job));
                 return Some(request);
             }
             _ => {
