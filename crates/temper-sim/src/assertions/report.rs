@@ -39,6 +39,8 @@ use crate::{Event, Failure, FaultKind, NodeView, Options, Plant, Request, Scenar
 const SEEDS: u64 = 64;
 /// Seeds of the kernel's own machine.
 const KERNEL_SEEDS: u64 = 16;
+/// Seeds whose caller names each actor in full, as the kernel writes an actor of the run's own tenant and app.
+const FULL_NAME_SEEDS: u64 = 8;
 /// The actors the seeds write to.
 const ACTORS: [&str; 3] = ["a", "b", "c"];
 /// How long after its run a request's timer comes due.
@@ -696,6 +698,7 @@ pub fn run() -> Report {
     hold_against_the_list(&evaluated, &heard, &mut report);
     the_runs_met_every_fault(&landed, &mut report);
     every_answer_is_owed("the plain machine", &seen, &mut report);
+    a_reply_is_its_holders_however_its_caller_names_the_actor(&mut report);
     every_property_can_say_broken(&mut report);
     a_broken_property_fails_a_run_only_in_the_simulator(&mut report);
     the_kernels_machine_keeps_and_shows_every_write(&mut report);
@@ -836,6 +839,31 @@ fn a_broken_property_fails_a_run_only_in_the_simulator(report: &mut Report) {
 
 fn heard_a_broken_property(guest: &GuestListening) -> bool {
     String::from_utf8_lossy(guest.hyp.backend().socket()).contains(" broken ")
+}
+
+/// A caller may name an actor of the run's own tenant and app in full, as the kernel writes it and the storm names its
+/// apps' actors, while what the actor's holder does is told under the bare name. A reply is seen under its holder's name
+/// all the same, or one a current holder let go would read as one no check let go, and
+/// `a_reply_comes_only_from_a_current_holder` would break on a run that kept it (DST-FINDINGS 178). So these seeds,
+/// whose every request names its actor in full, keep every property in both backends.
+fn a_reply_is_its_holders_however_its_caller_names_the_actor(report: &mut Report) {
+    for seed in 0..FULL_NAME_SEEDS {
+        let mut guest = GuestListening {
+            to: crate::runtime_name,
+            ..GuestListening::new()
+        };
+        if let Err(failure) = run_seed::<WritesAndTimers>(seed, Options::default(), &[], &mut guest) {
+            let at = failure.transition;
+            report.broken.push(format!(
+                "a caller naming its actor in full, seed {seed} transition {at}: {}",
+                failure.message
+            ));
+        } else if heard_a_broken_property(&guest) {
+            report.broken.push(format!(
+                "a caller naming its actor in full, seed {seed}: hyp's library heard a broken property"
+            ));
+        }
+    }
 }
 
 /// The kernel's own machine under every fault keeps every property, and what it commits reaches the two
