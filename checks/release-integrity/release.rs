@@ -20,6 +20,7 @@ mod json;
 #[path = "../../tools/temper-v2/src/toml.rs"]
 mod toml;
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
@@ -88,6 +89,27 @@ const MODULE_IN_TEXT: [&str; 5] = [
     concat!("0x00,", "0x61,0x73,0x6d"),
     concat!("[0,", "97,115,109"),
 ];
+/// The module build's own bytes, the one exception to the text scans (Sesh, decision 164 (r), "Named exception"):
+/// `checks/module-build/build.rs` tests that admission refuses a compiled module, so it writes a module's first four
+/// bytes, a backslash and a zero then `asm`, on these three lines, each exactly as it stands there: the compiled module
+/// a bundle may not hold and the raw bundle whose bytes aren't text (`nothing_else_builds`), and the header its walk of
+/// the tree looks for (`none_in_the_tree`). In that one file, in the tree and in its history, the text scans read each
+/// of these lines, once, as empty (`without_own_bytes`), and all else as before. Each is split here so this file holds
+/// none of them whole. `own_bytes_alone` tries the scan on them and on each near miss, on every run.
+const MODULE_BUILD_OWN_BYTES: (&str, [&str; 3]) = (
+    "checks/module-build/build.rs",
+    [
+        concat!(r#"        text: "\"#, r#"0asm".to_string(),"#),
+        concat!(
+            r#"    let raw = b"temper-bundle\nscorer.rs 8\n\"#,
+            r#"0asm\xff\xff\xff\xff\n".to_vec();"#
+        ),
+        concat!(
+            r#"        if file.ends_with(".wasm") || bytes.starts_with(b"\"#,
+            r#"0asm") {"#
+        ),
+    ],
+);
 
 /// Files that hosted machines run, none of which the checks would stand behind.
 const HOSTED: [&str; 7] = [
@@ -130,7 +152,7 @@ const SHIPPED: [(&str, &str); 3] = [
 const STAMP_MARK: &[u8] = b"TEMPER-V2-BUILT-FROM:";
 const STAMP_ROOM: usize = 146;
 /// What admission must have to judge a bundle, and the app `checks/44-admission-no-modes` tries it on.
-const ADMISSION_TOOLS: [&str; 4] = ["cvc5", "z3", "verus", "rustc"];
+const ADMISSION_TOOLS: [&str; 5] = ["cvc5", "z3", "module_compile", "verus", "rustc"];
 const VERUS: &str = "verus-0.2026.10.26/verus-x86-linux/verus";
 const AN_APP: &str = "checks/admission-binary/app.qnt";
 const WRITE_APP: &str = "checks/release-integrity/write_app.rs";
@@ -446,10 +468,11 @@ fn built_kind(path: &str, bytes: &[u8]) -> Option<String> {
         return Some((*kind).to_string());
     }
     let holds = |text: &[u8], needle: &str| text.windows(needle.len()).any(|window| window == needle.as_bytes());
-    if holds(bytes, MODULE_IN_BASE64) {
+    let text = without_own_bytes(path, bytes);
+    if holds(&text, MODULE_IN_BASE64) {
         return Some("a WebAssembly module in base64".to_string());
     }
-    let squeezed: Vec<u8> = bytes
+    let squeezed: Vec<u8> = text
         .iter()
         .filter(|byte| !byte.is_ascii_whitespace())
         .map(u8::to_ascii_lowercase)
@@ -460,9 +483,107 @@ fn built_kind(path: &str, bytes: &[u8]) -> Option<String> {
         .map(|needle| format!("a WebAssembly module written out as {needle}"))
 }
 
+/// What the text scans read of a file: all of it, but in the module build, each of its own lines, once and exactly as
+/// it stands there, as an empty line (Sesh, decision 164 (r)). A line that differs by a byte is read whole.
+fn without_own_bytes<'a>(path: &str, bytes: &'a [u8]) -> Cow<'a, [u8]> {
+    let (place, own) = MODULE_BUILD_OWN_BYTES;
+    if path != place {
+        return Cow::Borrowed(bytes);
+    }
+    let mut left = own.to_vec();
+    let lines: Vec<&[u8]> = bytes
+        .split(|byte| *byte == b'\n')
+        .map(|line| match left.iter().position(|own| own.as_bytes() == line) {
+            Some(at) => {
+                left.remove(at);
+                &b""[..]
+            }
+            None => line,
+        })
+        .collect();
+    Cow::Owned(lines.join(&b'\n'))
+}
+
+/// `built_kind` on the module build's own bytes, where they are, and on each near miss of them: the same bytes anywhere
+/// else, in that file or another, and other bytes in their place, are each still a module written out.
+fn own_bytes_alone() -> Vec<String> {
+    let (place, own) = MODULE_BUILD_OWN_BYTES;
+    let module = MODULE_IN_TEXT[1];
+    let own: Vec<String> = own.iter().map(|line| line.to_string()).collect();
+    let file_of = |lines: &[String]| format!("fn main() {{\n{}\n}}\n", lines.join("\n")).into_bytes();
+    let with = |more: String| file_of(&[own.clone(), vec![more]].concat());
+    let changed = |at: usize, to: String| {
+        let mut lines = own.clone();
+        lines[at] = to;
+        file_of(&lines)
+    };
+    let under_another = format!("vendor/{place}");
+    // What each is, where, its bytes, and whether the scan should find a module there.
+    let mut cases: Vec<(String, &str, Vec<u8>, bool)> = vec![
+        ("its own lines, where they are".into(), place, file_of(&own), false),
+        (
+            "its own lines in another file".into(),
+            "checks/module-build/common.rs",
+            file_of(&own),
+            true,
+        ),
+        (
+            "its own lines under another folder".into(),
+            under_another.as_str(),
+            file_of(&own),
+            true,
+        ),
+        (
+            "the same bytes on a line of their own in it".into(),
+            place,
+            with(format!("    let planted = b\"{module}\";")),
+            true,
+        ),
+        (
+            "the same bytes in a comment in it".into(),
+            place,
+            with(format!("    // {module}")),
+            true,
+        ),
+    ];
+    let whole_header = format!("{module}\\x01\\0\\0\\0");
+    let others = [
+        ("a whole module header", whole_header.as_str()),
+        ("the same bytes written another way", MODULE_IN_TEXT[2]),
+        ("the same bytes as numbers", MODULE_IN_TEXT[3]),
+        ("the same bytes in base64", MODULE_IN_BASE64),
+    ];
+    for (at, line) in own.iter().enumerate() {
+        let number = at + 1;
+        cases.push((format!("its line {number} twice"), place, with(line.clone()), true));
+        for (what, by) in others {
+            let other = changed(at, line.replacen(module, by, 1));
+            cases.push((format!("{what} in its line {number}"), place, other, true));
+        }
+        let again = format!("{line} // {module}");
+        cases.push((
+            format!("the same bytes again on its line {number}"),
+            place,
+            changed(at, again),
+            true,
+        ));
+    }
+    let mut broken = Vec::new();
+    for (what, path, bytes, wanted) in cases {
+        match (built_kind(path, &bytes), wanted) {
+            (Some(kind), false) => broken.push(format!("the module build's own bytes, {what}, are taken for {kind}")),
+            (None, true) => broken.push(format!(
+                "{what}, at {path}, is not found, and it holds a module's bytes"
+            )),
+            _ => {}
+        }
+    }
+    broken
+}
+
 /// Every file in the tree as it stands, and every file in the history behind it, since "ever" means history too.
 fn built_things(root: &Path) -> Result<Vec<String>> {
-    let mut broken = BTreeSet::new();
+    let mut broken: BTreeSet<String> = own_bytes_alone().into_iter().collect();
     for file in files_here(root)? {
         let path = root.join(&file);
         if !path.symlink_metadata().is_ok_and(|meta| meta.is_file()) {
@@ -1065,7 +1186,9 @@ fn tools_for_admission(work: &Path) -> Result<PathBuf> {
     for tool in ADMISSION_TOOLS {
         let mut candidates = vec![];
         match tool {
-            "cvc5" | "z3" => candidates.push(solvers.join(tool)),
+            // module_compile is built by `tools/module-compile/pinned.sh` and put beside the solvers on each machine
+            // (decision 118), as checks/44-admission-no-modes finds it.
+            "cvc5" | "z3" | "module_compile" => candidates.push(solvers.join(tool)),
             "verus" => candidates.extend([home.join("opt").join(VERUS), home.join(".local/opt").join(VERUS)]),
             _ => {}
         }
@@ -1155,7 +1278,12 @@ fn try_admission(
         Some(last) if last.contains(FIRST_STEP) => broken.push(format!(
             "the release's admission stopped at its first step, so this tried only that: {last}"
         )),
-        Some(last) if last.starts_with("admission: admitted") || last.starts_with("admission: refused") => {}
+        Some(last) if last.starts_with("admission: admitted") => {}
+        // checks/admission-binary/app.qnt is an app the gate admits: a release whose admission refuses it can't admit
+        // what it has to, whatever step it refused it at.
+        Some(last) if last.starts_with("admission: refused") => broken.push(format!(
+            "the release's admission refused checks/admission-binary/app.qnt, which it has to admit: {last}"
+        )),
         other => broken.push(format!("the release's admission gave no verdict: {other:?}")),
     }
     if fs::read_dir(&store).map_or(true, |mut written| written.next().is_none()) {
