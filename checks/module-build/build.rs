@@ -252,8 +252,8 @@ fn floats_are_their_own(found: &Found, compiler: &Compiler, broken: &mut Vec<Str
     Ok(())
 }
 
-/// A module that calls f64's and f32's `clamp`, its bounds crossed when its input is past 1000, and its low bound NaN when
-/// its input is -1000.
+/// A module that calls f64's and f32's `clamp`, its bounds crossed when its input is past 1000, its low bound NaN when its
+/// input is -1000, and f32's bounds alone crossed when it is 7.
 const CLAMPS: &str = r#"pub fn call(input: Input) -> Option<Answer> {
     if input < -1000000 || input > 1000000 {
         return None;
@@ -263,7 +263,8 @@ const CLAMPS: &str = r#"pub fn call(input: Input) -> Option<Answer> {
     let nothing = x - x;
     let low = if input == -1000 { nothing / nothing } else { low };
     let wide = x.clamp(low, high);
-    let narrow = (x as f32).clamp(low as f32, high as f32);
+    let (small_low, small_high) = if input == 7 { (1.0f32, -1.0f32) } else { (low as f32, high as f32) };
+    let narrow = (x as f32).clamp(small_low, small_high);
     Some((wide * 1000.0) as i64 + (narrow * 1000.0) as i64)
 }
 "#;
@@ -304,13 +305,13 @@ fn clamp_stops_its_call(found: &Found, compiler: &Compiler, broken: &mut Vec<Str
     let module = host
         .load(&app, &contract, &compiled.named, &compiled.bytes)
         .map_err(|why| format!("a module of f64's and f32's clamp did not load: {why:?}"))?;
-    for input in [-1000001, -1000, -9, -3, 0, 3, 9, 1000, 1001, 4000, 1000001] {
+    for input in [-1000001, -1000, -9, -3, 0, 3, 7, 9, 1000, 1001, 4000, 1000001] {
         let given: BTreeMap<Name, Given<'_>> = [(name("clamps"), Given::Built(int(i128::from(input))))].into();
         let inputs = DeclaredInputs::gather(&contract, &given).map_err(|why| format!("{why:?}"))?;
         let ended = module.call(&inputs).ended;
         let expected = if !(-1000000..=1000000).contains(&input) {
             Ok(None)
-        } else if input > 1000 || input == -1000 {
+        } else if input > 1000 || input == -1000 || input == 7 {
             Err(FailedCall::Trapped)
         } else {
             let x = input as f64 / 4.0;
