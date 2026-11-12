@@ -364,10 +364,11 @@ fn run_checks(tree: &Path, stop_at_red: bool) -> Result<Vec<CheckRun>> {
     run_part(tree, stop_at_red, &Part::Every)
 }
 
-const SCENARIOS_BUILT_FROM: [&str; 7] = [
+const SCENARIOS_BUILT_FROM: [&str; 8] = [
     "crates/",
     "vendor/",
     "scenarios/",
+    "checks/admission-binary/app.qnt",
     "Cargo.lock",
     "Cargo.toml",
     ".cargo/",
