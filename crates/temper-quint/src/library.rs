@@ -7,7 +7,7 @@
 //! lowers. `IR_VERSION` versions it, so it can't change outside a bundle's hash (S-IR-03).
 
 /// The file, as Quint reads it.
-pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 9 of it, the IR encoding's version (S-IR-03).
+pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 10 of it, the IR encoding's version (S-IR-03).
 //
 // An app is one file, importing this with `import temper.* from "./temper"` and nothing else but the modules of that file
 // (S-IR-01). It holds one module per record type, each declaring `record`, and last one module for the app's declarations and
@@ -354,9 +354,28 @@ module temper {
     | AppOwners
   type ReadsDecl = AllFields | OnlyFields(List[str])
   /// What the kernel keeps for an app. A statement may name these, and no bundle declares them.
-  type AppPart = AppGrants | AppEventStream | AppPendingWork | AppVaultKeys
-  type WhatDecl = MovesOf({ record: str, moves: List[str] }) | ReadsOf({ record: str, fields: ReadsDecl }) | ReadsOfApp(AppPart)
-  /// A condition names a pure def of (t: Row, c: Ctx) in the record's module, so a statement of ReadsOfApp has none.
+  type AppPart = AppGrants | AppEventStream | AppPendingWork | AppVaultKeys | AppStatus | AppCommits
+  /// A change to an app, each a journaled move of its control actor. A statement may name these, and no bundle declares them.
+  type AppChange =
+    | AppPropose
+    | AppDeploy
+    | AppGiveGrant
+    | AppTakeGrant
+    | AppReadProposals
+    | AppSetApprover
+    | AppSetEnvelope
+    | AppSetStandingPolicy
+    | AppHold
+    | AppRename
+    | AppDelete
+    | AppWriteVaultKey
+  type WhatDecl =
+    | MovesOf({ record: str, moves: List[str] })
+    | ReadsOf({ record: str, fields: ReadsDecl })
+    | ReadsOfApp(AppPart)
+    | ChangesOfApp(AppChange)
+  /// A condition names a pure def of (t: Row, c: Ctx) in the record's module, so a statement of ReadsOfApp or ChangesOfApp
+  /// has none.
   type WhenDecl = Always | WhenHolds(str)
   type Statement = { decide: Decide, who: WhoDecl, what: WhatDecl, when: WhenDecl }
   /// What the policy itself must decide for this caller, whatever else its statements say. Data to Quint.

@@ -27,7 +27,7 @@ use alloc::vec::Vec;
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, FollowOn, GrantChange};
 use temper_ir::kinds::expr::Expr;
-use temper_ir::kinds::policy::{AppPart, Decision, Grantable, ReadFields, Statement, What, Who};
+use temper_ir::kinds::policy::{AppChange, AppPart, Decision, Grantable, ReadFields, Statement, What, Who};
 use temper_ir::values::Name;
 
 /// The least a statement can let a principal do.
@@ -36,6 +36,7 @@ pub enum Power {
     Move(Name),
     Read { record: Name, field: Name },
     ReadOfApp(AppPart),
+    ChangeOfApp(AppChange),
 }
 
 /// A move that raises, for the refusal to show: this action's move, which a statement lets this principal make, gives
@@ -71,6 +72,7 @@ fn powers_of<'a>(app: &App, statement: &'a Statement) -> Vec<(Power, Option<&'a 
             fields.into_iter().map(read).collect()
         }
         What::ReadsOfApp(part) => alloc::vec![Power::ReadOfApp(*part)],
+        What::ChangesOfApp(change) => alloc::vec![Power::ChangeOfApp(*change)],
     };
     powers.into_iter().map(|power| (power, condition)).collect()
 }
