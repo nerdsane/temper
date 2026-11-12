@@ -2243,22 +2243,15 @@ impl Api {
         Self::ask_control(&control, &ControlRequest::Pointer, At::PointerOfProposal { proposing })
     }
 
-    /// Nothing is deployed at position zero, since a deploy follows its proposal in the log. A new version over what
-    /// is stored is refused until the evolution check lands, and the same hash again is already served.
+    /// Nothing is deployed at position zero, since a deploy follows its proposal in the log, and the same hash again is
+    /// already served. Any other bundle is a version over the one the pointer names, its parent, which the gate's
+    /// verdict must have compared it with (S-EVOLVE-02, S-EVOLVE-03).
     fn heard_pointer_of_proposal(reply: Option<ControlReply>, mut proposing: Box<Proposing>) -> Turn {
         let Some(ControlReply::Pointer { bundle, position }) = reply else {
             return done(unavailable());
         };
-        if position > 0 {
-            if bundle == proposing.hash && !proposing.check_only {
-                return Self::ask_the_answer(position, proposing, 0);
-            }
-            if bundle != proposing.hash {
-                return done(under_bundle(
-                    refused(Status::Refused, "new_version_not_checked_yet"),
-                    &bundle,
-                ));
-            }
+        if position > 0 && bundle == proposing.hash && !proposing.check_only {
+            return Self::ask_the_answer(position, proposing, 0);
         }
         proposing.parent = bundle;
         if proposing.check_only {
@@ -2348,6 +2341,12 @@ impl Api {
     /// it found, but for a proposal that only checks, which journals nothing.
     pub fn admitted(&self, asked: Admitting, verdict: Option<&VerdictRecord>, _now_ms: u64) -> Turn {
         let mut proposing = asked.proposal;
+        if verdict.is_some_and(|verdict| !Self::judged_over_its_parent(&proposing, verdict)) {
+            return done(under_bundle(
+                refused(Status::Refused, "new_version_not_checked_yet"),
+                &proposing.parent,
+            ));
+        }
         if proposing.check_only {
             return done(Self::check_answer(&proposing, verdict));
         }
@@ -2362,6 +2361,15 @@ impl Api {
         };
         let control = proposing.control.clone();
         Self::ask_control(&control, &end, At::EndingAdmission { proposing })
+    }
+
+    /// Whether the gate judged this bundle as the version over the one the pointer named when it was proposed: its
+    /// verdict compared the two, or, for a first version, names none (S-EVOLVE-03). Any other verdict, one admission
+    /// wrote with no parent named or over another, was not checked against the version it would replace, so it is not
+    /// this proposal's, and its end is not journaled. A check of what is served is answered by the verdict it is served
+    /// under.
+    fn judged_over_its_parent(proposing: &Proposing, verdict: &VerdictRecord) -> bool {
+        proposing.parent == proposing.hash || verdict.is_over(&proposing.parent)
     }
 
     fn heard_admission(reply: Option<ControlReply>, mut proposing: Box<Proposing>) -> Turn {
