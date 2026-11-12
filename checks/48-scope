@@ -236,7 +236,7 @@ const SCOPE_FIELDS: [(&str, &str); 4] = [
     ("AppScope", "{ tenant : TenantScope , app : AppId , }"),
     ("ActorScope", "{ app : AppScope , actor : ActorId , }"),
     // There is one cluster, so its scope carries nothing, privately.
-    ("ClusterScope", "( ( ) )"),
+    ("ClusterScope", "{ cluster : ( ) , }"),
 ];
 /// Every fn in the kernel's scope file, whole and with its literals: the `impl` it sits in, and the fn. So one
 /// more can't re-point a handle or write key text from a plain scope, and none of these can change what it does.
@@ -407,8 +407,8 @@ const CLUSTER_SCOPE: &str = "ClusterScope";
 const CLUSTER_SCOPED: &str = "impl Scoped for HeardClaims { type Scope = ClusterScope ; }";
 /// What keeps the claims, each defined once in the caller file as it is here, to the token.
 const CLUSTER_KEPT: [(&str, &str); 2] = [
-    ("HeardClaims", "( BTreeMap < Vec < u8 > , Vec < u8 > > )"),
-    ("NodeClaims", "( ScopedMap < HeardClaims > )"),
+    ("HeardClaims", "{ replies : BTreeMap < Vec < u8 > , Vec < u8 > > , }"),
+    ("NodeClaims", "{ heard : ScopedMap < HeardClaims > , }"),
 ];
 /// Every fn of `NodeClaims` and of the door's ask, whole: what is read under the cluster's scope is only the reply to
 /// the door's first ask, of the cluster's log, whose a pair is; what is kept there is only that log's found claim of a
@@ -429,14 +429,14 @@ const CLUSTER_FNS: [(&str, &str); 4] = [
     )),
     ("NodeClaims", concat!(
         "pub fn reply_to ( & self , asked : & VerifyingAsk ) - > Option < Vec < u8 > > { ",
-        "let heard = self . 0 . get ( & mint_cluster ( ) ) . filter ( | _ | asked . may_be_kept ( ) ) ? ; ",
-        "heard . 0 . get ( & asked . body ) . cloned ( ) }",
+        "let heard = self . heard . get ( & mint_cluster ( ) ) . filter ( | _ | asked . may_be_kept ( ) ) ? ; ",
+        "heard . replies . get ( & asked . body ) . cloned ( ) }",
     )),
     ("NodeClaims", concat!(
         "pub fn heard ( & mut self , asked : & VerifyingAsk , reply : & [ u8 ] ) { if asked . keeps ( reply ) { ",
-        "let mut heard = self . 0 . remove ( & mint_cluster ( ) ) . unwrap_or_default ( ) ; ",
-        "heard . 0 . insert ( asked . body . clone ( ) , reply . to_vec ( ) ) ; ",
-        "self . 0 . insert ( & mint_cluster ( ) , heard ) ; } }",
+        "let mut heard = self . heard . remove ( & mint_cluster ( ) ) . unwrap_or_default ( ) ; ",
+        "heard . replies . insert ( asked . body . clone ( ) , reply . to_vec ( ) ) ; ",
+        "self . heard . insert ( & mint_cluster ( ) , heard ) ; } }",
     )),
 ];
 /// The one trait impl what keeps the claims may have, besides what they derive: which scope keeps `HeardClaims`.

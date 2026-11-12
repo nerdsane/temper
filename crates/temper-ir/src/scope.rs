@@ -92,7 +92,9 @@ impl Scope for ClusterScope {}
 /// What the cluster's own state is keyed by: what its platform log holds, which belongs to no tenant (S-LOG-11). There
 /// is one cluster, so it carries nothing, and its one value is its default.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ClusterScope(());
+pub struct ClusterScope {
+    cluster: (),
+}
 
 /// What a tenant's shared records and its platform log are keyed by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

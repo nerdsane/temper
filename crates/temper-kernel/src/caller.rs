@@ -203,7 +203,9 @@ impl VerifyingAsk {
 /// What the cluster's log said of the pairs tenants claimed, as one life of a node heard it, by the ask that heard it:
 /// the cluster's own state (S-LOG-11), kept under its scope, holding only replies `VerifyingAsk::keeps` took.
 #[derive(Default)]
-struct HeardClaims(BTreeMap<Vec<u8>, Vec<u8>>);
+struct HeardClaims {
+    replies: BTreeMap<Vec<u8>, Vec<u8>>,
+}
 
 impl Scoped for HeardClaims {
     type Scope = ClusterScope;
@@ -214,21 +216,23 @@ impl Scoped for HeardClaims {
 /// keeps nothing, as a process starts with nothing. It holds one reply per pair a tenant claimed, so it grows as the
 /// cluster log's claims do and no faster.
 #[derive(Default)]
-pub struct NodeClaims(ScopedMap<HeardClaims>);
+pub struct NodeClaims {
+    heard: ScopedMap<HeardClaims>,
+}
 
 impl NodeClaims {
     /// The reply kept to this ask, if the door lets it be answered from one and one was kept.
     pub fn reply_to(&self, asked: &VerifyingAsk) -> Option<Vec<u8>> {
-        let heard = self.0.get(&mint_cluster()).filter(|_| asked.may_be_kept())?;
-        heard.0.get(&asked.body).cloned()
+        let heard = self.heard.get(&mint_cluster()).filter(|_| asked.may_be_kept())?;
+        heard.replies.get(&asked.body).cloned()
     }
 
     /// Keeps this reply to this ask, if the door says it is one to keep.
     pub fn heard(&mut self, asked: &VerifyingAsk, reply: &[u8]) {
         if asked.keeps(reply) {
-            let mut heard = self.0.remove(&mint_cluster()).unwrap_or_default();
-            heard.0.insert(asked.body.clone(), reply.to_vec());
-            self.0.insert(&mint_cluster(), heard);
+            let mut heard = self.heard.remove(&mint_cluster()).unwrap_or_default();
+            heard.replies.insert(asked.body.clone(), reply.to_vec());
+            self.heard.insert(&mint_cluster(), heard);
         }
     }
 }
