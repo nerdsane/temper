@@ -22,11 +22,11 @@
 # covers = ["C-04"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["scenarios/suite/apps", "checks/suite-verdicts", "tools/seeds", "rust-toolchain.toml", "checks/admission-binary/app.qnt", "checks/authoring-pilot/fill.rs", "crates", "crate:temper-admission", "crate:temper-check", "crate:temper-ir", "crate:temper-sim", "version:verus", ".cargo", "outside:$TEMPER_V2_SOLVERS"]
+# reads = ["scenarios/suite/apps", "checks/suite-verdicts", "tools/seeds", "rust-toolchain.toml", "checks/admission-binary/app.qnt", "checks/status-timers/waits.qnt", "checks/authoring-pilot/fill.rs", "crates", "crate:temper-admission", "crate:temper-check", "crate:temper-ir", "crate:temper-sim", "version:verus", ".cargo", "outside:$TEMPER_V2_SOLVERS"]
 set -uo pipefail
 dir=scenarios/suite/apps
 # Each app the storm installs, by the name its held record goes by, and its author's file.
-apps=("counter checks/admission-binary/app.qnt" "relay $dir/relay.qnt" "waits $dir/waits.qnt")
+apps=("counter checks/admission-binary/app.qnt" "relay $dir/relay.qnt" "waits checks/status-timers/waits.qnt")
 # Kept between runs, in a directory of this check's own, so that what is linked here is what was built here.
 target="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/85-suite-verdicts-are-admissions}"
 built="$target/suite-verdicts"

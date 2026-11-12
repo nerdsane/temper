@@ -353,14 +353,60 @@ fn scans(root: &Path, member: &Member, reads: Option<&Reads>) -> Vec<(String, cr
     let in_dir = source_files(&member.dir, root).into_iter().map(|path| real_path(&path));
     let mut files: BTreeSet<PathBuf> = in_dir.collect();
     files.extend(reads.into_iter().flat_map(|r| r.files.iter().cloned()));
-    let mut out = Vec::new();
+    let mut scanned = Vec::new();
+    let (mut data, mut code) = (BTreeSet::new(), BTreeSet::new());
     for path in files.iter().filter(|path| member.build_script.as_ref() != Some(*path)) {
         if let Ok(bytes) = fs::read(path) {
             let shown = path.strip_prefix(root).unwrap_or(path).display().to_string();
-            out.push((shown, scan(&String::from_utf8_lossy(&bytes))));
+            let one = scan(&String::from_utf8_lossy(&bytes));
+            if is_rust(path) {
+                included(path, &one, &mut data, &mut code);
+            }
+            scanned.push((path, shown, one));
         }
     }
+    let mut out = Vec::new();
+    for (path, shown, mut one) in scanned {
+        // A file no Rust source names but as data, by a literal `include_str!` or `include_bytes!` path, is none rustc
+        // parses, so a literal of Rust's that never closes there is no file it would refuse: Quint's primed variables in
+        // a fixture's marked part read so. A Rust file, and one any source names in `include!`, stay refused.
+        if !is_rust(path) && data.contains(path) && !code.contains(path) {
+            one.unterminated = false;
+        }
+        out.push((shown, one));
+    }
     out
+}
+
+fn is_rust(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| extension == "rs")
+}
+
+/// The files a Rust source names by a literal path in `include_str!` or `include_bytes!`, which the compiler reads as
+/// data, and in `include!`, which it reads as code, each resolved from the source's own directory as the compiler
+/// resolves it. A path that is no plain literal (`concat!`, `env!`, an escape) names nothing here.
+fn included(source: &Path, scanned: &crate::source::Scan, data: &mut BTreeSet<PathBuf>, code: &mut BTreeSet<PathBuf>) {
+    let tokens = &scanned.tokens;
+    let Some(dir) = source.parent() else {
+        return;
+    };
+    for (at, token) in tokens.iter().enumerate() {
+        let into = match token.as_str() {
+            "include_str" | "include_bytes" => &mut *data,
+            "include" => &mut *code,
+            _ => continue,
+        };
+        let (Some(bang), Some(open), Some(literal)) = (tokens.get(at + 1), tokens.get(at + 2), tokens.get(at + 3)) else {
+            continue;
+        };
+        let path = literal
+            .strip_prefix('"')
+            .and_then(|literal| literal.strip_suffix('"'))
+            .filter(|path| !path.contains('\\'));
+        if let (true, Some(path)) = (bang == "!" && open == "(", path) {
+            into.insert(real_path(&dir.join(path)));
+        }
+    }
 }
 
 fn unreadable(file: &str, scanned: &crate::source::Scan) -> Option<String> {

@@ -9,6 +9,13 @@
 //! first move at the start of the log. Where compaction took the log's start and no earlier commit here wrote it, its
 //! status before is unknown, and that commit is not judged. Between steps it keeps only the logs it could not read
 //! (`Unread`).
+//!
+//! `fires_only_live_armings`, beside it, holds every timer of every app, on a status or not: a commit that ends an arming
+//! (a fire, or a give-up, each naming the timer in `fired` and the arming's commit in `caused_by`) finds that arming live,
+//! with no commit of the log between the two that cancels the timer or arms it again (S-WORK-02: a fire applies only while
+//! its arming is live, not yet fired, cancelled or replaced). A move out of a timed status cancels its timer, so a wait
+//! settled and then fired on its first arming breaks this. What armed it may be gone from the log, which compaction takes,
+//! and then that end is not judged.
 use std::collections::BTreeMap;
 
 use super::invariant::{Broken, Invariant, Observed, Sees, Snapshot, SpecId};
@@ -38,6 +45,82 @@ impl Invariant for StatusTimersFollowTheirStatus {
         self.look(seen)?;
         self.unread.none_left().map_err(|what| broken(self.name(), what))
     }
+}
+
+#[derive(Debug, Default)]
+pub struct FiresOnlyLiveArmings {
+    unread: Unread,
+}
+
+impl Invariant for FiresOnlyLiveArmings {
+    fn name(&self) -> &'static str {
+        "fires_only_live_armings"
+    }
+    fn covers(&self) -> &'static [SpecId] {
+        &[]
+    }
+    fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
+        self.look(seen)
+    }
+    fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
+        self.look(seen)?;
+        self.unread.none_left().map_err(|what| broken(self.name(), what))
+    }
+}
+
+impl FiresOnlyLiveArmings {
+    /// One look: each log that reads now, and each kept from an earlier look, judged.
+    fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
+        for (node, actor, rows) in self
+            .unread
+            .look(seen, |_| None)
+            .map_err(|what| broken(self.name(), what))?
+        {
+            let mut log = Vec::with_capacity(rows.len());
+            for (at, (_, row)) in rows.iter().enumerate() {
+                log.push(CommitRecord::from_row(row).map_err(|why| {
+                    broken(
+                        self.name(),
+                        format!("{actor} on node {node}: row {at} does not decode: {why:?}"),
+                    )
+                })?);
+            }
+            ends_only_live_armings(&log)
+                .map_err(|what| broken(self.name(), format!("{what}, in {actor}'s log on node {node}")))?;
+        }
+        Ok(())
+    }
+}
+
+/// An end of an arming that this log holds, whose arming a commit after it and before the end cancelled or replaced.
+fn ends_only_live_armings(log: &[CommitRecord]) -> Result<(), String> {
+    for end in log {
+        let (Some(timer), Some(armed_at)) = (&end.fired, end.caused_by) else {
+            continue;
+        };
+        // What armed it may be gone from the log, which compaction takes; then this end is not judged.
+        if !log.iter().any(|one| one.position == armed_at) {
+            continue;
+        }
+        let between = log
+            .iter()
+            .filter(|one| armed_at < one.position && one.position < end.position && one.refused.is_none());
+        for one in between {
+            let touches = one.follow_ons.iter().any(|planned| {
+                matches!(planned, Planned::ArmTimer { timer: named, .. } | Planned::CancelTimer { timer: named } if named == timer)
+            });
+            if touches {
+                return Err(format!(
+                    "the commit at {} ended the arming of {} made at {armed_at}, which the commit at {} had \
+                     already cancelled or armed again",
+                    end.position,
+                    timer.as_str(),
+                    one.position
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 impl StatusTimersFollowTheirStatus {
