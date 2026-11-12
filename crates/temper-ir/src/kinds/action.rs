@@ -230,6 +230,9 @@ fn copy_of_names(names: &Vec<Name>) -> Vec<Name> /*~ named copy ~*/
     let mut copy = Vec::new();
     let mut at: usize = 0;
     while at < names.len()
+    //@ invariant
+    //@     at <= names@.len(),
+    //@ decreases names@.len() - at,
     /*~
         invariant
             at <= names@.len(),

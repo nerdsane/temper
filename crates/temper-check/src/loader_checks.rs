@@ -1056,29 +1056,20 @@ fn link_saying_a_message_caused_it(app: &App, action: &Action) -> Option<usize> 
         .position(|link| link.condition == Expr::CausedBy(Cause::Message))
 }
 
-/// Whether a follow-on's outcome goes on to this action: one of its paths, or of a module call's candidates.
+/// Whether a follow-on's outcome goes on to this action: one of its paths, or one of a module call's candidates.
 fn names_a_path(follow_on: &FollowOn, action: &Name) -> bool {
-    match follow_on {
-        FollowOn::ModuleCall { paths, .. } => paths.named().any(|path| path == action),
-        _ => paths_of(follow_on).is_some_and(|paths| paths.named().any(|path| path == action)),
-    }
-}
-
-/// The paths a follow-on's outcome goes on to, if it has any but a module call's, whose candidates are its own form.
-fn paths_of(follow_on: &FollowOn) -> Option<&OutcomePaths> {
-    match follow_on {
-        FollowOn::Message { paths, .. } | FollowOn::OutsideCall { paths, .. } | FollowOn::Make { paths, .. } => {
-            Some(paths)
-        }
-        FollowOn::ToOtherApp(message) => Some(&message.paths),
-        FollowOn::Grant(change) => Some(&change.paths),
-        FollowOn::ModuleCall { .. }
-        | FollowOn::Intent { .. }
+    let paths = match follow_on {
+        FollowOn::ModuleCall { paths, .. } => return paths.named().any(|path| path == action),
+        FollowOn::Message { paths, .. } | FollowOn::OutsideCall { paths, .. } | FollowOn::Make { paths, .. } => paths,
+        FollowOn::ToOtherApp(message) => &message.paths,
+        FollowOn::Grant(change) => &change.paths,
+        FollowOn::Intent { .. }
         | FollowOn::ArmTimer { .. }
         | FollowOn::CancelTimer { .. }
         | FollowOn::WhenLeft { .. }
-        | FollowOn::WhenHolds { .. } => None,
-    }
+        | FollowOn::WhenHolds { .. } => return false,
+    };
+    paths.named().any(|path| path == action)
 }
 
 /// Does this expression read the move's sender anywhere inside it?
