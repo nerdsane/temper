@@ -1,6 +1,6 @@
 check: 83-start-read-idle
 by: plantwriter
-why: S-CLUSTER-06 (the row's own planted defect): an actor of an app that declares a timer starts by folding every commit of its log, every record it ever wrote, where a start reads only the end of its log, so with ten times the records and the same timers, intents and log tail, what a start reads grows tenfold.
+why: S-CLUSTER-06's planted defect, inside one actor: an actor of an app that declares a timer starts by folding every commit of its log, every record it ever wrote, where a start reads only the end of its log, so with ten times the records and the same timers, intents and log tail, what a start reads grows tenfold. The defect's other half, a start that visits other actors' records of a timed type, is not planted: a start's transaction holds only its own actor, and the runtime's timers find due actors.
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
 index 4296ebec1..46132b70f 100644
