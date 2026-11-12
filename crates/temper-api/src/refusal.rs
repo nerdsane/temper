@@ -218,7 +218,8 @@ pub fn of_move(reason: &RefusedFor, told: Option<&TypedRefusal>) -> ApiAnswer {
 /// What a caller hears of a control actor's refusal.
 pub fn of_control(reason: &ControlRefusal) -> ApiAnswer {
     match reason {
-        ControlRefusal::Caller => refused(Status::NotAllowed, "not_allowed"),
+        ControlRefusal::Caller | ControlRefusal::PolicyRefused => refused(Status::NotAllowed, NOT_ALLOWED),
+        ControlRefusal::Undecided => unavailable(),
         ControlRefusal::NoSuchProposal => refused(Status::NotFound, "no_such_proposal"),
         ControlRefusal::NotAdmitted => refused(Status::Refused, "not_admitted"),
         ControlRefusal::NotCompiled => refused(Status::Refused, "not_compiled"),
