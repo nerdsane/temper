@@ -189,11 +189,13 @@ fn longest_timer_ms(run: &Run) -> Result<u64, String> {
 /// holds read as it serves it. A log whose read fails now shows nothing ended, so it is read again.
 fn none_due_by(seen: &Observed<'_>, due_by: u64) -> bool {
     seen.nodes().into_iter().all(|node| {
-        seen.holding(node).iter().all(|actor| match seen.served_log(node, actor) {
-            Ok(Some(log)) => live_armings_due(&log).into_iter().all(|due| due > due_by),
-            Ok(None) => true,
-            Err(_) => false,
-        })
+        seen.holding(node)
+            .iter()
+            .all(|actor| match seen.served_log(node, actor) {
+                Ok(Some(log)) => live_armings_due(&log).into_iter().all(|due| due > due_by),
+                Ok(None) => true,
+                Err(_) => false,
+            })
     })
 }
 

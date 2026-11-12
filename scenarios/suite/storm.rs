@@ -258,7 +258,11 @@ impl Judge {
         });
         // The seed's report of how much each invariant that counts judged, once each has had its last look, broken or
         // not: one line on stderr, which `temper-v2 dst` reads past as a note, and which the trace holds nothing of.
-        let counted: Vec<String> = self.invariants.iter().filter_map(|invariant| invariant.counted()).collect();
+        let counted: Vec<String> = self
+            .invariants
+            .iter()
+            .filter_map(|invariant| invariant.counted())
+            .collect();
         if !counted.is_empty() {
             eprintln!("note: seed {} judged: {}", seen.seed, counted.join("; "));
         }
