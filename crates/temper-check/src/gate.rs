@@ -476,7 +476,11 @@ fn statuses_it_leaves(action: &Action) -> &[Name] {
 fn moves_off_a_final_status(old: &App, new: &App) -> Vec<String> {
     let from = statuses_it_leaves;
     let mut said = Vec::new();
-    for now in new.actions.iter().filter(|action| old.action(&action.name).is_none()) {
+    for now in new
+        .actions
+        .iter()
+        .filter(|action| old.action(&action.record, &action.name).is_none())
+    {
         let Some(record) = old.record(&now.record) else {
             continue;
         };
@@ -509,7 +513,7 @@ enum Added {
     Record(Name),
     Field(Name, Name),
     Status(Name, Name),
-    Action(Name),
+    Action(Name, Name),
     Timer(Name),
     Statement(usize),
     Role(Name),
@@ -522,7 +526,7 @@ impl Added {
             Self::Record(record) => format!("the type {}", record.as_str()),
             Self::Field(record, field) => format!("{}'s field {}", record.as_str(), field.as_str()),
             Self::Status(record, status) => format!("{}'s status {}", record.as_str(), status.as_str()),
-            Self::Action(action) => format!("the action {}", action.as_str()),
+            Self::Action(_, action) => format!("the action {}", action.as_str()),
             Self::Timer(timer) => format!("the timer {}", timer.as_str()),
             Self::Statement(at) => format!("policy statement {}", at.saturating_add(1)),
             Self::Role(role) => format!("the role {}", role.as_str()),
@@ -549,8 +553,11 @@ fn added(old: &App, new: &App) -> Vec<Added> {
             }
         }
     }
-    let new_actions = new.actions.iter().filter(|action| old.action(&action.name).is_none());
-    added.extend(new_actions.map(|action| Added::Action(action.name.clone())));
+    let new_actions = new
+        .actions
+        .iter()
+        .filter(|action| old.action(&action.record, &action.name).is_none());
+    added.extend(new_actions.map(|action| Added::Action(action.record.clone(), action.name.clone())));
     let new_timers = new.timers.iter().filter(|timer| old.timer(&timer.name).is_none());
     added.extend(new_timers.map(|timer| Added::Timer(timer.name.clone())));
     for (at, statement) in new.policy.statements.iter().enumerate() {
@@ -574,8 +581,8 @@ fn added(old: &App, new: &App) -> Vec<Added> {
 fn named_by(item: &Added, new: &App) -> Vec<Added> {
     let mut named = Vec::new();
     match item {
-        Added::Action(name) => {
-            let Some(action) = new.action(name) else {
+        Added::Action(record, name) => {
+            let Some(action) = new.action(record, name) else {
                 return named;
             };
             let record = &action.record;
@@ -600,13 +607,22 @@ fn named_by(item: &Added, new: &App) -> Vec<Added> {
             }
             for follow_on in &action.follow_ons {
                 match follow_on {
-                    FollowOn::Intent { action, .. } | FollowOn::Message { action, .. } => {
-                        named.push(Added::Action(action.clone()));
+                    // A later move on its own record; one on a child, or a message, names a type this can't read
+                    // for certain here, so it links nothing.
+                    FollowOn::Intent {
+                        action: next,
+                        on: Target::This,
+                        ..
+                    } => named.push(Added::Action(record.clone(), next.clone())),
+                    FollowOn::Make {
+                        record: made,
+                        action: first,
+                        ..
+                    } => {
+                        named.push(Added::Record(made.clone()));
+                        named.push(Added::Action(made.clone(), first.clone()));
                     }
-                    FollowOn::Make { record, action, .. } => {
-                        named.push(Added::Record(record.clone()));
-                        named.push(Added::Action(action.clone()));
-                    }
+                    FollowOn::Intent { .. } | FollowOn::Message { .. } => {}
                     FollowOn::ArmTimer { timer, .. } | FollowOn::CancelTimer { timer } => {
                         named.push(Added::Timer(timer.clone()));
                     }
@@ -622,7 +638,7 @@ fn named_by(item: &Added, new: &App) -> Vec<Added> {
         Added::Timer(name) => {
             if let Some(timer) = new.timer(name) {
                 named.push(Added::Record(timer.record.clone()));
-                named.push(Added::Action(timer.fires.clone()));
+                named.push(Added::Action(timer.record.clone(), timer.fires.clone()));
                 if let TimerWhen::WhileIn { status, .. } = &timer.when {
                     named.push(Added::Status(timer.record.clone(), status.clone()));
                 }
@@ -635,7 +651,10 @@ fn named_by(item: &Added, new: &App) -> Vec<Added> {
             match &statement.what {
                 What::Moves { record, actions } => {
                     named.push(Added::Record(record.0.clone()));
-                    named.extend(actions.iter().map(|action| Added::Action(action.0.clone())));
+                    let moves = actions
+                        .iter()
+                        .map(|action| Added::Action(record.0.clone(), action.0.clone()));
+                    named.extend(moves);
                 }
                 What::Reads { record, fields } => {
                     named.push(Added::Record(record.0.clone()));
@@ -795,7 +814,7 @@ fn not_additive(old: &App, new: &App) -> Vec<String> {
         }
     }
     for was in &old.actions {
-        match new.action(&was.name) {
+        match new.action(&was.record, &was.name) {
             None => taken.push(format!("the action {} is removed", was.name.as_str())),
             Some(now) if !same_action(was, now) => taken.push(format!("the action {} changes", was.name.as_str())),
             Some(_) => {}
@@ -804,6 +823,18 @@ fn not_additive(old: &App, new: &App) -> Vec<String> {
     for was in &old.timers {
         if new.timer(&was.name) != Some(was) {
             taken.push(format!("the timer {} changes or is removed", was.name.as_str()));
+        }
+    }
+    // A timer on a status is armed by the move that enters it, so a stored record already there would have none.
+    for now in new.timers.iter().filter(|timer| old.timer(&timer.name).is_none()) {
+        if let TimerWhen::WhileIn { status, .. } = &now.when {
+            let held = old.record(&now.record).and_then(Record::statuses);
+            if held.is_some_and(|held| held.get(status).is_some()) {
+                let (timer, record, status) = (now.name.as_str(), now.record.as_str(), status.as_str());
+                taken.push(format!(
+                    "the new timer {timer} runs while {record} is in {status}, which a stored record may be in already, and nothing arms it for one"
+                ));
+            }
         }
     }
     let (was, now) = (&old.policy, &new.policy);
@@ -828,7 +859,11 @@ fn not_additive(old: &App, new: &App) -> Vec<String> {
     if old.module_contracts != new.module_contracts {
         taken.push("its modules change".to_string());
     }
-    for now in new.actions.iter().filter(|action| old.action(&action.name).is_none()) {
+    for now in new
+        .actions
+        .iter()
+        .filter(|action| old.action(&action.record, &action.name).is_none())
+    {
         let reaches_out = |follow_on: &FollowOn| {
             matches!(
                 follow_on,
