@@ -605,7 +605,8 @@ fn journal(
                 return Err(format!(
                     "{named} at position {at}: effect {key}'s outcome {outcome:?} is journaled with {} ({:?}), not the \
                      move its path declares, {path:?}, by the effect's answer",
-                    commit.action.as_str(), commit.cause
+                    commit.action.as_str(),
+                    commit.cause
                 ));
             }
         }
