@@ -33,7 +33,7 @@ Since the per-seed draw and the minority cuts (ebffd6aee), seven of the seeds th
 17 of the same 27 did at 365411652: 13, 18 and 27 still do, 9, 22 and 34 moved here from the audit's floor, and seed 0
 moved here at ebffd6aee ("80 requests, 12 through, 6 still to go", trace 02850e11c5e1ad86), having passed at 28ad08a22,
 before the draw and the cuts; no run sets the draw apart from the cuts there. The other 14 install and pass. The seeds
-the background checks did not run at ebffd6aee (3, 5-7 and the rest of 0-63) are its continuous run's to name: B's run of the same
+the background checks did not run at ebffd6aee (3, 5-7 and the rest of 0-63) are their continuous run's to name: B's run of the same
 traces (c9e357e89) has seed 3 on the audit's floor, with no line here yet.
 
 scenario=a_storm_holds_every_invariant seed=0 commit=ebffd6aee89fa027a4a55bf1d7a8388a82b089d2 assertion=transition 58527: nothing tested: nothing installed under its faults: seed 0's setup made 1 tries at the install path, each of up to 80 requests, and installed no app through the front, so no caller asked anything of one: try 1: 80 requests, 12 through, 6 still to go (next Some(Deploy(0, 1))), the last answered 503

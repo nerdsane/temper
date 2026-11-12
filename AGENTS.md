@@ -85,7 +85,7 @@ Work goes straight to main in small pushes, from a checkout of your own. There a
 3. `git push origin HEAD:main`. If main moved, go back to step 1.
 
 - **Push whenever something works.** Commit red, then green, and push them together. Never push a scenario that fails.
-- **Don't run the whole `temper-v2 check` or `plant all`.** The background checks run all of it on main. Only a green gate counts a promise as met. If it goes red, the lead tells whoever broke it, and they fix it on main.
+- **Don't run the whole `temper-v2 check` or `plant all`.** The background checks run them on main. Only a green gate counts a promise as met. If it goes red, the lead tells whoever broke it, and they fix it on main.
 - **Never loosen a check.** Don't remove or weaken a check, scenario or plant, and don't raise a budget, without Sesh's words. If you think one is wrong, return blocked and say why.
 
 ## Working rules
