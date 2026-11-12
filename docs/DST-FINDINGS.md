@@ -1003,6 +1003,15 @@ This record starts from what was written down by 9 November, so some details are
 - **The fix, ready, not landed:** a caller's write whose key holds its own commit (`repeat_of` gives `Applied` or `Replayed`) is not converted first. It hears its first receipt and writes nothing. A conflict under its key and a new write convert first as before, so a failure there is true of a log that holds nothing of its move. Answering `MoveReply::BeforeItsKey` when `converted_first` fails would not do: after its first put, an `Ok` reply would commit a torn conversion. It lands right after its red shows, with `checks/core-proofs/promises.txt` re-pinned for commit.rs, 49-core-proofs, pre-push and a fresh rule-11 review.
 - **Still open, unreachable today:** a repeat whose lookup found its key can still fail after it, on `naming_its_head`'s read of the head at its position. The simulator's `DiskReadsFail` fails every read of a handler's poll, so `LogSoFar::read` fails first and 185's `BeforeItsKey` answers it; no fault the simulator draws fails that later read alone.
 
+## 196. A converter a Quint spec declares never runs: the loader and the kernel write its version in two forms
+
+- **Scenario:** none yet. `checks/44-serve-evolves` will show it red with a converting second version whose stored record is not converted, in the push that fixes it.
+- **Found at:** main d30f34746.
+- **Found by:** (e) reading, by stream evolve-deploy while wiring a version over a deployed one.
+- **Wrong:** a converter's `from_version` names the version it converts from. The loader lowers a spec's `from_version` literal to the hash's own 32 bytes (`crates/temper-quint/src/lower_app.rs`, `literal_hash` and `hash_from_hex`). The kernel compares it with the bytes of the hash's hex text, 64 of them (`crates/temper-kernel/src/commit.rs`, `LogSoFar::fold_commit`: `converter.from_version.as_slice() == commit.bundle.as_bytes()`, where `commit.bundle` is a `String`). The two never match, so no converter a spec declares runs, and a record it should take is read under the new version unconverted (L2-167's silent strand). `scenarios/kernel/deploy-one-node` converts only because it builds its IR in Rust with the hex text's bytes (`FIRST.as_bytes()`).
+- **Where:** our code: the loader and the kernel.
+- **Fixed:** open. Until it is, the gate refuses a version that declares a converter, failing closed (`CONVERTERS_DO_NOT_RUN` in `crates/temper-check/src/gate.rs`), so nothing is admitted that would strand this way.
+
 # Part 2: bugs in the DST harness itself
 
 ## 191. At a stopped node's exit, the harness's `fired` skipped the harm an earlier step had left, which `landed()` still counted

@@ -334,7 +334,8 @@ fn key_of(body: &[u8]) -> Option<String> {
     match ControlRequest::from_bytes(body).ok()? {
         ControlRequest::Propose { key, .. }
         | ControlRequest::Deploy { key, .. }
-        | ControlRequest::RecordOwner { key, .. }
+        | ControlRequest::RecordMaker { key, .. }
+        | ControlRequest::Change { key, .. }
         | ControlRequest::Give { key, .. }
         | ControlRequest::Take { key, .. } => Some(key),
         ControlRequest::EndAdmission { .. }
@@ -343,6 +344,8 @@ fn key_of(body: &[u8]) -> Option<String> {
         | ControlRequest::Pointer
         | ControlRequest::Grants
         | ControlRequest::MayRead { .. }
+        | ControlRequest::MayPropose { .. }
+        | ControlRequest::ProposalOf { .. }
         | ControlRequest::AskDecision { .. } => None,
     }
 }

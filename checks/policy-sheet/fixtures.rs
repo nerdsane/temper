@@ -882,7 +882,8 @@ fn owners_and_the_approver_read_it(found: &mut Findings) -> Result<(), String> {
         grant("grace", Grantable::Group(GroupRef(name("staff")))),
     ]);
     let person = |called: &str| Principal::verified(CallerKind::Person, id(called), Some(id(called)));
-    for (who, whole) in [("dave", true), ("erin", true), ("frank", false), ("grace", false), ("henry", false)] {
+    // An ownership grant gives nothing (decision 191 (l)): only the approver reads the whole sheet.
+    for (who, whole) in [("dave", false), ("erin", true), ("frank", false), ("grace", false), ("henry", false)] {
         let read = authority.sheet_for(&person(who), &record);
         let wanted = if whole { &record.sheet } else { &record.published };
         found.check(read == wanted.as_slice(), format!("{who} read the wrong part of the sheet: whole should be {whole}"));
