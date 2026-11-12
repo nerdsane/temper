@@ -7,12 +7,12 @@ use std::cell::RefCell;
 
 use temper_api::shell::{self, AskEnded, ShellsNode};
 use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, NodeHeard};
-use temper_kernel::status::NodeReport;
 use temper_ir::verdict_record::VerdictRecord;
 use temper_kernel::admitted::verdicts_among;
 use temper_kernel::outcome::CallEnded;
 use temper_kernel::outside::Journaled;
 use temper_kernel::seal::{KeyMaterial, Nonce};
+use temper_kernel::status::NodeReport;
 use temper_sim::{Event, Failure, Schedule};
 
 use super::apps;
