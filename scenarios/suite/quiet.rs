@@ -34,8 +34,6 @@
 //! first; and this runs only after a storm whose invariants ran, after every step, under its faults.
 use std::collections::BTreeMap;
 
-use temper_ir::kinds::expr::Expr;
-use temper_ir::kinds::timer::TimerWhen;
 use temper_ir::values::{Name, Time, Value};
 use temper_kernel::asks::Asks;
 use temper_kernel::commit::RefusedFor;
@@ -43,6 +41,7 @@ use temper_kernel::outcome::{WriteOutcome, write_outcome};
 use temper_kernel::start::{Holding, StartStatus};
 use temper_sim::{ASK_HEAR_ITS_END_MS, ASK_WITHIN_MS, Event, Failure, NodeView, WIDEST_SKEW_MS};
 use temper_step::Planned;
+use temper_step::interpret::declared_wait;
 
 use super::invariant::{Observed, ServedLog};
 use super::storm::Run;
@@ -210,12 +209,9 @@ fn longest_timer_ms(run: &Run) -> Result<u64, String> {
     let mut longest = 0;
     for (bundle, app) in &run.judge.apps {
         for timer in &app.timers {
-            let ms = match &timer.when {
-                TimerWhen::Wait { after } | TimerWhen::WhileIn { after, .. } => match after {
-                    Expr::Literal(Value::Milliseconds(ms)) => ms.small().and_then(|ms| u64::try_from(ms).ok()),
-                    _ => None,
-                },
-                TimerWhen::Cron { .. } => None,
+            let ms = match declared_wait(timer) {
+                Some(Value::Milliseconds(ms)) => ms.small().and_then(|ms| u64::try_from(ms).ok()),
+                _ => None,
             };
             let Some(ms) = ms else {
                 return Err(format!(
