@@ -22,7 +22,7 @@ use temper_ir::kinds::principal::{CallerKind, Cause};
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::limits::Milliseconds;
 use temper_ir::schema::{InputKey, InputSchema, InputSource};
-use temper_ir::values::{OpaqueId, Type, Value};
+use temper_ir::values::{Name, OpaqueId, Type, Value};
 use temper_kernel::commit::{CommitCause, CommitRecord, MachineFrom, MoveReply, MoveRequest, MoveTable, Serving};
 use temper_kernel::effects::{AskedEffect, EffectEntry, EffectOutcome};
 use temper_kernel::log::LOG_PREFIX;
@@ -363,8 +363,18 @@ impl MoveTable for OrdersApp {
 
 type Orders = MachineFrom<OrdersApp>;
 
+/// The record type of this app's one action of this name, which a move of it names.
+fn set_of(app: &App, action: &str) -> Name {
+    app.actions
+        .iter()
+        .find(|one| one.name == name(action))
+        .map(|one| one.record.clone())
+        .expect("a move here is of this app's action")
+}
+
 fn move_of(called: &str, record: OpaqueId, key: &str) -> MoveRequest {
     MoveRequest {
+        set: set_of(&app(), called),
         action: name(called),
         record,
         input: vec![],

@@ -2,14 +2,14 @@ check: 49-log-checked-at-its-position
 why: S-LOG-01: a fire is decided on the log one row back and commits at the tip, a move checked against older state than the position it extends (L2-064, #150). From RED.md's table in scenarios/kernel/commit-core: a fire is decided on the log one row back.
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
-index 7092545a2..01bfbade6 100644
+index f38a07901..d38bdcaad 100644
 --- a/crates/temper-kernel/src/commit.rs
 +++ b/crates/temper-kernel/src/commit.rs
-@@ -2664,7 +2664,24 @@ impl MoveMachine {
+@@ -2785,7 +2785,24 @@ impl MoveMachine {
          stored.module_journal = calls_ended;
          stored.fired = fired.cloned();
          stored.caused_by = caused_by;
--        match self.decide(request, cause, &stored.commit_time, &log) {
+-        match self.decide((request, sent_by.as_ref()), cause, &stored.commit_time, &log) {
 +        let at_the_tip = if fired.is_some() {
 +            let mut one_row_back = ActorRecords::default();
 +            let rows = commit_rows(txn)?;
@@ -23,7 +23,7 @@ index 7092545a2..01bfbade6 100644
 +        } else {
 +            None
 +        };
-+        let decided = self.decide(request, cause, &stored.commit_time, &log);
++        let decided = self.decide((request, sent_by.as_ref()), cause, &stored.commit_time, &log);
 +        if let Some(records) = at_the_tip {
 +            log.records = records;
 +        }

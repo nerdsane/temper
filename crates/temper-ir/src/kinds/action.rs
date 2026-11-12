@@ -92,8 +92,11 @@ pub enum FollowOn {
         on: Target,
         input: SortedMap<Name, Expr>,
     },
-    /// A change to another actor of this app (S-WORK-05).
+    /// A change to another actor of this app (S-WORK-05): a move of the record type it names, whose action it is, on the
+    /// record of that type its id names.
     Message {
+        /// The record type of the record it moves, whose action this is (S-IR-05).
+        record: Name,
         action: Name,
         to: Expr,
         input: SortedMap<Name, Expr>,
@@ -114,23 +117,24 @@ pub enum FollowOn {
         request: Expr,
         paths: OutcomePaths,
     },
-    /// A call of a declared module (S-MODULE-08).
+    /// A call of a declared module (S-MODULE-08), each of whose outcomes names an ordered list of candidate moves
+    /// (S-MODULE-06).
     ModuleCall {
         module: Name,
         input: Expr,
-        paths: OutcomePaths,
+        paths: ModulePaths,
     },
     /// The only way an action gives or takes a grant (S-POLICY-03).
     Grant(Box<GrantChange>),
-    /// A record of another type made by a message to the actor its type and the sender's own id name, which runs that
-    /// type's initial action there. Made only if missing, a record that is there is left as it is, and the sender
+    /// A record of another type made by a message to the actor its type and its id name, the sender's own id or one the
+    /// kernel mints at the sender's commit (decisions 174 and 191 (p)), which runs that type's initial action there. Made only if missing, a record that is there is left as it is, and the sender
     /// goes on by its applied path (S-COMMIT-04, S-WORK-05, decision 146).
     Make {
         /// The root record type it makes.
         record: Name,
-        /// The new record's id: the maker's own id, `Expr::OwnId`, which the step reads as an id of the type it makes, and
-        /// nothing else, so no text is parsed at run time (S-IR-05, decision 191 (p)).
-        id: Expr,
+        /// The new record's id: the maker's own id, `Expr::OwnId`, which the step reads as an id of the type it makes, or
+        /// none, for the kernel to mint, and nothing else, so no text is parsed at run time (S-IR-05, decision 191 (p)).
+        id: Option<Expr>,
         /// That type's initial action, with its input.
         action: Name,
         input: SortedMap<Name, Expr>,
@@ -158,7 +162,8 @@ pub enum FollowOn {
 
 /*~ verus! { ~*/
 
-/// The moves a follow-on's typed outcome goes on to, each naming an action of the sender's actor.
+/// The moves a follow-on's typed outcome goes on to, each naming an action of the sender's own record type, since each
+/// moves the record the sender moved.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct OutcomePaths {
     /// It was applied, or answered.
@@ -195,6 +200,79 @@ impl Clone for OutcomePaths {
 //@ } // verus!
 
 impl OutcomePaths {
+    pub fn named(&self) -> impl Iterator<Item = &Name> {
+        [&self.applied, &self.failed, &self.unknown, &self.refused]
+            .into_iter()
+            .flatten()
+    }
+}
+
+//@ verus! {
+
+/*~ verus! { ~*/
+
+/// The moves a module call's outcome goes on to (S-MODULE-06, decision 191 (g)): for each outcome an ordered list of
+/// candidate moves, each an action of the sender's own record type, and the first whose guard holds over the result is
+/// the one taken. An empty list moves nothing, and a list of one reads as one path does.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ModulePaths {
+    /// It answered.
+    pub applied: Vec<Name>,
+    pub failed: Vec<Name>,
+    pub unknown: Vec<Name>,
+    pub refused: Vec<Name>,
+}
+
+/// A copy of a list of names, name by name.
+fn copy_of_names(names: &[Name]) -> Vec<Name> /*~ named copy ~*/
+/*~ ensures copy@ == names@, ~*/
+{
+    let mut copy = Vec::new();
+    let mut at: usize = 0;
+    while at < names.len()
+    //@ invariant
+    //@     at <= names@.len(),
+    //@ decreases names@.len() - at,
+    /*~
+        invariant
+            at <= names@.len(),
+            copy@ == names@.take(at as int),
+        decreases names@.len() - at,
+    ~*/
+    {
+        if let Some(name) = names.get(at) {
+            copy.push(name.clone());
+        }
+        /*~ proof { assert(copy@ =~= names@.take(at + 1)); } ~*/
+        at = at.saturating_add(1);
+    }
+    /*~ proof { assert(names@.take(names@.len() as int) =~= names@); } ~*/
+    copy
+}
+
+impl Clone for ModulePaths {
+    fn clone(&self) -> Self /*~ named copy ~*/
+    /*~
+        ensures
+            copy.applied@ == self.applied@,
+            copy.failed@ == self.failed@,
+            copy.unknown@ == self.unknown@,
+            copy.refused@ == self.refused@,
+    ~*/ {
+        Self {
+            applied: copy_of_names(self.applied.as_slice()),
+            failed: copy_of_names(self.failed.as_slice()),
+            unknown: copy_of_names(self.unknown.as_slice()),
+            refused: copy_of_names(self.refused.as_slice()),
+        }
+    }
+}
+
+/*~ } ~*/
+//@ } // verus!
+
+impl ModulePaths {
+    /// Each candidate of each outcome, in order.
     pub fn named(&self) -> impl Iterator<Item = &Name> {
         [&self.applied, &self.failed, &self.unknown, &self.refused]
             .into_iter()

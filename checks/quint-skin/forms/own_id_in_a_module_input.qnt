@@ -1,4 +1,4 @@
-// `own_id` in a module call's input (S-IR-02, S-MODULE-04; the draft for Sesh, work/build/SPEC-DRAFT-module-own-id.md): an
+// `own_id` in a module call's input (S-IR-02, S-MODULE-04, decision 193 (a)): an
 // entry's first move asks a calling module to tell a site of it and hands the module the entry's own id, as it is, as one
 // whole field of what it asks, typed as an id of the entry's own type, which the module's contract declares. The kernel
 // gives the id, as it gives a make's id, and no caller writes it. Quint only stands in for it.
@@ -18,7 +18,7 @@ module entry_record {
     { name: "add", from: FirstMove },
     { name: "told", from: Statuses([Asked]) },
   ]
-  pure val told_paths: Paths = { applied: Some("told"), failed: None, unknown: None, refused: None }
+  pure val told_paths: ModulePaths = { applied: ["told"], failed: [], unknown: [], refused: [] }
 
   pure def add_guard(i: AddIn, c: Ctx): bool = true
   pure def add_apply(i: AddIn, c: Ctx): Move[Row, Do, Msg, Ask] = {

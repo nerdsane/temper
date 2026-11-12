@@ -199,6 +199,7 @@ pub fn write_as(principal: Principal, action: &str, order: &str, value: i128, mo
     let mut input = vec![("value".to_owned(), int(value))];
     input.extend(more.into_iter().map(|(key, value)| (key.to_owned(), value)));
     let request = MoveRequest {
+        set: name_of("Order"),
         action: name_of(action),
         record: OpaqueId::new(order.to_owned()),
         input,

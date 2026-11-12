@@ -135,9 +135,10 @@ impl Types {
         uid(&self.cause, word)
     }
 
-    /// An action's one id: the name the IR declares it by.
-    pub fn action(&self, action: &Name) -> cedar::EntityUID {
-        uid(&self.action, action.as_str())
+    /// An action's one id: its record type and the name the IR declares it by there, since two types may each declare
+    /// an action of one name (S-IR-05). A name holds no `/`, so no two actions share one.
+    pub fn action(&self, record: &Name, action: &Name) -> cedar::EntityUID {
+        uid(&self.action, &in_two(record, action.as_str()))
     }
 
     /// The read of one field of one record type, as an action of its own.
@@ -435,7 +436,10 @@ fn nodes_of(condition: Option<&Expr>) -> u64 {
 /// withholds, and reading every field is said by the statement and known from the record's own declaration.
 fn covers(types: &Types, app: &App, statement: &Statement) -> Vec<cedar::EntityUID> {
     match &statement.what {
-        What::Moves { actions, .. } => actions.iter().map(|action| types.action(&action.0)).collect(),
+        What::Moves { record, actions } => actions
+            .iter()
+            .map(|action| types.action(&record.0, &action.0))
+            .collect(),
         What::Reads {
             record,
             fields: ReadFields::Only(fields),
@@ -462,17 +466,20 @@ fn the_kind_forbidden(types: &Types, kind: &Name) -> cedar::Expr {
 }
 
 /// The library's built-in statements, which sit under every app's own (S-POLICY-02, S-POLICY-09): they permit the
-/// platform to delete the app, to hold it (S-EVOLVE-15), to read its status (S-CLUSTER-07) and to write its vault keys,
-/// and no one anything else. They name no role an app declares, and a forbid among the app's own statements overrides
-/// any of them, as any forbid overrides a permit.
-pub fn built_in_statements() -> [Statement; 4] {
+/// platform to give and take any grant the bundle declares, to delete the app, to hold it (S-EVOLVE-15), to read its
+/// status (S-CLUSTER-07) and to write its vault keys. They name no role an app declares, and a forbid among the app's
+/// own statements overrides any of them, as any forbid overrides a permit. The one built-in no statement can say, a
+/// person's write of their own per-user key, is the door's (`CedarDoor::change_permitted`).
+pub fn built_in_statements() -> Vec<Statement> {
     let the_platform = |what| Statement {
         decision: Decision::Permit,
         who: Who::Caller(CallerKind::Platform),
         what,
         condition: None,
     };
-    [
+    vec![
+        the_platform(What::ChangesOfApp(AppChange::GiveGrant)),
+        the_platform(What::ChangesOfApp(AppChange::TakeGrant)),
         the_platform(What::ChangesOfApp(AppChange::Delete)),
         the_platform(What::ChangesOfApp(AppChange::Hold)),
         the_platform(What::ReadsOfApp(AppPart::Status)),

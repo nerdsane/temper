@@ -1,7 +1,6 @@
 // refused: OwnIdRead
 // A module call's input holds the move's own id only as it is, the whole input or one whole field of what it asks, and
-// never inside an operator: here as text, though another field holds it as it is (the draft for Sesh,
-// work/build/SPEC-DRAFT-module-own-id.md).
+// never inside an operator: here as text, though another field holds it as it is (decision 193 (a)).
 module entry_record {
   import temper.* from "./temper"
 
@@ -15,7 +14,7 @@ module entry_record {
   pure def add_guard(i: NoInput, c: Ctx): bool = true
   pure def add_apply(i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = {
     next: { status: Asked, note: "" },
-    follow: [RunModule({ mod: "tell", input: { said: format("{}", [as_text(own_id(c))]), entry: own_id(c) }, paths: no_paths })], // here 76 naming own_id
+    follow: [RunModule({ mod: "tell", input: { said: format("{}", [as_text(own_id(c))]), entry: own_id(c) }, paths: no_module_paths })], // here 76 naming own_id
   }
 }
 

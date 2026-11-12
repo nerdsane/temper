@@ -6,8 +6,8 @@
 //! decides it once, and no actor named by the id alone is made. Its end comes back to the actor that sent it, on the
 //! path that actor declared.
 use super::parcels::{
-    NODES, Parcels, READY_DEPOT, SOON_MS, Watching, actions_of, ask, committed_at, decisions_of, name, no_faults,
-    outcomes_of, scripted, stopped, the_agent,
+    NODES, Parcels, READY_DEPOT, SOON_MS, Watching, actions_of, app, ask, committed_at, decisions_of, name, no_faults,
+    outcomes_of, scripted, set_of, stopped, the_agent,
 };
 use crate::Ending;
 use temper_ir::values::OpaqueId;
@@ -27,7 +27,11 @@ fn asked(
     on: (&str, &str),
 ) -> Result<u64, Failure> {
     let (action, record) = on;
+    let Some(set) = set_of(&app(), action) else {
+        return Err(stopped(sim, seed, format!("{action} is not this app's action")));
+    };
     let request = MoveRequest {
+        set,
         action: name(action),
         record: OpaqueId::new(record.to_owned()),
         input: vec![],

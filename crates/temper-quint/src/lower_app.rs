@@ -8,7 +8,9 @@ use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
-use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePaths, Require, Sources, Target};
+use temper_ir::kinds::action::{
+    Action, Effect, FollowOn, GrantChange, ModulePaths, OutcomePaths, Require, Sources, Target,
+};
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::{
     Destination, Door, DoorMark, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, StatusQuery, StreamDecoder,
@@ -110,10 +112,11 @@ pub fn lower_spec(program: &Program<'_>) -> Result<SpecRead, Refusal> {
 
 struct Reading<'p, 'a> {
     lowering: Lowering<'p, 'a>,
-    /// Each move value's constructor: the module that declares the action, and its wire name.
-    moves: BTreeMap<String, (usize, Name)>,
-    /// Each action's Quint name, and its wire name.
-    quint_moves: BTreeMap<&'a str, Name>,
+    /// Each move value's constructor: each module that declares an action of it, and that action's wire name. A move is
+    /// named by its record type and its name, so two modules may each declare one (S-IR-05).
+    moves: BTreeMap<String, Vec<(usize, Name)>>,
+    /// Each action's Quint name: each module that declares it, and its wire name there.
+    quint_moves: BTreeMap<&'a str, Vec<(usize, Name)>>,
     /// Each published action's constructor, and its wire name.
     imported_moves: BTreeMap<String, Name>,
     /// Each timer a follow-on arms, with the move it names, where it does.
@@ -338,8 +341,11 @@ impl<'p, 'a> Reading<'p, 'a> {
             };
             for one in moves {
                 let wire = self.lowering.wire(index, one.name, one.span)?;
-                self.moves.insert(move_value(one.name), (index, wire.clone()));
-                self.quint_moves.insert(one.name, wire);
+                self.moves
+                    .entry(move_value(one.name))
+                    .or_default()
+                    .push((index, wire.clone()));
+                self.quint_moves.entry(one.name).or_default().push((index, wire));
             }
         }
         Ok(())
@@ -933,21 +939,43 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
     }
 
+    /// A move a mark names, if it names one: in a record module, one of its own; in the app module, the one record module's
+    /// that declares it.
     fn optional_move(&self, index: usize, payload: &'a Expr<'a>, label: &str) -> Result<Option<Name>, Refusal> {
         match self.literal_option(index, payload, label)? {
             None => Ok(None),
             Some(inner) => match text_of(inner) {
-                Some(text) => self.move_named(index, text, inner.span).map(Some),
+                Some(text) if self.lowering.records.contains_key(&index) => {
+                    self.move_named(index, text, inner.span).map(Some)
+                }
+                Some(text) => Ok(Some(self.move_of_any_module(index, text, inner.span)?.1)),
                 None => self.not_literal(index, inner.span, label),
             },
         }
     }
 
-    /// An action, by its Quint name in a form.
+    /// An action of this module, by its Quint name in a form of this module: a path, a timer's `fires`, a mark's move.
     fn move_named(&self, index: usize, text: &str, span: Span) -> Result<Name, Refusal> {
-        match self.quint_moves.get(text) {
-            Some(wire) => Ok(wire.clone()),
+        self.move_of_module(index, index, text, span)
+    }
+
+    /// An action of the record module `of`, by its Quint name in a form of the module `index`. One that module doesn't
+    /// declare keeps its name, for the loader to refuse as it names it.
+    fn move_of_module(&self, index: usize, of: usize, text: &str, span: Span) -> Result<Name, Refusal> {
+        let declared = self.quint_moves.get(text).into_iter().flatten();
+        match declared.into_iter().find(|(module, _)| *module == of) {
+            Some((_, wire)) => Ok(wire.clone()),
             None => self.lowering.name_of(index, text, span),
+        }
+    }
+
+    /// An action of whichever record module declares it, by its Quint name in a form of the app module: that module's
+    /// record type and the action's wire name. Two modules declaring it is a name that names no one move, refused.
+    fn move_of_any_module(&self, index: usize, text: &str, span: Span) -> Result<(Option<Name>, Name), Refusal> {
+        match self.quint_moves.get(text).map(Vec::as_slice) {
+            Some([(module, wire)]) => Ok((self.lowering.records.get(module).cloned(), wire.clone())),
+            Some([_, _, ..]) => self.lowering.refuse_named(index, span, Reason::AmbiguousMove, text),
+            _ => Ok((None, self.lowering.name_of(index, text, span)?)),
         }
     }
 
@@ -1934,7 +1962,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         let mut holds = None;
         let follow_on = match form {
             "Intent" => {
-                let (action, input, _) = self.read_move_value(module, payload, env, below.child())?;
+                let (action, input, _) = self.read_move_value((module, Some(module)), payload, env, below.child())?;
                 FollowOn::Intent {
                     action,
                     on: Target::This,
@@ -1948,8 +1976,12 @@ impl<'p, 'a> Reading<'p, 'a> {
                     env,
                     below.child(),
                 )?;
-                let (action, input, owner) =
-                    self.read_move_value(module, self.literal_field(module, payload, "msg")?, env, below.child())?;
+                let (action, input, owner) = self.read_move_value(
+                    (module, None),
+                    self.literal_field(module, payload, "msg")?,
+                    env,
+                    below.child(),
+                )?;
                 let Some(record) = owner.and_then(|owner| self.lowering.records.get(&owner).cloned()) else {
                     return self.lowering.refuse(module, expr.span, Reason::MoveValueNotLiteral);
                 };
@@ -1961,10 +1993,16 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
             "SendToRecord" => {
                 let to = value_of_field(self, "to")?;
-                let (action, input, _) =
-                    self.read_move_value(module, self.literal_field(module, payload, "msg")?, env, below.child())?;
+                let (action, input, owner) = self.read_move_value(
+                    (module, None),
+                    self.literal_field(module, payload, "msg")?,
+                    env,
+                    below.child(),
+                )?;
+                let record = self.receiver_of(module, owner, expr.span)?;
                 let paths = self.read_paths(module, self.literal_field(module, payload, "paths")?)?;
                 FollowOn::Message {
+                    record,
                     action,
                     to: to.expr,
                     input: input.into(),
@@ -1973,8 +2011,13 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
             "SendToRecordIfAny" => {
                 let to = value_of_field(self, "to")?;
-                let (action, input, _) =
-                    self.read_move_value(module, self.literal_field(module, payload, "msg")?, env, below.child())?;
+                let (action, input, owner) = self.read_move_value(
+                    (module, None),
+                    self.literal_field(module, payload, "msg")?,
+                    env,
+                    below.child(),
+                )?;
+                let record = self.receiver_of(module, owner, expr.span)?;
                 let paths = self.read_paths(module, self.literal_field(module, payload, "paths")?)?;
                 let some = self.lowering.name_of(module, "Some", expr.span)?;
                 let id = self.lowering.name_of(module, "id", expr.span)?;
@@ -1983,6 +2026,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     variant: some.clone(),
                 });
                 FollowOn::Message {
+                    record,
                     action,
                     to: Ir::Match {
                         on: Box::new(to.expr),
@@ -1998,8 +2042,12 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
             "SendToApp" => {
                 let alias = self.literal_name(module, payload, "alias")?;
-                let (action, input, _) =
-                    self.read_move_value(module, self.literal_field(module, payload, "msg")?, env, below.child())?;
+                let (action, input, _) = self.read_move_value(
+                    (module, None),
+                    self.literal_field(module, payload, "msg")?,
+                    env,
+                    below.child(),
+                )?;
                 let foreign_id = match self.literal_option(module, payload, "foreign_id")? {
                     Some(inner) => Some(self.lowering.lower_value(module, inner, env, below.child())?.expr),
                     None => None,
@@ -2016,7 +2064,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             "ArmTimer" => {
                 let timer = self.literal_name(module, payload, "timer")?;
                 let (action, input, _) = self.read_move_value(
-                    module,
+                    (module, Some(module)),
                     self.literal_field(module, payload, "input")?,
                     env,
                     below.child(),
@@ -2043,9 +2091,9 @@ impl<'p, 'a> Reading<'p, 'a> {
             "RunModule" => {
                 let named = self.literal_name(module, payload, "mod")?;
                 // A module's input may hand it the move's own id as it is: the whole input, or one whole field of what
-                // it asks, typed, as a make's id takes it (S-MODULE-04; the draft for Sesh,
-                // work/build/SPEC-DRAFT-module-own-id.md). Read anywhere else in it, the own id is refused where it
-                // stands, `OwnIdRead`, by the input lowered again with it unreadable, which refuses it first.
+                // it asks, typed, as a make's id takes it (S-IR-02, S-MODULE-04, decision 193 (a)). Read anywhere
+                // else in it, the own id is refused where it stands, `OwnIdRead`, by the input lowered again with it
+                // unreadable, which refuses it first.
                 let read = self.reading_own_id(|reading| value_of_field(reading, "input"));
                 let input = if let Ok(input) = &read
                     && own_id_only_as_it_is(&input.expr)
@@ -2063,23 +2111,35 @@ impl<'p, 'a> Reading<'p, 'a> {
                 FollowOn::ModuleCall {
                     module: named,
                     input,
-                    paths: self.read_paths(module, self.literal_field(module, payload, "paths")?)?,
+                    paths: self.read_module_paths(module, self.literal_field(module, payload, "paths")?)?,
                 }
             }
             "Make" | "MakeIfMissing" => {
                 let record = self.literal_name(module, payload, "record")?;
-                let id = self.reading_own_id(|reading| value_of_field(reading, "id"))?;
-                // A make's id is typed: the maker's own id, as it is, and no other id, text or value (decision 191 (p)).
-                if !matches!(id.expr, Ir::OwnId) {
-                    let span = self.literal_field(module, payload, "id")?.span;
-                    return self.lowering.refuse(module, span, Reason::MadeIdNotOwnOrMinted);
-                }
-                let (action, input, _) =
-                    self.read_move_value(module, self.literal_field(module, payload, "msg")?, env, below.child())?;
+                // A make's id is typed: one the kernel mints, of which nothing is lowered, or the maker's own id as it is,
+                // and no other id, text or value (decisions 174 and 191 (p)).
+                let given = self.literal_field(module, payload, "id")?;
+                let id = if self.lowering.says_minted_id(module, given, env, below.child())? {
+                    None
+                } else {
+                    let own = self.reading_own_id(|reading| value_of_field(reading, "id"))?;
+                    if !matches!(own.expr, Ir::OwnId) {
+                        return self.lowering.refuse(module, given.span, Reason::MadeIdNotOwnOrMinted);
+                    }
+                    Some(own.expr)
+                };
+                // A make's move value names the made record's module's move (S-IR-05, decision 191 (o)).
+                let made = self.record_module(&record);
+                let (action, input, _) = self.read_move_value(
+                    (module, made),
+                    self.literal_field(module, payload, "msg")?,
+                    env,
+                    below.child(),
+                )?;
                 let paths = self.read_paths(module, self.literal_field(module, payload, "paths")?)?;
                 FollowOn::Make {
                     record,
-                    id: id.expr,
+                    id,
                     action,
                     input: input.into(),
                     paths,
@@ -2193,9 +2253,13 @@ impl<'p, 'a> Reading<'p, 'a> {
     }
 
     /// A move value, read off its constructor.
+    /// A move value, as the action it names and its input. `first` is the record module whose moves it names first: the
+    /// module's own for an intent or an arming, the record type a make names for a make. Otherwise it names the one
+    /// module that declares a move of that value, or else a published move of an import; two modules declaring one is a
+    /// value that names no one move, refused (S-IR-05).
     fn read_move_value(
         &mut self,
-        module: usize,
+        (module, first): (usize, Option<usize>),
         expr: &'a Expr<'a>,
         env: &Env<'a>,
         depth: DepthLeft,
@@ -2206,14 +2270,23 @@ impl<'p, 'a> Reading<'p, 'a> {
         let Some((label, payload)) = constructor_of(expr) else {
             return self.lowering.refuse(module, expr.span, Reason::MoveValueNotLiteral);
         };
-        let (action, owner) = if let Some((owner, wire)) = self.moves.get(label) {
-            (wire.clone(), Some(*owner))
-        } else if let Some(wire) = self.imported_moves.get(label) {
-            (wire.clone(), None)
-        } else {
-            return self
-                .lowering
-                .refuse_named(module, expr.span, Reason::MoveValueNotLiteral, label);
+        let declared = self.moves.get(label).map(Vec::as_slice).unwrap_or_default();
+        let preferred = declared.iter().find(|(owner, _)| Some(*owner) == first);
+        let (action, owner) = match (preferred, declared) {
+            (Some((owner, wire)), _) | (None, [(owner, wire)]) => (wire.clone(), Some(*owner)),
+            (None, [_, _, ..]) => {
+                return self
+                    .lowering
+                    .refuse_named(module, expr.span, Reason::AmbiguousMove, label);
+            }
+            (None, []) => match self.imported_moves.get(label) {
+                Some(wire) => (wire.clone(), None),
+                None => {
+                    return self
+                        .lowering
+                        .refuse_named(module, expr.span, Reason::MoveValueNotLiteral, label);
+                }
+            },
         };
         let mut input = BTreeMap::new();
         match payload.map(|payload| (&payload.kind, payload)) {
@@ -2235,6 +2308,14 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
         }
         Ok((action, input, owner))
+    }
+
+    /// The record type a message's move value names a move of, which is the record the message moves.
+    fn receiver_of(&self, module: usize, owner: Option<usize>, span: Span) -> Result<Name, Refusal> {
+        match owner.and_then(|owner| self.lowering.records.get(&owner)) {
+            Some(record) => Ok(record.clone()),
+            None => self.lowering.refuse(module, span, Reason::MoveValueNotLiteral),
+        }
     }
 
     fn read_paths(&mut self, module: usize, expr: &'a Expr<'a>) -> Result<OutcomePaths, Refusal> {
@@ -2280,6 +2361,58 @@ impl<'p, 'a> Reading<'p, 'a> {
                 "failed" => paths.failed = chosen,
                 "unknown" => paths.unknown = chosen,
                 "refused" => paths.refused = chosen,
+                other => return self.not_literal(module, field.value.span, other),
+            }
+        }
+        Ok(paths)
+    }
+
+    /// A module call's paths: for each outcome a literal list of its candidate moves, in their order (S-MODULE-06), or
+    /// a `pure val` that holds one.
+    fn read_module_paths(&mut self, module: usize, expr: &'a Expr<'a>) -> Result<ModulePaths, Refusal> {
+        let mut paths = ModulePaths::default();
+        let mut expr = expr;
+        if let ExprKind::Name(name) = &expr.kind {
+            if name.last().text == "no_module_paths" {
+                return Ok(paths);
+            }
+            let Some(Found::Definition {
+                module: behind,
+                definition,
+            }) = self.program().find_value(module, name)
+            else {
+                return self.not_literal(module, expr.span, "paths");
+            };
+            let Some(body) = &definition.body else {
+                return self.not_literal(module, expr.span, "paths");
+            };
+            self.lowering.used.insert((behind, name.last().text));
+            expr = body;
+        }
+        let ExprKind::Record { spread, fields } = &expr.kind else {
+            return self.not_literal(module, expr.span, "paths");
+        };
+        if let Some(spread) = spread
+            && !matches!(&spread.kind, ExprKind::Name(name) if name.last().text == "no_module_paths")
+        {
+            return self.not_literal(module, expr.span, "paths");
+        }
+        for field in fields {
+            let ExprKind::List(items) = &field.value.kind else {
+                return self.not_literal(module, field.value.span, "paths");
+            };
+            let mut candidates = Vec::with_capacity(items.len());
+            for item in items {
+                match text_of(item) {
+                    Some(text) => candidates.push(self.move_named(module, text, item.span)?),
+                    None => return self.not_literal(module, item.span, "paths"),
+                }
+            }
+            match field.label.text {
+                "applied" => paths.applied = candidates,
+                "failed" => paths.failed = candidates,
+                "unknown" => paths.unknown = candidates,
+                "refused" => paths.refused = candidates,
                 other => return self.not_literal(module, field.value.span, other),
             }
         }
@@ -2791,15 +2924,26 @@ impl<'p, 'a> Reading<'p, 'a> {
                 return self.not_literal(index, item.span, "doors");
             };
             made.push(match form {
-                "RouteDoor" => Door::Route(Route {
-                    name: self.literal_name(index, payload, "name")?,
-                    path: (self.literal_text(index, payload, "path")?.to_string()).into(),
-                    verifier: Verifier {
-                        kind: self.read_verifier_kind(index, payload)?,
-                        key: self.literal_name(index, payload, "key")?,
-                    },
-                    action: self.move_named(index, self.literal_text(index, payload, "move")?, payload.span)?,
-                }),
+                "RouteDoor" => {
+                    let (record, action) =
+                        self.move_of_any_module(index, self.literal_text(index, payload, "move")?, payload.span)?;
+                    let Some(record) = record else {
+                        let named = self.literal_text(index, payload, "move")?;
+                        return self
+                            .lowering
+                            .refuse_named(index, payload.span, Reason::MissingDeclaration, named);
+                    };
+                    Door::Route(Route {
+                        name: self.literal_name(index, payload, "name")?,
+                        path: (self.literal_text(index, payload, "path")?.to_string()).into(),
+                        verifier: Verifier {
+                            kind: self.read_verifier_kind(index, payload)?,
+                            key: self.literal_name(index, payload, "key")?,
+                        },
+                        record,
+                        action,
+                    })
+                }
                 "KeyDoor" => Door::KeyHandle(KeyHandle {
                     name: self.literal_name(index, payload, "name")?,
                     place: self.read_key_place(index, payload)?,
@@ -3291,7 +3435,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 };
                 let mut actions = Vec::new();
                 for text in texts {
-                    actions.push(ActionRef(self.move_named(index, text, moves.span)?));
+                    actions.push(ActionRef(self.move_of_module(index, owner, text, moves.span)?));
                 }
                 Ok((
                     What::Moves {

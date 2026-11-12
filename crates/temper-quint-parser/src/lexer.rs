@@ -1,10 +1,3 @@
-//! From text to tokens, by the same rules as the pinned Quint's lexer.
-//!
-//! Longest match wins, and the rule named first wins a tie. Doc comments stay as tokens, so one in a
-//! place the grammar has none for is refused. A `//` or `/*` comment that never ends is no comment, as
-//! in Quint: its `/` reads as an operator, and the grammar refuses what follows. Reading stays in
-//! proportion to the file however many such openers it holds: see `Ends`.
-
 use alloc::vec::Vec;
 
 use crate::error::{ParseError, ParseErrorKind};
@@ -83,17 +76,12 @@ pub enum TokenKind {
     UpperName,
     Hashbang,
     DocComment,
-    /// The end of the file. Every token list ends with one.
     End,
 }
 
-/// Which bracket closes an opening one, and what stands in between.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Group {
-    /// The token that closes it. A file whose brackets don't balance is refused while it is read, so
-    /// where this is `None` nothing asks it to decide anything.
     pub close: Option<usize>,
-    /// The commas directly inside it, those in brackets further in not counted.
     pub commas: usize,
 }
 
@@ -102,7 +90,6 @@ pub struct Token {
     pub kind: TokenKind,
     pub start: usize,
     pub end: usize,
-    /// For an opening bracket, what `group` found.
     pub group: Group,
 }
 
@@ -110,9 +97,6 @@ pub struct Token {
 
 /*@ verus! { @*/
 
-/// Which ends of a comment a search has already found gone from the rest of the file. Each search starts
-/// further on than the last, so after one fails no later one can succeed, and without this a file of
-/// openers that never close costs the square of its length.
 pub(crate) struct Ends {
     no_newline: bool,
     no_block_end: bool,
@@ -506,7 +490,6 @@ proof fn ends_go_on(ends: Ends, bytes: Seq<u8>, at: int, later: int)
 }
 @*/
 
-/// Is this byte from one to the other? Counted from the first, a byte before it comes out past any that are.
 pub(crate) fn in_range(byte: u8, from: u8, to: u8) -> bool /*@ named holds @*/
 /*@
     requires
@@ -546,7 +529,6 @@ fn byte_is_digit_of(byte: u8, hexadecimal: bool) -> bool /*@ named holds @*/
     }
 }
 
-/// The place after this one of the file.
 fn one_past(bytes: &[u8], at: usize) -> usize /*@ named next @*/
 /*@
     requires
@@ -558,14 +540,12 @@ fn one_past(bytes: &[u8], at: usize) -> usize /*@ named next @*/
     if at < bytes.len() { at.wrapping_add(1) } else { at }
 }
 
-/// Is what is at this place a byte, and this one?
 fn holds(bytes: &[u8], at: usize, byte: u8) -> bool /*@ named found @*/
 /*@ ensures found == (at < bytes@.len() && bytes@[at as int] == byte), @*/
 {
     bytes.get(at).copied() == Some(byte)
 }
 
-/// Where digits starting here end, each past the first perhaps after one `_`.
 fn digits_with_separators(bytes: &[u8], from: usize, hexadecimal: bool) -> usize /*@ named end @*/
 /*@
     requires
@@ -608,7 +588,6 @@ fn digits_with_separators(bytes: &[u8], from: usize, hexadecimal: bool) -> usize
     at
 }
 
-/// Where an integer starting at a digit ends.
 fn integer_end_of(bytes: &[u8], at: usize) -> usize /*@ named end @*/
 /*@
     requires
@@ -639,7 +618,6 @@ fn integer_end_of(bytes: &[u8], at: usize) -> usize /*@ named end @*/
     digits_with_separators(bytes, at, false)
 }
 
-/// Where a word starting here ends.
 fn word_end_of(bytes: &[u8], at: usize) -> usize /*@ named end @*/
 /*@
     requires
@@ -669,7 +647,6 @@ fn word_end_of(bytes: &[u8], at: usize) -> usize /*@ named end @*/
     end
 }
 
-/// The first place at or after this one that holds this byte.
 fn first_place_of(bytes: &[u8], from: usize, byte: u8) -> Option<usize> /*@ named found @*/
 /*@
     requires
@@ -698,7 +675,6 @@ fn first_place_of(bytes: &[u8], from: usize, byte: u8) -> Option<usize> /*@ name
     None
 }
 
-/// Where a line that starts here first ends, unless that is already known to be gone.
 fn first_newline(bytes: &[u8], at: usize, ends: &mut Ends) -> Option<usize> /*@ named found @*/
 /*@
     requires
@@ -720,7 +696,6 @@ fn first_newline(bytes: &[u8], at: usize, ends: &mut Ends) -> Option<usize> /*@ 
     found
 }
 
-/// Where a block comment whose insides start here first ends, unless that is already known to be gone.
 fn first_end_of_block(bytes: &[u8], from: usize, ends: &mut Ends) -> Option<usize> /*@ named found @*/
 /*@
     requires
@@ -758,7 +733,6 @@ fn first_end_of_block(bytes: &[u8], from: usize, ends: &mut Ends) -> Option<usiz
     None
 }
 
-/// Whether these bytes are spelled from this place on.
 fn spells_at(bytes: &[u8], at: usize, spelling: &[u8]) -> bool /*@ named spelled @*/
 /*@
     requires
@@ -799,7 +773,6 @@ fn spells_at(bytes: &[u8], at: usize, spelling: &[u8]) -> bool /*@ named spelled
     true
 }
 
-/// Whether the word from here to there is spelled so.
 fn word_is(bytes: &[u8], start: usize, end: usize, spelling: &[u8]) -> bool /*@ named spelled @*/
 /*@
     requires
@@ -819,7 +792,6 @@ fn word_is(bytes: &[u8], start: usize, end: usize, spelling: &[u8]) -> bool /*@ 
     end.wrapping_sub(start) == spelling.len() && spells_at(bytes, start, spelling)
 }
 
-/// The kind of the word from here to there.
 fn word_kind_of(bytes: &[u8], start: usize, end: usize) -> TokenKind /*@ named kind @*/
 /*@
     requires
@@ -938,7 +910,6 @@ fn word_kind_of(bytes: &[u8], start: usize, end: usize) -> TokenKind /*@ named k
     }
 }
 
-/// The punctuation spelled at this place, and how long its spelling is.
 fn punctuation_of(bytes: &[u8], at: usize) -> Option<(TokenKind, usize)> /*@ named found @*/
 /*@
     requires
@@ -1069,7 +1040,6 @@ fn punctuation_of(bytes: &[u8], at: usize) -> Option<(TokenKind, usize)> /*@ nam
     None
 }
 
-/// The next token's kind and length, with no kind for what is skipped.
 fn next_token(bytes: &[u8], at: usize, ends: &mut Ends) -> Result<(Option<TokenKind>, usize), ParseErrorKind> /*@ named said @*/
 /*@
     requires
@@ -1204,8 +1174,6 @@ proof fn refused_for_no_length(bytes: Seq<u8>, tokens: Seq<Token>, at: int, read
 }
 @*/
 
-/// Reads the whole file, or refuses it at its first character that starts no token. Each token moves on through
-/// the file, so this ends.
 pub(crate) fn read_tokens(bytes: &[u8]) -> Result<Vec<Token>, ParseError> /*@ named read @*/
 /*@
     ensures
@@ -1598,8 +1566,6 @@ proof fn closed_where_it_pairs(tokens: Seq<Token>, opener: int, close: int, coun
 }
 @*/
 
-/// Finds each opening bracket's close. A bracket of the wrong kind leaves its opener with no close, and
-/// the parser refuses the file at that bracket on its own.
 fn match_brackets(tokens: &mut [Token])
 /*@
     requires
@@ -1713,5 +1679,4 @@ fn match_brackets(tokens: &mut [Token])
 
 /*@ } @*/
 
-/// What the parser asks of Rust's strings: see `Spelling`.
 pub(crate) struct OfTheFile;

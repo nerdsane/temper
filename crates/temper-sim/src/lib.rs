@@ -46,7 +46,9 @@ pub use temper_host::Hosted;
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::grants::{GrantsAsk, NodeGrants};
 use temper_host::node_task;
-use temper_host::pointers::{BoardApp, FactsOf, NodeFacts, NodeWork, PointerTurns, barrier_key, waiting_key};
+use temper_host::pointers::{
+    BoardApp, FactsOf, NodeFacts, NodeWork, PointerTurns, barrier_key, unheard_key, waiting_key, waits_for_grants,
+};
 use temper_host::store_said;
 use temper_io::listen::{Held, Ready};
 use temper_ir::encoding::from_ir_bytes;
@@ -76,7 +78,7 @@ use temperd_dst::messaging::MessagingTuning;
 use temperd_dst::net::wake_sent;
 use temperd_dst::replay::parse_file_key;
 use temperd_dst::{Bitten, Cluster, Harm, Tuning, stream_seed};
-pub use temperd_dst::{IoId, ReadFailed, Schedule, Step};
+pub use temperd_dst::{HandlerPanic, IoId, ReadFailed, Schedule, Step};
 use temperd_execution::core::View;
 use temperd_execution::engine::{Engine, Output as EngineOutput, Work};
 use temperd_execution::facts::NodeReads;
@@ -1127,6 +1129,7 @@ pub struct World<'a> {
     fired_in_recovery: u64,
     disks_damaged: &'a BTreeSet<u64>,
     reads_failing: &'a BTreeSet<u64>,
+    panics: &'a [HandlerPanic],
     seam: bool,
     outside: Option<&'a outside::Outside>,
 }
@@ -1143,6 +1146,13 @@ impl World<'_> {
     #[must_use]
     pub fn reads_failing(&self, node: u64) -> bool {
         self.reads_failing.contains(&node)
+    }
+    /// Each panic of a production handler or start hook so far, in order: the runtime catches it at its poll and fails
+    /// that run alone (`temperd_execution::run::CatchPanic`), and the node goes on, as a real node's operator sees in its
+    /// log.
+    #[must_use]
+    pub fn handler_panics(&self) -> &[HandlerPanic] {
+        self.panics
     }
     /// A fault has changed this node's own disk where it lay, since it was last lost with its disk.
     #[must_use]
@@ -3096,6 +3106,7 @@ impl<M: MakesMachine> Sim<M> {
             fired_in_recovery: self.cluster.landed.iter().filter(|record| record.recovering).count() as u64,
             disks_damaged: &self.disks_damaged,
             reads_failing: &self.reads_failing,
+            panics: &self.cluster.panics,
             seam: self.options.seam,
             outside: self.options.outside.as_ref().map(|work| &work.world),
         }
@@ -3372,14 +3383,25 @@ impl<M: MakesMachine> Sim<M> {
         }
     }
     /// A node's executor steps. A start hook that waits for its app's pointer is not woken until its node has it, as a
-    /// real waker does not fire, so a wait does not read as work to do.
+    /// real waker does not fire, so a wait does not read as work to do. One that waits for its app's grants is not woken
+    /// while its own entry stands in its app's place (`NodeGrants::holds_a_start_of`). Each entry is kept by its start's
+    /// actor, so only an adoption takes it out, all of them as it wakes them in serve, but for a start's own end, which
+    /// takes out its own alone: so a start here goes on just when serve's would be woken.
     fn executor_steps(&self, node: u64) -> Vec<Step> {
         let mut steps = self.cluster.executor_steps(node);
         let now_ms = self.cluster.elapsed_ms();
         steps.retain(|step| match step {
             Step::Wake(on, work) => {
                 let actor = self.cluster.task_actor(*on, *work).unwrap_or_default();
+                let unwoken = || {
+                    let grants = self.grants.get(on);
+                    let running = mint_running(&actor).ok();
+                    grants
+                        .zip(running)
+                        .is_some_and(|(grants, running)| grants.holds_a_start_of(&running))
+                };
                 !self.cluster.board_has(*on, &waiting_key(&actor))
+                    && !(self.cluster.board_has(*on, &unheard_key(&actor)) && unwoken())
             }
             // A handler a fault holds keeps its thread until its time.
             Step::Unblock(on, work) => {
@@ -4627,12 +4649,9 @@ impl<M: MakesMachine> Sim<M> {
                 held.hold_stored(&actor.app(), stored, serving.clone());
             }
         }
-        let mut held = Given::from(held);
+        let mut held = Given::from(held).following_grants_by(grants.follower());
         if let Some(store) = self.options.store.clone() {
             held = held.finding_others_in(store);
-            if let Some(follower) = grants.follower() {
-                held = held.following_grants_by(follower);
-            }
         }
         self.grants.insert(node, grants);
         self.cluster.start_node_with(node, Arc::new(held));
@@ -4679,7 +4698,13 @@ impl<M: MakesMachine> Sim<M> {
                     let held = FactsOf(&facts).held_under("");
                     held.iter().filter_map(|actor| mint_running(actor).ok()).collect()
                 };
-                asks.extend(grants.wanted(held).into_iter().map(|ask| (*node, ask)));
+                let waiting = || {
+                    let rows = facts.cluster.board_rows(facts.node);
+                    waits_for_grants(&rows)
+                        .filter_map(|name| mint_running(name).ok())
+                        .collect()
+                };
+                asks.extend(grants.wanted(held, waiting).into_iter().map(|ask| (*node, ask)));
             }
         }
         for (node, ask) in asks {
@@ -4751,6 +4776,7 @@ impl<M: MakesMachine> Sim<M> {
             fired_in_recovery: self.cluster.landed.iter().filter(|record| record.recovering).count() as u64,
             disks_damaged: &self.disks_damaged,
             reads_failing: &self.reads_failing,
+            panics: &self.cluster.panics,
             seam: self.options.seam,
             outside: self.options.outside.as_ref().map(|work| &work.world),
         };

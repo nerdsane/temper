@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 
 use temper_ir::encoding::{Canonical, read_back, write_u64};
 use temper_ir::errors::InputError;
-use temper_ir::kinds::action::OutcomePaths;
+use temper_ir::kinds::action::{ModulePaths, OutcomePaths};
 use temper_ir::kinds::policy::{Grantable, GroupRef, RoleRef};
 use temper_ir::limits::{DepthLeft, FORM_DEPTH, POSITION_DIGITS};
 use temper_ir::values::{Name, OpaqueId, Text, Value};
@@ -21,7 +21,7 @@ use crate::{MachineError, Row, Txn};
 /// The version of the log's one schema (S-LOG-04), the first thing in every commit row. A row of any other
 /// version is refused, never read as this one. Every actor's log holds this form, a kernel-run actor's and a
 /// platform log's too, and what else a change needs goes in it, so there is never a second format to replay.
-pub const LOG_SCHEMA_VERSION: &[u8] = b"2";
+pub const LOG_SCHEMA_VERSION: &[u8] = b"3";
 
 /// Every commit row's key starts with this, and sorts by position after it. It is not `log/`, since
 /// the pinned runtime's replay, which the simulator reads a stored file with, takes a row under `log/`
@@ -500,7 +500,8 @@ pub(crate) fn read_grantable(reader: &mut Reader<'_>) -> Result<Grantable, Input
 }
 
 /// One follow-on's form, as a commit keeps it: a letter for its kind, then what it holds. A map of names
-/// to values goes as a record, and a follow-on's four outcome paths each as a name or none.
+/// to values goes as a record, and a follow-on's four outcome paths each as a name or none, but a module call's, each
+/// an ordered list of candidate names (S-MODULE-06): a count, then each name.
 pub(crate) fn write_follow_on(follow_on: &Planned<Value>, out: &mut Vec<u8>) -> Result<(), InputError> {
     let fields =
         |input: &BTreeMap<Name, Value>, out: &mut Vec<u8>| write_value(&Value::Record(input.clone().into()), out);
@@ -584,7 +585,17 @@ pub(crate) fn write_follow_on(follow_on: &Planned<Value>, out: &mut Vec<u8>) -> 
             out.push(b'f');
             write(module, out)?;
             write_value(input, out)?;
-            paths(outcomes, out)?;
+            for candidates in [
+                &outcomes.applied,
+                &outcomes.failed,
+                &outcomes.unknown,
+                &outcomes.refused,
+            ] {
+                put_count(candidates.len(), out);
+                for candidate in candidates {
+                    write(candidate, out)?;
+                }
+            }
         }
         Planned::Grant {
             gives,
@@ -621,6 +632,21 @@ pub(crate) fn write_follow_on(follow_on: &Planned<Value>, out: &mut Vec<u8>) -> 
             fields(input, out)?;
             paths(outcomes, out)?;
         }
+        // A make that left its id to the kernel goes to the id its stored key mints, of the type stored here, so no id
+        // is written and the type is (decisions 174 and 191 (p), S-COMMIT-05).
+        Planned::MakeMinted {
+            record,
+            action,
+            input,
+            paths: outcomes,
+            if_missing,
+        } => {
+            out.extend([b'n', u8::from(*if_missing)]);
+            write(record, out)?;
+            write(action, out)?;
+            fields(input, out)?;
+            paths(outcomes, out)?;
+        }
     }
     Ok(())
 }
@@ -646,6 +672,21 @@ pub(crate) fn read_follow_on(reader: &mut Reader<'_>) -> Result<Planned<Value>, 
             failed: path()?,
             unknown: path()?,
             refused: path()?,
+        })
+    };
+    let module_paths = |reader: &mut Reader<'_>| {
+        let mut candidates = || -> Result<Vec<Name>, InputError> {
+            let mut named = Vec::new();
+            for _ in 0..reader.number()? {
+                named.push(reader.name()?);
+            }
+            Ok(named)
+        };
+        Ok::<_, InputError>(ModulePaths {
+            applied: candidates()?,
+            failed: candidates()?,
+            unknown: candidates()?,
+            refused: candidates()?,
         })
     };
     Ok(match reader.byte()? {
@@ -685,7 +726,7 @@ pub(crate) fn read_follow_on(reader: &mut Reader<'_>) -> Result<Planned<Value>, 
         b'f' => Planned::ModuleCall {
             module: reader.name()?,
             input: read_value(reader)?,
-            paths: paths(reader)?,
+            paths: module_paths(reader)?,
         },
         b'g' => Planned::Grant {
             gives: reader.present()?,
@@ -704,6 +745,13 @@ pub(crate) fn read_follow_on(reader: &mut Reader<'_>) -> Result<Planned<Value>, 
             if_missing: reader.present()?,
             action: reader.name()?,
             to: read_value(reader)?,
+            input: fields(reader)?,
+            paths: paths(reader)?,
+        },
+        b'n' => Planned::MakeMinted {
+            if_missing: reader.present()?,
+            record: reader.name()?,
+            action: reader.name()?,
             input: fields(reader)?,
             paths: paths(reader)?,
         },

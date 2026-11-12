@@ -215,7 +215,7 @@ pub fn alice() -> Principal {
 }
 
 fn request(action: &str, account: &str, input: Vec<(String, Value)>) -> MoveRequest {
-    request_of(account, action, &alice(), input)
+    request_of(account, ACCOUNT, action, &alice(), input)
 }
 
 /// The first move of an account with this amount.

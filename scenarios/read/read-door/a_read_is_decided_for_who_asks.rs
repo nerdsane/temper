@@ -580,8 +580,18 @@ fn a_move(action: &str, who: &str, key: String, input: Vec<(String, Value)>) -> 
     a_move_of(action, who, THE_BOOK, key, input)
 }
 
+/// The record type of this app's one action of this name, which a move of it names.
+fn set_of(app: &App, action: &str) -> Name {
+    app.actions
+        .iter()
+        .find(|one| one.name == name(action))
+        .map(|one| one.record.clone())
+        .expect("a move here is of this app's action")
+}
+
 fn a_move_of(action: &str, who: &str, record: &str, key: String, input: Vec<(String, Value)>) -> Vec<u8> {
     let asked = MoveRequest {
+        set: set_of(&app(), action),
         action: name(action),
         record: id(record),
         input,

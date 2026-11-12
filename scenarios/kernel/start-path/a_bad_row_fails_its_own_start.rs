@@ -71,6 +71,7 @@ type Script = Run<MachineFrom<LongNotes>>;
 /// A note on this order, of this long a text.
 fn note(order: &str, key: &str, bytes: usize) -> Vec<u8> {
     let request = MoveRequest {
+        set: name("Order"),
         action: name("Note"),
         record: id_held_by(order),
         input: vec![("text".to_owned(), Value::Text("x".repeat(bytes).into()))],

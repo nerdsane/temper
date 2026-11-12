@@ -1,11 +1,11 @@
-//! `checks/49-log-chain` (S-LOG-07): the chain as an owner's tool sees it, from the real machine's answers.
+//! `checks/49-log-chain` (S-LOG-07): the chain as an app's tool sees it, from the real machine's answers.
 //!
 //! - A receipt names the head at its position, and a read the head at the position it reflects.
-//! - What the owner-only read of a range returns walks whole against a head kept from a receipt, from the start or from
+//! - What the read of a range the policy permits returns walks whole against a head kept from a receipt, from the start or from
 //!   wherever compaction left the first entry.
 //! - An in-place edit is named by the first broken position, and an edit with every later previous hash rewritten, an
 //!   entry removed and two entries swapped each show against a head kept at or after them. Past a kept head, nothing can.
-//! - A range answers an owner and nobody else.
+//! - A range answers whom the app's policy lets read its commits (`AppCommits`, decision 191 (l)) and nobody else.
 //!
 //! The script builds this file as a program. Exit 1 is a broken promise.
 
@@ -15,7 +15,9 @@ use std::process::ExitCode;
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Effect, Sources, Target};
 use temper_ir::kinds::expr::Expr;
-use temper_ir::kinds::policy::{ActionRef, Decision, Grantable, Policy, ReadFields, RecordRef, Statement, What, Who};
+use temper_ir::kinds::policy::{
+    ActionRef, AppPart, Decision, Grantable, Policy, ReadFields, RecordRef, RoleRef, Statement, What, Who,
+};
 use temper_ir::limits::POLICY_WORK;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::kinds::record::{Field, Record};
@@ -87,7 +89,7 @@ fn app() -> App {
         }],
         policy: Policy {
             groups: vec![],
-            roles: vec![],
+            roles: vec![name(KEEPER)],
             statements: vec![
                 Statement {
                     decision: Decision::Permit,
@@ -105,6 +107,12 @@ fn app() -> App {
                         record: RecordRef(name("Item")),
                         fields: ReadFields::All,
                     },
+                    condition: None,
+                },
+                Statement {
+                    decision: Decision::Permit,
+                    who: Who::Role(RoleRef(name(KEEPER))),
+                    what: What::ReadsOfApp(AppPart::Commits),
                     condition: None,
                 },
             ],
@@ -128,15 +136,18 @@ fn person(called: &str) -> Principal {
     Principal::verified(CallerKind::Person, opaque(called), Some(opaque(called)))
 }
 
-const OWNER: &str = "the-owner";
+/// Who holds the role the app's policy lets read its commits.
+const OWNER: &str = "the-keeper";
+/// The role the app's policy lets read its commits.
+const KEEPER: &str = "keeper";
 
-/// The one machine, under the real door, with its one owner's grant.
+/// The one machine, under the real door, with the one grant of the role that reads its commits.
 fn machine() -> MoveMachine {
-    let owner = HeldGrant {
+    let keeper = HeldGrant {
         holder: opaque(OWNER),
-        gives: Grantable::Ownership,
+        gives: Grantable::Role(RoleRef(name(KEEPER))),
     };
-    machine_for(app(), Authority::of(vec![owner]), POLICY_WORK.value())
+    machine_for(app(), Authority::of(vec![keeper]), POLICY_WORK.value())
 }
 
 #[derive(Default)]
@@ -184,6 +195,7 @@ impl Txn for Store {
 
 fn a_move(called: &str, id: &str, key: &str) -> Result<Vec<u8>, MachineError> {
     MoveRequest {
+        set: name("Item"),
         action: name(called),
         record: opaque(id),
         input: vec![],
@@ -211,17 +223,17 @@ fn run(broken: &mut Vec<String>) -> Says {
         heads.push((at as u64, head));
     }
 
-    // Each of the owner's reads.
+    // Each of the keeper's reads.
     let range = |who: &str, from: u64| CommitRange { principal: person(who), from }.to_bytes();
     let of_range = |machine: &mut MoveMachine, one: &mut Store, who: &str, from: u64| -> Result<Option<Vec<Link>>, String> {
         let reply = machine.handle(&range(who, from).map_err(fails)?, one).map_err(fails)?;
         links_from_reply(&reply).map_err(fails)
     };
     if of_range(&mut machine, &mut one, "someone", 0)?.is_some() {
-        broken.push("a range of commits answered someone who owns nothing".to_owned());
+        broken.push("a range of commits answered someone the policy lets read none".to_owned());
     }
     let Some(links) = of_range(&mut machine, &mut one, OWNER, 0)? else {
-        return Err("a range of commits refused an owner".to_owned());
+        return Err("a range of commits refused the role the policy lets read them".to_owned());
     };
     if links.len() != heads.len() {
         broken.push(format!("{} commits came back as {} entries", heads.len(), links.len()));
@@ -230,7 +242,7 @@ fn run(broken: &mut Vec<String>) -> Says {
         broken.push(format!("an honest log does not verify: {:?}", verify(&links, &heads)));
     }
     let Some(past_compaction) = of_range(&mut machine, &mut one, OWNER, 2)? else {
-        return Err("a range of commits from past the start refused an owner".to_owned());
+        return Err("a range of commits from past the start refused the role the policy lets read them".to_owned());
     };
     if verify(&past_compaction, heads.get(2..).unwrap_or_default()) != Verdict::Holds {
         broken.push("a log's rest does not verify from where compaction left its first entry".to_owned());
@@ -291,7 +303,7 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
         Ok(()) if broken.is_empty() => {
-            println!("log-chain: what an owner's tool walks holds, and every change to it shows");
+            println!("log-chain: what an app's tool walks holds, and every change to it shows");
             ExitCode::SUCCESS
         }
         Ok(()) => {

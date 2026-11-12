@@ -47,11 +47,12 @@ const DIGITS: &str = "^-?[0-9]+$";
 
 /// May a request ever run this action? A statement that permits it to anyone but an app behind an import says so, and
 /// with none it is internal: only the kernel's own follow-ons reach it.
-pub fn is_internal(policy: &Policy, action: &Name) -> bool {
+/// An action is named by its record type and its name (S-IR-05).
+pub fn is_internal(policy: &Policy, (record, action): (&Name, &Name)) -> bool {
     !policy.statements.iter().any(|statement| {
         let permits = statement.decision == Decision::Permit && !matches!(statement.who, Who::ImportedApp(_));
         let names_it = match &statement.what {
-            What::Moves { actions, .. } => actions.iter().any(|one| one.0 == *action),
+            What::Moves { record: of, actions } => of.0 == *record && actions.iter().any(|one| one.0 == *action),
             What::Reads { .. } | What::ReadsOfApp(_) | What::ChangesOfApp(_) => false,
         };
         permits && names_it
@@ -163,7 +164,7 @@ pub fn metadata(app: &App, id: &str) -> Option<String> {
 pub fn requestable(app: &App) -> impl Iterator<Item = &Action> {
     app.actions
         .iter()
-        .filter(|action| !is_internal(&app.policy, &action.name))
+        .filter(|action| !is_internal(&app.policy, (&action.record, &action.name)))
 }
 
 fn text(value: &str) -> Json {

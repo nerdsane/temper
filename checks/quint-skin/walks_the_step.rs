@@ -564,6 +564,9 @@ fn planned_said(follow_ons: &[Planned<Value>]) -> Vec<String> {
             Planned::GiveUp { .. } => "give up".to_string(),
             Planned::Make {
                 action, if_missing, ..
+            }
+            | Planned::MakeMinted {
+                action, if_missing, ..
             } => format!(
                 "make {}{}",
                 if *if_missing { "if missing " } else { "" },
@@ -674,6 +677,7 @@ fn one_move(spec: &Spec, before: &Json, after: &Json, count: &mut Count) -> Resu
         records = records.with_stored(record, id, fields.clone());
     }
     let one = Move {
+        set: action.record.clone(),
         action: action.name.clone(),
         record: record.clone(),
         input: checked,

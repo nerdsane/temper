@@ -5,7 +5,7 @@
 # covers = ["S-IR-05"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["checks/crates.txt", "crates", ".cargo"]
+# reads = ["checks/crates.txt", "crates", ".cargo", "tools/temper-v2/src/structure/reading.rs", "tools/temper-v2/src/json.rs", "tools/temper-v2/src/source.rs", "tools/temper-v2/src/toml.rs"]
 set -euo pipefail
 root="$(git rev-parse --show-toplevel)"
 built="$(mktemp -d)"
@@ -252,7 +252,7 @@ fn one_identity_where_a_move_looks(failed: &mut bool) {
         limits: Vec::new(),
     };
     for text in DECLARED {
-        let found = Name::parse(text).ok().and_then(|name| app.action(&name).map(|action| String::from(action.name.as_str())));
+        let found = Name::parse(text).ok().and_then(|name| app.action(&record, &name).map(|action| String::from(action.name.as_str())));
         if found.as_deref() != Some(text) {
             println!("App::action finds {found:?} under {text:?}, which names its own action");
             *failed = true;
@@ -262,7 +262,7 @@ fn one_identity_where_a_move_looks(failed: &mut bool) {
         let Ok(name) = Name::parse(text) else {
             continue;
         };
-        if let Some(action) = app.action(&name) {
+        if let Some(action) = app.action(&record, &name) {
             println!("App::action finds {} under {text:?}, a second spelling of it", action.name.as_str());
             *failed = true;
         }

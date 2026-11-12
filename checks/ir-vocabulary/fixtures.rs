@@ -25,7 +25,7 @@ use temper_ir::json::{
     Json, JsonRefusal, as_its_type, field_from_json, field_to_json, fields_to_json, from_json, key_as_its_type, key_from_json,
     to_json,
 };
-use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePaths, Require, Sources, Target};
+use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, ModulePaths, OutcomePaths, Require, Sources, Target};
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::{
     Destination, Door, DoorMark, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, StatusQuery, StreamDecoder,
@@ -465,6 +465,7 @@ fn whole_app() -> App {
             input: Default::default(),
         },
         FollowOn::Message {
+            record: name("Customer"),
             action: name("Greet"),
             to: this_field("Order", "customer"),
             input: [(name("note"), Expr::Literal(Value::Text("thanks".to_string().into())))].into(),
@@ -490,7 +491,7 @@ fn whole_app() -> App {
         FollowOn::ModuleCall {
             module: name("score"),
             input: input("amount"),
-            paths: to_paid.clone(),
+            paths: one_each(to_paid.clone()),
         },
         FollowOn::Grant(Box::new(GrantChange {
             gives: true,
@@ -759,6 +760,7 @@ fn whole_app() -> App {
                     kind: VerifierKind::RequestSignature,
                     key: name("hook_key"),
                 },
+                record: name("Order"),
                 action: name("Pay"),
             }),
             Door::Route(Route {
@@ -768,6 +770,7 @@ fn whole_app() -> App {
                     kind: VerifierKind::RequestSignature,
                     key: name("hook_key"),
                 },
+                record: name("Order"),
                 action: name("Close"),
             }),
             Door::KeyHandle(KeyHandle {
@@ -1932,6 +1935,7 @@ fn action_breaks() -> Vec<Break> {
             what: "a message that gives a key its target does not declare",
             change: |app| {
                 the_action(app, "Close").follow_ons.push(FollowOn::Message {
+                    record: name("Customer"),
                     action: name("Greet"),
                     to: this_field("Order", "customer"),
                     input: [(name("note"), number(1)), (name("extra"), number(1))].into(),
@@ -1945,6 +1949,7 @@ fn action_breaks() -> Vec<Break> {
             what: "a message that gives a server-derived key",
             change: |app| {
                 the_action(app, "Close").follow_ons.push(FollowOn::Message {
+                    record: name("Order"),
                     action: name("Attach"),
                     to: this_field("Order", "customer"),
                     input: [(name("file"), number(1))].into(),
@@ -1958,6 +1963,7 @@ fn action_breaks() -> Vec<Break> {
             what: "a message that leaves out a key its target needs",
             change: |app| {
                 the_action(app, "Close").follow_ons.push(FollowOn::Message {
+                    record: name("Customer"),
                     action: name("Greet"),
                     to: this_field("Order", "customer"),
                     input: Default::default(),
@@ -1971,6 +1977,7 @@ fn action_breaks() -> Vec<Break> {
             what: "a message to an undeclared action",
             change: |app| {
                 the_action(app, "Close").follow_ons.push(FollowOn::Message {
+                    record: name("Customer"),
                     action: name("Ghost"),
                     to: this_field("Order", "customer"),
                     input: Default::default(),
@@ -1986,6 +1993,7 @@ fn action_breaks() -> Vec<Break> {
             what: "a message to the record the sender's own id names",
             change: |app| {
                 the_action(app, "Close").follow_ons.push(FollowOn::Message {
+                    record: name("Customer"),
                     action: name("Greet"),
                     to: Expr::OwnId,
                     input: [(name("note"), number(1))].into(),
@@ -1999,6 +2007,7 @@ fn action_breaks() -> Vec<Break> {
             what: "a message whose input holds the sender's own id",
             change: |app| {
                 the_action(app, "Close").follow_ons.push(FollowOn::Message {
+                    record: name("Customer"),
                     action: name("Greet"),
                     to: this_field("Order", "customer"),
                     input: [(
@@ -2074,6 +2083,7 @@ fn action_breaks() -> Vec<Break> {
                 // A message names Settled, so what refuses its sender is that it is a path: how a message ended runs as a
                 // message, and no record sent it.
                 the_action(app, "Greet").follow_ons.push(FollowOn::Message {
+                    record: name("Order"),
                     action: name("Settled"),
                     to: Expr::Literal(Value::Id {
                         record: name("Order"),
@@ -2096,6 +2106,7 @@ fn action_breaks() -> Vec<Break> {
                 greet.published = false;
                 greet.guard.push(by_message());
                 greet.follow_ons.push(FollowOn::Message {
+                    record: name("Customer"),
                     action: name("Greet"),
                     to: Expr::Sender,
                     input: [(name("note"), input("note"))].into(),
@@ -2112,6 +2123,7 @@ fn action_breaks() -> Vec<Break> {
                 greet.published = false;
                 greet.guard.push(by_message());
                 greet.follow_ons.push(FollowOn::Message {
+                    record: name("Customer"),
                     action: name("Greet"),
                     to: Expr::If {
                         condition: Box::new(Expr::Literal(Value::Bool(true))),
@@ -2130,7 +2142,7 @@ fn action_breaks() -> Vec<Break> {
             change: |app| {
                 the_action(app, "Close").follow_ons.push(FollowOn::Make {
                     record: name("Order"),
-                    id: Expr::OwnId,
+                    id: Some(Expr::OwnId),
                     action: name("OpenOrder"),
                     input: Default::default(),
                     paths: OutcomePaths::default(),
@@ -2146,10 +2158,10 @@ fn action_breaks() -> Vec<Break> {
             change: |app| {
                 the_action(app, "Close").follow_ons.push(FollowOn::Make {
                     record: name("Order"),
-                    id: Expr::Format {
+                    id: Some(Expr::Format {
                         template: "{}".to_string().into(),
                         values: vec![Expr::OwnId],
-                    },
+                    }),
                     action: name("OpenOrder"),
                     input: Default::default(),
                     paths: OutcomePaths::default(),
@@ -2164,7 +2176,7 @@ fn action_breaks() -> Vec<Break> {
             change: |app| {
                 the_action(app, "Close").follow_ons.push(FollowOn::Make {
                     record: name("Customer"),
-                    id: this_field("Order", "customer"),
+                    id: Some(this_field("Order", "customer")),
                     action: name("Join"),
                     input: Default::default(),
                     paths: OutcomePaths::default(),
@@ -2179,7 +2191,7 @@ fn action_breaks() -> Vec<Break> {
             change: |app| {
                 the_action(app, "Close").follow_ons.push(FollowOn::Make {
                     record: name("Order"),
-                    id: this_field("Order", "customer"),
+                    id: Some(this_field("Order", "customer")),
                     action: name("OpenOrder"),
                     input: Default::default(),
                     paths: OutcomePaths::default(),
@@ -2326,7 +2338,7 @@ fn action_breaks() -> Vec<Break> {
                 the_action(app, "Close").follow_ons.push(FollowOn::ModuleCall {
                     module: name("ghost"),
                     input: number(1),
-                    paths: OutcomePaths::default(),
+                    paths: ModulePaths::default(),
                 });
             },
             kind: Kind::Action,
@@ -2512,6 +2524,7 @@ fn rule_breaks() -> Vec<Break> {
             what: "a rule that reads format's text copied through a message and two fields",
             change: |app| {
                 the_action(app, "Pay").follow_ons.push(FollowOn::Message {
+                    record: name("Customer"),
                     action: name("Greet"),
                     to: this_field("Order", "customer"),
                     input: [(name("note"), this_field("Order", "summary"))].into(),
@@ -3718,6 +3731,7 @@ fn action_places() -> Vec<Place> {
     }
     fn message(to: Expr, note: Expr) -> FollowOn {
         FollowOn::Message {
+            record: name("Customer"),
             action: name("Greet"),
             to,
             input: [(name("note"), note)].into(),
@@ -3795,7 +3809,7 @@ fn action_places() -> Vec<Place> {
             let call = FollowOn::ModuleCall {
                 module: name("score"),
                 input: expr,
-                paths: OutcomePaths::default(),
+                paths: ModulePaths::default(),
             };
             close_follows(app, call);
         }),
@@ -4156,6 +4170,7 @@ fn every_form_and_place(broken: &mut Vec<String>) {
 fn with_paths() -> Vec<(&'static str, fn(OutcomePaths) -> FollowOn)> {
     vec![
         ("a message", |paths| FollowOn::Message {
+            record: name("Customer"),
             action: name("Greet"),
             to: this_field("Order", "customer"),
             input: [(name("note"), number(1))].into(),
@@ -4178,7 +4193,7 @@ fn with_paths() -> Vec<(&'static str, fn(OutcomePaths) -> FollowOn)> {
         ("a module call", |paths| FollowOn::ModuleCall {
             module: name("score"),
             input: number(1),
-            paths,
+            paths: one_each(paths),
         }),
         ("a grant", |paths| {
             FollowOn::Grant(Box::new(GrantChange {
@@ -4192,6 +4207,16 @@ fn with_paths() -> Vec<(&'static str, fn(OutcomePaths) -> FollowOn)> {
             }))
         }),
     ]
+}
+
+/// A module call's paths, each outcome's one move as a list of it, or of none.
+fn one_each(paths: OutcomePaths) -> ModulePaths {
+    ModulePaths {
+        applied: paths.applied.into_iter().collect(),
+        failed: paths.failed.into_iter().collect(),
+        unknown: paths.unknown.into_iter().collect(),
+        refused: paths.refused.into_iter().collect(),
+    }
 }
 
 /// A path to this action for this one outcome.
@@ -5919,6 +5944,7 @@ fn hook_door() -> Door {
             kind: VerifierKind::RequestSignature,
             key: name("hook_key"),
         },
+        record: name("Order"),
         action: name("remind"),
     })
 }
@@ -5974,6 +6000,7 @@ fn pay_follow_ons(paths: &OutcomePaths, gives: Grantable, scope: Option<Expr>) -
             input: [(name("quantity"), number(1))].into(),
         },
         FollowOn::Message {
+            record: name("Customer"),
             action: name("greet"),
             to: this_field("Order", "customer"),
             input: [(name("note"), Expr::Literal(Value::Text("thanks".into())))].into(),
@@ -5999,7 +6026,7 @@ fn pay_follow_ons(paths: &OutcomePaths, gives: Grantable, scope: Option<Expr>) -
         FollowOn::ModuleCall {
             module: name("score"),
             input: asks("AskScore", [(name("total"), this_field("Order", "total"))].into()),
-            paths: paths.clone(),
+            paths: one_each(outcome_paths("settled", "settled", "settled", "settled")),
         },
         FollowOn::Grant(Box::new(GrantChange {
             gives: true,
@@ -6251,7 +6278,7 @@ fn as_the_file_writes(ir: &App, broken: &mut Vec<String>) {
 
     let settled = outcome_paths("settled", "settled", "settled", "settled");
     let staff = Grantable::Group(GroupRef(name("staff")));
-    let pay = ir.action(&name("pay")).map(|pay| &pay.follow_ons);
+    let pay = ir.action(&name("Order"), &name("pay")).map(|pay| &pay.follow_ons);
     same_as_written("pay's follow-ons", &pay, &Some(&pay_follow_ons(&settled, staff, None)), broken);
 
     same_as_written(
@@ -6371,7 +6398,7 @@ fn as_each_form_writes(spec: &str, score: &str, charge: &str, broken: &mut Vec<S
     for (from, to, what) in grants {
         match loads(from, to) {
             Some(ir) => {
-                let pay = ir.action(&name("pay")).map(|pay| &pay.follow_ons);
+                let pay = ir.action(&name("Order"), &name("pay")).map(|pay| &pay.follow_ons);
                 same_as_written(to, &pay, &Some(&pay_follow_ons(&settled, what, None)), broken);
             }
             None => broken.push(format!("changing {from:?} to {to:?} no longer loads")),
@@ -6382,7 +6409,7 @@ fn as_each_form_writes(spec: &str, score: &str, charge: &str, broken: &mut Vec<S
     let scoped_to = "what: GrantGroup(\"staff\"), scope: Some(v.self.code)";
     match loads(scoped_from, scoped_to) {
         Some(ir) => {
-            let pay = ir.action(&name("pay")).map(|pay| &pay.follow_ons);
+            let pay = ir.action(&name("Order"), &name("pay")).map(|pay| &pay.follow_ons);
             let written = pay_follow_ons(&settled, staff(), Some(this_field("Order", "code")));
             same_as_written(scoped_to, &pay, &Some(&written), broken);
         }
@@ -6393,11 +6420,32 @@ fn as_each_form_writes(spec: &str, score: &str, charge: &str, broken: &mut Vec<S
     let four_paths = "applied: Some(\"settled\"), failed: Some(\"close\"), unknown: Some(\"remind\"), refused: Some(\"pay\"),";
     match loads(one_path, four_paths) {
         Some(ir) => {
-            let pay = ir.action(&name("pay")).map(|pay| &pay.follow_ons);
+            let pay = ir.action(&name("Order"), &name("pay")).map(|pay| &pay.follow_ons);
             let written = pay_follow_ons(&outcome_paths("settled", "close", "remind", "pay"), staff(), None);
             same_as_written(four_paths, &pay, &Some(&written), broken);
         }
         None => broken.push(format!("changing {one_path:?} to {four_paths:?} no longer loads")),
+    }
+    // A module call's candidates, each outcome's list by itself and in its order, an empty one among them.
+    let one_each_list = "applied: [\"settled\"], failed: [\"settled\"], unknown: [\"settled\"], refused: [\"settled\"],";
+    let lists = "applied: [\"settled\", \"close\"], failed: [\"close\"], unknown: [], refused: [\"remind\", \"pay\"],";
+    match loads(one_each_list, lists) {
+        Some(ir) => {
+            let pay = ir.action(&name("Order"), &name("pay")).map(|pay| &pay.follow_ons);
+            let mut written = pay_follow_ons(&settled, staff(), None);
+            for one in &mut written {
+                if let FollowOn::ModuleCall { paths, .. } = one {
+                    *paths = ModulePaths {
+                        applied: vec![name("settled"), name("close")],
+                        failed: vec![name("close")],
+                        unknown: Vec::new(),
+                        refused: vec![name("remind"), name("pay")],
+                    };
+                }
+            }
+            same_as_written(lists, &pay, &Some(&written), broken);
+        }
+        None => broken.push(format!("changing {one_each_list:?} to {lists:?} no longer loads")),
     }
     let (sse_from, sse_to) = ("DeltasInNewlineJson", "DeltasInServerSentEvents");
     match loads(sse_from, sse_to) {
@@ -6421,6 +6469,12 @@ fn as_each_form_writes(spec: &str, score: &str, charge: &str, broken: &mut Vec<S
         Some(ir) => same_as_written(never_to, &ir.module_contracts, &module_contracts_as_written(true), broken),
         None => broken.push(format!("changing {never_from:?} to {never_to:?} no longer loads")),
     }
+}
+
+/// The record type that declares the action of this name. The whole-form fixture loaded when an action was named by
+/// its name alone, so one type declares each name.
+fn type_declaring<'a>(app: &'a App, action: &str) -> Option<&'a Name> {
+    app.actions.iter().find(|one| one.name.as_str() == action).map(|one| &one.record)
 }
 
 /// The forms this file reads as IR, as the skin lowers them: every mark, each with what it says, on what it
@@ -6499,7 +6553,7 @@ fn lowered_marks(ir: &App, broken: &mut Vec<String>) {
     if item.is_none_or(|item| item.parent != Some(name("Order"))) {
         broken.push("a child type's parent did not come through the skin".to_string());
     }
-    let action_of = |action: &str| ir.action(&name(action));
+    let action_of = |action: &str| ir.action(type_declaring(ir, action)?, &name(action));
     if action_of("pay").is_none_or(|pay| pay.sentence != says("The customer pays the order.")) {
         broken.push("a move's sentence did not come through the skin".to_string());
     }
