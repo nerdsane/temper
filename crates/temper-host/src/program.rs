@@ -42,6 +42,8 @@ pub trait ProgramSeam: Send + Sync {
         Self: 'a;
     /// The node's wall clock, in milliseconds.
     fn now_ms(&self) -> u64;
+    /// The node's monotonic clock, in milliseconds, which no wall clock's step moves.
+    fn mono_ms(&self) -> u64;
     /// The cluster's log, as the node's one door reads its name (`mint_running`, which only the door's callers make).
     fn cluster_log(&self) -> Result<RunningScope, InputError>;
     /// Ends this many milliseconds from now, on the node's clock.
@@ -79,7 +81,7 @@ pub async fn node_program<S: ProgramSeam>(
     for one in &followed {
         if let Some(body) = one.ask() {
             let reply = seam.ask(one.control(), body).await;
-            one.heard(reply.as_deref(), seam.now_ms());
+            one.heard(reply.as_deref(), seam.mono_ms());
         }
     }
     let began = seam.run_off_handlers(parts);

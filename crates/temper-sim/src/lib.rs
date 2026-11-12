@@ -2636,7 +2636,8 @@ impl<M: MakesMachine> Sim<M> {
                 let on_board = |key: &[u8]| self.cluster.board_get(from, key);
                 // The door is the node's, so what it decides under is what that life of the node was started with.
                 let given = self.cluster.given_of(from);
-                match at_the_door::<M>(given.as_ref(), mint_running(&name), (has_files, on_board), body, now_ms) {
+                let at = (now_ms, self.cluster.mono_ms(from));
+                match at_the_door::<M>(given.as_ref(), mint_running(&name), (has_files, on_board), body, at) {
                     AtTheDoor::ToTheActor => {
                         return self.handed_to_the_actor(from, actor, body, scenario).map(|()| from);
                     }
@@ -4949,7 +4950,7 @@ impl<M: MakesMachine> Sim<M> {
         }
         for (node, ask, reply) in std::mem::take(&mut self.grant_replies) {
             if let Some(grants) = self.grants.get(&node) {
-                grants.heard(&ask, reply.as_deref(), self.wall_on(node).unwrap_or_default());
+                grants.heard(&ask, reply.as_deref(), self.cluster.mono_ms(node));
             }
         }
         let mut asks: Vec<(u64, GrantsAsk)> = vec![];
@@ -4981,7 +4982,8 @@ impl<M: MakesMachine> Sim<M> {
                         .filter_map(|name| mint_running(name).ok())
                         .collect()
                 };
-                asks.extend(grants.wanted(now_ms, held, waiting).into_iter().map(|ask| (*node, ask)));
+                let mono_ms = self.cluster.mono_ms(*node);
+                asks.extend(grants.wanted(mono_ms, held, waiting).into_iter().map(|ask| (*node, ask)));
             }
         }
         for (node, ask) in asks {

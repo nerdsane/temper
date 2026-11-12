@@ -346,7 +346,7 @@ impl FindsBundles for AdmissionStores {
 /// Asks a control actor what its log holds of its app's grants, and adopts the answer.
 fn adopt_grants(node: &Node<Hosted<PlatformMachine>>, grants: &NodeGrants, ask: &GrantsAsk) {
     let ended = node.ask(&ask.control, &ask.body);
-    grants.heard(ask, ended_of(&ended).reply(), Node::<Hosted<PlatformMachine>>::now_ms());
+    grants.heard(ask, ended_of(&ended).reply(), temper_host::mono_ms());
 }
 
 /// What a machine left wanting of its app's grants, asked something with none adopted (DST-FINDINGS 161), looked at a
@@ -369,7 +369,7 @@ fn keep_asking_what_is_wanted(node: &Node<Hosted<PlatformMachine>>, grants: &Nod
                 .filter_map(|name| mint_running(name).ok())
                 .collect()
         };
-        for ask in grants.wanted(Node::<Hosted<PlatformMachine>>::now_ms(), held, waiting) {
+        for ask in grants.wanted(temper_host::mono_ms(), held, waiting) {
             let (asking, following) = (node.clone(), grants.clone());
             // Its first look starts its thread, and what is dropped then runs on to its end (`on_a_thread`).
             let mut on_its_own = Box::pin(on_a_thread(move || adopt_grants(&asking, &following, &ask)));
@@ -558,7 +558,7 @@ impl Shell {
             mint_running(actor),
             (listed, |key: &[u8]| self.node.board_get(key)),
             body,
-            now_ms,
+            (now_ms, temper_host::mono_ms()),
         ) {
             AtTheDoor::ToTheActor => self.node.ask(actor, body),
             AtTheDoor::Answered(reply) => Asked::Replied(reply),
@@ -864,6 +864,9 @@ impl ProgramSeam for ServeSeam {
     type Starting<'a> = Done<Vec<StartReport>>;
     fn now_ms(&self) -> u64 {
         Node::<Hosted<PlatformMachine>>::now_ms()
+    }
+    fn mono_ms(&self) -> u64 {
+        temper_host::mono_ms()
     }
     fn cluster_log(&self) -> Result<RunningScope, InputError> {
         mint_running(CLUSTER_LOG)

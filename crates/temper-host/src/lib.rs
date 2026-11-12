@@ -85,9 +85,9 @@ pub trait FollowsGrants: core::fmt::Debug + Send + Sync {
     /// a run of this app's actor `wants` them, as one that is to decide does, and none is adopted, the life asks for them at
     /// its program's next turn.
     fn of_app(&self, app: &ScopeHandle<AppScope>, wants: bool) -> Option<Option<AdoptedGrants>>;
-    /// Until when on its node's clock this life may decide a caller's request under what it holds of this app's grants:
-    /// S-POLICY-04's window, from the last answer of them it heard (decision 178, DST-FINDINGS 209).
-    fn held_until(&self, app: &ScopeHandle<AppScope>) -> Option<u64>;
+    /// Whether this life heard an answer of this app's grants within S-POLICY-04's window by this reading of its node's
+    /// monotonic clock (decision 178, DST-FINDINGS 209): a wall clock can step back, and the window with it.
+    fn in_window(&self, app: &ScopeHandle<AppScope>, mono_ms: u64) -> bool;
     /// Wake this start, of the actor the runtime holds under `start`, once this life adopts any of this app's grants
     /// (S-CLUSTER-03). Each start is kept by its actor, with the waker of its latest look.
     fn wake_when_adopted(&self, app: &ScopeHandle<AppScope>, start: &str, waker: &Waker);
@@ -178,8 +178,38 @@ impl FindsTables for Given {
         self.grants.as_ref()?.of_app(app, wants)
     }
 
-    fn grants_held_until(&self, app: &ScopeHandle<AppScope>) -> Option<u64> {
-        self.grants.as_ref()?.held_until(app)
+    /// By its node's monotonic clock as a machine's run reads it, which a door that runs no machine hands in instead.
+    fn grants_in_their_window(&self, app: &ScopeHandle<AppScope>) -> bool {
+        AtItsTime(self, mono_ms()).grants_in_their_window(app)
+    }
+}
+
+/// This node's monotonic clock, in milliseconds: what S-POLICY-04's window of its apps' grants counts on, since a wall
+/// clock can step back (DST-FINDINGS 207, 209).
+#[must_use]
+pub fn mono_ms() -> u64 {
+    Now::sample().mono_ms
+}
+
+/// What a node's program started its actors' code with, at one reading of its monotonic clock, as a door that runs no
+/// machine has it: it reads the clock of no machine's run, so the node hands its reading in.
+pub(crate) struct AtItsTime<'a>(pub(crate) &'a Given, pub(crate) u64);
+
+impl FindsTables for AtItsTime<'_> {
+    fn held(&self, app: &ScopeHandle<AppScope>) -> Option<&HeldBundle> {
+        self.0.held(app)
+    }
+    fn follows(&self, app: &ScopeHandle<AppScope>) -> bool {
+        self.0.follows(app)
+    }
+    fn table_of(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Result<TransitionTable, BundleUnreadable>> {
+        self.0.table_of(app, bundle)
+    }
+    fn grants_of(&self, app: &ScopeHandle<AppScope>, wants: bool) -> Option<Option<AdoptedGrants>> {
+        self.0.grants_of(app, wants)
+    }
+    fn grants_in_their_window(&self, app: &ScopeHandle<AppScope>) -> bool {
+        self.0.grants.as_ref().is_none_or(|grants| grants.in_window(app, self.1))
     }
 }
 

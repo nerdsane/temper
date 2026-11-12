@@ -155,11 +155,11 @@ pub trait FindsTables {
     fn grants_of(&self, _app: &ScopeHandle<AppScope>, _wants: bool) -> Option<Option<AdoptedGrants>> {
         None
     }
-    /// Until when on its node's clock this life may decide a caller's request under what it holds of this app's grants:
-    /// S-POLICY-04's window (decision 178), counted from the last answer of them its node heard, if it keeps one. Read
-    /// before [`Self::grants_of`], so an answer heard between the two gives no older grants a later end.
-    fn grants_held_until(&self, _app: &ScopeHandle<AppScope>) -> Option<u64> {
-        None
+    /// Whether this life heard an answer of this app's grants within S-POLICY-04's window (decision 178), by its node's
+    /// own elapsed time, at the time a run is decided: a caller's request is decided under them only while it did. Read
+    /// before [`Self::grants_of`], so an answer heard between the two never vouches for older grants.
+    fn grants_in_their_window(&self, _app: &ScopeHandle<AppScope>) -> bool {
+        true
     }
 }
 
@@ -294,9 +294,9 @@ pub struct ServedMachine {
     /// What its node held of its app's grants as this run began, if its program follows them: `Some(None)` until it has
     /// adopted any. Its host hands it in before each run (`hand_in`).
     grants: Option<Option<AdoptedGrants>>,
-    /// Until when on its node's clock it may decide a caller's request under those grants, as its host hands it in with
-    /// them ([`FindsTables::grants_held_until`]).
-    grants_until: Option<u64>,
+    /// Its node heard those grants last more than their window ago, as its host hands it in with them at the run's time
+    /// ([`FindsTables::grants_in_their_window`]), so it decides no caller's request under them.
+    past_window: bool,
     /// How its node keeps this actor's overdue timers to a pace.
     overdue: Option<OverduePace>,
     /// Its start is under way, which asks `can_serve` first: its wait for its app's grants, not its following of the
@@ -315,7 +315,7 @@ impl ServedMachine {
             control_read: None,
             follows: false,
             grants: None,
-            grants_until: None,
+            past_window: false,
             overdue: None,
             starting: false,
         }
@@ -339,7 +339,7 @@ impl ServedMachine {
             control_read: None,
             follows: false,
             grants: None,
-            grants_until: None,
+            past_window: false,
             overdue: None,
             starting: false,
         }
@@ -373,15 +373,15 @@ impl ServedMachine {
         let (Some(RunningScope::Actor(actor)), true) = (running, self.grants.is_some()) else {
             return;
         };
-        self.grants_until = given.grants_held_until(&actor.app());
+        self.past_window = !given.grants_in_their_window(&actor.app());
         self.grants = Some(given.grants_of(&actor.app(), wants).flatten());
     }
 
     /// Why its node may not decide this caller's request under the grants it holds: they were last heard more than their
     /// window ago (S-POLICY-04, decision 178). A message, an answer, a claim's own steps and the kernel's own moves are
     /// no caller's, and go under the grants it last heard, as S-POLICY-04's Status says.
-    fn past_its_window(&self, request: &[u8], now_ms: u64) -> Option<MachineError> {
-        let past = self.grants.is_some() && self.grants_until.is_some_and(|until| now_ms > until);
+    fn past_its_window(&self, request: &[u8]) -> Option<MachineError> {
+        let past = matches!(self.grants, Some(Some(_))) && self.past_window;
         let callers = !matches!(request.first(), Some(b'd' | b'o' | b'k' | b'u' | b'q' | b'v' | b'e'));
         (past && callers).then(|| MachineError(String::from(PAST_ITS_WINDOW)))
     }
@@ -409,7 +409,6 @@ impl ActorMachine for ServedMachine {
             let loaded = bundle.clone().machine();
             self.unreadable = loaded.as_ref().err().copied();
             self.moves = loaded.ok();
-            self.grants_until = given.grants_held_until(&app);
             self.grants = bundle.grants.then(|| given.grants_of(&app, false).flatten());
         }
     }
@@ -482,7 +481,7 @@ impl ActorMachine for ServedMachine {
             && self.grants.is_none()
             && reads_grants(&table.app().policy)
         {
-            self.grants_until = given.grants_held_until(&actor.app());
+            self.past_window = !given.grants_in_their_window(&actor.app());
             self.grants = given.grants_of(&actor.app(), !self.starting);
         }
         match (found, &mut self.moves) {
@@ -603,7 +602,7 @@ impl ActorMachine for ServedMachine {
             let reply = run_control(holds, (&NodeBundles::default(), false), &NoDoor, request, &mut stored)?;
             return Ok((!stored.wrote).then_some(reply));
         }
-        if matches!(self.grants, Some(None)) || self.past_its_window(request, now_ms).is_some() {
+        if matches!(self.grants, Some(None)) || self.past_its_window(request).is_some() {
             return Ok(None);
         }
         self.decide_under_the_grants(now_ms)?;
@@ -613,7 +612,7 @@ impl ActorMachine for ServedMachine {
     /// A caller's write that stops here, on grants its node hasn't heard, or last heard past their window (DST-FINDINGS
     /// 209), or a bundle it doesn't hold, stopped before its key was looked up, and is answered so (DST findings 185).
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        if let Some(why) = self.past_its_window(request, txn.now()) {
+        if let Some(why) = self.past_its_window(request) {
             return MoveMachine::before_its_key(request, why);
         }
         if let Err(why) = self.decide_under_the_grants(txn.now()) {
