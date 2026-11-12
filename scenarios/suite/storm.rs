@@ -25,7 +25,8 @@ use super::invariant::{self, Heard, Invariant, Observed};
 use crate::Ending;
 use crate::client::{self, Asked, Asks, To};
 use temper_ir::kinds::principal::CallerKind;
-use temper_kernel::commit::MoveRequest;
+use temper_kernel::claims::GrantedMove;
+use temper_kernel::commit::{AskedOfASet, Conditional, MoveRequest};
 use temper_kernel::start::{ConfiguredIssuer, OperatorConfig};
 
 /// How many nodes a seed's cluster has, each as likely: a storm draw.
@@ -599,7 +600,7 @@ impl Run {
         }
         // A caller's move goes in at a node's front, as its own HTTP request, and production's shell asks its record's
         // actor through that node's door: nothing of the suite's calls the kernel past the shell.
-        let Ok(asked) = MoveRequest::from_bytes(&request.body) else {
+        let Some(asked) = move_of(&request.body) else {
             return Err(self.failed(format!("the storm's request of {} is no move", request.actor)));
         };
         let Some((place, set, record)) = self
@@ -845,4 +846,19 @@ impl Run {
             None => Ending::passed(self.sim.trace_hash()),
         }
     }
+}
+
+/// The caller's move an ask carries, in whichever of the kernel's forms the shell asked it: as it came, under a
+/// condition, with the claims it was granted, or of its record's set. The quiet phase asks again by the caller's move.
+fn move_of(body: &[u8]) -> Option<MoveRequest> {
+    if let Ok(asked) = MoveRequest::from_bytes(body) {
+        return Some(asked);
+    }
+    if let Ok(asked) = Conditional::from_bytes(body) {
+        return Some(asked.request);
+    }
+    if let Ok(asked) = GrantedMove::from_bytes(body) {
+        return Some(asked.request);
+    }
+    AskedOfASet::from_bytes(body).ok().and_then(|asked| move_of(&asked.asked))
 }
