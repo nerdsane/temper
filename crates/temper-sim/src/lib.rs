@@ -1200,9 +1200,9 @@ pub struct World<'a> {
     panics: &'a [HandlerPanic],
     seam: bool,
     outside: Option<&'a outside::Outside>,
-    /// The node a written schedule's cut keeps from opening connections now, if one is, and when on the run's clock
-    /// the cut ends, once that is set.
-    connections_cut: Option<(u64, Option<u64>)>,
+    /// The nodes a written schedule's cut keeps one from opening a connection to the other now, if one does, and when on
+    /// the run's clock the cut ends, once that is set.
+    connections_cut: Option<((u64, u64), Option<u64>)>,
 }
 impl World<'_> {
     /// Every whole request the outside world's services have read so far, in order, as each service's own log would show
@@ -1283,11 +1283,11 @@ impl World<'_> {
     pub fn transition(&self) -> usize {
         self.cluster.transitions()
     }
-    /// The node a written schedule's cut keeps from opening any connection to another node now, if one is
-    /// (`Sim::cut_connections_from`), as an observer of the network sees its opens go unanswered, and when on the run's
+    /// The nodes a written schedule's cut keeps one from opening a connection to the other now, `(from, to)`, if one
+    /// does (`Sim::cut_connections`), as an observer of the network sees those opens go unanswered, and when on the run's
     /// clock that cut ends: none yet for one that ends past the faults until their end has set its time.
     #[must_use]
-    pub const fn connections_cut(&self) -> Option<(u64, Option<u64>)> {
+    pub const fn connections_cut(&self) -> Option<((u64, u64), Option<u64>)> {
         self.connections_cut
     }
     /// Disk work of this kind that this node could run now.
@@ -1583,9 +1583,9 @@ pub struct Sim<M: MakesMachine> {
     kit: conformance::Kit,
     /// The partition in force, if one is.
     partition: Option<sustained::Partition>,
-    /// The node a written schedule has cut off from opening connections to the others, if one is, and when that cut
-    /// ends (`Sim::cut_connections_from`).
-    outbound_cut: Option<(u64, CutEnds)>,
+    /// The nodes a written schedule has cut one from opening a connection to the other, if it has, and when that cut
+    /// ends (`Sim::cut_connections`).
+    outbound_cut: Option<((u64, u64), CutEnds)>,
     /// How many more ordinary moves come before the next draw for a fault.
     moves_before_a_draw: usize,
     /// The kinds of partition this run has not had since it last had them all.
@@ -2920,9 +2920,9 @@ impl<M: MakesMachine> Sim<M> {
             self.pass(QUIET_LEASES * self.lease_ms(), &nodes, scenario)?;
         }
         // A cut a written schedule placed to end past the faults ends that long from now, on the run's clock.
-        if let Some((node, CutEnds::PastTheFaults(ms))) = self.outbound_cut {
+        if let Some((nodes, CutEnds::PastTheFaults(ms))) = self.outbound_cut {
             let until = self.cluster.elapsed_ms().saturating_add(ms);
-            self.cut_connections_from(node, CutEnds::At(until));
+            self.cut_connections(nodes, CutEnds::At(until));
         }
         Ok(())
     }

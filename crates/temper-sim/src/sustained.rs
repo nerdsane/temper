@@ -9,7 +9,7 @@
 //! A full disk is the simulated disk's: see `Step::FillDisk`. Here is only when it starts and ends.
 use super::{BTreeSet, CutShape, Plant, Process, Sim, Step, Window};
 
-/// When a written schedule's cut of one node's connections ends (`Sim::cut_connections_from`).
+/// When a written schedule's cut of one node's connections to another ends (`Sim::cut_connections`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CutEnds {
     /// At this time on the run's clock.
@@ -125,33 +125,33 @@ impl<M: MakesMachine> Sim<M> {
         }
     }
 
-    /// A written schedule cuts this node off from opening any connection to another node, from now until it `ends`, on
-    /// the run's clock, as a partition cuts a side off until its time is up: what any life of the node would send another
-    /// node waits on its open, and the node's own timers give up on each, while its peers' connections to it stay open,
-    /// so what they send it arrives and its answers go back on them. A fault the schedule places, as a pause is: the
-    /// seed's own faults go on all the while. One placed to end past the faults (`CutEnds::PastTheFaults`) is a
-    /// partition placed before the faults' end that heals inside the quiet phase: the faults' end (`Sim::quiet`) sets
-    /// its time then, and no fault is drawn after it.
-    pub fn cut_connections_from(&mut self, node: u64, ends: CutEnds) {
-        self.trace.absorb(&("connections cut from", node, ends));
-        self.outbound_cut = Some((node, ends));
+    /// A written schedule cuts one node off from opening a connection to another, `(from, to)`, from now until it
+    /// `ends`, on the run's clock, as a partition cuts a side off until its time is up, in one direction: what any life
+    /// of `from` would send `to` waits on its open, and its own timers give up on each, while its connections to every
+    /// other node, and `to`'s connections to it, stay open. A fault the schedule places, as a pause is: the seed's own
+    /// faults go on all the while. One placed to end past the faults (`CutEnds::PastTheFaults`) is a partition placed
+    /// before the faults' end that heals inside the quiet phase: the faults' end (`Sim::quiet`) sets its time then, and
+    /// no fault is drawn after it.
+    pub fn cut_connections(&mut self, (from, to): (u64, u64), ends: CutEnds) {
+        self.trace.absorb(&("connections cut", from, to, ends));
+        self.outbound_cut = Some(((from, to), ends));
     }
 
-    /// The node a written schedule's cut keeps from opening connections now, if one is, and when on the run's clock it
-    /// ends: until that time, or, for one that ends past the faults, until the faults' end has set that time and it has
-    /// come.
-    pub(super) fn cut_now(&self) -> Option<(u64, Option<u64>)> {
+    /// The nodes a written schedule's cut keeps one from opening a connection to the other now, if one does, and when
+    /// on the run's clock it ends: until that time, or, for one that ends past the faults, until the faults' end has set
+    /// that time and it has come.
+    pub(super) fn cut_now(&self) -> Option<((u64, u64), Option<u64>)> {
         match self.outbound_cut? {
-            (node, CutEnds::At(until)) if self.cluster.elapsed_ms() < until => Some((node, Some(until))),
-            (node, CutEnds::PastTheFaults(_)) => Some((node, None)),
+            (nodes, CutEnds::At(until)) if self.cluster.elapsed_ms() < until => Some((nodes, Some(until))),
+            (nodes, CutEnds::PastTheFaults(_)) => Some((nodes, None)),
             _ => None,
         }
     }
 
-    /// This step would cross the partition in force, or open a connection from the node a written schedule has cut off.
+    /// This step would cross the partition in force, or open a connection a written schedule has cut.
     pub(super) fn crosses(&self, step: &Step) -> bool {
-        if let (Some((cut, _)), Step::NetOpen(from, _) | Step::NetRefuseOpen(from, _)) = (self.cut_now(), step)
-            && *from == cut
+        if let (Some((cut, _)), Step::NetOpen(from, to) | Step::NetRefuseOpen(from, to)) = (self.cut_now(), step)
+            && (*from, *to) == cut
         {
             return true;
         }
