@@ -17,6 +17,7 @@ use temper_ir::errors::InputError;
 use temper_ir::kinds::action::OutcomePaths;
 use temper_ir::values::{Name, Value};
 use temper_kernel::effects::AttemptHeard;
+use temper_kernel::module_call::{DoorHeard, DoorRequest};
 
 use crate::client::{ClientError, Method};
 use crate::door::{EffectDescriptor, EgressDoor, Outcome};
@@ -100,6 +101,8 @@ pub struct DoorCall {
     method: Method,
     path: String,
     key: String,
+    /// What a calling module's call adds to the key's header. An effect's attempt and a status query add nothing.
+    headers: Vec<(String, String)>,
     body: String,
 }
 
@@ -115,8 +118,55 @@ impl DoorCall {
             method: field(request, "method").and_then(method_of)?,
             path: field(request, "path")?.to_owned(),
             key: key.to_owned(),
+            headers: Vec::new(),
             body: field(request, "body")?.to_owned(),
         })
+    }
+
+    /// One door call of a calling module's run, which its node has the go-ahead for, under the key the kernel gave it: the
+    /// run's stored key and the call's place (S-MODULE-11). A request that names the key's own header, which only the
+    /// kernel writes, has no call, and is refused with nothing sent.
+    pub fn of_module_call(request: &DoorRequest, key: &str) -> Option<Self> {
+        let names_the_key = request
+            .headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case(KEY_HEADER));
+        if names_the_key {
+            return None;
+        }
+        Some(Self {
+            destination: request.destination.clone(),
+            method: method_of(request.method.word())?,
+            path: request.path.clone(),
+            key: key.to_owned(),
+            headers: request.headers.clone(),
+            body: request.body.clone(),
+        })
+    }
+
+    /// How a calling module's door call ended, held to `deadline`, as the kernel journals it for the module: a 2xx with its
+    /// body, undecoded, and any other answer as a failure under its status, but a 5xx that is not a 503, which says
+    /// nothing of what was done there, and so is unknown, as an attempt's is. A refusal sent nothing on the hop it names,
+    /// and a call that made no connection sent nothing at all, a failure with no status. A reply past the door's bound is
+    /// a failure too, and what may still be on the way when the deadline comes is unknown.
+    pub async fn heard_by_a_module(call: DoorCalling<'_>, deadline: impl Future<Output = ()>) -> DoorHeard {
+        match within(call, deadline).await {
+            Some(Outcome::Answered(reply)) => match heard_of_status(reply.status, reply.body) {
+                AttemptHeard::Answered(body) => DoorHeard::Answered {
+                    status: reply.status,
+                    body,
+                },
+                AttemptHeard::Unknown => DoorHeard::Unknown,
+                AttemptHeard::Transient | AttemptHeard::Failed | AttemptHeard::Refused(_) => {
+                    DoorHeard::Failed { status: reply.status }
+                }
+            },
+            Some(Outcome::Refused(_)) => DoorHeard::Refused,
+            Some(Outcome::Failed(_) | Outcome::Unknown(ClientError::Reply(InputError::Limit(_)))) => {
+                DoorHeard::Failed { status: 0 }
+            }
+            Some(Outcome::Unknown(_)) | None => DoorHeard::Unknown,
+        }
     }
 
     /// A status query, under the effect's stored key.
@@ -126,13 +176,15 @@ impl DoorCall {
             method: Method::Get,
             path: path.to_owned(),
             key: key.to_owned(),
+            headers: Vec::new(),
             body: String::new(),
         }
     }
 
     /// This call, through this door.
     pub async fn through(&self, door: &EgressDoor) -> Outcome {
-        let headers = [(KEY_HEADER, self.key.as_str())];
+        let added = self.headers.iter().map(|(name, value)| (name.as_str(), value.as_str()));
+        let headers: Vec<(&str, &str)> = core::iter::once((KEY_HEADER, self.key.as_str())).chain(added).collect();
         let descriptor = EffectDescriptor {
             destination: &self.destination,
             method: self.method,

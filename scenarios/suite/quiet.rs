@@ -13,6 +13,8 @@
 //! - every actor the storm asked of decides a write: its log commits it, or its app's own rules refuse it. A runtime
 //!   failure, or an answer the kernel cannot read, is no decision;
 //! - every node's start of each actor it holds has ended, ready or failed for a reason it states (S-CLUSTER-03);
+//! - every module call that the log of an actor a node holds asked has its outcome journaled there, answered, failed or
+//!   refused (S-MODULE-11, S-WORK-09), read as an observer reads the logs (`inv_modules::every_call_has_an_outcome`);
 //! - last, every arming live in its holder's log that is due by then and the longest timer an app the storm loaded
 //!   declares (its widest skew past it) fires or is cancelled (S-WORK-02: since 7 November the runtime delivers a due
 //!   timer at least once, section 0), and the run's clock passes each such arming's due time, live or not, by a lease
@@ -26,8 +28,9 @@
 //!
 //! Why a phase may have no faults (its rows in checks/dst-guards/fault-free.txt name S-COMMIT-03 and S-CLUSTER-03):
 //! S-COMMIT-02 says a repeat under its key settles a remaining unknown (S-COMMIT-03: with its first receipt), and
-//! S-CLUSTER-03 that a held actor's start ends, ready or failed for a reason it states. That these come is seen only
-//! once the faults stop, within the bound this phase takes from temperd's DST, as temperd's DST heals its cluster
+//! S-CLUSTER-03 that a held actor's start ends, ready or failed for a reason it states, and S-WORK-09 that a module
+//! call's outcome, or a calling module's run's (S-MODULE-11), comes to a commit of its log in the end. That these come is
+//! seen only once the faults stop, within the bound this phase takes from temperd's DST, as temperd's DST heals its cluster
 //! first; and this runs only after a storm whose invariants ran, after every step, under its faults.
 use std::collections::BTreeMap;
 
@@ -130,6 +133,22 @@ pub fn settle(run: &mut Run) -> Result<(), Failure> {
         run.sim.pass(lease_ms, &up, &mut run.judge)?;
         Ok(false)
     })?;
+    within(
+        run,
+        bound,
+        "a module call a held actor's log asked had no journaled outcome",
+        |run| {
+            let world = run.sim.world();
+            let judge = &run.judge;
+            let seen = Observed::of(
+                &world,
+                (&judge.heard, &judge.asking),
+                &judge.actors,
+                (&judge.apps, &judge.served),
+            );
+            super::inv_modules::every_call_has_an_outcome(&seen).map_err(|what| broke(run, what))
+        },
+    )?;
     // Last, so that no wait before it starts later for it: each wait here is measured from its own start.
     let longest = longest_timer_ms(run).map_err(|why| broke(run, why))?;
     let due_by = run

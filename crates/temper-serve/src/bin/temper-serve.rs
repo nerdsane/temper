@@ -14,6 +14,7 @@
 //! What is thin here is in `docs/NOT-WIRED.md` and `docs/FIRST-RUN.md`. It says what it was built from (C-13) as it starts,
 //! and `temper-serve --built-from` says only that.
 
+use core::future::Future;
 use core::sync::atomic::{AtomicU64, Ordering};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -28,23 +29,24 @@ use temper_egress::cluster_api::host_alone;
 use temper_egress::vault::{Draws, Vault};
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::grants::{GrantsAsk, NodeGrants};
+use temper_host::modules::{self, BesideABundle, FoundBundles, FoundIn, ModulesStore, NamedBytes};
 use temper_host::pointers::{FactsOf, NodeWork, PointerTurns, waits_for_grants};
 use temper_host::program::{ProgramSeam, node_program};
 use temper_host::start::{StartWork, Starting};
+use temper_host::status::kernel_commit;
 use temper_host::status::{placed, served_on_board, start_ended};
 use temper_host::{BundleStore, Given, Hosted};
 use temper_io::listen::{Reading, Ready, listen_from_now};
 use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
 use temper_ir::built_from;
 use temper_ir::encoding::from_ir_bytes;
-use temper_ir::hash::{Hash, bytes_of_hex, sha256};
+use temper_ir::hash::sha256;
 use temper_ir::kinds::App;
 use temper_ir::limits::{Count, DepthLeft, Milliseconds, RECURSION, STATUS_WAIT_HELD, WAKE_SCAN_EVERY};
 use temper_ir::values::{Name, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
-use temper_kernel::admitted::{Load, decide_load, serving_verdict, verdicts_among};
-use temper_kernel::commit::{MoveReply, Serving};
-use temper_kernel::control::CONTROL_ACTOR;
+use temper_kernel::admitted::{serving_verdict, verdicts_among};
+use temper_kernel::commit::MoveReply;
 use temper_kernel::keys::{KeyTable, RootKey};
 use temper_kernel::outcome::CallEnded;
 use temper_kernel::outside::Journaled;
@@ -54,16 +56,16 @@ use temper_kernel::scope::{
     ActorScope, AppScope, InputError, RunningScope, ScopeHandle, Scoped, ScopedMap, mint_running,
 };
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, NonceBytes};
-use temper_kernel::served::{HeldBundle, NodeBundles};
 use temper_kernel::start::{ConfiguredIssuer, OperatorConfig, StartEnded, StartReport, StoreSaid, status_of};
 use temper_kernel::status::{ActorReport, AppServed, Durability, KernelCommit, NodeReport, Placed};
-use temper_wasm::{AppModules, DeadlineClock, ModuleHost, NamedArtefact};
+use temper_wasm::{DeadlineClock, ModuleHost, NamedArtefact};
 use temperd_runtime::node::{
     Asked, Confirmed, FailedAs, Node, NodeMessaging, NodeSettings, StartHeard, file_under, on_a_thread, run_here,
 };
 use temperd_s3::PlainSettings;
 
 use crate::outside::AppHeld;
+use crate::startup::{NamedApp, StartedWith};
 
 /// A region's name, which a bucket that is not a cloud's takes as given.
 const REGION: &str = "us-east-1";
@@ -104,17 +106,6 @@ fn node_failed(doing: &'static str) -> impl Fn(std::io::Error) -> WillNotServe {
             kind: failure.kind(),
         })
     }
-}
-
-/// One app this node is told to serve.
-#[derive(Clone, Debug)]
-struct NamedApp {
-    /// What its handle says every name of it starts with.
-    prefix: String,
-    /// The hash of the bundle it serves, which every verdict on that bundle names.
-    bundle: String,
-    /// Where admission journaled its verdicts on this bundle.
-    verdicts: String,
 }
 
 /// What the operator states for one app's overdue timers, each number with its reason (B-10).
@@ -168,7 +159,7 @@ struct Settings {
     /// reads it. The door refuses an app's call to any of them on every hop (S-DOOR-07): reading or changing another app
     /// is a message to it (S-WORK-06).
     api_names: Vec<String>,
-    apps: Vec<NamedApp>,
+    started_with: StartedWith,
     overdue_fires: Vec<StatedFires>,
 }
 
@@ -205,7 +196,7 @@ fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
             "--api-name" => settings
                 .api_names
                 .push(api_name_of(&next("--api-name takes a host's name")?)?),
-            "--app" => settings.apps.push(NamedApp {
+            "--app" => settings.started_with.name(NamedApp {
                 prefix: next("--app takes the app's key prefix")?,
                 bundle: next("--app takes a bundle's hash")?,
                 verdicts: next("--app takes a directory of verdicts")?,
@@ -239,7 +230,7 @@ fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
             "every flag but --app, --stores, --vault-store, --egress-authorities, --kernel-commit, --api-name and --overdue-fires is needed",
         ));
     }
-    let names_an_app = |stated: &StatedFires| settings.apps.iter().any(|app| app.prefix == stated.prefix);
+    let names_an_app = |stated: &StatedFires| settings.started_with.names(&stated.prefix);
     if !settings.overdue_fires.iter().all(names_an_app) {
         return Err(WillNotServe::Usage("--overdue-fires names an app no --app names"));
     }
@@ -302,44 +293,13 @@ fn verdicts_on(bundle: &str, directory: &str) -> Result<Vec<VerdictRecord>, Will
     Ok(verdicts_among(bundle, &files))
 }
 
-/// The verdict that lets this node load an app and holds what it serves, if one does (C-15, S-EVOLVE-08).
-fn verdict_to_serve(app: &NamedApp) -> Result<Option<VerdictRecord>, WillNotServe> {
-    let records = verdicts_on(&app.bundle, &app.verdicts)?;
-    let Load::Serve { under, .. } = decide_load(&app.bundle, &THIS_RELEASE, &records) else {
-        say(&format!(
-            "serve: no verdict lets this node load {}, so it serves {} nothing",
-            app.bundle, app.prefix
-        ));
-        return Ok(None);
-    };
-    let verdict = records
-        .into_iter()
-        .find(|record| record.key == under && record.stored.is_some());
-    if verdict.is_none() {
-        say(&format!(
-            "serve: the verdict that lets this node load {} holds nothing to serve, so it serves {} nothing",
-            app.bundle, app.prefix
-        ));
+/// What a verdict names of a module, as the engine that loads it takes it.
+fn as_loaded(named: NamedBytes) -> NamedArtefact {
+    NamedArtefact {
+        module: named.module,
+        named: named.named.0,
+        bytes: named.bytes,
     }
-    Ok(verdict)
-}
-
-/// What this verdict names of each of an app's modules: its hash, and what is held under that name beside the verdicts, as
-/// hex, since this program reads text. A file that is not there is no artefact, and what names it is what refuses.
-fn artefacts_named(app: &NamedApp, verdict: &VerdictRecord) -> Result<Vec<NamedArtefact>, WillNotServe> {
-    let mut artefacts = Vec::new();
-    for line in &verdict.modules {
-        let named = line.split_once(' ').and_then(|(module, hash)| {
-            let module = Name::parse(module).ok()?;
-            let named = Hash::of_hex(hash)?.0;
-            Some((module, named, hash))
-        });
-        let (module, named, hash) = named.ok_or(WillNotServe::Malformed("a verdict's module line says no module"))?;
-        let held = read_text(&file_under(&app.verdicts, &[&format!("{hash}.artefact")]));
-        let bytes = held.ok().and_then(|text| bytes_of_hex(text.trim())).unwrap_or_default();
-        artefacts.push(NamedArtefact { module, named, bytes });
-    }
-    Ok(artefacts)
 }
 
 /// Where admission journals its verdicts on this bundle of this app, under the directory of the stores (decision 82).
@@ -358,6 +318,19 @@ fn stored_in(stores: &str, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<
     verdict_in(stores, &app.app_key_prefix(), bundle)?.stored
 }
 
+/// The module lines of the verdict that lets this node load a bundle it was not started with.
+fn modules_in(stores: &str, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Vec<String>> {
+    Some(verdict_in(stores, &app.app_key_prefix(), bundle)?.modules)
+}
+
+/// A file admission wrote beside the verdicts on a bundle this node was not started with, by its name there.
+fn artefact_in(stores: &str, app: &ScopeHandle<AppScope>, beside: &BesideABundle) -> Option<Vec<u8>> {
+    let held = verdicts_of(stores, &app.app_key_prefix(), &beside.bundle);
+    read_text(&file_under(&held, &[&beside.file]))
+        .ok()
+        .map(String::into_bytes)
+}
+
 /// Where the API finds the description of a bundle deployed since this program started.
 struct AdmissionStores(String);
 
@@ -367,66 +340,6 @@ impl FindsBundles for AdmissionStores {
         let app = from_ir_bytes(verdict.stored.as_ref()?, DepthLeft::of(RECURSION)).ok()?;
         Some((app, Some(verdict)))
     }
-}
-
-/// The bundles this node starts with. An app is named by the operator's command line, and no request or record picks
-/// its scope: what the runtime would call its control actor is what the one door mints from.
-fn bundles_of(
-    apps: &[NamedApp],
-    overdue_fires: &[StatedFires],
-    api: &mut Api,
-    (host, grants): (&ModuleHost, &mut NodeGrants),
-) -> Result<(NodeBundles, Vec<AppHeld>), WillNotServe> {
-    let mut bundles = NodeBundles::default();
-    let mut outside_work = Vec::new();
-    for app in apps {
-        let RunningScope::Actor(control) = mint_running(&format!("{}{CONTROL_ACTOR}", app.prefix))
-            .map_err(|_| WillNotServe::Malformed("--app names no app's key prefix"))?
-        else {
-            return Err(WillNotServe::Malformed("--app names a platform log"));
-        };
-        for stated in overdue_fires.iter().filter(|stated| stated.prefix == app.prefix) {
-            bundles.state_overdue(&control.app(), stated.stated()?);
-        }
-        let Some(verdict) = verdict_to_serve(app)? else {
-            continue;
-        };
-        let stored = verdict.stored.clone().unwrap_or_default();
-        let serving = Serving {
-            bundle: app.bundle.clone(),
-            control_position: 0,
-        };
-        let held = grants.hold(&control.app(), HeldBundle::of_stored(&stored, serving.clone()));
-        bundles.hold(&control.app(), held);
-        // Its generated API comes from the same bytes through the same decoder. Bytes that don't read fail the app's
-        // actors alone, by the line above, and describe nothing.
-        if let Ok(decoded) = from_ir_bytes::<App>(&stored, DepthLeft::of(RECURSION)) {
-            match AppModules::load(host, &decoded, &artefacts_named(app, &verdict)?) {
-                Ok(modules) => outside_work.push(AppHeld {
-                    prefix: app.prefix.clone(),
-                    app: control.app(),
-                    doors: decoded.doors.clone(),
-                    modules,
-                }),
-                // What it found of a module is not what the verdict named, so this app's actors fail alone, typed (C-15).
-                Err(refused) => {
-                    say(&format!(
-                        "serve: {} holds no sound artefact of module {}, so it serves {} nothing",
-                        app.bundle,
-                        refused.module.as_str(),
-                        app.prefix
-                    ));
-                    bundles.hold(&control.app(), HeldBundle::modules_refused(serving));
-                }
-            }
-            api.hold(&app.bundle, decoded, Some(verdict));
-        }
-        say(&format!(
-            "serve: {} serves {}, as a verdict holds it",
-            app.prefix, app.bundle
-        ));
-    }
-    Ok((bundles, outside_work))
 }
 
 /// Asks a control actor what its log holds of its app's grants, and adopts the answer.
@@ -596,7 +509,7 @@ struct Shell {
     kernel_commit: Option<KernelCommit>,
     starts: StartsHere,
     status: Arc<StatusHearing>,
-    apps: Vec<NamedApp>,
+    started_with: StartedWith,
     /// Where admission keeps each app's store, by the app's key prefix.
     stores: Option<String>,
     vault: Option<Arc<Vault<RootKey, ShellDraws>>>,
@@ -665,7 +578,9 @@ impl Shell {
         for ask in self.grants.before_a_request(now_ms) {
             adopt_grants(&self.node, &self.grants, &ask);
         }
-        shell::answer(&self.api, self, request)
+        // This node blocks where its shell waits (`ShellsNode for Shell`), so the shell's future is ready when it is
+        // polled, on this connection's own thread, as it always ran here.
+        temper_io::listen::on_this_thread(shell::answer(&self.api, self, request))
     }
 }
 
@@ -728,34 +643,34 @@ impl ShellsNode for Shell {
     fn now_ms(&self) -> u64 {
         Node::<Hosted<PlatformMachine>>::now_ms()
     }
-    fn wait_ms(&self, ms: u64) {
+    fn wait_ms(&self, ms: u64) -> impl Future<Output = ()> {
         Node::<Hosted<PlatformMachine>>::wait_ms(ms);
+        core::future::ready(())
     }
     fn nonce(&self) -> Nonce {
         Self::nonce(self)
     }
-    fn ask(&self, actor: &str, body: &[u8]) -> AskEnded {
-        asked_ended(Self::ask(self, actor, body))
+    fn ask(&self, actor: &str, body: &[u8]) -> impl Future<Output = AskEnded> {
+        core::future::ready(asked_ended(Self::ask(self, actor, body)))
     }
-    fn ask_the_log(&self, log: &str, body: &[u8]) -> AskEnded {
-        asked_ended(self.node.ask(log, body))
+    fn ask_the_log(&self, log: &str, body: &[u8]) -> impl Future<Output = AskEnded> {
+        core::future::ready(asked_ended(self.node.ask(log, body)))
     }
     fn keeps_a_vault(&self) -> bool {
         self.vault.is_some()
     }
-    fn carry_out(&self, change: Journaled, value: &[u8]) -> bool {
-        let Some(vault) = &self.vault else {
-            return false;
-        };
-        let (vault, value) = (Arc::clone(vault), value.to_vec());
-        run_here(Box::pin(async move { vault.carry_out(&change, &value).await })).is_ok()
+    fn carry_out(&self, change: Journaled, value: &[u8]) -> impl Future<Output = bool> {
+        let carried = self.vault.as_ref().is_some_and(|vault| {
+            let (vault, value) = (Arc::clone(vault), value.to_vec());
+            run_here(Box::pin(async move { vault.carry_out(&change, &value).await })).is_ok()
+        });
+        core::future::ready(carried)
     }
     /// What admission, a program of its own, wrote of this bundle in this app's store, under the verdicts directory the
     /// operator named for it or else under the stores'. None is somewhere this node can't read from.
     fn verdicts_of(&self, asked: &Admitting, hash: &str) -> Option<Vec<VerdictRecord>> {
-        let named = self.apps.iter().find(|app| app.prefix == asked.store);
-        let verdicts = match (named, &self.stores) {
-            (Some(app), _) => app.verdicts.clone(),
+        let verdicts = match (self.started_with.verdicts_of(&asked.store), &self.stores) {
+            (Some(verdicts), _) => verdicts.to_owned(),
             (None, Some(stores)) => verdicts_of(stores, &asked.store, hash),
             (None, None) => return None,
         };
@@ -803,8 +718,9 @@ impl ShellsNode for Shell {
             apps: served_on_board(&self.node.board_rows()),
         }])
     }
-    fn hold_until(&self, moved: &dyn Fn(&NodeHeard<'_>) -> bool) {
+    fn hold_until(&self, moved: &dyn Fn(&NodeHeard<'_>) -> bool) -> impl Future<Output = ()> {
         self.status.hold_until(moved);
+        core::future::ready(())
     }
     fn heard_a_move(&self, actor: &str, ended: CallEnded<'_>) {
         tell_a_moves_end(actor, ended);
@@ -890,6 +806,8 @@ fn keep_the_pointers(node: &Node<Hosted<PlatformMachine>>, status: &Arc<StatusHe
 /// What this node's outside work begins with, once its program's start has ended.
 struct OutsideBegins {
     apps: Vec<AppHeld>,
+    /// What this life finds in its store as it runs, and that store, for the work of an app it finds there.
+    finding: Option<(FoundBundles, FoundIn)>,
     clock: DeadlineClock,
     jitter: KeyBytes,
     trusted: Authorities,
@@ -976,6 +894,7 @@ impl ProgramSeam for ServeSeam {
     fn run_off_handlers(&self, begins: OutsideBegins) -> Result<(), WillNotServe> {
         let OutsideBegins {
             apps,
+            finding,
             clock,
             jitter,
             trusted,
@@ -988,7 +907,13 @@ impl ProgramSeam for ServeSeam {
             status.tell(StatusMoved::Commit(commit.actor.clone()));
             hear_grants(commit);
         };
-        outside::start(&self.0, apps, clock, (jitter, &trusted, &api_names), hear_commit)
+        outside::start(
+            &self.0,
+            (apps, finding),
+            clock,
+            (jitter, &trusted, &api_names),
+            hear_commit,
+        )
     }
 }
 
@@ -1015,13 +940,26 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     } else {
         NodeGrants::new()
     };
-    let (bundles, outside_work) = bundles_of(&settings.apps, &settings.overdue_fires, &mut api, (&host, &mut grants))?;
+    let (bundles, outside_work) =
+        settings
+            .started_with
+            .bundles(&settings.overdue_fires, &mut api, (&host, &mut grants))?;
     let mut given = Given::from(bundles).following_grants_by(grants.follower());
+    let mut finding = None;
     if let Some(stores) = &settings.stores {
-        given = given.finding_others_in(BundleStore {
+        let store = BundleStore {
             at: stores.clone(),
             read: stored_in,
-        });
+        };
+        let modules = ModulesStore {
+            read_modules: modules_in,
+            read_artefact: artefact_in,
+        };
+        let found = FoundBundles::default();
+        given = given
+            .finding_others_in(store.clone())
+            .keeping_what_it_finds_in(found.clone());
+        finding = Some((found, FoundIn { store, modules }));
         api.find_others_in(Box::new(AdmissionStores(stores.clone())));
     }
     // How each start here ends and each unload, for a status (S-CLUSTER-07): told from the node's first start on.
@@ -1068,17 +1006,8 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     )
     .map_err(node_failed("starting the node"))?;
     let boot = Node::<Hosted<PlatformMachine>>::now_ms();
-    // What a status says of this node's kernel: the commit a release stamped, or else the one its operator names.
-    let commit = built_from::stamped()
-        .map(|from| from.commit.to_owned())
-        .or_else(|| settings.kernel_commit.clone());
-    let kernel_commit = match commit {
-        Some(commit) => Some(
-            KernelCommit::parse(&commit)
-                .ok_or(WillNotServe::Usage("--kernel-commit takes a commit in lower-case hex"))?,
-        ),
-        None => None,
-    };
+    let kernel_commit = kernel_commit(settings.kernel_commit.as_deref())
+        .map_err(|_| WillNotServe::Usage("--kernel-commit takes a commit in lower-case hex"))?;
     // The authorities every https call of this node trusts, read once (decision 143, item 12).
     let trusted = match &settings.egress_authorities {
         Some(file) => Authorities::from_pem(&read("the egress authorities", file)?).map_err(|_| {
@@ -1093,7 +1022,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         kernel_commit,
         starts,
         status: status.clone(),
-        apps: settings.apps,
+        started_with: settings.started_with,
         stores: settings.stores,
         vault,
         grants: grants.clone(),
@@ -1129,6 +1058,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     let seam = ServeSeam(node, grants.clone(), status);
     let parts = OutsideBegins {
         apps: outside_work,
+        finding,
         clock: host.deadline_clock(),
         jitter,
         trusted,
@@ -1190,19 +1120,20 @@ mod outside {
     use temper_egress::door::{EgressDoor, Outcome};
     use temper_egress::effects::{DoorCall, DoorCalling};
     use temper_host::Hosted;
+    use temper_host::modules::{FoundApp, FoundBundles, FoundIn};
     use temper_host::node_task::{AskFailed, Asking, NodeSeam, OutsideWork, Running, Waiting, asks_outside};
     use temper_ir::hash::sha256;
     use temper_ir::kinds::door::Door;
     use temper_ir::limits::{Count, MODULE_DEADLINE_TICK, Milliseconds};
     use temper_ir::values::{Name, Value};
-    use temper_kernel::module_call::ModuleEnded;
+    use temper_kernel::module_call::{ModuleEnded, RunStopped};
     use temper_kernel::platform::PlatformMachine;
-    use temper_kernel::scope::{AppScope, ScopeHandle, ScopedMap, mint_running};
+    use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, ScopedMap, mint_running};
     use temper_kernel::seal::KeyBytes;
-    use temper_wasm::{AppModules, DeadlineClock, run_in_its_app};
+    use temper_wasm::{AppModules, DeadlineClock, ModuleDoor, ModuleHost, run_in_its_app};
     use temperd_runtime::node::{Asked, Confirmed, Node, on_a_thread, run_here};
 
-    use super::{WillNotServe, node_failed};
+    use super::{WillNotServe, as_loaded, node_failed, say};
 
     type ThisNode = Node<Hosted<PlatformMachine>>;
 
@@ -1243,6 +1174,11 @@ mod outside {
                 seed,
                 draws: AtomicU64::new(0),
             }
+        }
+
+        /// The seam an app this node finds in its store as it runs is loaded from: no doors, and no modules yet.
+        fn finding(node: ThisNode, modules: ModulesHere, made: (KeyBytes, Authorities, Vec<String>)) -> Self {
+            Self::of(node, &[], modules, made)
         }
 
         fn drawn(&self) -> KeyBytes {
@@ -1298,11 +1234,70 @@ mod outside {
             self.node.keep_loaded(actor, keep);
         }
 
-        /// A call reaches the modules of its actor's own app, or none, and fails as one that could not be made.
-        fn run_module<'a>(&'a self, actor: &'a str, module: &'a Name, input: &'a Value) -> Running<'a> {
-            let (modules, module, input) = (self.modules.clone(), module.clone(), input.clone());
-            let actor = actor.to_owned();
-            Box::pin(on_a_thread(move || modules.run(&actor, &module, &input)))
+        /// A call reaches the modules of its actor's own app, or none, and fails as one that could not be made. A calling
+        /// module's run goes on its thread to the end, waiting there on each door call.
+        fn run_module<'a>(
+            &'a self,
+            actor: &'a str,
+            module: &'a Name,
+            input: &'a Value,
+            door: ModuleDoor,
+        ) -> Running<'a> {
+            let going = self.modules.run(actor, module, input, door);
+            Box::pin(on_a_thread(move || run_here(going)))
+        }
+
+        /// An app this node found in its store as it ran: a seam over its doors alone, with its modules as its verdict named
+        /// them, loaded by this node's engine; or none, said, if what was found of a module is not what the verdict named.
+        fn load_app(&self, found: &FoundApp) -> Option<Self> {
+            let artefacts: Vec<_> = found.artefacts.iter().cloned().map(as_loaded).collect();
+            let loaded = ModuleHost::ticking_by(&self.modules.clock)
+                .map_err(|_| None)
+                .and_then(|host| AppModules::load(&host, &found.ir, &artefacts).map_err(Some));
+            match loaded {
+                Ok(loaded) => {
+                    let mut held = ScopedMap::new();
+                    held.insert(&found.app, loaded);
+                    let modules = ModulesHere {
+                        held: Arc::new(held),
+                        clock: self.modules.clock.clone(),
+                        found: self.modules.found.clone(),
+                    };
+                    Some(Self::of(
+                        self.node.clone(),
+                        &found.ir.doors,
+                        modules,
+                        (self.drawn(), self.trusted.clone(), self.api_names.clone()),
+                    ))
+                }
+                Err(Some(refused)) => {
+                    say(&format!(
+                        "serve: {} holds no sound artefact of module {}, so {} has no outside work here",
+                        found.bundle,
+                        refused.module.as_str(),
+                        found.prefix
+                    ));
+                    None
+                }
+                Err(None) => {
+                    say(&format!(
+                        "serve: no module engine for {}, so it has no outside work here",
+                        found.prefix
+                    ));
+                    None
+                }
+            }
+        }
+
+        fn app_of(&self, actor: &str) -> Option<ScopeHandle<AppScope>> {
+            match mint_running(actor) {
+                Ok(RunningScope::Actor(running)) => Some(running.app()),
+                Ok(RunningScope::PlatformLog(_)) | Err(_) => None,
+            }
+        }
+
+        fn found_bundle(&self, app: &ScopeHandle<AppScope>) -> Option<String> {
+            self.modules.found.as_ref()?.bundle_of(app)
         }
     }
 
@@ -1310,14 +1305,23 @@ mod outside {
     #[derive(Clone)]
     struct ModulesHere {
         held: Arc<ScopedMap<AppModules>>,
+        /// The clock the modules of an app found as the node runs stop at their deadlines by, as the started ones' do.
+        clock: DeadlineClock,
+        /// What this life of the node found in its store, by each app's handle, if it reads a store.
+        found: Option<FoundBundles>,
     }
 
     impl ModulesHere {
         /// A call of a module of this actor's own app, or of none, which fails as a call that could not be made.
-        fn run(&self, actor: &str, module: &Name, input: &Value) -> (ModuleEnded, Count) {
-            run_in_its_app(&self.held, mint_running(actor), module, input)
+        fn run(&self, actor: &str, module: &Name, input: &Value, door: ModuleDoor) -> Ran {
+            let (here, running) = (self.clone(), mint_running(actor));
+            let (module, input) = (module.clone(), input.clone());
+            Box::pin(async move { run_in_its_app(&here.held, running, &module, &input, door).await })
         }
     }
+
+    /// A module call or a calling module's run under way, which owns all it reads.
+    type Ran = Pin<Box<dyn Future<Output = Result<(ModuleEnded, Count), RunStopped>> + Send>>;
 
     /// What this node's outside work holds of one app: its key prefix and handle, its doors and its modules.
     pub struct AppHeld {
@@ -1333,7 +1337,7 @@ mod outside {
     /// nothing here.
     pub fn start(
         node: &ThisNode,
-        apps: Vec<AppHeld>,
+        (apps, finding): (Vec<AppHeld>, Option<(FoundBundles, FoundIn)>),
         clock: DeadlineClock,
         (seed, trusted, api_names): (KeyBytes, &Authorities, &[String]),
         mut hear_commit: impl FnMut(&Confirmed) + Send + 'static,
@@ -1348,7 +1352,12 @@ mod outside {
         for app in apps {
             held.insert(&app.app, app.modules);
         }
-        let modules = ModulesHere { held: Arc::new(held) };
+        let (found, found_in) = finding.map_or((None, None), |(found, found_in)| (Some(found), Some(found_in)));
+        let modules = ModulesHere {
+            held: Arc::new(held),
+            clock: clock.clone(),
+            found: found.clone(),
+        };
         let mut works = OutsideWork::new(asking.into_iter().map(|(prefix, doors)| {
             let seam = OnThisHost::of(
                 node.clone(),
@@ -1358,6 +1367,17 @@ mod outside {
             );
             (prefix, seam)
         }));
+        // An app this node finds in its store as it runs has its outside work here too, by the node's program's rule
+        // (temper_host::node_task::OutsideWork, DST findings 184), over a seam this one loads for it.
+        if let Some(found_in) = found_in {
+            let none = ModulesHere {
+                held: Arc::new(ScopedMap::new()),
+                clock: clock.clone(),
+                found,
+            };
+            let seam = OnThisHost::finding(node.clone(), none, (seed, trusted.clone(), api_names.to_vec()));
+            works = works.finding_others_by(found_in, seam);
+        }
         // A module call stops at its deadline only if this goes on (S-MODULE-09). It never ends, and dies with the process.
         let mut ticking: Pin<Box<dyn Future<Output = ()> + Send>> = Box::pin(on_a_thread(move || {
             loop {
@@ -1374,5 +1394,159 @@ mod outside {
             works.turn(turn);
         })
         .map_err(node_failed("running off its handlers"))
+    }
+}
+
+/// Everything `--app` does, here alone, so that removing it is deleting this module and its flag (decision 193 (c)): a
+/// boot-time load of the bundle a verdict names, which writes nothing to the log, and no app source, since what it names
+/// is a verdict, not a bundle's bytes for the gate (decision 190).
+mod startup {
+    use temper_api::Api;
+    use temper_host::grants::NodeGrants;
+    use temper_io::{read_text, say};
+    use temper_ir::encoding::from_ir_bytes;
+    use temper_ir::kinds::App;
+    use temper_ir::limits::{DepthLeft, RECURSION};
+    use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
+    use temper_kernel::admitted::{Load, decide_load};
+    use temper_kernel::commit::Serving;
+    use temper_kernel::control::CONTROL_ACTOR;
+    use temper_kernel::scope::{RunningScope, mint_running};
+    use temper_kernel::served::{HeldBundle, NodeBundles};
+    use temper_wasm::{AppModules, ModuleHost, NamedArtefact};
+    use temperd_runtime::node::file_under;
+
+    use super::outside::AppHeld;
+    use super::{StatedFires, WillNotServe, as_loaded, modules, verdicts_on};
+
+    /// One app this node is told to serve.
+    #[derive(Clone, Debug)]
+    pub struct NamedApp {
+        /// What its handle says every name of it starts with.
+        pub prefix: String,
+        /// The hash of the bundle it serves, which every verdict on that bundle names.
+        pub bundle: String,
+        /// Where admission journaled its verdicts on this bundle.
+        pub verdicts: String,
+    }
+
+    /// The apps the operator's command line names, which this node holds from its start.
+    #[derive(Clone, Debug, Default)]
+    pub struct StartedWith {
+        apps: Vec<NamedApp>,
+    }
+
+    impl StartedWith {
+        pub fn name(&mut self, app: NamedApp) {
+            self.apps.push(app);
+        }
+
+        /// Whether the command line names this app, by its key prefix.
+        pub fn names(&self, prefix: &str) -> bool {
+            self.apps.iter().any(|app| app.prefix == prefix)
+        }
+
+        /// Where the operator said this app's verdicts are, if it named the app.
+        pub fn verdicts_of(&self, prefix: &str) -> Option<&str> {
+            let named = self.apps.iter().find(|app| app.prefix == prefix);
+            named.map(|app| app.verdicts.as_str())
+        }
+
+        /// The bundles this node starts with. An app is named by the operator's command line, and no request or record
+        /// picks its scope: what the runtime would call its control actor is what the one door mints from.
+        pub fn bundles(
+            &self,
+            overdue_fires: &[StatedFires],
+            api: &mut Api,
+            (host, grants): (&ModuleHost, &mut NodeGrants),
+        ) -> Result<(NodeBundles, Vec<AppHeld>), WillNotServe> {
+            let mut bundles = NodeBundles::default();
+            let mut outside_work = Vec::new();
+            for app in &self.apps {
+                let RunningScope::Actor(control) = mint_running(&format!("{}{CONTROL_ACTOR}", app.prefix))
+                    .map_err(|_| WillNotServe::Malformed("--app names no app's key prefix"))?
+                else {
+                    return Err(WillNotServe::Malformed("--app names a platform log"));
+                };
+                for stated in overdue_fires.iter().filter(|stated| stated.prefix == app.prefix) {
+                    bundles.state_overdue(&control.app(), stated.stated()?);
+                }
+                let Some(verdict) = verdict_to_serve(app)? else {
+                    continue;
+                };
+                let stored = verdict.stored.clone().unwrap_or_default();
+                let serving = Serving {
+                    bundle: app.bundle.clone(),
+                    control_position: 0,
+                };
+                let held = grants.hold(&control.app(), HeldBundle::of_stored(&stored, serving.clone()));
+                bundles.hold(&control.app(), held);
+                // Its generated API comes from the same bytes through the same decoder. Bytes that don't read fail the
+                // app's actors alone, by the line above, and describe nothing.
+                if let Ok(decoded) = from_ir_bytes::<App>(&stored, DepthLeft::of(RECURSION)) {
+                    match AppModules::load(host, &decoded, &artefacts_named(app, &verdict)?) {
+                        Ok(modules) => outside_work.push(AppHeld {
+                            prefix: app.prefix.clone(),
+                            app: control.app(),
+                            doors: decoded.doors.clone(),
+                            modules,
+                        }),
+                        // What it found of a module is not what the verdict named, so this app's actors fail alone,
+                        // typed (C-15).
+                        Err(refused) => {
+                            say(&format!(
+                                "serve: {} holds no sound artefact of module {}, so it serves {} nothing",
+                                app.bundle,
+                                refused.module.as_str(),
+                                app.prefix
+                            ));
+                            bundles.hold(&control.app(), HeldBundle::modules_refused(serving));
+                        }
+                    }
+                    api.hold(&app.bundle, decoded, Some(verdict));
+                }
+                say(&format!(
+                    "serve: {} serves {}, as a verdict holds it",
+                    app.prefix, app.bundle
+                ));
+            }
+            Ok((bundles, outside_work))
+        }
+    }
+
+    /// The verdict that lets this node load an app and holds what it serves, if one does (C-15, S-EVOLVE-08).
+    fn verdict_to_serve(app: &NamedApp) -> Result<Option<VerdictRecord>, WillNotServe> {
+        let records = verdicts_on(&app.bundle, &app.verdicts)?;
+        let Load::Serve { under, .. } = decide_load(&app.bundle, &THIS_RELEASE, &records) else {
+            say(&format!(
+                "serve: no verdict lets this node load {}, so it serves {} nothing",
+                app.bundle, app.prefix
+            ));
+            return Ok(None);
+        };
+        let verdict = records
+            .into_iter()
+            .find(|record| record.key == under && record.stored.is_some());
+        if verdict.is_none() {
+            say(&format!(
+                "serve: the verdict that lets this node load {} holds nothing to serve, so it serves {} nothing",
+                app.bundle, app.prefix
+            ));
+        }
+        Ok(verdict)
+    }
+
+    /// What this verdict names of each of an app's modules: its hash, and what is held under that name beside the
+    /// verdicts, as hex, since this program reads text. A file that is not there is no artefact, and what names it is
+    /// what refuses.
+    fn artefacts_named(app: &NamedApp, verdict: &VerdictRecord) -> Result<Vec<NamedArtefact>, WillNotServe> {
+        let read_file = |file: &str| {
+            read_text(&file_under(&app.verdicts, &[file]))
+                .ok()
+                .map(String::into_bytes)
+        };
+        let named = modules::artefacts_named(&verdict.modules, read_file)
+            .map_err(|_| WillNotServe::Malformed("a verdict's module line says no module"))?;
+        Ok(named.into_iter().map(as_loaded).collect())
     }
 }

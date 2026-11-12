@@ -22,6 +22,12 @@
 //!   most once, where any receipt for it says, and not at all if it was told refused or failed; the second at the
 //!   position the first was decided for.
 //!
+//! - Two writes to one record from two nodes at once. Two bumps of a started counter, under keys of their own, go in
+//!   together at the front of the node that holds it and of another, so that both shells' asks of the counter are in
+//!   flight at once, which is the race; with none of them ever in flight together it was not placed. The holder the
+//!   owner record names holds each at most once, where any receipt for it says, and not at all if it was told refused
+//!   or failed, and two receipts never name one position.
+//!
 //! It names no SPEC promise until a plant registered for it shows it can fail (run/unit-notes/new-dst-design.md); what
 //! each holds is S-COMMIT-03's.
 use super::apps::{self, Place};
@@ -412,6 +418,68 @@ fn stale_permit_after_a_commit_moves_the_log_on(run: &mut Run, seed: u64, counte
     held_where_told(run, seed, (holder, counter), &second_key, told_second.as_ref())?;
     never_twice(run, seed, counter)?;
     Ok(())
+}
+
+fn two_writes_to_one_record_at_once(run: &mut Run, seed: u64, counter: &str) -> Tried {
+    let (holder, other) = started(run, seed, counter)?;
+    let keys = [format!("{counter}-first"), format!("{counter}-second")];
+    let bumps = [
+        (holder, bump(run, seed, counter, &keys[0])?),
+        (other, bump(run, seed, counter, &keys[1])?),
+    ];
+    let said = run.together(&bumps)?;
+    // The race: an ask of the counter for each bump, both in flight at once.
+    let actor = actor_of(run, counter);
+    let its_asks = |key: &str| -> Vec<(usize, usize)> {
+        let of_it = run
+            .judge
+            .heard
+            .iter()
+            .filter(|heard| heard.actor == actor && heard.the_move().is_some_and(|asked| asked.key == key));
+        of_it
+            .filter_map(|heard| Some((heard.sent_at, heard.ended_at?)))
+            .collect()
+    };
+    let (first, second) = (its_asks(&keys[0]), its_asks(&keys[1]));
+    let together = first.iter().any(|(sent, ended)| {
+        second
+            .iter()
+            .any(|(other_sent, other_ended)| sent < other_ended && other_sent < ended)
+    });
+    if !together {
+        let said = format!(
+            "the two bumps' asks of {counter} were never in flight at once: the first's {first:?}, the second's \
+             {second:?}, as sent and ended"
+        );
+        return Err(not_placed(run, seed, counter, said));
+    }
+    let Some((Some(holder), _)) = run.sim.world().owner(&actor) else {
+        let said = format!("{counter}'s owner record names no holder after the two bumps");
+        return Err(unjudged(run, seed, said));
+    };
+    let mut receipts = vec![];
+    for (key, asked) in keys.iter().zip(&said) {
+        let told = told(asked);
+        held_where_told(run, seed, (holder, counter), key, told.as_ref())?;
+        if let Some(WriteOutcome::Committed { receipt }) = told {
+            receipts.push(receipt.position);
+        }
+    }
+    if let [one, other] = receipts.as_slice()
+        && one == other
+    {
+        let said = format!(
+            "both bumps of {counter}, under {} and {}, were told committed at {one}",
+            keys[0], keys[1]
+        );
+        return Err(Missed::Broke(failed(run, seed, said)));
+    }
+    never_twice(run, seed, counter)?;
+    Ok(())
+}
+
+pub fn two_writes_to_one_record_from_two_nodes_at_once(seed: u64) -> Ending {
+    scheduled(seed, "two", two_writes_to_one_record_at_once)
 }
 
 pub fn a_takeover_with_an_upload_in_flight(seed: u64) -> Ending {

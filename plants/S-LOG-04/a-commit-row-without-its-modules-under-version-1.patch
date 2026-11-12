@@ -2,32 +2,33 @@ check: 49-one-log-schema-frozen
 why: S-LOG-04: a commit row's writer and reader leave out the module fields b3d483a28 added, still under version 1, so the build reads its own rows back and every rule before the frozen rows passes, while version 1's frozen rows, which hold them, read differently (finding 84, decision 145).
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
-index e673abaa5..0274b2e0b 100644
+index 0dbd2f3e1..c216b15c7 100644
 --- a/crates/temper-kernel/src/commit.rs
 +++ b/crates/temper-kernel/src/commit.rs
-@@ -97,7 +97,7 @@ use crate::log::{
-     write_value,
+@@ -102,8 +102,7 @@ use crate::log::{
  };
  use crate::module_call::{
--    AskedModule, CallsSoFar, ModuleEnded, ModuleEntry, WaitingCall, answer_as_input, put_modules, read_modules,
-+    AskedModule, CallsSoFar, ModuleEnded, ModuleEntry, WaitingCall, answer_as_input,
+     AskedModule, CallLimits, CallsSoFar, DoorEntry, DoorGoAhead, DoorHeard, DoorReply, DoorRequest, FailedCall,
+-    ModuleEnded, ModuleEntry, WaitingCall, answer_as_input, door_call_key, put_door_journal, put_modules,
+-    read_door_journal, read_modules,
++    ModuleEnded, ModuleEntry, WaitingCall, answer_as_input, door_call_key, put_door_journal, read_door_journal,
  };
  use crate::outcome::{CallEnded, FailureCode, ReadOutcome, ReadReply, ReadRequest, read_outcome};
  use crate::outside::{Journaled, OutsideChange, journaled_in};
-@@ -1134,7 +1134,6 @@ impl CommitRecord {
+@@ -1187,7 +1186,6 @@ impl CommitRecord {
              fact.put(&mut out)?;
          }
          put_effects(&self.asked_effects, &self.effect_journal, &mut out)?;
 -        put_modules(&self.asked_modules, &self.module_journal, &mut out)?;
+         put_door_journal(&self.door_journal, &mut out)?;
          match &self.message_outcome {
              Some(outcome) => {
-                 out.push(1);
-@@ -1200,7 +1199,7 @@ impl CommitRecord {
+@@ -1254,7 +1252,7 @@ impl CommitRecord {
              claims.push(ClaimFact::read(&mut reader)?);
          }
          let (asked_effects, effect_journal) = read_effects(&mut reader)?;
 -        let (asked_modules, module_journal) = read_modules(&mut reader)?;
 +        let (asked_modules, module_journal) = (Vec::new(), Vec::new());
+         let door_journal = read_door_journal(&mut reader)?;
          let message_outcome = if reader.present()? {
              Some(MessageOutcome::read(&mut reader)?)
-         } else {
