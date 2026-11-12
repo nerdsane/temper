@@ -537,7 +537,11 @@ fn committed_at<'a>(logs: &'a [(u64, ServedLog)], key: &str, position: u64) -> O
     logs.iter().find_map(|(_, log)| {
         let keyed = keyed_in(log, key);
         (keyed == [position])
-            .then(|| log.iter().map(|(_, commit)| commit).find(|commit| commit.position == position))
+            .then(|| {
+                log.iter()
+                    .map(|(_, commit)| commit)
+                    .find(|commit| commit.position == position)
+            })
             .flatten()
     })
 }
@@ -571,12 +575,19 @@ fn settled_before_its_timer(run: &mut Run, seed: u64, wait: &str) -> Tried {
     let logs = logs_of(run, seed, &actor)?;
     let due = committed_at(&logs, &open_key, armed_at).and_then(|commit| {
         commit.follow_ons.iter().find_map(|one| match one {
-            Planned::ArmTimer { timer, at: Value::Time(at), .. } if *timer == lapsing => ms_of(at),
+            Planned::ArmTimer {
+                timer,
+                at: Value::Time(at),
+                ..
+            } if *timer == lapsing => ms_of(at),
             _ => None,
         })
     });
     let Some(due) = due else {
-        return Err(placing(run, format!("no log of {wait} holds its open at {armed_at} arming {LAPSING}")));
+        return Err(placing(
+            run,
+            format!("no log of {wait} holds its open at {armed_at} arming {LAPSING}"),
+        ));
     };
     let settle = wait_move(run, seed, wait, "settle", &settle_key)?;
     let settled = told(&run.ask(To::Any, &settle)?);
@@ -586,7 +597,10 @@ fn settled_before_its_timer(run: &mut Run, seed: u64, wait: &str) -> Tried {
     // The race: the settle committed before the arming was due, and its commit cancels it.
     let logs = logs_of(run, seed, &actor)?;
     let Some(commit) = committed_at(&logs, &settle_key, settled_at) else {
-        return Err(placing(run, format!("no log of {wait} holds its settle once at {settled_at}")));
+        return Err(placing(
+            run,
+            format!("no log of {wait} holds its settle once at {settled_at}"),
+        ));
     };
     let cancels = commit
         .follow_ons
@@ -602,9 +616,7 @@ fn settled_before_its_timer(run: &mut Run, seed: u64, wait: &str) -> Tried {
     }
     // The seed's own steps, its faults on, until the clock with no skew is past the old arming's due time by a lease and
     // the widest skew: by then a holder whose clock is that far behind has had a lease to deliver it.
-    let past = due
-        .saturating_add(WIDEST_SKEW_MS)
-        .saturating_add(run.sim.lease_ms());
+    let past = due.saturating_add(WIDEST_SKEW_MS).saturating_add(run.sim.lease_ms());
     for _ in 0..DRIVE_STEPS {
         if run.sim.world().wall_ms() >= past {
             break;
