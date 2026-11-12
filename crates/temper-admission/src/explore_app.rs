@@ -60,7 +60,9 @@ use temper_step::interpret::{
     Planned, Refusal, Tables, actions_it_sends_to, actions_it_sends_to_input, compared_literals, reads_commit_time,
     records_it_takes, set_members, tables_gone_through,
 };
-use temper_step::one_move::{ActorRecords, Move, Moved, StepOutcome, TransitionTable, rule_reads_true, step};
+use temper_step::one_move::{
+    ActorRecords, Move, Moved, StepOutcome, TransitionTable, rule_reads_true, step, step_on_message,
+};
 use temper_step::rule_checks::Reads;
 
 /// Who every move a search tries runs as.
@@ -299,6 +301,10 @@ pub struct QueuedRow {
     pub cause: Cause,
     /// Where its outcome goes back to: the sender's record, with the action for each outcome the send names.
     pub sender: OpaqueId,
+    /// For a message or a make, the type of the record that sent it, whose id is `sender`: the receiver's move reads
+    /// that record as its sender, as the kernel hands it one (decision 191 (j)). An intent and how a message ended
+    /// were sent by no record's message, and have none.
+    pub sent_by: Option<Name>,
     pub on_applied: Option<Name>,
     pub on_refused: Option<Name>,
     /// A make if missing's path when its record is there already, which is its applied one (decision 146).
@@ -728,6 +734,24 @@ impl AppState {
     /// The calls waiting for their answers, in their order.
     pub fn answers(&self) -> &[AnswerRow] {
         self.answers.as_slice()
+    }
+}
+
+/// The record that sent a delivered message, by its type and id.
+type Sender<'a> = (&'a Name, &'a OpaqueId);
+
+impl QueuedRow {
+    /// The record whose message this is, if a record's message it is: what its move reads as its sender.
+    fn sent_by(&self) -> Option<Sender<'_>> {
+        self.sent_by.as_ref().map(|of_type| (of_type, &self.sender))
+    }
+}
+
+/// What a kept try is kept under of the record that sent its move, if a record did.
+fn put_sender(sent_by: Option<Sender<'_>>, out: &mut Vec<u8>) {
+    put_optional_name(sent_by.map(|(of_type, _)| of_type), out);
+    if let Some((_, id)) = sent_by {
+        put_id(id, out);
     }
 }
 
@@ -1497,7 +1521,7 @@ impl AppOnTheStep {
         input: &BTreeMap<Name, Value>,
     ) -> bool {
         matches!(
-            self.run_step(state, action, record, input, Cause::Request),
+            self.run_step(state, action, record, input, (Cause::Request, None)),
             Ran::Refused
         )
     }
@@ -1517,7 +1541,7 @@ impl AppOnTheStep {
         place: Option<usize>,
         record: &OpaqueId,
         input: &BTreeMap<Name, Value>,
-        cause: Cause,
+        (cause, sent_by): (Cause, Option<Sender<'_>>),
     ) -> Ran {
         let Some(place) = place else {
             return Ran::Refused;
@@ -1535,10 +1559,11 @@ impl AppOnTheStep {
         key.extend_from_slice(&u64::try_from(place).unwrap_or(u64::MAX).to_le_bytes());
         put_id(record, &mut key);
         put_fields(input, &mut key);
+        put_sender(sent_by, &mut key);
         if let Some(ran) = kept_under(&self.tries, &key) {
             return ran;
         }
-        let ran = self.run_step(state, &declared.name, record, input, cause);
+        let ran = self.run_step(state, &declared.name, record, input, (cause, sent_by));
         keep_under(&self.tries, &key, ran.clone(), working_kept());
         ran
     }
@@ -1552,7 +1577,7 @@ impl AppOnTheStep {
         action: &Name,
         record: &OpaqueId,
         input: &BTreeMap<Name, Value>,
-        cause: Cause,
+        (cause, sent_by): (Cause, Option<Sender<'_>>),
     ) -> Ran {
         let Some(declared) = self.app().action(action) else {
             return Ran::Refused;
@@ -1564,6 +1589,7 @@ impl AppOnTheStep {
         put_name(action, &mut key);
         put_id(record, &mut key);
         put_fields(input, &mut key);
+        put_sender(sent_by, &mut key);
         for (of_type, rows) in state.records.iter() {
             if self.app().same_group(of_type, &actor.record) {
                 put_name(of_type, &mut key);
@@ -1578,7 +1604,7 @@ impl AppOnTheStep {
         if let Some(ran) = kept_under(&self.runs, &key) {
             return ran;
         }
-        let ran = self.run_fresh(state, declared, action, record, input, cause);
+        let ran = self.run_fresh(state, declared, (action, record, input), (cause, sent_by));
         keep_under(&self.runs, &key, ran.clone(), working_kept());
         ran
     }
@@ -1588,10 +1614,8 @@ impl AppOnTheStep {
         &self,
         state: &AppState,
         declared: &Action,
-        action: &Name,
-        record: &OpaqueId,
-        input: &BTreeMap<Name, Value>,
-        cause: Cause,
+        (action, record, input): (&Name, &OpaqueId, &BTreeMap<Name, Value>),
+        (cause, sent_by): (Cause, Option<Sender<'_>>),
     ) -> Ran {
         let request: Vec<(String, Value)> = input
             .iter()
@@ -1609,7 +1633,19 @@ impl AppOnTheStep {
             principal: self.principal.clone(),
             cause,
         };
-        match step(&self.table, &self.records_of(state, &actor), &one) {
+        // A delivered message's move reads the record that sent it, as the kernel hands it (decision 191 (j)).
+        let records = self.records_of(state, &actor);
+        let outcome = match sent_by {
+            Some((of_type, id)) => {
+                let sender = Value::Id {
+                    record: of_type.clone(),
+                    id: id.clone(),
+                };
+                step_on_message(&self.table, &records, &one, &sender)
+            }
+            None => step(&self.table, &records, &one),
+        };
+        match outcome {
             StepOutcome::Applied(moved) => Ran::Applied(Arc::new(Applied::of(&moved, self.met.next_number()))),
             StepOutcome::Refused(refused) => match refused.refusal {
                 Refusal::RuleBroken { rule, .. } | Refusal::RuleUnreadable { rule, .. } => {
@@ -1761,6 +1797,8 @@ impl AppOnTheStep {
         actor: &Actor,
         delivered: Delivered<'_>,
     ) {
+        // The type of the record whose move this is, which a message or a make names to its receiver as its sender.
+        let actor_type = self.record_of(action).unwrap_or(&actor.record);
         match follow_on {
             Planned::Intent {
                 action: target,
@@ -1777,6 +1815,7 @@ impl AppOnTheStep {
                     input: input.clone(),
                     cause: Cause::IntentDelivery,
                     sender: record.clone(),
+                    sent_by: None,
                     on_applied: None,
                     on_refused: None,
                     on_there: None,
@@ -1811,6 +1850,7 @@ impl AppOnTheStep {
                     input: input.clone(),
                     cause: Cause::Message,
                     sender: record.clone(),
+                    sent_by: Some(actor_type.clone()),
                     on_applied: paths.applied.clone(),
                     on_refused: paths.refused.clone(),
                     on_there: None,
@@ -1842,6 +1882,7 @@ impl AppOnTheStep {
                     input: input.clone(),
                     cause: Cause::Message,
                     sender: record.clone(),
+                    sent_by: Some(actor_type.clone()),
                     on_applied: paths.applied.clone(),
                     on_refused: paths.refused.clone(),
                     on_there: if *if_missing { paths.applied.clone() } else { None },
@@ -1905,6 +1946,7 @@ impl AppOnTheStep {
             input: BTreeMap::new(),
             cause: Cause::Message,
             sender: row.record.clone(),
+            sent_by: None,
             on_applied: None,
             on_refused: None,
             on_there: None,
@@ -2146,7 +2188,10 @@ impl ExploreStep for AppOnTheStep {
         let (acted, ran) = match one_move {
             AppMove::Request { action, record, input } => {
                 let place = self.place_of(action);
-                (Some(place), Some(self.run(state, place, record, input, Cause::Request)))
+                (
+                    Some(place),
+                    Some(self.run(state, place, record, input, (Cause::Request, None))),
+                )
             }
             AppMove::Deliver { lane, row } => {
                 if !state.lanes.get(lane).is_some_and(|rows| rows.contains(row)) {
@@ -2155,7 +2200,7 @@ impl ExploreStep for AppOnTheStep {
                 let place = self.place_of(&row.action);
                 (
                     Some(place),
-                    Some(self.run(state, place, &row.record, &row.input, row.cause)),
+                    Some(self.run(state, place, &row.record, &row.input, (row.cause, row.sent_by()))),
                 )
             }
             AppMove::Fire { actor, row } => {
@@ -2165,7 +2210,7 @@ impl ExploreStep for AppOnTheStep {
                 let place = self.place_of(&self.app().timer(&row.timer)?.fires);
                 (
                     Some(place),
-                    Some(self.run(state, place, &row.record, &row.input, Cause::TimerFire)),
+                    Some(self.run(state, place, &row.record, &row.input, (Cause::TimerFire, None))),
                 )
             }
             AppMove::Answer { row, path, input } => {
@@ -2175,7 +2220,10 @@ impl ExploreStep for AppOnTheStep {
                 match path {
                     Some(path) => {
                         let place = self.place_of(path);
-                        (Some(place), Some(self.run(state, place, &row.record, input, row.cause)))
+                        (
+                            Some(place),
+                            Some(self.run(state, place, &row.record, input, (row.cause, None))),
+                        )
                     }
                     None => (None, None),
                 }
@@ -2556,6 +2604,7 @@ fn put_queued(row: &QueuedRow, out: &mut Vec<u8>) {
     put_fields(&row.input, out);
     out.push(cause_tag(row.cause));
     put_id(&row.sender, out);
+    put_optional_name(row.sent_by.as_ref(), out);
     put_optional_name(row.on_applied.as_ref(), out);
     put_optional_name(row.on_refused.as_ref(), out);
     put_optional_name(row.on_there.as_ref(), out);
@@ -2635,6 +2684,7 @@ fn put_queued_renamed(met: &Met, row: &QueuedRow, renaming: &Renaming, out: &mut
     put_fields_renamed(met, &row.input, renaming, out);
     out.push(cause_tag(row.cause));
     put_renamed_id(met, &row.sender, renaming, out);
+    put_optional_name(row.sent_by.as_ref(), out);
     put_optional_name(row.on_applied.as_ref(), out);
     put_optional_name(row.on_refused.as_ref(), out);
     put_optional_name(row.on_there.as_ref(), out);
@@ -3050,6 +3100,7 @@ impl<'a> Reader<'a> {
             input: self.fields()?,
             cause: self.cause()?,
             sender: self.id()?,
+            sent_by: self.optional_name()?,
             on_applied: self.optional_name()?,
             on_refused: self.optional_name()?,
             on_there: self.optional_name()?,

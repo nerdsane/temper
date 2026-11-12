@@ -63,13 +63,13 @@ pub enum StepError {
     NoPayload(Name),
     /// The move's principal acts for no person.
     NoPerson,
+    /// No message caused this move, so no record sent it (decision 191 (j)). The loader lets only a move a message caused
+    /// read its sender.
+    NoSender,
     /// A format's template and its values don't fit each other.
     FormatArguments,
     /// A parent's id and a part make no child's id: the part is empty or holds a `.`, or the whole is no id.
     NotAChildId,
-    /// A make names its record by text that is no id's (S-IR-05): empty, past the id bound, or holding a control
-    /// character.
-    NotAnId,
     /// A cron's next time is S-WORK-10's, and that function has not landed. A cron timer's move is
     /// refused until it does.
     NoCronFunction,
@@ -96,6 +96,8 @@ pub enum Asked<T> {
     Now,
     Principal,
     ActingFor,
+    /// The record whose message this move takes, which the kernel hands it (decision 191 (j)).
+    Sender,
     CausedBy(Cause),
     CallerIs(CallerKind),
     AgentKindIs(Name),
@@ -144,8 +146,6 @@ pub enum Asked<T> {
     NoMatchingArm,
     ChildId(T, T),
     IdOf(Name, T),
-    /// A record of this type's id, from the text a make gives (decision 146).
-    MadeId(Name, T),
     PersonOf(T),
     Format(Seq<u8>, Seq<T>),
     CronNext(Seq<u8>, Seq<u8>, T),
@@ -262,6 +262,9 @@ pub trait ValueSide: Sized {
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::Principal, made), @*/;
     fn acting_for(&mut self) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::ActingFor, made), @*/;
+    /// The record whose message this move takes, as an id of its type, which the kernel hands a move a message caused.
+    fn sender(&mut self) -> Step<Self::Term> /*@ named made @*/
+    /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::Sender, made), @*/;
     fn caused_by(&mut self, cause: Cause) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::CausedBy(cause), made), @*/;
     fn caller_is(&mut self, kind: CallerKind) -> Step<Self::Term> /*@ named made @*/
@@ -496,9 +499,6 @@ pub trait ValueSide: Sized {
     /// The same id, as an id of this record type: where a table is keyed by it.
     fn id_of(&mut self, record: &Name, id: &Self::Term) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::IdOf(*record, *id), made), @*/;
-    /// The id of a record of this type a make names by this text, or an error if the text is no id's (S-IR-05).
-    fn made_id(&mut self, record: &Name, text: &Self::Term) -> Step<Self::Term> /*@ named made @*/
-    /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::MadeId(*record, *text), made), @*/;
     fn person_of(&mut self, principal: &Self::Term) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::PersonOf(*principal), made), @*/;
 

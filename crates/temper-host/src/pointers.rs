@@ -78,13 +78,13 @@ impl BoardApp {
     }
 
     /// The app a row of this kind is kept for, read back from the key the host wrote.
-    fn in_key(key: &[u8], row: NodeRow) -> Option<Self> {
+    pub(crate) fn in_key(key: &[u8], row: NodeRow) -> Option<Self> {
         let under = key.strip_prefix(kind_of(row).as_bytes())?;
         core::str::from_utf8(under).ok().map(|prefix| Self(prefix.to_owned()))
     }
 
     /// What starts the runtime's name of each of its actors.
-    fn prefix(&self) -> &str {
+    pub(crate) fn prefix(&self) -> &str {
         &self.0
     }
 

@@ -56,6 +56,8 @@ impl Reads {
                 Expr::Bound(_) => reads.bound_whole = true,
                 Expr::Stamp { .. } => reads.stamp = true,
                 Expr::Literal(_)
+                | Expr::OwnId
+                | Expr::Sender
                 | Expr::Context(_)
                 | Expr::CausedBy(_)
                 | Expr::CallerIs(_)

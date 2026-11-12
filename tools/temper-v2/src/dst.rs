@@ -562,17 +562,27 @@ pub fn invariant_cases() -> (usize, Vec<String>) {
     };
     let mut broken = vec![];
     if registered != ["first", "second"] {
-        broken.push(format!("the registered list reads as {registered:?}, not [\"first\", \"second\"]"));
+        broken.push(format!(
+            "the registered list reads as {registered:?}, not [\"first\", \"second\"]"
+        ));
     }
     let agree: [(&str, &[&str], bool); 4] = [
         ("the binary prints the registered list", &["second", "first"], true),
-        ("the binary prints one the suite does not register", &["first", "second", "forged"], false),
+        (
+            "the binary prints one the suite does not register",
+            &["first", "second", "forged"],
+            false,
+        ),
         ("the binary leaves one out", &["first"], false),
         ("the binary prints one twice", &["first", "first", "second"], false),
     ];
     for (what, names, holds) in agree {
         if unregistered(&printed(names), &registered).is_empty() != holds {
-            let verdict = if holds { "must agree, and did not" } else { "must disagree, and did not" };
+            let verdict = if holds {
+                "must agree, and did not"
+            } else {
+                "must disagree, and did not"
+            };
             broken.push(format!("the registered invariants: when {what}, the lists {verdict}"));
         }
     }
@@ -582,7 +592,10 @@ pub fn invariant_cases() -> (usize, Vec<String>) {
         stderr: stderr.as_bytes().to_vec(),
     };
     let one = run(1, "it seed 3: transition 4: first (S-X) broke: y\n");
-    let two = run(1, "it seed 3: trace check: G-ACK is broken\nit seed 3: transition 4: first (S-X) broke: y\n");
+    let two = run(
+        1,
+        "it seed 3: trace check: G-ACK is broken\nit seed 3: transition 4: first (S-X) broke: y\n",
+    );
     let root = Path::new("/");
     if !matches!(classify(root, "it", 3, &one), Outcome::Assertion(_)) {
         broken.push("a seed's one failure line must read as an assertion".to_string());
@@ -643,7 +656,10 @@ fn classify(root: &Path, scenario: &str, seed: u64, out: &Output) -> Outcome {
     }
     // A scenario says how it failed once. A second line of that form, as a line added to the binary could print, would
     // say what failed in other words than the scenario's.
-    let failure_lines = stderr.lines().filter(|l| l.starts_with(&format!("{scenario} seed {seed}: "))).count();
+    let failure_lines = stderr
+        .lines()
+        .filter(|l| l.starts_with(&format!("{scenario} seed {seed}: ")))
+        .count();
     if failure_lines > 1 {
         return Outcome::Crash(format!("{failure_lines} lines say how seed {seed} failed, not one"));
     }
