@@ -715,8 +715,10 @@ impl Run {
                 Some(WriteOutcome::Committed { receipt }) => Some(receipt.position),
                 _ => None,
             };
-            // A kernel that could not tell yet is told as one (a 503), never as any other answer (S-COMMIT-02).
-            let unknown = matches!(outcome, Some(WriteOutcome::Unknown { .. }));
+            // A kernel that could not tell yet is told as one (a 503), never as any other answer (S-COMMIT-02): an outcome
+            // it named unknown, or a last ask the shell heard no end of, its own bound having run out.
+            let unknown =
+                matches!(outcome, Some(WriteOutcome::Unknown { .. })) || last.is_some_and(|heard| heard.ended.is_none());
             let told_at = front::done(answer).then(|| position_told(answer));
             if unknown || told_at != committed_at.map(Some) {
                 return Err(self.failed(format!(
