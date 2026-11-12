@@ -337,8 +337,8 @@ impl NodeGrants {
     /// What to ask before asking this actor anything for a caller, at this time on the node's clock, if its app is one
     /// this life found as it ran: that app's control actor, if this life has heard nothing of it yet, or its time to ask
     /// again has come. An actor of such an app, but its control actor, gives the app its place here on the first ask of it
-    /// in a life, so that ask waits for the control actor's answer and never meets a machine that has heard nothing
-    /// (S-POLICY-04, S-CLUSTER-03).
+    /// in a life, so this node asks that control actor and the request waits for its answer (S-POLICY-04, S-CLUSTER-03).
+    /// That fills this node's place alone: a machine of the app that another node holds decides under that node's.
     #[must_use]
     pub fn before_asking(&self, actor: &RunningScope, now_ms: u64) -> Option<GrantsAsk> {
         let app = app_of(actor).filter(|app| !self.started_with(app))?;
