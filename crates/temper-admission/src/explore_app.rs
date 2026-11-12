@@ -1804,7 +1804,14 @@ impl AppOnTheStep {
                     key.extend_from_slice(&state.records.number(&self.met).to_le_bytes());
                 }
             }
-            Some(Ran::Refused) => key.push(b'r'),
+            Some(Ran::Refused) => {
+                key.push(b'r');
+                // A refused make if missing goes back by its applied path when its record is there, which is read of the
+                // records, so the key holds that answer too (`finds_its_record`).
+                if let AppMove::Deliver { row, .. } = one_move {
+                    key.push(u8::from(self.finds_its_record(state, row)));
+                }
+            }
             Some(Ran::BrokeRule(_)) => key.push(b'b'),
             None => key.push(b'n'),
         }
