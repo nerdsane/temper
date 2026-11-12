@@ -2361,7 +2361,9 @@ impl MoveMachine {
         if cause == Cause::Request
             && first_move
             && is_minted_form(&request.record)
-            && !log.wrote.contains_key(&(declared.record.clone(), request.record.clone()))
+            && !log
+                .wrote
+                .contains_key(&(declared.record.clone(), request.record.clone()))
         {
             return Err(RefusedFor::InvalidId);
         }
