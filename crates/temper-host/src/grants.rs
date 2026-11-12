@@ -371,7 +371,8 @@ impl NodeGrants {
         }
         let here = self.kept_from_now(app);
         if !self.started_with(app) {
-            self.started.push((app.clone(), FollowedGrants::of(control_of(app), here)));
+            let followed = FollowedGrants::of(control_of(app), here);
+            self.started.push((app.clone(), followed));
         }
         bundle.deciding_by_its_grants()
     }
