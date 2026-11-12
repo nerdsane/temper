@@ -9,7 +9,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use crate::hash::{bytes_of_hex, hex_of};
+use crate::hash::{Hash, bytes_of_hex, hex_of};
 use crate::limits::{CALIBRATION_VERSION, PROOF_CHECKER_VERSION, VERIFIER_VERSION};
 use crate::values::OpaqueId;
 
@@ -55,9 +55,6 @@ pub const STORED_RECORDS: &str = "the evolution check against stored records";
 /// How the one line opens that says which version a verdict judged its bundle over: the comparison's line in its basis,
 /// or its refusal, then that version's hash in hex and a colon. A serving node reads it here, since it links no gate.
 pub const COMPARED_WITH: &str = "the evolution check against stored records: compared with the version of hash ";
-
-/// How long a bundle's hash is in hex.
-const HASH_HEX: usize = 64;
 
 /// What a verdict is held under.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -429,10 +426,9 @@ impl VerdictRecord {
     /// The version this verdict compared its bundle with, by its hash in hex, as its basis or its refusal says so
     /// ([`COMPARED_WITH`]): none for a first version's verdict, or for one refused before that step ran.
     pub fn compared_with(&self) -> Option<&str> {
-        let is_hex = |byte: u8| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte);
         let said = self.basis.bounds.iter().chain(self.refused_at.as_ref());
         said.filter_map(|line| line.strip_prefix(COMPARED_WITH)?.split(':').next())
-            .find(|hash| hash.len() == HASH_HEX && hash.bytes().all(is_hex))
+            .find(|hash| Hash::of_hex(hash).is_some())
     }
 
     /// Whether this verdict judged its bundle as a version over this one, by its hash in hex, empty for none
