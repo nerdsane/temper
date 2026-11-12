@@ -40,8 +40,9 @@ exit 0
 //! `ClusterScope`, whose handle the kernel's `mint_cluster` makes from nothing (the lead's reading of decision 198 (b),
 //! finding 202). Exactly one kind of state lives under it: what a node heard that log say of the pairs tenants claimed
 //! (`HeardClaims`, kept by `NodeClaims` in the kernel's caller file), each defined as listed here, every fn of
-//! `NodeClaims` as listed here, whole, and the mint named only where it is defined, by its one import there and in
-//! those fns. So the cluster's scope is no way past the rules above for anything kept for a tenant or an app: a
+//! `NodeClaims` and the door's two that say what it reads and keeps (`VerifyingAsk::may_be_kept`, `keeps`: only the
+//! cluster log's found claim of a tenant, never a refusal, the platform issuer's keys or anything of a tenant's log) as
+//! listed here, whole, and the mint named only where it is defined, by its one import there and in those fns. So the cluster's scope is no way past the rules above for anything kept for a tenant or an app: a
 //! `type Scope = ClusterScope` anywhere else, the cluster's handle named anywhere but its mint, or another fn or trait
 //! impl of what keeps the claims is refused.
 //!
@@ -409,16 +410,30 @@ const CLUSTER_KEPT: [(&str, &str); 2] = [
     ("HeardClaims", "{ replies : BTreeMap < Vec < u8 > , Vec < u8 > > , }"),
     ("NodeClaims", "{ heard : ScopedMap < HeardClaims > , }"),
 ];
-/// Every fn of `NodeClaims`, whole: what is read under the cluster's scope is only what the door lets be answered from
-/// it, and what is kept there only what the door keeps (`VerifyingAsk::may_be_kept`, `keeps`), and the cluster's handle
-/// leaves neither.
-const CLUSTER_FNS: [&str; 2] = [
-    concat!(
+/// Every fn of `NodeClaims` and of the door's ask, whole: what is read under the cluster's scope is only the reply to
+/// the door's first ask, of the cluster's log, whose a pair is; what is kept there is only that log's found claim of a
+/// tenant, never a refusal, the platform issuer's keys or anything of a tenant's log, since nothing changes a claim once
+/// it is written; and the cluster's handle leaves neither fn that makes it.
+const CLUSTER_FNS: [(&str, &str); 4] = [
+    ("VerifyingAsk", concat!(
+        "# [ must_use ] pub fn may_be_kept ( & self ) - > bool { ",
+        "matches ! ( * self . stage , Stage :: WhoseIssuer ) & & self . log = = CLUSTER_LOG & & ",
+        "PlatformRequest :: from_bytes ( & self . body ) . is_ok_and ( | asked | asked . action = = PlatformAction :: ResolveIssuer ) }",
+    )),
+    ("VerifyingAsk", concat!(
+        "# [ must_use ] pub fn keeps ( & self , reply : & [ u8 ] ) - > bool { ",
+        "if ! self . may_be_kept ( ) { return false ; } ",
+        "let Ok ( PlatformReply :: Found { fact , . . } ) = PlatformReply :: from_bytes ( reply ) else { return false ; } ; ",
+        "field_in ( & fact , field :: KEYS ) . is_none ( ) & & ",
+        "field_in ( & fact , field :: TENANT ) . and_then ( tenant_in ) . is_some ( ) & & ",
+        "matches ! ( field_in ( & fact , field :: LOG ) , Some ( Value :: Text ( _ ) ) ) }",
+    )),
+    ("NodeClaims", concat!(
         "# [ must_use ] pub fn reply_to ( & self , asked : & VerifyingAsk ) - > Option < Vec < u8 > > { ",
         "if ! asked . may_be_kept ( ) { return None ; } ",
         "self . heard . get ( & mint_cluster ( ) ) ? . replies . get ( & asked . body ) . cloned ( ) }",
-    ),
-    concat!(
+    )),
+    ("NodeClaims", concat!(
         "pub fn heard ( & mut self , asked : & VerifyingAsk , reply : & [ u8 ] ) { ",
         "if ! asked . keeps ( reply ) { return ; } ",
         "let cluster = mint_cluster ( ) ; ",
@@ -427,7 +442,7 @@ const CLUSTER_FNS: [&str; 2] = [
         "let mut heard = HeardClaims :: default ( ) ; ",
         "heard . replies . insert ( asked . body . clone ( ) , reply . to_vec ( ) ) ; ",
         "self . heard . insert ( & cluster , heard ) ; }",
-    ),
+    )),
 ];
 /// The trait impls what keeps the claims may have, besides what they derive: which scope keeps `HeardClaims`, and a
 /// `Debug` for `NodeClaims` that reads nothing it holds.
@@ -1699,7 +1714,7 @@ fn the_cluster_scope_alone(sources: &[Source]) -> Vec<String> {
             KERNEL_FILE => matches!(named.as_slice(), [at] if word(tokens, at.wrapping_sub(1)) == "fn"),
             CALLER_FILE => {
                 let imports = named.iter().filter(|&&at| is_private_import(tokens, at)).count();
-                let calls: usize = CLUSTER_FNS.iter().map(|whole| whole.matches(CLUSTER_MINT).count()).sum();
+                let calls: usize = CLUSTER_FNS.iter().map(|(_, whole)| whole.matches(CLUSTER_MINT).count()).sum();
                 imports == 1 && named.len() == 1 + calls
             }
             _ => named.is_empty(),
@@ -1740,17 +1755,17 @@ fn the_cluster_scope_alone(sources: &[Source]) -> Vec<String> {
     let mut waiting = CLUSTER_FNS.to_vec();
     for function in functions(tokens) {
         let header = function.header.as_str();
-        let of_the_claims = header == "NodeClaims" || header == "HeardClaims";
+        let of_the_claims = header == "NodeClaims" || header == "HeardClaims" || header == "VerifyingAsk";
         let a_trait_of_theirs = header.ends_with("for NodeClaims") || header.ends_with("for HeardClaims");
         if of_the_claims {
-            match waiting.iter().position(|whole| function.whole == *whole) {
+            match waiting.iter().position(|(listed, whole)| header == *listed && function.whole == *whole) {
                 Some(at) => {
                     waiting.remove(at);
                 }
                 None => broken.push(format!(
                     "{CALLER_FILE}: fn {} in `impl {header}` is not in CLUSTER_FNS as written: `{}`. What keeps the \
-                     cluster's claims reads and keeps only what the door says, and changing it needs the same words as \
-                     loosening any check",
+                     cluster's claims reads and keeps only the cluster log's found claims of pairs, and changing it needs \
+                     the same words as loosening any check",
                     function.name, function.whole
                 )),
             }
@@ -1763,8 +1778,8 @@ fn the_cluster_scope_alone(sources: &[Source]) -> Vec<String> {
             ));
         }
     }
-    for whole in waiting {
-        broken.push(format!("{CALLER_FILE}: CLUSTER_FNS holds this, and NodeClaims does not: `{whole}`"));
+    for (header, whole) in waiting {
+        broken.push(format!("{CALLER_FILE}: CLUSTER_FNS holds this in `impl {header}`, and the file does not: `{whole}`"));
     }
     broken
 }

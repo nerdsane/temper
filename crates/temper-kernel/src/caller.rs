@@ -176,15 +176,17 @@ pub struct VerifyingAsk {
 
 impl VerifyingAsk {
     /// Whether a node may answer this ask from a reply it kept to the same ask (`keeps`), and not ask again: only the
-    /// first, which asks the cluster's log whose a pair is.
+    /// first, which asks the cluster's log whose a pair is, and nothing asked of a tenant's log.
     #[must_use]
     pub fn may_be_kept(&self) -> bool {
-        matches!(*self.stage, Stage::WhoseIssuer) && self.log == CLUSTER_LOG
+        matches!(*self.stage, Stage::WhoseIssuer)
+            && self.log == CLUSTER_LOG
+            && PlatformRequest::from_bytes(&self.body).is_ok_and(|asked| asked.action == PlatformAction::ResolveIssuer)
     }
 
     /// Whether a node may keep this reply to this ask for the rest of its life, and answer the same ask from it from then
     /// on, at the position it was read at: the cluster's log naming the tenant that claimed the pair, with that tenant's
-    /// log. Nothing changes that once it is written: a claim is never released (`claim_pair`, docs/NOT-WIRED.md) and a
+    /// log, and no refusal. Nothing changes that once it is written: a claim is never released (`claim_pair`, docs/NOT-WIRED.md) and a
     /// tenant's id and log are drawn once (`create_tenant`), so a node asking again would hear this, at a later position.
     /// What can change of a tenant's caller is read next, from its tenant's log, which a deleted tenant's refuses. A pair
     /// no tenant has claimed is asked again, since one may claim it later, and so is the platform issuer's keys, which
