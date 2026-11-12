@@ -10,6 +10,7 @@ stateright = "0.31.0"
 temper-host = { path = "../../crates/temper-host" }
 temper-ir = { path = "../../crates/temper-ir" }
 temper-kernel = { path = "../../crates/temper-kernel" }
+temper-policy = { path = "../../crates/temper-policy" }
 
 [workspace]
 

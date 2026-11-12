@@ -42,7 +42,8 @@ exit 0
 //! - Every `impl Canonical` is inside a `verus!` region, so it can't skip the trait's contract. A file
 //!   naming `Canonical` holds no `cfg`, macro definition or include that could show Verus other code.
 //! - Once the IR's values or its `App` exist, they implement `Canonical`, so this proof reaches them.
-//! - The theorems state version 1 of every type that implements `Canonical`, in `pins_of_<type>`: its
+//! - The theorems state version 1 of every type that implements `Canonical`, itself or as a tag enum through `Tag` and
+//!   `FromTag` and the one blanket encoder, in `pins_of_<type>`: its
 //!   form, what counts as a value and what `same` compares, with every field of a kind named. So a type
 //!   with no pin is refused here, and a pin names the whole type, so `Box<Name>`'s says nothing of
 //!   `Box<GrantChange>`. A field a kind gains and its pin leaves out stops Verus reading the
@@ -125,8 +126,8 @@ const LIBRARY_FILE: &str = "crates/temper-quint/src/library.rs";
 /// Where the number `IR_VERSION` holds is written.
 const LIMITS_FILE: &str = "crates/temper-ir/src/limits.rs";
 /// The version the theorems below state the forms of, with a row of its own in `LIBRARY_BY_VERSION`.
-const STATED_VERSION: u64 = 9;
-const LIBRARY_BY_VERSION: [(u64, &str); 9] = [
+const STATED_VERSION: u64 = 10;
+const LIBRARY_BY_VERSION: [(u64, &str); 10] = [
     (1, "0e63731888669f6d151c2703478cc07c42baace3746a83b93b3941339db958bc"),
     (2, "361caee90841ae370c858c9a0980d54bbe1b7fbf12106ffdc439fb0edafba048"),
     (3, "fed582d84d1974e3be7a656f1030cc2e041b97bd51b1518498423998c491e064"),
@@ -136,6 +137,7 @@ const LIBRARY_BY_VERSION: [(u64, &str); 9] = [
     (7, "4aadc7d8aca5558999ec5bb8e631bd08c19572ce968657099101292683aa2f03"),
     (8, "9618a1068d13111a127d24aae5e084f40009150bea024948ba008b6398ab5368"),
     (9, "694d866770b73d44097e925da81fda7e52f0c2962a8198e5a3519cb4ffee71e7"),
+    (10, "1f2f6b9e3d0628604662c305839c28056e5d43d24fe6dfe3bc17e40a0dec5180"),
 ];
 /// What a signature's line starts with.
 const SIGNATURES: [&str; 6] = ["fn ", "pub fn ", "pub(crate) fn ", "const fn ", "pub const fn ", ") -> "];
@@ -269,12 +271,16 @@ fn prove(source: &Path, target: &Path) -> Result<Vec<String>, String> {
             ));
         }
     }
+    // A type's form comes from its own `impl Canonical`, or from the one encoder of a tag enum, whose `Tag` and `FromTag`
+    // say its tags: either way it has a pin of its own, so a new tag enum or a moved tag fails here.
+    let states_a_form = |token: &str| matches!(token, "Canonical" | "Tag" | "FromTag");
     for tokens in &every_token {
-        for at in (2..tokens.len()).filter(|&at| tokens[at - 2] == "Canonical" && tokens[at - 1] == "for") {
+        for at in (2..tokens.len()).filter(|&at| states_a_form(&tokens[at - 2]) && tokens[at - 1] == "for") {
             let pin = pin_name(tokens, at);
             if !THEOREMS.contains(&format!("fn {pin}(")) && !THEOREMS.contains(&format!("fn {pin}<")) {
                 broken.push(format!(
-                    "impl Canonical for {} and no {pin} in the theorems, so nothing says what this version of it is",
+                    "impl {} for {} and no {pin} in the theorems, so nothing says what this version of it is",
+                    tokens[at - 2],
                     whole_type(tokens, at).join("")
                 ));
             }
@@ -719,6 +725,14 @@ pub mod encoding_theorems {
             forall|one: Vec<T>| #[trigger] one.encoded() == highest_first(one@.len() as u64) + joined(Seq::new(one@.len(), |i: int| one@[i].encoded())),
             forall|one: Vec<T>, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && forall|i: int| 0 <= i < one@.len() ==> #[trigger] one@[i].is_value((levels - 1) as nat)),
             forall|one: Vec<T>, other: Vec<T>| #[trigger] one.same_as(&other) == (one@.len() == other@.len() && forall|i: int| 0 <= i < one@.len() ==> #[trigger] one@[i].same_as(&other@[i])),
+    {
+    }
+
+    proof fn pins_of_T<T: FromTag>()
+        ensures
+            forall|one: T| #[trigger] one.encoded() == seq![one.tag_of()],
+            forall|one: T, levels: nat| #[trigger] one.is_value(levels),
+            forall|one: T, other: T| #[trigger] one.same_as(&other) == (one == other),
     {
     }
 
@@ -1545,15 +1559,16 @@ pub mod encoding_theorems {
 
     proof fn pins_of_What()
         ensures
-            forall|one: What| #[trigger] one.encoded() == match one { What::Moves { record, actions } => seq![0u8] + (record.encoded() + actions.encoded()), What::Reads { record, fields } => seq![1u8] + (record.encoded() + fields.encoded()), What::ReadsOfApp(p0) => seq![2u8] + (p0.encoded()) },
-            forall|one: What, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { What::Moves { record, actions } => levels > 1 && record.is_value((levels - 2) as nat) && actions.is_value((levels - 2) as nat), What::Reads { record, fields } => levels > 1 && record.is_value((levels - 2) as nat) && fields.is_value((levels - 2) as nat), What::ReadsOfApp(p0) => levels > 0 && p0.is_value((levels - 1) as nat) }),
-            forall|one: What, other: What| #[trigger] one.same_as(&other) == match (one, other) { (What::Moves { record, actions }, What::Moves { record: record_b, actions: actions_b }) => record.same_as(&record_b) && actions.same_as(&actions_b), (What::Reads { record, fields }, What::Reads { record: record_b, fields: fields_b }) => record.same_as(&record_b) && fields.same_as(&fields_b), (What::ReadsOfApp(p0), What::ReadsOfApp(p0_b)) => p0.same_as(&p0_b), _ => false },
+            forall|one: What| #[trigger] one.encoded() == match one { What::Moves { record, actions } => seq![0u8] + (record.encoded() + actions.encoded()), What::Reads { record, fields } => seq![1u8] + (record.encoded() + fields.encoded()), What::ReadsOfApp(p0) => seq![2u8] + (p0.encoded()), What::ChangesOfApp(p0) => seq![3u8] + (p0.encoded()) },
+            forall|one: What, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { What::Moves { record, actions } => levels > 1 && record.is_value((levels - 2) as nat) && actions.is_value((levels - 2) as nat), What::Reads { record, fields } => levels > 1 && record.is_value((levels - 2) as nat) && fields.is_value((levels - 2) as nat), What::ReadsOfApp(p0) => levels > 0 && p0.is_value((levels - 1) as nat), What::ChangesOfApp(p0) => levels > 0 && p0.is_value((levels - 1) as nat) }),
+            forall|one: What, other: What| #[trigger] one.same_as(&other) == match (one, other) { (What::Moves { record, actions }, What::Moves { record: record_b, actions: actions_b }) => record.same_as(&record_b) && actions.same_as(&actions_b), (What::Reads { record, fields }, What::Reads { record: record_b, fields: fields_b }) => record.same_as(&record_b) && fields.same_as(&fields_b), (What::ReadsOfApp(p0), What::ReadsOfApp(p0_b)) => p0.same_as(&p0_b), (What::ChangesOfApp(p0), What::ChangesOfApp(p0_b)) => p0.same_as(&p0_b), _ => false },
     {
-        assert forall|one: What| #[trigger] one.encoded() == match one { What::Moves { record, actions } => seq![0u8] + (record.encoded() + actions.encoded()), What::Reads { record, fields } => seq![1u8] + (record.encoded() + fields.encoded()), What::ReadsOfApp(p0) => seq![2u8] + (p0.encoded()) } by {
+        assert forall|one: What| #[trigger] one.encoded() == match one { What::Moves { record, actions } => seq![0u8] + (record.encoded() + actions.encoded()), What::Reads { record, fields } => seq![1u8] + (record.encoded() + fields.encoded()), What::ReadsOfApp(p0) => seq![2u8] + (p0.encoded()), What::ChangesOfApp(p0) => seq![3u8] + (p0.encoded()) } by {
             match one {
                 What::Moves { record, actions } => { lemma_fields2(record, actions); }
                 What::Reads { record, fields } => { lemma_fields2(record, fields); }
                 What::ReadsOfApp(p0) => { lemma_fields1(p0); }
+                What::ChangesOfApp(p0) => { lemma_fields1(p0); }
             }
         }
     }
@@ -1626,16 +1641,42 @@ pub mod encoding_theorems {
 
     proof fn pins_of_AppPart()
         ensures
-            forall|one: AppPart| #[trigger] one.encoded() == match one { AppPart::Grants => seq![0u8], AppPart::EventStream => seq![1u8], AppPart::PendingWork => seq![2u8], AppPart::VaultKeys => seq![3u8] },
+            forall|one: AppPart| #[trigger] one.encoded() == match one { AppPart::Grants => seq![0u8], AppPart::EventStream => seq![1u8], AppPart::PendingWork => seq![2u8], AppPart::VaultKeys => seq![3u8], AppPart::Status => seq![4u8], AppPart::Commits => seq![5u8] },
             forall|one: AppPart, levels: nat| #[trigger] one.is_value(levels),
             forall|one: AppPart, other: AppPart| #[trigger] one.same_as(&other) == (one == other),
     {
-        assert forall|one: AppPart| #[trigger] one.encoded() == match one { AppPart::Grants => seq![0u8], AppPart::EventStream => seq![1u8], AppPart::PendingWork => seq![2u8], AppPart::VaultKeys => seq![3u8] } by {
+        assert forall|one: AppPart| #[trigger] one.encoded() == match one { AppPart::Grants => seq![0u8], AppPart::EventStream => seq![1u8], AppPart::PendingWork => seq![2u8], AppPart::VaultKeys => seq![3u8], AppPart::Status => seq![4u8], AppPart::Commits => seq![5u8] } by {
             match one {
                 AppPart::Grants => {}
                 AppPart::EventStream => {}
                 AppPart::PendingWork => {}
                 AppPart::VaultKeys => {}
+                AppPart::Status => {}
+                AppPart::Commits => {}
+            }
+        }
+    }
+
+    proof fn pins_of_AppChange()
+        ensures
+            forall|one: AppChange| #[trigger] one.encoded() == match one { AppChange::Propose => seq![0u8], AppChange::Deploy => seq![1u8], AppChange::GiveGrant => seq![2u8], AppChange::TakeGrant => seq![3u8], AppChange::ReadProposals => seq![4u8], AppChange::SetApprover => seq![5u8], AppChange::SetEnvelope => seq![6u8], AppChange::SetStandingPolicy => seq![7u8], AppChange::Hold => seq![8u8], AppChange::Rename => seq![9u8], AppChange::Delete => seq![10u8], AppChange::WriteVaultKey => seq![11u8] },
+            forall|one: AppChange, levels: nat| #[trigger] one.is_value(levels),
+            forall|one: AppChange, other: AppChange| #[trigger] one.same_as(&other) == (one == other),
+    {
+        assert forall|one: AppChange| #[trigger] one.encoded() == match one { AppChange::Propose => seq![0u8], AppChange::Deploy => seq![1u8], AppChange::GiveGrant => seq![2u8], AppChange::TakeGrant => seq![3u8], AppChange::ReadProposals => seq![4u8], AppChange::SetApprover => seq![5u8], AppChange::SetEnvelope => seq![6u8], AppChange::SetStandingPolicy => seq![7u8], AppChange::Hold => seq![8u8], AppChange::Rename => seq![9u8], AppChange::Delete => seq![10u8], AppChange::WriteVaultKey => seq![11u8] } by {
+            match one {
+                AppChange::Propose => {}
+                AppChange::Deploy => {}
+                AppChange::GiveGrant => {}
+                AppChange::TakeGrant => {}
+                AppChange::ReadProposals => {}
+                AppChange::SetApprover => {}
+                AppChange::SetEnvelope => {}
+                AppChange::SetStandingPolicy => {}
+                AppChange::Hold => {}
+                AppChange::Rename => {}
+                AppChange::Delete => {}
+                AppChange::WriteVaultKey => {}
             }
         }
     }
