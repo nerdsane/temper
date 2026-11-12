@@ -45,7 +45,7 @@ pub trait ShellsNode {
     fn keeps_a_vault(&self) -> bool;
     fn carry_out(&self, change: Journaled, value: &[u8]) -> impl Future<Output = bool>;
     fn verdicts_of(&self, asked: &Admitting, hash: &str) -> Option<Vec<VerdictRecord>>;
-    fn say(&self, said: &str);
+    fn heard_no_verdict(&self, asked: &Admitting, hash: &str);
     fn heard_a_move(&self, actor: &str, ended: CallEnded<'_>);
     fn reports(&self, apps: &[String]) -> Option<Vec<NodeReport>>;
     fn hold_until(&self, moved: &dyn Fn(&NodeHeard<'_>) -> bool) -> impl Future<Output = ()>;
@@ -130,10 +130,7 @@ pub fn verdict_for(node: &impl ShellsNode, asked: &Admitting) -> Option<VerdictR
     let hash = temper_ir::hash::bundle_hash(&asked.bundle);
     let records = node.verdicts_of(asked, &hash)?;
     if records.is_empty() {
-        node.say(&format!(
-            "no verdict lets this node load {hash}, so it serves {} nothing",
-            asked.store
-        ));
+        node.heard_no_verdict(asked, &hash);
     }
     verdict_among(&hash, records)
 }
