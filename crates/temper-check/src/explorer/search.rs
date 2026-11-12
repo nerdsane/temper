@@ -698,12 +698,13 @@ impl<V: Debug> Setting<V> {
             })
             .collect();
         let bound_names = names_of_bounds(&facts, instance, all.not_renamed.as_slice(), printed);
-        // A step names a move by its name, or where another record type declares a move of that name too, by
-        // "<name> of <type>" (DST findings 197): what a report names it by is the name either way.
+        // What a report names a move by is the app's name for it, which a step whose facts list a move by more than its
+        // name says (DST findings 197). A step that says none lists each move by its name.
         let action_names = facts
             .actions
             .iter()
-            .map(|listed| Name::parse(listed.split_once(" of ").map_or(listed.as_str(), |(name, _)| name)).ok())
+            .enumerate()
+            .map(|(action, listed)| step.action_name(action).or_else(|| Name::parse(listed).ok()))
             .collect();
         Self {
             facts,
