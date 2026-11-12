@@ -31,6 +31,7 @@ pub struct Plant {
     pub file: String,
     pub check: String,
     pub invariant: Option<String>,
+    pub line: Option<String>,
     pub by: Option<String>,
 }
 
@@ -55,12 +56,14 @@ pub fn load(root: &Path, tree: &Tree) -> Vec<Plant> {
         let header: Vec<&str> = header.collect();
         let check = header.iter().find_map(|l| l.strip_prefix("check:"));
         let invariant = header.iter().find_map(|l| l.strip_prefix("invariant:"));
+        let line = header.iter().find_map(|l| l.strip_prefix("line:"));
         let by = header.iter().find_map(|l| l.strip_prefix("by:"));
         plants.push(Plant {
             id: id.to_string(),
             name: name.to_string(),
             check: check.unwrap_or_default().trim().to_string(),
             invariant: invariant.map(|i| i.trim().to_string()),
+            line: line.map(str::trim).filter(|l| !l.is_empty()).map(str::to_string),
             by: by.map(str::trim).filter(|b| !b.is_empty()).map(str::to_string),
             file,
         });
@@ -160,17 +163,17 @@ impl Bench {
         Ok(())
     }
 
-    fn passes_clean(&self, check: &str, results: &[DstLine]) -> Result<bool> {
+    fn passes_clean(&self, check: &str, results: &[DstLine]) -> Result<(bool, String)> {
         let seeds_needed = self.seeds.parse().unwrap_or(u64::MAX);
         let repeated = |l: &DstLine| l.repeated_enough(self.twice_first);
         let is_it = |l: &&DstLine| l.scenario == check && repeated(l) && l.seeds >= seeds_needed;
         let found: Vec<&DstLine> = results.iter().filter(is_it).collect();
         if !found.is_empty() {
-            return Ok(found.iter().all(|l| l.clean()));
+            return Ok((found.iter().all(|l| l.clean()), String::new()));
         }
         self.reset()?;
-        let (code, _) = self.run_check(check, false)?;
-        Ok(code == 0)
+        let (code, text) = self.run_check(check, false)?;
+        Ok((code == 0, text))
     }
 
     fn changed(&self) -> Result<Vec<String>> {
@@ -249,15 +252,20 @@ impl Bench {
         Ok(None)
     }
 
-    fn try_plant(&self, plant: &Plant, clean: &HashMap<String, bool>) -> Result<(&'static str, String)> {
+    fn try_plant(&self, plant: &Plant, clean: &HashMap<String, (bool, String)>) -> Result<(&'static str, String)> {
         if !is_plain_name(&plant.check) {
             return Ok((
                 "error",
                 format!("its header names no check it can run: {:?}", plant.check),
             ));
         }
-        if !clean.get(&plant.check).copied().unwrap_or(false) {
+        let Some((true, said_clean)) = clean.get(&plant.check) else {
             let why = format!("{} does not pass without the plant", plant.check);
+            return Ok(("error", why));
+        };
+        let patch = fs::read_to_string(self.worktree.join(&plant.file)).unwrap_or_default();
+        let scenario = !self.is_script(&plant.check);
+        if let Some(why) = unfit_line(plant, scenario, said_clean, &patch) {
             return Ok(("error", why));
         }
         self.reset()?;
@@ -287,21 +295,55 @@ impl Bench {
         if tree_hash(&self.worktree)? != tree {
             return Ok(("error", "the tree changed while the plant built or ran".to_string()));
         }
-        Ok(judged(&plant.check, plant.invariant.as_deref(), code, &text))
+        Ok(judged(&plant.check, plant.invariant.as_deref(), plant.line.as_deref(), code, &text))
     }
 }
 
-pub fn judged(check: &str, invariant: Option<&str>, code: i32, text: &str) -> (&'static str, String) {
+pub fn unfit_line(plant: &Plant, scenario: bool, said_clean: &str, patch: &str) -> Option<String> {
+    let line = plant.line.as_deref()?;
+    if plant.invariant.is_some() {
+        return Some("it names both an invariant and a line, and only one judges it".to_string());
+    }
+    if scenario {
+        return Some(format!("a plant against the scenario {} names its invariant, not a line", plant.check));
+    }
+    if said_clean.lines().any(|l| l.contains(line)) {
+        return Some(format!(
+            "{} says {line:?} without the plant too, so that line can't tell the plant",
+            plant.check
+        ));
+    }
+    let added = patch.lines().filter(|l| l.starts_with('+') && !l.starts_with("+++ "));
+    if added.map(|l| &l[1..]).any(|l| l.contains(line)) {
+        return Some(format!(
+            "its line {line:?} is text the patch adds, so the check echoing the patch would count"
+        ));
+    }
+    None
+}
+
+pub fn judged(
+    check: &str,
+    invariant: Option<&str>,
+    line: Option<&str>,
+    code: i32,
+    text: &str,
+) -> (&'static str, String) {
     let lines: Vec<&str> = text.lines().filter(|l| !l.ends_with(": ok")).collect();
     let detail = lines.join(" | ");
-    match (code, invariant) {
-        (1, None) => ("caught", detail),
-        (1, Some(invariant)) if lines.iter().any(|l| broke(l, check, invariant)) => ("caught", detail),
-        (1, Some(invariant)) => (
+    match (code, invariant, line) {
+        (1, None, None) => ("caught", format!("on exit 1 alone, as it names no line: {detail}")),
+        (1, Some(invariant), _) if lines.iter().any(|l| broke(l, check, invariant)) => ("caught", detail),
+        (1, Some(invariant), _) => (
             "missed",
             format!("it failed, but {invariant} is not what broke: {detail}"),
         ),
-        (0, _) => ("missed", "the check passes with the bug in".to_string()),
+        (1, None, Some(line)) if lines.iter().any(|l| l.contains(line)) => ("caught", detail),
+        (1, None, Some(line)) => (
+            "missed",
+            format!("it failed, but not on its line {line:?}: {detail}"),
+        ),
+        (0, _, _) => ("missed", "the check passes with the bug in".to_string()),
         _ => ("error", format!("exit {code}, not an assertion: {detail}")),
     }
 }
@@ -437,14 +479,69 @@ pub fn judged_cases() -> (usize, Vec<String>) {
     ];
     let mut broken = vec![];
     for (what, check, invariant, code, text, want) in cases {
-        let (got, _) = judged(check, invariant, code, text);
+        let (got, _) = judged(check, invariant, None, code, text);
         if got != want {
             broken.push(format!(
                 "the plant runner's rules: when {what}, a plant must be {want}, and was {got}"
             ));
         }
     }
-    (cases.len(), broken)
+    let (line_cases, broken_lines) = line_cases();
+    broken.extend(broken_lines);
+    (cases.len() + line_cases, broken)
+}
+
+type LineCase<'a> = (&'a str, i32, &'a str, &'a str);
+type FitCase<'a> = (&'a str, Option<&'a str>, bool, &'a str, &'a str, bool);
+
+fn line_cases() -> (usize, Vec<String>) {
+    let line = "Verus trust escape";
+    let its_own = "kernel: crates/temper-step/src/lib.rs: Verus trust escape assume_new";
+    let another = "kernel: crates/temper-step/src/lib.rs: \"pré\": non-ASCII outside a literal";
+    let judged_cases: [LineCase<'_>; 5] = [
+        ("the check fails on its line", 1, its_own, "caught"),
+        ("the check fails on another line than its own", 1, another, "missed"),
+        ("its line is only on a line the check calls ok", 1, "Verus trust escape: ok", "missed"),
+        ("the check passes, saying its line", 0, its_own, "missed"),
+        ("the check crashes on its line", 2, its_own, "error"),
+    ];
+    let added = "+ignore!(Tracked::assume_new());";
+    let fit_cases: [FitCase<'_>; 6] = [
+        ("its line is said only with the plant", None, false, "", added, false),
+        ("its check says its line without the plant too", None, false, its_own, added, true),
+        ("its line is text the patch adds", None, false, "", "+// a Verus trust escape here", true),
+        ("its line is in what the patch takes out", None, false, "", "-// a Verus trust escape here", false),
+        ("it names an invariant and a line", Some("one_holder_at_a_position"), false, "", added, true),
+        ("it names a line against a scenario", None, true, "", added, true),
+    ];
+    let mut broken = vec![];
+    for (what, code, text, want) in judged_cases {
+        let (got, _) = judged("42-no-escapes", None, Some(line), code, text);
+        if got != want {
+            broken.push(format!(
+                "the plant runner's rules: when {what}, a plant must be {want}, and was {got}"
+            ));
+        }
+    }
+    for (what, invariant, scenario, said_clean, patch, refused) in fit_cases {
+        let plant = Plant {
+            id: "C-16".to_string(),
+            name: "a-plant".to_string(),
+            file: "plants/C-16/a-plant.patch".to_string(),
+            check: "42-no-escapes".to_string(),
+            invariant: invariant.map(str::to_string),
+            line: Some(line.to_string()),
+            by: None,
+        };
+        let got = unfit_line(&plant, scenario, said_clean, patch).is_some();
+        if got != refused {
+            let (want, was) = if refused { ("refused", "run") } else { ("run", "refused") };
+            broken.push(format!(
+                "the plant runner's rules: when {what}, a plant must be {want}, and was {was}"
+            ));
+        }
+    }
+    (judged_cases.len() + fit_cases.len(), broken)
 }
 
 fn failure(what: &str, stderr: &[u8]) -> String {
@@ -503,9 +600,10 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
     let to_run: Vec<&str> = checks
         .into_iter()
         .filter(|check| {
-            let known = passed.iter().any(|name| name == check);
+            let by_line = chosen.iter().any(|p| p.check == *check && p.line.is_some());
+            let known = !by_line && passed.iter().any(|name| name == check);
             if known {
-                clean.insert(check.to_string(), true);
+                clean.insert(check.to_string(), (true, String::new()));
             }
             !known
         })
