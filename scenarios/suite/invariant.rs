@@ -425,10 +425,13 @@ struct NodeSeen {
     /// Each log the snapshot read of this node, by the name it was asked under, and how the read came out.
     logs: BTreeMap<String, Result<Option<ServedLog>, String>>,
     /// The rows of the log of each actor this node has a place for, undecoded, as `Observed::log_rows` read them.
-    /// (Each row as `temper_kernel::Row` is, a key and a value, spelled out: checks/dst-guards reads a type the end look
-    /// holds by its last name, and inv_policy.rs has a `Row` of its own.)
-    rows: BTreeMap<String, Result<Option<Vec<(Vec<u8>, Vec<u8>)>>, LogUnread>>,
+    rows: BTreeMap<String, LogRows>,
 }
+
+/// How a read of one actor's log came out: its rows, none when the node holds no log of it, or why it did not read.
+/// Each row is a key and a value, as `temper_kernel::Row` is, spelled out: checks/dst-guards reads a type the end look
+/// holds by its last name, and inv_policy.rs has a `Row` of its own.
+type LogRows = Result<Option<Vec<(Vec<u8>, Vec<u8>)>>, LogUnread>;
 
 /// What an observer saw of a run once its quiet phase was over, as plain data: every read an invariant may make, made
 /// once, with no handle to the simulator or its world (checks/dst-guards holds it so), so a look at it takes no step.
