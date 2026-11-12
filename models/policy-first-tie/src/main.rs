@@ -282,6 +282,8 @@ fn sent(r: &Request) -> MoveRequest {
         Act::Undeclared => "Undeclared",
     };
     MoveRequest {
+        // Every move of the tie's app is its one record type's (S-IR-05).
+        set: name(RECORD),
         action: name(action),
         record: id(ID),
         input: input.into_iter().map(|(key, value)| (key.to_owned(), value)).collect(),

@@ -465,6 +465,7 @@ pub fn the_agent() -> Principal {
 
 fn move_of(called: &str, record: &str, key: &str) -> MoveRequest {
     MoveRequest {
+        set: name("Payment"),
         action: name(called),
         record: OpaqueId::new(record.to_owned()),
         input: vec![],

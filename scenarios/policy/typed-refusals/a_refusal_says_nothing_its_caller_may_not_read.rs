@@ -161,6 +161,7 @@ fn seed_load(run: &mut Script<Served>) {
             run.ear.load.push(Drawn::Read(actor.clone(), read_request(who, ticket)));
             for action in ["Hold", "Release", "Close", "Pay", "Purge", "Nobody"] {
                 let asked = MoveRequest {
+                    set: name("Ticket"),
                     action: name(action),
                     record: id(ticket),
                     input: vec![],
@@ -172,6 +173,7 @@ fn seed_load(run: &mut Script<Served>) {
                 run.ear.load.push(Drawn::Move(actor.clone(), asked));
             }
             let opens = MoveRequest {
+                set: name("Ticket"),
                 action: name("Open"),
                 record: id(ticket),
                 input: vec![
