@@ -662,7 +662,8 @@ fn variants_in(expr: &Expr) -> Vec<Name> {
     while let Some(one) = open.pop() {
         if let Expr::Variant { name, .. } = one {
             found.push(name.clone());
-        } else if let Expr::Literal(Value::Sum { variant, .. }) = one {
+        }
+        if let Expr::Literal(Value::Sum { variant, .. }) = one {
             found.push(variant.clone());
         }
         open.extend(one.parts());
