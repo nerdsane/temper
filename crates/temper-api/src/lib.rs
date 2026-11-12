@@ -2149,6 +2149,7 @@ impl Api {
         let control = proposing.control.clone();
         let asked = ControlRequest::MayPropose {
             principal: proposing.principal.clone(),
+            key: control_key(&proposing.key, "propose", 0),
         };
         Self::ask_control(
             &control,
