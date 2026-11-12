@@ -245,10 +245,7 @@ impl DoorHolds {
         let asks = seen.sent();
         // Each ask the client made, in order, by the key it was sent under, if it commits under one.
         let keys: Vec<Option<String>> = asks.iter().map(|heard| key_of(&heard.body)).collect();
-        let sent: Vec<MoveRequest> = asks
-            .iter()
-            .filter_map(Heard::the_move)
-            .collect();
+        let sent: Vec<MoveRequest> = asks.iter().filter_map(|heard| heard.the_move()).collect();
         let poisoned = || "a check before this one panicked".to_owned();
         let mut judged = self.judged.lock().map_err(|_| poisoned())?;
         let mut unread = self.unread.lock().map_err(|_| poisoned())?;

@@ -408,9 +408,8 @@ fn taken_up((at, now_ms): (usize, u64), heard: &Heard, all: &[Heard], steady: &S
     };
     // A receipt's commit came of some ask under its key, sent no earlier than the client's first under it.
     let first = if replayed {
-        let under_it = |one: &Heard| {
-            one.actor == heard.actor && one.the_move().is_some_and(|asked| asked.key == request.key)
-        };
+        let under_it =
+            |one: &Heard| one.actor == heard.actor && one.the_move().is_some_and(|asked| asked.key == request.key);
         let earliest = all.iter().position(under_it);
         earliest.unwrap_or(at).min(at)
     } else {
