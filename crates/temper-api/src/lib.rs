@@ -40,7 +40,7 @@ use std::collections::BTreeMap;
 
 use temper_ir::encoding::write_u64;
 use temper_ir::hash::{bundle_hash, sha256};
-use temper_ir::json::{Json, field_to_json, from_json, to_json};
+use temper_ir::json::{Json, fields_to_json, from_json, to_json};
 use temper_ir::kinds::App;
 use temper_ir::kinds::policy::{AppChange, Grantable, GroupRef, RoleRef};
 use temper_ir::kinds::principal::Principal;
@@ -52,6 +52,7 @@ use temper_ir::scope::{ActorId, AppId, TenantId};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
 use temper_ir::verdict_record::VerdictRecord;
 use temper_kernel::asked::{AskedAnswer, AskedMove};
+use temper_kernel::asks::Asks;
 use temper_kernel::caller::{
     ActsIn, Arrival, CallerDoor, CallerRefusal, Verification, VerifiedCaller, Verifying, VerifyingAsk, platform_asks,
     platform_read,
@@ -552,6 +553,8 @@ struct KeyWriting {
     key: u64,
     input: Vec<(String, Value)>,
     principal: Principal,
+    /// The user of a per-user key, if it is one.
+    user: Option<OpaqueId>,
 }
 
 /// What a move's answer names of what it ran under.
@@ -1046,21 +1049,11 @@ fn control_key(key: &str, what: &str, attempt: u64) -> String {
     sha256(&framed).hex()
 }
 
-/// A record's fields as an answer writes them, or `None` if a value goes deeper than a value may: by the table, but a
-/// field that the IR serving it says keeps a text form by that field's rule, so what a read gives a move takes as it is
-/// (S-IR-06). With no IR held, by the table alone. The record spends one level of the limit, as its value would.
+/// A record's fields as an answer writes them, or `None` if a value goes deeper than a value may: by the IR serving it,
+/// an optional field as what it holds or left out and a field that keeps a text form by that field's rule, so what a read
+/// gives a move takes as it is (S-IR-06, `temper_ir::json::fields_to_json`). With no IR held, by the table alone.
 fn fields_form(app: Option<&App>, record: &Name, fields: &BTreeMap<Name, Value>) -> Option<String> {
-    let declared = app.and_then(|app| Some((app, app.record(record)?)));
-    let mut made = Vec::new();
-    for (name, value) in fields {
-        let field = declared.and_then(|(app, held)| Some((app, held.fields.iter().find(|field| &field.name == name)?)));
-        let form = match field {
-            Some((app, field)) => field_to_json(app, record, field, value),
-            None => to_json(value, DepthLeft::of(RECURSION)),
-        };
-        made.push((name.as_str().to_owned(), form.ok()?));
-    }
-    written(&Json::Object(made), DepthLeft::of(RECURSION))
+    written(&fields_to_json(app, record, fields).ok()?, DepthLeft::of(RECURSION))
 }
 
 /// A page of history as its answer says it, or `None` if a value goes deeper than a value may. Each value is written
@@ -1718,8 +1711,8 @@ impl Api {
                         Value::Int(Int::from_i128(i128::from(expected))),
                     ),
                 ];
-                if let Some(user) = user {
-                    input.push((field::USER.to_owned(), Value::User(user)));
+                if let Some(user) = &user {
+                    input.push((field::USER.to_owned(), Value::User(user.clone())));
                 }
                 // The app's control actor decides it by its policy, and the platform carries it (S-DOOR-03, C1).
                 let principal = caller.principal.clone();
@@ -1728,6 +1721,7 @@ impl Api {
                     key,
                     input,
                     principal,
+                    user,
                 });
                 Self::ask_its_log(&caller, app, At::KeyToWrite { writing })
             }
@@ -2074,6 +2068,7 @@ impl Api {
             change: AppChange::WriteVaultKey,
             principal: writing.principal.clone(),
             key: control_key(&writing.key.to_string(), "vault", 0),
+            user: writing.user.clone(),
         };
         Self::ask_control(
             &format!("{actors}{CONTROL_ACTOR}"),
@@ -3149,7 +3144,8 @@ impl Api {
     fn heard_move(ended: CallEnded<'_>, actor: &str, served: &MoveServed) -> Turn {
         let bundle = served.bundle.as_str();
         done(under_bundle(
-            match write_outcome(actor, ended) {
+            // Every move through the API carries its caller's key (S-COMMIT-03), so one that never ran is unknown.
+            match write_outcome(actor, Asks::UnderItsKey, ended) {
                 WriteOutcome::Committed { receipt } => {
                     let replayed = ended.reply().and_then(|bytes| MoveReply::from_bytes(bytes).ok());
                     let mark = if matches!(replayed, Some(MoveReply::Replayed { .. })) {

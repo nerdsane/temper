@@ -24,6 +24,7 @@ use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::schema::{InputKey, InputSchema, InputSource};
 use temper_ir::values::{Name, OpaqueId, Type, Value};
+use temper_kernel::claims::name_at_the_door;
 use temper_kernel::commit::{MoveReply, MoveRequest, Serving};
 use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest, GrantAsked};
 use temper_kernel::grants::{AdoptedGrants, FollowedGrants, HeldGrants};
@@ -253,6 +254,12 @@ fn app() -> App {
     }
 }
 
+/// The order's actor, as the door names it for its type and id (decision 135, DST findings 171): what a real request to
+/// the order reaches, and the one name the kernel takes for the actor that holds it.
+fn order_actor() -> String {
+    name_at_the_door(&name(ORDER), THE_ORDER)
+}
+
 fn runtime_name(actor: &str) -> String {
     format!("t{TENANT:032x}-a{APP:032x}-{actor}")
 }
@@ -324,7 +331,7 @@ impl Real {
         let mut given = NodeBundles::default();
         given.hold(&actor.app(), bundle);
         let control = started(&given, &control_rows).map_err(failed)?;
-        let rows = Rows::of(THE_ORDER);
+        let rows = Rows::of(&order_actor());
         let order = started(&given, &rows).map_err(failed)?;
         let followed = FollowedGrants::of(runtime_name(CONTROL_ACTOR), held.again());
         let mut real = Self {
@@ -421,7 +428,7 @@ impl Real {
         if !seen.same_rows(&self.landed) {
             return Err(MachineError("a page wrote a row".into()));
         }
-        Ok(history_outcome(&runtime_name(THE_ORDER), CallEnded::Replied(&reply)))
+        Ok(history_outcome(&runtime_name(&order_actor()), CallEnded::Replied(&reply)))
     }
 
     /// Does the control actor's log still give the reader its grant?

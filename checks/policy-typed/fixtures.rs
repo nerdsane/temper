@@ -48,6 +48,8 @@ const TITLE: &str = "title";
 const SECRET: &str = "secret";
 const STAFF: &str = "staff";
 const REVIEWER: &str = "reviewer";
+/// A role the app declares that reads its grants and its vault's keys, where its owners once did (decision 191 (l)).
+const KEEPER: &str = "keeper";
 const PARTNER: &str = "partner";
 const PARTNER_ID: &str = "partner-app";
 const OWNED: &str = "NoteOwned";
@@ -232,6 +234,10 @@ fn reviewer() -> Who {
     Who::Role(RoleRef(name(REVIEWER)))
 }
 
+fn keeper() -> Who {
+    Who::Role(RoleRef(name(KEEPER)))
+}
+
 fn partner() -> Who {
     Who::ImportedApp(name(PARTNER))
 }
@@ -259,6 +265,8 @@ fn statements() -> Vec<Statement> {
         part(Permit, reviewer(), AppPart::VaultKeys),
         part(Forbid, reviewer(), AppPart::VaultKeys),
         part(Permit, Who::Owners, AppPart::VaultKeys),
+        part(Permit, keeper(), AppPart::Grants),
+        part(Permit, keeper(), AppPart::VaultKeys),
     ];
     all.extend(every_change);
     all
@@ -301,7 +309,7 @@ fn app() -> App {
         converters: vec![],
         policy: Policy {
             groups: vec![name(STAFF)],
-            roles: vec![name(REVIEWER)],
+            roles: vec![name(REVIEWER), name(KEEPER)],
             statements: statements(),
         },
         limits: vec![],
@@ -479,6 +487,10 @@ fn the_grants() -> Authority {
         HeldGrant {
             holder: id("carol"),
             gives: temper_ir::kinds::policy::Grantable::Role(RoleRef(name(REVIEWER))),
+        },
+        HeldGrant {
+            holder: id("ivy"),
+            gives: temper_ir::kinds::policy::Grantable::Role(RoleRef(name(KEEPER))),
         },
     ])
 }
@@ -688,6 +700,9 @@ fn parts_decide(broken: &mut Vec<String>) {
         ("a role from a grant reads the pending work", "carol", AppPart::PendingWork, Permit),
         ("an ownership grant reads no vault keys", "dave", AppPart::VaultKeys, Refuse),
         ("a forbid wins for a role", "carol", AppPart::VaultKeys, Refuse),
+        ("a role from a grant reads the grants", "ivy", AppPart::Grants, Permit),
+        ("a role from a grant reads the vault's keys", "ivy", AppPart::VaultKeys, Permit),
+        ("a role reads only the parts it is given", "ivy", AppPart::EventStream, Refuse),
     ];
     for (said, who, of, must) in list {
         let answered = door.part_readable(&asked(who, of));
@@ -702,9 +717,9 @@ fn parts_decide(broken: &mut Vec<String>) {
 }
 
 /// The library's built-in statements sit under every app's own (S-POLICY-09): on an app of no statement the platform
-/// deletes it, holds it, reads its status and writes its vault keys, and no one makes any other change; a forbid of the
-/// app's overrides a built-in; a change the app's own statement permits goes through; and past its budget nothing is
-/// decided.
+/// gives and takes grants, deletes it, holds it, reads its status and writes its vault keys, a person writes a per-user
+/// key whose user is themselves, and no one makes any other change; a forbid of the app's overrides a built-in; a change
+/// the app's own statement permits goes through; and past its budget nothing is decided.
 fn changes_decide(broken: &mut Vec<String>) {
     use PolicyAnswer::{Permit, Refuse};
     let authority = Authority::default();
@@ -714,8 +729,9 @@ fn changes_decide(broken: &mut Vec<String>) {
     let mut bare = app();
     bare.policy.statements = Vec::new();
     let door = CedarDoor::new(&bare, POLICY_WORK.value());
-    // In CHANGES' order: the platform holds, deletes and writes a vault key, and makes no other change.
-    let by_the_platform = [Refuse, Refuse, Refuse, Refuse, Refuse, Refuse, Refuse, Refuse, Permit, Refuse, Permit, Permit];
+    // In CHANGES' order: the platform gives and takes grants, holds, deletes and writes a vault key, and makes no other
+    // change.
+    let by_the_platform = [Refuse, Refuse, Permit, Permit, Refuse, Refuse, Refuse, Refuse, Permit, Refuse, Permit, Permit];
     for ((_, of), must) in CHANGES.into_iter().zip(by_the_platform) {
         let answered = door.change_permitted(&asked(&platform, of));
         if answered != must {
@@ -732,6 +748,26 @@ fn changes_decide(broken: &mut Vec<String>) {
         if answered != must {
             broken.push(format!("on an app of no statement, {said} reads its status: it answered {answered:?}"));
         }
+    }
+    // A person's own per-user key: the built-in lets it through where no statement decides it, for a person alone, and a
+    // forbid of the app's stops it.
+    let own = |who: &Principal| asked(who, AppChange::WriteVaultKey).of_own_key();
+    let agent = Principal::verified_agent(id("an-agent"), id("alice"), None);
+    for (said, request, must) in [
+        ("a person's own per-user key", own(&alice), Permit),
+        ("an agent's own per-user key", own(&agent), Refuse),
+        ("the platform's, as its own key", own(&platform), Permit),
+    ] {
+        let answered = door.change_permitted(&request);
+        if answered != must {
+            broken.push(format!("on an app of no statement, {said}: it answered {answered:?}"));
+        }
+    }
+    let mut no_keys = app();
+    no_keys.policy.statements = vec![change(Decision::Forbid, person_kind(), AppChange::WriteVaultKey)];
+    let answered = CedarDoor::new(&no_keys, POLICY_WORK.value()).change_permitted(&own(&alice));
+    if answered != Refuse {
+        broken.push(format!("an app's forbid of a person's key writes, on their own per-user key: it answered {answered:?}"));
     }
     let mut forbids = app();
     forbids.policy.statements = vec![change(Decision::Forbid, Who::Caller(CallerKind::Platform), AppChange::Delete)];

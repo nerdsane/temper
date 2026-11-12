@@ -462,10 +462,11 @@ fn the_kind_forbidden(types: &Types, kind: &Name) -> cedar::Expr {
 }
 
 /// The library's built-in statements, which sit under every app's own (S-POLICY-02, S-POLICY-09): they permit the
-/// platform to delete the app, to hold it (S-EVOLVE-15), to read its status (S-CLUSTER-07) and to write its vault keys,
-/// and no one anything else. They name no role an app declares, and a forbid among the app's own statements overrides
-/// any of them, as any forbid overrides a permit.
-pub fn built_in_statements() -> [Statement; 4] {
+/// platform to give and take any grant the bundle declares, to delete the app, to hold it (S-EVOLVE-15), to read its
+/// status (S-CLUSTER-07) and to write its vault keys. They name no role an app declares, and a forbid among the app's
+/// own statements overrides any of them, as any forbid overrides a permit. The one built-in no statement can say, a
+/// person's write of their own per-user key, is the door's (`CedarDoor::change_permitted`).
+pub fn built_in_statements() -> [Statement; 6] {
     let the_platform = |what| Statement {
         decision: Decision::Permit,
         who: Who::Caller(CallerKind::Platform),
@@ -473,6 +474,8 @@ pub fn built_in_statements() -> [Statement; 4] {
         condition: None,
     };
     [
+        the_platform(What::ChangesOfApp(AppChange::GiveGrant)),
+        the_platform(What::ChangesOfApp(AppChange::TakeGrant)),
         the_platform(What::ChangesOfApp(AppChange::Delete)),
         the_platform(What::ChangesOfApp(AppChange::Hold)),
         the_platform(What::ReadsOfApp(AppPart::Status)),

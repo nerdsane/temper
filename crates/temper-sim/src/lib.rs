@@ -39,6 +39,7 @@ use std::task::{Context, Poll, Waker};
 use protocol::{EpochRecord, Protocol, ProtocolStep, ReadId};
 use recording::Recording;
 use runs::Runs;
+use temper_egress::cluster_api::host_alone;
 pub use temper_host::BundleStore;
 use temper_host::Given;
 pub use temper_host::Hosted;
@@ -54,6 +55,7 @@ use temper_ir::encoding::from_ir_bytes;
 use temper_ir::kinds::App;
 use temper_ir::kinds::door::Door;
 use temper_ir::limits::{DepthLeft, RECURSION, WAKE_SCAN_EVERY};
+use temper_kernel::asks::Asks;
 use temper_kernel::commit::{MoveRequest, Serving};
 use temper_kernel::control::position_on_board;
 use temper_kernel::history::{HistoryOutcome, history_outcome};
@@ -466,6 +468,10 @@ pub struct Options {
     pub store: Option<BundleStore>,
     /// What the operator's configuration names, as each node reads it when it boots.
     pub operator: OperatorConfig,
+    /// The names this cluster's own API answers under, as its operator gives each node them (serve's `--api-name`), each
+    /// held to a host alone as serve holds it (`temper_egress::cluster_api::host_alone`). Each node's egress door refuses
+    /// an app's call to any of them, on every hop, as serve's does (S-DOOR-07). None by default, as serve given none.
+    pub api_names: Vec<String>,
     /// What the operator states for the overdue timers of each app named here by one of its actors (B-10).
     pub overdue_fires: Vec<(String, StatedOverdue)>,
     /// How many steps go by between two looks at the whole world, by every core's own rules and by the assertion library,
@@ -556,6 +562,7 @@ impl Default for Options {
             stored_apps: vec![],
             store: None,
             operator: OperatorConfig::default(),
+            api_names: vec![],
             overdue_fires: vec![],
             steps_between_whole_looks: 1,
             listings_fail: false,
@@ -838,11 +845,15 @@ impl Event {
         )
     }
 
-    /// What a caller hears of this call if it was a write (S-COMMIT-02).
+    /// What a caller hears of this call if it was a write (S-COMMIT-02), the write asking what its bytes ask (DST
+    /// findings 185: a keyed write that never ran is unknown).
     #[must_use]
     pub fn write_outcome(&self) -> Option<WriteOutcome> {
         let (actor, ended) = self.call_ended()?;
-        Some(write_outcome(actor, ended))
+        let (Self::Answered { body, .. } | Self::NotAnswered { body, .. }) = self else {
+            return None;
+        };
+        Some(write_outcome(actor, Asks::of(body), ended))
     }
     /// What a caller hears of this call if it was a read (S-COMMIT-02).
     #[must_use]
@@ -1495,6 +1506,14 @@ pub struct Sim<M: MakesMachine> {
     later: Vec<(u64, Step)>,
     /// The fault drew this node's clock to creep past this holder's lease, which takes several steps.
     creep_wanted: Option<(u64, u64)>,
+    /// The nodes whose runtime has just stopped, each with the life that stopped, and which exit as a real node's
+    /// process does on that (`temperd_runtime::node`: `Event::Stopped` ends in `std::process::exit(1)`).
+    exiting: BTreeSet<(u64, u64)>,
+    /// The node whose exit is being taken now, so that its crash is no fault's harm.
+    exiting_now: Option<u64>,
+    /// The harness's harm records, by place in its list, that an exit made: no fault did them, so no fault's landings,
+    /// no death in a node's own recovery and no late harm count them, as the roll's own stop is not counted.
+    exit_harms: BTreeSet<usize>,
     handlers: u64,
     nodes_that_ran: BTreeSet<u64>,
     /// What S-LOG-06's kit adds: the conditions turned on, and what the seam's node part has said.
@@ -1648,6 +1667,8 @@ pub struct Sim<M: MakesMachine> {
     /// Each app of the run with outside work on a node, by its key prefix, and the doors it declares: as a node's program
     /// starts it, an app it is started with that declares a destination or has modules (`node_task::asks_outside`).
     outside_apps: Vec<(String, Vec<Door>)>,
+    /// The names this cluster's API answers under, each a host alone, as each node's operator gave them.
+    api_hosts: Vec<String>,
     /// The commits each node has heard are confirmed and has yet to tell its work of.
     confirmed_heard: Vec<(u64, String, u64)>,
     taking_outside_turns: bool,
@@ -1768,6 +1789,9 @@ impl<M: MakesMachine> Sim<M> {
             skews: BTreeMap::new(),
             later: vec![],
             creep_wanted: None,
+            exiting: BTreeSet::new(),
+            exiting_now: None,
+            exit_harms: BTreeSet::new(),
             handlers: 0,
             nodes_that_ran: BTreeSet::new(),
             kit: conformance::Kit::new(seed),
@@ -1811,6 +1835,7 @@ impl<M: MakesMachine> Sim<M> {
             log: vec![],
             outside_work: node_work::NodesWork::default(),
             outside_apps: vec![],
+            api_hosts: vec![],
             confirmed_heard: vec![],
             taking_outside_turns: false,
             bundles: Arc::new(Given::default()),
@@ -1903,6 +1928,15 @@ impl<M: MakesMachine> Sim<M> {
             }
         }
         sim.outside_apps = sim.apps_with_outside_work(&modules);
+        // Each name of the cluster's API as serve takes `--api-name`: a host alone, or no node starts.
+        for name in &sim.options.api_names {
+            let Some(host) = host_alone(name) else {
+                return Err(sim.failure(format!(
+                    "no node would start: --api-name takes a host's name or address alone, with no scheme, port or path, and {name:?} is not one"
+                )));
+            };
+            sim.api_hosts.push(host);
+        }
         sim.modules = Arc::new(node_work::HeldModules(modules));
         let mut held = Given::from(held);
         if let Some(store) = sim.options.store.clone() {
@@ -2880,6 +2914,9 @@ impl<M: MakesMachine> Sim<M> {
     pub fn landed(&self) -> BTreeMap<FaultKind, Landings> {
         let mut landed = BTreeMap::<FaultKind, Landings>::new();
         for (at, record) in self.cluster.landed.iter().enumerate() {
+            if self.exit_harms.contains(&at) {
+                continue;
+            }
             let kind = if self.read_failures_drawn.contains(&at) {
                 Some(FaultKind::DiskReadsFail)
             } else {
@@ -2901,11 +2938,20 @@ impl<M: MakesMachine> Sim<M> {
         }
         landed
     }
+    /// How many of the harness's harm records came in a node's recovery, an exit's left out.
+    fn fired_in_recovery(&self) -> u64 {
+        let records = self.cluster.landed.iter().enumerate();
+        records
+            .filter(|(at, record)| record.recovering && !self.exit_harms.contains(at))
+            .count() as u64
+    }
     /// How many nodes died during their own recovery, which the harness saw happen.
     #[must_use]
     pub fn killed_in_own_recovery(&self) -> usize {
-        let records = self.cluster.landed.iter();
-        records.filter(|record| record.harm == Harm::KilledRecovering).count()
+        let records = self.cluster.landed.iter().enumerate();
+        records
+            .filter(|(at, record)| record.harm == Harm::KilledRecovering && !self.exit_harms.contains(at))
+            .count()
     }
     /// How much harm came in the last quarter of the run so far, which says that faults stayed on.
     #[must_use]
@@ -2915,7 +2961,9 @@ impl<M: MakesMachine> Sim<M> {
         // the kinds it always drew, and an asker that heard nothing by its limit. A drawn read failure's record, an answer
         // lost with its connection and the new kinds' landings count toward their own landings, not toward this.
         let records = self.cluster.landed.iter().enumerate();
-        let records = records.filter(|(at, record)| record.at_step >= from && !self.read_failures_drawn.contains(at));
+        let records = records.filter(|(at, record)| {
+            record.at_step >= from && !self.read_failures_drawn.contains(at) && !self.exit_harms.contains(at)
+        });
         let unheard = self
             .unheard_by_their_limit
             .iter()
@@ -3085,7 +3133,7 @@ impl<M: MakesMachine> Sim<M> {
             starts: &self.starts,
             programs: &self.programs,
             fired: &self.fired,
-            fired_in_recovery: self.cluster.landed.iter().filter(|record| record.recovering).count() as u64,
+            fired_in_recovery: self.fired_in_recovery(),
             disks_damaged: &self.disks_damaged,
             reads_failing: &self.reads_failing,
             seam: self.options.seam,
@@ -4090,8 +4138,26 @@ impl<M: MakesMachine> Sim<M> {
     }
     fn take(&mut self, step: Step, scenario: &mut impl Scenario) -> Result<(), Failure> {
         self.take_alone(step, scenario)?;
+        self.stopped_nodes_exit(scenario)?;
         self.outside_turns(scenario)?;
         self.node_turns(scenario)
+    }
+    /// A node whose runtime stopped exits once the step that stopped it is taken, as a real node's process does
+    /// (`std::process::exit(1)` on `Event::Stopped`). Its engine, program, listings, asks and connections go with it.
+    /// What it already sent goes on, as a request already at the store does. Its work left on its way would otherwise
+    /// keep the harness from seeing it stopped, so that nothing would bring it back until that work drained. The crash
+    /// is the process's own end, no fault's: none of its harm is counted. Only the life that stopped exits. A step taken
+    /// alone, outside `take`, leaves the exit to the next `take`.
+    fn stopped_nodes_exit(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        for (node, life) in std::mem::take(&mut self.exiting) {
+            if self.cluster.booted(node) && self.cluster.boots(node) == life {
+                self.exiting_now = Some(node);
+                let taken = self.take_alone(Step::Crash(node), scenario);
+                self.exiting_now = None;
+                taken?;
+            }
+        }
+        Ok(())
     }
     /// Each node's turn at its apps' pointers, as often as one leaves more to do. The node's own work goes through the
     /// same steps as a caller's.
@@ -4269,6 +4335,7 @@ impl<M: MakesMachine> Sim<M> {
                         world: &outside.world,
                         apps: &self.outside_apps,
                         modules: &self.modules,
+                        api_names: &self.api_hosts,
                     };
                     self.outside_work.heard((node, self.seed), &reach, &actor, epoch);
                 }
@@ -4349,7 +4416,8 @@ impl<M: MakesMachine> Sim<M> {
         self.watch_before(&step).map_err(|message| self.failure(message))?;
         let seen = step.clone();
         // A node the roll stops at its turn is no fault's doing.
-        let rolls_own = matches!(step, Step::Crash(n) if self.roll_is_stopping(n));
+        let rolls_own = matches!(step, Step::Crash(n) if self.roll_is_stopping(n) || self.exiting_now == Some(n));
+        let harms_before = self.cluster.landed.len();
         self.note_step(&step);
         self.trace.absorb(&step);
         self.transitions += 1;
@@ -4396,6 +4464,9 @@ impl<M: MakesMachine> Sim<M> {
         self.note_damage(&seen).map_err(|message| self.failure(message))?;
         self.note_refusals();
         if rolls_own {
+            if self.exiting_now.is_some() {
+                self.exit_harms.extend(harms_before..self.cluster.landed.len());
+            }
             self.landed_seen = self.cluster.landed.len();
         }
         self.note_landed();
@@ -4699,7 +4770,7 @@ impl<M: MakesMachine> Sim<M> {
             starts: &self.starts,
             programs: &self.programs,
             fired: &self.fired,
-            fired_in_recovery: self.cluster.landed.iter().filter(|record| record.recovering).count() as u64,
+            fired_in_recovery: self.fired_in_recovery(),
             disks_damaged: &self.disks_damaged,
             reads_failing: &self.reads_failing,
             seam: self.options.seam,
@@ -5015,7 +5086,10 @@ impl<M: MakesMachine> Sim<M> {
                 node,
                 actor: scenario_name(&activation.actor),
             }),
-            Output::Engine(EngineOutput::Owner(Effect::Stopped(reason))) => Some(Event::Stopped { node, reason }),
+            Output::Engine(EngineOutput::Owner(Effect::Stopped(reason))) => {
+                self.exiting.insert((node, self.cluster.boots(node)));
+                Some(Event::Stopped { node, reason })
+            }
             other => {
                 self.kit.heard(node, &other);
                 None

@@ -10,6 +10,7 @@
 //! reaches here as [`CallEnded::MayHaveRun`], and a write told that hears unknown, never failed, since a later
 //! restore may still hold it.
 
+use crate::asks::Asks;
 use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -161,14 +162,17 @@ impl<'a> vstd::std_specs::convert::FromSpecImpl<Option<&'a [u8]>> for CallEnded<
 
 /*@ } @*/
 
-/// What the caller of a write to this actor hears. Committed comes only from a reply that says so, refused and
-/// failed only when nothing of the move committed, and whatever else a handler may have done is unknown.
-pub fn write_outcome(actor: &str, ended: CallEnded<'_>) -> WriteOutcome {
+/// What the caller of a write to this actor hears, the write asking what `asks` says. Committed comes only from a reply
+/// that says so, refused and failed only when nothing of the move committed, and whatever else a handler may have done is
+/// unknown. A write under its caller's key whose call never ran is unknown: this call committed nothing, but an earlier
+/// try under its key may have, and only a repeat under that key settles which (S-COMMIT-02, S-COMMIT-03; DST findings
+/// 185). One under no key that never ran is failed, as nothing else is its move.
+pub fn write_outcome(actor: &str, asks: Asks, ended: CallEnded<'_>) -> WriteOutcome {
     let heard = match ended {
         CallEnded::Replied(reply) => Some(MoveReply::reflecting(reply)),
         CallEnded::HandlerFailed | CallEnded::NeverRan | CallEnded::MayHaveRun => None,
     };
-    outcome_of_write(actor, ended, heard)
+    outcome_of_write(actor, asks == Asks::UnderItsKey, ended, heard)
 }
 
 /*@ verus! { @*/
@@ -176,9 +180,11 @@ pub fn write_outcome(actor: &str, ended: CallEnded<'_>) -> WriteOutcome {
 /*@
 /// What a write's caller may hear of how its call ended (S-COMMIT-02): what it read of the reply, if it had one. A caller
 /// the policy stopped, or that it could not decide for, hears nothing of how far the log has come (decision 99), though
-/// the reply keeps that for what checks a node.
+/// the reply keeps that for what checks a node. A write under its caller's key whose call never ran, or that stopped
+/// before its key was looked up, is unknown, since an earlier try under its key may have committed (DST findings 185).
 pub open spec fn write_is_told<E>(
     actor: Seq<char>,
+    keyed: bool,
     ended: CallEnded<'_>,
     heard: Option<Result<(MoveReply, Option<u64>), E>>,
     told: WriteOutcome,
@@ -193,13 +199,23 @@ pub open spec fn write_is_told<E>(
             MoveReply::Refused { reason } =>
                 told matches WriteOutcome::Refused { reason: said, reflects } && said == reason
                     && reflects.actor@ == actor && reflects.position == if says_how_far(reason) { position } else { None },
+            MoveReply::BeforeItsKey { .. } => if keyed {
+                told matches WriteOutcome::Unknown { reflects } && reflects.actor@ == actor && reflects.position is None
+            } else {
+                told matches WriteOutcome::Failed { code, reflects } && code == FailureCode::Store
+                    && reflects.actor@ == actor && reflects.position is None
+            },
         },
         // A handler ran, and what it did can't be read from this.
         (CallEnded::Replied(_), _) => told matches WriteOutcome::Unknown { reflects } && reflects.actor@ == actor && reflects.position is None,
         (CallEnded::HandlerFailed, _) => told matches WriteOutcome::Failed { code, reflects } && code == FailureCode::Store
             && reflects.actor@ == actor && reflects.position is None,
-        (CallEnded::NeverRan, _) => told matches WriteOutcome::Failed { code, reflects } && code == FailureCode::Runtime
-            && reflects.actor@ == actor && reflects.position is None,
+        (CallEnded::NeverRan, _) => if keyed {
+            told matches WriteOutcome::Unknown { reflects } && reflects.actor@ == actor && reflects.position is None
+        } else {
+            told matches WriteOutcome::Failed { code, reflects } && code == FailureCode::Runtime
+                && reflects.actor@ == actor && reflects.position is None
+        },
         (CallEnded::MayHaveRun, _) => told matches WriteOutcome::Unknown { reflects } && reflects.actor@ == actor && reflects.position is None,
     }
 }
@@ -214,13 +230,15 @@ pub(crate) fn reflecting(actor: &str, position: Option<u64>) -> Reflects /*@ nam
     }
 }
 
-/// What the caller of a write hears, from how its call ended and what a reply, if there was one, reads as.
+/// What the caller of a write hears, from whether it is under its caller's key, how its call ended and what a reply, if
+/// there was one, reads as.
 fn outcome_of_write<E>(
     actor: &str,
+    keyed: bool,
     ended: CallEnded<'_>,
     heard: Option<Result<(MoveReply, Option<u64>), E>>,
 ) -> WriteOutcome /*@ named told @*/
-/*@ ensures write_is_told(actor@, ended, heard, told), @*/
+/*@ ensures write_is_told(actor@, keyed, ended, heard, told), @*/
 {
     match ended {
         CallEnded::Replied(_) => match heard {
@@ -253,6 +271,15 @@ fn outcome_of_write<E>(
                     reflects: reflecting(actor, position),
                 }
             }
+            // It stopped before its key was looked up, so it says nothing of an earlier try under that key, which may
+            // have committed. Under no key, nothing else is its move (DST findings 185).
+            Some(Ok((MoveReply::BeforeItsKey { .. }, _))) if keyed => WriteOutcome::Unknown {
+                reflects: reflecting(actor, None),
+            },
+            Some(Ok((MoveReply::BeforeItsKey { .. }, _))) => WriteOutcome::Failed {
+                code: FailureCode::Store,
+                reflects: reflecting(actor, None),
+            },
             // A handler ran, and what it did can't be read from this.
             Some(Err(_)) | None => WriteOutcome::Unknown {
                 reflects: reflecting(actor, None),
@@ -260,6 +287,10 @@ fn outcome_of_write<E>(
         },
         CallEnded::HandlerFailed => WriteOutcome::Failed {
             code: FailureCode::Store,
+            reflects: reflecting(actor, None),
+        },
+        // This call committed nothing, but a try before it under the same key may have (DST findings 185).
+        CallEnded::NeverRan if keyed => WriteOutcome::Unknown {
             reflects: reflecting(actor, None),
         },
         CallEnded::NeverRan => WriteOutcome::Failed {

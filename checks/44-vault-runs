@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # A person writes a vault key over real HTTP: the real temper-serve, on a real bucket, keeping the key table and the
 # vault's sealed values on a store of its own over the kernel's one client. Bucket, store and node are separate
-# processes. Until the app serves a bundle it has no policy, so a person's write is refused; once its maker deploys one
-# whose policy permits a person to write its keys (S-POLICY-09), a write takes its version by compare-and-set, an agent,
-# the platform's route and another tenant's person are kept out, a handle no key can have is the route's no_such and no
-# undeclared route, and the value is in no file the run left and no line the node said, in plain text, hex or base64. No
-# fault runs here, and the simulator is where the faults are (scenarios/door/vault). Exit 1 means a promise is broken,
-# and exit 2 that this could not run.
+# processes. Until the app serves a bundle it has no policy, so a person's write is refused. Once its maker deploys one
+# whose policy permits a person and an agent to write its keys (S-POLICY-09), a write takes its version by
+# compare-and-set; an agent is kept out by the kernel's rule alone, which no policy changes (S-DOOR-03); the platform's
+# route and another tenant's person are kept out; a handle no key can have is the route's no_such and no undeclared
+# route; and the value is in no file the run left and no line the node said, in plain text, hex or base64. No fault runs
+# here, and the simulator is where the faults are (scenarios/door/vault). Exit 1 means a promise is broken, and exit 2
+# that this could not run.
 # covers = ["S-DOOR-03"]
 # route = "runtime"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
@@ -100,8 +101,9 @@ done
 grep -q 'listening on' "$work/out/node.log" || { echo "vault-runs: the node did not come up"; exit 2; }
 
 url=http://127.0.0.1:$node_port
-broken=0
-wrong() { echo "vault-runs: $1"; broken=1; }
+# The check stops at its first wrong answer: each later call rests on what an earlier one answered (a write's version goes
+# in the next one's header), so a line after a wrong answer would say only that it came after it.
+wrong() { echo "vault-runs: $1"; exit 1; }
 n=0
 code=
 call() { # <who> <path> <file holding the body> [header]...
@@ -140,17 +142,14 @@ printf '%s' "$canary" >"$work/out/value"
 call ann "/apps/$app/vault/api_token" "$work/out/value" "x-temper-vault-version: 0"
 expect 403 "a person's write before the app serves any bundle"
 
-# Its maker brings the first bundle, whose policy permits a person to write the app's keys: admitted into the app's own
-# store, proposed and deployed over HTTP as tools/first-run does, and waited for until the node serves it.
+# Its maker brings the first bundle, whose policy permits a person and an agent to write the app's keys, so that what
+# refuses the agent below is the kernel's rule and not the policy: admitted into the app's own store, proposed and
+# deployed over HTTP as tools/first-run does, and waited for until the node serves it.
 width() { printf '%32s' "$1" | tr ' ' 0; }
 PATH=$tools "$built/temper-admission" --bundle "$root/docs/first-run/vault.qnt" \
     --store "$work/stores/t$(width "$tenant")-a$(width "$app")-" >"$work/out/admission" 2>&1
-# A promise already broken stays exit 1 when admission then keeps the rest from running.
-grep -q '^admission: admitted ' "$work/out/admission" || {
-    echo "vault-runs: admission did not admit the bundle, so the rest can't run"; tail -n 20 "$work/out/admission"
-    [ "$broken" = 0 ] || exit 1
-    exit 2
-}
+grep -q '^admission: admitted ' "$work/out/admission" ||
+    { echo "vault-runs: admission did not admit the bundle, so this can't run"; tail -n 20 "$work/out/admission"; exit 2; }
 call ann "/apps/$app/bundles" "$root/docs/first-run/vault.qnt"
 expect 200 "the maker's first bundle"
 deployed=$(sed -n 's/.*"position":\([0-9]*\).*/\1/p' "$work/out/said")
@@ -201,5 +200,4 @@ for form in "$canary" "$hex" "$b64"; do
         [ "$found" = 0 ] || wrong "$found file(s) of ${where#"$work"/} hold the value"
     done
 done
-[ "$broken" = 0 ] && echo "vault-runs: ok"
-exit "$broken"
+echo "vault-runs: ok"
