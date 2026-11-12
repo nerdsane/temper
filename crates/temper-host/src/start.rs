@@ -8,7 +8,8 @@
 //! Each ask goes as the log's door would take it: the log's files are listed first, and on a log with none, the one read
 //! a start asks is told what it finds on no rows, with no claim, as a caller's read is at the door
 //! ([`a_start_told_on_nothing`]). Any other ask, and an ask of a log with files, goes to the log. A listing that failed is
-//! no answer. Nothing to ask now may be an ask's wait to go again, and nothing to ask past that wait is the start's end.
+//! no answer. Nothing to ask now, while the start still owes the log an ask, is a wait to ask again, which the node
+//! waits on its own clock and no wall clock puts off; the start ends only once it owes the log no ask (DST-FINDINGS 207).
 
 use temper_ir::limits::BOOT_ASK_AGAIN;
 use temper_kernel::MachineError;
@@ -38,9 +39,9 @@ pub struct Starting {
     asking: Option<(Vec<u8>, u64)>,
     /// A listing found the log has files, so this ask goes to the log next.
     to_the_log: bool,
-    /// The last look found nothing to ask, and waited.
-    waited: bool,
-    done: bool,
+    /// The last look found nothing to ask yet, so it told its driver to wait to ask again, and the next look comes
+    /// after that wait.
+    waiting: bool,
     /// What the start has to say for whoever runs the node, since it last said it.
     said: Vec<StartSaid>,
 }
@@ -62,8 +63,7 @@ impl Starting {
             starts: NodeStarts::booted_on(config),
             asking: None,
             to_the_log: false,
-            waited: false,
-            done: false,
+            waiting: false,
             said: Vec::new(),
         }
     }
@@ -74,12 +74,10 @@ impl Starting {
         &self.starts
     }
 
-    /// What to do next, at this time on the node's clock. Once a listing or an ask is out, nothing, until
-    /// [`Self::listed`] or [`Self::heard`] is told what came of it.
+    /// What to do next, at this time on the node's clock, which an ask of a log with no files is read at. Once a
+    /// listing or an ask is out, nothing, until [`Self::listed`] or [`Self::heard`] is told what came of it. The start
+    /// is done only once it owes the log no ask; nothing to ask before then is a wait to ask again.
     pub fn next(&mut self, now_ms: u64) -> Option<StartWork> {
-        if self.done {
-            return Some(StartWork::Done);
-        }
         if let Some((ask, _)) = &self.asking {
             if !self.to_the_log {
                 return None;
@@ -87,25 +85,26 @@ impl Starting {
             self.to_the_log = false;
             return Some(StartWork::Ask(ask.clone()));
         }
-        if let Some(ask) = self.starts.next_ask(now_ms) {
-            self.waited = false;
+        if !self.starts.owes_an_ask() {
+            return Some(StartWork::Done);
+        }
+        if core::mem::take(&mut self.waiting) {
+            self.starts.waited();
+        }
+        if let Some(ask) = self.starts.next_ask() {
             self.asking = Some((ask, now_ms));
             return Some(StartWork::List);
         }
-        if self.waited {
-            self.done = true;
-            return Some(StartWork::Done);
-        }
-        self.waited = true;
+        self.waiting = true;
         Some(StartWork::Wait(BOOT_ASK_AGAIN.value().0))
     }
 
-    /// What the listing of the cluster's log's files found, `None` if it failed, the log named as the one door reads its
-    /// name (`mint_running(CLUSTER_LOG)`, which the node's program makes), at this time on the node's clock: on a log
-    /// with no files the start is told what the log's door tells a read of nothing, with no claim, and it hears that;
-    /// on one with files its ask goes to the log next; a listing that failed, or an ask that could not be read, is no
-    /// answer, which it hears and says. Nothing if no listing was out.
-    pub fn listed(&mut self, log: Result<RunningScope, InputError>, has_files: Option<bool>, now_ms: u64) {
+    /// What the listing of the cluster's log's files found, `None` if it failed, the log named as the one door reads
+    /// its name (`mint_running(CLUSTER_LOG)`, which the node's program makes): on a log with no files the start is told
+    /// what the log's door tells a read of nothing, with no claim, and it hears that; on one with files its ask goes to
+    /// the log next; a listing that failed, or an ask that could not be read, is no answer, which it hears and says.
+    /// Nothing if no listing was out.
+    pub fn listed(&mut self, log: Result<RunningScope, InputError>, has_files: Option<bool>) {
         let Some((ask, asked_at_ms)) = self.asking.clone() else {
             return;
         };
@@ -130,14 +129,14 @@ impl Starting {
                 }
             },
         };
-        self.heard(told.as_deref(), now_ms);
+        self.heard(told.as_deref());
     }
 
-    /// What reply came of the start's ask, `None` when none did, at this time on the node's clock.
-    pub fn heard(&mut self, reply: Option<&[u8]>, now_ms: u64) {
+    /// What reply came of the start's ask, `None` when none did.
+    pub fn heard(&mut self, reply: Option<&[u8]>) {
         self.asking = None;
         self.to_the_log = false;
-        self.starts.heard(reply, now_ms);
+        self.starts.heard(reply);
     }
 
     /// What the start has had to say since it was last asked, for whoever runs the node.
