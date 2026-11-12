@@ -1,52 +1,3 @@
-//! `checks/45-app-input` (C-03): no bundle, record or request can crash kernel code or be read as code
-//! by it. A kernel crate names nothing that panics, takes the program down or reads text as a query,
-//! and writes no error as bare text.
-//!
-//! Which function calls which is the compiler's to say: a method's name alone can't tell `self.0.len()`
-//! from a call to the method it sits in. So indexing, shifts, recursion, a depth handed on unspent and
-//! text on its way to the store are read from the MIR the compiler emits for each kernel crate. `rustc-with-mir` asks for it for workspace crates alone, which keeps
-//! their dependencies those of the normal build and their own output apart from it, so this builds no
-//! second copy of the pinned runtime and a later `cargo build` has nothing to do again. The pinned
-//! toolchain fixes that text's form, and a run that finds no function is an error.
-//!
-//! The rest is clippy's, at forbid level in the root manifest, which this holds there and whose refusals
-//! it reports as its own: `as`, arithmetic that can overflow, `let _ =` over a result and a wildcard arm
-//! over an enum. clippy skips a wildcard arm a macro wrote, so this refuses a catch-all arm in a kernel
-//! `macro_rules!` itself, from its tokens. The release build keeps overflow checks on, and no profile or
-//! package in the manifest turns them off, so it and the simulator's agree.
-//!
-//! A failure dropped on its way back from the store is read from the MIR too, whatever it was written as:
-//! `.ok()`, `.is_err()`, `drop(..)`, `let _unused = ..`, `.unwrap_or_default()`, `if let Ok(v) = txn.get(k)` or
-//! `Err(_) => {}`. What counts is that its `Err` was never read, or was read by a call that puts a value in its
-//! place. A match that asks only which side it holds reads nothing, whatever its arms then do, and this can't
-//! tell an arm that acts from one that doesn't, so `Err(_) => return Err(Fixed)` goes too: `Err(why) =>` hands
-//! on why. It comes from the store's transaction or a function that returns what that returned, of this crate
-//! or of a crate this one stands on, a method of a trait on a type parameter included. A failure read and then
-//! thrown away by a call of ours is for a reader to see. Any other failure is clippy's, as above.
-//!
-//! What this can't see: a call through a function pointer kept in data, recursion through another
-//! crate, recursion in code the compiler writes, such as `drop` and derived traits, or through a blanket
-//! impl of `core` past the ones read here, such as `to_owned` to `Clone`, `<` to `partial_cmp` or the `From`
-//! that `?` calls, a depth kept in a struct's field and read back through another function, and a panic inside
-//! a call to `std` that has no checked form, such as `Vec::remove`, `Vec::resize`, `str::repeat`, `chunks(0)`,
-//! `BTreeMap::range(a..b)`, `clamp` or `String::truncate`. C-03's simulator run with bad bundles, corrupt rows and
-//! deep inputs, the scenario `app_input_crashes_nothing`, is what catches those, on the paths its inputs reach.
-//!
-//! What this can't see of text on its way to the store, which no run catches either, since a key two records
-//! share crashes nothing, so it is for a reader to see: bytes made from text, kept in a struct's field and read
-//! back through another function (`JournalWriter::at` is read as a door for this reason; a `String` there is
-//! text by its type wherever it is read), a number a function made from text it read for itself and returned,
-//! a typed value another crate made from text, until it lets that text out as text or bytes, keys joined from
-//! bytes that were never text, what an `async` body captures, a closure with no capture that makes its own
-//! text, handed to a function that stores what it returns, text a function hands to a closure it was given, and
-//! a function of this crate that writes its own text unframed into a buffer that becomes a row's value.
-//!
-//! Neither this nor that run sees a wildcard arm over a tuple or an `Option` of kinds, `(Kind::A, Kind::B)
-//! => .., _ => ..` or `Some(Kind::A) => .., _ => ..`: clippy's `wildcard_enum_match_arm` reads only a match
-//! on the enum itself, and the MIR keeps no arm's pattern. So a new closed kind passes such a match
-//! unnoticed, and what its wildcard arm does with that kind is for a reader to see.
-//!
-//! The script builds this file alone, as a program (see `reading.rs`).
 
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -65,8 +16,6 @@ use reading::{
     workspace,
 };
 
-/// Names that panic or take the program down when an input reaches them. Comments and strings don't
-/// count, and `unwrap_or` is another word.
 const PANICS: [&str; 20] = [
     "assert",
     "assert_eq",
@@ -89,12 +38,8 @@ const PANICS: [&str; 20] = [
     "unwrap_err_unchecked",
     "unwrap_unchecked",
 ];
-/// What ends the process, under `std`.
 const ENDS_THE_PROCESS: [&str; 2] = ["process::exit", "process::abort"];
-/// What the compiler calls for a panic, whatever macro or name in the source asked for it.
 const PANIC_CALLS: [&str; 3] = ["panicking", "begin_panic", "panic_fmt"];
-/// Calls into `std` that panic or abort on a miss, a zero or a size an app claims, and have a form that
-/// doesn't: the type or module, the call and that form.
 const CHECKED_FORMS: [(&str, &str, &str); 36] = [
     ("slice", "split_at", "split_at_checked"),
     ("slice", "split_at_mut", "split_at_mut_checked"),
@@ -133,16 +78,10 @@ const CHECKED_FORMS: [(&str, &str, &str); 36] = [
     ("num", "abs", "checked_abs"),
     ("num", "next_power_of_two", "checked_next_power_of_two"),
 ];
-/// The seam's doors to the store (`crates/temper-kernel/src/lib.rs`), and those of the pinned runtime that
-/// a crate on it holds: its handler context and the transaction that opens onto. A timer of one name
-/// replaces any other, so its name is a key as a row's is, and `DoorPart` says what each argument past the
-/// transaction is for. `JournalWriter::at` keeps the key it is given for a later write, so it is a door too.
 const STORE_TRAIT: &str = "Txn";
 const RUNTIME_STORE_TYPES: [&str; 2] = ["Ctx", "Txn"];
 const STORE_DOORS: [&str; 7] = ["get", "put", "delete", "list", "list_page", "set_timer", "cancel_timer"];
 const JOURNAL_DOOR: [&str; 2] = ["JournalWriter", "at"];
-/// What `Result` does to put a value in a failure's place, so that no one hears of it. Which side it holds says
-/// nothing of what failed.
 const DROPS_A_FAILURE: [&str; 12] = [
     "is_err",
     "is_err_and",
@@ -157,7 +96,6 @@ const DROPS_A_FAILURE: [&str; 12] = [
     "unwrap_or_default",
     "unwrap_or_else",
 ];
-/// What `Result` does that leaves the failure in what it returns.
 const KEEPS_A_FAILURE: [&str; 9] = [
     "and_then",
     "as_mut",
@@ -169,13 +107,9 @@ const KEEPS_A_FAILURE: [&str; 9] = [
     "map_err",
     "or_else",
 ];
-/// The types that hold text. A `&str` stands only as a literal.
 const TEXT_TYPE: &str = "String";
 const TEXT_SLICE: &str = "str";
-/// The type of a name an app declared (`crates/temper-ir/src/values.rs`).
 const NAME_TYPE: &str = "Name";
-/// Calls that read their first argument as a query. Only a literal or a named constant may go there,
-/// with the data beside it as bound values. A typed kernel function picks another name.
 const QUERY_DOORS: [&str; 9] = [
     "execute",
     "execute_batch",
@@ -187,7 +121,6 @@ const QUERY_DOORS: [&str; 9] = [
     "query_row",
     "raw_sql",
 ];
-/// Types whose text form the policy engine parses as code.
 const POLICY_TEXT: [&str; 8] = [
     "Entities",
     "EntityTypeName",
@@ -199,16 +132,11 @@ const POLICY_TEXT: [&str; 8] = [
     "Template",
 ];
 const POLICY_PARSERS: [&str; 4] = ["parse", "from_str", "from_json_str", "from_cedar"];
-/// How a SQL statement starts, and the clauses that give one away when its head is a variable.
 const SQL_STATEMENTS: [&str; 11] = [
     "SELECT ", "INSERT ", "UPDATE ", "DELETE ", "REPLACE ", "CREATE ", "DROP ", "ALTER ", "PRAGMA ", "ATTACH ", "WITH ",
 ];
 const SQL_CLAUSES: [&str; 4] = [" FROM ", " WHERE ", " VALUES", " SET "];
-/// Text in the policy language or the OData query language. A filter is `$filter=` and what follows: the option's name
-/// alone, as a caller's option is looked up by, is no query text (Sesh, decision 143, item 5).
 const POLICY_AND_ODATA_TEXT: [&str; 4] = ["principal ==", "resource ==", "action ==", "$filter="];
-/// What the compiler calls to hand a value to the format machinery, which then calls this trait's `fmt` on
-/// it, and the name in `to_string`'s stead.
 const FORMAT_ARGUMENTS: [(&str, &str); 9] = [
     ("new_binary", "Binary"),
     ("new_debug", "Debug"),
@@ -220,21 +148,13 @@ const FORMAT_ARGUMENTS: [(&str, &str); 9] = [
     ("new_upper_exp", "UpperExp"),
     ("new_upper_hex", "UpperHex"),
 ];
-/// What `Result` and `Option` do that hands a closure's result on only as the failure, which no key or value
-/// is made from unless a body reads it back as the text it is.
 const ONLY_THE_FAILURE: [(&str, &str); 2] = [("Result", "map_err"), ("Option", "ok_or_else")];
-/// The crate that proves the form `Canonical` writes, as a path prints it.
 const TYPED_FORM_CRATE: &str = "temper_ir";
-/// What the type that limits recursion is called (`crates/temper-ir/src/limits.rs`).
 const DEPTH: &str = "DepthLeft";
-/// What builds a workspace crate with its MIR.
 const WITH_MIR: &str = "tools/temper-v2/src/structure/rustc-with-mir";
-/// What `checks/crates.txt` says of the one crate with one `unsafe` call, which `checks/49-one-unsafe-call` holds to that.
 const ONE_UNSAFE_CALL: &str = "one-unsafe-call";
-/// What [`crashes`] says of one, and of the `#[expect]` that lets it through.
 const UNSAFE_FOUND: &str = "unsafe code: kernel crates forbid it";
 const EXPECT_FOUND: &str = "expect panics on what an app gave it: return a typed error (temper_ir::errors)";
-/// The clippy lints C-03 holds at forbid level in the root manifest, past those of C-16.
 const FORBIDDEN_LINTS: [&str; 5] = [
     "arithmetic_side_effects",
     "as_conversions",
@@ -242,15 +162,11 @@ const FORBIDDEN_LINTS: [&str; 5] = [
     "match_wildcard_for_single_variants",
     "wildcard_enum_match_arm",
 ];
-/// What the compiler can print of a type from outside this crate that holds nothing of it. Any other
-/// name may be a type parameter or one of the crate's own types.
 const OUTSIDE_TYPES: [&str; 27] = [
     "BTreeMap", "BTreeSet", "Box", "Option", "Ordering", "Result", "String", "Vec", "VecDeque", "bool", "char", "f32",
     "f64", "i128", "i16", "i32", "i64", "i8", "isize", "mut", "str", "u128", "u16", "u32", "u64", "u8", "usize",
 ];
-/// How the names of the pinned runtime's crates start.
 const RUNTIME_CRATES: &str = "temperd";
-/// The integer types, past the two that a byte of text can be read as.
 const NUMBERS: [&str; 10] = ["i16", "i32", "i64", "i128", "isize", "u16", "u32", "u64", "u128", "usize"];
 
 fn main() -> ExitCode {
@@ -273,8 +189,6 @@ fn check() -> Result<Vec<String>> {
     broken.extend(clippy_refusals(root, &kernel)?);
     for (member, file, scanned, source) in &sources {
         let mut found = crashes(scanned);
-        // Sesh's one exception, its one call and the one attribute that lets it through, read here as a word that can panic.
-        // A second of either is still a finding.
         if member.may(ONE_UNSAFE_CALL) {
             for allowed in [UNSAFE_FOUND, EXPECT_FOUND] {
                 if let Some(at) = found.iter().position(|line| line == allowed) {
@@ -282,8 +196,6 @@ fn check() -> Result<Vec<String>> {
                 }
             }
         }
-        // A crate on the pinned runtime answers its traits, which say `Result<_, String>`, and nothing
-        // else in it may.
         let answers_the_runtime = runtime_trait_impls(&scanned.tokens);
         let untyped = untyped_errors(&scanned.tokens);
         found.extend(
@@ -315,8 +227,6 @@ fn check() -> Result<Vec<String>> {
     Ok(broken)
 }
 
-/// Each crate's MIR after that of the crates it depends on, whatever order the build finished them in, so
-/// that what a call into another crate does is known by the time it is read.
 fn in_dependency_order(kernel: &[&Crate], files: Vec<(String, PathBuf)>) -> Vec<(String, PathBuf)> {
     let waits_on = |name: &str, pending: &[(String, PathBuf)]| {
         let member = kernel.iter().find(|member| member.name == name);
@@ -337,7 +247,6 @@ fn in_dependency_order(kernel: &[&Crate], files: Vec<(String, PathBuf)>) -> Vec<
     ordered
 }
 
-/// Every kernel file with its crate, its tokens and its text.
 fn read_sources<'a>(root: &Path, kernel: &[&'a Crate]) -> Result<Vec<(&'a Crate, String, Scan, String)>> {
     let mut sources = Vec::new();
     for member in kernel {
@@ -349,9 +258,7 @@ fn read_sources<'a>(root: &Path, kernel: &[&'a Crate]) -> Result<Vec<(&'a Crate,
     Ok(sources)
 }
 
-// ---- from the manifest and clippy ----
 
-/// The lints C-03 names, at forbid level, and overflow checks in the release build.
 fn manifest_rules(root: &Path) -> Result<Vec<String>> {
     let path = root.join("Cargo.toml");
     let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -369,8 +276,6 @@ fn manifest_rules(root: &Path) -> Result<Vec<String>> {
             "Cargo.toml: the release profile does not set overflow-checks = true, so an overflow would wrap there and panic in the simulator".to_string(),
         );
     }
-    // Any profile or package can turn them off for what it builds, and it would wrap there. This reads a shift's
-    // check from the build it makes, in the dev profile, so with no check there no shift shows either.
     let turned_off = |(key, value): &&(String, String)| {
         key.starts_with("profile.") && key.ends_with(".overflow-checks") && value == "false"
     };
@@ -380,8 +285,6 @@ fn manifest_rules(root: &Path) -> Result<Vec<String>> {
     Ok(broken)
 }
 
-/// What clippy refuses in the kernel crates, once each, since a crate's tests build it again. A failure
-/// with no lint behind it is a build that did not run, which is not a broken rule.
 fn clippy_refusals(root: &Path, kernel: &[&Crate]) -> Result<Vec<String>> {
     let mut clippy = Command::new("cargo");
     clippy.args([
@@ -422,9 +325,7 @@ fn clippy_refusals(root: &Path, kernel: &[&Crate]) -> Result<Vec<String>> {
     Ok(found.into_iter().collect())
 }
 
-// ---- from the tokens ----
 
-/// What names a panic, ends the process, divides by something that may be zero, or is unsafe.
 fn crashes(scanned: &Scan) -> Vec<String> {
     let tokens = &scanned.tokens;
     let word = |i: usize| tokens.get(i).map_or("", String::as_str);
@@ -439,7 +340,6 @@ fn crashes(scanned: &Scan) -> Vec<String> {
         if token == "unsafe" {
             found.push(UNSAFE_FOUND.to_string());
         }
-        // `let _ =` is clippy's. It says nothing of this form, which drops a failure just the same.
         let before = i.checked_sub(1).map_or("", |j| word(j));
         if token == "_" && word(i + 1) == "=" && !matches!(word(i + 2), "=" | ">") && before != "let" {
             found.push("_ = drops what it is given, a store failure among it: handle it".to_string());
@@ -466,8 +366,6 @@ fn crashes(scanned: &Scan) -> Vec<String> {
     found
 }
 
-/// A catch-all arm in a `macro_rules!` of a kernel crate. clippy's `wildcard_enum_match_arm` skips a match a
-/// macro wrote, and nothing in the macro's text says what its match is over, so a macro's arms are all named.
 fn macro_wildcards(tokens: &[String]) -> Vec<String> {
     let word = |i: usize| tokens.get(i).map_or("", String::as_str);
     let mut found = Vec::new();
@@ -491,9 +389,6 @@ fn macro_wildcards(tokens: &[String]) -> Vec<String> {
     found
 }
 
-/// `Result<_, String>`, `Result<_, &str>`, `Result<_, ()>`, the same as a trait's `Err` or `Error` type,
-/// and `Box<dyn Error>`: an error with no type. Each comes with where it stands, and a `Box` stands
-/// nowhere a trait of the runtime could ask for it.
 fn untyped_errors(tokens: &[String]) -> Vec<(usize, String)> {
     let word = |i: usize| tokens.get(i).map_or("", String::as_str);
     let says_nothing = |error: &[&str]| -> Option<String> {
@@ -540,8 +435,6 @@ fn untyped_errors(tokens: &[String]) -> Vec<(usize, String)> {
     found
 }
 
-/// Which tokens sit in the body of an `impl` of a trait the pinned runtime declares, named by its path
-/// or by a `use` of it. One place past the end says no, for what `untyped_errors` says stands nowhere.
 fn runtime_trait_impls(tokens: &[String]) -> Vec<bool> {
     let word = |i: usize| tokens.get(i).map_or("", String::as_str);
     let mut imported = BTreeSet::new();
@@ -560,8 +453,6 @@ fn runtime_trait_impls(tokens: &[String]) -> Vec<bool> {
         if token != "impl" {
             continue;
         }
-        // The header, outside its generics: the trait's path, up to a `for` that is no `for<'a>` bound.
-        // With no such `for`, this is no trait's impl, or `-> impl Trait` in a signature.
         let mut generics = 0;
         let mut past_the_trait = false;
         let mut from_the_runtime = false;
@@ -592,7 +483,6 @@ fn runtime_trait_impls(tokens: &[String]) -> Vec<bool> {
     marked
 }
 
-/// The last argument of the generics opening at `open`.
 fn error_type(tokens: &[String], open: usize) -> Vec<&str> {
     let mut depth = 0;
     let mut start = open + 1;
@@ -613,7 +503,6 @@ fn error_type(tokens: &[String], open: usize) -> Vec<&str> {
     Vec::new()
 }
 
-/// A query door given anything but a literal or a named constant, and policy text being parsed.
 fn text_doors(tokens: &[String]) -> Vec<String> {
     let word = |i: usize| tokens.get(i).map_or("", String::as_str);
     let mut found = Vec::new();
@@ -644,8 +533,6 @@ fn statement_names_policy_text(tokens: &[String], i: usize) -> bool {
     statement.into_iter().any(|t| POLICY_TEXT.contains(&t.as_str()))
 }
 
-/// `scan` drops a string, so a literal first argument leaves `(` right before `,` or `)`. A constant is
-/// a path that ends in an upper-case name.
 fn is_fixed_text(tokens: &[String], start: usize) -> bool {
     let word = |i: usize| tokens.get(i).map_or("", String::as_str);
     let mut i = start;
@@ -668,7 +555,6 @@ fn is_fixed_text(tokens: &[String], start: usize) -> bool {
     is_constant && matches!(word(i), "," | ")")
 }
 
-/// The constants that are all query or policy text.
 fn query_constants<'a>(source: &str, tokens: &'a [String]) -> Vec<&'a str> {
     let literals = string_literals(source);
     let query_text_at = |at: usize| {
@@ -683,8 +569,6 @@ fn query_constants<'a>(source: &str, tokens: &'a [String]) -> Vec<&'a str> {
         .collect()
 }
 
-/// A constant of query text goes to a query door whole. Anywhere else, it is on its way to being text
-/// built from data, whether a token names it or a format string does.
 fn query_constants_used(source: &str, tokens: &[String], constants: &BTreeSet<&str>) -> Vec<String> {
     let in_a_door = |name_at: usize| {
         let mut i = name_at;
@@ -717,8 +601,6 @@ fn query_constants_used(source: &str, tokens: &[String], constants: &BTreeSet<&s
     found
 }
 
-/// A string that reads as a query or as policy, unless it is a query door's first argument or all of
-/// a constant. Anywhere else, it is on its way to being text built from data.
 fn query_text(source: &str, tokens: &[String]) -> Vec<String> {
     let mut found = Vec::new();
     let items = constant_items(tokens);
@@ -754,10 +636,7 @@ fn reads_as_query(text: &str) -> bool {
         || POLICY_AND_ODATA_TEXT.iter().any(|piece| lower.contains(piece))
 }
 
-// ---- from the compiler ----
 
-/// Builds the kernel crates, each with its MIR. The artifact lines say which file is this tree's, since
-/// a build directory can be shared. Returns crate and MIR file.
 fn compile_to_mir(root: &Path, kernel: &[&Crate]) -> Result<Vec<(String, PathBuf)>> {
     let mut build = Command::new("cargo");
     build.args(["build", "--locked", "--message-format=json"]);
@@ -784,7 +663,6 @@ fn compile_to_mir(root: &Path, kernel: &[&Crate]) -> Result<Vec<(String, PathBuf
         if message.get("reason").str() != Some("compiler-artifact") {
             continue;
         }
-        // A build script runs at build time, on what the tree holds and no app's input.
         let kinds = message.get("target").get("kind");
         if kinds.arr().iter().any(|kind| kind.str() == Some("custom-build")) {
             continue;
@@ -799,8 +677,6 @@ fn compile_to_mir(root: &Path, kernel: &[&Crate]) -> Result<Vec<(String, PathBuf
     Ok(files)
 }
 
-/// A library's artifact names its file under `deps/`, with the hash the MIR file shares. A binary's
-/// names only the copy above it, which is a hard link to that file.
 fn mir_of_artifact(message: &Json) -> Result<PathBuf> {
     let names = message.get("filenames").arr().iter().filter_map(Json::str);
     let names: Vec<&Path> = names.map(Path::new).collect();
@@ -840,66 +716,44 @@ fn with_mir_extension(file: &Path) -> PathBuf {
     file.with_file_name(format!("{stem}.mir"))
 }
 
-/// Who a function is.
 #[derive(Default)]
 struct Identity {
-    /// Its path, with an inherent method under its type's name and a trait's under the trait's.
     path: Vec<String>,
-    /// The trait and the type's name, for a method of a trait impl.
     implements: Option<(String, String)>,
-    /// Inside an impl a macro wrote, whose type's name only the macro knows.
     any_type: bool,
-    /// A trait's impl for a type its own generics decide, which a type from anywhere can be.
     over_a_parameter: bool,
-    /// A derive wrote it, so only its name is read.
     derived: bool,
 }
 
-/// One function as the compiler wrote it, with its closures folded in.
 #[derive(Default)]
 struct Function {
-    /// What the compiler calls it.
     name: String,
     identity: Identity,
-    /// Its signature's parameters.
     parameters: String,
     calls: Vec<Callee>,
-    /// The functions it names without calling them, which what it hands them to can call.
     named: Vec<Callee>,
-    /// What it hands the format machinery to call: the trait, and the type as its local declares it.
     formats: Vec<(String, String)>,
     indexes: bool,
-    /// By an amount the compiler can't see is a constant, which panics past the type's width.
     shifts: bool,
-    /// Its own body, then its closures', each with its own numbering of locals.
     bodies: Vec<Body>,
 }
 
-/// A function's or a closure's MIR, as what flows where.
 #[derive(Default)]
 struct Body {
     is_closure: bool,
-    /// A closure's type as it prints, `{closure@src/lib.rs:7:1: 7:10}`, which the body that makes it names.
     closure: Option<String>,
-    /// The locals its signature takes, in order.
     parameters: Vec<usize>,
-    /// Each local's type, as the compiler prints it.
     types: BTreeMap<usize, String>,
     statements: Vec<Statement>,
-    /// The locals a branch reads.
     switches: BTreeSet<usize>,
 }
 
-/// `target = value`, the value being a call or anything else.
 struct Statement {
     target: usize,
     value: String,
-    /// The locals the value reads, argument by argument for a call.
     reads: Vec<Vec<usize>>,
     call: Option<Callee>,
-    /// The functions it names without calling them.
     named: Vec<Callee>,
-    /// The functions of this crate its call can reach, once something has asked.
     reaches: OnceCell<Vec<usize>>,
 }
 
@@ -910,18 +764,13 @@ impl Statement {
     }
 }
 
-/// What a call names.
 enum Callee {
-    /// `Expr::eval`, `m2::parse` or `solo`.
     Path(Vec<String>),
-    /// `<Expr as Walk>::walk`.
     Through {
         type_name: String,
-        /// The whole type, with its generics.
         type_text: String,
         trait_name: String,
         method: String,
-        /// What it makes, as `Into<_>`, `TryInto<_>` or `collect::<_>` says.
         made: Option<String>,
     },
 }
@@ -961,7 +810,6 @@ fn read_functions(root: &Path, mir: &str) -> Result<Vec<Function>> {
             if line.starts_with("assert(") && line.contains("index out of bounds") {
                 function.indexes = true;
             }
-            // A shift by a constant the compiler has held to the type's width.
             let amount = line.split(") -> ").next().unwrap_or_default().rsplit(", ").next().unwrap_or_default();
             if line.starts_with("assert(") && line.contains("attempt to shift") && !amount.starts_with("const ") {
                 function.shifts = true;
@@ -983,7 +831,6 @@ fn read_functions(root: &Path, mir: &str) -> Result<Vec<Function>> {
     Ok(functions.into_values().collect())
 }
 
-/// A body with what its signature, `(_1: &E, _2: DepthLeft`, says.
 fn read_signature(parameters: &str, is_closure: bool) -> Body {
     let mut body = Body {
         is_closure,
@@ -1004,7 +851,6 @@ fn read_signature(parameters: &str, is_closure: bool) -> Body {
     body
 }
 
-/// The closure type that a closure's first parameter holds.
 fn closure_type(parameters: &str) -> Option<String> {
     let first = parameters.trim_start_matches('(');
     let first = &first[..at_top_level(first, ", ").unwrap_or(first.len())];
@@ -1013,7 +859,6 @@ fn closure_type(parameters: &str) -> Option<String> {
     Some(first[start..=start + end].to_string())
 }
 
-/// What a line of a body says: `let mut _3: T;` or `_3 = ...;`. A place on the left writes to its local.
 fn read_line(body: &mut Body, line: &str) {
     if let Some(branch) = line.strip_prefix("switchInt(") {
         body.switches.extend(locals_in(branch.split(')').next().unwrap_or_default()));
@@ -1060,21 +905,16 @@ fn read_line(body: &mut Body, line: &str) {
     });
 }
 
-/// The number in `_12`.
 fn local_number(word: &str) -> Option<usize> {
     word.strip_prefix('_')?.parse().ok()
 }
 
-/// The locals a piece of MIR names, in order, outside its string constants.
 fn locals_in(text: &str) -> Vec<usize> {
     let code = text.split('"').step_by(2);
     let words = code.flat_map(|part| part.split(|c: char| !c.is_alphanumeric() && c != '_'));
     words.filter_map(local_number).collect()
 }
 
-/// Who a function is, or `None` for what a derive wrote: a recursive type holds itself through a
-/// pointer type, so a derive's call back into it goes through code outside this crate. A derived `fmt`
-/// stands by name alone, so that formatting its type can be told from formatting a type parameter.
 fn identify(root: &Path, name: &str, parameters: &str) -> Result<Option<Identity>> {
     let Some(start) = name.find("<impl at ") else {
         return Ok(Some(Identity {
@@ -1126,7 +966,6 @@ fn identify(root: &Path, name: &str, parameters: &str) -> Result<Option<Identity
     }))
 }
 
-/// The source text a span like `src/lib.rs:7:1: 7:10` covers, on one line.
 fn read_span(root: &Path, span: &str) -> Result<String> {
     let cannot = || format!("can't read the span {span}");
     let (start, end) = span.rsplit_once(": ").ok_or_else(cannot)?;
@@ -1137,7 +976,6 @@ fn read_span(root: &Path, span: &str) -> Result<String> {
     let (end_line, end_column) = end.split_once(':').ok_or_else(cannot)?;
     let end_line: usize = end_line.parse().map_err(|_| cannot())?;
     let end_column: usize = end_column.parse().map_err(|_| cannot())?;
-    // A macro from outside the tree wrote this one, and nothing in the tree says what it holds.
     if !root.join(file).starts_with(root) {
         return Ok(String::new());
     }
@@ -1160,7 +998,6 @@ fn read_span(root: &Path, span: &str) -> Result<String> {
     Ok(found.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
-/// Where a call's or a signature's arguments open, outside any generics.
 fn opening_paren(text: &str) -> Option<usize> {
     let mut depth = 0;
     let mut previous = ' ';
@@ -1176,7 +1013,6 @@ fn opening_paren(text: &str) -> Option<usize> {
     None
 }
 
-/// What a line of MIR calls, if it is a call.
 fn callee_of(line: &str) -> Option<Callee> {
     if !line.contains(") -> ") {
         return None;
@@ -1194,9 +1030,6 @@ fn callee_of(line: &str) -> Option<Callee> {
     Some(parse_callee(name))
 }
 
-/// The functions a line of MIR names as values. A function's type prints its path in braces after its
-/// signature, `fn(&'a N) -> u64 {depth}`, and a cast to a pointer starts from its path,
-/// `walk as fn(&N) -> u64 (PointerCoercion(ReifyFnPointer(Safe), Implicit))`.
 fn named_as_values(line: &str) -> Vec<Callee> {
     let mut named = Vec::new();
     let mut rest = line;
@@ -1205,7 +1038,6 @@ fn named_as_values(line: &str) -> Vec<Callee> {
         let Some(open) = rest.find('{') else { break };
         let Some(close) = rest[open..].find('}') else { break };
         let inside = &rest[open + 1..open + close];
-        // What the compiler made has no path: `{closure@src/lib.rs:7:1}` or `{constant#0}`.
         if !rest[..open].contains(';') && !inside.contains(['@', '#']) {
             named.push(parse_callee(inside));
         }
@@ -1220,10 +1052,6 @@ fn named_as_values(line: &str) -> Vec<Callee> {
     named
 }
 
-/// What a line of MIR hands the format machinery, whose `fmt` it then calls with no call in this crate to
-/// show for it: an argument of `format!` or `write!`, what `to_string` is called on, and what a `Formatter`'s
-/// `field` takes as `&dyn Debug`. The type comes from its local's declaration, where a type from another
-/// crate shows its path, as a call's generics don't show it.
 fn formatted(line: &str, body: &Body) -> Option<(String, String)> {
     let declared = |value: &str| {
         let local = locals_in(value).into_iter().next()?;
@@ -1270,7 +1098,6 @@ fn parse_callee(name: &str) -> Callee {
         };
     }
     let path = split_path(name);
-    // `t.parse()` calls one thing: the `from_str` of what it makes.
     if let [.., owner, method] = &path[..]
         && owner == TEXT_SLICE
         && method == "parse"
@@ -1288,16 +1115,11 @@ fn parse_callee(name: &str) -> Callee {
     Callee::Path(path)
 }
 
-/// `Filter` in `Into<Filter>` or `::collect::<Filter>`.
 fn inside_generics(text: &str) -> Option<&str> {
     let open = text.find('<')?;
     text[open + 1..].strip_suffix('>')
 }
 
-/// Where `core` hands this call on, in a blanket impl that no MIR of this crate shows: `x.into()` to the
-/// `From` of what it makes, `x.try_into()` to the `TryFrom`, and `i.collect()` to the `FromIterator`, through
-/// a `Result` or an `Option`, which collect into what they hold. A type from outside holds nothing it could
-/// hand back, whatever its generics say.
 fn handed_on(callee: &Callee) -> Option<Callee> {
     let Callee::Through {
         trait_name,
@@ -1330,7 +1152,6 @@ fn handed_on(callee: &Callee) -> Option<Callee> {
     })
 }
 
-/// The segments of a path, with its generics gone.
 fn split_path(path: &str) -> Vec<String> {
     let mut segments = Vec::new();
     let mut segment = String::new();
@@ -1356,7 +1177,6 @@ fn split_path(path: &str) -> Vec<String> {
     segments
 }
 
-/// Where the `>` closing a text's first `<` is.
 fn closing_angle(text: &str) -> Option<usize> {
     let mut depth = 0;
     let mut previous = ' ';
@@ -1407,7 +1227,6 @@ fn top_level_as(text: &str) -> Option<usize> {
     at_top_level(text, " as ")
 }
 
-/// A type's or a trait's plain name: `Box` for `&'a mut alloc::boxed::Box<T>`.
 fn last_segment(text: &str) -> String {
     let mut text = text.trim();
     loop {
@@ -1425,9 +1244,6 @@ fn last_segment(text: &str) -> String {
     split_path(text).pop().unwrap_or_default()
 }
 
-/// The IR's two values that hold an `Arc` only so that a copy costs a count, as plain values, by Sesh's "3 yes" (decision
-/// 112): by item and by what each holds. A call through that `Arc` from that item reaches nothing of this crate, which
-/// holds nothing it could reach. Any other type, crate or thing held is read as any other call.
 const PLAIN_TEXT_BY_COUNT: [(&str, &str, &str); 2] = [
     ("temper-ir", "Name", "Arc<String>"),
     ("temper-ir", "Text", "Arc<Vec<u8>>"),
@@ -1512,7 +1328,6 @@ fn judge_functions(krate: &str, functions: &[Function]) -> Vec<String> {
                 function.name
             ));
         }
-        // Whatever a recursive function reaches can hand it new levels, so nothing it reaches may make them.
         let starts_again = functions
             .iter()
             .zip(&reached)
@@ -1529,8 +1344,6 @@ fn judge_functions(krate: &str, functions: &[Function]) -> Vec<String> {
     found
 }
 
-/// `t.parse()`, whatever says what it makes: a turbofish, a binding's type or the function's return type,
-/// and `FromStr::from_str(t)`. The source says that only in the first two. The compiler says it in all.
 fn policy_text_parsed(functions: &[Function]) -> Vec<String> {
     let names_policy_text = |kind: &str| type_words(kind).any(|word| POLICY_TEXT.contains(&word));
     let parses_policy = |statement: &Statement| match &statement.call {
@@ -1557,9 +1370,6 @@ fn policy_text_parsed(functions: &[Function]) -> Vec<String> {
         .collect()
 }
 
-/// Which locals of a body may hold what `starts` holds. A statement's target holds what its value reads,
-/// unless `stops` says the statement makes something new. With `through_buffers`, text handed to a call
-/// also stays in any buffer that call was handed to write to, however it got a `&mut` to it.
 fn flows(
     body: &Body,
     starts: BTreeSet<usize>,
@@ -1590,15 +1400,12 @@ fn flows(
     }
 }
 
-/// A `&mut` to a buffer, which text handed to a call can end up in.
 fn is_buffer(body: &Body, local: usize) -> bool {
     body.types
         .get(&local)
         .is_some_and(|kind| kind.starts_with("&mut ") && (kind.contains("Vec<") || kind.contains(TEXT_TYPE)))
 }
 
-/// A call in a function's own cycle handed the depth it took, on a path that has not spent it. A long
-/// `not` chain down that path recurses with no limit, however the other paths spend theirs (L2-180).
 fn depth_handed_on(functions: &[Function], edges: &[Vec<usize>], index: usize) -> Vec<String> {
     let function = &functions[index];
     let is_depth = |kind: &String| last_segment(kind) == DEPTH;
@@ -1609,7 +1416,6 @@ fn depth_handed_on(functions: &[Function], edges: &[Vec<usize>], index: usize) -
     for body in &function.bodies {
         let parameters = body.parameters.iter().copied();
         let mut starts: BTreeSet<usize> = parameters.filter(|p| body.types.get(p).is_some_and(is_depth)).collect();
-        // A closure takes what it captured out of itself.
         if body.is_closure {
             let captured = body.statements.iter().filter(|s| s.value.contains(&format!("{DEPTH})")));
             starts.extend(captured.map(|s| s.target));
@@ -1635,9 +1441,6 @@ fn depth_handed_on(functions: &[Function], edges: &[Vec<usize>], index: usize) -
     found
 }
 
-/// What a door's argument is for. `put`'s second past the transaction is the row's value and so is a timer's
-/// payload, a timer's deadline and retries are numbers no two rows can share, and all the others say which
-/// rows or which timer.
 #[derive(Clone, Copy, PartialEq)]
 enum DoorPart {
     Key,
@@ -1655,8 +1458,6 @@ impl DoorPart {
     }
 }
 
-/// The method of the store's transaction this statement calls, on the seam's trait or on one of the
-/// runtime's types. A type of this crate that happens to share such a name holds no store.
 fn store_method<'a>(functions: &[Function], statement: &'a Statement) -> Option<&'a str> {
     match statement.call.as_ref()? {
         Callee::Through { trait_name, method, .. } => (trait_name == STORE_TRAIT).then_some(method),
@@ -1668,7 +1469,6 @@ fn store_method<'a>(functions: &[Function], statement: &'a Statement) -> Option<
     }
 }
 
-/// The door of the store this statement calls.
 fn door_called<'a>(functions: &[Function], statement: &'a Statement) -> Option<&'a str> {
     if let Some(Callee::Path(path)) = &statement.call
         && let [.., owner, method] = &path[..]
@@ -1679,9 +1479,6 @@ fn door_called<'a>(functions: &[Function], statement: &'a Statement) -> Option<&
     store_method(functions, statement).filter(|method| STORE_DOORS.contains(method))
 }
 
-/// A failure of the store that nobody hears of. It comes from a call to the store's transaction, or to a
-/// function, here or in a crate this one stands on, that returns what such a call returned. What this crate's
-/// functions return goes on to the crates built on it.
 fn dropped_store_failures(name: &str, functions: &[Function], below: &mut Vec<Exported>) -> Vec<String> {
     let is_result = |body: &Body, local: usize| {
         body.types.get(&local).is_some_and(|kind| last_segment(kind) == "Result")
@@ -1743,7 +1540,6 @@ fn dropped_store_failures(name: &str, functions: &[Function], below: &mut Vec<Ex
     found.into_iter().collect()
 }
 
-/// The variant of this local a place in this value reads, as `((_3 as Err).0: E)` and `(((*_7) as Err).0: E)` do.
 fn variant_read(value: &str, local: usize) -> Option<&str> {
     [format!("(_{local} as "), format!("((*_{local}) as ")].iter().find_map(|opens| {
         let at = value.find(opens.as_str())? + opens.len();
@@ -1751,10 +1547,6 @@ fn variant_read(value: &str, local: usize) -> Option<&str> {
     })
 }
 
-/// How the failure in this local goes unheard: it goes to a call that puts a value in its place or throws
-/// it away, or nothing ever reads it. Whatever else reads it is someone hearing of it. A `Result` of its
-/// own methods that keeps the failure is followed, as is a plain move or borrow, and the `Err` taken out of it.
-/// Which side it holds and what its working side holds say nothing of the failure.
 fn how_it_is_dropped(body: &Body, start: usize) -> Option<String> {
     let mut held = BTreeSet::from([start]);
     let mut pending = vec![start];
@@ -1804,8 +1596,6 @@ fn how_it_is_dropped(body: &Body, start: usize) -> Option<String> {
     (!heard && !held.contains(&0)).then(|| "by never reading it".to_string())
 }
 
-/// What a crate's functions do with text and the store's failures, for the calls into them from the crates
-/// built on it.
 #[derive(Default)]
 struct Crossing {
     key: Vec<Exported>,
@@ -1813,22 +1603,17 @@ struct Crossing {
     store_failures: Vec<Exported>,
 }
 
-/// One function of a crate already read: which of its parameters reach a door, and what text it lets out.
 #[derive(Default)]
 struct Exported {
     krate: String,
     path: Vec<String>,
     implements: Option<(String, String)>,
     door_parameters: BTreeSet<usize>,
-    /// What it returns when it works is text or bytes, made from text it read for itself. Failing, it hands
-    /// back only a failure, and a typed value lets its text out only as text or bytes, which this reads then.
     returns_text: bool,
-    /// It leaves text it read for itself in a buffer it was handed.
     fills_a_buffer: bool,
 }
 
 impl Callee {
-    /// The last part of what it names, the one a function of that name can be told by before anything longer.
     fn name(&self) -> &str {
         match self {
             Self::Path(path) => path.last().map_or("", String::as_str),
@@ -1838,9 +1623,6 @@ impl Callee {
 }
 
 impl Exported {
-    /// Does this call, from another crate, name this function? The compiler prints a path as short as it can
-    /// tell apart, so it can be all of it, from the crate on, or a part of it, and through what the crate
-    /// re-exports it as when the module it sits in is private.
     fn is_called_by(&self, call: &Callee) -> bool {
         match call {
             Callee::Path(path) => {
@@ -1866,8 +1648,6 @@ impl Exported {
         }
     }
 
-    /// Can this call, through a trait on a type parameter or a type its crate didn't name, reach this impl?
-    /// On a type that holds nothing of ours it can't, as in `named_targets`.
     fn may_be_called_by(&self, call: &Callee) -> bool {
         let Callee::Through {
             type_text,
@@ -1885,13 +1665,6 @@ impl Exported {
     }
 }
 
-/// Text built from data, on its way to the store. Two rows can't be told apart once a record `a/b` with
-/// a field `c` and a record `a` with a field `b/c` make one key, so no key holds text in any form, and two
-/// timers whose names run together are one timer, of which one setting is lost. A row's value carries its
-/// records' text by right, but only as a typed value: in the form `Canonical` writes, which says where each
-/// piece ends. Any other text in a value runs together the same way, and so does a timer's payload. A crate
-/// that reaches no door, itself or through a crate it stands on, has nothing to find, but what it returns goes
-/// on to the crates built on it.
 fn text_to_the_store(name: &str, functions: &[Function], crossing: &mut Crossing) -> Vec<String> {
     let krate = name.replace('-', "_");
     let reach_a_door = functions.iter().any(|f| {
@@ -1912,10 +1685,6 @@ fn text_to_the_store(name: &str, functions: &[Function], crossing: &mut Crossing
     found
 }
 
-/// Text at this part of a door. It gets there from a local that holds it, from a function that returns it,
-/// through one that hands its parameter on, in a buffer a function fills, and across a closure of the body that
-/// holds it. The functions of this crate are read together, and those of a crate this one stands on from what
-/// that crate's reading left.
 fn text_at_a_door(
     krate: &str,
     functions: &[Function],
@@ -1942,7 +1711,6 @@ fn text_at_a_door(
         }
         found
     };
-    // A door's first argument is the transaction.
     let into_a_door = |statement: &Statement,
                        body: &Body,
                        door_parameters: &[BTreeSet<usize>],
@@ -1968,9 +1736,6 @@ fn text_at_a_door(
     let typed = |statement: &Statement, lets_text_out: &[bool]| {
         part == DoorPart::Value && writes_typed_form(krate, functions, statement, lets_text_out)
     };
-    // What a function returned stays text, past a number read out of it. Text this body holds or was
-    // handed stays text even there, since it may be what the number was made from. A method of the store's
-    // own trait takes the `name: &str` the seam gives it, which its caller answers for at the door.
     let text_in = |function: &Function,
                    body: &Body,
                    handed: BTreeSet<usize>,
@@ -1991,7 +1756,6 @@ fn text_at_a_door(
             if from_here || named_here || from_outside.iter().any(|exported| exported.returns_text) {
                 returned.insert(s.target);
             }
-            // In a row's value this is what a body's own writing says, as a tag beside text reads like the text.
             let fills_here = part == DoorPart::Key && s.reaches(functions).iter().any(|target| fills_a_buffer[*target]);
             if fills_here || from_outside.iter().any(|exported| exported.fills_a_buffer) {
                 returned.extend(s.reads.iter().flatten().filter(|local| is_buffer(body, **local)));
@@ -2023,8 +1787,6 @@ fn text_at_a_door(
             let fills = own_text.iter().any(|(body, held)| {
                 body.parameters.iter().any(|p| is_buffer(body, *p) && held.contains(p))
             });
-            // Bytes it was handed, or read out of what it was handed, may be text, which only its
-            // caller can tell.
             let handed = function.bodies.iter().map(|body| {
                 let handed = body.parameters.iter().copied().filter(|p| holds_bytes(body, *p));
                 let read = body.statements.iter().filter(|s| reads_bytes_field(s)).map(|s| s.target);
@@ -2096,8 +1858,6 @@ fn text_at_a_door(
     (found.into_iter().collect(), exported.collect())
 }
 
-/// Is what this function hands back, when it works, text or bytes? `T` in `Result<T, E>`, since an error is no
-/// key, and a type past that says nothing until it hands out text or bytes of its own.
 fn comes_out_as_text(function: &Function) -> bool {
     let own_body = function.bodies.iter().find(|body| !body.is_closure);
     let Some(kind) = own_body.and_then(|body| body.types.get(&0)) else { return false };
@@ -2108,10 +1868,6 @@ fn comes_out_as_text(function: &Function) -> bool {
     is_bytes(works) || type_words(works).any(|word| word == TEXT_TYPE || word == TEXT_SLICE)
 }
 
-/// What each of a function's bodies holds, since `flow` reads one at a time and a closure is a body of its
-/// own. A closure holds what the body that makes it has in the fields it captures, and in its parameters what
-/// a call takes beside it, as `try_for_each` does an iterator. That body holds what the closure returns, from
-/// each statement that names it, unless all it makes is a failure, and what it left in a buffer it captured.
 fn across_closures(
     function: &Function,
     starts: Vec<BTreeSet<usize>>,
@@ -2126,7 +1882,6 @@ fn across_closures(
     if !bodies.iter().any(|body| body.closure.is_some()) {
         return held;
     }
-    // Only what a closure carried is handed in again: what `flow` found by itself keeps what stopped it there.
     loop {
         let mut grown = starts.clone();
         for (at, body) in bodies.iter().enumerate() {
@@ -2168,16 +1923,12 @@ fn across_closures(
     }
 }
 
-/// Is this local one `Name` whole, `name.as_str()`, of a name this body did not make from text? An app declares
-/// a name and it is parsed once as it enters, so it runs into no other, and the seam can take no type but
-/// `&str` for a timer's name. `Name::parse(&format!(..))` is text like any other.
 fn is_whole_name(body: &Body, local: usize, held: &BTreeSet<usize>) -> bool {
     let writes_of = |local: usize| body.statements.iter().filter(move |s| s.target == local);
     let is_as_str = |s: &Statement| {
         let Some(Callee::Path(path)) = &s.call else { return false };
         matches!(&path[..], [.., owner, method] if owner == NAME_TYPE && method == "as_str")
     };
-    // Back to each `as_str`, past plain moves and borrows. Anything else that writes it, or a parameter, is text.
     let mut names = Vec::new();
     let mut pending = vec![local];
     let mut seen = BTreeSet::new();
@@ -2198,7 +1949,6 @@ fn is_whole_name(body: &Body, local: usize, held: &BTreeSet<usize>) -> bool {
             }
         }
     }
-    // Back from each name to the call that made it, which text may have gone into.
     while let Some(at) = names.pop() {
         if !seen.insert(at) {
             continue;
@@ -2221,7 +1971,6 @@ fn makes_only_a_failure(statement: &Statement) -> bool {
     ONLY_THE_FAILURE.iter().any(|(a, b)| a == owner && b == method)
 }
 
-/// What each capture reads, where this statement makes the closure: `{closure@..} { txn: copy _1, key: move _17 }`.
 fn captures(statement: &Statement, closure: &str) -> Vec<Vec<usize>> {
     let Some(fields) = statement.value.strip_prefix(closure) else { return Vec::new() };
     let fields = fields.trim_start().trim_start_matches('{');
@@ -2235,14 +1984,11 @@ fn captures(statement: &Statement, closure: &str) -> Vec<Vec<usize>> {
     reads
 }
 
-/// Does this statement read that field of its closure, `((*_1).0: &T)` or `(_1.0: T)`?
 fn takes_capture(statement: &Statement, field: usize) -> bool {
     let value = &statement.value;
     value.contains(&format!("(*_1).{field}: ")) || value.contains(&format!("(_1.{field}: "))
 }
 
-/// `_4 = copy (_3.1: u64)`: a number read out of a field, which is a number whatever sat beside it, as in
-/// `let (records, position) = fold_log(txn)?`, whose error can hold text.
 fn is_number_field(statement: &Statement) -> bool {
     let value = statement.value.trim_end_matches(';');
     let place = value.strip_prefix("copy ").or_else(|| value.strip_prefix("move "));
@@ -2251,9 +1997,6 @@ fn is_number_field(statement: &Statement) -> bool {
     kind.is_some_and(|kind| NUMBERS.contains(&kind))
 }
 
-/// A call that leaves text in no form but a typed one: `Canonical::encode`, whose form `temper-ir` proves, so
-/// that crate's own impls stand and another crate's answer for themselves, or a function of this crate that
-/// lets none out any other way, as its own body says.
 fn writes_typed_form(krate: &str, functions: &[Function], statement: &Statement, lets_text_out: &[bool]) -> bool {
     let Some(call) = &statement.call else { return false };
     let reached = statement.reaches(functions);
@@ -2268,19 +2011,15 @@ fn is_bytes(kind: &str) -> bool {
     kind.contains("[u8]") || kind.contains("Vec<u8>")
 }
 
-/// A parameter that hands bytes in, not a buffer it was given to write to.
 fn holds_bytes(body: &Body, local: usize) -> bool {
     body.types.get(&local).is_some_and(|kind| is_bytes(kind)) && !is_buffer(body, local)
 }
 
-/// `_4 = &((*_1).2: Vec<u8>)`: bytes read out of a field.
 fn reads_bytes_field(statement: &Statement) -> bool {
     let field = statement.value.rsplit_once(": ").map(|(_, kind)| kind);
     statement.call.is_none() && field.is_some_and(|kind| kind.ends_with(");") && is_bytes(kind))
 }
 
-/// The locals of a body that hold text: any that a `String` is in, and any with a `str` in them that is
-/// more than a literal or a number's own form.
 fn text_locals(body: &Body) -> BTreeSet<usize> {
     let names = |kind: &str, name: &str| type_words(kind).any(|word| word == name);
     let only_literals = |local: usize| {
@@ -2294,10 +2033,6 @@ fn text_locals(body: &Body) -> BTreeSet<usize> {
     text.map(|(local, _)| *local).collect()
 }
 
-/// Is all this local holds what `format!` makes of one number and the literals around it? That is the
-/// number's own form, and whether the number came from text is `flows` to say, which follows it through
-/// the format. Two numbers can run together, as `1` and `23` do with `12` and `3`, so they stay text. Any
-/// other call on the way may be what made it, so it stays text then too.
 fn formats_one_number(body: &Body, local: usize) -> bool {
     let mut pending = vec![local];
     let mut seen = BTreeSet::new();
@@ -2309,7 +2044,6 @@ fn formats_one_number(body: &Body, local: usize) -> bool {
         for statement in body.statements.iter().filter(|s| s.target == at) {
             let path: &[String] = match &statement.call {
                 Some(Callee::Path(path)) => path,
-                // `&format!(..)`, handed on as the `&str` it derefs to.
                 Some(Callee::Through {
                     type_name, trait_name, ..
                 }) if type_name == TEXT_TYPE && trait_name == "Deref" => &[],
@@ -2330,8 +2064,6 @@ fn formats_one_number(body: &Body, local: usize) -> bool {
                 [] | ["Arguments", "new"] | ["fmt", "format"] | ["must_use"] => {
                     pending.extend(statement.reads.iter().flatten());
                 }
-                // A crate on `std` prints `std::fmt::format` as bare `format`, and a function of its own by
-                // that name takes something else.
                 ["format"] if statement.reads.iter().flatten().all(|read| {
                     body.types.get(read).is_some_and(|kind| kind.contains("fmt::Arguments"))
                 }) =>
@@ -2345,15 +2077,12 @@ fn formats_one_number(body: &Body, local: usize) -> bool {
     numbers == 1
 }
 
-/// Does this function call this method of the type that limits recursion?
 fn calls_depth(function: &Function, method: &str) -> bool {
     function.calls.iter().any(|call| {
         matches!(call, Callee::Path(path) if path.len() >= 2 && path[path.len() - 2] == DEPTH && path[path.len() - 1] == method)
     })
 }
 
-/// What a call ends in, if it can only crash. The compiler prints a path as short as it can tell apart
-/// from every other, so `std::process::exit` can be just `exit`, unless this crate has one of its own.
 fn crash_in_a_call(path: &[String], functions: &[Function]) -> Option<String> {
     let last = path.last()?.as_str();
     let owner = path.iter().rev().nth(1).map_or("", String::as_str);
@@ -2372,7 +2101,6 @@ fn crash_in_a_call(path: &[String], functions: &[Function]) -> Option<String> {
     ))
 }
 
-/// Which functions a call from this one can end up in, itself only if it is recursive.
 fn reached_from(edges: &[Vec<usize>], start: usize) -> Vec<bool> {
     let mut seen = vec![false; edges.len()];
     let mut pending: Vec<usize> = edges[start].clone();
@@ -2385,17 +2113,12 @@ fn reached_from(edges: &[Vec<usize>], start: usize) -> Vec<bool> {
     seen
 }
 
-/// The names in a type as the compiler or the source writes it, past its lifetimes and array lengths.
 fn type_words(text: &str) -> impl Iterator<Item = &str> {
     let is_part = |c: char| c.is_alphanumeric() || matches!(c, '_' | '\'');
     let words = text.split(move |c: char| !is_part(c));
     words.filter(|word| word.starts_with(|c: char| c.is_alphabetic() || c == '_'))
 }
 
-/// The `fmt`s of this crate that formatting a value of this type can reach. A type that this crate gives
-/// the trait goes to that impl, inside `Box<_>`, `&_` or a list as well. A path says a type stands on its own
-/// and is no parameter. A word with no path and no impl here can be a parameter, or `dyn` or `impl` can
-/// say so, and that reaches every impl of the trait. A macro wrote an impl for a type only it knows.
 fn format_targets(functions: &[Function], trait_name: &str, kind: &str) -> Vec<usize> {
     let is_part = |c: char| c.is_alphanumeric() || matches!(c, '_' | '\'' | ':');
     let words: Vec<&str> = kind
@@ -2426,10 +2149,6 @@ fn format_targets(functions: &[Function], trait_name: &str, kind: &str) -> Vec<u
     reached.map(|(at, ..)| *at).collect()
 }
 
-/// The functions of this crate a call can reach. A call through a trait on a type no impl here names,
-/// such as a type parameter, can reach any of that trait's methods of that name. On a type that holds
-/// nothing of this crate, such as `usize` or `[u8]`, it can reach only a default body or an impl over a
-/// type parameter: the orphan rule leaves nothing else that a type from outside could be.
 fn targets(functions: &[Function], callee: &Callee) -> Vec<usize> {
     let mut found = named_targets(functions, callee);
     if let Some(handed) = handed_on(callee) {
@@ -2438,7 +2157,6 @@ fn targets(functions: &[Function], callee: &Callee) -> Vec<usize> {
     found
 }
 
-/// The functions of this crate a call names, by its path or through a trait.
 fn named_targets(functions: &[Function], callee: &Callee) -> Vec<usize> {
     let indexed = functions.iter().enumerate();
     match callee {
@@ -2478,10 +2196,6 @@ fn named_targets(functions: &[Function], callee: &Callee) -> Vec<usize> {
     }
 }
 
-/// Does this path name this function? Either may leave off or add the module it sits in, since the
-/// compiler prints a name as short as it can tell apart: `fn walk` is reified as `audit::walk`. A longer
-/// path to a free function goes through modules of this crate, so not through a type (`Vec::push` is no
-/// free `push`) or a crate named by itself (`core::str::parse` is no free `parse`).
 fn names_function(path: &[String], function: &Function) -> bool {
     let identity = &function.identity;
     let own = &identity.path;
@@ -2508,9 +2222,6 @@ fn names_function(path: &[String], function: &Function) -> bool {
     path[path.len() - shorter..] == own[own.len() - shorter..]
 }
 
-/// A build through `rustc-with-mir` writes MIR beside what it compiles, so it is a build with a compiler of its own:
-/// it goes to a directory of its own, never the target or build directory the other builds of this tree share, so
-/// it rebuilds nothing another check reads and nothing rebuilds what it reads.
 fn mir_target(root: &std::path::Path) -> std::path::PathBuf {
     let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), std::path::PathBuf::from);
     root.join(target).join("mir")

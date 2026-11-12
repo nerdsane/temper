@@ -1,16 +1,3 @@
-//! The budgets the gate protects (SPEC section 16): numbers measured from the real build.
-//!
-//! `largest-future` (B-09): the largest future in kernel code, in bytes, as the pinned compiler
-//! reports it.
-//!
-//! `lines-and-packages` (B-13): each kernel crate's lines, those lines with the pinned runtime's, and
-//! the outside packages resolved.
-//!
-//! Exit 0 means within budget and exit 1 past it. Exit 2 means nothing could be measured, since a
-//! failed measurement is an error and never an empty answer.
-//!
-//! This file is a program of its own, built by the check that runs it with plain `rustc`. It takes
-//! only the JSON and source readers from the CLI beside it.
 
 #[path = "json.rs"]
 mod json;
@@ -28,33 +15,16 @@ use json::Json;
 
 type Result<T> = std::result::Result<T, String>;
 
-/// B-09's ratchet, in bytes: SPEC's first number, no larger than v1's largest after #88. It only
-/// tightens, and raising it needs Sesh's words.
 const LARGEST_FUTURE_BUDGET: u64 = 24_720;
-/// How the compiler's type-size report starts a line about one type.
 const TYPE_LINE: &str = "print-type-size type: `";
-/// How the compiler names the type of an async fn's body, an async block or an async closure.
 const FUTURE: &str = "{async ";
-/// How the compile of one of v2's crates reports a name that crate declares.
 const DECLARED_LINE: &str = "budgets declares: ";
-/// What declares a name that can head the path of a future written inside it.
 const DECLARING: [&str; 9] = [
     "mod", "fn", "struct", "enum", "union", "trait", "type", "const", "static",
 ];
-/// Crates that are in no package's targets but can head a type's path.
 const TOOLCHAIN_CRATES: [&str; 5] = ["std", "core", "alloc", "proc_macro", "test"];
-/// B-13's line budgets, each crate's count at the close of the stage that built it. No stage has
-/// closed, and one closes only at Sesh's word. A close adds that crate's row here, and a plant
-/// against it. A row only tightens, and raising one needs Sesh's approval, as for B-09's above.
 const LINE_BUDGETS: [(&str, u64); 0] = [];
-/// B-13's number since decision 192 (j): implementation code alone, the lines holding a token as rustc reads them,
-/// so no comment and no Verus proof block (`/*@ ... @*/`), in the crates a node runs and in admission's. Set from main
-/// 5c8ff379c's 83,814 plus 5%, rounded to the nearest hundred as decision 192 (a) was. Before it, B-13 held every
-/// newline of v2's crates below 207,700 (decision 192 (a)), and began as v1's non-test lines, 185,617. v1 by this
-/// rule, without its tests: about 162,000.
 const IMPLEMENTATION_LINES_BELOW: u64 = 88_000;
-/// The crates whose code a node runs, and admission's (decision 192 (j)), with admission's pinned compiler of modules,
-/// a workspace of its own.
 const NODE_CRATES: [&str; 12] = [
     "temper-serve",
     "temper-api",
@@ -77,20 +47,11 @@ const ADMISSION_CRATES: [&str; 5] = [
     "temper-bundle",
 ];
 const ADMISSION_FOLDERS: [&str; 1] = ["tools/module-compile"];
-/// Said on a line of their own and not counted (decision 192 (j)): the simulator, the scenarios, the tool, the models
-/// and the checks, and the counted crates' files that are not Rust.
 const REPORTED_CRATES: [&str; 3] = ["temper-sim", "temper-scenarios", "temper-v2"];
 const REPORTED_FOLDERS: [&str; 3] = ["models", "checks", "scenarios"];
-/// B-13's first number for the outside packages: they stay below upstream's.
 const OUTSIDE_PACKAGES_BELOW: usize = 664;
-/// B-13's list of the outside packages, one `name version source` a line, with no source for one from
-/// the tree. A change that adds a package or a version fails until its line is here, and adding a line
-/// needs Sesh's words, as raising a budget does. Taking a package away needs nothing.
 const APPROVED_OUTSIDE_PACKAGES: &str = include_str!("outside-packages.txt");
-/// The pinned runtime. Its lines are counted and said on a line of their own, and they are no part of the total, which
-/// is v2's own (decision 118).
 const PINNED_RUNTIME: &str = "vendor/temperd";
-/// The file that lists the kernel crates, for B-13's reading of SPEC section 0.
 const CRATE_LIST: &str = "checks/crates.txt";
 
 fn main() -> ExitCode {
@@ -113,12 +74,7 @@ fn main() -> ExitCode {
     }
 }
 
-// ---- largest-future ----
 
-/// Rebuilds v2's crates with the compiler reporting each type's size, and reads every future in
-/// that report. A generic future has a size only where it is instantiated, which may be in another
-/// of v2's crates, so all of them are read. Built with the workspace's dev profile, the one the
-/// gate's own build uses.
 fn largest_future() -> Result<bool> {
     let crates = crates_in_the_build()?;
     if crates.own.is_empty() {
@@ -126,7 +82,6 @@ fn largest_future() -> Result<bool> {
     }
     let selected: Vec<&str> = crates.own.keys().flat_map(|name| ["-p", name.as_str()]).collect();
 
-    // A crate that cargo finds fresh is not compiled, and then the compiler reports nothing about it.
     let cleaned = Command::new("cargo")
         .args(["clean", "-q", "--locked"])
         .args(&selected)
@@ -190,14 +145,9 @@ fn largest_future() -> Result<bool> {
     Ok(true)
 }
 
-/// Cargo runs this in place of rustc for the crates of the workspace alone. The report is an unstable
-/// flag, so only these compiles get it and the switch that allows it. A dependency's build script
-/// that reads that switch never sees it, so nothing else rebuilds and nothing else reports. A compile
-/// whose declared names can't be read fails, since a future could then pass for an outside crate's.
 fn rustc_reporting_sizes(rustc: &str, args: &[String]) -> ExitCode {
     let mut command = Command::new(rustc);
     command.args(args);
-    // A real compile, and not cargo asking what this rustc can do.
     if args.iter().any(|arg| arg.starts_with("--emit")) {
         if let Err(message) = print_declared_names(rustc, args) {
             eprintln!("budgets: {message}");
@@ -214,10 +164,6 @@ fn rustc_reporting_sizes(rustc: &str, args: &[String]) -> ExitCode {
     }
 }
 
-/// Prints the names this crate declares, read from the compiler's own view of it, with every macro
-/// and included file expanded. The report names a future of the crate being compiled from that
-/// crate's root, so a module called `log` reads just like the crate called `log`. A name in another
-/// position, such as `*const log::Record`, is the path to something else and is left out.
 fn print_declared_names(rustc: &str, args: &[String]) -> Result<()> {
     let expanded = Command::new(rustc)
         .args(args)
@@ -241,9 +187,6 @@ fn print_declared_names(rustc: &str, args: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// v2's crates, which SPEC section 0 calls kernel crates, each with its directory, and the names of
-/// all the others in the build, the pinned runtime's included. v2's crates are the workspace's, the
-/// same ones cargo runs the wrapper for.
 struct CratesInTheBuild {
     own: BTreeMap<String, PathBuf>,
     outside: BTreeSet<String>,
@@ -284,19 +227,12 @@ fn crates_in_the_build() -> Result<CratesInTheBuild> {
     Ok(crates)
 }
 
-/// The name and size in a report line, from after its opening quote: `NAME`: SIZE bytes, ...
 fn name_and_bytes(described: &str) -> Option<(&str, u64)> {
     let (name, size) = described.rsplit_once("`: ")?;
     let (bytes, _) = size.split_once(" bytes")?;
     Some((name, bytes.parse().ok()?))
 }
 
-/// Is this future written in v2's own code, and not in the pinned runtime or a dependency? The
-/// compiler names a future's type by where it was written: `{async fn body of PATH}`, or
-/// `{async block@PATH}` and `{async closure body@PATH}`, where PATH is a source file for a future of
-/// the crate being compiled. A crate compiled here is one of v2's, so only a PATH headed by an
-/// outside crate is left out, and `outside` holds no name v2's own crates declare. An unknown head
-/// counts, which can only make the number larger.
 fn is_kernel_code(name: &str, outside: &BTreeSet<String>) -> bool {
     let written_at = match name.strip_prefix("{async fn body of ") {
         Some(path) => path,
@@ -304,13 +240,11 @@ fn is_kernel_code(name: &str, outside: &BTreeSet<String>) -> bool {
     };
     let is_ours = |path: &str| !outside.contains(crate_of(path));
     match written_at.strip_prefix('<') {
-        // An impl lives in the crate of its type or of its trait, so either being v2's makes it v2's.
         Some(head) => is_ours(head) || trait_of_impl(head).is_some_and(is_ours),
         None => is_ours(written_at),
     }
 }
 
-/// The trait in `Type as Trait>::method`, past any ` as ` inside the type's own brackets.
 fn trait_of_impl(head: &str) -> Option<&str> {
     let mut depth = 0;
     for (at, c) in head.char_indices() {
@@ -325,8 +259,6 @@ fn trait_of_impl(head: &str) -> Option<&str> {
     None
 }
 
-/// The first word of a path, past what can come before a type's own path. A source file names no
-/// crate, so it gives nothing, however its first directory is spelled: `/home` is a crate's name too.
 fn crate_of(path: &str) -> &str {
     let is_word = |c: char| c.is_alphanumeric() || c == '_';
     let mut rest = path.trim_start_matches(|c| !is_word(c));
@@ -344,19 +276,12 @@ fn crate_of(path: &str) -> &str {
     }
 }
 
-// ---- lines-and-packages ----
 
-/// Measures B-13 on the tree as it stands, and reports every number past its budget and every outside
-/// package not on the approved list. Main moves by plain git, so what makes either a protected change
-/// is the gate: it stays red until the budget or the list changes, and each of those needs Sesh's words.
 fn lines_and_packages() -> Result<bool> {
     let root = env::current_dir().map_err(|e| e.to_string())?;
     let crates = crates_in_the_build()?;
     let runtime_dir = root.join(PINNED_RUNTIME);
 
-    // A listed crate with no package is not written yet, so it has no lines. No previous release
-    // exists, so none of its crates is here to leave out. A package the list misses fails the
-    // crate-graph check, and its lines can't hide from this count meanwhile.
     let listed = crates_listed(&root)?;
     let own: BTreeSet<&str> = listed.iter().chain(crates.own.keys()).map(String::as_str).collect();
     let mut lines = BTreeMap::new();
@@ -373,7 +298,6 @@ fn lines_and_packages() -> Result<bool> {
     }
     let outside = outside_packages(&root, &runtime_dir, &own)?;
 
-    // v2's own crates are the total. The pinned runtime is said apart, and holds to no number here.
     let total = kernel;
     for (name, count) in &lines {
         println!("lines: {name}: {count}");
@@ -448,7 +372,6 @@ fn lines_and_packages() -> Result<bool> {
     Ok(within)
 }
 
-/// The crates the crate list names.
 fn crates_listed(root: &Path) -> Result<Vec<String>> {
     let path = root.join(CRATE_LIST);
     let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -459,8 +382,6 @@ fn crates_listed(root: &Path) -> Result<Vec<String>> {
     Ok(text.lines().filter_map(name).collect())
 }
 
-/// The lines under a directory, as v1's were counted: the newlines in every `.rs` file there that
-/// `counts_as_lines` keeps.
 fn lines_under(dir: &Path, root: &Path) -> Result<u64> {
     let mut lines = 0;
     for file in source::all_files(dir, root) {
@@ -472,8 +393,6 @@ fn lines_under(dir: &Path, root: &Path) -> Result<u64> {
     Ok(lines)
 }
 
-/// The lines under a directory (decision 192 (j)): in each `.rs` file `counts_as_lines` keeps, the lines holding a
-/// token as rustc reads them (`lines_with_tokens`); and apart, in any other file, the lines that aren't blank.
 fn code_under(dir: &Path, root: &Path) -> Result<(u64, u64)> {
     let (mut code, mut other) = (0, 0);
     for file in source::all_files(dir, root) {
@@ -495,9 +414,6 @@ fn code_under(dir: &Path, root: &Path) -> Result<(u64, u64)> {
     Ok((code, other))
 }
 
-/// The lines of this source that hold a token, read as rustc reads it: code, a literal among it, and nothing of a
-/// comment, a Verus proof block (`/*@ ... @*/`, a comment to rustc) among them. A literal or comment that never closes
-/// answers `None`, as the source can't be read.
 fn lines_with_tokens(src: &str) -> Option<usize> {
     let text = src.strip_prefix('\u{feff}').unwrap_or(src);
     let scanned = source::scan(text);
@@ -518,10 +434,6 @@ fn lines_with_tokens(src: &str) -> Option<usize> {
     Some(held.iter().filter(|held| **held).count())
 }
 
-/// Does this file count, by its path inside the directory being counted? Blank lines, comments and
-/// test code inside a file all count. Left out are `tests/` and `benches/` directories and files
-/// named `*_test.rs`, `test_*.rs` or `tests.rs`. Above that directory the path says nothing, so a
-/// checkout under a directory called `tests` counts all the same.
 fn counts_as_lines(inside: &Path) -> bool {
     let name = inside.file_name().unwrap_or_default().to_string_lossy();
     let in_left_out_directory = inside
@@ -534,10 +446,6 @@ fn counts_as_lines(inside: &Path) -> bool {
         && !in_left_out_directory
 }
 
-/// Every package the kernel resolves that is not one of its own crates. That is the root lock and
-/// every lock in the pinned runtime, whose own crates count too. A runtime package the kernel doesn't
-/// link yet still counts, which can only make the number larger. A package from a registry is outside
-/// even when it shares a name with one of v2's crates.
 fn outside_packages(root: &Path, runtime_dir: &Path, own: &BTreeSet<&str>) -> Result<BTreeSet<LockedPackage>> {
     let is_lock = |path: &PathBuf| path.ends_with("Cargo.lock");
     let runtime_locks: Vec<PathBuf> = source::all_files(runtime_dir, root)
@@ -561,7 +469,6 @@ fn outside_packages(root: &Path, runtime_dir: &Path, own: &BTreeSet<&str>) -> Re
     Ok(outside)
 }
 
-/// One package in a `Cargo.lock`. Its source is empty when it comes from the tree.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 struct LockedPackage {
     name: String,
@@ -570,7 +477,6 @@ struct LockedPackage {
 }
 
 impl LockedPackage {
-    /// How the approved list names this package.
     fn list_line(&self) -> String {
         let line = format!("{} {} {}", self.name, self.version, self.source);
         line.trim_end().to_string()

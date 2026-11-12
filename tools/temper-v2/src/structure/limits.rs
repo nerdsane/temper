@@ -1,40 +1,3 @@
-//! `checks/46-limits` (C-04): every limit in kernel code is one typed value, defined once in
-//! `crates/temper-ir/src/limits.rs` with its unit and its reason, and read from there by every layer.
-//!
-//! Outside that file a number in a kernel crate counts as a limit until its shape says otherwise. What
-//! stands is 0 and 1, a tuple's field, a shift or a bit pattern, a multiplier of something that is not
-//! a number, a match arm's range of hex values, or its exact value beside another arm's, an enum's
-//! discriminant, what a call such as `rotate_left` takes, and a table of hex values with its length.
-//! Anything else moves to that file with a reason, or goes away. A decimal range in a match arm is a
-//! limit like any other: `0..=8 =>`. So is the one number a match looks for: `8 => stop, _ => go`. So is what
-//! a closure returns, whose closing bar is no bit-or: `.unwrap_or_else(|_| 120_000)`.
-//!
-//! A reason is said in words, and a SPEC entry's names an ID as well: one whose promise sets the number, so
-//! not C-03 or C-04 alone, which only ask for a limit and a reason.
-//!
-//! A type's width is a number with no digits. `n > u64::from(u16::MAX)` and `.min(u32::MAX.into())` cut work
-//! at 65,535 and 4,294,967,295 for no reason but what a type holds, and so does any other use of `T::MAX` or
-//! `T::MIN`, whatever `T` is called. What stands is the fallback of a conversion that can't fit,
-//! `.unwrap_or(u64::MAX)`, and a type's own top as an amount, `Count(u64::MAX)`, or as a page's size, which
-//! says there is no cut at all.
-//!
-//! Two entries are one resource when, in one unit, what one says it is holds nothing the other doesn't,
-//! by its resource or by its name. Words differ, so this can't see two names for one thing.
-//!
-//! A limit turned into a setting is a parameter, a field or a binding named for a limit whose type holds
-//! text or a bare number anywhere in it, which is how one read at run time gets in: `work: &str`,
-//! `max_spawns: u64`, `max_retries: Option<u32>`, `max_nonzero: NonZeroU64`, `retry_bound: u32`. It takes the
-//! `Limit` or an amount instead. Alone `bound` is another word, what a seal binds or a variable a binder holds,
-//! and so it is first in a name: `bound_name`. A setting under another name is for a reader to see.
-//!
-//! In the other layers (the simulator, the scenarios, the models and the proofs) a model's own search sizes
-//! are not limits, but they can't borrow a limit's name. A copy there is what defines a limit's own name, a
-//! name that holds all the words of a limit's at any number, since one that differs is the drift this stops
-//! (`recursionLimit = 64`, `MAX_TERM_NODES = 5`), or the same words at the same number. What a run counts
-//! up from nothing is `let mut`, and no copy of anything. A layer in another language reads the limit out
-//! of the one file, as `proofs/lean/checker/translate/proof_to_lean.py` does.
-//!
-//! The script builds this file alone, as a program (see `reading.rs`).
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -48,7 +11,6 @@ use reading::source::all_files;
 use reading::{Item, Result, closer, constant_items, finish, number, scan, scans, string_literals, workspace};
 
 const LIMITS_FILE: &str = "crates/temper-ir/src/limits.rs";
-/// The types of a value that is only a number.
 const NUMBER_TYPES: [&str; 19] = [
     "u8",
     "u16",
@@ -70,23 +32,14 @@ const NUMBER_TYPES: [&str; 19] = [
     "Count",
     "Levels",
 ];
-/// How a type says how much it holds.
 const WIDTHS: [&str; 4] = ["MAX", "MIN", "max_value", "min_value"];
-/// What a type's top may be handed to, whole: what falls back on it, an amount, and a page's most rows.
 const WIDTH_STANDS_IN: [&str; 7] = ["unwrap_or", "map_or", "Bytes", "Milliseconds", "Count", "Levels", "list"];
-/// Words of a name that say it holds a limit.
 const LIMIT_WORDS: [&str; 6] = ["budget", "cap", "ceiling", "limit", "max", "maximum"];
-/// A word that says a name holds a limit only when it ends a longer name: `retry_bound`.
 const LIMIT_WORD_LAST: &str = "bound";
-/// A word that is also a run's running count, unless it is text.
 const LIMIT_WORD_IN_TEXT: &str = "work";
-/// The types of text.
 const TEXT_TYPES: [&str; 2] = ["str", "String"];
-/// How the types that wrap one bare number start.
 const NUMBER_WRAPPERS: [&str; 3] = ["NonZero", "AtomicI", "AtomicU"];
-/// The one file that holds a limit's value as a bare number: the refusal that reports it.
 const REFUSAL_FILE: &str = "crates/temper-ir/src/errors.rs";
-/// Calls whose argument is a clock, whatever its value.
 const CLOCK_CALLS: [&str; 6] = [
     "from_secs",
     "from_millis",
@@ -95,7 +48,6 @@ const CLOCK_CALLS: [&str; 6] = [
     "from_mins",
     "from_hours",
 ];
-/// Calls whose argument is arithmetic, a base or a width, and no cut on anything.
 const ARITHMETIC_CALLS: [&str; 23] = [
     "checked_div",
     "checked_mul",
@@ -121,20 +73,14 @@ const ARITHMETIC_CALLS: [&str; 23] = [
     "wrapping_shl",
     "wrapping_shr",
 ];
-/// Words of a resource's name that say where it sits, how it is held or how it is measured, and not
-/// what it is: "the module's secret buffer" and "the vault's secret value" are one resource, a secret.
 const NOT_THE_RESOURCE: [&str; 33] = [
     "a", "an", "app", "budget", "buffer", "bound", "byte", "cap", "ceiling", "count", "door", "each", "for", "host",
     "in", "kernel", "length", "limit", "max", "maximum", "module", "most", "number", "of", "on", "per", "size", "the",
     "to", "total", "value", "vault", "with",
 ];
-/// Words that a value follows, and which end none: `move |_| 15`.
 const BEFORE_A_VALUE: [&str; 9] = ["async", "break", "if", "in", "match", "move", "return", "static", "while"];
-/// A reason needs this many words to say anything, past the IDs it names.
 const FEWEST_WORDS: usize = 3;
-/// The entries that ask for a limit and a reason, and whose promise sets no number.
 const SET_NO_NUMBER: [&str; 2] = ["C-03", "C-04"];
-/// Words that say a number has no reason.
 const NO_REASON: [&str; 7] = [
     "arbitrary",
     "guess",
@@ -144,13 +90,9 @@ const NO_REASON: [&str; 7] = [
     "tbd",
     "todo",
 ];
-/// Where the other layers keep what isn't a crate of the workspace.
 const OTHER_LAYERS: [&str; 3] = ["models", "proofs", "scenarios"];
-/// What a package manager fetched under a layer, which is no layer of ours.
 const FETCHED: &str = ".lake";
-/// The files a model can hold a constant in.
 const MODEL_FILES: [&str; 4] = ["rs", "qnt", "tla", "cfg"];
-/// The languages whose strings and comments the Rust scanner can't read, and what opens a line's comment.
 const OTHER_LANGUAGES: [(&str, &str); 3] = [("lean", "--"), ("py", "#"), ("sh", "#")];
 
 fn main() -> ExitCode {
@@ -224,7 +166,6 @@ fn check() -> Result<Vec<String>> {
         }
     }
 
-    // Every other layer: what the simulator, the scenarios and the models hold under a limit's name.
     for member in workspace
         .crates
         .iter()
@@ -249,7 +190,6 @@ fn check() -> Result<Vec<String>> {
             let shown = path.strip_prefix(root).unwrap_or(&path).display().to_string();
             let bytes = fs::read(&path).map_err(|e| format!("{shown}: {e}"))?;
             let text = String::from_utf8_lossy(&bytes);
-            // In a model's own language a quote primes a name, and opens nothing as it would in Rust.
             let scanned = if let Some((language, comment)) = other_language {
                 scan(&code_of(language, comment, &text))
             } else if kind == "rs" {
@@ -270,9 +210,6 @@ fn check() -> Result<Vec<String>> {
     Ok(broken)
 }
 
-/// A file in another language with its comments and strings blanked, and with nothing left that the Rust
-/// scanner would open: a Lean name can hold a quote, and `/` starts a comment only in Rust. In Python and
-/// shell a line ends a statement, which this writes down, as `:` there ends a line and starts no type.
 fn code_of(language: &str, comment: &str, text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let at = |i: usize, word: &str| word.chars().enumerate().all(|(n, c)| chars.get(i + n) == Some(&c));
@@ -319,9 +256,7 @@ fn code_of(language: &str, comment: &str, text: &str) -> String {
     code
 }
 
-// ---- the definitions ----
 
-/// One limit as `limits.rs` writes it.
 struct Entry {
     name: String,
     unit: String,
@@ -332,7 +267,6 @@ struct Entry {
     span: Range<usize>,
 }
 
-/// Every constant at the top of the file must be a limit, in the one form a reader can check.
 fn read_entries(text: &str, tokens: &[String]) -> (Vec<Entry>, Vec<String>) {
     let literals = string_literals(text);
     let at: Vec<(usize, &str)> = literals
@@ -390,7 +324,6 @@ fn read_entry(item: &Item, tokens: &[String], literals: &[(usize, &str)]) -> std
     })
 }
 
-/// What comes before the first comma outside any bracket, and what comes after it.
 fn split_at_comma<'a, 'b>(words: &'a [&'b str]) -> Option<(&'a [&'b str], &'a [&'b str])> {
     let mut depth = 0;
     for (i, word) in words.iter().enumerate() {
@@ -436,8 +369,6 @@ fn judge_entries(entries: &[Entry], ids: &BTreeSet<&str>) -> Vec<String> {
     broken
 }
 
-/// A reason is said in words, and those that say there is none don't count. A SPEC entry is named too, by an
-/// ID that exists and whose promise sets a number.
 fn judge_reason(kind: &str, reason: &str, ids: &BTreeSet<&str>) -> std::result::Result<(), String> {
     let is_part = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '-';
     let is_named = |word: &&str| word.contains('-') && word.ends_with(|c: char| c.is_ascii_digit());
@@ -469,7 +400,6 @@ fn judge_reason(kind: &str, reason: &str, ids: &BTreeSet<&str>) -> std::result::
     Ok(())
 }
 
-/// The words of a name, each in the singular, however it runs them together: `maxRecursion`.
 fn name_words(name: &str) -> Vec<String> {
     let mut parted = String::new();
     let mut previous = ' ';
@@ -491,21 +421,16 @@ fn name_words(name: &str) -> Vec<String> {
     singular.map(str::to_string).collect()
 }
 
-/// The words that say what a resource is. A constant's name counts as words too.
 fn resource_words(resource: &str) -> BTreeSet<String> {
     let words = name_words(resource).into_iter();
     words.filter(|word| !NOT_THE_RESOURCE.contains(&word.as_str())).collect()
 }
 
-/// Does one of these hold nothing the other doesn't? A name with no words of its own says nothing.
 fn one_thing(one: &BTreeSet<String>, other: &BTreeSet<String>) -> bool {
     !one.is_empty() && !other.is_empty() && (one.is_subset(other) || other.is_subset(one))
 }
 
-// ---- constants and numbers elsewhere ----
 
-/// A constant that is only a number, whatever its value and however it is written. One that reads a
-/// limit may stand.
 fn bare_constants(tokens: &[String], names: &BTreeSet<&str>) -> Vec<String> {
     let mut found = Vec::new();
     for item in constant_items(tokens) {
@@ -530,7 +455,6 @@ fn is_hex_or_bits(token: &str) -> bool {
     matches!(token.get(..2), Some("0x" | "0o" | "0b"))
 }
 
-/// Which tokens sit inside an attribute, or inside an `enum`'s body: `(attributes, enums)`.
 fn marked_spans(tokens: &[String]) -> (Vec<bool>, Vec<bool>) {
     let mut attributes = vec![false; tokens.len()];
     let mut enums = vec![false; tokens.len()];
@@ -552,7 +476,6 @@ fn marked_spans(tokens: &[String]) -> (Vec<bool>, Vec<bool>) {
     (attributes, enums)
 }
 
-/// The bracket that holds token `i`.
 fn opener(tokens: &[String], i: usize) -> Option<usize> {
     let mut depth = 0;
     for j in (0..i).rev() {
@@ -570,8 +493,6 @@ fn opener(tokens: &[String], i: usize) -> Option<usize> {
     None
 }
 
-/// Which tokens are the length in the type of a constant whose value lists its items, so that the
-/// compiler holds the two equal.
 fn table_lengths(tokens: &[String]) -> Vec<bool> {
     let mut lengths = vec![false; tokens.len()];
     for item in constant_items(tokens) {
@@ -586,9 +507,6 @@ fn table_lengths(tokens: &[String]) -> Vec<bool> {
     lengths
 }
 
-/// Which bars close a closure's parameters, so that what follows is its result and no bit-or's right side:
-/// `|_| 15`. A bar opens them where no value stands before it to be or-ed, and the next bar at its own depth
-/// closes them, with nothing between that parameters can't hold. Doubled, a bar is `||`, which holds none.
 fn closing_bars(tokens: &[String]) -> Vec<bool> {
     let mut closing = vec![false; tokens.len()];
     let mut i = 0;
@@ -607,7 +525,6 @@ fn closing_bars(tokens: &[String]) -> Vec<bool> {
     closing
 }
 
-/// The next bar at this one's depth, if nothing before it says these are no parameters.
 fn closing_bar(tokens: &[String], open: usize) -> Option<usize> {
     let mut depth = 0;
     for (at, token) in tokens.iter().enumerate().skip(open + 1) {
@@ -622,15 +539,12 @@ fn closing_bar(tokens: &[String], open: usize) -> Option<usize> {
     None
 }
 
-/// Can a value end at this token, for a bar after it to or? `scan` leaves no literal to see. A block may be one,
-/// but a closure can follow one too, and that closure's result must not pass for a bit pattern, so it is none here.
 fn ends_a_value(tokens: &[String], at: usize) -> bool {
     let token = tokens[at].as_str();
     let is_word = token.starts_with(|c: char| c.is_alphanumeric() || c == '_');
     (is_word && !BEFORE_A_VALUE.contains(&token)) || matches!(token, ")" | "]" | "?")
 }
 
-/// Every number that may be a limit, unless `skip` marks it.
 fn bare_numbers(tokens: &[String], skip: &[bool]) -> Vec<String> {
     let (attributes, enums) = marked_spans(tokens);
     let tables = table_lengths(tokens);
@@ -658,7 +572,6 @@ fn bare_numbers(tokens: &[String], skip: &[bool]) -> Vec<String> {
     found
 }
 
-/// `T::MAX` or `T::MIN`, whatever `T` is called here, anywhere but handed whole to what `WIDTH_STANDS_IN` names.
 fn widths(tokens: &[String], skip: &[bool]) -> Vec<String> {
     let word = |i: usize| tokens.get(i).map_or("", String::as_str);
     let mut found = Vec::new();
@@ -682,7 +595,6 @@ fn widths(tokens: &[String], skip: &[bool]) -> Vec<String> {
     found
 }
 
-/// Does this number's shape say it is not a limit?
 fn stands(tokens: &[String], i: usize, in_enum: bool, is_a_result: bool) -> bool {
     let before = |n: usize| i.checked_sub(n).map_or("", |j| tokens[j].as_str());
     let after = |n: usize| tokens.get(i + n).map_or("", String::as_str);
@@ -690,14 +602,12 @@ fn stands(tokens: &[String], i: usize, in_enum: bool, is_a_result: bool) -> bool
     let is_operand =
         |word: &str| matches!(word, ")" | "]") || word.starts_with(|c: char| c.is_alphabetic() || c == '_');
 
-    // A tuple's field, or a float's fraction.
     if before(1) == "." && before(2) != "." {
         return true;
     }
     if in_enum && before(1) == "=" {
         return true;
     }
-    // A table of hex values.
     let in_list = matches!(before(1), "[" | ",") && matches!(after(1), "]" | ",");
     if is_hex_or_bits(&tokens[i]) && in_list && opener(tokens, i).is_some_and(|open| tokens[open] == "[") {
         return true;
@@ -705,7 +615,6 @@ fn stands(tokens: &[String], i: usize, in_enum: bool, is_a_result: bool) -> bool
     if is_arm_pattern(tokens, i) {
         return is_hex_or_bits(&tokens[i]) || numbered_arms(tokens, i) > 1;
     }
-    // A shift, or a compound assignment that is not a sum.
     let shift_at = |n: usize| matches!((before(n), before(n + 1)), ("<", "<") | (">", ">"));
     if shift_at(1) && !is_number(before(3)) {
         return true;
@@ -713,7 +622,6 @@ fn stands(tokens: &[String], i: usize, in_enum: bool, is_a_result: bool) -> bool
     if before(1) == "=" && (shift_at(2) || matches!(before(2), "*" | "/" | "%" | "&" | "|" | "^")) {
         return true;
     }
-    // A bit pattern. Doubled, these are `&&` and `||`, and a lone `&` after no operand is a reference.
     let doubled_before = before(1) == before(2);
     if matches!(before(1), "&" | "|" | "^") && !doubled_before && !is_a_result && is_operand(before(2)) {
         return true;
@@ -721,15 +629,12 @@ fn stands(tokens: &[String], i: usize, in_enum: bool, is_a_result: bool) -> bool
     if matches!(after(1), "&" | "|" | "^") && after(1) != after(2) {
         return true;
     }
-    // A multiplier of something that is not a number.
     if matches!(before(1), "*" | "/" | "%") && is_operand(before(2)) {
         return true;
     }
     matches!(after(1), "*" | "/" | "%") && !is_number(after(2))
 }
 
-/// `8 =>`, `2 | 3 =>` and `0x80..=0xbf =>`, but not the guard in `n if n > 8 =>` or the limit in
-/// `0..=8 =>`.
 fn is_arm_pattern(tokens: &[String], i: usize) -> bool {
     let word = |j: usize| tokens.get(j).map_or("", String::as_str);
     let before = i.checked_sub(1).map_or("", |j| tokens[j].as_str());
@@ -752,9 +657,6 @@ fn is_arm_pattern(tokens: &[String], i: usize) -> bool {
     }
 }
 
-/// How many arms of the match around token `i` a number heads. A match with one of them is `n == 8`
-/// written another way, and `0 | 1 | 2 =>` is `n < 3`, while a match that takes several apart is reading a tag
-/// or a length. A number after a bar, or at the end of a range, sits in an arm another number already heads.
 fn numbered_arms(tokens: &[String], i: usize) -> usize {
     let Some(open) = opener(tokens, i) else { return 0 };
     let Some(close) = closer(tokens, open) else { return 0 };
@@ -776,7 +678,6 @@ fn numbered_arms(tokens: &[String], i: usize) -> usize {
     arms
 }
 
-/// A parameter, a field or a binding named for a limit, with text or a bare number anywhere in its type.
 fn settings(tokens: &[String]) -> Vec<String> {
     let word = |i: usize| tokens.get(i).map_or("", String::as_str);
     let mut found = Vec::new();
@@ -806,8 +707,6 @@ fn settings(tokens: &[String]) -> Vec<String> {
     found
 }
 
-/// The tokens of the type starting here. In a struct literal this is a value, whose type ends at the first
-/// thing a type can't hold: `.`, `as`, or a call.
 fn type_at(tokens: &[String], start: usize) -> &[String] {
     let is_function_type = |word: &str| matches!(word, "fn" | "Fn" | "FnMut" | "FnOnce");
     let mut depth = 0_usize;
@@ -833,9 +732,6 @@ fn type_at(tokens: &[String], start: usize) -> &[String] {
     &tokens[start..at]
 }
 
-/// `Limit::new` makes a limit wherever it is called. `Limit { .. }` can be written only where its private fields are seen,
-/// in limits.rs, so a `Limit {` anywhere else is another item of that name, as `RefusedBy::Limit` is (decision 157, Sesh
-/// item 14 (c)). In limits.rs, where the fields are seen, outside an entry it still makes one.
 fn made_here(tokens: &[String], in_the_limits_file: bool) -> Vec<String> {
     let word = |i: usize| tokens.get(i).map_or("", String::as_str);
     let mut found = Vec::new();
@@ -848,8 +744,6 @@ fn made_here(tokens: &[String], in_the_limits_file: bool) -> Vec<String> {
     found
 }
 
-/// What `copies` read wrong before decision 157, against a limit `VERIFIER_VERSION` of `Count(2)` whose resource is
-/// "version of the verifier", and what it must still find: a file's text, and whether a line is due.
 const COPIES_CASES: [(&str, bool); 5] = [
     ("Row::Released { to, version } => !(*version == 2 && *to == Status::Paid),", false),
     ("let version = 2;", false),
@@ -858,8 +752,6 @@ const COPIES_CASES: [(&str, bool); 5] = [
     ("const VERIFIER_VERSION: u64 = 3;", true),
 ];
 
-/// What `made_here` read wrong before decision 157, and what it must still find: a file's text, whether it is limits.rs,
-/// and whether a line is due.
 const MADE_HERE_CASES: [(&str, bool, bool); 5] = [
     ("Self::Limit { resource, unit, most, set_by } => {}", false, false),
     ("RefusedBy::Limit { resource: what, unit, most: 1, set_by }", false, false),
@@ -868,8 +760,6 @@ const MADE_HERE_CASES: [(&str, bool, bool); 5] = [
     ("const MOST: Limit<Count> = Limit { resource: \"most\", value: Count(2), reason };", true, true),
 ];
 
-/// What defines a limit again in another layer, rather than reading it: its own name at any number, a
-/// name that holds all its words at any number, or a name with the same words at the same number.
 fn copies(tokens: &[String], entries: &[Entry]) -> Vec<String> {
     let reads = |item: &Item| {
         let init = &tokens[item.init.clone()];
@@ -892,8 +782,6 @@ fn copies(tokens: &[String], entries: &[Entry]) -> Vec<String> {
         let words = resource_words(token);
         let is_copy = |entry: &&Entry| {
             let name = resource_words(&entry.name);
-            // A copy at the same number holds all of the limit's name's words, or all of its resource's: one word they
-            // share, such as a model's `version`, says no more than that word (decision 157, Sesh item 14 (d)).
             let said = resource_words(&entry.resource);
             let same_words = (!name.is_empty() && name.is_subset(&words)) || (!said.is_empty() && said.is_subset(&words));
             let holds_its_name = !name.is_empty() && name.is_subset(&words);
@@ -911,8 +799,6 @@ fn copies(tokens: &[String], entries: &[Entry]) -> Vec<String> {
     found
 }
 
-/// The number the name at `i` is set to: `NAME = 8` in a model's settings, `NAME == 8` in TLA+,
-/// `NAME: u64 = 8` in Rust or Quint and `NAME: Levels = Levels(8)` as an amount.
 fn assigned_number(tokens: &[String], i: usize) -> Option<u128> {
     let word = |j: usize| tokens.get(j).map_or("", String::as_str);
     let mut at = i + 1;
@@ -932,7 +818,6 @@ fn assigned_number(tokens: &[String], i: usize) -> Option<u128> {
     product(tokens.get(at..)?)
 }
 
-/// `8` or `8 * 1024` at the start of these tokens.
 fn product(tokens: &[String]) -> Option<u128> {
     let mut value = number(tokens.first()?)?;
     let mut at = 1;
@@ -943,7 +828,6 @@ fn product(tokens: &[String]) -> Option<u128> {
     Some(value)
 }
 
-/// The number an entry holds, as `Levels(128)` or `Bytes(8 * 1024)` writes it.
 fn entry_number(entry: &Entry) -> Option<u128> {
     let open = entry.value.iter().position(|token| token == "(")?;
     product(entry.value.get(open + 1..)?)
