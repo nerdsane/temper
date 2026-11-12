@@ -521,11 +521,15 @@ fn named_by(item: &Added, new: &App) -> Vec<Added> {
                 }
             }
             for follow_on in &action.follow_ons {
-                named.extend(what_a_follow_on_adds(action, follow_on).into_iter().map(|adds| match adds {
-                    FollowOnAdds::Record(made) => Added::Record(made.clone()),
-                    FollowOnAdds::Action(on, next) => Added::Action(on.clone(), next.clone()),
-                    FollowOnAdds::Timer(timer) => Added::Timer(timer.clone()),
-                }));
+                named.extend(
+                    what_a_follow_on_adds(action, follow_on)
+                        .into_iter()
+                        .map(|adds| match adds {
+                            FollowOnAdds::Record(made) => Added::Record(made.clone()),
+                            FollowOnAdds::Action(on, next) => Added::Action(on.clone(), next.clone()),
+                            FollowOnAdds::Timer(timer) => Added::Timer(timer.clone()),
+                        }),
+                );
             }
         }
         Added::Timer(name) => {
