@@ -50,7 +50,7 @@ pub fn asked(record: &str, id: &str, action: &str, input: Vec<(&str, Value)>, ke
         .into_iter()
         .map(|(name, value)| (name.to_owned(), value))
         .collect();
-    scripted_on(&actor(record, id), id, action, input, key)
+    scripted_on(&actor(record, id), id, record, action, input, key)
 }
 
 /// A script's move that must commit, and where it did.

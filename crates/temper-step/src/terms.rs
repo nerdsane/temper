@@ -1,26 +1,3 @@
-//! The terms of the one proof language (S-VERIFY-03): what a question states, what a proof step
-//! concludes, and what the step over solver terms will compute.
-//!
-//! Terms live in one arena and are shared: a term built twice is the same `TermId`, so two terms are
-//! equal exactly when their ids are, and a proof's terms cost what their distinct pieces cost. Nothing
-//! here holds itself through a pointer, so dropping a term can't recurse.
-//!
-//! Every term is well sorted from the moment it exists. The constructors refuse anything else, so a
-//! rule that builds a conclusion can't build one that means nothing.
-//!
-//! Sorts are Bool, Int, sorts a question declares, datatypes it declares, and arrays of those, keyed by
-//! what holds no array. A type the language has no sort for has no term, and a proof about it counts for
-//! nothing, which is what S-VERIFY-03 asks of an unsupported type or construct. Lean's proofs of the
-//! rules speak only of the signatures it can say, so a shape the Rust reads and Lean can't say is a proof
-//! with no theorem behind it: `declare_datatype` and `array_sort` refuse those.
-//!
-//! `checks/49-core-proofs` proves what is in this file's `verus!` marks. Each id stands for a tree, `Tm`,
-//! which is Lean's `Term` of `proofs/lean/checker/Checker/Syntax.lean` as a Verus type, and the arena holds
-//! that: a term's sort is what Lean's `sortOf` says of its tree, its free variables are what `freeVars`
-//! says, and two ids are one exactly when their trees are. So a rule proved over these trees is a rule
-//! proved over what Lean's theorems speak of. That the `Tm` here says what Lean's `Term` says is compared by
-//! reading, as `proofs/lean/checker/README.md` says.
-
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -34,7 +11,6 @@ use temper_ir::limits::{Count, DepthLeft, Levels, Limit, POLYNOMIAL_TERMS, RECUR
 
 /*@ verus! { @*/
 
-/// One term in its arena.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct TermId(usize);
 
@@ -88,7 +64,6 @@ pub proof fn term_ids_are_ordered()
 }
 @*/
 
-/// The term `false`, as a proof can read it. Only this file can make a term.
 const FALSE_TERM: TermId = TermId(1);
 
 impl TermId {
@@ -104,20 +79,17 @@ impl TermId {
     }
     @*/
 
-    /// Whether this id comes before that one, or is it.
     pub fn comes_before(self, other: TermId) -> bool /*@ named before @*/
     /*@ ensures before == (self.at() <= other.at()), @*/ {
         self.0 <= other.0
     }
 
-    /// Is this the term `false`? Terms share an arena, so a term is `false` exactly when its id is.
     pub fn is_false(self) -> bool /*@ named is_false @*/
     /*@ ensures is_false == self.means_false(), @*/ {
         self.0 == FALSE_TERM.0
     }
 }
 
-/// One sort in its arena.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SortId(usize);
 
@@ -160,7 +132,6 @@ impl SortId {
 }
 @*/
 
-/// One name a question or a proof used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct NameId(usize);
 
@@ -196,16 +167,11 @@ pub proof fn name_ids_are_ordered()
 }
 @*/
 
-/// The sort of a truth value.
 pub /*@ closed @*/ const BOOL: SortId = SortId(0);
-/// The sort of an unbounded integer.
 pub /*@ closed @*/ const INT: SortId = SortId(1);
-/// The term `true`.
 pub /*@ closed @*/ const TRUE: TermId = TermId(0);
-/// The term `false`.
 pub /*@ closed @*/ const FALSE: TermId = FALSE_TERM;
 
-/// The language's built-in operators, each with one meaning.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Op {
     Not,
@@ -235,7 +201,6 @@ impl vstd::std_specs::cmp::PartialEqSpecImpl for Op {
 }
 @*/
 
-/// `forall` or `exists`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Quantifier {
     Forall,
@@ -290,8 +255,6 @@ pub open spec fn op_named(word: Seq<char>) -> Option<Op> {
 @*/
 
 impl Op {
-    /// The operator a word of the language's text names. `-` names `Sub` here, and a reader that finds
-    /// it with one argument means `Neg`.
     pub fn named(word: &str) -> Option<Op> /*@ named op @*/
     /*@
         ensures
@@ -340,7 +303,6 @@ impl Op {
 /*@ } @*/
 
 impl Op {
-    /// The word the language's text writes this operator with.
     pub fn word(self) -> &'static str {
         match self {
             Op::Not => "not",
@@ -366,27 +328,19 @@ impl Op {
 
 /*@ data { @*/
 
-/// What a sort is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SortNode {
     Bool,
     Int,
-    /// A sort a question declares, with nothing known of its values.
     Declared(NameId),
-    /// A datatype a question declares, closed over its constructors.
     Datatype(NameId),
-    Array {
-        index: SortId,
-        element: SortId,
-    },
+    Array { index: SortId, element: SortId },
 }
 
-/// What a term is.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Node {
     Bool(bool),
     Int(i128),
-    /// A variable, free in a proof step's schema or bound by a quantifier above it.
     Var {
         name: NameId,
         sort: SortId,
@@ -395,12 +349,10 @@ pub enum Node {
         op: Op,
         args: Vec<TermId>,
     },
-    /// A declared constant, function, constructor or selector applied to its arguments.
     Call {
         symbol: NameId,
         args: Vec<TermId>,
     },
-    /// Whether a datatype value was built by this constructor.
     Is {
         constructor: NameId,
         of: TermId,
@@ -410,22 +362,21 @@ pub enum Node {
         vars: Vec<TermId>,
         body: TermId,
     },
-    /// A name for a term, standing for its value (a solver's purification skolem).
     Purified {
         of: TermId,
     },
-    /// The `index`th witness of a closed `forall` being false (a solver's skolem).
     Witness {
         of: TermId,
         index: usize,
     },
 }
 
-/// What a declared name is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Symbol {
-    /// A function, or a constant when it takes no parameters.
-    Function { params: Vec<SortId>, result: SortId },
+    Function {
+        params: Vec<SortId>,
+        result: SortId,
+    },
     Constructor {
         datatype: SortId,
         fields: Vec<SortId>,
@@ -438,14 +389,12 @@ pub enum Symbol {
     },
 }
 
-/// One field of a constructor, as a question declares it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FieldDeclaration {
     pub selector: String,
     pub sort: SortId,
 }
 
-/// One constructor of a datatype, as a question declares it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConstructorDeclaration {
     pub name: String,
@@ -456,30 +405,17 @@ pub struct ConstructorDeclaration {
 
 /*@ verus! { @*/
 
-/// Why a term or a declaration can't exist. These hold no text from what was read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TermError {
-    /// An operator or symbol got arguments of the wrong number or sort.
     IllSorted,
-    /// A name no declaration gave.
     UnknownName,
-    /// A name declared again as something else.
     DeclaredTwice,
-    /// An id from another arena.
     NotInThisArena,
-    /// Substituting would have put a free variable under a binder of the same name.
     WouldCapture,
-    /// A witness of a formula with free variables, which would name no one value.
     WitnessOfOpenFormula,
-    /// A quantifier over no variables, or over one variable twice.
     BadBinder,
-    /// A datatype that says one name twice among its constructors and selectors, or has no finite value.
-    /// cvc5 and Z3 refuse each, and no model has one: Lean's `Signature` holds a field by its position,
-    /// so it can't say that one selector reads two fields.
     BadDatatype,
-    /// A map keyed by a map, or by a datatype holding one. Lean's values can't hold a function from maps.
     KeyHoldsAMap,
-    /// Went past a limit, a depth limit included.
     Limit(LimitReached),
 }
 
@@ -891,21 +827,16 @@ impl Node {
 struct Entry {
     node: Node,
     sort: SortId,
-    /// The term's free variables, sorted, so that asking costs nothing.
     free: Vec<TermId>,
-    /// How many nodes it has written out in full, which is what a walk over it costs.
     nodes: u64,
 }
 
-/// Where each node of an arena is: a table of slots, each empty, as 0, or holding an id and one more.
 struct Index {
     slots: Vec<usize>,
-    /// What each id's node hashes to, by id.
     prints: Vec<usize>,
     /*@ far: Ghost<Seq<nat>>, @*/
 }
 
-/// One arena of terms, with the declarations they are built from.
 pub struct Terms {
     entries: Vec<Entry>,
     ids: Index,
@@ -923,13 +854,6 @@ pub struct Terms {
 
 /*@ verus! { @*/
 
-// ---- where each node is ----
-//
-// An arena finds a node it already holds by hashing it, so asking costs a few reads and not a walk down a tree of
-// nodes, which compared a list at every step. Nothing here is trusted: what a node hashes to is a spec function, the
-// table's code is proved to find every node it was given, and a node it doesn't find is no node it holds.
-
-/// Whether two quantifiers are one.
 fn same_quantifier(a: Quantifier, b: Quantifier) -> bool /*@ named same @*/
 /*@ ensures same == (a == b), @*/ {
     match (a, b) {
@@ -938,7 +862,6 @@ fn same_quantifier(a: Quantifier, b: Quantifier) -> bool /*@ named same @*/
     }
 }
 
-/// Whether two nodes say one thing.
 fn same_node(a: &Node, b: &Node) -> bool /*@ named same @*/
 /*@ ensures same == a.same_as(*b), @*/ {
     match (a, b) {
@@ -1039,7 +962,6 @@ fn mix_ids(start: usize, ids: &[TermId]) -> usize /*@ named r @*/
     h
 }
 
-/// What this node hashes to.
 fn printed(node: &Node) -> usize /*@ named r @*/
 /*@ ensures r == print_of(*node), @*/ {
     match node {
@@ -1238,7 +1160,6 @@ impl Index {
         slots
     }
 
-    /// An index of no entry.
     fn empty() -> Self /*@ named index @*/
     /*@ ensures index.right(Seq::<Entry>::empty()), @*/ {
         let slots = Index::zeros(1);
@@ -1250,7 +1171,6 @@ impl Index {
         }
     }
 
-    /// Where a search for this print starts.
     fn start(&self, print: usize) -> usize /*@ named i @*/
     /*@
         requires
@@ -1274,7 +1194,6 @@ impl Index {
         if next >= self.slots.len() { 0 } else { next }
     }
 
-    /// What this slot holds.
     fn slot(&self, i: usize) -> usize /*@ named held @*/
     /*@
         requires
@@ -1288,7 +1207,6 @@ impl Index {
         }
     }
 
-    /// The id of an entry whose node is this one, if one is.
     fn find(&self, print: usize, node: &Node, entries: &[Entry]) -> Option<usize> /*@ named found @*/
     /*@
         requires
@@ -1377,7 +1295,6 @@ impl Index {
         None
     }
 
-    /// Puts id `at` in the first empty slot a search for its print reads.
     fn place(&mut self, at: usize)
     /*@
         requires
@@ -1461,7 +1378,6 @@ impl Index {
         @*/
     }
 
-    /// Places the first `count` ids again, over `len` slots.
     fn regrow(&mut self, len: usize, count: usize)
     /*@
         requires
@@ -1498,7 +1414,6 @@ impl Index {
         }
     }
 
-    /// Indexes the entry last pushed. Past half full, the table doubles, so a search reads few slots.
     fn add(&mut self, print: usize /*@ , Ghost(entries): Ghost<Seq<Entry>> @*/)
     /*@
         requires
@@ -1535,7 +1450,6 @@ impl Index {
     }
 }
 
-/// What a walk over terms may go to. An arena holds them so that what a proof reads can name them.
 #[derive(Clone, Copy, Debug)]
 struct WalkLimits {
     recursion: Limit<Levels>,
@@ -2334,8 +2248,6 @@ spec fn ids_contain(ids: Seq<TermId>, id: TermId) -> bool {
 }
 @*/
 
-/// The id at this place of a list, which its caller has shown the list has: Verus holds every caller to that, so the
-/// other arm is never taken, and nothing here can panic.
 pub fn id_at(ids: &[TermId], at: usize) -> TermId /*@ named id @*/
 /*@
     requires
@@ -2349,7 +2261,6 @@ pub fn id_at(ids: &[TermId], at: usize) -> TermId /*@ named id @*/
     }
 }
 
-/// Two sorted lists of ids as one, each once.
 fn merged(left: &[TermId], right: &[TermId]) -> Vec<TermId> /*@ named out @*/
 /*@
     requires
@@ -2499,7 +2410,6 @@ fn merged(left: &[TermId], right: &[TermId]) -> Vec<TermId> /*@ named out @*/
 /*@ verus! { @*/
 
 impl Node {
-    /// A second copy of this node.
     pub fn copied(&self) -> Node /*@ named out @*/
     /*@ ensures out.same_as(*self), @*/ {
         match self {
@@ -3628,7 +3538,6 @@ proof fn seeing_and_a_pop_keep_what_waits(seen: Seq<bool>, before: Seq<SortId>, 
 @*/
 
 impl Symbol {
-    /// Whether these say the same, field by field, as the derived `PartialEq` has it.
     fn same(&self, other: &Symbol) -> bool /*@ named same @*/
     /*@
         ensures
@@ -3675,10 +3584,7 @@ impl Symbol {
     }
 }
 
-/// Whether two lists hold one list of sorts.
-/// What can be asked whether it is another: an id of an arena, which is no more than its number.
 trait OneOf: Sized {
-    /// Whether this is that one.
     fn is_one_with(&self, other: &Self) -> bool /*@ named same @*/
     /*@
         ensures
@@ -3704,7 +3610,6 @@ impl OneOf for TermId {
     }
 }
 
-/// Whether two lists of ids are one list.
 fn same_list<T: OneOf>(one: &[T], other: &[T]) -> bool /*@ named same @*/
 /*@
     ensures
@@ -3737,7 +3642,6 @@ fn same_list<T: OneOf>(one: &[T], other: &[T]) -> bool /*@ named same @*/
 }
 
 impl Terms {
-    /// An arena that holds Bool, Int, `true` and `false`, under the ids the constants above give them.
     fn starting(limits: WalkLimits) -> Self /*@ named fresh @*/
     /*@
         requires
@@ -3812,17 +3716,14 @@ impl Terms {
         fresh
     }
 
-    /// All the levels a walk over a term may go down.
     pub fn depth(&self) -> DepthLeft {
         DepthLeft::of(self.limits.recursion)
     }
 
-    /// How many monomials a polynomial of a proof step may have.
     pub fn monomials(&self) -> Limit<Count> {
         self.limits.monomials
     }
 
-    /// Whether a map in this arena is keyed by this sort, which it can be only if this sort is a key.
     pub fn keys_a_map(&self, sort: SortId) -> bool /*@ named keys @*/
     /*@
         requires
@@ -3860,8 +3761,6 @@ impl Terms {
         false
     }
 
-    // ---- reading a term ----
-
     fn entry(&self, term: TermId) -> Result<&Entry, TermError> /*@ named found @*/
     /*@
         requires
@@ -3878,7 +3777,6 @@ impl Terms {
         }
     }
 
-    /// What a term is.
     pub fn node(&self, term: TermId) -> Result<&Node, TermError> /*@ named read @*/
     /*@
         requires
@@ -3901,7 +3799,6 @@ impl Terms {
         Ok(&entry.node)
     }
 
-    /// A term's sort.
     pub fn sort_of(&self, term: TermId) -> Result<SortId, TermError> /*@ named read @*/
     /*@
         requires
@@ -3917,7 +3814,6 @@ impl Terms {
         Ok(entry.sort)
     }
 
-    /// A term's free variables, sorted.
     pub fn free_vars(&self, term: TermId) -> Result<&[TermId], TermError> /*@ named read @*/
     /*@
         requires
@@ -3938,7 +3834,6 @@ impl Terms {
         Ok(entry.free.as_slice())
     }
 
-    /// Whether this variable is free in this term.
     pub fn is_free_in(&self, var: TermId, term: TermId) -> Result<bool, TermError> /*@ named read @*/
     /*@
         requires
@@ -3993,7 +3888,6 @@ impl Terms {
         Ok(false)
     }
 
-    /// The arguments of `term` if it is this operator.
     pub fn op_args(&self, term: TermId, op: Op) -> Result<Option<&[TermId]>, TermError> /*@ named read @*/
     /*@
         requires
@@ -4018,7 +3912,6 @@ impl Terms {
         }
     }
 
-    /// The two sides of `term` if it is an equality.
     pub fn eq_sides(&self, term: TermId) -> Result<Option<(TermId, TermId)>, TermError> /*@ named read @*/
     /*@
         requires
@@ -4042,7 +3935,6 @@ impl Terms {
         Ok(Some((*left, *right)))
     }
 
-    /// The term under a `not`, if `term` is one.
     pub fn negated(&self, term: TermId) -> Result<Option<TermId>, TermError> /*@ named read @*/
     /*@
         requires
@@ -4065,9 +3957,6 @@ impl Terms {
         Ok(Some(*under))
     }
 
-    // ---- building a term ----
-
-    /// The term for this node, which is new or the one already held.
     fn intern(&mut self, node: Node, sort: SortId, free: Vec<TermId>, nodes: u64) -> TermId /*@ named id @*/
     /*@
         requires
@@ -4145,7 +4034,6 @@ impl Terms {
         id
     }
 
-    /// The nodes of a term over these parts, written out in full, if a term that size may exist.
     fn nodes_over(&self, parts: &[TermId]) -> Result<u64, TermError> /*@ named count @*/
     /*@
         requires
@@ -4172,7 +4060,6 @@ impl Terms {
         Ok(nodes)
     }
 
-    /// The free variables of terms taken together, sorted.
     fn free_of(&self, terms: &[TermId]) -> Result<Vec<TermId>, TermError> /*@ named out @*/
     /*@
         requires
@@ -4256,7 +4143,6 @@ impl Terms {
         Ok(free)
     }
 
-    /// `true` or `false`.
     pub fn truth(&self, value: bool) -> TermId /*@ named made @*/
     /*@
         requires
@@ -4269,7 +4155,6 @@ impl Terms {
         if value { TRUE } else { FALSE }
     }
 
-    /// An integer literal.
     pub fn int(&mut self, value: i128) -> TermId /*@ named made @*/
     /*@
         requires
@@ -4291,7 +4176,6 @@ impl Terms {
         self.intern(Node::Int(value), INT, free, 1)
     }
 
-    /// An operator applied to its arguments, if their sorts fit it.
     pub fn op(&mut self, op: Op, args: Vec<TermId>) -> Result<TermId, TermError> /*@ named made @*/
     /*@
         requires
@@ -4514,7 +4398,6 @@ impl Terms {
         }
     }
 
-    /// What a sort is.
     pub fn sort_node(&self, sort: SortId) -> Result<&SortNode, TermError> /*@ named read @*/
     /*@
         ensures
@@ -4529,7 +4412,6 @@ impl Terms {
         }
     }
 
-    /// `not`, a common enough case to save a call's vector.
     pub fn not(&mut self, term: TermId) -> Result<TermId, TermError> /*@ named made @*/
     /*@
         requires
@@ -4545,7 +4427,6 @@ impl Terms {
         self.op(Op::Not, args)
     }
 
-    /// `=`, likewise.
     pub fn equals(&mut self, left: TermId, right: TermId) -> Result<TermId, TermError> /*@ named made @*/
     /*@
         requires
@@ -4561,7 +4442,6 @@ impl Terms {
         self.op(Op::Eq, args)
     }
 
-    /// What a declared name is.
     pub fn symbol(&self, name: NameId) -> Option<&Symbol> /*@ named found @*/
     /*@
         ensures
@@ -4574,7 +4454,6 @@ impl Terms {
         self.symbols.get(&name)
     }
 
-    /// The constructors of a datatype, in their declared order.
     pub fn constructors_of(&self, datatype: SortId) -> Option<&[NameId]> /*@ named found @*/
     /*@
         ensures
@@ -4590,7 +4469,6 @@ impl Terms {
         }
     }
 
-    /// A declared name applied to its arguments, if their sorts fit it.
     pub fn call(&mut self, symbol: NameId, args: Vec<TermId>) -> Result<TermId, TermError> /*@ named made @*/
     /*@
         requires
@@ -4691,7 +4569,6 @@ impl Terms {
         Ok(())
     }
 
-    /// A list of these ids.
     pub fn list_of(ids: &[TermId]) -> Vec<TermId> /*@ named out @*/
     /*@ ensures out@ == ids@, @*/ {
         let mut out = Vec::new();
@@ -4712,7 +4589,6 @@ impl Terms {
         out
     }
 
-    /// Whether a datatype value was built by this constructor.
     pub fn is_built_by(&mut self, constructor: NameId, of: TermId) -> Result<TermId, TermError> /*@ named made @*/
     /*@
         requires
@@ -4774,7 +4650,6 @@ impl Terms {
         Ok(self.intern(Node::Is { constructor, of }, BOOL, free, nodes))
     }
 
-    /// A quantified formula over distinct variables.
     pub fn quantified(&mut self, quantifier: Quantifier, vars: Vec<TermId>, body: TermId) -> Result<TermId, TermError> /*@ named made @*/
     /*@
         requires
@@ -5002,7 +4877,6 @@ impl Terms {
         Ok(self.intern(node, BOOL, free, nodes))
     }
 
-    /// A name for a term, standing for its value.
     pub fn purified(&mut self, of: TermId) -> Result<TermId, TermError> /*@ named made @*/
     /*@
         requires
@@ -5041,7 +4915,6 @@ impl Terms {
         Ok(self.intern(Node::Purified { of }, sort, free, nodes))
     }
 
-    /// The `index`th witness of a closed `forall` being false.
     pub fn witness(&mut self, of: TermId, index: usize) -> Result<TermId, TermError> /*@ named made @*/
     /*@
         requires
@@ -5091,7 +4964,6 @@ impl Terms {
         @*/
         let free: Vec<TermId> = Vec::new();
         /*@ proof { assert(free@ =~= seq![]); } @*/
-        // A witness stands for one value, and no walk goes on into what it witnesses.
         Ok(self.intern(Node::Witness { of, index }, sort, free, 1))
     }
 
@@ -5284,10 +5156,6 @@ impl Terms {
     }
     @*/
 
-    /// `term` with each free occurrence of a variable in `map` replaced by what `map` gives it. Under a
-    /// binder, a variable it binds is not free and stays. A replacement that would put one of its free
-    /// variables under a binder of that variable is refused, not renamed around: a proof step's meaning
-    /// is what it says, and no solver's proof has needed this.
     pub fn substitute(
         &mut self,
         term: TermId,
@@ -5339,7 +5207,6 @@ impl Terms {
         if let Some(done) = seen.get(&term) {
             return Ok(*done);
         }
-        // A term with none of these variables free comes back as it is.
         let free = self.free_vars(term)?;
         let mut any = false;
         let mut at: usize = 0;
@@ -5384,7 +5251,6 @@ impl Terms {
             assert(self.tm(term) == self.lift(node));
         }
         @*/
-        // What a head over a list of parts has of them, substituted.
         let mut changed: Vec<TermId> = Vec::new();
         if let Node::Op { args, .. } | Node::Call { args, .. } = &node {
             /*@ let ghost ts = start.tms(args@); @*/
@@ -5596,7 +5462,6 @@ impl Terms {
                 }
                 @*/
                 let mut inner_seen = BTreeMap::new();
-                // What is below a binder sees another map, so what it found can't be kept for above.
                 let body_changed = self.substitute_in(
                     body,
                     &inner,
@@ -5623,7 +5488,6 @@ impl Terms {
                 /*@ proof { mid.lemma_memo_grows(&*self, seen@, sigma); } @*/
                 rebuilt
             }
-            // A witness is closed, so the check above has already returned it.
             Node::Witness { .. } => term,
         };
         /*@
@@ -8653,7 +8517,6 @@ impl Terms {
     }
     @*/
 
-    /// The id of a name, the same each time it is asked for.
     pub fn name(&mut self, text: &str) -> NameId /*@ named id @*/
     /*@
         requires
@@ -8709,7 +8572,6 @@ impl Terms {
         id
     }
 
-    /// The id of a name, if anything has used it.
     pub fn known_name(&self, text: &str) -> Option<NameId> /*@ named id @*/
     /*@
         requires
@@ -8738,7 +8600,6 @@ impl Terms {
         id
     }
 
-    /// The id of a sort, the same each time it is asked for.
     pub fn sort(&mut self, node: SortNode) -> SortId /*@ named id @*/
     /*@
         requires
@@ -8787,8 +8648,6 @@ impl Terms {
         id
     }
 
-    /// Declares a sort, or finds the one this name already declared. A declared sort and a datatype of
-    /// one name are two different sorts, so the second to arrive is refused.
     pub fn declare_sort(&mut self, name: &str) -> Result<SortId, TermError> /*@ named sort @*/
     /*@
         requires
@@ -8836,7 +8695,6 @@ impl Terms {
         Ok(sort)
     }
 
-    /// The sort a name declared, whichever kind it is.
     pub fn named_sort(&self, name: &str) -> Result<SortId, TermError> /*@ named sort @*/
     /*@
         requires
@@ -8889,8 +8747,6 @@ impl Terms {
         found
     }
 
-    /// Declares a function, or a constant when it takes no parameters. Declaring one name twice the
-    /// same way is one declaration, since a lemma's question can declare what this one does.
     pub fn declare_function(&mut self, name: &str, params: Vec<SortId>, result: SortId) -> Result<NameId, TermError> /*@ named id @*/
     /*@
         requires
@@ -8972,8 +8828,6 @@ impl Terms {
         Ok(())
     }
 
-    /// Declares a datatype by its constructors. The caller has made its sort with `datatype_sort`, so
-    /// that a constructor's fields can name it.
     pub fn declare_datatype(
         &mut self,
         datatype: SortId,
@@ -9180,8 +9034,6 @@ impl Terms {
         Ok(())
     }
 
-    /// Refuses a datatype that says one name twice, or that has no finite value. A declaration equal to
-    /// one already held comes through here too, so what a lemma's question declares is held to this.
     fn refuse_bad_shape(&self, datatype: SortId, constructors: &[ConstructorDeclaration]) -> Result<(), TermError> /*@ named shape @*/
     /*@
         requires
@@ -9262,8 +9114,6 @@ impl Terms {
         }
     }
 
-    /// Whether a sort has a value that doesn't first need one of this datatype. Every datatype already
-    /// declared has a finite value, and a map has a value if its elements do.
     fn has_a_value_without(&self, datatype: SortId, sort: SortId) -> Result<bool, TermError> /*@ named has @*/
     /*@
         requires
@@ -9299,8 +9149,6 @@ impl Terms {
         }
     }
 
-    /// The sort of a map, if its keys can hold no map, however deep. A datatype still being declared
-    /// counts as holding one: it names this map among its own fields.
     pub fn array_sort(&mut self, index: SortId, element: SortId) -> Result<SortId, TermError> /*@ named sort @*/
     /*@
         requires
@@ -9479,7 +9327,6 @@ impl Terms {
         Ok(made)
     }
 
-    /// The sort of a datatype, before its constructors are declared.
     pub fn datatype_sort(&mut self, name: &str) -> Result<SortId, TermError> /*@ named sort @*/
     /*@
         requires
@@ -9523,7 +9370,6 @@ impl Terms {
         Ok(sort)
     }
 
-    /// A variable. One name and sort is one variable, wherever it is written.
     pub fn var(&mut self, name: &str, sort: SortId) -> TermId /*@ named id @*/
     /*@
         requires
@@ -9632,7 +9478,6 @@ impl Default for Terms {
 /*@ verus! { @*/
 
 impl Terms {
-    /// An arena that holds Bool, Int, `true` and `false`, under the ids the constants above give them.
     pub fn new() -> Self /*@ named fresh @*/
     /*@
         requires
@@ -9649,7 +9494,6 @@ impl Terms {
         })
     }
 
-    /// The text of a name.
     pub fn name_text(&self, name: NameId) -> Option<&str> /*@ named text @*/
     /*@
         ensures

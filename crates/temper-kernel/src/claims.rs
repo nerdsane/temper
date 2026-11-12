@@ -544,10 +544,10 @@ fn door_name_of(set: &[u8], id: &[u8]) -> Vec<u8> /*@ named name @*/
 
 /*@ } @*/
 
-/// Whether an actor of this bare name is the one this record's id names: by the root's id, or by what the door calls it.
+/// Whether an actor of this name is the one this record's id names: only the door's name for it (DST findings 171).
 pub(crate) fn is_actor_of(me: &str, app: &App, record: &Name, id: &OpaqueId) -> bool {
     let (set, root) = root_of(app, record, id);
-    me == root.as_str() || me == name_at_the_door(set, root.as_str())
+    me == name_at_the_door(set, root.as_str())
 }
 
 /// The bare name a send reaches this record's actor by: what the door names for its type and id, as a node is asked,

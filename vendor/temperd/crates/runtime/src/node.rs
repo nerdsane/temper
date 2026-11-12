@@ -17,15 +17,18 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::time::Duration;
 use temperd_execution::Config;
 use temperd_execution::actor::Actor;
+use temperd_execution::core::View;
+use temperd_execution::facts::{self, NodeReads};
 use temperd_messaging::SendError;
 use temperd_messaging::retry::send_with_budget;
 use temperd_ownership::store::{ObjectStore, Operation, Response};
-use temperd_ownership::{Now, Owner, Process, actor_prefix, is_shortened, named_in, owner_key};
+use temperd_ownership::{Now, Process};
 use temperd_s3::{Bucket, PlainSettings};
 use temperd_storage::names::{Listed, Listing};
 use tokio::runtime::Handle;
 
-use crate::{Event, MessagingOptions, Options, Runtime, Threads, Tls, spawn};
+use crate::{Event, Failure, MessagingOptions, Options, Runtime, Threads, Tls, spawn};
+use temperd_execution::FailureKind;
 
 /// How long one ask waits, its goes again included, and how long past that its caller waits to hear so: the budget its
 /// send goes with, defined beside that send in `temperd_messaging::retry`, so there is one of each.
@@ -77,27 +80,9 @@ pub enum Asked {
     MayHaveRun,
 }
 
-/// What is open on one actor of a node, as its execution says.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct OpenWork {
-    /// The messages running or held behind their check.
-    pub messages: Vec<u64>,
-    /// A run with no caller is running or held.
-    pub no_caller: bool,
-}
-
-/// How an actor stands in the store, as far as an older life of its holder goes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Standing {
-    /// No owner record names a holder, so it was handed off clean.
-    Clean,
-    /// This life holds it, and its first snapshot is stored.
-    Stored,
-    /// This life holds it, and its first snapshot is on its way.
-    Claimed,
-    /// A holder other than this life is named, or the store did not say.
-    Older,
-}
+/// What is open on one actor of a node, and how an actor stands in the store: the node's facts, whose rules are
+/// `temperd_execution::facts`'s (v2's own patch, decision 188).
+pub use temperd_execution::facts::{OpenWork, Standing};
 
 /// The path of this under that directory, for what a program keeps beside its node.
 #[must_use]
@@ -148,6 +133,68 @@ pub struct Confirmed {
     pub actor: String,
     pub epoch: u64,
 }
+
+/// What a failure of a start or of its store came to, as a node's program may read it: the store's own kind, and what
+/// it said.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StartFailed {
+    pub kind: FailedAs,
+    pub said: String,
+}
+
+/// Which kind of failure it was: a stored file that does not read as one, a disk that refused, or anything else.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FailedAs {
+    FileUnreadable,
+    DiskRefused,
+    Other,
+}
+
+impl StartFailed {
+    fn of(failure: &Failure) -> Self {
+        let kind = match failure.kind {
+            FailureKind::FileUnreadable => FailedAs::FileUnreadable,
+            FailureKind::DiskRefused => FailedAs::DiskRefused,
+            FailureKind::Other => FailedAs::Other,
+        };
+        Self {
+            kind,
+            said: failure.said.clone(),
+        }
+    }
+}
+
+/// How one start of an actor on this node ended, as a node's program hears it: what its activation hook said, or why
+/// there is no instance, or that the store gave up on it under that epoch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StartHeard {
+    Ended {
+        actor: String,
+        epoch: u64,
+        ended: Result<Vec<u8>, StartFailed>,
+    },
+    StoreFailed {
+        actor: String,
+        epoch: u64,
+        reason: StartFailed,
+    },
+    /// This node holds the actor no more: it closed its activation under this epoch, or handed it to another node,
+    /// which the runtime tells with no epoch.
+    Unloaded { actor: String, epoch: Option<u64> },
+}
+
+/// How this node holds one actor it has a place for, as its program may read it of the runtime's view: the epoch of
+/// its activation here if it has one, whether that activation serves, and whether its activation hook is running.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActorHeld {
+    pub actor: String,
+    pub epoch: Option<u64>,
+    pub serving: bool,
+    pub in_its_hook: bool,
+}
+
+/// Who hears how each start ended and each unload, handed to the node as it starts, so none goes before it can hear.
+type StartHearing = Arc<Mutex<Option<Box<dyn FnMut(StartHeard) + Send>>>>;
 
 /// What a node's work off any handler is told.
 enum Told {
@@ -205,7 +252,17 @@ struct Running<A: Actor> {
 
 /// A node that stopped holds nothing and never will again, so its process goes, for whatever
 /// restarts it to start a new one.
-fn hear_events(events: &Receiver<Event>, waiting: &Waiting, telling: &Telling) {
+fn hear_events(
+    events: &Receiver<Event>,
+    waiting: &Waiting,
+    telling: &Telling,
+    starts: &StartHearing,
+) {
+    let tell_start = |heard: StartHeard| {
+        if let Some(hear) = held(starts).as_mut() {
+            hear(heard);
+        }
+    };
     while let Ok(event) = events.recv() {
         match event {
             Event::Confirmed { actor, epoch } => {
@@ -228,17 +285,38 @@ fn hear_events(events: &Receiver<Event>, waiting: &Waiting, telling: &Telling) {
                 eprintln!("node: stopped: {reason}");
                 std::process::exit(1);
             }
-            Event::StoreFailed { actor, reason } => {
+            Event::StoreFailed {
+                actor,
+                epoch,
+                reason,
+            } => {
                 eprintln!("node: the store gave up on {actor}: {reason}");
+                tell_start(StartHeard::StoreFailed {
+                    actor,
+                    epoch,
+                    reason: StartFailed::of(&reason),
+                });
             }
             Event::StartEnded {
                 actor,
-                ended: Err(why),
-                ..
-            } => eprintln!("node: the start of {actor} failed: {why}"),
-            Event::StartEnded { .. }
-            | Event::LeaseReady
-            | Event::HandedOff(_)
+                epoch,
+                ended,
+            } => {
+                if let Err(why) = &ended {
+                    eprintln!("node: the start of {actor} failed: {why}");
+                }
+                tell_start(StartHeard::Ended {
+                    actor,
+                    epoch,
+                    ended: ended.map_err(|failure| StartFailed::of(&failure)),
+                });
+            }
+            Event::HandedOff(actor) => tell_start(StartHeard::Unloaded { actor, epoch: None }),
+            Event::Unloaded { actor, epoch } => tell_start(StartHeard::Unloaded {
+                actor,
+                epoch: Some(epoch),
+            }),
+            Event::LeaseReady
             | Event::Reply { .. }
             | Event::Refuse { .. }
             | Event::Deliver { .. }
@@ -274,6 +352,17 @@ impl<A: Actor> Node<A> {
     /// A node on a real S3 bucket as its store and real disk, whose actors' code starts with `given`. Each start is
     /// a new boot of its node, by the clock.
     pub fn start(settings: NodeSettings, given: A::Given) -> io::Result<Self> {
+        Self::start_hearing(settings, given, None)
+    }
+
+    /// The same, with `hear` told how each start of an actor on this node ends, and each unload, from the node's first
+    /// start on. It runs on the thread that hears the runtime's events, so it must neither wait nor panic: a wait holds
+    /// every event behind it, and a panic ends that thread.
+    pub fn start_hearing(
+        settings: NodeSettings,
+        given: A::Given,
+        hear: Option<Box<dyn FnMut(StartHeard) + Send>>,
+    ) -> io::Result<Self> {
         say_open_files();
         let mut execution = Config::of_a_node();
         execution.timers.scan_ms = settings.scan_ms;
@@ -317,9 +406,10 @@ impl<A: Actor> Node<A> {
             .ok_or_else(|| io::Error::other("a new node's events were taken"))?;
         let waiting = Waiting::default();
         let telling = Telling::default();
+        let ended: StartHearing = Arc::new(Mutex::new(hear));
         let (hearing, tells) = (waiting.clone(), telling.clone());
         spawn::thread("node-events".to_owned(), move || {
-            hear_events(&events, &hearing, &tells);
+            hear_events(&events, &hearing, &tells, &ended);
         })?;
         Ok(Self(Arc::new(Running {
             runtime: Mutex::new(runtime),
@@ -367,6 +457,27 @@ impl<A: Actor> Node<A> {
             with_files.insert(actor.to_owned());
         }
         Some(any)
+    }
+
+    /// How this node holds each actor its runtime has a place for now, as the runtime's views say, or nothing if the
+    /// runtime did not say within an ask's time: which is not that it holds none.
+    #[must_use]
+    pub fn actors_held(&self) -> Option<Vec<ActorHeld>> {
+        let hears = held(&self.0.runtime).look();
+        let views = hears
+            .recv_timeout(Duration::from_millis(ASK_WITHIN_MS))
+            .ok()?;
+        Some(
+            views
+                .into_iter()
+                .map(|(actor, view)| ActorHeld {
+                    actor,
+                    epoch: view.epoch(),
+                    serving: view.serving(),
+                    in_its_hook: view.in_its_hook(),
+                })
+                .collect(),
+        )
     }
 
     /// Runs `work` off any handler, on a thread of its own, one call at a time: with each commit this node confirms
@@ -480,116 +591,26 @@ impl<A: Actor> Node<A> {
     /// What is open on this actor now.
     #[must_use]
     pub fn open_work(&self, actor: &str) -> OpenWork {
-        self.view_of(actor).map_or_else(OpenWork::default, |view| {
-            let held_with_a_caller = view.tickets.len();
-            OpenWork {
-                messages: view.running.into_iter().chain(view.tickets).collect(),
-                no_caller: view.running_timer || view.held > held_with_a_caller,
-            }
-        })
+        facts::open_work(self, actor)
     }
 
     /// The actors this node holds whose names start with this.
     #[must_use]
     pub fn held_under(&self, start: &str) -> Vec<String> {
-        let views = self.views();
-        views
-            .into_keys()
-            .filter(|actor| actor.starts_with(start))
-            .collect()
+        facts::held_under(self, start)
     }
 
     /// The actors the store has an owner record for, whose names start with this. A listing that failed
     /// names none, and so settles nothing for whoever asked it to wait for them: see [`Self::standing`].
     #[must_use]
     pub fn stored_under(&self, start: &str) -> Vec<String> {
-        let keys = self.listed(&actor_prefix(start));
-        let records = keys.iter().filter_map(|key| {
-            let segment = key.strip_prefix("actors/")?.strip_suffix("/owner.json")?;
-            Some((key, segment))
-        });
-        // A shortened segment names its actor by a digest, so its record is read for the name it holds. A read that
-        // said nothing names none, as a listing that failed does.
-        records
-            .filter_map(|(key, segment)| {
-                if !is_shortened(segment) {
-                    return Some(segment.to_owned());
-                }
-                match self.of_store(Operation::get(key.clone()))? {
-                    Response::Found { bytes, .. } => named_in(segment, &bytes),
-                    _ => None,
-                }
-            })
-            .collect()
+        facts::stored_under(self, start)
     }
 
     /// How this actor stands in the store. A read that said nothing reads as a holder still to be claimed.
     #[must_use]
     pub fn standing(&self, actor: &str) -> Standing {
-        let asked = self.of_store(Operation::get(owner_key(actor)));
-        let Some(read) = asked.map(Response::object::<Owner>) else {
-            return Standing::Older;
-        };
-        let owner = match read {
-            Ok(Some((owner, _))) => owner,
-            Ok(None) => return Standing::Clean,
-            Err(_) => return Standing::Older,
-        };
-        if owner.holder.is_none() {
-            return Standing::Clean;
-        }
-        let holds = self.view_of(actor).and_then(|view| view.activation);
-        if !holds.is_some_and(|held| held.epoch == owner.epoch) {
-            return Standing::Older;
-        }
-        let epoch_files = format!("{}/e{}/", actor_prefix(actor), owner.epoch);
-        if self
-            .listed(&epoch_files)
-            .iter()
-            .any(|key| key.ends_with(".snapshot"))
-        {
-            Standing::Stored
-        } else {
-            Standing::Claimed
-        }
-    }
-
-    fn views(&self) -> BTreeMap<String, temperd_execution::core::View> {
-        let hears = held(&self.0.runtime).look();
-        hears
-            .recv_timeout(Duration::from_millis(ASK_WITHIN_MS))
-            .unwrap_or_default()
-    }
-
-    fn view_of(&self, actor: &str) -> Option<temperd_execution::core::View> {
-        self.views().remove(actor)
-    }
-
-    fn of_store(&self, operation: Operation) -> Option<Response> {
-        let hears = held(&self.0.runtime).of_store(operation);
-        hears
-            .recv_timeout(Duration::from_millis(ASK_WITHIN_MS))
-            .ok()
-    }
-
-    /// Every key under this, page by page, as far as the store answers.
-    fn listed(&self, prefix: &str) -> Vec<String> {
-        let mut keys = Vec::new();
-        let mut token = None;
-        loop {
-            let asked = Operation::List {
-                prefix: prefix.to_owned(),
-                token: token.take(),
-            };
-            let Some(Response::Listed { keys: page, next }) = self.of_store(asked) else {
-                return keys;
-            };
-            keys.extend(page);
-            match next {
-                Some(more) => token = Some(more),
-                None => return keys,
-            }
-        }
+        facts::standing(self, actor)
     }
 
     /// This node's wall clock, in milliseconds.
@@ -601,6 +622,32 @@ impl<A: Actor> Node<A> {
     /// Ends this long from now.
     pub fn wait_ms(ms: u64) {
         std::thread::sleep(Duration::from_millis(ms));
+    }
+}
+
+/// What this node's facts read of it, each asked of its runtime and waited on for as long as an ask is: its clock, its
+/// execution's views and its store (`temperd_execution::facts`).
+impl<A: Actor> NodeReads for Node<A> {
+    fn now_ms(&self) -> u64 {
+        Now::sample().wall_ms
+    }
+
+    fn view_of(&self, actor: &str) -> Option<View> {
+        self.views().remove(actor)
+    }
+
+    fn views(&self) -> BTreeMap<String, View> {
+        let hears = held(&self.0.runtime).look();
+        hears
+            .recv_timeout(Duration::from_millis(ASK_WITHIN_MS))
+            .unwrap_or_default()
+    }
+
+    fn of_store(&self, operation: Operation) -> Option<Response> {
+        let hears = held(&self.0.runtime).of_store(operation);
+        hears
+            .recv_timeout(Duration::from_millis(ASK_WITHIN_MS))
+            .ok()
     }
 }
 

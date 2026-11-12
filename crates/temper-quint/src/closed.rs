@@ -1,8 +1,4 @@
-//! The closed operators (S-IR-02): the skin lowers these and refuses every other, and the library file lists
-//! exactly these, which `checks/49-quint-skin` holds.
-
-/// Quint's own names for what the skin lowers, and the library's.
-pub const OPERATORS: [&str; 83] = [
+pub const OPERATORS: [&str; 85] = [
     "and",
     "or",
     "not",
@@ -65,6 +61,8 @@ pub const OPERATORS: [&str; 83] = [
     "child_id",
     "person_of",
     "acting_for",
+    "own_id",
+    "sender",
     "created_at",
     "updated_at",
     "cron_next",
@@ -88,10 +86,10 @@ pub const OPERATORS: [&str; 83] = [
     "utc_weekday",
 ];
 
-/// More of the library's: the causes left, and the forms of guards and rules.
-pub const FORMS: [&str; 9] = [
+pub const FORMS: [&str; 10] = [
     "by_module_answer",
     "by_effect_answer",
+    "minted_id",
     "require",
     "rule",
     "rule_proved",
@@ -101,7 +99,6 @@ pub const FORMS: [&str; 9] = [
     "policy_rule",
 ];
 
-/// Library definitions only the generated part may call.
 pub const WRAPPER_ONLY: [&str; 9] = [
     "children_of",
     "written_over",
@@ -114,7 +111,6 @@ pub const WRAPPER_ONLY: [&str; 9] = [
     "wrapper_foreign_ids",
 ];
 
-/// Is this one of the library's or Quint's operators the skin lowers?
 pub fn is_closed(name: &str) -> bool {
     OPERATORS.contains(&name) || FORMS.contains(&name)
 }

@@ -1,12 +1,3 @@
-//! What the policy sheet reads of an app's effects, follow-ons and expressions (S-POLICY-08). Like the loader's
-//! checks, these only read the IR's typed lists, computing no next record and no obligation.
-//!
-//! What this can't see: a personal value that reached a door by a way other than a read of its field in the request
-//! itself or in a calling module's input: a pure module's answer taken by a later move, or a copy in a field not marked
-//! personal. S-LOG-08 refuses both at admission, so what passes that leaves only these reads. A whole table read, as
-//! a request that names one and a bound row of it, counts as every personal field of the type, so this errs towards
-//! showing a flow.
-
 use alloc::collections::BTreeSet;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -18,43 +9,33 @@ use temper_ir::kinds::module::ModuleForm;
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::values::{Name, Value};
 
-/// Where a move leaves a status field.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StatusAfter {
-    /// One of these, whichever way the move goes.
     OneOf(BTreeSet<Name>),
-    /// Whatever the move computes, which a reader of the table can't name.
     Computed,
 }
 
-/// A status a move writes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StatusWrite<'a> {
     pub record: &'a Record,
-    /// Is this the record the move is on? Otherwise it is a child of its entity group.
     pub own_record: bool,
-    /// Does the move make this record here?
     pub spawned: bool,
     pub after: StatusAfter,
 }
 
-/// A personal value a move hands to a door.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PersonalFlow<'a> {
     pub action: &'a Name,
     pub record: &'a Name,
     pub field: &'a Name,
     pub destination: &'a Name,
-    /// The calling module it goes through, if it does not go straight there.
     pub through: Option<&'a Name>,
 }
 
-/// Is this field's value personal to someone (S-LOG-08)?
 pub const fn is_personal(field: &Field) -> bool {
     field.personal_to.is_some() || field.elements_owned_by.is_some() || field.third_party.is_some()
 }
 
-/// The status values this expression can come to, when each is one the expression writes out.
 fn statuses_of(value: &Expr) -> StatusAfter {
     let mut found = BTreeSet::new();
     let mut waiting = vec![value];
@@ -75,6 +56,8 @@ fn statuses_of(value: &Expr) -> StatusAfter {
             | Expr::Literal(..)
             | Expr::Bound(..)
             | Expr::This
+            | Expr::OwnId
+            | Expr::Sender
             | Expr::Table(..)
             | Expr::NextTable(..)
             | Expr::Input(..)
@@ -102,7 +85,6 @@ fn statuses_of(value: &Expr) -> StatusAfter {
     StatusAfter::OneOf(found)
 }
 
-/// The status a record of this type has before anything writes one.
 pub fn starting_status(record: &Record) -> StatusAfter {
     match record.field(&record.status).and_then(|field| field.initial.as_ref()) {
         Some(Value::Sum { variant, payload: None }) => StatusAfter::OneOf(BTreeSet::from([variant.clone()])),
@@ -110,8 +92,6 @@ pub fn starting_status(record: &Record) -> StatusAfter {
     }
 }
 
-/// Each status this move writes, on its own record or on a child of its entity group. A move with none on its own
-/// record leaves it where it was.
 pub fn status_writes<'a>(app: &'a App, action: &'a Action) -> Vec<StatusWrite<'a>> {
     let mut writes = Vec::new();
     for effect in &action.effects {
@@ -148,14 +128,12 @@ pub fn status_writes<'a>(app: &'a App, action: &'a Action) -> Vec<StatusWrite<'a
     writes
 }
 
-/// Each personal field of a record type, as what it is read from.
 fn personal_fields_of<'a>(app: &'a App, record: &'a Name) -> Vec<(&'a Name, &'a Name)> {
     let fields = app.record(record).into_iter().flat_map(|record| &record.fields);
     let personal = fields.filter(|field| is_personal(field));
     personal.map(|field| (record, &field.name)).collect()
 }
 
-/// Each personal field this expression reads, by its record type and its name. A record read whole reads them all.
 fn personal_reads<'a>(app: &'a App, action: &'a Action, expr: &'a Expr) -> BTreeSet<(&'a Name, &'a Name)> {
     let mut found = BTreeSet::new();
     let mut waiting = vec![(expr, false)];
@@ -184,8 +162,6 @@ fn personal_reads<'a>(app: &'a App, action: &'a Action, expr: &'a Expr) -> BTree
     found
 }
 
-/// Every flow of a personal value into a door: a read of one in the request of an outside call, or in the input of a
-/// calling module, which counts as reaching each destination the module may call.
 pub fn personal_flows(app: &App) -> Vec<PersonalFlow<'_>> {
     let mut flows = Vec::new();
     for action in &app.actions {
@@ -237,7 +213,6 @@ pub fn personal_flows(app: &App) -> Vec<PersonalFlow<'_>> {
     flows
 }
 
-/// Each input key whose value this expression reads.
 fn inputs_read(expr: &Expr) -> BTreeSet<&Name> {
     let mut found = BTreeSet::new();
     let mut waiting = vec![expr];
@@ -250,7 +225,6 @@ fn inputs_read(expr: &Expr) -> BTreeSet<&Name> {
     found
 }
 
-/// The input keys this move keeps in a personal field, which are what its shape marks personal.
 pub fn personal_inputs<'a>(app: &'a App, action: &'a Action) -> BTreeSet<&'a Name> {
     let personal_in = |record: &Name, field: &Name| {
         let held = app.record(record).and_then(|record| record.field(field));
@@ -277,7 +251,6 @@ pub fn personal_inputs<'a>(app: &'a App, action: &'a Action) -> BTreeSet<&'a Nam
     found
 }
 
-/// Each grant this move asks for, given or taken.
 pub fn grant_changes(action: &Action) -> Vec<&GrantChange> {
     let mut changes = Vec::new();
     for follow_on in &action.follow_ons {

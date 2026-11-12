@@ -17,7 +17,6 @@
 //! by a reading of decision 155: a caller still sending at that moment can still be reset, since waiting on it would
 //! cost what the limit is there to bound. Under the seed's faults more notes are written, and each is then read back
 //! through the listener.
-use std::sync::Arc;
 
 use super::world::{Claims, Issuer, SIGNS_PEOPLE, SampleNode, Stop, Work, World, goes, move_path, ran, sample_bundle};
 use crate::Ending;
@@ -34,7 +33,7 @@ const TURNS: usize = 8;
 
 fn write_of(says: &str) -> String {
     format!(
-        r#"{{"says":"{says}","tag":"t0","billed_to":"a","seen_by":"p","urgency":"Low","sizes":[],"maybe_sizes":[],"labels":[],"weights":[],"place":{{"shelf":"s","slot":"None"}},"due":0,"wait":0,"done":false,"total":"0"}}"#
+        r#"{{"says":"{says}","tag":"t0","billed_to":"a","seen_by":"p","urgency":"Low","sizes":[],"maybe_sizes":[],"labels":[],"weights":[],"place":{{"shelf":"s"}},"due":0,"wait":0,"done":false,"total":"0"}}"#
     )
 }
 
@@ -108,7 +107,7 @@ fn script(world: &mut World<SampleNode>, seed: u64) -> Result<(), Stop> {
     goes(&world.http(&write)?, "a note's first move")?;
     let read = world.get(&format!("/apps/{app}/tdata/{NOTE}('n1')"), Some(&ann));
 
-    let mut door = Doorway::new(seed, busy(), Arc::new(reading));
+    let mut door = Doorway::new(seed, busy(), reading);
     let most = usize::try_from(REQUESTS_AT_ONCE.value().0).map_err(|_| "the listener's limit is no count")?;
     let silent: Vec<u64> = (0..most).map(|_| door.connect()).collect();
     turns(world, &mut door)?;

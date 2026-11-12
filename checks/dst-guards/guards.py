@@ -79,7 +79,11 @@ SEAMS = {
     "temper_io::listen::Connection": "one caller's connection to the listener",
     "temper_io::listen::Turns": "how the listener's work takes its turns, which the run's scheduler gives it",
     "temper_host::program::ProgramSeam": "a node's program's I/O and threads as it starts: its clock, listings, asks, waits, and its long-running parts begun",
+    "temper_api::shell::ShellsNode": "what a node's shell meets of its node while it answers one request: its clock, a nonce, waits, asks through its door and past it, its vault, the verdicts admission wrote",
+    "temperd_execution::facts::NodeReads": "what a node's pointer turn reads of its own node: its clock, what its execution holds, and its store's answer to a read; the rules over them are temperd_execution::facts'",
 }
+# Traits `copies` counts as production's although production implements them only over a type parameter (see copies()).
+READ_OVER_A_PARAMETER = {"NodeFacts", "NodeReads"}
 # The files of temper-sim that may implement the kernel's traits: the assertion library's doctored machines, each
 # breaking one property so that the library shows it can fail (the determinism linter's SAMPLE_FOLDERS name it too).
 SAMPLES = ("crates/temper-sim/src/assertions/report.rs", "crates/temper-scenarios/src/sample.rs", "scenarios/sim/foundation/",
@@ -120,7 +124,8 @@ PHASE_KINDS = {"quiet", "faults-end", "end-seeded-faults", "no-faults", "kinds-p
 # The run options that can thin a run's faults or turn them off. Under the suite any touch of one is a phase site: a field
 # written by name or by shorthand, read, set, set by `op=`, or called on (`.rates.push(..)`), and any call that names one
 # (`mem::take(&mut o.faults)`). A storm that keeps the simulator's own faults writes none (`..Options::default()`).
-FAULT_FIELDS = {"faults", "rates", "plant", "plant_illegal_steps", "work_between_faults", "cut_shapes"}
+FAULT_FIELDS = {"faults", "rates", "plant", "plant_illegal_steps", "work_between_faults", "cut_shapes",
+                "bucket_cuts_take_a_minority"}
 
 
 def fail(message):
@@ -514,6 +519,11 @@ def copies(tree):
         for name, shape, size, _, _ in functions_of(toks):
             if size >= SHORTEST_COPY:
                 prod_bodies.setdefault(shape, []).append((path, name))
+    # Traits production implements only over a type parameter, for each side to hand over its own reads, which the
+    # simulator may implement only as a seam: a node's facts are temper_host::pointers::FactsOf over NodeReads, and a
+    # simulator that implemented NodeFacts itself would hold its own copy of the rules (A1-6), so both count as
+    # production's here even though no production impl names a type of its own.
+    implemented |= READ_OVER_A_PARAMETER
     own = set()
     for path in sim_files:
         toks = tokens_of(tree.read(path))
@@ -750,16 +760,43 @@ SUITE_PHASE_FILES = {SUITE_QUIET, SUITE_MBT}
 PHASE_FILE_KINDS = {SUITE_QUIET: None, SUITE_MBT: {"fault-option"}}
 SUITE_ENTRY = f"{SUITE}/mod.rs"
 SUITE_MAY_USE = {"Ending", "Entry", "client", "suite"}
-# What the suite's entry may call after the quiet phase: only what makes the run's end in place.
-AFTER_QUIET = {"err", "failed", "passed", "trace_hash", "Some"}
+# What the suite's entry may call after the quiet phase: the invariants' one look at the run's end, over a snapshot of
+# the world read once (`run.judge.at_the_end(run.snapshot())`), and what makes the run's end in place.
+AFTER_QUIET = {"err", "or_else", "at_the_end", "snapshot", "failed", "passed", "trace_hash", "Some"}
+# The look after the quiet phase takes no step and so is no phase (new-dst-design.md, the lead): it judges an owned
+# snapshot of plain data, never a handle to the simulator or its world. These hold that by the code's shape alone, with
+# nothing taken on trust: the look and the snapshot's reader take their receiver as `&self`, the look takes nothing but a
+# `Snapshot` beside it, and the types it holds (END_LOOK_TYPES, with every suite type, alias or enum they name) take no
+# lifetime, no reference and no pointer, and name none of the simulator's handles, under no second name.
+END_LOOK = "at_the_end"
+SNAPSHOT_READ = "snapshot"
+END_LOOK_TYPES = {"Snapshot", "Judge"}
+SIM_HANDLES = {"World", "Sim", "NodeView", "Observed"}
 # Words the suite may not write at all, whatever shape it is put in: each names a way to reach code past the rules here
 # (another crate name, a second name for a file, code pulled in, macros, code that runs unasked).
 SUITE_REFUSED_WORDS = {"extern", "cfg_attr", "macro_use", "macro_rules", "include", "Drop"}
+# Where a suite run's options may come from: the simulator's defaults, a run as a node is configured, or a storm seed's
+# drawn faults (decision 191 (a)), each a constructor whose body `numbers` pins (RUN_DEFAULTS, and `weight` names).
+SUITE_OPTIONS_FROM = {"default", "as_a_node_runs", "weighted_for_a_storm"}
+# The storm seed's drawn faults are the storm's alone: only storm.rs names that constructor, by any path.
+STORM_DRAW, SUITE_STORM = "weighted_for_a_storm", f"{SUITE}/storm.rs"
+# The suite's one way past production's shell: front.rs, where the shell meets its node and asks through that node's
+# door (`ShellsNode`). Every caller's request goes in at a node's front, so no other suite file asks the kernel itself
+# (the lead, 11 November, after claims-land's finding that a move sent straight to the door skipped the shell's claims).
+SUITE_FRONT = f"{SUITE}/front.rs"
+# mbt.rs replays the model's own kernel steps and sends no caller's request, so it may send to the cluster; it fails on
+# any step answered as only the shell carries on from (NeedsClaims and the like), naming it (the lead, 11 November).
+SUITE_PAST_THE_SHELL = {SUITE_FRONT, SUITE_MBT}
+# The one client's asks, and the simulator's own sends, each of which reaches the kernel without its shell.
+PAST_THE_SHELL_CALLS = {"ask", "ask_to", "ask_once", "send_now"}
+PAST_THE_SHELL_METHODS = {"call", "send"}
 # Words quiet.rs may not write: it holds functions, and no type of its own or method that another file could call.
 QUIET_REFUSED_WORDS = {"impl", "trait"}
-# The entry's whole tail from its quiet call on, token for token: the call, and the run's end made in place.
+# The entry's whole tail from its quiet call on, token for token: the call, the invariants' look at the run's end over a
+# snapshot, and the run's end made in place.
 ENTRY_TAIL = (
-    "quiet::settle(&mut run).err()); match failure { Some(failure) => Ending::failed(failure.trace, "
+    "quiet::settle(&mut run).err()).or_else(|| run.judge.at_the_end(run.snapshot()).err()); "
+    "match failure { Some(failure) => Ending::failed(failure.trace, "
     'format!("transition {}: {}", failure.transition, failure.message),), None => Ending::passed(run.sim.trace_hash()), } }'
 )
 
@@ -810,6 +847,16 @@ def suite_rules(tree, counts):
                             and i + 1 < len(toks) and toks[i + 1][1] == "(")
             if t == "Step" and kind == "id" and i > 0 and (toks[i - 1][1] in ("as", "mod", "struct", "enum", "trait", "type", "fn", "union", "const", "static")):
                 broken.append(f"{path} takes the name Step, which is the harness's, at token {i}")
+            if t == STORM_DRAW and kind == "id" and path != SUITE_STORM:
+                broken.append(f"{path} names {STORM_DRAW}, the storm's own draw of a seed's faults, which only {SUITE_STORM} may, at token {i}")
+            # A run's options come only from the constructors whose bodies are pinned, under the one name `Options`.
+            if t == "Options" and kind == "id":
+                if i + 2 < len(toks) and toks[i + 1][1] == "::" and toks[i + 2][1] not in SUITE_OPTIONS_FROM:
+                    broken.append(f"{path} makes a run's options by Options::{toks[i + 2][1]}, not one of {sorted(SUITE_OPTIONS_FROM)}, at token {i}")
+                if i + 1 < len(toks) and toks[i + 1][1] == "as":
+                    broken.append(f"{path} gives Options a second name, at token {i}")
+                if i > 0 and toks[i - 1][1] == "=" and any(toks[k][1] == "type" for k in range(max(0, i - 6), i)):
+                    broken.append(f"{path} gives Options a second name by a type alias, at token {i}")
             # A raw identifier is the name it spells (`r#Drop` is `Drop`), and would pass every rule here that reads names:
             # the suite writes none.
             if kind == "id" and t.startswith("r#"):
@@ -861,6 +908,28 @@ def suite_rules(tree, counts):
                 end = owner[-1][4] if owner else len(toks) - 1
                 if [t for _, t, _ in toks[at : end + 1]] != tail:
                     broken.append(f"{path}: the entry's tail from its quiet call is not the one shape it may take (ENTRY_TAIL)")
+        if path not in SUITE_PAST_THE_SHELL:
+            # Each `use` statement, whole, to its `;`: one that names the one client and any of its asks, or all of it.
+            uses_at = [i for i, (kind, t, _) in enumerate(toks) if kind == "id" and t == "use"]
+            for start in uses_at:
+                stop = next((k for k in range(start, len(toks)) if toks[k][1] == ";"), len(toks) - 1)
+                names = [toks[k][1] for k in range(start, stop)]
+                if "client" in names and (PAST_THE_SHELL_CALLS & set(names) or "*" in names):
+                    broken.append(f"{path} brings in the one client's asks ({' '.join(names)}), which reach the kernel past "
+                                  f"production's shell and which only {', '.join(sorted(SUITE_PAST_THE_SHELL))} may name")
+            for i in range(len(toks) - 1):
+                kind, t, _ = toks[i]
+                if kind != "id":
+                    continue
+                before = toks[i - 1][1] if i > 0 else ""
+                # The one client's asks by their path (`client::ask_to`), called or taken as a value.
+                by_its_path = t in PAST_THE_SHELL_CALLS and before == "::" and i > 1 and toks[i - 2][1] == "client"
+                # The simulator's own sends, as a method (`sim.call(..)`) or by a path (`Sim::send`, called or a value).
+                a_send = t in PAST_THE_SHELL_METHODS and (before == "." or (before == "::" and i > 1 and toks[i - 2][0] == "id"))
+                if by_its_path or a_send:
+                    broken.append(f"{path} asks the kernel past production's shell ({t}), which only "
+                                  f"{', '.join(sorted(SUITE_PAST_THE_SHELL))} may, at token {i}: a caller's request goes in at a "
+                                  "node's front (front.rs)")
         for i in range(len(toks) - 2):
             t = toks[i][1]
             if t == "super" and toks[i + 1][1] == "::" and toks[i + 2][1] == "super":
@@ -912,8 +981,190 @@ def suite_rules(tree, counts):
             for k in range(close + 1, last):
                 if toks[k][0] == "id" and toks[k + 1][1] == "(" and toks[k][1] not in AFTER_QUIET:
                     broken.append(f"{path}: {toks[k][1]} runs after the quiet phase, where only the run's end may")
+    broken.extend(end_look_rules(tree, suite_files))
     return broken
 
+
+def last_name(toks):
+    """The name a path ends in (`a::b::Trait<T>` is `Trait`): its ids joined by `::`, up to the first other token."""
+    name, k = "", 0
+    while k < len(toks) and toks[k][0] == "id":
+        name = toks[k][1]
+        if k + 1 < len(toks) and toks[k + 1][1] == "::":
+            k += 2
+        else:
+            break
+    return name
+
+
+def end_look_rules(tree, suite_files):
+    """The look after the quiet phase holds no handle that could step the run (END_LOOK): by its functions' receivers and
+    parameters, and by the shape of every type it holds, read through every definition of each name the suite has,
+    behind every trait object of a suite trait to each type that implements it, with nothing outside the suite trusted."""
+    broken = []
+    types, traits, impls, outside_names, outside_globs = {}, set(), [], {}, set()
+    for path in suite_files:
+        toks = tokens_of(tree.read(path))
+        for i in range(len(toks) - 2):
+            t = toks[i][1]
+            # Every function named as the look or the snapshot's reader: `&self`, and for the look at most a `Snapshot`.
+            if t == "fn" and toks[i + 1][1] in (END_LOOK, SNAPSHOT_READ):
+                name = toks[i + 1][1]
+                # The parameter list from `(` to `)`, rustfmt's trailing comma aside; generics before it fit no shape.
+                close = match_close(toks, i + 2, "(", ")") if toks[i + 2][1] == "(" else i + 2
+                params = [x[1] for x in toks[i + 2 : close + 1]]
+                if params[-2:] == [",", ")"]:
+                    params = params[:-2] + [")"]
+                shapes = [["(", "&", "self", ")"]]
+                if name == END_LOOK and len(params) > 4 and toks[i + 6][0] == "id":
+                    seen_as = params[4]
+                    shapes.append(["(", "&", "self", ",", seen_as, ":", "Snapshot", ")"])
+                    shapes.append(["(", "&", "self", ",", seen_as, ":", "&", "Snapshot", ")"])
+                if params not in shapes:
+                    took = " ".join(params)
+                    broken.append(f"{path}: fn {name} takes {took}, where it may take only `&self`" + (", and a Snapshot" if name == END_LOOK else ""))
+            # A second name for a handle of the simulator would pass the type rules below under it.
+            if t in SIM_HANDLES and toks[i][0] == "id" and toks[i + 1][1] == "as":
+                broken.append(f"{path} gives the simulator's {t} a second name, at token {i}")
+            # What a file takes in from outside the suite by `use`: each name, and whether it takes a whole module in.
+            if t == "use" and (i == 0 or toks[i - 1][1] != "::"):
+                j = i + 1
+                root = toks[j][1] if j < len(toks) else ""
+                inside = root in ("super", "self") or (root == "crate" and j + 2 < len(toks) and toks[j + 2][1] == "suite")
+                while j < len(toks) and toks[j][1] != ";":
+                    j += 1
+                if not inside:
+                    for k in range(i + 1, j):
+                        if toks[k][0] == "id" and (toks[k + 1][1] in (",", "}", ";")) and toks[k - 1][1] != "as":
+                            outside_names.setdefault(path, set()).add(toks[k][1])
+                        if toks[k][1] == "as" and toks[k + 1][0] == "id":
+                            outside_names.setdefault(path, set()).add(toks[k + 1][1])
+                        if toks[k][1] == "*":
+                            outside_globs.add(path)
+            # Each type the suite defines, with what its shape holds: its generics and where clause, and its body.
+            if t in ("struct", "enum", "type", "union") and toks[i + 1][0] == "id" and (i == 0 or toks[i - 1][1] != "::"):
+                name = toks[i + 1][1]
+                j = i + 2
+                while j < len(toks) and toks[j][1] not in ("{", "(", ";", "="):
+                    j += 1
+                if j < len(toks) and toks[j][1] == "=":
+                    end = j
+                    while end < len(toks) and toks[end][1] != ";":
+                        end += 1
+                elif j < len(toks) and toks[j][1] in ("{", "("):
+                    end = match_close(toks, j, toks[j][1], "}" if toks[j][1] == "{" else ")")
+                else:
+                    end = j
+                types.setdefault(name, []).append((path, i, toks[i + 2 : end + 1], t))
+            # Each trait the suite defines.
+            if t == "trait" and toks[i + 1][0] == "id":
+                traits.add(toks[i + 1][1])
+    # Every `impl .. for ..` the scenarios' crate compiles, in the suite or out of it, with its generics and its target.
+    every_outside = set().union(*outside_names.values()) if outside_names else set()
+    for path in tree.files(SCENARIO_CODE[0], ".rs") + tree.files(SCENARIO_CODE[1], ".rs"):
+        toks = tokens_of(tree.read(path))
+        for i in range(len(toks) - 1):
+            # A suite trait under a second name would be implemented past the scan below, which reads its name.
+            if toks[i][0] == "id" and toks[i][1] in traits and toks[i + 1][1] == "as":
+                broken.append(f"{path} gives the suite's trait {toks[i][1]} a second name, at token {i}")
+            # The one client the suite uses writes no macro, so no impl comes from code the scan can't read.
+            if path == f"{SCENARIO_CODE[1]}/client.rs" and toks[i][1] == "macro_rules":
+                broken.append(f"{path} defines a macro, which the client the suite uses may not, at token {i}")
+            if toks[i][1] != "impl" or (i > 0 and toks[i - 1][1] == "::"):
+                continue
+            generic = toks[i + 1][1] == "<"
+            j = match_close(toks, i + 1, "<", ">") + 1 if generic else i + 1
+            head = []
+            while j < len(toks) and toks[j][1] not in ("{", ";", "where"):
+                head.append(toks[j])
+                j += 1
+            words = [x[1] for x in head]
+            if "for" in words:
+                at_for = words.index("for")
+                impls.append((path, i, generic, head[:at_for], head[at_for + 1 :]))
+    for root in sorted(END_LOOK_TYPES):
+        if len(types.get(root, [])) != 1:
+            broken.append(f"the look after the quiet phase holds {root}, which the suite must define once, as a type of its own, and defines {len(types.get(root, []))} times")
+    # The walk, from the look's own types to every type of the suite they name, through every definition the suite has
+    # of each name. Behind a `dyn` of the suite's own trait, every type that implements it, which may only be a struct or
+    # enum of the suite, by a plain impl in a suite file; a `dyn` of any other trait is refused.
+    seen_types, seen_traits, todo = set(), set(), sorted(END_LOOK_TYPES)
+    while todo:
+        name = todo.pop()
+        if name in seen_types:
+            continue
+        seen_types.add(name)
+        for path, at, shape, kind_of in types.get(name, []):
+            for k, (kind, t, _) in enumerate(shape):
+                # A lifetime is a token of its own here (`'a`, `'static`, `'_`), as `tokens_of` reads one.
+                if (kind == "p" and t.startswith("'")) or t in ("&", "*"):
+                    broken.append(f"{path}: {name}, which the look after the quiet phase holds, takes a lifetime, a reference or a pointer ({t}) at token {at}")
+                    break
+                if kind == "id" and t in SIM_HANDLES:
+                    broken.append(f"{path}: {name}, which the look after the quiet phase holds, names the simulator's {t} at token {at}")
+                    break
+                # A type parameter, which a use could fill with anything.
+                if k == 0 and t == "<":
+                    broken.append(f"{path}: {name}, which the look after the quiet phase holds, takes a type parameter at token {at}")
+                    break
+                if kind == "id" and t == "dyn":
+                    trait, why = suite_trait_of(shape[k + 1 :], traits, every_outside, bool(outside_globs))
+                    if why:
+                        broken.append(f"{path}: {name}, which the look after the quiet phase holds, holds a dyn {why}, so what it holds can't be read here, at token {at}")
+                        break
+                    if trait not in seen_traits:
+                        seen_traits.add(trait)
+                        for where, i, generic, of, target in impls:
+                            # An impl of a trait by this name, wherever its path starts: the suite's, or one that
+                            # shares its name, which is refused below as well unless it is a plain suite one.
+                            if last_name(of) != trait:
+                                continue
+                            plain = (len(target) >= 1 and all(x[0] == "id" or x[1] == "::" for x in target)
+                                     and target[-1][0] == "id")
+                            named = target[-1][1] if target else ""
+                            # The target is the suite's own type: a path into the suite (super::, self::,
+                            # crate::suite::), or one name its file takes in from nowhere outside the suite.
+                            steps = [x[1] for x in target if x[0] == "id"]
+                            into_suite = (steps[:1] in (["super"], ["self"]) or steps[:2] == ["crate", "suite"]
+                                          if len(steps) > 1 else named not in outside_names.get(where, set()))
+                            plain = plain and into_suite
+                            defined = [d for d in types.get(named, []) if d[3] in ("struct", "enum")]
+                            if not where.startswith(SUITE + "/"):
+                                broken.append(f"{where} implements the suite's {trait}, whose trait objects the look holds, outside the suite, at token {i}")
+                            elif generic:
+                                broken.append(f"{where} implements the suite's {trait} for every type of a kind (a blanket impl), at token {i}")
+                            elif not plain or not defined:
+                                shown = " ".join(x[1] for x in target)
+                                broken.append(f"{where} implements the suite's {trait} for {shown}, which is no struct or enum of the suite, at token {i}")
+                            else:
+                                todo.append(named)
+                    continue
+                if kind == "id" and t in types:
+                    todo.append(t)
+    return broken
+
+
+def suite_trait_of(toks, traits, outside, globbed):
+    """The suite trait a `dyn` names, by its whole path, or why it names none: a path that leaves the suite, a name some
+    suite file takes in from outside (which `self::` or `super::` could reach as well), or one the suite does not
+    define."""
+    path, k = [], 0
+    while k < len(toks) and toks[k][0] == "id":
+        path.append(toks[k][1])
+        if k + 1 < len(toks) and toks[k + 1][1] == "::":
+            k += 2
+        else:
+            break
+    if not path:
+        return "", "with no trait named"
+    name = path[-1]
+    if len(path) > 1 and not (path[0] in ("super", "self") or path[:2] == ["crate", "suite"]):
+        return name, f"{'::'.join(path)}, a trait from outside the suite"
+    if name in outside or globbed:
+        return name, f"{'::'.join(path)}, a name a suite file takes in from outside the suite"
+    if name not in traits:
+        return name, f"{name}, a trait the suite does not define"
+    return name, ""
 
 def run_fault_free(root):
     disk, base = Disk(root), AtBase(root)

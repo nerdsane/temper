@@ -135,6 +135,9 @@ const HOST: &[Rule] = &[
         "temper_egress::effects::status_heard",
         "temperd_execution::FirePace",
         "temperd_execution::actor",
+        // A node's facts (decision 188): the rules temper_host's one NodeFacts runs over a node's reads, which reads
+        // nothing but the `NodeReads` it is handed.
+        "temperd_execution::facts",
         "temperd_messaging::NeverRan",
         "temperd_messaging::SendError",
         "temperd_ownership::Activation",
@@ -208,6 +211,9 @@ const SIMULATOR: &[Rule] = &[
         "temperd_execution::actor::Actor",
         "temperd_execution::core::Execution",
         "temperd_execution::core::View",
+        // A node's facts (decision 188): the rules a node's program runs over its node's reads, which the simulator runs
+        // over its own. They read nothing but the `NodeReads` they are handed.
+        "temperd_execution::facts",
         "temperd_execution::engine",
         "temperd_execution::Firing",
         "temperd_execution::Message",

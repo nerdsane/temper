@@ -22,9 +22,10 @@ use temper_check::loader_checks::{Ceilings, LoaderRefusal, Problem, check_app};
 use temper_check::obligation::aggregate_form;
 use temper_ir::errors::{InputError, LimitReached};
 use temper_ir::json::{
-    Json, JsonRefusal, as_its_type, field_from_json, field_to_json, from_json, key_as_its_type, to_json,
+    Json, JsonRefusal, as_its_type, field_from_json, field_to_json, fields_to_json, from_json, key_as_its_type, key_from_json,
+    to_json,
 };
-use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePaths, Require, Sources, Target};
+use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, ModulePaths, OutcomePaths, Require, Sources, Target};
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::{
     Destination, Door, DoorMark, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, StatusQuery, StreamDecoder,
@@ -34,7 +35,8 @@ use temper_ir::kinds::expr::{BinaryOp, BindOp, CalendarPart, Context, Expr, Many
 use temper_ir::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
 use temper_ir::kinds::module::{Constraint, ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{
-    ActionRef, AppPart, Decision, Grantable, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement, What, Who,
+    ActionRef, AppChange, AppPart, Decision, Grantable, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement,
+    What, Who,
 };
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::{AlternateId, Field, Record, ShortLived, Stamp, Superstate, ThirdParty};
@@ -132,6 +134,30 @@ fn this_field(record: &str, field: &str) -> Expr {
 
 fn binary(op: BinaryOp, one: Expr, two: Expr) -> Expr {
     Expr::Binary(op, Box::new(one), Box::new(two))
+}
+
+/// A guard's link saying that a message caused the move, `require(by_message(c), ...)`.
+fn by_message() -> Require {
+    Require {
+        condition: Expr::CausedBy(Cause::Message),
+        sentence: sentence("A message brings this."),
+    }
+}
+
+/// A guard's link that reads the move's sender.
+fn reads_its_sender() -> Require {
+    Require {
+        condition: binary(BinaryOp::NotEqual, Expr::Sender, Expr::Literal(Value::Text("".to_string().into()))),
+        sentence: sentence("Some record sent it."),
+    }
+}
+
+/// The move's sender as text.
+fn sender_as_text() -> Expr {
+    Expr::Format {
+        template: "{}".to_string().into(),
+        values: vec![Expr::Sender],
+    }
 }
 
 fn set(field: &str, value: Expr) -> Effect {
@@ -439,6 +465,7 @@ fn whole_app() -> App {
             input: Default::default(),
         },
         FollowOn::Message {
+            record: name("Customer"),
             action: name("Greet"),
             to: this_field("Order", "customer"),
             input: [(name("note"), Expr::Literal(Value::Text("thanks".to_string().into())))].into(),
@@ -464,7 +491,7 @@ fn whole_app() -> App {
         FollowOn::ModuleCall {
             module: name("score"),
             input: input("amount"),
-            paths: to_paid.clone(),
+            paths: one_each(to_paid.clone()),
         },
         FollowOn::Grant(Box::new(GrantChange {
             gives: true,
@@ -733,6 +760,7 @@ fn whole_app() -> App {
                     kind: VerifierKind::RequestSignature,
                     key: name("hook_key"),
                 },
+                record: name("Order"),
                 action: name("Pay"),
             }),
             Door::Route(Route {
@@ -742,6 +770,7 @@ fn whole_app() -> App {
                     kind: VerifierKind::RequestSignature,
                     key: name("hook_key"),
                 },
+                record: name("Order"),
                 action: name("Close"),
             }),
             Door::KeyHandle(KeyHandle {
@@ -1906,6 +1935,7 @@ fn action_breaks() -> Vec<Break> {
             what: "a message that gives a key its target does not declare",
             change: |app| {
                 the_action(app, "Close").follow_ons.push(FollowOn::Message {
+                    record: name("Customer"),
                     action: name("Greet"),
                     to: this_field("Order", "customer"),
                     input: [(name("note"), number(1)), (name("extra"), number(1))].into(),
@@ -1919,6 +1949,7 @@ fn action_breaks() -> Vec<Break> {
             what: "a message that gives a server-derived key",
             change: |app| {
                 the_action(app, "Close").follow_ons.push(FollowOn::Message {
+                    record: name("Order"),
                     action: name("Attach"),
                     to: this_field("Order", "customer"),
                     input: [(name("file"), number(1))].into(),
@@ -1932,6 +1963,7 @@ fn action_breaks() -> Vec<Break> {
             what: "a message that leaves out a key its target needs",
             change: |app| {
                 the_action(app, "Close").follow_ons.push(FollowOn::Message {
+                    record: name("Customer"),
                     action: name("Greet"),
                     to: this_field("Order", "customer"),
                     input: Default::default(),
@@ -1945,6 +1977,7 @@ fn action_breaks() -> Vec<Break> {
             what: "a message to an undeclared action",
             change: |app| {
                 the_action(app, "Close").follow_ons.push(FollowOn::Message {
+                    record: name("Customer"),
                     action: name("Ghost"),
                     to: this_field("Order", "customer"),
                     input: Default::default(),
@@ -1953,6 +1986,220 @@ fn action_breaks() -> Vec<Break> {
             },
             kind: Kind::Action,
             problem: Problem::Undeclared(name("Ghost")),
+        },
+        // Decision 164 (s): a move reads its own id in a make's id, and nowhere else. Decision 191 (j): a message's input
+        // never holds it, since its receiver reads its sender.
+        Break {
+            what: "a message to the record the sender's own id names",
+            change: |app| {
+                the_action(app, "Close").follow_ons.push(FollowOn::Message {
+                    record: name("Customer"),
+                    action: name("Greet"),
+                    to: Expr::OwnId,
+                    input: [(name("note"), number(1))].into(),
+                    paths: OutcomePaths::default(),
+                });
+            },
+            kind: Kind::Action,
+            problem: Problem::OwnIdOutsideAMakesId,
+        },
+        Break {
+            what: "a message whose input holds the sender's own id",
+            change: |app| {
+                the_action(app, "Close").follow_ons.push(FollowOn::Message {
+                    record: name("Customer"),
+                    action: name("Greet"),
+                    to: this_field("Order", "customer"),
+                    input: [(
+                        name("note"),
+                        Expr::Format {
+                            template: "{}".to_string().into(),
+                            values: vec![Expr::OwnId],
+                        },
+                    )]
+                    .into(),
+                    paths: OutcomePaths::default(),
+                });
+            },
+            kind: Kind::Action,
+            problem: Problem::OwnIdOutsideAMakesId,
+        },
+        Break {
+            what: "a guard that reads the move's own id",
+            change: |app| {
+                the_action(app, "Close").guard.push(Require {
+                    condition: binary(BinaryOp::Equal, Expr::OwnId, this_field("Order", "customer")),
+                    sentence: sentence("It is its own customer."),
+                });
+            },
+            kind: Kind::Action,
+            problem: Problem::OwnIdOutsideAMakesId,
+        },
+        // Decision 191 (j): only a move a message caused reads its sender, past the guard's link that says so.
+        Break {
+            what: "a move no message names that reads its sender",
+            change: |app| {
+                let close = the_action(app, "Close");
+                close.guard.push(by_message());
+                close.guard.push(reads_its_sender());
+            },
+            kind: Kind::Action,
+            problem: Problem::SenderOutsideAMessage,
+        },
+        Break {
+            what: "a message's receiver that reads its sender with no link saying a message caused it",
+            change: |app| {
+                let greet = the_action(app, "Greet");
+                greet.published = false;
+                greet.effects = vec![set("nick", sender_as_text())];
+            },
+            kind: Kind::Action,
+            problem: Problem::SenderOutsideAMessage,
+        },
+        Break {
+            what: "a message's receiver that reads its sender before the link saying a message caused it",
+            change: |app| {
+                let greet = the_action(app, "Greet");
+                greet.published = false;
+                greet.guard.push(reads_its_sender());
+                greet.guard.push(by_message());
+            },
+            kind: Kind::Action,
+            problem: Problem::SenderOutsideAMessage,
+        },
+        Break {
+            what: "a published message's receiver that reads its sender, which another app may send",
+            change: |app| {
+                let greet = the_action(app, "Greet");
+                greet.guard.push(by_message());
+                greet.effects = vec![set("nick", sender_as_text())];
+            },
+            kind: Kind::Action,
+            problem: Problem::SenderOutsideAMessage,
+        },
+        Break {
+            what: "how a message ended, read as though a record sent it, by an action a message names too",
+            change: |app| {
+                // A message names Settled, so what refuses its sender is that it is a path: how a message ended runs as a
+                // message, and no record sent it.
+                the_action(app, "Greet").follow_ons.push(FollowOn::Message {
+                    record: name("Order"),
+                    action: name("Settled"),
+                    to: Expr::Literal(Value::Id {
+                        record: name("Order"),
+                        id: OpaqueId::new("o1".to_string()),
+                    }),
+                    input: Default::default(),
+                    paths: OutcomePaths::default(),
+                });
+                let settled = the_action(app, "Settled");
+                settled.guard.push(by_message());
+                settled.effects.push(set("summary", sender_as_text()));
+            },
+            kind: Kind::Action,
+            problem: Problem::SenderOutsideAMessage,
+        },
+        Break {
+            what: "a message's receiver that answers its sender by an action of another type",
+            change: |app| {
+                let greet = the_action(app, "Greet");
+                greet.published = false;
+                greet.guard.push(by_message());
+                greet.follow_ons.push(FollowOn::Message {
+                    record: name("Customer"),
+                    action: name("Greet"),
+                    to: Expr::Sender,
+                    input: [(name("note"), input("note"))].into(),
+                    paths: OutcomePaths::default(),
+                });
+            },
+            kind: Kind::Action,
+            problem: Problem::AnswersItsSenderAsAnotherType(name("Greet")),
+        },
+        Break {
+            what: "a message's receiver that answers its sender, held in a branch, by an action of another type",
+            change: |app| {
+                let greet = the_action(app, "Greet");
+                greet.published = false;
+                greet.guard.push(by_message());
+                greet.follow_ons.push(FollowOn::Message {
+                    record: name("Customer"),
+                    action: name("Greet"),
+                    to: Expr::If {
+                        condition: Box::new(Expr::Literal(Value::Bool(true))),
+                        then: Box::new(Expr::Sender),
+                        otherwise: Box::new(Expr::Sender),
+                    },
+                    input: [(name("note"), input("note"))].into(),
+                    paths: OutcomePaths::default(),
+                });
+            },
+            kind: Kind::Action,
+            problem: Problem::AnswersItsSenderAsAnotherType(name("Greet")),
+        },
+        Break {
+            what: "a make of the sender's own type under the sender's own id",
+            change: |app| {
+                the_action(app, "Close").follow_ons.push(FollowOn::Make {
+                    record: name("Order"),
+                    id: Some(Expr::OwnId),
+                    action: name("OpenOrder"),
+                    input: Default::default(),
+                    paths: OutcomePaths::default(),
+                    if_missing: true,
+                });
+            },
+            kind: Kind::Action,
+            problem: Problem::MakesItselfUnderItsOwnId(name("Order")),
+        },
+        // Decision 191 (p): a make's id is typed, the maker's own id as it is: not its text, and not an id a field holds.
+        Break {
+            what: "a make under the text of the sender's own id",
+            change: |app| {
+                the_action(app, "Close").follow_ons.push(FollowOn::Make {
+                    record: name("Order"),
+                    id: Some(Expr::Format {
+                        template: "{}".to_string().into(),
+                        values: vec![Expr::OwnId],
+                    }),
+                    action: name("OpenOrder"),
+                    input: Default::default(),
+                    paths: OutcomePaths::default(),
+                    if_missing: true,
+                });
+            },
+            kind: Kind::Action,
+            problem: Problem::MadeIdNotOwnOrMinted(name("Order")),
+        },
+        Break {
+            what: "a make of another type under an id a field holds",
+            change: |app| {
+                the_action(app, "Close").follow_ons.push(FollowOn::Make {
+                    record: name("Customer"),
+                    id: Some(this_field("Order", "customer")),
+                    action: name("Join"),
+                    input: Default::default(),
+                    paths: OutcomePaths::default(),
+                    if_missing: false,
+                });
+            },
+            kind: Kind::Action,
+            problem: Problem::MadeIdNotOwnOrMinted(name("Customer")),
+        },
+        Break {
+            what: "a make under an id a field holds",
+            change: |app| {
+                the_action(app, "Close").follow_ons.push(FollowOn::Make {
+                    record: name("Order"),
+                    id: Some(this_field("Order", "customer")),
+                    action: name("OpenOrder"),
+                    input: Default::default(),
+                    paths: OutcomePaths::default(),
+                    if_missing: false,
+                });
+            },
+            kind: Kind::Action,
+            problem: Problem::MadeIdNotOwnOrMinted(name("Order")),
         },
         Break {
             what: "an intent that gives a key its target does not declare",
@@ -2091,7 +2338,7 @@ fn action_breaks() -> Vec<Break> {
                 the_action(app, "Close").follow_ons.push(FollowOn::ModuleCall {
                     module: name("ghost"),
                     input: number(1),
-                    paths: OutcomePaths::default(),
+                    paths: ModulePaths::default(),
                 });
             },
             kind: Kind::Action,
@@ -2159,6 +2406,17 @@ fn rule_breaks() -> Vec<Break> {
             },
             kind: Kind::Rule,
             problem: Problem::Repeated(name("total_not_below_zero")),
+        },
+        Break {
+            what: "a single-record rule that reads a sender, which only a move a message caused has (decision 191 (j))",
+            change: |app| {
+                the_rule(app, "total_not_below_zero").form = RuleForm::SingleRecord {
+                    record: name("Order"),
+                    holds: binary(BinaryOp::Equal, Expr::Sender, Expr::This),
+                };
+            },
+            kind: Kind::Rule,
+            problem: Problem::SenderOutsideAMessage,
         },
         Break {
             what: "a rule with no sentence",
@@ -2266,6 +2524,7 @@ fn rule_breaks() -> Vec<Break> {
             what: "a rule that reads format's text copied through a message and two fields",
             change: |app| {
                 the_action(app, "Pay").follow_ons.push(FollowOn::Message {
+                    record: name("Customer"),
                     action: name("Greet"),
                     to: this_field("Order", "customer"),
                     input: [(name("note"), this_field("Order", "summary"))].into(),
@@ -3096,6 +3355,12 @@ fn other_kind_breaks() -> Vec<Break> {
             kind: Kind::Policy,
             problem: Problem::ConditionOnAppPart,
         },
+        Break {
+            what: "a condition on a statement about a change to the app",
+            change: |app| app.policy.statements[0].what = What::ChangesOfApp(AppChange::Propose),
+            kind: Kind::Policy,
+            problem: Problem::ConditionOnAppPart,
+        },
         // Principal and cause
         Break {
             what: "a spec that writes a principal in a guard",
@@ -3416,6 +3681,8 @@ fn places(expr: &Expr) -> usize {
         Expr::Literal(_)
         | Expr::Bound(_)
         | Expr::This
+        | Expr::OwnId
+        | Expr::Sender
         | Expr::Table(_)
         | Expr::NextTable(_)
         | Expr::Input(_)
@@ -3464,6 +3731,7 @@ fn action_places() -> Vec<Place> {
     }
     fn message(to: Expr, note: Expr) -> FollowOn {
         FollowOn::Message {
+            record: name("Customer"),
             action: name("Greet"),
             to,
             input: [(name("note"), note)].into(),
@@ -3541,7 +3809,7 @@ fn action_places() -> Vec<Place> {
             let call = FollowOn::ModuleCall {
                 module: name("score"),
                 input: expr,
-                paths: OutcomePaths::default(),
+                paths: ModulePaths::default(),
             };
             close_follows(app, call);
         }),
@@ -3902,6 +4170,7 @@ fn every_form_and_place(broken: &mut Vec<String>) {
 fn with_paths() -> Vec<(&'static str, fn(OutcomePaths) -> FollowOn)> {
     vec![
         ("a message", |paths| FollowOn::Message {
+            record: name("Customer"),
             action: name("Greet"),
             to: this_field("Order", "customer"),
             input: [(name("note"), number(1))].into(),
@@ -3924,7 +4193,7 @@ fn with_paths() -> Vec<(&'static str, fn(OutcomePaths) -> FollowOn)> {
         ("a module call", |paths| FollowOn::ModuleCall {
             module: name("score"),
             input: number(1),
-            paths,
+            paths: one_each(paths),
         }),
         ("a grant", |paths| {
             FollowOn::Grant(Box::new(GrantChange {
@@ -3938,6 +4207,16 @@ fn with_paths() -> Vec<(&'static str, fn(OutcomePaths) -> FollowOn)> {
             }))
         }),
     ]
+}
+
+/// A module call's paths, each outcome's one move as a list of it, or of none.
+fn one_each(paths: OutcomePaths) -> ModulePaths {
+    ModulePaths {
+        applied: paths.applied.into_iter().collect(),
+        failed: paths.failed.into_iter().collect(),
+        unknown: paths.unknown.into_iter().collect(),
+        refused: paths.refused.into_iter().collect(),
+    }
 }
 
 /// A path to this action for this one outcome.
@@ -5123,22 +5402,22 @@ fn json_table(broken: &mut Vec<String>) {
             other => unreachable!("{other:?} is a number here"),
         };
         match field_to_json(&marked, &order, &number, &value) {
-            Ok(said) if said == text(&digits) => {}
+            Ok(Some(said)) if said == text(&digits) => {}
             other => broken.push(format!("{value:?} that keeps a text form must be {digits:?}, and is {other:?}")),
         }
         match field_from_json(&marked, &order, &number, &text(&digits)) {
             Ok(said) if said == value => {}
             other => broken.push(format!("{digits:?} must read as {value:?}, and gives {other:?}")),
         }
-        if let Ok(Json::Text(_)) = field_to_json(&plain, &order, &number, &value) {
+        if let Ok(Some(Json::Text(_))) = field_to_json(&plain, &order, &number, &value) {
             broken.push(format!("{value:?} with no mark must have the table's form, and has text"));
         }
-        if let Ok(form) = field_to_json(&marked, &order, &number, &value)
+        if let Ok(Some(form)) = field_to_json(&marked, &order, &number, &value)
             && field_from_json(&plain, &order, &number, &form).is_ok()
         {
             broken.push(format!("{form:?} read as {ty:?} with no mark, and it holds a number's digits"));
         }
-        if let Ok(form) = field_to_json(&plain, &order, &number, &value)
+        if let Ok(Some(form)) = field_to_json(&plain, &order, &number, &value)
             && field_from_json(&marked, &order, &number, &form).is_ok()
         {
             broken.push(format!("{form:?} read as a field that keeps a text form, and it is a number"));
@@ -5178,13 +5457,13 @@ fn json_table(broken: &mut Vec<String>) {
 
 // ---- an input as a route hands it ----
 
-/// S-IR-06's defaults on a request's values as a route hands them on, each JSON form as it came and read with no type,
-/// so a number is an `Int`, a string a `Text`, an array a `List` and an object a `Record`: each key's type reads it with
-/// the kernel's own `as_its_type` and `key_as_its_type`, and the real schema check takes or refuses what they give. An
-/// optional key takes a bare value of what it holds as `Some`, beside the table's two forms. In an option of text a bare
-/// string is always that text, `"None"` included, so its `None` comes only by leaving the key out. A bare value of another
-/// type, what nests in a record or a list and an option of an option take only the table's form, no key takes null, and
-/// an answer writes the table's form.
+/// S-IR-06 on a request's values as a route hands them on, each JSON form as it came and read with no type, so a number
+/// is an `Int`, a string a `Text`, an array a `List` and an object a `Record`: each key's type reads it with the kernel's
+/// own `as_its_type` and `key_as_its_type`, and the real schema check takes or refuses what they give. An optional value
+/// has one form both ways (decision 191 (q)): where a key holds it, an input key or a record's field, what it holds, or
+/// the key left out for `None`, so the table's `{"Some": v}` and `"None"` are refused there unless what it holds reads
+/// them as itself, as text and an id read `"None"`. Where no key holds it, in a list or as an option's own value, it
+/// keeps the sum's form. No key takes null, and an answer writes each optional field as what it holds or not at all.
 fn inputs_as_they_come(broken: &mut Vec<String>) {
     let depth = || DepthLeft::of(RECURSION);
     let optional = |held: Type| Type::Sum([(name("None"), None), (name("Some"), Some(held))].into());
@@ -5213,36 +5492,41 @@ fn inputs_as_they_come(broken: &mut Vec<String>) {
     // Each value as it came, the key's type, and what the key then holds, or none where it must be refused.
     let rows: Vec<(&str, Type, Value, Option<Value>)> = vec![
         ("a bare number, in an option of a number", opt_int.clone(), int(4), Some(some(int(4)))),
-        ("the table's Some, in an option of a number", opt_int.clone(), some_form(int(4)), Some(some(int(4)))),
-        ("the table's None, in an option of a number", opt_int.clone(), words("None"), Some(none.clone())),
+        ("the table's Some, in an option of a number", opt_int.clone(), some_form(int(4)), None),
+        ("the table's None, in an option of a number", opt_int.clone(), words("None"), None),
         ("a bare string, in an option of a number", opt_int.clone(), words("4"), None),
         ("a bare boolean, in an option of a number", opt_int.clone(), Value::Bool(true), None),
         ("a bare string, in an option of text", opt_text.clone(), words("a"), Some(some(words("a")))),
         ("the string None, in an option of text", opt_text.clone(), words("None"), Some(some(words("None")))),
         ("the string Some, in an option of text", opt_text.clone(), words("Some"), Some(some(words("Some")))),
-        ("the table's Some, in an option of text", opt_text.clone(), some_form(words("a")), Some(some(words("a")))),
+        ("the table's Some, in an option of text", opt_text.clone(), some_form(words("a")), None),
         ("a bare number, in an option of text", opt_text.clone(), int(4), None),
+        ("a None the kernel holds, in an option of text", opt_text.clone(), none.clone(), Some(none.clone())),
         ("a bare id, in an option of an id", opt_order.clone(), words("o-1"), Some(some(order_one))),
-        ("the table's None, in an option of an id", opt_order.clone(), words("None"), Some(none.clone())),
-        ("a bare number, in an option of an option", opt_opt_int.clone(), int(4), None),
-        ("a bare Some, in an option of an option", opt_opt_int.clone(), some_form(int(4)), None),
-        ("the string None, in an option of an option", opt_opt_int.clone(), words("None"), Some(none.clone())),
         (
-            "the table's form, in an option of an option",
-            opt_opt_int.clone(),
-            some_form(some_form(int(4))),
-            Some(some(some(int(4)))),
+            "the string None, in an option of an id",
+            opt_order.clone(),
+            words("None"),
+            Some(some(Value::Id {
+                record: name("Order"),
+                id: OpaqueId::new("None".to_string()),
+            })),
         ),
-        ("a bare number, in a record's optional field", record_of_opt.clone(), field_a(int(4)), None),
+        ("a bare number, in an option of an option", opt_opt_int.clone(), int(4), None),
+        ("the inner Some, in an option of an option", opt_opt_int.clone(), some_form(int(4)), Some(some(some(int(4))))),
+        ("the inner None, in an option of an option", opt_opt_int.clone(), words("None"), Some(some(none.clone()))),
+        ("two Somes, in an option of an option", opt_opt_int.clone(), some_form(some_form(int(4))), None),
+        ("a bare number, in a record's optional field", record_of_opt.clone(), field_a(int(4)), Some(field_a(some(int(4))))),
+        ("the table's form, in a record's optional field", record_of_opt.clone(), field_a(some_form(int(4))), None),
         (
-            "the table's form, in a record's optional field",
+            "a record's optional field left out",
             record_of_opt.clone(),
-            field_a(some_form(int(4))),
-            Some(field_a(some(int(4)))),
+            Value::Record(BTreeMap::new().into()),
+            Some(field_a(none.clone())),
         ),
         ("a bare number, in a list of options", list_of_opt.clone(), Value::List(vec![int(4)]), None),
         (
-            "the table's form, in a list of options",
+            "the sum's form, in a list of options",
             list_of_opt.clone(),
             Value::List(vec![some_form(int(4))]),
             Some(Value::List(vec![some(int(4))])),
@@ -5280,22 +5564,11 @@ fn inputs_as_they_come(broken: &mut Vec<String>) {
     }
     // No key takes null.
     for ty in [&opt_int, &opt_text, &opt_order, &opt_opt_int] {
-        if from_json(&Json::Null, ty, depth()).is_ok() {
+        if from_json(&Json::Null, ty, depth()).is_ok() || key_from_json(&Json::Null, ty, depth()).is_ok() {
             broken.push(format!("null was read as {ty:?}, and it is no form of an input key"));
         }
     }
-    // An answer writes the table's form, a text that spells None included.
-    let answers = [
-        (some(words("None")), Json::Object(vec![("Some".to_string(), text("None"))])),
-        (some(int(4)), Json::Object(vec![("Some".to_string(), json_number(4))])),
-        (none.clone(), text("None")),
-    ];
-    for (value, form) in answers {
-        match to_json(&value, depth()) {
-            Ok(said) if said == form => {}
-            said => broken.push(format!("an answer of {value:?} must write {form:?}, and writes {said:?}")),
-        }
-    }
+    answers_write_one_form(broken);
     // A key that sets a field keeping a text form reads by that field's rule, and any other key by its type.
     let with_n = |marked: bool| {
         let mut app = whole_app();
@@ -5321,6 +5594,188 @@ fn inputs_as_they_come(broken: &mut Vec<String>) {
         let said = key_as_its_type(app, &opening, &key, came);
         if said != holds {
             broken.push(format!("{what} must read as {holds:?}, and reads as {said:?}"));
+        }
+    }
+}
+
+/// An answer writes each optional field as what it holds, or leaves its key out for `None`, by the one writer the API
+/// answers a read and a record's history with (`fields_to_json`, S-IR-06, decision 191 (q)), at any depth of a record,
+/// while an option no key holds keeps the sum's form. Each answer reads back as the record it came from.
+fn answers_write_one_form(broken: &mut Vec<String>) {
+    let depth = || DepthLeft::of(RECURSION);
+    let optional = |held: Type| Type::Sum([(name("None"), None), (name("Some"), Some(held))].into());
+    let some = |value: Value| Value::Sum {
+        variant: name("Some"),
+        payload: Some(Box::new(value)),
+    };
+    let none = Value::Sum {
+        variant: name("None"),
+        payload: None,
+    };
+    let words = |value: &str| Value::Text(value.to_string().into());
+    let opt_int = optional(Type::Int);
+    let inner = Type::Record([(name("a"), opt_int.clone())].into());
+    let declared = [
+        ("note", optional(Type::Text)),
+        ("count", opt_int.clone()),
+        ("twice", optional(opt_int.clone())),
+        ("inner", inner.clone()),
+        ("many", Type::List(Box::new(opt_int.clone()))),
+        ("held", optional(inner.clone())),
+    ];
+    let mut app = whole_app();
+    let order = name("Order");
+    for (field_name, ty) in &declared {
+        the_record(&mut app, "Order").fields.push(field(field_name, ty.clone()));
+    }
+    let field_a = |value: Value| Value::Record([(name("a"), value)].into());
+    let object = |pairs: Vec<(&str, Json)>| Json::Object(pairs.into_iter().map(|(key, held)| (key.to_string(), held)).collect());
+    let some_json = |held: Json| object(vec![("Some", held)]);
+    // Each record's optional fields, and the object an answer writes of them.
+    let cases: Vec<(&str, Vec<(&str, Value)>, Json)> = vec![
+        (
+            "each option a Some",
+            vec![
+                ("note", some(words("None"))),
+                ("count", some(int(4))),
+                ("twice", some(some(int(5)))),
+                ("inner", field_a(some(int(6)))),
+                ("many", Value::List(vec![some(int(7)), none.clone()])),
+                ("held", some(field_a(some(int(8))))),
+            ],
+            object(vec![
+                ("count", json_number(4)),
+                ("held", object(vec![("a", json_number(8))])),
+                ("inner", object(vec![("a", json_number(6))])),
+                ("many", Json::Array(vec![some_json(json_number(7)), text("None")])),
+                ("note", text("None")),
+                ("twice", some_json(json_number(5))),
+            ]),
+        ),
+        (
+            "each option a None",
+            vec![
+                ("note", none.clone()),
+                ("count", none.clone()),
+                ("twice", none.clone()),
+                ("inner", field_a(none.clone())),
+                ("many", Value::List(vec![none.clone()])),
+                ("held", none.clone()),
+            ],
+            object(vec![("inner", object(Vec::new())), ("many", Json::Array(vec![text("None")]))]),
+        ),
+        (
+            "an option of an option holding a None",
+            vec![("twice", some(none.clone()))],
+            object(vec![("twice", text("None"))]),
+        ),
+    ];
+    for (what, fields, form) in cases {
+        let fields: BTreeMap<Name, Value> = fields.into_iter().map(|(key, value)| (name(key), value)).collect();
+        match fields_to_json(Some(&app), &order, &fields) {
+            Ok(said) if said == form => {}
+            said => broken.push(format!("an answer with {what} must write {form:?}, and writes {said:?}")),
+        }
+        // What the answer wrote reads back as the record, a left-out key as None.
+        let types: BTreeMap<Name, Type> = declared
+            .iter()
+            .filter(|(key, _)| fields.contains_key(&name(key)))
+            .map(|(key, ty)| (name(key), ty.clone()))
+            .collect();
+        let whole = Type::Record(types.into());
+        match from_json(&form, &whole, depth()) {
+            Ok(Value::Record(read)) if read.iter().all(|(key, value)| fields.get(key) == Some(value)) => {}
+            said => broken.push(format!("the answer with {what} must read back as its record, and reads as {said:?}")),
+        }
+        for (key, value) in &fields {
+            let Some(declared_field) = app.record(&order).and_then(|record| record.fields.iter().find(|one| &one.name == key)) else {
+                continue;
+            };
+            let written = field_to_json(&app, &order, declared_field, value);
+            let wanted = match &form {
+                Json::Object(pairs) => pairs.iter().find(|(held, _)| held == key.as_str()).map(|(_, held)| held.clone()),
+                Json::Null | Json::Bool(_) | Json::Number(_) | Json::Text(_) | Json::Array(_) => None,
+            };
+            if written != Ok(wanted.clone()) {
+                broken.push(format!("the field {key:?} of {what} must write {wanted:?}, and writes {written:?}"));
+            }
+        }
+    }
+    // A wrapped form under a key is no form of the option there, and a record refuses it naming nothing else.
+    let wrapped = [
+        (optional(Type::Int), some_json(json_number(4))),
+        (optional(Type::Int), text("None")),
+        (inner.clone(), object(vec![("a", some_json(json_number(4)))])),
+        (inner.clone(), object(vec![("a", text("None"))])),
+    ];
+    for (ty, form) in wrapped {
+        let read = match &ty {
+            Type::Record(_) => from_json(&form, &ty, depth()),
+            Type::Bool
+            | Type::Int
+            | Type::Text
+            | Type::Time
+            | Type::Milliseconds
+            | Type::Blob
+            | Type::List(_)
+            | Type::Set(_)
+            | Type::Map(..)
+            | Type::Sum(_)
+            | Type::Id(_)
+            | Type::ForeignId(_)
+            | Type::User
+            | Type::Principal => key_from_json(&form, &ty, depth()),
+        };
+        if read != Err(JsonRefusal::NotOfItsType) {
+            broken.push(format!("{form:?} under a key of {ty:?} must be refused as no form of it, and reads as {read:?}"));
+        }
+    }
+    // A value's form is the table's, but for the options a record's keys hold: an option no key holds, as an item of a
+    // list or a set, a map's key or value, a variant's payload or an option's own value, keeps the sum's form, an option
+    // of text's Some("None") included, both ways.
+    let opt_text = optional(Type::Text);
+    let within = Type::Sum([(name("Within"), Some(opt_int.clone()))].into());
+    let written = [
+        (opt_int.clone(), some(int(4)), some_json(json_number(4))),
+        (inner.clone(), field_a(some(int(3))), object(vec![("a", json_number(3))])),
+        (
+            Type::List(Box::new(inner.clone())),
+            Value::List(vec![field_a(none.clone())]),
+            Json::Array(vec![object(Vec::new())]),
+        ),
+        (
+            Type::List(Box::new(opt_text.clone())),
+            Value::List(vec![some(words("None")), none.clone()]),
+            Json::Array(vec![some_json(text("None")), text("None")]),
+        ),
+        (
+            Type::Set(Box::new(opt_int.clone())),
+            Value::Set([some(int(1))].into()),
+            Json::Array(vec![some_json(json_number(1))]),
+        ),
+        (
+            Type::Map(Box::new(opt_int.clone()), Box::new(opt_text.clone())),
+            Value::Map([(some(int(1)), none.clone())].into()),
+            Json::Array(vec![Json::Array(vec![some_json(json_number(1)), text("None")])]),
+        ),
+        (
+            within,
+            Value::Sum {
+                variant: name("Within"),
+                payload: Some(Box::new(some(int(2)))),
+            },
+            object(vec![("Within", some_json(json_number(2)))]),
+        ),
+        (optional(opt_text.clone()), some(some(words("None"))), some_json(some_json(text("None")))),
+    ];
+    for (ty, value, form) in written {
+        match to_json(&value, depth()) {
+            Ok(said) if said == form => {}
+            said => broken.push(format!("{value:?} must write {form:?}, and writes {said:?}")),
+        }
+        match from_json(&form, &ty, depth()) {
+            Ok(said) if said == value => {}
+            said => broken.push(format!("{form:?} must read as {value:?} of {ty:?}, and reads as {said:?}")),
         }
     }
 }
@@ -5489,6 +5944,7 @@ fn hook_door() -> Door {
             kind: VerifierKind::RequestSignature,
             key: name("hook_key"),
         },
+        record: name("Order"),
         action: name("remind"),
     })
 }
@@ -5544,6 +6000,7 @@ fn pay_follow_ons(paths: &OutcomePaths, gives: Grantable, scope: Option<Expr>) -
             input: [(name("quantity"), number(1))].into(),
         },
         FollowOn::Message {
+            record: name("Customer"),
             action: name("greet"),
             to: this_field("Order", "customer"),
             input: [(name("note"), Expr::Literal(Value::Text("thanks".into())))].into(),
@@ -5569,7 +6026,7 @@ fn pay_follow_ons(paths: &OutcomePaths, gives: Grantable, scope: Option<Expr>) -
         FollowOn::ModuleCall {
             module: name("score"),
             input: asks("AskScore", [(name("total"), this_field("Order", "total"))].into()),
-            paths: paths.clone(),
+            paths: one_each(outcome_paths("settled", "settled", "settled", "settled")),
         },
         FollowOn::Grant(Box::new(GrantChange {
             gives: true,
@@ -5821,7 +6278,7 @@ fn as_the_file_writes(ir: &App, broken: &mut Vec<String>) {
 
     let settled = outcome_paths("settled", "settled", "settled", "settled");
     let staff = Grantable::Group(GroupRef(name("staff")));
-    let pay = ir.action(&name("pay")).map(|pay| &pay.follow_ons);
+    let pay = ir.action(&name("Order"), &name("pay")).map(|pay| &pay.follow_ons);
     same_as_written("pay's follow-ons", &pay, &Some(&pay_follow_ons(&settled, staff, None)), broken);
 
     same_as_written(
@@ -5941,7 +6398,7 @@ fn as_each_form_writes(spec: &str, score: &str, charge: &str, broken: &mut Vec<S
     for (from, to, what) in grants {
         match loads(from, to) {
             Some(ir) => {
-                let pay = ir.action(&name("pay")).map(|pay| &pay.follow_ons);
+                let pay = ir.action(&name("Order"), &name("pay")).map(|pay| &pay.follow_ons);
                 same_as_written(to, &pay, &Some(&pay_follow_ons(&settled, what, None)), broken);
             }
             None => broken.push(format!("changing {from:?} to {to:?} no longer loads")),
@@ -5952,7 +6409,7 @@ fn as_each_form_writes(spec: &str, score: &str, charge: &str, broken: &mut Vec<S
     let scoped_to = "what: GrantGroup(\"staff\"), scope: Some(v.self.code)";
     match loads(scoped_from, scoped_to) {
         Some(ir) => {
-            let pay = ir.action(&name("pay")).map(|pay| &pay.follow_ons);
+            let pay = ir.action(&name("Order"), &name("pay")).map(|pay| &pay.follow_ons);
             let written = pay_follow_ons(&settled, staff(), Some(this_field("Order", "code")));
             same_as_written(scoped_to, &pay, &Some(&written), broken);
         }
@@ -5963,11 +6420,32 @@ fn as_each_form_writes(spec: &str, score: &str, charge: &str, broken: &mut Vec<S
     let four_paths = "applied: Some(\"settled\"), failed: Some(\"close\"), unknown: Some(\"remind\"), refused: Some(\"pay\"),";
     match loads(one_path, four_paths) {
         Some(ir) => {
-            let pay = ir.action(&name("pay")).map(|pay| &pay.follow_ons);
+            let pay = ir.action(&name("Order"), &name("pay")).map(|pay| &pay.follow_ons);
             let written = pay_follow_ons(&outcome_paths("settled", "close", "remind", "pay"), staff(), None);
             same_as_written(four_paths, &pay, &Some(&written), broken);
         }
         None => broken.push(format!("changing {one_path:?} to {four_paths:?} no longer loads")),
+    }
+    // A module call's candidates, each outcome's list by itself and in its order, an empty one among them.
+    let one_each_list = "applied: [\"settled\"], failed: [\"settled\"], unknown: [\"settled\"], refused: [\"settled\"],";
+    let lists = "applied: [\"settled\", \"close\"], failed: [\"close\"], unknown: [], refused: [\"remind\", \"pay\"],";
+    match loads(one_each_list, lists) {
+        Some(ir) => {
+            let pay = ir.action(&name("Order"), &name("pay")).map(|pay| &pay.follow_ons);
+            let mut written = pay_follow_ons(&settled, staff(), None);
+            for one in &mut written {
+                if let FollowOn::ModuleCall { paths, .. } = one {
+                    *paths = ModulePaths {
+                        applied: vec![name("settled"), name("close")],
+                        failed: vec![name("close")],
+                        unknown: Vec::new(),
+                        refused: vec![name("remind"), name("pay")],
+                    };
+                }
+            }
+            same_as_written(lists, &pay, &Some(&written), broken);
+        }
+        None => broken.push(format!("changing {one_each_list:?} to {lists:?} no longer loads")),
     }
     let (sse_from, sse_to) = ("DeltasInNewlineJson", "DeltasInServerSentEvents");
     match loads(sse_from, sse_to) {
@@ -5991,6 +6469,12 @@ fn as_each_form_writes(spec: &str, score: &str, charge: &str, broken: &mut Vec<S
         Some(ir) => same_as_written(never_to, &ir.module_contracts, &module_contracts_as_written(true), broken),
         None => broken.push(format!("changing {never_from:?} to {never_to:?} no longer loads")),
     }
+}
+
+/// The record type that declares the action of this name. The whole-form fixture loaded when an action was named by
+/// its name alone, so one type declares each name.
+fn type_declaring<'a>(app: &'a App, action: &str) -> Option<&'a Name> {
+    app.actions.iter().find(|one| one.name.as_str() == action).map(|one| &one.record)
 }
 
 /// The forms this file reads as IR, as the skin lowers them: every mark, each with what it says, on what it
@@ -6069,7 +6553,7 @@ fn lowered_marks(ir: &App, broken: &mut Vec<String>) {
     if item.is_none_or(|item| item.parent != Some(name("Order"))) {
         broken.push("a child type's parent did not come through the skin".to_string());
     }
-    let action_of = |action: &str| ir.action(&name(action));
+    let action_of = |action: &str| ir.action(type_declaring(ir, action)?, &name(action));
     if action_of("pay").is_none_or(|pay| pay.sentence != says("The customer pays the order.")) {
         broken.push("a move's sentence did not come through the skin".to_string());
     }

@@ -1,35 +1,25 @@
-//! v2's generator: what it writes into the marked part of a spec file (S-IR-02).
-//!
-//! It reads each module's authored declarations and writes the record's tables, one output variable per
-//! type, its action templates and the wrapper Quint's simulator runs, so Quint's tools read the file as it
-//! stands. The loader runs this again on what it admits and refuses any difference.
-
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use temper_ir::limits::{DepthLeft, RECURSION};
-use temper_quint_parser::{Expr, Location, Span, Type, TypeKind};
+use temper_quint_parser::{DeclarationKind, Expr, Location, Span, Type, TypeKind};
 
-use crate::forms::{annotated, moves_of, parent_of, record_of, texts_of, value_of};
+use crate::forms::{StatusTimerForm, annotated, moves_of, parent_of, record_of, status_timers_of, texts_of, value_of};
 use crate::lower::AGENT_KINDS;
 use crate::program::{Indexed, Program, TypeDeclared};
 use crate::refusal::{Reason, Refusal};
+use crate::shape::in_marked_part;
 
-/// The first marker line, as it stands in a file.
 pub const BEGIN: &str = "// temper:generated begin";
-/// The last marker line.
 pub const END: &str = "// temper:generated end";
 
-/// Where a module's marked part stands: from the first byte of its first marker line's indent to the byte
-/// after its last marker line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Marked {
     pub start: usize,
     pub end: usize,
 }
 
-/// A module's marked part, if it has one, or why its markers can't be read.
 pub fn marked_part(text: &str, span: Span) -> Result<Option<Marked>, Refusal> {
     let body = text.get(span.start..span.end).unwrap_or_default();
     let mut at = span.start;
@@ -68,8 +58,6 @@ pub fn marked_part(text: &str, span: Span) -> Result<Option<Marked>, Refusal> {
     }
 }
 
-/// What a move value is called: `Do` and the action's name with its first letter capitalised, so it can
-/// never equal a status or an action.
 pub fn move_value(name: &str) -> String {
     let mut made = String::from("Do");
     let mut letters = name.chars();
@@ -78,6 +66,43 @@ pub fn move_value(name: &str) -> String {
     }
     made.push_str(letters.as_str());
     made
+}
+
+fn names_its_moves_apart(program: &Program<'_>, index: usize, labels: &[String]) -> Result<bool, Refusal> {
+    let alone = labels.len() == 1;
+    for (other, module) in program.modules.iter().enumerate() {
+        if other == index {
+            continue;
+        }
+        for sum in sums_of(module)? {
+            if (sum.len() == 1) != alone && sum.iter().any(|label| labels.contains(label)) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+fn sums_of(module: &Indexed<'_>) -> Result<Vec<Vec<String>>, Refusal> {
+    let marked = marked_part(module.text, module.module.span)?;
+    let mut sums: Vec<Vec<String>> = Vec::new();
+    for declaration in &module.module.declarations {
+        if in_marked_part(declaration, marked) {
+            continue;
+        }
+        if let DeclarationKind::SumType { variants, .. } = &declaration.kind {
+            sums.push(variants.iter().map(|variant| variant.label.text.to_string()).collect());
+        } else if let DeclarationKind::BareTypeName { target, .. } = &declaration.kind {
+            sums.push(alloc::vec![target.text.to_string()]);
+        }
+    }
+    if !module.is_library && record_of(module).is_some() {
+        let moves = moves_of(module).unwrap_or_default();
+        if !moves.is_empty() {
+            sums.push(moves.iter().map(|one| move_value(one.name)).collect());
+        }
+    }
+    Ok(sums)
 }
 
 fn refuse_missing<T>(module: &Indexed<'_>, named: &str) -> Result<T, Refusal> {
@@ -89,12 +114,10 @@ fn refuse_missing<T>(module: &Indexed<'_>, named: &str) -> Result<T, Refusal> {
     ))
 }
 
-/// A stretch of text, as written.
 fn written(text: &str, span: Span) -> &str {
     text.get(span.start..span.end).unwrap_or_default()
 }
 
-/// A record module's child modules, each with what it is called, in file order.
 fn children_of<'p, 'a>(program: &'p Program<'a>, wire_name: &str) -> Vec<&'p Indexed<'a>> {
     program
         .modules
@@ -103,7 +126,6 @@ fn children_of<'p, 'a>(program: &'p Program<'a>, wire_name: &str) -> Vec<&'p Ind
         .collect()
 }
 
-/// The whole marked part of this module, what the loader compares byte for byte.
 pub fn generated_part(program: &Program<'_>, index: usize) -> Result<String, Refusal> {
     let Some(module) = program.module(index) else {
         return Ok(String::new());
@@ -123,7 +145,6 @@ pub fn generated_part(program: &Program<'_>, index: usize) -> Result<String, Ref
     Ok(out)
 }
 
-/// One record type's tables, templates and wrapper.
 fn write_record_part(program: &Program<'_>, module: &Indexed<'_>, out: &mut String) -> Result<(), Refusal> {
     let Some((wire_name, status)) = record_of(module) else {
         return refuse_missing(module, "record");
@@ -137,6 +158,14 @@ fn write_record_part(program: &Program<'_>, module: &Indexed<'_>, out: &mut Stri
         ));
     };
     let children = children_of(program, wire_name);
+    let Some(timers) = status_timers_of(module) else {
+        return Err(Refusal::at(
+            module.text,
+            module.module.span,
+            Reason::NotLiteral,
+            "status_timers",
+        ));
+    };
     let table = module.name;
     let mut id_type = String::from(wire_name);
     id_type.push_str("Id");
@@ -160,16 +189,37 @@ fn write_record_part(program: &Program<'_>, module: &Indexed<'_>, out: &mut Stri
         inputs.push((one.name, written(module.text, input.span).to_string()));
     }
 
+    let index = program.module_named(module.name).unwrap_or_default();
+    let labels: Vec<String> = inputs.iter().map(|(name, _)| move_value(name)).collect();
+    let apart = !labels.is_empty() && names_its_moves_apart(program, index, &labels)?;
     out.push_str("  type Do =\n");
     if inputs.is_empty() {
         out.push_str("    | NoMoveDeclared\n");
     }
-    for (name, input) in &inputs {
+    for ((_, input), label) in inputs.iter().zip(&labels) {
         out.push_str("    | ");
-        out.push_str(&move_value(name));
+        if apart {
+            out.extend([table, "_"]);
+        }
+        out.push_str(label);
         out.push('(');
         out.push_str(input);
         out.push_str(")\n");
+    }
+    if apart {
+        for ((_, input), label) in inputs.iter().zip(&labels) {
+            out.extend([
+                "  pure def ",
+                label,
+                "(i: ",
+                input,
+                "): Do = ",
+                table,
+                "_",
+                label,
+                "(i)\n",
+            ]);
+        }
     }
     if !children.is_empty() {
         out.push_str("  type View = {\n    id: ");
@@ -198,11 +248,20 @@ fn write_record_part(program: &Program<'_>, module: &Indexed<'_>, out: &mut Stri
     same.push_str("_rows");
     write_table_action(table, "_keep", &same, out);
 
+    let on_status: Vec<OnStatus<'_>> = timers
+        .iter()
+        .map(|timer| OnStatus {
+            timer: *timer,
+            fire: move_value(timer.fires),
+            input: no_input(program, index, module, timer.fires),
+        })
+        .collect();
     let part = RecordPart {
         module,
         id_type: &id_type,
         status,
         children: &children,
+        on_status: &on_status,
     };
     for (one, (_, input)) in moves.iter().zip(&inputs) {
         let start = one.from.map_or(Start::Absent, Start::Present);
@@ -231,30 +290,87 @@ fn write_table_action(table: &str, suffix: &str, rows: &str, out: &mut String) {
     out.push_str("_out' = [],\n  }\n");
 }
 
-/// What every template of one record type reads.
 struct RecordPart<'p, 'a> {
     module: &'p Indexed<'a>,
     id_type: &'p str,
     status: &'a str,
     children: &'p [&'p Indexed<'a>],
+    on_status: &'p [OnStatus<'a>],
 }
 
-/// What a template starts from.
+struct OnStatus<'a> {
+    timer: StatusTimerForm<'a>,
+    fire: String,
+    input: String,
+}
+
+fn no_input(program: &Program<'_>, index: usize, module: &Indexed<'_>, name: &str) -> String {
+    let mut apply = String::from(name);
+    apply.push_str("_apply");
+    let input = module
+        .definitions
+        .get(apply.as_str())
+        .and_then(|definition| annotated(definition))
+        .and_then(|(parameters, _)| parameters.iter().rev().nth(1).copied());
+    if let Some(ty) = input
+        && let TypeKind::Named(named) = &ty.kind
+        && let Some((_, TypeDeclared::Alias { aliased, .. })) = program.find_type(index, named)
+        && let TypeKind::Record(row) = &aliased.kind
+    {
+        let mut literal = String::from("{ ");
+        for field in &row.fields {
+            literal.extend([field.label.text, ": None, "]);
+        }
+        literal.push('}');
+        return literal;
+    }
+    String::from("Nothing")
+}
+
+fn write_on_status(part: &RecordPart<'_, '_>, was: Option<&str>, now: &str, out: &mut String) {
+    for one in part.on_status {
+        let status = written(part.module.text, one.timer.while_in.span);
+        let is_now = format!("{now} == {status}");
+        let enters = match was {
+            Some(was) => format!("not({was} == {status}) and {is_now}"),
+            None => is_now.clone(),
+        };
+        out.extend([
+            ".concat(if (",
+            &enters,
+            ") [ArmTimer({ timer: \"",
+            one.timer.name,
+            "\", input: ",
+            &one.fire,
+            "(",
+            &one.input,
+            ") })] else [])",
+        ]);
+        if let Some(was) = was {
+            out.extend([
+                ".concat(if (",
+                was,
+                " == ",
+                status,
+                " and not(",
+                &is_now,
+                ")) [CancelTimer(\"",
+                one.timer.name,
+                "\")] else [])",
+            ]);
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Start<'a> {
-    /// A first move: the id is absent, and its guard and apply read no record.
     Absent,
-    /// A move on an existing record, in one of these statuses.
     Present(&'a [Expr<'a>]),
-    /// An action declared opening, on an absent id: its guard and apply read the record's `initial`.
     Blank,
 }
 
-/// What an opening action's template on an absent id is called, beside its name's own. Both are one wire name.
 const ON_AN_ABSENT_ID: &str = "_first";
 
-/// One action's template: the first move's, which checks the id is absent, or the existing record's, which
-/// checks it is there and in a source status. One assignment per table of the entity group.
 fn write_template(
     part: &RecordPart<'_, '_>,
     one: &crate::forms::MoveForm<'_>,
@@ -267,6 +383,7 @@ fn write_template(
         id_type,
         status,
         children,
+        on_status: _,
     } = *part;
     let table = module.name;
     let name = one.name;
@@ -370,7 +487,20 @@ fn write_template(
     out.push_str(table);
     out.push_str("_out' = ");
     out.push_str(&call);
-    out.push_str(".follow,\n");
+    out.push_str(".follow");
+    let mut was = String::new();
+    if matches!(start, Start::Present(_)) {
+        was.push_str(if has_view { "v.self" } else { view });
+        was.extend([".", status]);
+    }
+    let mut now = call.clone();
+    now.push_str(".next");
+    if has_view {
+        now.push_str(".self");
+    }
+    now.extend([".", status]);
+    write_on_status(part, (!was.is_empty()).then_some(was.as_str()), &now, out);
+    out.push_str(",\n");
     for child in children {
         out.extend(["      ", child.name, "::", child.name, "_rows' = "]);
         if has_view {
@@ -393,7 +523,6 @@ fn write_template(
     out.push_str("    }\n  }\n");
 }
 
-/// The one place `nondet`, `oneOf` and `any` stand: what Quint's simulator picks from.
 fn write_step(
     program: &Program<'_>,
     module: &Indexed<'_>,
@@ -422,7 +551,6 @@ fn write_step(
     Ok(())
 }
 
-/// One move of the wrapper: a pick per key of its input, then the move.
 fn write_move_pick(
     program: &Program<'_>,
     index: usize,
@@ -479,7 +607,6 @@ fn write_move_pick(
     Ok(())
 }
 
-/// A set of a few values of this type, for the wrapper to pick from.
 fn samples(program: &Program<'_>, index: usize, ty: &Type<'_>, depth: DepthLeft) -> String {
     let Ok(below) = depth.deeper() else {
         return String::from("Set()");
@@ -549,7 +676,6 @@ fn sample_of_name(program: &Program<'_>, index: usize, name: &str, depth: DepthL
     }
 }
 
-/// Who Quint's simulator picks a caller from: an agent of each kind the app declares, beside the library's own.
 fn people_to_pick_from(program: &Program<'_>) -> String {
     let declared = program.modules.last().and_then(|app| value_of(app, AGENT_KINDS));
     let kinds = declared.and_then(texts_of).filter(|kinds| !kinds.is_empty());
@@ -562,7 +688,6 @@ fn people_to_pick_from(program: &Program<'_>) -> String {
     )
 }
 
-/// The app module's part: the clock and the whole file's `init` and `step`, which is all Quint's tools run.
 fn write_app_part(program: &Program<'_>, out: &mut String) {
     let records: Vec<&Indexed<'_>> = program
         .modules
@@ -594,7 +719,6 @@ fn write_app_part(program: &Program<'_>, out: &mut String) {
     out.push_str("      },\n    }\n  }\n");
 }
 
-/// The file with each module's marked part written anew, or added before its closing brace.
 pub fn with_generated_parts(text: &str, program: &Program<'_>) -> Result<String, Refusal> {
     let mut out = String::new();
     let mut copied = 0;
@@ -618,7 +742,6 @@ pub fn with_generated_parts(text: &str, program: &Program<'_>) -> Result<String,
     Ok(out)
 }
 
-/// Where the first difference between the marked part and what the generator writes stands.
 pub fn first_difference(text: &str, marked: Marked, expected: &str) -> Location {
     let found = text.get(marked.start..marked.end).unwrap_or_default();
     let same = found

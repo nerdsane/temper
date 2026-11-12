@@ -27,7 +27,9 @@ use temper_ir::values::{Int, Name, OpaqueId, Type, Value};
 use temper_kernel::claims::name_at_the_door;
 use temper_kernel::commit::{CommitRecord, DoorOfNothing, MoveReply, MoveRequest, RefusedFor, Serving};
 use temper_kernel::log::LOG_PREFIX;
-use temper_kernel::policy::{DecidedBy, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer, ReadRequest};
+use temper_kernel::policy::{
+    ChangeRequest, DecidedBy, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer, ReadRequest,
+};
 use temper_policy::CedarDoor;
 use temper_sim::{Event, NodeView, Request, Scenario, Schedule, World};
 use temper_step::TransitionTable;
@@ -148,6 +150,7 @@ pub fn app() -> App {
         input: Default::default(),
     };
     let tell = FollowOn::Message {
+        record: name(ORDER),
         action: name("OrderTold"),
         to: Expr::Literal(Value::Id {
             record: name(ORDER),
@@ -162,6 +165,7 @@ pub fn app() -> App {
         input: Default::default(),
     };
     let told = FollowOn::Message {
+        record: name(ORDER),
         action: name("OrderToldAllowed"),
         to: Expr::Literal(Value::Id {
             record: name(ORDER),
@@ -359,6 +363,9 @@ impl PolicyDoor for Witness {
     fn part_readable(&self, request: &PartRequest) -> PolicyAnswer {
         self.0.part_readable(request)
     }
+    fn change_permitted(&self, request: &ChangeRequest) -> PolicyAnswer {
+        self.0.change_permitted(request)
+    }
     /// The real engine's, which writes nothing, so nothing here needs keeping.
     fn of_nothing(&self) -> DoorOfNothing<'_> {
         self.0.of_nothing()
@@ -375,6 +382,7 @@ pub fn caller(kind: CallerKind) -> Principal {
 /// A move of this action on this order, under this key.
 pub fn move_request((called, order, kind): (&str, &str, CallerKind), input: &[(&str, &str)], key: &str) -> MoveRequest {
     MoveRequest {
+        set: name(ORDER),
         action: name(called),
         record: OpaqueId::new(order.to_owned()),
         input: input
@@ -435,7 +443,9 @@ impl Heard {
         }
         let at = commit.position;
         // No one a run asks as is the platform, so no move of the app's runs as it.
-        if commit.principal.kind() == CallerKind::Platform && table().app().action(&commit.action).is_some() {
+        if commit.principal.kind() == CallerKind::Platform
+            && table().app().action(&name(ORDER), &commit.action).is_some()
+        {
             return Err(format!(
                 "{actor} on node {} at position {at}: {} ran as the platform, and no one asked as the platform",
                 node.id(),

@@ -208,6 +208,58 @@ pub(crate) fn read_byte(input: &[u8], at: usize) -> Result<(u8, usize), InputErr
     }
 }
 
+/// An enum whose one form is one byte, the byte this says each variant writes as. [`FromTag`] reads it back, and
+/// [`encode_tag`] and [`decode_tag`] are the one encoder every such enum's form goes through, as its one `Canonical`.
+pub trait Tag: Sized + Copy {
+    //@ /// The byte this variant writes as.
+    //@ spec fn tag_of(self) -> u8;
+
+    /// The byte this variant writes as.
+    fn tag(self) -> u8
+//@ ensures result == self.tag_of(),
+    ;
+}
+
+/// An enum read back from the byte [`Tag`] says each variant writes as.
+pub trait FromTag: Tag {
+    /// What a byte no variant writes as is refused as a malformed reading of.
+    const READING: &'static str;
+
+    /// The variant this byte names, if one does.
+    fn of_tag(tag: u8) -> Option<Self>
+//@ ensures
+    //@     result matches Some(value) ==> value.tag_of() == tag,
+    //@     forall|value: Self| #[trigger] value.tag_of() == tag ==> result == Some(value),
+    ;
+}
+
+/// Appends the one byte this value writes as.
+pub(crate) fn encode_tag<T: Tag>(value: T, out: &mut Vec<u8>)
+//@ ensures final(out)@ == old(out)@ + seq![value.tag_of()],
+{
+    out.push(value.tag());
+    //@ assert(final(out)@ =~= old(out)@ + seq![value.tag_of()]);
+}
+
+/// Reads the value whose byte is at `at`, and says where it ends. A byte no variant writes as is refused as a malformed
+/// `reading`.
+pub(crate) fn decode_tag<T: FromTag>(input: &[u8], at: usize, reading: &'static str) -> Result<(T, usize), InputError>
+//@ requires at <= input@.len() <= usize::MAX,
+//@ ensures
+//@     result matches Ok((value, next)) ==> next == at + 1 && next <= input@.len()
+//@         && input@.subrange(at as int, next as int) == seq![value.tag_of()],
+//@     forall|value: T| #[trigger] holds_at(input@, at as int, seq![value.tag_of()])
+//@         ==> (result matches Ok((found, next)) && found == value && next == at + 1),
+{
+    //@ broadcast use lemma_holds_at_tag;
+    let (tag, next) = read_byte(input, at)?;
+    //@ proof { lemma_byte_form(input@, at as int); }
+    match T::of_tag(tag) {
+        Some(value) => Ok((value, next)),
+        None => Err(InputError::Malformed { reading }),
+    }
+}
+
 /// Appends a value's lowest byte, which is how the form of a `u64` is cut up.
 fn push_lowest_byte(value: u64, out: &mut Vec<u8>)
 //@ ensures final(out)@ == old(out)@.push(value as u8),

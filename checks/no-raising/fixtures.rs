@@ -177,6 +177,13 @@ fn what_raises(broken: &mut Vec<String>) {
         &["ReadOfApp(EventStream)"],
         broken,
     );
+    let change = permit("InGroup(\"high\")", "ChangesOfApp(AppDeploy)");
+    the_gate_refuses(
+        "a group that makes a change to the app its giver can't",
+        &spec(&gives(ANOTHER, group_high), &format!("{low_gives}\n    {change}")),
+        &["ChangeOfApp(Deploy)"],
+        broken,
+    );
     for (what, grant) in [
         ("ownership", "GrantOwnership"),
         ("the approver", "GrantApprover"),
@@ -269,7 +276,7 @@ fn base_app() -> App {
     let text = spec(&follow(LOW), "");
     let mut app = loaded(&text);
     // The same move under two names, one for each group, as the policy names moves.
-    let move_of = app.action(&name("give")).expect("the fixture has its move").clone();
+    let move_of = app.action(&name(RECORD), &name("give")).expect("the fixture has its move").clone();
     let mut low = move_of.clone();
     low.name = name(GIVE_LOW);
     let mut high = move_of;
@@ -436,6 +443,7 @@ fn may(door: &CedarDoor, who: &RequestPrincipal, action: &str) -> bool {
         acting_for: ActingFor::Person(who.id.clone()),
         cause: Cause::Request,
         now: Time(Int::from_i128(1_000)),
+        set: name(RECORD),
         action: ActionRef(name(action)),
         resource: RequestResource {
             record: name(RECORD),

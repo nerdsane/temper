@@ -1,0 +1,449 @@
+//! Written schedules, only for races known to be dangerous, each placed where the storm would reach it rarely: the
+//! run's faults stay on through each, and the suite's invariants judge every step of it as they judge the storm's
+//! (`storm::Run` takes every step through its `Judge`). What each adds is the one thing its race can break, said at its
+//! end, as temperd's own written schedules do (vendor/temperd/crates/dst/src/scenarios/mod.rs). Each is on the counter
+//! fixture, and places its race on the node that holds a counter once it is started, holding back that node's upload of
+//! the counter (its puts under the counter's bucket prefix, as `Sim::pending_store_ops` lists them) while everything
+//! else moves. The seed's faults may take that node before the race is in place, so a schedule places it on a fresh
+//! counter up to `TRIES` times, and says "nothing tested" only if it never got there. A caller's keyed write, under any
+//! key, held twice by any node that serves the counter fails at once, before the race or after it: every serving
+//! node's log is read for that at each step a try passes and at each miss, as `Observed::log` reads one (a read the
+//! storm's own disk fault failed is no log). So does a race reached that broke; a race reached whose outcome can't then
+//! be read says "nothing tested" at once, and is not placed again.
+//!
+//! - A takeover with an upload in flight. The holder decides a keyed bump onto its own disk, as much of its upload as
+//!   the seed draws reaches the bucket, and the holder pauses or crashes, past its lease. The client asks the bump again
+//!   under its key, and the counter is taken over: the holder its owner record names, at a later epoch, holds the bump
+//!   at most once, where any receipt the client heard says, and not at all if it heard the bump refused or failed
+//!   (S-COMMIT-03, S-COMMIT-02). Whether the rest of the upload lands is the seed's.
+//! - A stale permit after a commit moves the log on. The old holder decides one bump for the next position, its upload
+//!   is lost on the way, and it pauses. The new holder commits another bump at that same position, which is the race,
+//!   and the old one runs again. The first bump, asked again under its key, is no repeat of the second: each is held at
+//!   most once, where any receipt for it says, and not at all if it was told refused or failed; the second at the
+//!   position the first was decided for.
+//!
+//! It names no SPEC promise until a plant registered for it shows it can fail (run/unit-notes/new-dst-design.md); what
+//! each holds is S-COMMIT-03's.
+use super::apps::{self, Place};
+use super::invariant::ServedLog;
+use super::storm::Run;
+use crate::Ending;
+use crate::client::{Asked, To};
+use temper_ir::kinds::principal::CallerKind;
+use temper_kernel::commit::CommitKey;
+use temper_kernel::outcome::WriteOutcome;
+use temper_kernel::served::ServedMachine;
+use temper_sim::{DRIVE_STEPS, Failure, IoId, Request, Schedule, Sim, Step, StoreKind, WIDEST_SKEW_MS};
+
+/// How many of the holder's upload requests reach the bucket before it stops, each as likely: a schedule draw.
+const UPLOAD_LANDED: [usize; 4] = [0, 1, 2, 3];
+/// How far past the latest a lease can last on any running node's clock the run's clock is moved, so that it has run out
+/// there (a paused node's own clock stands still), as temperd's own takeover schedule moves its clock `LEASE_MS + 1`
+/// (vendor/temperd/crates/dst/src/scenarios/mod.rs).
+const PAST_IT_MS: u64 = 1;
+/// How the takeover schedule's holder stops, each as likely: a schedule draw.
+const STOPS: [Stop; 2] = [Stop::Pause, Stop::Crash];
+
+/// How a holder stops at the race.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stop {
+    Pause,
+    Crash,
+}
+/// How many fresh counters a schedule places its race on before it says nothing was tested.
+const TRIES: usize = 3;
+
+/// How one try at a race ended, if not in its being judged and holding.
+enum Missed {
+    /// The seed's faults kept the race from being placed: nothing was tested on this counter, which is placed again.
+    Placing(Failure),
+    /// The race was reached, and what it left can't be read now: nothing was tested, and it is not placed again, since
+    /// what can't be read may be what broke.
+    Unjudged(Failure),
+    /// The race was reached, or the run failed on the way, and this is what broke.
+    Broke(Failure),
+}
+
+impl From<Failure> for Missed {
+    fn from(failure: Failure) -> Self {
+        Self::Broke(failure)
+    }
+}
+
+type Tried = Result<(), Missed>;
+
+/// The record type a schedule moves: the counter fixture's one record.
+const COUNTER: &str = "Counter";
+
+/// Where the counters a schedule moves are: the first counter app the storm's setup installed through the front.
+fn place_of(run: &Run) -> Option<Place> {
+    run.places.iter().find_map(|tenant| tenant.counter)
+}
+
+/// The runtime name of this counter's actor, as the door names it.
+fn actor_of(run: &Run, counter: &str) -> String {
+    place_of(run).map_or_else(|| counter.to_owned(), |place| place.record(COUNTER, counter))
+}
+
+/// A move of this counter by a person of its tenant, under this key.
+fn move_of(
+    run: &Run,
+    seed: u64,
+    counter: &str,
+    (action, input): (&str, Vec<(String, temper_ir::values::Value)>),
+    key: &str,
+) -> Result<Request, Failure> {
+    let Some(place) = place_of(run) else {
+        return Err(failed(
+            run,
+            seed,
+            "nothing tested: the storm's setup installed no counter through the front to place a race on".to_owned(),
+        ));
+    };
+    let principal = apps::caller(place.tenant, CallerKind::Person);
+    apps::a_move(place, (COUNTER, counter), (action, input), principal, key).map_err(|why| failed(run, seed, why))
+}
+
+/// What this node is writing to the bucket under the counter's name, still on its way: its upload, which a schedule
+/// holds back. Its reads and listings go on, so its handlers run as they would.
+fn upload_of(run: &Run, node: u64, counter: &str) -> Vec<IoId> {
+    let prefix = Sim::<ServedMachine>::bucket_prefix(&actor_of(run, counter));
+    let pending = run.sim.pending_store_ops().into_iter();
+    let ours = pending.filter(|op| op.node == node && op.kind == StoreKind::Put && op.key.starts_with(&prefix));
+    ours.map(|op| op.id).collect()
+}
+
+/// Everything moves along but this node's upload of the counter, which stays on its way, with the seed's faults drawn
+/// as a drive draws them, and bounded as a drive is.
+fn holding_the_upload(run: &mut Run, seed: u64, node: u64, counter: &str) -> Result<(), Failure> {
+    for _ in 0..DRIVE_STEPS {
+        let held = upload_of(run, node, counter);
+        if !run.drive_one(|step| !matches!(step, Step::Apply(id) if held.contains(id)))? {
+            return Ok(());
+        }
+    }
+    let said = format!("a drive holding node {node}'s upload of {counter} was still going after {DRIVE_STEPS} steps");
+    Err(failed(run, seed, said))
+}
+
+/// As much of this node's upload of the counter as the seed draws reaches the bucket, a request at a time.
+fn some_of_the_upload(run: &mut Run, seed: u64, node: u64, counter: &str) -> Result<(), Failure> {
+    let landed = UPLOAD_LANDED[Schedule::stream(seed, "upload landed").choose(UPLOAD_LANDED.len())];
+    for _ in 0..landed {
+        let Some(id) = upload_of(run, node, counter).first().copied() else {
+            break;
+        };
+        run.apply(Step::Apply(id))?;
+        holding_the_upload(run, seed, node, counter)?;
+    }
+    Ok(())
+}
+
+/// This node's upload of the counter never reaches the store, and its sender is told so: the network dropped it.
+fn the_upload_lost(run: &mut Run, node: u64, counter: &str) -> Result<(), Failure> {
+    for id in upload_of(run, node, counter) {
+        run.apply(Step::Drop(id))?;
+    }
+    Ok(())
+}
+
+fn failed(run: &Run, seed: u64, message: String) -> Failure {
+    Failure {
+        seed,
+        transition: run.sim.world().transition(),
+        message,
+        trace: run.sim.trace_hash(),
+    }
+}
+
+/// What kept the race from being placed on this counter, unless a node that serves it holds a caller's keyed write twice
+/// already: that broke whatever the race did, and fails at once.
+fn not_placed(run: &Run, seed: u64, counter: &str, message: String) -> Missed {
+    if let Err(broke) = never_twice(run, seed, counter) {
+        return broke;
+    }
+    Missed::Placing(failed(run, seed, format!("{message}: nothing tested")))
+}
+
+/// What the race reached left, which can't be read now.
+fn unjudged(run: &Run, seed: u64, message: String) -> Missed {
+    Missed::Unjudged(failed(run, seed, format!("{message}: nothing tested")))
+}
+
+/// No node that serves the counter holds any caller's keyed write more than once, whatever its key.
+fn never_twice(run: &Run, seed: u64, counter: &str) -> Result<(), Missed> {
+    for (node, log) in served(run, seed, counter)? {
+        let mut at: std::collections::BTreeMap<&str, Vec<u64>> = std::collections::BTreeMap::new();
+        for (_, commit) in &log {
+            if let CommitKey::Caller(key) = &commit.key {
+                at.entry(key.as_str()).or_default().push(commit.position);
+            }
+        }
+        if let Some((key, held)) = at.iter().find(|(_, held)| held.len() > 1) {
+            let said = format!("node {node}, one that serves {counter}, holds the write under {key} at {held:?}");
+            return Err(Missed::Broke(failed(run, seed, said)));
+        }
+    }
+    Ok(())
+}
+
+/// The nodes there are, as a caller can list them.
+fn nodes(run: &Run) -> Vec<u64> {
+    run.sim.world().nodes().iter().map(temper_sim::NodeView::id).collect()
+}
+
+/// Past any lease on any node's clock: one clock as far ahead as a skew can put it, another as far behind.
+fn past_the_lease(run: &Run) -> u64 {
+    run.sim.lease_ms() + WIDEST_SKEW_MS + WIDEST_SKEW_MS + PAST_IT_MS
+}
+
+/// What the client was told of a write, if it was told anything.
+fn told(asked: &Asked) -> Option<WriteOutcome> {
+    asked.ended.as_ref().and_then(|ended| ended.write_outcome())
+}
+
+/// The positions of the commits under this key in a log as a node serves it.
+fn keyed_in(log: &ServedLog, key: &str) -> Vec<u64> {
+    let keyed = log
+        .iter()
+        .filter(|(_, commit)| matches!(&commit.key, CommitKey::Caller(held) if held.as_str() == key));
+    keyed.map(|(_, commit)| commit.position).collect()
+}
+
+/// Each node's log of the counter, of the nodes that serve one now.
+fn served(run: &Run, seed: u64, counter: &str) -> Result<Vec<(u64, ServedLog)>, Failure> {
+    let actor = actor_of(run, counter);
+    let read = run.observed(|seen| {
+        let mut logs = vec![];
+        for node in seen.nodes() {
+            if let Some(log) = seen.log(node, &actor)? {
+                logs.push((node, log));
+            }
+        }
+        Ok::<_, String>(logs)
+    });
+    read.map_err(|why| failed(run, seed, why))
+}
+
+/// The counter is started, and its start committed. Returns the two nodes a schedule plays: the one that holds the
+/// counter now, as its served log says, and another, which takes it over.
+fn started(run: &mut Run, seed: u64, counter: &str) -> Result<(u64, u64), Missed> {
+    let input = vec![("from_count".to_owned(), apps::int(0))];
+    let key = format!("{counter}-start");
+    let start = move_of(run, seed, counter, ("start", input), &key)?;
+    let said = told(&run.ask(To::Any, &start)?);
+    if !matches!(said, Some(WriteOutcome::Committed { .. })) {
+        return Err(not_placed(
+            run,
+            seed,
+            counter,
+            format!("{counter}'s start was told {said:?}"),
+        ));
+    }
+    let holding = served(run, seed, counter)?;
+    let holder = holding
+        .iter()
+        .find(|(_, log)| keyed_in(log, &key).len() == 1)
+        .map(|(node, _)| *node);
+    let other = holder.and_then(|holder| nodes(run).into_iter().find(|node| *node != holder));
+    match (holder, other) {
+        (Some(holder), Some(other)) => {
+            never_twice(run, seed, counter)?;
+            Ok((holder, other))
+        }
+        _ => Err(not_placed(
+            run,
+            seed,
+            counter,
+            format!("{counter} was started, and no node serves its start once with another node beside it"),
+        )),
+    }
+}
+
+/// A bump under this key.
+fn bump(run: &Run, seed: u64, counter: &str, key: &str) -> Result<Request, Failure> {
+    let input = vec![("amount".to_owned(), apps::int(1))];
+    move_of(run, seed, counter, ("bump", input), key)
+}
+
+/// The holder is sent the write under `key` and decides it onto its own disk, its upload held back. Returns the
+/// position it decided it for.
+fn decided_on(run: &mut Run, seed: u64, node: u64, counter: &str, write: (&str, &Request)) -> Result<u64, Missed> {
+    let (key, request) = write;
+    run.send_now(node, request)?;
+    // The write goes in at the node's front, whose answer comes when the shell's own bound runs out, so its upload may
+    // have landed by then: with none of it still on its way there is no upload to hold, and no race was placed.
+    if upload_of(run, node, counter).is_empty() {
+        let said = format!("node {node}'s upload of the write under {key} had landed before it could be held");
+        return Err(not_placed(run, seed, counter, said));
+    }
+    holding_the_upload(run, seed, node, counter)?;
+    let logs = served(run, seed, counter)?;
+    let log = logs.iter().find(|(serving, _)| *serving == node).map(|(_, log)| log);
+    if let Some([position]) = log.map(|log| keyed_in(log, key)).as_deref() {
+        never_twice(run, seed, counter)?;
+        return Ok(*position);
+    }
+    let actions: Option<Vec<&str>> = log.map(|log| log.iter().map(|(_, commit)| commit.action.as_str()).collect());
+    let said = format!(
+        "node {node} was to hold the write under {key} on its own disk with its upload held, and its log of {counter} \
+         holds {actions:?}"
+    );
+    Err(not_placed(run, seed, counter, said))
+}
+
+/// The epoch the bucket's owner record of the counter names now, as anyone who reads the bucket can see it.
+fn epoch_of(run: &Run, counter: &str) -> Option<u64> {
+    run.sim.world().owner(&actor_of(run, counter)).map(|(_, epoch)| epoch)
+}
+
+/// The counter was taken over since its owner record named this epoch: a later epoch's holder, as the record names it.
+/// Where the race is still being placed, none is a race not placed, unless a keyed write is held twice; past it,
+/// none is a race whose outcome can't be read.
+fn taken_over(run: &Run, seed: u64, counter: &str, since: Option<u64>, past_it: bool) -> Result<u64, Missed> {
+    let owner = run.sim.world().owner(&actor_of(run, counter));
+    match owner {
+        Some((Some(holder), epoch)) if since.is_some_and(|since| epoch > since) => Ok(holder),
+        // Taken over, and given up or drained since: the race was placed, and there is no holder now to judge it by.
+        Some((None, epoch)) if since.is_some_and(|since| epoch > since) => Err(unjudged(
+            run,
+            seed,
+            format!("{counter}'s owner record says epoch {epoch} with no holder, past epoch {since:?} at the race"),
+        )),
+        _ => {
+            let said = format!("{counter}'s owner record says {owner:?}, and it said epoch {since:?} at the race");
+            Err(if past_it {
+                unjudged(run, seed, said)
+            } else {
+                not_placed(run, seed, counter, said)
+            })
+        }
+    }
+}
+
+/// The holder the owner record names holds the write under `key` at most once, where a receipt the client heard for it
+/// says, and not at all if the client heard it refused or failed (S-COMMIT-02: nothing of it committed). Returns where
+/// it holds it.
+fn held_where_told(
+    run: &Run,
+    seed: u64,
+    (holder, counter): (u64, &str),
+    key: &str,
+    told: Option<&WriteOutcome>,
+) -> Result<Option<u64>, Missed> {
+    let logs = served(run, seed, counter)?;
+    let Some((_, log)) = logs.iter().find(|(node, _)| *node == holder) else {
+        let said = format!("{counter}'s owner record names node {holder}, which serves no log of it");
+        return Err(unjudged(run, seed, said));
+    };
+    let held = keyed_in(log, key);
+    if held.len() > 1 {
+        let said =
+            format!("the holder, node {holder}, holds the write under {key} at {held:?} in its log of {counter}");
+        return Err(Missed::Broke(failed(run, seed, said)));
+    }
+    if let Some(WriteOutcome::Committed { receipt }) = told
+        && held != [receipt.position]
+    {
+        let said = format!(
+            "the write under {key} was told committed at {}, and node {holder}'s log of {counter} holds it at {held:?}",
+            receipt.position
+        );
+        return Err(Missed::Broke(failed(run, seed, said)));
+    }
+    if matches!(told, Some(WriteOutcome::Refused { .. } | WriteOutcome::Failed { .. })) && !held.is_empty() {
+        let said = format!(
+            "the write under {key} was told {told:?}, and node {holder}'s log of {counter} holds it at {held:?}"
+        );
+        return Err(Missed::Broke(failed(run, seed, said)));
+    }
+    Ok(held.first().copied())
+}
+
+fn takeover_with_an_upload_in_flight(run: &mut Run, seed: u64, counter: &str) -> Tried {
+    let (old, new) = started(run, seed, counter)?;
+    let key = format!("{counter}-bump");
+    let bumped = bump(run, seed, counter, &key)?;
+    let epoch = epoch_of(run, counter);
+    decided_on(run, seed, old, counter, (&key, &bumped))?;
+    some_of_the_upload(run, seed, old, counter)?;
+    let stop = STOPS[Schedule::stream(seed, "how the holder stops").choose(STOPS.len())];
+    run.apply(match stop {
+        Stop::Pause => Step::Pause(old),
+        Stop::Crash => Step::Crash(old),
+    })?;
+    run.apply(Step::Advance(past_the_lease(run)))?;
+    let again = told(&run.ask(To::Prefer(new), &bumped)?);
+    let holder = taken_over(run, seed, counter, epoch, false)?;
+    held_where_told(run, seed, (holder, counter), &key, again.as_ref())?;
+    never_twice(run, seed, counter)?;
+    if stop == Stop::Pause {
+        run.apply(Step::Resume(old))?;
+    }
+    Ok(())
+}
+
+fn stale_permit_after_a_commit_moves_the_log_on(run: &mut Run, seed: u64, counter: &str) -> Tried {
+    let (old, new) = started(run, seed, counter)?;
+    let (first_key, second_key) = (format!("{counter}-first"), format!("{counter}-second"));
+    let first = bump(run, seed, counter, &first_key)?;
+    let epoch = epoch_of(run, counter);
+    let decided_for = decided_on(run, seed, old, counter, (&first_key, &first))?;
+    // Paused at once, with no step of its own between, so that no try of the old holder's to send its upload again can
+    // go out before it runs again (a paused node can't be told of a drop).
+    the_upload_lost(run, old, counter)?;
+    run.apply(Step::Pause(old))?;
+    run.apply(Step::Advance(past_the_lease(run)))?;
+    let second = bump(run, seed, counter, &second_key)?;
+    let told_second = told(&run.ask(To::Prefer(new), &second)?);
+    let holder = taken_over(run, seed, counter, epoch, false)?;
+    let at = held_where_told(run, seed, (holder, counter), &second_key, told_second.as_ref())?;
+    // The race: the new holder's commit fills the position the old one decided for.
+    if at != Some(decided_for) {
+        let said =
+            format!("the second bump is held at {at:?}, not at {decided_for}, where the old holder decided the first");
+        return Err(not_placed(run, seed, counter, said));
+    }
+    never_twice(run, seed, counter)?;
+    run.apply(Step::Resume(old))?;
+    let told_first = told(&run.ask(To::Prefer(new), &first)?);
+    let holder = taken_over(run, seed, counter, epoch, true)?;
+    held_where_told(run, seed, (holder, counter), &first_key, told_first.as_ref())?;
+    held_where_told(run, seed, (holder, counter), &second_key, told_second.as_ref())?;
+    never_twice(run, seed, counter)?;
+    Ok(())
+}
+
+pub fn a_takeover_with_an_upload_in_flight(seed: u64) -> Ending {
+    scheduled(seed, "takeover", takeover_with_an_upload_in_flight)
+}
+
+pub fn a_stale_permit_after_a_commit_moves_the_log_on(seed: u64) -> Ending {
+    scheduled(seed, "stale", stale_permit_after_a_commit_moves_the_log_on)
+}
+
+/// A run started as the storm starts one, and this schedule in place of its step mix, placed on a fresh counter until
+/// it is reached or `TRIES` have missed; and its ending.
+fn scheduled(seed: u64, name: &str, schedule: fn(&mut Run, u64, &str) -> Tried) -> Ending {
+    let mut run = match Run::start(seed) {
+        Ok(run) => run,
+        Err(ending) => return ending,
+    };
+    // Its apps come in through the front, as the storm's do, under the same faults, until it has a counter to race on.
+    if let Err(failure) = run.set_up_a_counter() {
+        return run.ended(Some(failure));
+    }
+    let mut missed = vec![];
+    for at in 0..TRIES {
+        match schedule(&mut run, seed, &format!("c-{name}-{at}")) {
+            Ok(()) => return run.ended(None),
+            Err(Missed::Broke(failure) | Missed::Unjudged(failure)) => return run.ended(Some(failure)),
+            Err(Missed::Placing(failure)) => missed.push(failure),
+        }
+    }
+    let last = missed.pop().map(|failure| Failure {
+        message: format!("in {TRIES} tries, none placed its race; the last: {}", failure.message),
+        ..failure
+    });
+    run.ended(last)
+}

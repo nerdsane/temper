@@ -1,9 +1,4 @@
-//! An app's generated description (S-READ-03): its `$metadata` and, through the OASIS mapping, its OpenAPI document. Each
-//! comes from the admitted IR's typed lists and is never written by hand, so what a version declares is what it describes,
-//! and it reads no record. The namespace is the app's id, and an action a request could never reach, which no statement
-//! permits to one, is not described.
-
-use temper_ir::json::{Json, field_keeping_text};
+use temper_ir::json::{Json, field_keeping_text, held_by_option};
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Sources};
 use temper_ir::kinds::policy::{Decision, Policy, What, Who};
@@ -16,43 +11,29 @@ use crate::json::written;
 use crate::kernel_routes::{KERNEL_ROUTES, RouteBody};
 use crate::query;
 
-/// The alias `$metadata` gives the app's namespace, and what a qualified name starts with under it, so a call the site
-/// builds from one app's description reads the same on another's.
 const NAMESPACE_ALIAS: &str = "App";
 pub const UNDER_THE_ALIAS: &str = "App.";
-/// The answer's header that names the bundle it was served under.
 pub const BUNDLE_HEADER: &str = "x-temper-bundle";
-/// The request's header that pins the bundle it was built for.
 pub const PIN_HEADER: &str = "x-temper-pinned-version";
-/// The header that names the position of a record's log a write saw.
 pub const IF_MATCH_HEADER: &str = "if-match";
-/// The header that names the position of a record's log a read must be at or past (S-LOG-03).
 pub const MIN_POSITION_HEADER: &str = "x-temper-min-position";
-/// The header a write's key comes in (S-COMMIT-03).
 pub const IDEMPOTENCY_HEADER: &str = "idempotency-key";
-/// The header that says how long a proposal's caller will wait for its gate.
 pub const ASKED_MS_HEADER: &str = "x-temper-budget-ms";
-/// The version a write of a vault key compares against: 0 if its writer read none (S-DOOR-03).
 pub const VAULT_EXPECTED_HEADER: &str = "x-temper-vault-version";
-/// The one user a vault key is scoped to, if it is scoped to one.
 pub const VAULT_USER_HEADER: &str = "x-temper-vault-user";
 
 const OPENAPI_VERSION: &str = "3.0.3";
-/// The version of the kernel's own API, whose routes change only by adding.
 const KERNEL_API_VERSION: &str = "1";
 const JSON_TYPE: &str = "application/json";
 const THE_ID: &str = "id";
-/// What a number's digits look like, in a field that keeps its text form.
 const DIGITS: &str = "^-?[0-9]+$";
 
-/// May a request ever run this action? A statement that permits it to anyone but an app behind an import says so, and
-/// with none it is internal: only the kernel's own follow-ons reach it.
-pub fn is_internal(policy: &Policy, action: &Name) -> bool {
+pub fn is_internal(policy: &Policy, (record, action): (&Name, &Name)) -> bool {
     !policy.statements.iter().any(|statement| {
         let permits = statement.decision == Decision::Permit && !matches!(statement.who, Who::ImportedApp(_));
         let names_it = match &statement.what {
-            What::Moves { actions, .. } => actions.iter().any(|one| one.0 == *action),
-            What::Reads { .. } | What::ReadsOfApp(_) => false,
+            What::Moves { record: of, actions } => of.0 == *record && actions.iter().any(|one| one.0 == *action),
+            What::Reads { .. } | What::ReadsOfApp(_) | What::ChangesOfApp(_) => false,
         };
         permits && names_it
     })
@@ -72,7 +53,6 @@ fn escaped(text: &str) -> String {
     out
 }
 
-/// The CSDL type of a value of this type, an unnamed shape being untyped there, with its form in the OpenAPI document.
 fn csdl_type(ty: &Type, depth: DepthLeft) -> Option<String> {
     let below = depth.deeper().ok()?;
     Some(match ty {
@@ -94,7 +74,6 @@ fn csdl_field(field: &Field) -> Option<String> {
     ))
 }
 
-/// A bound action, on one record or for a first move that names no id on its whole set.
 fn csdl_action(action: &Action, bound_to: &str) -> Option<String> {
     let mut parts = vec![format!(
         r#"<Action Name="{}" IsBound="true"><Parameter Name="bindingParameter" Type="{}"/>"#,
@@ -116,7 +95,6 @@ fn is_callers(key: &InputKey) -> bool {
     matches!(key.source, InputSource::Caller)
 }
 
-/// The app's `$metadata`, or `None` if a type goes deeper than a value may.
 pub fn metadata(app: &App, id: &str) -> Option<String> {
     let mut schema = Vec::new();
     for record in &app.records {
@@ -159,11 +137,10 @@ pub fn metadata(app: &App, id: &str) -> Option<String> {
     ))
 }
 
-/// The actions a request can reach.
 pub fn requestable(app: &App) -> impl Iterator<Item = &Action> {
     app.actions
         .iter()
-        .filter(|action| !is_internal(&app.policy, &action.name))
+        .filter(|action| !is_internal(&app.policy, (&action.record, &action.name)))
 }
 
 fn text(value: &str) -> Json {
@@ -178,7 +155,6 @@ fn texts<'a>(values: impl Iterator<Item = &'a str>) -> Json {
     Json::Array(values.map(text).collect())
 }
 
-/// A value's form in JSON Schema, as `temper_ir::json`'s one table says it, or `None` if it goes deeper than a value may.
 fn schema_of(ty: &Type, depth: DepthLeft) -> Option<Json> {
     let below = depth.deeper().ok()?;
     let plain = |word: &str| object(vec![("type", text(word))]);
@@ -203,12 +179,13 @@ fn schema_of(ty: &Type, depth: DepthLeft) -> Option<Json> {
         Type::Record(fields) => {
             let mut properties = Vec::new();
             for (name, field) in fields {
-                properties.push((name.as_str().to_owned(), schema_of(field, below.child())?));
+                properties.push((name.as_str().to_owned(), keyed_schema(field, below.child())?));
             }
+            let required = fields.iter().filter(|(_, field)| field.left_out_value().is_none());
             object(vec![
                 ("type", text("object")),
                 ("additionalProperties", Json::Bool(false)),
-                ("required", texts(fields.keys().map(Name::as_str))),
+                ("required", texts(required.map(|(name, _)| name.as_str()))),
                 ("properties", Json::Object(properties)),
             ])
         }
@@ -254,12 +231,15 @@ fn schema_of(ty: &Type, depth: DepthLeft) -> Option<Json> {
     })
 }
 
-/// A field that keeps a text form, in the form it keeps (`temper_ir::json`): its number's digits.
+fn keyed_schema(ty: &Type, depth: DepthLeft) -> Option<Json> {
+    let below = depth.deeper().ok()?;
+    schema_of(held_by_option(ty).unwrap_or(ty), below.child())
+}
+
 fn digits_schema() -> Json {
     object(vec![("type", text("string")), ("pattern", text(DIGITS))])
 }
 
-/// A record's row, as a read answers it.
 fn row_schema(app: &App, record: &Record) -> Option<Json> {
     let mut properties = vec![(THE_ID.to_owned(), object(vec![("type", text("string"))]))];
     for stamp in STAMP_NAMES {
@@ -269,7 +249,7 @@ fn row_schema(app: &App, record: &Record) -> Option<Json> {
         let schema = if app.keeps_text_form(&record.name, &field.name) {
             digits_schema()
         } else {
-            schema_of(&field.ty, DepthLeft::of(RECURSION))?
+            keyed_schema(&field.ty, DepthLeft::of(RECURSION))?
         };
         properties.push((field.name.as_str().to_owned(), schema));
     }
@@ -279,7 +259,6 @@ fn row_schema(app: &App, record: &Record) -> Option<Json> {
     ]))
 }
 
-/// A closed input's schema: the keys a caller gives, each required unless it has a value when left out.
 fn input_schema(app: &App, action: &Action) -> Option<Json> {
     let keys = action.input.keys.iter().filter(|key| is_callers(key));
     let mut properties = Vec::new();
@@ -288,7 +267,7 @@ fn input_schema(app: &App, action: &Action) -> Option<Json> {
         let schema = if field_keeping_text(app, action, key).is_some() {
             digits_schema()
         } else {
-            schema_of(&key.ty, DepthLeft::of(RECURSION))?
+            keyed_schema(&key.ty, DepthLeft::of(RECURSION))?
         };
         properties.push((key.name.as_str().to_owned(), schema));
         if key.ty.left_out_value().is_none() {
@@ -320,7 +299,6 @@ fn integer_schema() -> Json {
     object(vec![("type", text("integer"))])
 }
 
-/// Each answer's shape: what goes right, and the typed refusal any route may answer with.
 fn responses(right: Json) -> Json {
     let refusal = object(vec![
         ("type", text("object")),
@@ -364,7 +342,6 @@ fn id_parameter() -> Json {
     parameter(THE_ID, "path", true, string_schema())
 }
 
-/// The options a list takes, each as the subset says it.
 fn list_parameters() -> Vec<Json> {
     let options = query::LIST_OPTIONS.iter();
     let mut parameters: Vec<Json> = options
@@ -382,7 +359,6 @@ fn list_parameters() -> Vec<Json> {
     parameters
 }
 
-/// A set's paths, and those of its actions, each named by its set so that two sets can't share one.
 fn paths_of_set(app: &App, record: &Record) -> Option<Vec<(String, Json)>> {
     let set = record.name.as_str();
     let row = row_schema(app, record)?;
@@ -476,8 +452,6 @@ fn document(title: &str, server: &str, version: &str, paths: Vec<(String, Json)>
     ])
 }
 
-/// The app's OpenAPI document, by the OASIS mapping from what its `$metadata` says, under this bundle's hash, or `None`
-/// if a type goes deeper than a value may.
 pub fn openapi(app: &App, id: &str, bundle: &str) -> Option<Json> {
     let mut paths = Vec::new();
     for record in &app.records {
@@ -486,7 +460,6 @@ pub fn openapi(app: &App, id: &str, bundle: &str) -> Option<Json> {
     Some(document(id, &format!("/apps/{id}"), bundle, paths))
 }
 
-/// The kernel's own API as an OpenAPI document, from its one list by route.
 pub fn kernel_openapi() -> Json {
     let mut paths: Vec<(String, Vec<(&str, Json)>)> = Vec::new();
     for route in KERNEL_ROUTES {
@@ -525,7 +498,6 @@ pub fn kernel_openapi() -> Json {
     document("Temper", "", KERNEL_API_VERSION, paths)
 }
 
-/// One of HTTP's words for a method, as a document's key.
 fn method_word(method: &str) -> &'static str {
     match method {
         "get" => "get",
@@ -534,7 +506,6 @@ fn method_word(method: &str) -> &'static str {
     }
 }
 
-/// A document as the text of its answer.
 pub fn text_of(document: &Json) -> Option<String> {
     written(document, DepthLeft::of(RECURSION))
 }

@@ -118,6 +118,11 @@ pub enum Event {
     Stopped(String),
     /// A planned handoff of this actor finished.
     HandedOff(String),
+    /// This node closed this actor's activation under this epoch, so it holds it no more.
+    Unloaded {
+        actor: String,
+        epoch: u64,
+    },
     /// This actor's activation hook ended, with what its instance says of its start or why there
     /// is no instance.
     StartEnded {
@@ -125,9 +130,10 @@ pub enum Event {
         epoch: u64,
         ended: Result<Vec<u8>, Failure>,
     },
-    /// Storage gave up on this actor here, for this reason.
+    /// Storage gave up on this actor here, under this epoch, for this reason.
     StoreFailed {
         actor: String,
+        epoch: u64,
         reason: Failure,
     },
     /// A commit of this actor, which this node holds under this epoch, passed its ownership check with its files in
@@ -914,6 +920,12 @@ impl<A: Actor> Executor<A> {
             Output::Owner(temperd_ownership::Effect::HandedOff(activation)) => {
                 let _ = self.to_owner.send(Event::HandedOff(activation.actor));
             }
+            Output::Owner(temperd_ownership::Effect::Evicted(activation)) => {
+                let _ = self.to_owner.send(Event::Unloaded {
+                    actor: activation.actor,
+                    epoch: activation.epoch,
+                });
+            }
             // A node with no Messaging loads the actor itself. Under Messaging the router takes this.
             Output::Wake { actor, entry } => {
                 let _ = self.to_core.send(Msg::Input(Input::Wake { actor, entry }));
@@ -928,6 +940,7 @@ impl<A: Actor> Executor<A> {
             Output::Notice(Notice::Failed { activation, reason }) => {
                 let _ = self.to_owner.send(Event::StoreFailed {
                     actor: activation.actor,
+                    epoch: activation.epoch,
                     reason,
                 });
             }

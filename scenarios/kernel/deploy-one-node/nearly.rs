@@ -133,6 +133,7 @@ pub fn nearly(id: &str) -> String {
 
 fn move_body(action: &str, id: &str, key: &str) -> Vec<u8> {
     MoveRequest {
+        set: name(NEARLY),
         action: name(action),
         record: OpaqueId::new(id.to_owned()),
         input: vec![],

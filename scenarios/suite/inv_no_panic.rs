@@ -1,0 +1,33 @@
+//! No production handler or start hook panics during a run. The runtime catches a handler's panic at its poll, fails that
+//! run alone and goes on (`temperd_execution::run::CatchPanic`), so a run carried on past one and only a later look's
+//! consequence, if any, broke it. A panic is a bug whoever sees it, and a real node's operator sees each in its log, so
+//! this breaks at the first look after one, naming the node, the actor and what it said; the failure line names the
+//! transition (the lead, 11 November). It names no SPEC promise until a plant shows it failing
+//! (run/unit-notes/new-dst-design.md).
+use super::invariant::{Broken, Invariant, Observed, SpecId};
+
+pub struct NoHandlerPanicked;
+
+impl Invariant for NoHandlerPanicked {
+    fn name(&self) -> &'static str {
+        "no_handler_panicked"
+    }
+    fn covers(&self) -> &'static [SpecId] {
+        &[]
+    }
+    fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
+        match seen.handler_panics().first() {
+            Some(panic) => Err(Broken {
+                invariant: self.name(),
+                what: format!(
+                    "{} on node {}: a handler or start hook panicked: {} ({} panic(s) in all)",
+                    panic.actor,
+                    panic.node,
+                    panic.said,
+                    seen.handler_panics().len()
+                ),
+            }),
+            None => Ok(()),
+        }
+    }
+}

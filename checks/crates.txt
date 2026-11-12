@@ -48,6 +48,9 @@ crate temper-io kernel os
 crate temper-serve kernel runtime
 crate temper-admission kernel
 crate temper-bundle kernel
+# An app source outside the node (decision 190): a program that resolves a ref in a local git directory to one commit and
+# its bundle's bytes, running git through the I/O crate. No node links it (C-06, SPEC section 17).
+crate temper-source kernel
 
 crate temper-sim harness runtime
 # DST runs the same rustls as a node with the seed's bytes (Sesh, decision 143 item 12; the lead's reading under it):

@@ -157,7 +157,13 @@ fn answer<M: MakesMachine>(
     account: &str,
     (action, key, value): (&str, &str, i128),
 ) -> Result<MoveReply, Failure> {
-    let mut request = request_of(account, action, &alice(), vec![(key.to_owned(), number(value))]);
+    let mut request = request_of(
+        account,
+        ACCOUNT,
+        action,
+        &alice(),
+        vec![(key.to_owned(), number(value))],
+    );
     request.key = format!("{action}-{account}-{value}");
     let body = request
         .to_bytes()

@@ -76,7 +76,7 @@ fn control_said(run: &Node, answered: &Event) -> Result<ControlReply, Failure> {
 
 fn owner_gives_the_role(run: &mut Node) -> Result<(), Failure> {
     let control = actor_of("control");
-    let first = ControlRequest::first_owner(0, id(OWNER)).or_else(|why| run.fail(format!("{why:?}")))?;
+    let first = ControlRequest::maker(0, id(OWNER)).or_else(|why| run.fail(format!("{why:?}")))?;
     let body = first.to_bytes().or_else(|why| run.fail(format!("{why:?}")))?;
     let answered = run.call(&control, &body)?;
     if !matches!(control_said(run, &answered)?, ControlReply::Committed { .. }) {

@@ -1,0 +1,100 @@
+# The suite's reds
+
+Decision 189: a red the suite finds is a finding, and it stays in the gate with its cause. Nothing in the storm, its
+invariants or its bounds was changed to step around any of them.
+
+The red lines below are the storm's red seeds at main ebffd6aee, as the gate's per-commit `60-dst` printed them (seeds
+0-2 and each seed this file named before; run/logs/dstp-d/storm-reds-ebffd6aee.txt in the records, from the gate's
+log). That commit has the storm's per-seed fault draw (95731eef8, decision 191 (a)) and its minority bucket cuts
+(ebffd6aee, the lead's ruling of 11 November), which moved every seed's faults. Of the 24 seeds this file named at
+365411652, 10 are still red there (8, 9, 13, 14, 18, 22, 25, 27, 34 and 61) and 14 pass (4, 15, 16, 19, 24, 28, 29, 39,
+41, 51, 54, 55, 59 and 60); seed 0, not named before, is red. The gate's continuous run of 0-63 names the rest.
+
+Before the draw, at 365411652 (`work/dstp-B-suite-install`, ws-9, opt-level 0), seeds 0-63 gave 39 passed, 17 installed
+nothing, 7 failed the audit's floor, and seed 44 had no ending within two hours. Traces don't depend on the opt-level:
+at bdfbd3d2b, seeds 0, 1 and 2 gave fed4b647c0850b41, a22feeaf6d0264e9 and 1b586bcdd94658a6 at opt-level 0 on ws-9 and
+the same three at opt-level 2 on ws-8 (run/logs/dstp-B/ in the records).
+
+## Nothing installed under the seed's faults
+
+The storm installs its apps through each node's HTTP front, as an operator does: a tenant, its issuer, an app and its
+bundle, each a keyed request through production's shell and the one client's tries. Its setup makes one try at the
+install path (`SETUP_TRIES`), of up to the seed's drawn number of requests with the start's own pass inside it, under
+the seed's faults. If it installs no app it fails "nothing tested: nothing installed under its faults", naming the try,
+never a pass. More tries are held for Sesh (`work/dstp-B-suite-setup-tries`; run/held-for-sesh.md in the records).
+
+At these seeds the faults never let the install path through. Seed 13, traced (scratch prints, c91706561 on ws-8, never
+pushed): a cluster of 3 nodes, and at each of its six tries' ends at most two up ([3], [3], [1], [1, 3], [1, 3], then
+none); partitions fired about 750 to 1,000 times a try (5,110 in all), crash-restarts about 50 a try, and the cluster
+platform log's holder changed some 536 times (its owner epoch 145 to 681), over about five hours of simulated time. So
+this is decision 179's fault rates, not production. With up to six tries on scratch builds, seeds 13, 16 and 24
+installed nothing in six, and 15, 18, 19, 27 and 28 nothing within 45 minutes (run/logs/dstp-B/ in the records).
+Since the per-seed draw and the minority cuts (ebffd6aee), seven of the seeds the gate ran there install nothing, where
+17 of the same 27 did at 365411652: 13, 18 and 27 still do, 9, 22 and 34 moved here from the audit's floor, and seed 0
+moved here at ebffd6aee ("80 requests, 12 through, 6 still to go", trace 02850e11c5e1ad86), having passed at 28ad08a22,
+before the draw and the cuts; no run sets the draw apart from the cuts there. The other 14 install and pass. The seeds
+the gate did not run at ebffd6aee (3, 5-7 and the rest of 0-63) are its continuous run's to name: B's run of the same
+traces (c9e357e89) has seed 3 on the audit's floor, with no line here yet.
+
+scenario=a_storm_holds_every_invariant seed=0 commit=ebffd6aee89fa027a4a55bf1d7a8388a82b089d2 assertion=transition 58527: nothing tested: nothing installed under its faults: seed 0's setup made 1 tries at the install path, each of up to 80 requests, and installed no app through the front, so no caller asked anything of one: try 1: 80 requests, 12 through, 6 still to go (next Some(Deploy(0, 1))), the last answered 503
+scenario=a_storm_holds_every_invariant seed=9 commit=ebffd6aee89fa027a4a55bf1d7a8388a82b089d2 assertion=transition 112346: nothing tested: nothing installed under its faults: seed 9's setup made 1 tries at the install path, each of up to 80 requests, and installed no app through the front, so no caller asked anything of one: try 1: 80 requests, 8 through, 4 still to go (next Some(Deploy(1, 1))), the last answered 503
+scenario=a_storm_holds_every_invariant seed=13 commit=ebffd6aee89fa027a4a55bf1d7a8388a82b089d2 assertion=transition 26014: nothing tested: nothing installed under its faults: seed 13's setup made 1 tries at the install path, each of up to 40 requests, and installed no app through the front, so no caller asked anything of one: try 1: 40 requests, 5 through, 4 still to go (next Some(App(1, 0))), the last answered 503
+scenario=a_storm_holds_every_invariant seed=18 commit=ebffd6aee89fa027a4a55bf1d7a8388a82b089d2 assertion=transition 101024: nothing tested: nothing installed under its faults: seed 18's setup made 1 tries at the install path, each of up to 40 requests, and installed no app through the front, so no caller asked anything of one: try 1: 40 requests, 5 through, 4 still to go (next Some(App(1, 0))), the last answered 503
+scenario=a_storm_holds_every_invariant seed=22 commit=ebffd6aee89fa027a4a55bf1d7a8388a82b089d2 assertion=transition 178408: nothing tested: nothing installed under its faults: seed 22's setup made 1 tries at the install path, each of up to 160 requests, and installed no app through the front, so no caller asked anything of one: try 1: 160 requests, 8 through, 6 still to go (next Some(App(2, 0))), the last answered 503
+scenario=a_storm_holds_every_invariant seed=27 commit=ebffd6aee89fa027a4a55bf1d7a8388a82b089d2 assertion=transition 27287: nothing tested: nothing installed under its faults: seed 27's setup made 1 tries at the install path, each of up to 40 requests, and installed no app through the front, so no caller asked anything of one: try 1: 40 requests, 7 through, 5 still to go (next Some(App(1, 1))), the last answered 503
+scenario=a_storm_holds_every_invariant seed=34 commit=ebffd6aee89fa027a4a55bf1d7a8388a82b089d2 assertion=transition 30163: nothing tested: nothing installed under its faults: seed 34's setup made 1 tries at the install path, each of up to 40 requests, and installed no app through the front, so no caller asked anything of one: try 1: 40 requests, 9 through, 6 still to go (next Some(Deploy(1, 1))), the last answered 503
+
+## The storm committed nothing (B, the suite's base)
+
+The audit (scenarios/suite/audit.rs) keeps its strict floor: a storm whose look after the storm holds no receipt to the
+bucket fails, since an audit that judged no receipt has shown nothing. At these seeds the storm installed an app but
+made only a few moves, and none committed. Traced on scratch 486649b79 (prints over 7f91982b1, never pushed) at seeds 9,
+22 and 61, and at seed 0, which then failed so too: each move ended unknown, failed for its runtime, unanswered, refused
+by the app's rules or for no such record (seed 9 asked 1 move, seed 61 4, three refused by the policy and one for no
+such record, seed 22 9 and seed 0 13). Seeds 8, 14, 25 and 34 are not traced. The fix is the storm's: at least one
+committing request after its first install (B's, next).
+
+At ebffd6aee seeds 8, 14, 25 and 61 fail so; seeds 9, 22 and 34 now install nothing (above), and seed 0, traced here
+before, does too.
+
+scenario=a_storm_holds_every_invariant seed=8 commit=ebffd6aee89fa027a4a55bf1d7a8388a82b089d2 assertion=transition 64179: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: Judged { receipts: 0, refusals: 0, reads: 0, unjudged: 461 }
+scenario=a_storm_holds_every_invariant seed=14 commit=ebffd6aee89fa027a4a55bf1d7a8388a82b089d2 assertion=transition 11607: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: Judged { receipts: 0, refusals: 1, reads: 0, unjudged: 145 }
+scenario=a_storm_holds_every_invariant seed=25 commit=ebffd6aee89fa027a4a55bf1d7a8388a82b089d2 assertion=transition 20507: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: Judged { receipts: 0, refusals: 3, reads: 0, unjudged: 248 }
+scenario=a_storm_holds_every_invariant seed=61 commit=ebffd6aee89fa027a4a55bf1d7a8388a82b089d2 assertion=transition 72692: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: Judged { receipts: 0, refusals: 0, reads: 0, unjudged: 532 }
+
+## A keyed resend of a first bundle that had deployed was refused (DST-FINDINGS 198, owners-kernel's)
+
+The maker's `POST /apps/<app>/bundles` deployed on its first try, whose answer was lost when the caller's node died; its
+resend under the same key was told `403 {"code":"not_allowed"}`, because temper-api asks the policy now served
+(`MayPropose`) before it reads the pointer. The storm's setup fails a run on any refusal of an install request. The
+written schedules' setup at seed 0, which goes on until a counter is installed, meets it too. Seen, after owners out was
+merged, at 16 storm seeds of 0-63 at bdfbd3d2b (5, 7, 9, 14, 17, 21, 23, 26, 33, 35, 37, 40, 42, 43, 45 and 57) and at
+both schedules' seed 0 (the schedules' pre-push at bdfbd3d2b); traced on seed 9 (DST-FINDINGS 198). owners-kernel's
+fix (3b1074f1a) lands after this, and the full run at the landed commit names its seeds.
+
+A gap this shows: no invariant judges the front's answer to a keyed request against what its key committed. The audit's
+rule B (a refused or failed write committed nothing, S-COMMIT-02) reads the client's asks of records, and the front's
+HTTP answers to control and platform writes are not among them. That is the storm's next step (front-moves: the front's
+answers as the client's), after which rule B can judge them.
+
+## The written schedules' placement (a2-placement's)
+
+At seed 1 both schedules install their counter in their setup's first try and then fail to place their race: "in 3
+tries, none placed its race" (pre-push at bdfbd3d2b, at opt-level 0). On main they fail at seed 1 too, another way. No
+red line of these is here yet: the full run at the landed commit gives them. Stream a2-placement's branch fixes
+placement and merges this.
+
+## Slow seeds
+
+At opt-level 0 a seed whose setup installs nothing is slow, since each install request runs the client's whole holds
+under faults: at 365411652, seed 51 took about an hour (501,872 transitions) and seed 15 about 48 minutes (632,016
+transitions, 40 requests), seed 39 about half an hour.
+
+Seed 44: no ending within two hours at 365411652 (stopped at 2 h 0 min, which the dst tool counts as a crash, not red).
+A timed run of it on a scratch build whose setup took up to six tries (7294eed5a on ws-9, never pushed; its log,
+run/logs/dstp-B/seed-44-timed-7294eed5a.log in the records, stops at 34 minutes, when the workspace was needed) shows
+where that run's time went, and it is no loop: 34 minutes all in setup, one or two of five nodes up, 35,804 s simulated,
+587 asks heard, and each 40,000 looks of the judge slower than the last (114, 269, 424 and 584 s), since the invariants
+judge every heard ask at every look: door_holds took 1,024 s of 2,020, a_later_answer_sees_a_receipt 574 s and
+no_tenant_crossed 210 s. So it is the draw, as above, and a per-look cost of the invariants that grows with what was
+heard.

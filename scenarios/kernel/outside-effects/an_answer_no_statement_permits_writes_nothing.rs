@@ -66,6 +66,7 @@ type Node = MachineFrom<OnlyPaying>;
 
 fn paying(record: &str, key: &str) -> Result<Vec<u8>, String> {
     let request = MoveRequest {
+        set: name("Payment"),
         action: name(PAYS),
         record: OpaqueId::new(record.to_owned()),
         input: vec![],
@@ -206,6 +207,7 @@ pub fn run(seed: u64) -> Ending {
     outside.end_seeded_faults();
     let options = Options {
         steps: STEPS_UNDER_FAULTS,
+        seam: true,
         outside: Some(OutsideWork {
             world: outside.clone(),
             doors: doors(),

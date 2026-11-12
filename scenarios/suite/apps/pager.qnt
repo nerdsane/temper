@@ -10,7 +10,8 @@ module page_record {
   type Phase = Asked | Answered | Failed | Refused
   type Row = { phase: Phase, path: str, status: int, asked: int }
   type Msg = NoMsgs
-  type Ask = AskPage({ path: str, again: str, body: str })
+  // What a move asks of a module is that module's input as its contract declares it: here pager's PageIn.
+  type Ask = { path: str, again: str, body: str }
   type AskIn = { path: str }
   type TookIn = { answer: int }
 
@@ -22,19 +23,19 @@ module page_record {
     { name: "call_failed", from: Statuses([Asked]) },
     { name: "call_refused", from: Statuses([Asked]) },
   ]
-  pure val pager_paths: Paths = {
-    applied: Some("took"), failed: Some("call_failed"), unknown: None, refused: Some("call_refused"),
+  pure val pager_paths: ModulePaths = {
+    applied: ["took"], failed: ["call_failed"], unknown: [], refused: ["call_refused"],
   }
 
   pure def ask_guard(i: AskIn, c: Ctx): bool = true
   pure def ask_apply(i: AskIn, c: Ctx): Move[Row, Do, Msg, Ask] = {
     next: { phase: Asked, path: i.path, status: 0, asked: 1 },
-    follow: [RunModule({ mod: "pager", input: AskPage({ path: i.path, again: i.path, body: "page" }), paths: pager_paths })],
+    follow: [RunModule({ mod: "pager", input: { path: i.path, again: i.path, body: "page" }, paths: pager_paths })],
   }
   pure def ask_again_guard(t: Row, i: NoInput, c: Ctx): bool = true
   pure def ask_again_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = {
     next: { ...t, phase: Asked, asked: t.asked + 1 },
-    follow: [RunModule({ mod: "pager", input: AskPage({ path: t.path, again: t.path, body: "again" }), paths: pager_paths })],
+    follow: [RunModule({ mod: "pager", input: { path: t.path, again: t.path, body: "again" }, paths: pager_paths })],
   }
   pure def took_guard(t: Row, i: TookIn, c: Ctx): bool = require(by_module_answer(c), "Only the module's answer ends it.")
   pure def took_apply(t: Row, i: TookIn, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, phase: Answered, status: i.answer }, follow: [] }

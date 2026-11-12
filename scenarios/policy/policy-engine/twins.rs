@@ -451,8 +451,15 @@ pub fn actor_of((record, record_id): Named<'_>) -> String {
 }
 
 /// A request of this action by this caller on this record. The judge gives each ask of it a key of its own.
-pub fn request_of(record_id: &str, action: &str, who: &Principal, input: Vec<(String, Value)>) -> MoveRequest {
+pub fn request_of(
+    record_id: &str,
+    set: &str,
+    action: &str,
+    who: &Principal,
+    input: Vec<(String, Value)>,
+) -> MoveRequest {
     MoveRequest {
+        set: name(set),
         action: name(action),
         record: id(record_id),
         input,
@@ -471,6 +478,7 @@ pub fn open(at: Named<'_>, rng: &mut Schedule) -> Asked {
         actor: actor_of(at),
         request: request_of(
             record_id,
+            record,
             &action_name(record, OPEN),
             &caller(owner_of(record_id)),
             input,
@@ -487,7 +495,7 @@ pub fn asked(at: Named<'_>, kind: &str, who: &str, rng: &mut Schedule) -> Asked 
     let input = spoofs(&input_of(record), rng);
     Asked {
         actor: actor_of(at),
-        request: request_of(record_id, &action_name(record, kind), &who, input),
+        request: request_of(record_id, record, &action_name(record, kind), &who, input),
         ends,
     }
 }

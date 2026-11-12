@@ -251,6 +251,7 @@ impl Node {
             Event::LeaseReady
             | Event::Stopped(_)
             | Event::HandedOff(_)
+            | Event::Unloaded { .. }
             | Event::StartEnded { .. } => {}
             other => panic!("Messaging should have taken this: {other:?}"),
         }

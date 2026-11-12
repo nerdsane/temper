@@ -4,7 +4,8 @@
 # Bucket, admission and node are separate processes. A move asks an outside call, the node's own work carries it out through
 # the door, and how it ended is the next move on the record. It asks example.com, the name kept for such examples, for its
 # front page, and something there on a port that takes nothing. With OUTSIDE_ON_THIS_MACHINE set it asks nothing off this
-# machine, which is what checks/44-serve-outside runs.
+# machine, which is what checks/44-serve-outside runs. With OUTSIDE_API_NAME set the node is told that name is this
+# cluster's own API (--api-name), as checks/44-serve-own-api runs it with the name its loopback destination calls.
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 built=${CARGO_TARGET_DIR:-$root/target}/debug
@@ -37,7 +38,8 @@ start_node() {
     "$built/temper-serve" --listen ":$port" --bucket-endpoint "$endpoint" --bucket "$bucket" \
         --bucket-keys "$bucket_keys" --node 1 --data "$base/data" --root-key "$keys/root" \
         --platform-issuer "$keys/operator-issuer" --messaging ":$((port + 1))" --node-authority "$keys/node-authority.pem" \
-        --node-certificate "$keys/node.pem" --node-key "$keys/node-key.pem" "$@" >>"$base/out/node.log" 2>&1 &
+        --node-certificate "$keys/node.pem" --node-key "$keys/node-key.pem" \
+        ${OUTSIDE_API_NAME:+--api-name "$OUTSIDE_API_NAME"} "$@" >>"$base/out/node.log" 2>&1 &
     pid=$!
     echo "\$ temper-serve --listen :$port --bucket-endpoint $endpoint --bucket $bucket --data $base/data $*  # pid $pid"
 }
@@ -97,6 +99,10 @@ hash=$(sed -n 's/^admission: admitted \([0-9a-f]*\):.*/\1/p' "$base/out/admissio
 echo "\$ kill -9 $pid"; kill -9 "$pid"; wait "$pid" 2>/dev/null
 start_node --app "$prefix" "$hash" "$store/$hash"
 wait_for_life 2
+# The platform gives ann the app's `owner` role, as UniKon's control plane gives each installer, through the platform's
+# grant route, which the library's built-in statements permit. On a node told of the app with --app, the version it
+# loaded decides who may propose, and lets an owner (decision 193 (c), B1 read as (b)).
+call platform POST "/tenants/$tenant/apps/$app/grants" "$(body "{\"issuer\":\"$site\",\"subject\":\"subject-ann\",\"role\":\"owner\"}")"
 call ann POST "/apps/$app/bundles" "$spec"
 failed=0
 
@@ -107,14 +113,42 @@ call ann POST "$inner/App.tell_inside" "$(body '{}')"
 phase_of "$inner" TellRefused || failed=1
 
 if [ -n "${OUTSIDE_ON_THIS_MACHINE:-}" ]; then
-    # What needs no far side: a node that dies with a call asked, and comes back to the same refusal.
-    after="/apps/$app/tdata/Note('after')"
-    call ann POST "$after/App.write" "$(body '{"says":"outlives its node"}')"
-    call ann POST "$after/App.tell_inside" "$(body '{}')"
-    echo "\$ kill -9 $pid"; kill -9 "$pid"; wait "$pid" 2>/dev/null
-    start_node --app "$prefix" "$hash" "$store/$hash"
-    wait_for_life 3
-    phase_of "$after" TellRefused || failed=1
+    # What needs no far side: a node that dies with a call asked, and comes back to the same refusal. The door refuses a
+    # loopback name inside the node, so no far side can be held back, and a read just before the kill lets the door's
+    # refusal land first, every time (all 9 tries of 3 runs on ws-4). So the kill follows the ask at once, and a try
+    # counts only when the refusal is plainly the next life's: by S-WORK-01 that life waits out the lost node's pending
+    # effect, EFFECT_WAKE_AFTER (30 s) from the ask, so the refusal comes 25 s or more after the kill; the next life is
+    # up within 15 s of the kill and its first read finds the record not yet refused, so a refusal the lost node
+    # journaled, which shows within seconds of the next life, can't pass for it. A try short of any of these counts as
+    # not placed. About 0.45 of tries place nothing (4 of 9 on ws-4), each in a few seconds, so up to twelve tries (all
+    # twelve miss about once in 14,000 runs), then the step fails rather than pass without the recovery it names. Only
+    # the try that placed the race prints its "reached TellRefused" line, which checks/44-serve-outside counts.
+    lives=2 placed=
+    for try in 1 2 3 4 5 6 7 8 9 10 11 12; do
+        after="/apps/$app/tdata/Note('after$try')"
+        call ann POST "$after/App.write" "$(body '{"says":"outlives its node"}')"
+        call ann POST "$after/App.tell_inside" "$(body '{}')"
+        echo "\$ kill -9 $pid"; kill -9 "$pid"; wait "$pid" 2>/dev/null
+        killed=$SECONDS lives=$((lives + 1))
+        start_node --app "$prefix" "$hash" "$store/$hash"
+        wait_for_life "$lives"
+        up=$((SECONDS - killed))
+        call ann GET "$after"
+        if [ "$code" != 200 ] || ! grep -q '"phase":"Open"' "$base/out/said"; then
+            echo "try $try: the next life's first read did not find the record open, so not plainly the next life's: $code $(cat "$base/out/said")"
+            continue
+        fi
+        reached=$(phase_of "$after" TellRefused) || { echo "$reached"; failed=1; placed=yes; break; }
+        took=$((SECONDS - killed))
+        if [ "$up" -lt 15 ] && [ "$took" -ge 25 ]; then
+            echo "$reached"
+            echo "the refusal came from the next life, $took s after the kill, which was up in $up s"
+            placed=yes
+            break
+        fi
+        echo "try $try: refused $took s after the kill, the next life up in $up s, so not plainly the next life's: $reached"
+    done
+    [ -n "$placed" ] || { echo "the race was not placed in 12 tries: no try's refusal was plainly the next life's"; failed=1; }
     echo "\$ kill -9 $pid"; kill -9 "$pid"; wait "$pid" 2>/dev/null
     rm -f "$keys/curl.conf"
     exit $failed
