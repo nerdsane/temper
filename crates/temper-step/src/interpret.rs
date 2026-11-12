@@ -4100,6 +4100,19 @@ pub fn actions_it_sends_to_input<'a>(action: &'a Action, key: &Name) -> Vec<(&'a
     sends.collect()
 }
 
+/// The length a wait or a status's timer declares, as the step reads it before any record: its `after` when that is a
+/// value written in the app, and nothing when it reads a record or the timer is a cron's. What it comes to on a record
+/// is `timer_due`'s to say.
+pub fn declared_wait(timer: &Timer) -> Option<&Value> {
+    match &timer.when {
+        TimerWhen::Wait { after } | TimerWhen::WhileIn { after, .. } => match after {
+            Expr::Literal(value) => Some(value),
+            _ => None,
+        },
+        TimerWhen::Cron { .. } => None,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FollowOnName<'a> {
     Action(&'a Name, &'a Name),
