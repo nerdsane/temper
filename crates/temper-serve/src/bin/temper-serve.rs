@@ -1335,9 +1335,8 @@ mod outside {
         fn read_key<'a>(&'a self, key: &'a VaultKey, version: u64) -> Keying<'a> {
             let (held, key) = (self.held.clone(), key.clone());
             Box::pin(on_a_thread(move || {
-                let Ok(Some(vault)) = vault_of(held.vault.as_ref(), (0, 0), &held.trusted) else {
-                    return Err(VaultFailed::NoSuchValue);
-                };
+                let vault = vault_of(held.vault.as_ref(), (0, 0), &held.trusted).ok().flatten();
+                let vault = vault.ok_or(VaultFailed::NoSuchValue)?;
                 run_here(Box::pin(async move { vault.read(&key, version).await }))
             }))
         }

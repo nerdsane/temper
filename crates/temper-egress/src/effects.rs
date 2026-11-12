@@ -26,7 +26,7 @@ use temper_kernel::effects::AttemptHeard;
 use temper_kernel::module_call::{DoorHeard, DoorRequest};
 
 use crate::client::{ClientError, Method};
-use crate::door::{EffectDescriptor, EgressDoor, Outcome, Refused, RefusedFor};
+use crate::door::{EffectDescriptor, EgressDoor, Outcome, RefusedFor, refused};
 use crate::secret::Secret;
 
 /// The header that carries an effect's stored key, on every attempt and every status query, whether or not
@@ -228,10 +228,7 @@ impl DoorCall {
         match &self.key_asked {
             None => door.call(&descriptor).await,
             Some((_, Some(secret))) => door.call_with_key(&descriptor, secret).await,
-            Some((_, None)) => Outcome::Refused(Refused {
-                hop: 0,
-                cause: RefusedFor::NoKey,
-            }),
+            Some((_, None)) => refused(0, RefusedFor::NoKey),
         }
     }
 }

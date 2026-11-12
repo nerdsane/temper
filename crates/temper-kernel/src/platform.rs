@@ -964,8 +964,14 @@ pub(crate) fn a_position(value: &Value) -> Result<u64, PlatformRefusal> {
 /// A read of a log that only the platform may make, as a node asks it.
 fn platform_ask(action: PlatformAction, input: Vec<(String, Value)>) -> Result<Vec<u8>, MachineError> {
     let platform = OpaqueId::parse("platform").map_err(|_| MachineError(String::from("the platform's own id")))?;
-    let principal = Principal::verified(CallerKind::Platform, platform, None);
-    PlatformRequest { key: 0, action, input, principal, verified_under: None }.to_bytes()
+    PlatformRequest {
+        key: 0,
+        action,
+        input,
+        principal: Principal::verified(CallerKind::Platform, platform, None),
+        verified_under: None,
+    }
+    .to_bytes()
 }
 
 /// What a node asks a log it just heard a move's commit from, to carry out what that commit changed outside every

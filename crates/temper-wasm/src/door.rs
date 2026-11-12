@@ -211,7 +211,8 @@ fn handle_of(value: &Val) -> Option<Option<Name>> {
     let Val::Option(held) = value else {
         return None;
     };
-    held.as_deref().map_or(Some(None), |held| Name::parse(&text_of(held)?).ok().map(Some))
+    held.as_deref()
+        .map_or(Some(None), |held| Name::parse(&text_of(held)?).ok().map(Some))
 }
 
 fn text_of(value: &Val) -> Option<String> {
