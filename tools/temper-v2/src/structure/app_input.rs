@@ -1480,6 +1480,7 @@ fn flows(
     starts: BTreeSet<usize>,
     through_buffers: bool,
     stops: &dyn Fn(&Statement) -> bool,
+    holds_none: &dyn Fn(usize) -> bool,
 ) -> BTreeSet<usize> {
     let mut held = starts;
     loop {
@@ -1490,7 +1491,9 @@ fn flows(
             }
             let reads = statement.reads.iter().flatten();
             if reads.clone().any(|local| held.contains(local)) {
-                held.insert(statement.target);
+                if !holds_none(statement.target) {
+                    held.insert(statement.target);
+                }
                 if through_buffers && statement.call.is_some() {
                     held.extend(reads.clone().filter(|local| is_buffer(body, **local)));
                 }
@@ -1525,7 +1528,7 @@ fn depth_handed_on(functions: &[Function], edges: &[Vec<usize>], index: usize) -
             let captured = body.statements.iter().filter(|s| s.value.contains(&format!("{DEPTH})")));
             starts.extend(captured.map(|s| s.target));
         }
-        let held = flows(body, starts, false, &spends);
+        let held = flows(body, starts, false, &spends, &|_| false);
         for statement in &body.statements {
             let Some(call) = &statement.call else { continue };
             let gets_it = statement.reads.iter().flatten().any(|local| held.contains(local));
@@ -1568,7 +1571,7 @@ fn spends_what_is_below(functions: &[Function], edges: &[Vec<usize>], index: usi
         matches!(&statement.call, Some(Callee::Path(path)) if path.len() >= 2 && path[path.len() - 2] == DEPTH && path[path.len() - 1] == "deeper")
     };
     function.bodies.iter().all(|body| {
-        let held = flows(body, below_parameters(body), false, &spends);
+        let held = flows(body, below_parameters(body), false, &spends, &|_| false);
         body.statements.iter().all(|statement| {
             let Some(call) = &statement.call else { return true };
             let gets_it = body.is_closure || statement.reads.iter().flatten().any(|local| held.contains(local));
@@ -1667,7 +1670,7 @@ fn dropped_store_failures(name: &str, functions: &[Function], below: &mut Vec<Ex
         for (index, function) in functions.iter().enumerate() {
             for body in function.bodies.iter().filter(|body| !body.is_closure) {
                 let failing = body.statements.iter().filter(|s| fails(body, s, &returns_failure));
-                let held = flows(body, failing.map(|s| s.target).collect(), false, &|_| false);
+                let held = flows(body, failing.map(|s| s.target).collect(), false, &|_| false, &|_| false);
                 if !returns_failure[index] && is_result(body, 0) && held.contains(&0) {
                     returns_failure[index] = true;
                     changed = true;
@@ -1916,7 +1919,7 @@ fn text_at_a_door(
         }
         starts.extend(handed);
         starts.retain(|local| !a_number(body, *local));
-        let mut held = flows(body, starts, true, &|s| typed(s, lets_text_out) || a_number(body, s.target));
+        let mut held = flows(body, starts, true, &|s| typed(s, lets_text_out), &|local| a_number(body, local));
         let mut returned = BTreeSet::new();
         for s in body.statements.iter().filter(|s| !typed(s, lets_text_out)) {
             let from_here = s.reaches(functions).iter().any(|target| returns_text[*target]);
@@ -1931,8 +1934,8 @@ fn text_at_a_door(
             }
         }
         returned.retain(|local| !a_number(body, *local));
-        let stops = |s: &Statement| typed(s, lets_text_out) || is_number_field(s) || a_number(body, s.target);
-        held.extend(flows(body, returned, true, &stops));
+        let stops = |s: &Statement| typed(s, lets_text_out) || is_number_field(s);
+        held.extend(flows(body, returned, true, &stops, &|local| a_number(body, local)));
         held
     };
     let reaches_a_door = |function: &Function, held: &[BTreeSet<usize>], door_parameters: &[BTreeSet<usize>]| {
@@ -1989,7 +1992,7 @@ fn text_at_a_door(
                     starts[body_at].insert(*parameter);
                     let held = across_closures(function, starts, &|body, start| {
                         let start = start.into_iter().filter(|local| !a_number(body, *local)).collect();
-                        flows(body, start, true, &|s| typed(s, &lets_text_out) || a_number(body, s.target))
+                        flows(body, start, true, &|s| typed(s, &lets_text_out), &|local| a_number(body, local))
                     });
                     if reaches_a_door(function, &held, &door_parameters) && door_parameters[index].insert(at) {
                         changed = true;
