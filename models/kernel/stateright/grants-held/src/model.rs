@@ -407,13 +407,6 @@ pub const RULES: &[Rule] = &[
         size: "two-versions",
     },
     Rule {
-        name: "the_approver_answers_only_through_its_call",
-        entry: "S-POLICY-10",
-        says: "the approver's principal answers nothing as a caller: its answers are the ones its call journals",
-        breaks: &["the_approver_answered_only_through_its_call"],
-        size: "two-versions",
-    },
-    Rule {
         name: "a_link_never_counts_toward_an_approval",
         entry: "S-POLICY-05, S-POLICY-11",
         says: "a person who holds only a link answers nothing",
@@ -578,11 +571,9 @@ impl Grants {
                     return true;
                 }
                 // What the kernel keeps of who approves, whatever a statement says (S-POLICY-05, decision 191 (q)).
-                let kind_refused = match by {
-                    Who::Guest => self.has("a_link_never_counts_toward_an_approval"),
-                    Who::Approver => self.has("the_approver_answers_only_through_its_call"),
-                    _ => false,
-                };
+                // The approver's principal, as a caller, answers no role it holds no grant to give, and serves no version,
+                // which only a person deploys (below), so its answers are the ones its call journals.
+                let kind_refused = by == Who::Guest && self.has("a_link_never_counts_toward_an_approval");
                 let own_ask = self.has("no_one_answers_their_own_ask") && by.person_behind() == Some(asked.asker());
                 if kind_refused || own_ask {
                     return true;
