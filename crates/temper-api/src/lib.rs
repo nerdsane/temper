@@ -1906,7 +1906,9 @@ impl Api {
             At::DeployAnswer { proposing } => {
                 Self::heard_deploy_answer(control_reply(reply), control_head(reply).as_ref(), proposing)
             }
-            At::AppToMove { moving } => Self::heard_app_to_move(platform_reply(reply), moving),
+            At::AppToMove { moving } => {
+                Self::ask_pointer_of_app(platform_reply(reply), |actors| At::PointerOfMove { moving, actors })
+            }
             At::PointerOfMove { moving, actors } => {
                 self.heard_pointer_of_move(control_reply(reply), moving, &actors, now_ms)
             }
@@ -1936,7 +1938,9 @@ impl Api {
             At::HolderInTenant { asked, log } => self.heard_holder_in_tenant(platform_reply(reply), asked, log),
             At::GrantChanged => Self::heard_grant_change(control_reply(reply), control_head(reply).as_ref()),
             At::UnlessARepeat { actor, served, code } => Self::heard_if_repeat(ended, &actor, &served, code),
-            At::AppToRead { reading } => Self::heard_app_to_read(platform_reply(reply), reading),
+            At::AppToRead { reading } => {
+                Self::ask_pointer_of_app(platform_reply(reply), |actors| At::PointerOfRead { reading, actors })
+            }
             At::PointerOfRead { reading, actors } => {
                 self.heard_pointer_of_read(control_reply(reply), *reading, &actors)
             }
@@ -1955,7 +1959,9 @@ impl Api {
             At::PointerToServe { serving, actors } => {
                 self.heard_pointer_to_serve(control_reply(reply), &serving, &actors)
             }
-            At::AppToAuthorize { authorizing } => Self::heard_app_to_authorize(platform_reply(reply), authorizing),
+            At::AppToAuthorize { authorizing } => Self::ask_pointer_of_app(platform_reply(reply), |actors| {
+                At::PointerToAuthorize { authorizing, actors }
+            }),
             At::PointerToAuthorize { authorizing, actors } => {
                 self.heard_pointer_to_authorize(control_reply(reply), authorizing, actors)
             }
@@ -2418,16 +2424,15 @@ impl Api {
         under_bundle(answer(Status::Done, &fields), bundle)
     }
 
-    fn heard_app_to_move(reply: Option<PlatformReply>, moving: Box<Moving>) -> Turn {
+    /// What the platform log said of the app a request is for: its control actor is asked its pointer, for `at`, which
+    /// the request goes on with under the actors' names the log gave.
+    fn ask_pointer_of_app(reply: Option<PlatformReply>, at: impl FnOnce(String) -> At) -> Turn {
         let actors = match actors_named(reply) {
             Ok((actors, _)) => actors,
             Err(turn) => return turn,
         };
-        let at = At::PointerOfMove {
-            moving,
-            actors: actors.clone(),
-        };
-        Self::ask_control(&format!("{actors}{CONTROL_ACTOR}"), &ControlRequest::Pointer, at)
+        let control = format!("{actors}{CONTROL_ACTOR}");
+        Self::ask_control(&control, &ControlRequest::Pointer, at(actors))
     }
 
     fn heard_app_to_ask(reply: Option<PlatformReply>, principal: Principal, asked: Asked, record: OpaqueId) -> Turn {
@@ -2704,18 +2709,6 @@ impl Api {
             }
             TaskStep::NoAnswer => Self::heard_move(ended, &moving.actor, &moving.served),
         }
-    }
-
-    fn heard_app_to_read(reply: Option<PlatformReply>, reading: Box<Reading>) -> Turn {
-        let actors = match actors_named(reply) {
-            Ok((actors, _)) => actors,
-            Err(turn) => return turn,
-        };
-        let at = At::PointerOfRead {
-            reading,
-            actors: actors.clone(),
-        };
-        Self::ask_control(&format!("{actors}{CONTROL_ACTOR}"), &ControlRequest::Pointer, at)
     }
 
     fn heard_pointer_of_read(&self, reply: Option<ControlReply>, reading: Reading, actors: &str) -> Turn {
@@ -3024,18 +3017,6 @@ impl Api {
             ),
             _ => refusal,
         }
-    }
-
-    fn heard_app_to_authorize(reply: Option<PlatformReply>, authorizing: Box<Authorizing>) -> Turn {
-        let actors = match actors_named(reply) {
-            Ok((actors, _)) => actors,
-            Err(turn) => return turn,
-        };
-        let at = At::PointerToAuthorize {
-            authorizing,
-            actors: actors.clone(),
-        };
-        Self::ask_control(&format!("{actors}{CONTROL_ACTOR}"), &ControlRequest::Pointer, at)
     }
 
     fn heard_pointer_to_authorize(
