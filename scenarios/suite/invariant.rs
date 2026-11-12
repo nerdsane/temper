@@ -127,7 +127,7 @@ pub struct Heard {
     pub ended: Option<Event>,
     /// Which HTTP request at a node's front this ask was made for, by its number among them, or none for the storm's
     /// own asks at a door.
-    pub request: Option<u64>,
+    pub front_request: Option<u64>,
 }
 
 impl Heard {

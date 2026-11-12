@@ -4,9 +4,11 @@
 //! the app's status (S-CLUSTER-07), or sends the deploy again under its key, which is another request and asks once
 //! more (S-EVOLVE-03).
 //!
-//! It reads only what the front's shell asked for each HTTP request, by the number the front gives each request
-//! (`Heard::request`), and each ask's body as the control actor reads it, `ControlRequest::AnswerOf`. The storm's
-//! install path deploys each app's bundle through a node's front, so every seed that installs asks it.
+//! It reads only what the front's shell asked for each HTTP request, by the number the front gives each one
+//! (`Heard::front_request`), and each ask's body as the control actor reads it, `ControlRequest::AnswerOf`. It counts
+//! per HTTP request, not per caller's request: a caller's resend under its key is another HTTP request, which asks once
+//! more, as SPEC lets it. The storm's install path deploys each app's bundle through a node's front, so every seed that
+//! installs asks it.
 //! check = "a_storm_holds_every_invariant"
 //! invariant = "a_deploy_asks_once"
 //! covers = ["S-WORK-04", "S-EVOLVE-03"] owner = "kernel-names"
@@ -40,7 +42,7 @@ impl ADeployAsksOnce {
     fn judge(&self, seen: &dyn Sees) -> Result<(), Broken> {
         let mut asked: BTreeMap<u64, u64> = BTreeMap::new();
         for heard in seen.heard() {
-            let Some(request) = heard.request else {
+            let Some(request) = heard.front_request else {
                 continue;
             };
             if !matches!(ControlRequest::from_bytes(&heard.body), Ok(ControlRequest::AnswerOf { .. })) {
