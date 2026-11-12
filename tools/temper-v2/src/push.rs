@@ -39,8 +39,8 @@ const AT_THE_GATE: [&str; 7] = [
 /// invariants (`--invariants`) and how a seed failed, so a line added to it is a change like any other.
 const LISTS: [&str; 2] = ["/RED.md", "/mod.rs"];
 /// Lists whose lines also decide what runs or how it is judged, so a line added to one is a change like any other (the
-/// lead, about 5:10 pm): the suite's storm and the apps it loads, the simulator's assertions and conformance kit, its
-/// foundation scenarios, and the explorer's fixtures. The rules of red hold them too (`adds_only_declarations`).
+/// lead, about 5:04 pm): the suite's storm and the apps it loads, the simulator's assertions and conformance kit, its
+/// foundation scenarios, and the explorer's fixtures. The rules of red hold those under scenarios/ too.
 pub const LISTS_THAT_JUDGE: [&str; 6] = [
     "scenarios/suite/mod.rs",
     "scenarios/suite/apps/mod.rs",
