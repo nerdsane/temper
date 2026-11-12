@@ -2130,7 +2130,7 @@ fn action_breaks() -> Vec<Break> {
             change: |app| {
                 the_action(app, "Close").follow_ons.push(FollowOn::Make {
                     record: name("Order"),
-                    id: Expr::OwnId,
+                    id: Some(Expr::OwnId),
                     action: name("OpenOrder"),
                     input: Default::default(),
                     paths: OutcomePaths::default(),
@@ -2146,10 +2146,10 @@ fn action_breaks() -> Vec<Break> {
             change: |app| {
                 the_action(app, "Close").follow_ons.push(FollowOn::Make {
                     record: name("Order"),
-                    id: Expr::Format {
+                    id: Some(Expr::Format {
                         template: "{}".to_string().into(),
                         values: vec![Expr::OwnId],
-                    },
+                    }),
                     action: name("OpenOrder"),
                     input: Default::default(),
                     paths: OutcomePaths::default(),
@@ -2164,7 +2164,7 @@ fn action_breaks() -> Vec<Break> {
             change: |app| {
                 the_action(app, "Close").follow_ons.push(FollowOn::Make {
                     record: name("Customer"),
-                    id: this_field("Order", "customer"),
+                    id: Some(this_field("Order", "customer")),
                     action: name("Join"),
                     input: Default::default(),
                     paths: OutcomePaths::default(),
@@ -2179,7 +2179,7 @@ fn action_breaks() -> Vec<Break> {
             change: |app| {
                 the_action(app, "Close").follow_ons.push(FollowOn::Make {
                     record: name("Order"),
-                    id: this_field("Order", "customer"),
+                    id: Some(this_field("Order", "customer")),
                     action: name("OpenOrder"),
                     input: Default::default(),
                     paths: OutcomePaths::default(),

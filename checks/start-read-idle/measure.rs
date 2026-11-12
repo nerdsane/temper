@@ -249,6 +249,8 @@ struct Heard {
     unloaded: BTreeSet<String>,
     /// Runs on each actor, of a request or a timer.
     runs: BTreeMap<String, u64>,
+    /// The runs each actor had had when it first unloaded.
+    ran_at_unload: BTreeMap<String, u64>,
     fires: BTreeMap<String, u64>,
     frames: u64,
     wakes: u64,
@@ -267,6 +269,8 @@ impl Scenario for Heard {
             }
             Event::Unloaded { actor, .. } => {
                 self.unloaded.insert(actor.clone());
+                let ran = self.runs.get(actor).copied().unwrap_or(0);
+                self.ran_at_unload.entry(actor.clone()).or_insert(ran);
             }
             Event::Started { actor, .. } => *self.runs.entry(actor.clone()).or_default() += 1,
             Event::TimerStarted { actor, .. } => {
@@ -316,6 +320,23 @@ impl Run {
 
     fn pass(&mut self, ms: u64) -> Done<()> {
         self.sim.pass(ms, &NODES, &mut self.heard).map_err(said)
+    }
+
+    /// The supervisor brings back what has gone, as a node's host brings back a process, and time passes until this node
+    /// is back and admitting, and then a lease's span more, so that every node's placement has it to choose from.
+    fn back(&mut self, node: u64) -> Done<()> {
+        self.sim.supervise_now(&mut self.heard).map_err(said)?;
+        for _ in 0..6 {
+            let admitting = {
+                let world = self.sim.world();
+                world.nodes().iter().any(|one| one.id() == node && one.admitting())
+            };
+            if admitting {
+                return self.pass(PAST_ANY_LEASE_MS);
+            }
+            self.pass(PAST_ANY_LEASE_MS)?;
+        }
+        Err(format!("node {node} was lost and did not come back in six leases' time, so nothing is measured"))
     }
 
     fn ask(&mut self, from: u64, actor: &str, body: &[u8]) -> Done<Event> {
@@ -475,6 +496,16 @@ fn cold_read(seed: u64, sizes: Sizes) -> Done<Cold> {
     let holder = *run.heard.held_on.get(&order).ok_or("nothing ever held it")?;
     run.sim.apply(Step::LoseNode(holder), &mut run.heard).map_err(said)?;
     run.pass(PAST_ANY_LEASE_MS)?;
+    // The lost node comes back before the read, and placement then has every node to choose from, so each size's read
+    // goes the same way, held where it is asked or handed on, whatever time its own run took to get here. Without
+    // this, the run with ten times the app's other actors met the node's return in the middle of its read, and was handed
+    // on where the base's was held: two more reads of the actor's owner record, a forward's, not a cost that grows.
+    let ran_before = run.heard.runs.get(&order).copied();
+    run.back(holder)?;
+    // While its node came back it stayed as the read must find it: cold, run by nothing.
+    if run.heard.runs.get(&order).copied() != ran_before {
+        return Err(format!("{order} ran while its lost node came back, so the read would not find it cold"));
+    }
     let asking = NODES.into_iter().find(|node| *node != holder).ok_or("no node is left")?;
     let own_prefix = Sim::<Orders>::bucket_prefix(&order);
     let others_prefix = Sim::<Orders>::bucket_prefix(&at_the_door("other-"));
@@ -954,6 +985,19 @@ fn pending_keeps_it_loaded(seed: u64, broken: &mut Vec<String>) -> Done<()> {
         broken.push(format!(
             "S-CLUSTER-06: seed {seed}: an actor with nothing left pending did not unload in {} ms, with its idle period {IDLE_MS} ms",
             4 * IDLE_MS
+        ));
+        return Ok(());
+    }
+    // Unloaded with nothing left pending, it has no requests and nothing due, so from its unload on two idle stretches
+    // run it no more: no wake of its own brings it back to read its log. (Before DST-FINDINGS 187's fix, the wake armed
+    // behind its effect stayed armed once that effect ended, and loaded it once more for nothing.)
+    sim.pass(STRETCH_MS, &NODES, &mut heard).map_err(said)?;
+    sim.pass(STRETCH_MS, &NODES, &mut heard).map_err(said)?;
+    let ran = heard.ran_at_unload.get(&payment).copied().unwrap_or(0);
+    let more = heard.runs.get(&payment).copied().unwrap_or(0).saturating_sub(ran);
+    if more != 0 {
+        broken.push(format!(
+            "S-CLUSTER-06: seed {seed}: an actor with nothing left pending ran {more} more times from its unload through two idle stretches of {STRETCH_MS} ms"
         ));
     }
     Ok(())

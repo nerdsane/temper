@@ -47,14 +47,40 @@ const TOOLCHAIN_CRATES: [&str; 5] = ["std", "core", "alloc", "proc_macro", "test
 /// closed, and one closes only at Sesh's word. A close adds that crate's row here, and a plant
 /// against it. A row only tightens, and raising one needs Sesh's approval, as for B-09's above.
 const LINE_BUDGETS: [(&str, u64); 0] = [];
-/// B-13's number for the lines of the kernel crates, v2's own. It began as v1's non-test lines, 185,617, for the
-/// kernel crates and the pinned runtime together. Every newline counts, and that holds about 42,000 lines of Verus
-/// proof in comments, which v1 had no form of. Sesh raised it (decision 101: "yes (recommneded) to all decisions") to
-/// what main and `temper-serve` needed on 9 November, 188,397, and about 5% over. Then, with temperd's latest
-/// (decision 118: "get uh latest temper D on main"), it holds v2's own crates alone, and the pinned runtime's lines are
-/// said on a line of their own. Raised by Sesh, decision 192 (a), 11 November ("raise"), from 197,800, with main at
-/// 197,847: measured plus 5%, under decision 108's rule.
-const TOTAL_LINES_BELOW: u64 = 207_700;
+/// B-13's number since decision 192 (j): implementation code alone, the lines holding a token as rustc reads them,
+/// so no comment and no Verus proof block (`/*@ ... @*/`), in the crates a node runs and in admission's. Set from main
+/// 5c8ff379c's 83,814 plus 5%, rounded to the nearest hundred as decision 192 (a) was. Before it, B-13 held every
+/// newline of v2's crates below 207,700 (decision 192 (a)), and began as v1's non-test lines, 185,617. v1 by this
+/// rule, without its tests: about 162,000.
+const IMPLEMENTATION_LINES_BELOW: u64 = 88_000;
+/// The crates whose code a node runs, and admission's (decision 192 (j)), with admission's pinned compiler of modules,
+/// a workspace of its own.
+const NODE_CRATES: [&str; 12] = [
+    "temper-serve",
+    "temper-api",
+    "temper-host",
+    "temper-egress",
+    "temper-policy",
+    "temper-io",
+    "temper-wasm",
+    "temper-module-engine",
+    "temper-module-load",
+    "temper-kernel",
+    "temper-step",
+    "temper-ir",
+];
+const ADMISSION_CRATES: [&str; 5] = [
+    "temper-check",
+    "temper-quint",
+    "temper-quint-parser",
+    "temper-admission",
+    "temper-bundle",
+];
+const ADMISSION_FOLDERS: [&str; 1] = ["tools/module-compile"];
+/// Said on a line of their own and not counted (decision 192 (j)): the simulator, the scenarios, the tool, the models
+/// and the checks, and the counted crates' files that are not Rust.
+const REPORTED_CRATES: [&str; 3] = ["temper-sim", "temper-scenarios", "temper-v2"];
+const REPORTED_FOLDERS: [&str; 3] = ["models", "checks", "scenarios"];
 /// B-13's first number for the outside packages: they stay below upstream's.
 const OUTSIDE_PACKAGES_BELOW: usize = 664;
 /// B-13's list of the outside packages, one `name version source` a line, with no source for one from
@@ -352,7 +378,32 @@ fn lines_and_packages() -> Result<bool> {
     for (name, count) in &lines {
         println!("lines: {name}: {count}");
     }
-    println!("lines: kernel crates {total}, budget below {TOTAL_LINES_BELOW}");
+    let code_of = |dirs: Vec<PathBuf>| -> Result<(u64, u64)> {
+        let counts = dirs.iter().map(|dir| code_under(dir, &root)).collect::<Result<Vec<_>>>()?;
+        Ok(counts.iter().fold((0, 0), |(code, other), (more, others)| (code + more, other + others)))
+    };
+    let dirs_of = |names: &[&str]| names.iter().filter_map(|name| crates.own.get(*name).cloned()).collect::<Vec<_>>();
+    let (node, node_other) = code_of(dirs_of(&NODE_CRATES))?;
+    let folders = ADMISSION_FOLDERS.iter().map(|folder| root.join(folder));
+    let (admission, admission_other) = code_of(dirs_of(&ADMISSION_CRATES).into_iter().chain(folders).collect())?;
+    let implementation = node + admission;
+    println!(
+        "lines: implementation {implementation}, budget below {IMPLEMENTATION_LINES_BELOW}: what a node runs {node} \
+         and admission {admission}"
+    );
+    println!(
+        "lines: the counted crates' other files {}, not counted",
+        node_other + admission_other
+    );
+    let mut reported = vec![format!("v2's crates, every newline {total}")];
+    for name in REPORTED_CRATES {
+        reported.push(format!("{name} {}", code_of(dirs_of(&[name]))?.0));
+    }
+    for folder in REPORTED_FOLDERS {
+        let (code, other) = code_under(&root.join(folder), &root)?;
+        reported.push(format!("{folder}/ {}", code + other));
+    }
+    println!("lines: reported, not counted: {}", reported.join(", "));
     println!("lines: pinned runtime {runtime}, in {PINNED_RUNTIME}, no part of the total");
     println!(
         "outside packages: {}, budget below {OUTSIDE_PACKAGES_BELOW}",
@@ -360,6 +411,12 @@ fn lines_and_packages() -> Result<bool> {
     );
 
     let mut within = true;
+    let groups = [&NODE_CRATES[..], &ADMISSION_CRATES, &REPORTED_CRATES];
+    let grouped = |name: &&str| groups.iter().any(|group| group.contains(name));
+    for name in own.iter().filter(|name| !grouped(name)) {
+        println!("lines: {name} is in no group of decision 192 (j): a node's, admission's, or one only reported");
+        within = false;
+    }
     for (name, budget) in LINE_BUDGETS {
         let Some(count) = lines.get(name) else {
             return Err(format!("{name} has a line budget and is not in {CRATE_LIST}"));
@@ -369,8 +426,8 @@ fn lines_and_packages() -> Result<bool> {
             within = false;
         }
     }
-    if total >= TOTAL_LINES_BELOW {
-        println!("lines: the total of {total} is not below {TOTAL_LINES_BELOW}");
+    if implementation >= IMPLEMENTATION_LINES_BELOW {
+        println!("lines: the implementation's {implementation} is not below {IMPLEMENTATION_LINES_BELOW}");
         within = false;
     }
     if outside.len() >= OUTSIDE_PACKAGES_BELOW {
@@ -413,6 +470,52 @@ fn lines_under(dir: &Path, root: &Path) -> Result<u64> {
         }
     }
     Ok(lines)
+}
+
+/// The lines under a directory (decision 192 (j)): in each `.rs` file `counts_as_lines` keeps, the lines holding a
+/// token as rustc reads them (`lines_with_tokens`); and apart, in any other file, the lines that aren't blank.
+fn code_under(dir: &Path, root: &Path) -> Result<(u64, u64)> {
+    let (mut code, mut other) = (0, 0);
+    for file in source::all_files(dir, root) {
+        let inside = file.strip_prefix(dir).unwrap_or(&file);
+        let rust = inside.extension().is_some_and(|ext| ext == "rs");
+        if rust && !counts_as_lines(inside) {
+            continue;
+        }
+        let bytes = fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let text = String::from_utf8_lossy(&bytes);
+        if rust {
+            let lines = lines_with_tokens(&text)
+                .ok_or_else(|| format!("{}: a literal or comment never closes", file.display()))?;
+            code += lines as u64;
+        } else {
+            other += text.lines().filter(|line| !line.trim().is_empty()).count() as u64;
+        }
+    }
+    Ok((code, other))
+}
+
+/// The lines of this source that hold a token, read as rustc reads it: code, a literal among it, and nothing of a
+/// comment, a Verus proof block (`/*@ ... @*/`, a comment to rustc) among them. A literal or comment that never closes
+/// answers `None`, as the source can't be read.
+fn lines_with_tokens(src: &str) -> Option<usize> {
+    let text = src.strip_prefix('\u{feff}').unwrap_or(src);
+    let scanned = source::scan(text);
+    if scanned.unterminated {
+        return None;
+    }
+    let mut line_of = Vec::new();
+    let mut line = 0;
+    for c in text.chars() {
+        line_of.push(line);
+        line += usize::from(c == '\n');
+    }
+    let mut held = vec![false; line + 1];
+    for &(from, to) in &scanned.spans {
+        let (first, last) = (line_of.get(from)?, line_of.get(to.checked_sub(1)?)?);
+        held.get_mut(*first..=*last)?.iter_mut().for_each(|held| *held = true);
+    }
+    Some(held.iter().filter(|held| **held).count())
 }
 
 /// Does this file count, by its path inside the directory being counted? Blank lines, comments and

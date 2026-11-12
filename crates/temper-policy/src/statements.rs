@@ -466,14 +466,14 @@ fn the_kind_forbidden(types: &Types, kind: &Name) -> cedar::Expr {
 /// status (S-CLUSTER-07) and to write its vault keys. They name no role an app declares, and a forbid among the app's
 /// own statements overrides any of them, as any forbid overrides a permit. The one built-in no statement can say, a
 /// person's write of their own per-user key, is the door's (`CedarDoor::change_permitted`).
-pub fn built_in_statements() -> [Statement; 6] {
+pub fn built_in_statements() -> Vec<Statement> {
     let the_platform = |what| Statement {
         decision: Decision::Permit,
         who: Who::Caller(CallerKind::Platform),
         what,
         condition: None,
     };
-    [
+    vec![
         the_platform(What::ChangesOfApp(AppChange::GiveGrant)),
         the_platform(What::ChangesOfApp(AppChange::TakeGrant)),
         the_platform(What::ChangesOfApp(AppChange::Delete)),

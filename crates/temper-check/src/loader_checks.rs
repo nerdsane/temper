@@ -1393,18 +1393,21 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
                 &action.name,
                 Problem::MakesNoRootRecord(record.clone()),
             )?;
-            refuse_if(
-                !is_the_own_id(id),
-                kind,
-                &action.name,
-                Problem::MadeIdNotOwnOrMinted(record.clone()),
-            )?;
-            refuse_if(
-                *record == action.record,
-                kind,
-                &action.name,
-                Problem::MakesItselfUnderItsOwnId(record.clone()),
-            )?;
+            // A make's id is one the kernel mints, or the maker's own as it is (decisions 174 and 191 (p)).
+            if let Some(id) = id {
+                refuse_if(
+                    !is_the_own_id(id),
+                    kind,
+                    &action.name,
+                    Problem::MadeIdNotOwnOrMinted(record.clone()),
+                )?;
+                refuse_if(
+                    *record == action.record,
+                    kind,
+                    &action.name,
+                    Problem::MakesItselfUnderItsOwnId(record.clone()),
+                )?;
+            }
             let Some(first) = app.action(target) else {
                 return refuse(kind, &action.name, Problem::Undeclared(target.clone()));
             };
@@ -1429,7 +1432,7 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
     // A move reads its own id only in a make's id (S-IR-02, S-WORK-05, decision 164 (s)), and never in a message's input,
     // whose receiver reads its sender from the kernel (decision 191 (j)).
     let made_under = match follow_on {
-        FollowOn::Make { id, .. } => Some(id),
+        FollowOn::Make { id, .. } => id.as_ref(),
         FollowOn::Message { .. }
         | FollowOn::Intent { .. }
         | FollowOn::ToOtherApp(_)

@@ -2214,7 +2214,8 @@ impl Canonical for FollowOn {
                 Ok((FollowOn::Grant(got_p0), next))
             }
             b'\x08' => {
-                let ((got_record, got_id, got_action), n1) = read3::<Name, Expr, Name>(input, n0, below.child())?;
+                let ((got_record, got_id, got_action), n1) =
+                    read3::<Name, Option<Expr>, Name>(input, n0, below.child())?;
                 let ((got_input, got_paths, got_if_missing), next) =
                     read3::<SortedMap<Name, Expr>, OutcomePaths, bool>(input, n1, below.child())?;
                 //@ proof {
@@ -3429,9 +3430,9 @@ impl Tag for Context {
 
     fn tag(self) -> u8 {
         match self {
-            Self::Now => 0,
-            Self::Principal => 1,
-            Self::ActingFor => 2,
+            Self::Now => b'\x00',
+            Self::Principal => b'\x01',
+            Self::ActingFor => b'\x02',
         }
     }
 }
@@ -3451,13 +3452,13 @@ impl Tag for CalendarPart {
 
     fn tag(self) -> u8 {
         match self {
-            Self::Year => 0,
-            Self::Month => 1,
-            Self::Day => 2,
-            Self::Hour => 3,
-            Self::Minute => 4,
-            Self::Second => 5,
-            Self::Weekday => 6,
+            Self::Year => b'\x00',
+            Self::Month => b'\x01',
+            Self::Day => b'\x02',
+            Self::Hour => b'\x03',
+            Self::Minute => b'\x04',
+            Self::Second => b'\x05',
+            Self::Weekday => b'\x06',
         }
     }
 }
@@ -3485,12 +3486,12 @@ impl Tag for AppPart {
 
     fn tag(self) -> u8 {
         match self {
-            Self::Grants => 0,
-            Self::EventStream => 1,
-            Self::PendingWork => 2,
-            Self::VaultKeys => 3,
-            Self::Status => 4,
-            Self::Commits => 5,
+            Self::Grants => b'\x00',
+            Self::EventStream => b'\x01',
+            Self::PendingWork => b'\x02',
+            Self::VaultKeys => b'\x03',
+            Self::Status => b'\x04',
+            Self::Commits => b'\x05',
         }
     }
 }
@@ -3517,18 +3518,18 @@ impl Tag for AppChange {
 
     fn tag(self) -> u8 {
         match self {
-            Self::Propose => 0,
-            Self::Deploy => 1,
-            Self::GiveGrant => 2,
-            Self::TakeGrant => 3,
-            Self::ReadProposals => 4,
-            Self::SetApprover => 5,
-            Self::SetEnvelope => 6,
-            Self::SetStandingPolicy => 7,
-            Self::Hold => 8,
-            Self::Rename => 9,
-            Self::Delete => 10,
-            Self::WriteVaultKey => 11,
+            Self::Propose => b'\x00',
+            Self::Deploy => b'\x01',
+            Self::GiveGrant => b'\x02',
+            Self::TakeGrant => b'\x03',
+            Self::ReadProposals => b'\x04',
+            Self::SetApprover => b'\x05',
+            Self::SetEnvelope => b'\x06',
+            Self::SetStandingPolicy => b'\x07',
+            Self::Hold => b'\x08',
+            Self::Rename => b'\x09',
+            Self::Delete => b'\x0a',
+            Self::WriteVaultKey => b'\x0b',
         }
     }
 }
@@ -3561,14 +3562,14 @@ impl Tag for UnaryOp {
 
     fn tag(self) -> u8 {
         match self {
-            Self::Not => 0,
-            Self::Negate => 1,
-            Self::Size => 2,
-            Self::Length => 3,
-            Self::Head => 4,
-            Self::Tail => 5,
-            Self::Keys => 6,
-            Self::PersonOf => 7,
+            Self::Not => b'\x00',
+            Self::Negate => b'\x01',
+            Self::Size => b'\x02',
+            Self::Length => b'\x03',
+            Self::Head => b'\x04',
+            Self::Tail => b'\x05',
+            Self::Keys => b'\x06',
+            Self::PersonOf => b'\x07',
         }
     }
 }
@@ -3597,31 +3598,31 @@ impl Tag for BinaryOp {
 
     fn tag(self) -> u8 {
         match self {
-            Self::Implies => 0,
-            Self::Iff => 1,
-            Self::Equal => 2,
-            Self::NotEqual => 3,
-            Self::Add => 4,
-            Self::Subtract => 5,
-            Self::Multiply => 6,
-            Self::Divide => 7,
-            Self::Remainder => 8,
-            Self::Less => 9,
-            Self::LessOrEqual => 10,
-            Self::Greater => 11,
-            Self::GreaterOrEqual => 12,
-            Self::TimePlus => 13,
-            Self::TimeBetween => 14,
-            Self::Contains => 15,
-            Self::Union => 16,
-            Self::Intersection => 17,
-            Self::Difference => 18,
-            Self::IsSubset => 19,
-            Self::Append => 20,
-            Self::Concat => 21,
-            Self::At => 22,
-            Self::Get => 23,
-            Self::ChildId => 24,
+            Self::Implies => b'\x00',
+            Self::Iff => b'\x01',
+            Self::Equal => b'\x02',
+            Self::NotEqual => b'\x03',
+            Self::Add => b'\x04',
+            Self::Subtract => b'\x05',
+            Self::Multiply => b'\x06',
+            Self::Divide => b'\x07',
+            Self::Remainder => b'\x08',
+            Self::Less => b'\x09',
+            Self::LessOrEqual => b'\x0a',
+            Self::Greater => b'\x0b',
+            Self::GreaterOrEqual => b'\x0c',
+            Self::TimePlus => b'\x0d',
+            Self::TimeBetween => b'\x0e',
+            Self::Contains => b'\x0f',
+            Self::Union => b'\x10',
+            Self::Intersection => b'\x11',
+            Self::Difference => b'\x12',
+            Self::IsSubset => b'\x13',
+            Self::Append => b'\x14',
+            Self::Concat => b'\x15',
+            Self::At => b'\x16',
+            Self::Get => b'\x17',
+            Self::ChildId => b'\x18',
         }
     }
 }
@@ -3667,10 +3668,10 @@ impl Tag for ManyOp {
 
     fn tag(self) -> u8 {
         match self {
-            Self::And => 0,
-            Self::Or => 1,
-            Self::MakeSet => 2,
-            Self::MakeList => 3,
+            Self::And => b'\x00',
+            Self::Or => b'\x01',
+            Self::MakeSet => b'\x02',
+            Self::MakeList => b'\x03',
         }
     }
 }
@@ -3690,10 +3691,10 @@ impl Tag for BindOp {
 
     fn tag(self) -> u8 {
         match self {
-            Self::ForAll => 0,
-            Self::Exists => 1,
-            Self::Filter => 2,
-            Self::Transform => 3,
+            Self::ForAll => b'\x00',
+            Self::Exists => b'\x01',
+            Self::Filter => b'\x02',
+            Self::Transform => b'\x03',
         }
     }
 }
@@ -3713,8 +3714,8 @@ impl Tag for Stamp {
 
     fn tag(self) -> u8 {
         match self {
-            Self::Created => 0,
-            Self::Updated => 1,
+            Self::Created => b'\x00',
+            Self::Updated => b'\x01',
         }
     }
 }
@@ -3734,11 +3735,11 @@ impl Tag for CallerKind {
 
     fn tag(self) -> u8 {
         match self {
-            Self::Person => 0,
-            Self::AgentForPerson => 1,
-            Self::App => 2,
-            Self::Platform => 3,
-            Self::Anonymous => 4,
+            Self::Person => b'\x00',
+            Self::AgentForPerson => b'\x01',
+            Self::App => b'\x02',
+            Self::Platform => b'\x03',
+            Self::Anonymous => b'\x04',
         }
     }
 }
@@ -3764,12 +3765,12 @@ impl Tag for Cause {
 
     fn tag(self) -> u8 {
         match self {
-            Self::Request => 0,
-            Self::TimerFire => 1,
-            Self::IntentDelivery => 2,
-            Self::Message => 3,
-            Self::ModuleAnswer => 4,
-            Self::EffectAnswer => 5,
+            Self::Request => b'\x00',
+            Self::TimerFire => b'\x01',
+            Self::IntentDelivery => b'\x02',
+            Self::Message => b'\x03',
+            Self::ModuleAnswer => b'\x04',
+            Self::EffectAnswer => b'\x05',
         }
     }
 }
@@ -3796,8 +3797,8 @@ impl Tag for Decision {
 
     fn tag(self) -> u8 {
         match self {
-            Self::Permit => 0,
-            Self::Forbid => 1,
+            Self::Permit => b'\x00',
+            Self::Forbid => b'\x01',
         }
     }
 }
@@ -3817,8 +3818,8 @@ impl Tag for Scheme {
 
     fn tag(self) -> u8 {
         match self {
-            Self::Http => 0,
-            Self::Https => 1,
+            Self::Http => b'\x00',
+            Self::Https => b'\x01',
         }
     }
 }
@@ -3838,7 +3839,7 @@ impl Tag for VerifierKind {
 
     fn tag(self) -> u8 {
         match self {
-            Self::RequestSignature => 0,
+            Self::RequestSignature => b'\x00',
         }
     }
 }
@@ -3858,8 +3859,8 @@ impl Tag for StreamDecoder {
 
     fn tag(self) -> u8 {
         match self {
-            Self::TextDeltasInServerSentEvents => 0,
-            Self::TextDeltasInNewlineDelimitedJson => 1,
+            Self::TextDeltasInServerSentEvents => b'\x00',
+            Self::TextDeltasInNewlineDelimitedJson => b'\x01',
         }
     }
 }

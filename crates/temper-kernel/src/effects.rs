@@ -941,7 +941,8 @@ impl EffectsSoFar {
             | Planned::ModuleCall { .. }
             | Planned::Grant { .. }
             | Planned::GiveUp { .. }
-            | Planned::Make { .. } => None,
+            | Planned::Make { .. }
+            | Planned::MakeMinted { .. } => None,
         });
         for (asked, (request, paths)) in asked.iter().zip(calls) {
             self.waiting.push(WaitingEffect {
