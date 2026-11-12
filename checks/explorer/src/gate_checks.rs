@@ -107,6 +107,8 @@ fn each_rule_ends_as_written(tools: &Tools, log: &mut Log) -> Result<(), String>
         ("either_is_small", RuleOutcome::RejectedNeedsCoordination),
         ("only_one_lit", RuleOutcome::RejectedFalse),
         ("broken_is_mended", RuleOutcome::RejectedFalse),
+        ("lit_has_its_mod", RuleOutcome::Proven),
+        ("each_broken_is_mended", RuleOutcome::RejectedNotYetProven),
     ];
     for (rule, outcome) in expected {
         let found = outcome_of(&judged, rule);
@@ -184,6 +186,12 @@ fn names_a_solver_keeps_are_renamed(log: &mut Log) -> Result<(), String> {
     log.check(
         liveness.is_some_and(|one| one.questions == Err(NoQuestion::LivenessHasNoOutlineLowering)),
         "a liveness rule has no question, and so is never proven",
+    );
+    // A record's own liveness rule has its single-record questions, that its condition implies its target (S-VERIFY-03).
+    let each = obligations.iter().find(|one| one.rule.as_str() == "lit_has_its_mod");
+    log.check(
+        each.is_some_and(|one| matches!(&one.questions, Ok(asked) if !asked.is_empty())),
+        "a record's own liveness rule has its questions",
     );
     Ok(())
 }

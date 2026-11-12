@@ -68,6 +68,22 @@ module lamps {
     lamp_record::lamp_record_rows.keys().forall(id => lamp_record::lamp_record_rows.get(id).status != lamp_record::Broken),
     "A broken lamp is mended.",
   )
+  /// True at once, of each lamp: a lit lamp has mod one wherever it is lit, so on every run it comes to have it, with
+  /// nothing owed by anyone. Proven by its own single-record questions, assuming nothing of the kernel.
+  val lit_has_its_mod: bool = each_leads_to(
+    lamp_record::lamp_record_rows,
+    lamp => lamp.status == lamp_record::Lit,
+    lamp => lamp.mod == 1,
+    "A lit lamp comes to have mod one.",
+  )
+  /// Not at once: a broken lamp is mended only if someone mends it, which nobody owes it. With no fair step asked of
+  /// yet, it is not yet proven, and the search claims no run of this form.
+  val each_broken_is_mended: bool = each_leads_to(
+    lamp_record::lamp_record_rows,
+    lamp => lamp.status == lamp_record::Broken,
+    lamp => lamp.status != lamp_record::Broken,
+    "Each broken lamp is mended.",
+  )
   pure val statements: List[Statement] = [
     { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Lamp", moves: ["fit", "light", "copy_up", "smash", "mend"] }), when: Always },
   ]
