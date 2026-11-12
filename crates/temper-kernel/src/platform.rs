@@ -1843,6 +1843,10 @@ impl ActorMachine for PlatformMachine {
         self.of_an_app().is_none_or(|app| app.can_serve(txn))
     }
 
+    fn hears_its_grants(&mut self, given: &impl FindsTables, txn: &mut impl OnNode) -> bool {
+        self.of_an_app().is_none_or(|app| app.hears_its_grants(given, txn))
+    }
+
     fn follow_the_pointer(
         &mut self,
         row: Option<&[u8]>,

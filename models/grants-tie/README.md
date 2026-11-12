@@ -3,8 +3,8 @@
 `src/main.rs` compiles the grants-held model's own `model.rs` and `props.rs` with `temper-kernel` and `temper-policy`. It
 takes seeded walks of the model's steps at `default`, `long`, `second`, `lost-tail` and `adoption`, and asks each step of the real code
 too: the control actor on the machine a host makes, `ServedMachine`, over rows in memory at the seam (`Txn`), deciding by
-Cedar's door (`CedarDoors`) of the version its pointer names, and each of the model's nodes as a `FollowedGrants`, keeping
-what it adopts as a node's program does. The door is asked each move a caller of that size could try that the code has a
+Cedar's door (`CedarDoors`) of the version its pointer names, and each of the model's nodes adopting what that actor answers
+by the kernel's rule, `AdoptedGrants::heard`, and keeping what it adopts as a node's program does (`temper_host::grants`). The door is asked each move a caller of that size could try that the code has a
 request for, not only the ones the model lets through, so each refusal is asked too, except two that the last section names.
 
 Since decision 191 (l) the app has no owners. It serves one version from the start.
@@ -48,6 +48,14 @@ platform's and a person's own-key built-ins, merged at `6ed4aadad`), on workspac
 | `the_door_asks_the_served_policy` | `default` seed 1: the second person, who holds no role, gives the member the role owner, and the machine refuses it, `PolicyRefused` |
 | `no_kernel_rule_keys_on_a_role_called_owner` | `second` seed 1: the maker, who holds the role owner, gives the second person the role editor where the version gives owner nothing, and the machine refuses it, `PolicyRefused` |
 | `a_node_keeps_the_newest_it_heard` | `lost-tail` seed 1: the node hears an older answer last, and is at 3 in the model and has adopted 4 of the machine's |
+
+From the code, the two functions a node's program asks and adopts by, each changed alone as a patch applied to `ece18b29d`'s
+tree on workspace-temper-v2-4, 12 November 2026, never committed, the walk run with the three rules named, and each exits 1:
+
+| Changed in the code | Where | What the walk printed |
+|---|---|---|
+| The node asks the control actor for its pointer, not its grants (`ControlRequest::Pointer` for `ControlRequest::Grants`) | `AdoptedGrants::ask`, `crates/temper-kernel/src/grants.rs` | `lost-tail seed 1: node 0's read 0 came back as Ok(Pointer { bundle: "0000000000000000000000000000000000000000000000000000000000000001", position: 0 })` |
+| The node keeps what it first heard (`if held.is_some() { return false; }` for the position test) | `AdoptedGrants::heard`, `crates/temper-kernel/src/grants.rs` | `lost-tail seed 1: node 0 is at 3 in the model and has adopted 2 of the machine's` |
 
 That run's line, rerun at `6ed4aadad` itself (not carried forward): 102,705 steps, 31,600 rows landed, 10,936 refusals, 16,456
 roles given, 5,359 taken, 2,928 owners given to another, 8,156 roles the platform gave, 9,081 refusals of what the version

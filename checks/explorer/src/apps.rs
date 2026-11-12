@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePaths, Require, Sources, Target};
+use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, ModulePaths, OutcomePaths, Require, Sources, Target};
 use temper_ir::kinds::expr::{BinaryOp, BindOp, Context, Expr, ManyOp, MatchArm, UnaryOp};
 use temper_ir::kinds::message::AppMessage;
 use temper_ir::kinds::policy::{Grantable, Policy};
@@ -89,6 +89,16 @@ fn set(called: &str, value: Expr) -> Effect {
 
 fn set_status(variant: &str) -> Effect {
     set("status", status(variant))
+}
+
+/// A module call's paths, each outcome's one move as a list of it, or of none.
+fn one_each(paths: OutcomePaths) -> ModulePaths {
+    ModulePaths {
+        applied: paths.applied.into_iter().collect(),
+        failed: paths.failed.into_iter().collect(),
+        unknown: paths.unknown.into_iter().collect(),
+        refused: paths.refused.into_iter().collect(),
+    }
 }
 
 fn truth(held: bool) -> Expr {
@@ -593,7 +603,7 @@ pub fn calls_out(all_paths: bool) -> App {
                 FollowOn::ModuleCall {
                     module: name("scorer"),
                     input: truth(true),
-                    paths: paths(),
+                    paths: one_each(paths()),
                 },
             ),
             asks(
@@ -992,7 +1002,7 @@ pub fn answers_by_cause() -> App {
                 FollowOn::ModuleCall {
                     module: name("scorer"),
                     input: truth(true),
-                    paths: on_answer("settle_module"),
+                    paths: one_each(on_answer("settle_module")),
                 },
             ),
             asks(
@@ -1040,10 +1050,10 @@ pub fn answer_bound() -> App {
         follow_ons: vec![FollowOn::ModuleCall {
             module: name("scorer"),
             input: truth(true),
-            paths: OutcomePaths {
-                applied: Some(name("settle")),
-                failed: Some(name("pair_up")),
-                ..OutcomePaths::default()
+            paths: ModulePaths {
+                applied: vec![name("settle")],
+                failed: vec![name("pair_up")],
+                ..ModulePaths::default()
             },
         }],
         ..action("begin", "Job", Sources::Absent)
@@ -1345,13 +1355,13 @@ pub fn asked() -> App {
         effects: vec![set_status("Open")],
         ..action("open_stamp", "Stamp", Sources::Absent)
     };
-    let settles = || Some(name("settle"));
+    let settles = || vec![name("settle")];
     let begin = Action {
         effects: vec![set_status("Waiting")],
         follow_ons: vec![FollowOn::ModuleCall {
             module: name("scorer"),
             input: truth(true),
-            paths: OutcomePaths {
+            paths: ModulePaths {
                 applied: settles(),
                 failed: settles(),
                 unknown: settles(),

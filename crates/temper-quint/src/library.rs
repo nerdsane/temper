@@ -7,7 +7,7 @@
 //! lowers. `IR_VERSION` versions it, so it can't change outside a bundle's hash (S-IR-03).
 
 /// The file, as Quint reads it.
-pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 13 of it, the IR encoding's version (S-IR-03).
+pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 14 of it, the IR encoding's version (S-IR-03).
 //
 // An app is one file, importing this with `import temper.* from "./temper"` and nothing else but the modules of that file
 // (S-IR-01). It holds one module per record type, each declaring `record`, and last one module for the app's declarations and
@@ -246,6 +246,10 @@ module temper {
   /// The moves a typed outcome goes on to, each by its action's name.
   type Paths = { applied: Opt[str], failed: Opt[str], unknown: Opt[str], refused: Opt[str] }
   pure val no_paths: Paths = { applied: None, failed: None, unknown: None, refused: None }
+  /// The moves a module call's outcome goes on to: for each outcome an ordered list of candidate moves, by their
+  /// actions' names, and the first whose guard holds over the result is taken (S-MODULE-06). An empty list moves nothing.
+  type ModulePaths = { applied: List[str], failed: List[str], unknown: List[str], refused: List[str] }
+  pure val no_module_paths: ModulePaths = { applied: [], failed: [], unknown: [], refused: [] }
 
   /// What a grant gives (S-POLICY-03).
   type Grantable =
@@ -271,7 +275,7 @@ module temper {
     | ArmTimer({ timer: str, input: a })
     | CancelTimer(str)
     | CallOutside({ destination: str, request: q, paths: Paths })
-    | RunModule({ mod: str, input: q, paths: Paths })
+    | RunModule({ mod: str, input: q, paths: ModulePaths })
     | GiveGrant(GrantChange)
     | TakeGrant(GrantChange)
     | Make({ record: str, id: Id, msg: m, paths: Paths })

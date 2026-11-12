@@ -792,15 +792,16 @@ fn powers_shown(app: &App) -> Vec<PowerShown> {
         })
         .collect();
     for action in &app.actions {
+        // A move of a name another type declares too is named by its type as well (decision 191 (o); DST findings 197).
+        let named = if app.shares_move_name(action) {
+            format!("{} of {}", action.name.as_str(), action.record.as_str())
+        } else {
+            action.name.as_str().to_string()
+        };
         for change in grant_changes(action) {
             let verb = if change.gives { "gives" } else { "takes" };
             powers.push(PowerShown {
-                what: format!(
-                    "the move {} {} {}",
-                    action.name.as_str(),
-                    verb,
-                    grantable_words(&change.what)
-                ),
+                what: format!("the move {named} {verb} {}", grantable_words(&change.what)),
                 decision: Decision::Permit,
                 when: None,
             });
