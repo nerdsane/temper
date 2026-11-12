@@ -48,6 +48,8 @@ const TITLE: &str = "title";
 const SECRET: &str = "secret";
 const STAFF: &str = "staff";
 const REVIEWER: &str = "reviewer";
+/// A role the app declares that reads its grants and its vault's keys, where its owners once did (decision 191 (l)).
+const KEEPER: &str = "keeper";
 const PARTNER: &str = "partner";
 const PARTNER_ID: &str = "partner-app";
 const OWNED: &str = "NoteOwned";
@@ -232,6 +234,10 @@ fn reviewer() -> Who {
     Who::Role(RoleRef(name(REVIEWER)))
 }
 
+fn keeper() -> Who {
+    Who::Role(RoleRef(name(KEEPER)))
+}
+
 fn partner() -> Who {
     Who::ImportedApp(name(PARTNER))
 }
@@ -259,6 +265,8 @@ fn statements() -> Vec<Statement> {
         part(Permit, reviewer(), AppPart::VaultKeys),
         part(Forbid, reviewer(), AppPart::VaultKeys),
         part(Permit, Who::Owners, AppPart::VaultKeys),
+        part(Permit, keeper(), AppPart::Grants),
+        part(Permit, keeper(), AppPart::VaultKeys),
     ];
     all.extend(every_change);
     all
@@ -301,7 +309,7 @@ fn app() -> App {
         converters: vec![],
         policy: Policy {
             groups: vec![name(STAFF)],
-            roles: vec![name(REVIEWER)],
+            roles: vec![name(REVIEWER), name(KEEPER)],
             statements: statements(),
         },
         limits: vec![],
@@ -479,6 +487,10 @@ fn the_grants() -> Authority {
         HeldGrant {
             holder: id("carol"),
             gives: temper_ir::kinds::policy::Grantable::Role(RoleRef(name(REVIEWER))),
+        },
+        HeldGrant {
+            holder: id("ivy"),
+            gives: temper_ir::kinds::policy::Grantable::Role(RoleRef(name(KEEPER))),
         },
     ])
 }
@@ -688,6 +700,9 @@ fn parts_decide(broken: &mut Vec<String>) {
         ("a role from a grant reads the pending work", "carol", AppPart::PendingWork, Permit),
         ("an ownership grant reads no vault keys", "dave", AppPart::VaultKeys, Refuse),
         ("a forbid wins for a role", "carol", AppPart::VaultKeys, Refuse),
+        ("a role from a grant reads the grants", "ivy", AppPart::Grants, Permit),
+        ("a role from a grant reads the vault's keys", "ivy", AppPart::VaultKeys, Permit),
+        ("a role reads only the parts it is given", "ivy", AppPart::EventStream, Refuse),
     ];
     for (said, who, of, must) in list {
         let answered = door.part_readable(&asked(who, of));
