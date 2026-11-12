@@ -947,6 +947,16 @@ This record starts from what was written down by 9 November, so some details are
 
 # Part 2: bugs in the DST harness itself
 
+## 191. At a stopped node's exit, the harness's `fired` skipped the harm an earlier step had left, which `landed()` still counted
+
+- **Scenario:** none; shown by a run with a scratch diagnostic (below). 41 of 143 runs have a case, among them `a_child_is_reached_by_its_id` seed 0 (trace step 2246: a `SplitApart` on node 2 at step 2245, then node 2's exit) and `a_platform_fact_is_recorded_once` seeds 0 to 2.
+- **Found at:** main a61c864c4 (fix A, the cut of an exit's records, on main). The skip itself is older: the exit's crash set `landed_seen` to the list's end from its first commit.
+- **Found by:** (e) reading: the second rule-11 review of fix A (run/reviews/work-sc3-land-ab-code-d72fde689.md), and the review of 33b57b6fd before it (its point 1). Then shown by a run.
+- **Wrong:** the simulator, not the node. In a step, `watch_before` can push a `Harm::SplitApart` through `cluster.harmed` (`crates/temper-sim/src/watch.rs`, the cut census) before `harms_before` is taken. At a stopped node's exit the step then set `landed_seen` to the end of the harness's list before `note_landed`, so that split never reached `fired`, the open windows' counts or anything read from them, while `landed()` counted it. The two counts of one run's harm disagreed, and `fired` said less harm landed than did.
+- **Shown:** a scratch diagnostic, never pushed (run/logs/sim-core-4/exit-split-diag-9f52e1c19.patch), prints, at each exit step, the records pending from before it and `fired` for their kinds before and after `note_landed`. It ran on ws-7 on the storm at seeds 0 to 63, the two schedules at 0 to 7 and the 21-scenario sample at 0 to 2 (143 runs; run/logs/sim-core-4/exit-split-diag.sh). At main a61c864c4: 133 exits with a `SplitApart` pending, in 41 runs, and in each `fired` for `Partition` did not move ("Partition fired 17 -> 17"). At this fix (523703918, the same diagnostic as 4a1f6e242): the same 133 exits, each pending record counted ("17 -> 18"). Every run's exit code and trace hash is the same at both, so the fix moves only the harness's counts.
+- **Where:** the simulator: `crates/temper-sim/src/lib.rs`, the step's end (`exits_own`, `rolls_own`, `note_landed`).
+- **Fixed:** in the push that adds this entry (572a3f1f7, on work/sc2-exit-follow-2). An exit's crash cuts only its own records off the list and leaves `landed_seen` where it was, so what an earlier step left still reaches `note_landed`. The roll's own stop still skips to the end: that half stays open (run/unit-notes/new-dst-design.md, the fired-vs-landed row).
+
 ## 190. The simulator gave each node's egress door no cluster API names, so S-DOOR-07's refusal of a call to the cluster's own API never ran in DST
 
 - **Scenario:** none yet. The red is the plant writer's plant, which takes the door's ClusterApi refusal out (`crates/temper-egress/src/door.rs`, `RefusedFor::ClusterApi`). The storm catches it once it names an API host for its nodes and an app of its run declares a destination at that host. That step is B's, once sim-vault's outside world for the storm is on main.
