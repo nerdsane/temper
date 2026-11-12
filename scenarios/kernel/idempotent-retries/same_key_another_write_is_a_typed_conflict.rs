@@ -68,7 +68,8 @@ impl Rule for OneWritePerKey {
                 }
                 self.told.insert(told);
             }
-            MoveReply::Refused { .. } => {}
+            // A move that stopped before its key was looked up says nothing of who won its key.
+            MoveReply::Refused { .. } | MoveReply::BeforeItsKey { .. } => {}
         }
         Ok(())
     }
