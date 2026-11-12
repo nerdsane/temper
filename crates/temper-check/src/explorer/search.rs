@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 use core::fmt::{Debug, Write};
 
 use temper_ir::limits::{Bytes, Count, Levels};
+use temper_ir::values::Name;
 use temper_step::explore::{AppFacts, ExploreStep, Instance, Renaming, RuleAt, Taken, offered_moves};
 /*@ use temper_step::explore::RecordSlots; @*/
 /*@ use temper_step::explore::{PendingRow, may_go, offers, offers_all}; @*/
@@ -15,7 +16,7 @@ use temper_step::explore::{AppFacts, ExploreStep, Instance, Renaming, RuleAt, Ta
 use super::bounds::{Renamings, renamings};
 use super::replay::{replay_taking, run_that_breaks_the_rule};
 /*@ use super::replay::{is_a_bug, is_among, is_real_run}; @*/
-use super::report::{Bounds, BrokenRun, BudgetKind, Defect, Ending, RefusedSend, Report, StepAction};
+use super::report::{Bounds, BrokenRun, BudgetKind, Defect, Ending, RefusedSend, Report};
 use super::store::{Inserted, StateStore, copied, filled, place_of, same_bytes};
 
 /// Whether two states that differ only by renaming records of one type count as one. Admission's search
@@ -67,9 +68,8 @@ pub(super) struct Setting<V> {
     pub(super) facts: AppFacts<V>,
     pub(super) renamings: Renamings,
     pub(super) bound_names: BoundNames,
-    /// What each action is called, as a report names it: the step's own name for it, which says its type where another
-    /// type declares a move of that name too (DST findings 197).
-    pub(super) action_names: Vec<String>,
+    /// What each action is called, as a report names it. None if the step lists it under what no action can be called.
+    pub(super) action_names: Vec<Option<Name>>,
 }
 
 /*@ } @*/
@@ -643,7 +643,7 @@ pub(super) struct Walk<'a, S: ExploreStep> {
     pub(super) renamings: Renamings,
     pub(super) limits: SearchLimits,
     pub(super) bound_names: BoundNames,
-    pub(super) action_names: Vec<String>,
+    pub(super) action_names: Vec<Option<Name>>,
     pub(super) store: StateStore,
     pub(super) graph: Option<Graph>,
     pub(super) enabled: Vec<bool>,
@@ -698,7 +698,13 @@ impl<V: Debug> Setting<V> {
             })
             .collect();
         let bound_names = names_of_bounds(&facts, instance, all.not_renamed.as_slice(), printed);
-        let action_names = facts.actions.clone();
+        // A step names a move by its name, or where another record type declares a move of that name too, by
+        // "<name> of <type>" (DST findings 197): what a report names it by is the name either way.
+        let action_names = facts
+            .actions
+            .iter()
+            .map(|listed| Name::parse(listed.split_once(" of ").map_or(listed.as_str(), |(name, _)| name)).ok())
+            .collect();
         Self {
             facts,
             renamings: all,
@@ -1897,12 +1903,12 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             LevelsEnd::HitDepthBound => Ending::HitDepthBound,
             LevelsEnd::RanOutOfBudget(kind) => Ending::RanOutOfBudget(kind),
             LevelsEnd::AssignmentsPastBudget { action, product } => match self.action_names.get(action) {
-                Some(name) => Ending::AssignmentsPastBudget {
-                    action: StepAction::of_facts(name),
+                Some(Some(name)) => Ending::AssignmentsPastBudget {
+                    action: name.clone(),
                     product,
                     budget: self.limits.states_budget,
                 },
-                None => Ending::CheckerDefect(Defect::ActionNotNamed),
+                _ => Ending::CheckerDefect(Defect::ActionNotNamed),
             },
             LevelsEnd::Defect(defect) => Ending::CheckerDefect(defect),
         }
