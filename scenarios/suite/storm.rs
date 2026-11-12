@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use temper_ir::kinds::App;
 use temper_kernel::commit::MoveReply;
 use temper_kernel::platform::PlatformMachine;
-use temper_sim::outside::Outside;
+use temper_sim::outside::{Answer, Outside};
 use temper_sim::{
     BundleStore, Event, Failure, ModulesStore, Options, OutsideWork, Request, Scenario, Schedule, Sim, Step, VaultAt,
     World,
@@ -413,6 +413,8 @@ pub struct Run {
     pub sim: Sim<PlatformMachine>,
     pub judge: Judge,
     pub swarm: Swarm,
+    /// The run's one outside world, the same the nodes reach, where the keyed app's destination is told how to answer.
+    outside: Outside,
     /// The HTTP front each node's program runs.
     pub front: Front,
     /// The platform's issuer, as the cluster's first start records it.
@@ -481,6 +483,7 @@ impl Run {
         world.name(keyed_host, vec![vec![IpAddr::V4(Ipv4Addr::new(a, b, c, d))]]);
         world.name(STORE_HOST, vec![vec![STORE_ADDRESS]]);
         world.keeps_objects(STORE_ADDRESS);
+        let outside = world.clone();
         let root = front::cluster_root(seed);
         let options = Options {
             nodes: swarm.nodes.clone(),
@@ -535,6 +538,7 @@ impl Run {
             written: vec![],
             places: vec![],
             fixtures: vec![counter, relay, pager, keyed],
+            outside: outside.clone(),
             pending: vec![],
             callers: vec![],
             install_requests: 0,
@@ -1414,6 +1418,14 @@ impl Run {
             // binds there and once naming none: each job its own record, so each ask is a first move.
             7 => {
                 let job = format!("j{}", self.asked);
+                // The far side writes the key it was sent back in its answer, as a careless provider might: what comes
+                // back through the door must hold none of it (S-DOOR-02), which inv_keys.rs's look at the logs judges.
+                let (_, [a, b, c, d]) = KEYED_DESTINATION;
+                self.outside.answer(
+                    IpAddr::V4(Ipv4Addr::new(a, b, c, d)),
+                    &format!("/v1/with-key/{job}"),
+                    Answer::plain(200, super::inv_keys::KEY_CANARY),
+                );
                 let request = apps::a_move(
                     tenant.keyed?,
                     (JOB_SET, &job),
