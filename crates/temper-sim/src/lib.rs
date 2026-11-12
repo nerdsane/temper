@@ -1274,7 +1274,8 @@ impl World<'_> {
         if !self.cluster.booted(node) {
             return None;
         }
-        self.vaults.of_a_life((self.seed, node, self.cluster.boots(node)), at, root)
+        self.vaults
+            .of_a_life((self.seed, node, self.cluster.boots(node)), at, root)
     }
     /// Every whole request the outside world's services have read so far, in order, as each service's own log would show
     /// it: where it reached, what it named, and its headers and body. A scenario reads what a destination received, or how
@@ -3288,6 +3289,13 @@ impl<M: MakesMachine> Sim<M> {
     /// started with is then that app's work on that node, by the node's program's rule (DST findings 184).
     pub fn reading_modules_in(&mut self, modules: ModulesStore) {
         self.modules_store = Some(modules);
+    }
+
+    /// The vault this node keeps for its life now, as its program made it (`World::vault`): none if the run keeps none or
+    /// the node is down.
+    #[must_use]
+    pub fn vault(&self, node: u64) -> Option<NodeVault> {
+        self.world().vault(node)
     }
 
     /// The world as it stands.

@@ -121,7 +121,9 @@ impl Debug for Vaults {
     /// Which life of which node keeps one, as what each holds is a client and keys.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let of = self.of.lock().unwrap_or_else(PoisonError::into_inner);
-        f.debug_map().entries(of.iter().map(|(node, (life, _))| (*node, *life))).finish()
+        f.debug_map()
+            .entries(of.iter().map(|(node, (life, _))| (*node, *life)))
+            .finish()
     }
 }
 

@@ -552,7 +552,10 @@ impl ShellsNode for OnNode {
         Carrying {
             book: Rc::clone(&self.book),
             node: self.node,
-            carrying: self.vault.as_ref().map(|vault| (vault.clone(), vault.carrying(change, value.to_vec()))),
+            carrying: self
+                .vault
+                .as_ref()
+                .map(|vault| (vault.clone(), vault.carrying(change, value.to_vec()))),
             until_ms: book
                 .elapsed_ms
                 .saturating_add(ASK_WITHIN_MS)
