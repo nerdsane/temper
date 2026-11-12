@@ -1328,6 +1328,8 @@ fn reach_of_tables(app: &App, tables: &[Name], over: &[&Expr]) -> Reach {
         return Reach::OneActor;
     };
     let root = app.group_root(first);
+    // A childless root's records are each one actor's, but a rule bound once over its keys may still reach another
+    // through a field that holds its id, which counting keys does not see (DST findings 206), so it stays across.
     let has_children = app
         .records
         .iter()
