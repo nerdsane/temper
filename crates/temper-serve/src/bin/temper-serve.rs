@@ -345,7 +345,8 @@ impl FindsBundles for AdmissionStores {
 
 /// Asks a control actor what its log holds of its app's grants, and adopts the answer.
 fn adopt_grants(node: &Node<Hosted<PlatformMachine>>, grants: &NodeGrants, ask: &GrantsAsk) {
-    grants.heard(ask, ended_of(&node.ask(&ask.control, &ask.body)).reply());
+    let reply = ended_of(&node.ask(&ask.control, &ask.body)).reply();
+    grants.heard(ask, reply, Node::<Hosted<PlatformMachine>>::now_ms());
 }
 
 /// What a machine left wanting of its app's grants, asked something with none adopted (DST-FINDINGS 161), looked at a
@@ -368,7 +369,7 @@ fn keep_asking_what_is_wanted(node: &Node<Hosted<PlatformMachine>>, grants: &Nod
                 .filter_map(|name| mint_running(name).ok())
                 .collect()
         };
-        for ask in grants.wanted(held, waiting) {
+        for ask in grants.wanted(Node::<Hosted<PlatformMachine>>::now_ms(), held, waiting) {
             let (asking, following) = (node.clone(), grants.clone());
             // Its first look starts its thread, and what is dropped then runs on to its end (`on_a_thread`).
             let mut on_its_own = Box::pin(on_a_thread(move || adopt_grants(&asking, &following, &ask)));

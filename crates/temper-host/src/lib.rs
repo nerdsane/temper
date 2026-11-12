@@ -85,6 +85,9 @@ pub trait FollowsGrants: core::fmt::Debug + Send + Sync {
     /// a run of this app's actor `wants` them, as one that is to decide does, and none is adopted, the life asks for them at
     /// its program's next turn.
     fn of_app(&self, app: &ScopeHandle<AppScope>, wants: bool) -> Option<Option<AdoptedGrants>>;
+    /// Until when on its node's clock this life may decide a caller's request under what it holds of this app's grants:
+    /// S-POLICY-04's window, from the last answer of them it heard (decision 178, DST-FINDINGS 209).
+    fn held_until(&self, app: &ScopeHandle<AppScope>) -> Option<u64>;
     /// Wake this start, of the actor the runtime holds under `start`, once this life adopts any of this app's grants
     /// (S-CLUSTER-03). Each start is kept by its actor, with the waker of its latest look.
     fn wake_when_adopted(&self, app: &ScopeHandle<AppScope>, start: &str, waker: &Waker);
@@ -173,6 +176,10 @@ impl FindsTables for Given {
 
     fn grants_of(&self, app: &ScopeHandle<AppScope>, wants: bool) -> Option<Option<AdoptedGrants>> {
         self.grants.as_ref()?.of_app(app, wants)
+    }
+
+    fn grants_held_until(&self, app: &ScopeHandle<AppScope>) -> Option<u64> {
+        self.grants.as_ref()?.held_until(app)
     }
 }
 

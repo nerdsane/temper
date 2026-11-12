@@ -79,7 +79,7 @@ pub async fn node_program<S: ProgramSeam>(
     for one in &followed {
         if let Some(body) = one.ask() {
             let reply = seam.ask(one.control(), body).await;
-            one.heard(reply.as_deref());
+            one.heard(reply.as_deref(), seam.now_ms());
         }
     }
     let began = seam.run_off_handlers(parts);

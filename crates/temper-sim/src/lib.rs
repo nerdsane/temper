@@ -4949,7 +4949,7 @@ impl<M: MakesMachine> Sim<M> {
         }
         for (node, ask, reply) in std::mem::take(&mut self.grant_replies) {
             if let Some(grants) = self.grants.get(&node) {
-                grants.heard(&ask, reply.as_deref());
+                grants.heard(&ask, reply.as_deref(), self.wall_on(node).unwrap_or_default());
             }
         }
         let mut asks: Vec<(u64, GrantsAsk)> = vec![];
@@ -4981,7 +4981,7 @@ impl<M: MakesMachine> Sim<M> {
                         .filter_map(|name| mint_running(name).ok())
                         .collect()
                 };
-                asks.extend(grants.wanted(held, waiting).into_iter().map(|ask| (*node, ask)));
+                asks.extend(grants.wanted(now_ms, held, waiting).into_iter().map(|ask| (*node, ask)));
             }
         }
         for (node, ask) in asks {

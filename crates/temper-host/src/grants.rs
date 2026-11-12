@@ -45,6 +45,9 @@ use crate::program::{asks_before_a_request, asks_on_a_commit};
 #[derive(Debug, Default)]
 struct Place {
     adopted: Option<AdoptedGrants>,
+    /// When on its node's clock this life last adopted an answer of the control actor: S-POLICY-04's window counts from
+    /// here (decision 178, DST-FINDINGS 209), not from the last ask, which may have found no answer.
+    heard_ms: Option<u64>,
     wanted: bool,
     asking: bool,
     starts: Vec<(String, Waker)>,
@@ -98,16 +101,18 @@ impl GrantsHere {
         }
     }
 
-    /// Whether a machine asked something found none adopted since this was last looked at, and an ask goes for it now:
-    /// what it looks at ends. At most one ask a mark sends is out for an app at a time. A mark found while one is out is
-    /// kept, and goes once that ask ends with none adopted ([`NodeGrants::heard`]); an answer adopted meanwhile is what it
-    /// wanted.
-    fn wanted_now(&self) -> bool {
+    /// Whether a machine was to decide since this was last looked at, at this time on the node's clock, and found none
+    /// adopted or what was adopted last heard past its window, so an ask goes for it now: what it looks at ends. At most
+    /// one ask a mark sends is out for an app at a time. A mark found while one is out is kept, and goes once that ask
+    /// ends with none adopted ([`NodeGrants::heard`]); an answer adopted meanwhile is what it wanted.
+    fn wanted_now(&self, now_ms: u64) -> bool {
         self.change(|place| {
             if place.asking {
                 return false;
             }
-            let sends = std::mem::take(&mut place.wanted) && place.adopted.is_none();
+            let window = GRANTS_ASK_AGAIN.value().0;
+            let past = place.heard_ms.is_none_or(|heard| now_ms > heard.saturating_add(window));
+            let sends = std::mem::take(&mut place.wanted) && (place.adopted.is_none() || past);
             place.asking = sends;
             sends
         })
@@ -121,6 +126,13 @@ impl GrantsHere {
             .is_some_and(|place| place.starts.iter().any(|(one, _)| one == start))
     }
 
+    /// Until when on its node's clock this life may decide a caller's request under what it adopted: `GRANTS_ASK_AGAIN`
+    /// past the last answer it heard (S-POLICY-04's window, decision 178), if it heard any.
+    fn held_until(&self) -> Option<u64> {
+        let heard = locked(&self.kept).get(&self.app).and_then(|place| place.heard_ms)?;
+        Some(heard.saturating_add(GRANTS_ASK_AGAIN.value().0))
+    }
+
     /// What this life has adopted, if it has adopted anything.
     fn adopted(&self) -> Option<AdoptedGrants> {
         locked(&self.kept)
@@ -128,12 +140,14 @@ impl GrantsHere {
             .and_then(|place| place.adopted.clone())
     }
 
-    /// What came of an ask of the control actor: what is no older than what this life holds is what it decides under
-    /// from here on, by the kernel's rule ([`AdoptedGrants::heard`]), and whatever asked, each start that waited for any
-    /// goes on (S-CLUSTER-03), woken once the place is let go.
-    fn heard(&self, reply: Option<&[u8]>) {
+    /// What came of an ask of the control actor, heard at this time on the node's clock: what is no older than what this
+    /// life holds is what it decides under from here on, by the kernel's rule ([`AdoptedGrants::heard`]), its window
+    /// counted from now, and whatever asked, each start that waited for any goes on (S-CLUSTER-03), woken once the place
+    /// is let go.
+    fn heard(&self, reply: Option<&[u8]>, now_ms: u64) {
         let starts = self.change(|place| {
             if AdoptedGrants::heard(reply, &mut place.adopted) {
+                place.heard_ms = Some(now_ms);
                 std::mem::take(&mut place.starts)
             } else {
                 Vec::new()
@@ -157,15 +171,15 @@ impl GrantsHere {
         self.change(|place| place.starts.retain(|(one, _)| one != start));
     }
 
-    /// A run of a machine of this app is to decide and this life has adopted none of the app's grants: its node is to ask
-    /// for them at its program's next turn ([`NodeGrants::wanted`]), since this is it being asked. The place is marked
-    /// first and the life after, so a turn that finds the life's mark finds the place's.
+    /// A run of a machine of this app is to decide: its node's program looks at its next turn whether to ask for the app's
+    /// grants ([`NodeGrants::wanted`]), since this is it being asked. The place is marked first and, if this life has
+    /// adopted none, the life after, so a turn that finds the life's mark finds the place's.
     fn want(&self) {
-        let wanted = self.change(|place| {
-            place.wanted |= place.adopted.is_none();
-            place.wanted
+        let none = self.change(|place| {
+            place.wanted = true;
+            place.adopted.is_none()
         });
-        if wanted {
+        if none {
             self.wanting.store(true, Ordering::Release);
         }
     }
@@ -240,7 +254,8 @@ impl FollowedGrants {
     /// caller who heard that commit answered asks only after it was confirmed (S-POLICY-04, DST findings 179). Any other
     /// node asks once `GRANTS_ASK_AGAIN` has passed since this following last asked, whether or not a machine here has
     /// needed the grants (S-POLICY-04's window, decision 178; DST findings 181). The node that decides the request may be
-    /// another, its actor's holder, and an ask with no answer leaves the older grants in place for that long again.
+    /// another, its actor's holder. An ask with no answer leaves the older grants in place, but the window counts from the
+    /// last answer heard, so past it no caller's request is decided under them (DST-FINDINGS 209).
     pub fn before_a_request(&self, now_ms: u64) -> Option<Vec<u8>> {
         if self.confirmed_here.load(Ordering::Acquire) || self.due(now_ms) {
             return self.ask();
@@ -248,10 +263,10 @@ impl FollowedGrants {
         None
     }
 
-    /// What came of an ask. What is no older than what it holds is what it decides under from here on, and an ask that
-    /// found no answer changes nothing, with the next one on its way.
-    pub fn heard(&self, reply: Option<&[u8]>) {
-        self.held.heard(reply);
+    /// What came of an ask, heard at this time on the node's clock. What is no older than what it holds is what it decides
+    /// under from here on, and an ask that found no answer changes nothing, with the next one on its way.
+    pub fn heard(&self, reply: Option<&[u8]>, now_ms: u64) {
+        self.held.heard(reply, now_ms);
     }
 }
 
@@ -497,10 +512,11 @@ impl NodeGrants {
         })
     }
 
-    /// What to ask now because a machine of an app here was asked something it couldn't decide, having adopted none of
-    /// that app's grants: a start's ask that was lost, or one never answered, leaves a life so, and only an ask brings it
-    /// out. Each such app is asked at most once for each time a machine found it so, which is the node asking as it is
-    /// asked (S-WORK-04), never on a clock. A node's program looks at this at each turn of its pointers, and the
+    /// What to ask now, at this time on the node's clock, because a machine of an app here was asked something it couldn't
+    /// decide, having adopted none of that app's grants, or none heard within their window (DST-FINDINGS 209): a start's
+    /// ask that was lost, or one never answered, leaves a life so, and so does a cut from the control actor, and only an
+    /// ask brings it out. Each such app is asked at most once for each time a machine found it so, which is the node asking
+    /// as it is asked (S-WORK-04), never on a clock. A node's program looks at this at each turn of its pointers, and the
     /// simulator at each node's grants turn (DST-FINDINGS 161).
     ///
     /// An app this life found as it ran is looked for among `held`, the actors this node holds, each through the one door
@@ -520,6 +536,7 @@ impl NodeGrants {
     #[must_use]
     pub fn wanted(
         &self,
+        now_ms: u64,
         held: impl FnOnce() -> Vec<RunningScope>,
         waiting: impl FnOnce() -> Vec<RunningScope>,
     ) -> Vec<GrantsAsk> {
@@ -528,7 +545,7 @@ impl NodeGrants {
             .iter()
             .filter_map(|(app, followed)| {
                 let body = followed.ask()?;
-                self.place(app).wanted_now().then(|| GrantsAsk {
+                self.place(app).wanted_now(now_ms).then(|| GrantsAsk {
                     control: followed.control().to_owned(),
                     body,
                     app: app.clone(),
@@ -551,7 +568,7 @@ impl NodeGrants {
             let Some(body) = locked(&self.found).get(&app).and_then(|one| one.followed.ask()) else {
                 continue;
             };
-            if self.place(&app).wanted_now() {
+            if self.place(&app).wanted_now(now_ms) {
                 asks.push(GrantsAsk {
                     control: control_of(&app),
                     body,
@@ -567,13 +584,13 @@ impl NodeGrants {
     /// decides under from here on. Says whether the control actor answered with its grants. The end of the ask a mark
     /// sent lets its app's next one go, and if a mark was kept while it was out and still none is adopted, the program
     /// is to look again at its next turn: that mark asks once more, as it would have had no ask been out.
-    pub fn heard(&self, ask: &GrantsAsk, reply: Option<&[u8]>) -> bool {
+    pub fn heard(&self, ask: &GrantsAsk, reply: Option<&[u8]>, now_ms: u64) -> bool {
         let prefix = ask.app.app_key_prefix();
         for (_, followed) in self.started.iter().filter(|(app, _)| app.app_key_prefix() == prefix) {
-            followed.heard(reply);
+            followed.heard(reply, now_ms);
         }
         if let Some(one) = locked(&self.found).get(&ask.app) {
-            one.followed.heard(reply);
+            one.followed.heard(reply, now_ms);
         }
         if ask.marked {
             let kept = self.place(&ask.app).change(|place| {
@@ -609,10 +626,13 @@ impl FollowsGrants for NodeGrants {
             self.found_place(app);
         }
         let adopted = locked(&self.kept).get(app).map(|place| place.adopted.clone())?;
-        if wants && adopted.is_none() {
+        if wants {
             self.place(app).want();
         }
         Some(adopted)
+    }
+    fn held_until(&self, app: &ScopeHandle<AppScope>) -> Option<u64> {
+        self.place(app).held_until()
     }
     fn wake_when_adopted(&self, app: &ScopeHandle<AppScope>, start: &str, waker: &Waker) {
         self.place(app).wake_when_adopted(start, waker);
