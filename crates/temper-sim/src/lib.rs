@@ -4689,7 +4689,9 @@ impl<M: MakesMachine> Sim<M> {
                     held.iter().filter_map(|actor| mint_running(actor).ok()).collect()
                 };
                 let rows = self.cluster.board_rows(*node);
-                let waiting = waits_for_grants(&rows).filter_map(|name| mint_running(name).ok()).collect();
+                let waiting = waits_for_grants(&rows)
+                    .filter_map(|name| mint_running(name).ok())
+                    .collect();
                 asks.extend(grants.wanted(held, waiting).into_iter().map(|ask| (*node, ask)));
             }
         }

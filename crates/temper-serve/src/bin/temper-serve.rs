@@ -845,7 +845,9 @@ fn keep_the_pointers(
             held.iter().filter_map(|actor| mint_running(actor).ok()).collect()
         };
         let rows = node.board_rows();
-        let waiting = waits_for_grants(&rows).filter_map(|name| mint_running(name).ok()).collect();
+        let waiting = waits_for_grants(&rows)
+            .filter_map(|name| mint_running(name).ok())
+            .collect();
         for ask in grants.wanted(held, waiting) {
             adopt_grants(node, &grants, &ask);
         }
