@@ -171,6 +171,16 @@ impl Asking {
         }
     }
 
+    /// Whether a node may answer this ask from a reply it kept for its life, as the door says (`VerifyingAsk::may_be_kept`).
+    pub fn may_be_kept(&self) -> bool {
+        matches!(self.at.as_ref(), At::Verifying { door, .. } if door.may_be_kept())
+    }
+
+    /// Whether a node keeps this reply to this ask for the rest of its life, as the door says (`VerifyingAsk::keeps`).
+    pub fn keeps(&self, reply: &[u8]) -> bool {
+        matches!(self.at.as_ref(), At::Verifying { door, .. } if door.keeps(reply))
+    }
+
     pub fn status_apps(&self) -> Vec<String> {
         if let At::Status(StatusAt::Reports(reading)) = self.at.as_ref() {
             reading.app_prefixes()

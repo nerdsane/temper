@@ -1,4 +1,5 @@
 use core::future::Future;
+use std::collections::BTreeMap;
 
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{Load, decide_load};
@@ -11,7 +12,7 @@ use temper_kernel::seal::Nonce;
 use temper_kernel::status::NodeReport;
 
 use crate::refusal::unavailable;
-use crate::{Admitting, Api, ApiAnswer, ApiRequest, NodeAsk, NodeHeard, Turn};
+use crate::{Admitting, Api, ApiAnswer, ApiRequest, Asking, NodeAsk, NodeHeard, Turn};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AskEnded {
@@ -49,6 +50,31 @@ pub trait ShellsNode {
     fn heard_a_move(&self, actor: &str, ended: CallEnded<'_>);
     fn reports(&self, apps: &[String]) -> Option<Vec<NodeReport>>;
     fn hold_until(&self, moved: &dyn Fn(&NodeHeard<'_>) -> bool) -> impl Future<Output = ()>;
+    /// The reply this life of the node kept to this ask of this actor (`keep`), if it kept one. A new life keeps nothing.
+    fn kept(&self, actor: &str, body: &[u8]) -> Option<Vec<u8>>;
+    /// Keep this reply to this ask of this actor for the rest of this life of the node, as the API says it may
+    /// (`Asking::keeps`).
+    fn keep(&self, actor: &str, body: &[u8], reply: &[u8]);
+}
+
+/// What one life of a node keeps of the replies its shell answers an ask from without asking again (`Asking::keeps`),
+/// by the actor asked and what it was asked. A new life starts with none, as a process starts with nothing. It holds
+/// only what the cluster's log said of a pair a tenant claimed, one reply per pair, so it grows as that log's claims do
+/// and no faster.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KeptReplies(BTreeMap<(String, Vec<u8>), Vec<u8>>);
+
+impl KeptReplies {
+    /// The reply kept to this ask of this actor, if one was.
+    #[must_use]
+    pub fn to(&self, actor: &str, body: &[u8]) -> Option<Vec<u8>> {
+        self.0.get(&(actor.to_owned(), body.to_vec())).cloned()
+    }
+
+    /// Keeps this reply to this ask of this actor.
+    pub fn keep(&mut self, actor: &str, body: &[u8], reply: &[u8]) {
+        self.0.insert((actor.to_owned(), body.to_vec()), reply.to_vec());
+    }
 }
 
 pub async fn answer(api: &Api, node: &impl ShellsNode, request: &ApiRequest) -> ApiAnswer {
@@ -70,7 +96,7 @@ pub async fn answer(api: &Api, node: &impl ShellsNode, request: &ApiRequest) -> 
                 if asking.wait_ms > 0 {
                     node.wait_ms(asking.wait_ms).await;
                 }
-                let asked = node.ask(&asking.actor, &asking.body).await;
+                let asked = asked_or_kept(node, &asking).await;
                 let ended = asked.ended();
                 if is_of_a_move(&asking.body) {
                     node.heard_a_move(&asking.actor, ended);
@@ -88,6 +114,24 @@ pub async fn answer(api: &Api, node: &impl ShellsNode, request: &ApiRequest) -> 
             }
         }
     }
+}
+
+/// What this ask came to: the reply this life of the node kept to it, if the API lets it answer the ask from one and it
+/// kept one, or else what the ask of its actor ended with, kept for the rest of the life if the API says it is one to
+/// keep (DST-FINDINGS 202: every request asked the cluster's log first, so a fault on its holder failed them all).
+async fn asked_or_kept(node: &impl ShellsNode, asking: &Asking) -> AskEnded {
+    if asking.may_be_kept()
+        && let Some(reply) = node.kept(&asking.actor, &asking.body)
+    {
+        return AskEnded::Replied(reply);
+    }
+    let asked = node.ask(&asking.actor, &asking.body).await;
+    if let AskEnded::Replied(reply) = &asked
+        && asking.keeps(reply)
+    {
+        node.keep(&asking.actor, &asking.body, reply);
+    }
+    asked
 }
 
 #[must_use]

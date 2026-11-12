@@ -171,6 +171,35 @@ pub struct VerifyingAsk {
     stage: Box<Stage>,
 }
 
+impl VerifyingAsk {
+    /// Whether a node may answer this ask from a reply it kept to the same ask (`keeps`), and not ask again: only the
+    /// first, which asks the cluster's log whose a pair is.
+    #[must_use]
+    pub fn may_be_kept(&self) -> bool {
+        matches!(*self.stage, Stage::WhoseIssuer) && self.log == CLUSTER_LOG
+    }
+
+    /// Whether a node may keep this reply to this ask for the rest of its life, and answer the same ask from it from then
+    /// on, at the position it was read at: the cluster's log naming the tenant that claimed the pair, with that tenant's
+    /// log. Nothing changes that once it is written: a claim is never released (`claim_pair`, docs/NOT-WIRED.md) and a
+    /// tenant's id and log are drawn once (`create_tenant`), so a node asking again would hear this, at a later position.
+    /// What can change of a tenant's caller is read next, from its tenant's log, which a deleted tenant's refuses. A pair
+    /// no tenant has claimed is asked again, since one may claim it later, and so is the platform issuer's keys, which
+    /// the platform's own callers read (DST-FINDINGS 202: every request asked this one actor first).
+    #[must_use]
+    pub fn keeps(&self, reply: &[u8]) -> bool {
+        if !self.may_be_kept() {
+            return false;
+        }
+        let Ok(PlatformReply::Found { fact, .. }) = PlatformReply::from_bytes(reply) else {
+            return false;
+        };
+        field_in(&fact, field::KEYS).is_none()
+            && field_in(&fact, field::TENANT).and_then(tenant_in).is_some()
+            && matches!(field_in(&fact, field::LOG), Some(Value::Text(_)))
+    }
+}
+
 /// Where verifying has got to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Verifying {

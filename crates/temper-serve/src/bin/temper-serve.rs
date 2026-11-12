@@ -21,7 +21,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use temper_api::http::{Framing, frame, framed};
-use temper_api::shell::{self, AskEnded, ShellsNode};
+use temper_api::shell::{self, AskEnded, KeptReplies, ShellsNode};
 use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, FindsBundles, NodeHeard};
 use temper_egress::authorities::Authorities;
 use temper_egress::client::Client;
@@ -524,6 +524,9 @@ struct Shell {
     node_number: u64,
     boot: u64,
     requests: AtomicU64,
+    /// What this life of the node keeps of the replies its shell answers an ask from without asking again: this
+    /// process's, so it goes when the process does.
+    kept: Mutex<KeptReplies>,
 }
 
 impl Shell {
@@ -733,6 +736,15 @@ impl ShellsNode for Shell {
     }
     fn heard_a_move(&self, actor: &str, ended: CallEnded<'_>) {
         tell_a_moves_end(actor, ended);
+    }
+    fn kept(&self, actor: &str, body: &[u8]) -> Option<Vec<u8>> {
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner).to(actor, body)
+    }
+    fn keep(&self, actor: &str, body: &[u8], reply: &[u8]) {
+        self.kept
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .keep(actor, body, reply);
     }
 }
 
@@ -1047,6 +1059,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         node_number,
         boot,
         requests: AtomicU64::new(0),
+        kept: Mutex::new(KeptReplies::default()),
     };
     // What the program below reads of the node and of each app's following, its own handles on the same, so the shell
     // goes to the listener now.
