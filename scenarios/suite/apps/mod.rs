@@ -4,7 +4,8 @@
 //! each through the front, under the verdict the real admission program journals on it, which is held beside it
 //! (`counter.verdict`, `relay.verdict`) and which checks/85-suite-verdicts-are-admissions holds to what admission
 //! journals now, as production reads it, so no solver runs in a storm. A node reads a bundle it was not started with from what
-//! admission journaled for that app, as temper-serve's program reads its store.
+//! admission journaled for that app, as temper-serve's program reads its store. The ledger (ledger.qnt), whose policy turns
+//! on a role and a state, loads the same way for inv_policy's table; the storm installs it once its grant step does.
 use std::cell::RefCell;
 
 use temper_check::gate::bundle_hash;
@@ -31,6 +32,10 @@ const COUNTER_VERDICT: &str = include_str!("counter.verdict");
 const RELAY: &str = include_str!("relay.qnt");
 /// What the real admission program journals on the relay's bundle.
 const RELAY_VERDICT: &str = include_str!("relay.verdict");
+/// The ledger's text.
+const LEDGER: &str = include_str!("ledger.qnt");
+/// What the real admission program journals on the ledger's bundle.
+const LEDGER_VERDICT: &str = include_str!("ledger.verdict");
 
 /// An app a storm can install, as the one loader made it, with what admission journals on it.
 pub struct Loaded {
@@ -51,6 +56,11 @@ pub fn counter() -> Result<Loaded, String> {
 /// The relay, through the real generator and the one loader.
 pub fn relay() -> Result<Loaded, String> {
     loaded("relay.qnt", RELAY, RELAY_VERDICT)
+}
+
+/// The ledger, through the real generator and the one loader.
+pub fn ledger() -> Result<Loaded, String> {
+    loaded("ledger.qnt", LEDGER, LEDGER_VERDICT)
 }
 
 /// An app's text, through the real generator and the one loader, with the
