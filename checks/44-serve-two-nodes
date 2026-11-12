@@ -67,9 +67,10 @@ for n in 1 2; do
     [ "$(grep -c 'listening on' "$work/run/out/node-$n.log")" = 2 ] || wrong "node $n did not come up twice"
 done
 
-# A tenant, its issuer, an app, the deploy, a role given; twelve notes written through node 2; twelve reads of them through
-# node 1; then, after kill -9 of both and both started again with no --app, twelve reads through node 1 again.
-want="$(printf '200 %.0s' $(seq 1 41))"
+# A tenant, its issuer, an app, the deploy, the platform giving its maker the app's owner role, a role given; twelve notes
+# written through node 2; twelve reads of them through node 1; then, after kill -9 of both and both started again with no
+# --app, twelve reads through node 1 again.
+want="$(printf '200 %.0s' $(seq 1 42))"
 said="$(sed -n 's/^\([0-9][0-9][0-9]\) .*/\1/p' "$work/printed" | tr '\n' ' ')"
 [ "$said" = "$want" ] || {
     wrong "the answers came to $said, and should be $want"
