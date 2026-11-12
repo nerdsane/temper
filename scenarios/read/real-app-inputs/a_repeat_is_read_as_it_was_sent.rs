@@ -18,11 +18,11 @@ const ANN: &str = "subject-ann-1010";
 const NOTE: &str = "Note";
 const WORK: u64 = 8;
 
-const SENT: &str = r#"{"says":"said once","place":{"shelf":"top","slot":{"Some":1}}}"#;
+const SENT: &str = r#"{"says":"said once","place":{"shelf":"top","slot":1}}"#;
 /// The same keys and values, with every object in another order.
-const REORDERED: &str = r#"{ "place": {"slot":{"Some":1},"shelf":"top"}, "says": "said once" }"#;
-const ANOTHER_VALUE: &str = r#"{"says":"said twice","place":{"shelf":"top","slot":{"Some":1}}}"#;
-const ANOTHER_NESTED: &str = r#"{"says":"said once","place":{"shelf":"top","slot":{"Some":2}}}"#;
+const REORDERED: &str = r#"{ "place": {"slot":1,"shelf":"top"}, "says": "said once" }"#;
+const ANOTHER_VALUE: &str = r#"{"says":"said twice","place":{"shelf":"top","slot":1}}"#;
+const ANOTHER_NESTED: &str = r#"{"says":"said once","place":{"shelf":"top","slot":2}}"#;
 
 fn replayed_at(world: &mut World<VersionsNode>, request: &ApiRequest, position: u64, what: &str) -> Result<(), Stop> {
     let answer = world.http(request)?;

@@ -8,8 +8,8 @@
 //! - At a life's start, each app it was started with whose policy reads a grant ([`NodeGrants::started`], which
 //!   [`crate::program::node_program`] asks).
 //! - On each commit of an app's control actor the node confirms ([`NodeGrants::on_commit`]). An app the node finds in its
-//!   store as it runs has a place here from its control actor's first commit on this node, or from the first machine of
-//!   that app that needs its grants.
+//!   store as it runs has a place here from its control actor's first commit on this node, from the first ask of another
+//!   of its actors for a caller, or from the first machine of that app that needs its grants.
 //! - Before what a caller asks, each app it was started with whose time to ask again has come
 //!   ([`NodeGrants::before_a_request`]), and, for an actor of an app it found, that app, if it has heard nothing of it yet
 //!   or its time to ask again has come ([`NodeGrants::before_asking`]). Each app's grants are needed from a life's start
@@ -25,24 +25,29 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::Waker;
 
+use temper_ir::limits::GRANTS_ASK_AGAIN;
 use temper_kernel::control::{CONTROL_ACTOR, ControlReply};
-use temper_kernel::grants::{AdoptedGrants, FollowedGrants, HeldGrants};
+use temper_kernel::grants::AdoptedGrants;
 use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap};
 use temper_kernel::served::HeldBundle;
 
 use crate::FollowsGrants;
 use crate::program::{asks_before_a_request, asks_on_a_commit};
 
-/// What one life holds of one app's grants: what it has adopted, whether a machine here has needed them, and whether one
-/// was asked something since with none adopted.
+/// What one life holds of one app's grants: what it has adopted, whether a machine was asked something since with none
+/// adopted, whether an ask a mark sent is out, and the starts that wait for any to be adopted, each by the runtime's name
+/// for its actor. An app has a place once this life follows its grants, and every machine of the app here is handed what
+/// it holds before each run.
 #[derive(Debug, Default)]
 struct Place {
     adopted: Option<AdoptedGrants>,
-    needed: bool,
     wanted: bool,
+    asking: bool,
+    starts: Vec<(String, Waker)>,
 }
 
 impl Scoped for Place {
@@ -93,30 +98,70 @@ impl GrantsHere {
         }
     }
 
-    /// Whether a machine asked something found none adopted since this was last looked at: what it looks at ends.
+    /// Whether a machine asked something found none adopted since this was last looked at, and an ask goes for it now:
+    /// what it looks at ends. At most one ask a mark sends is out for an app at a time. A mark found while one is out is
+    /// kept, and goes once that ask ends with none adopted ([`NodeGrants::heard`]); an answer adopted meanwhile is what it
+    /// wanted.
     fn wanted_now(&self) -> bool {
-        self.change(|place| std::mem::take(&mut place.wanted) && place.adopted.is_none())
+        self.change(|place| {
+            if place.asking {
+                return false;
+            }
+            let sends = std::mem::take(&mut place.wanted) && place.adopted.is_none();
+            place.asking = sends;
+            sends
+        })
     }
-}
 
-impl HeldGrants for GrantsHere {
-    fn again(&self) -> Box<dyn HeldGrants> {
-        Box::new(self.clone())
+    /// Whether this start, of the actor the runtime holds under `start`, waits for its grants and nothing has woken it:
+    /// an adoption's wake takes every start out, and a start that ends takes only itself out.
+    fn holds_the_start(&self, start: &str) -> bool {
+        locked(&self.kept)
+            .get(&self.app)
+            .is_some_and(|place| place.starts.iter().any(|(one, _)| one == start))
     }
+
+    /// What this life has adopted, if it has adopted anything.
     fn adopted(&self) -> Option<AdoptedGrants> {
         locked(&self.kept)
             .get(&self.app)
             .and_then(|place| place.adopted.clone())
     }
-    fn adopt(&self, grants: AdoptedGrants) {
-        self.change(|place| place.adopted = Some(grants));
+
+    /// What came of an ask of the control actor: what is no older than what this life holds is what it decides under
+    /// from here on, by the kernel's rule ([`AdoptedGrants::heard`]), and whatever asked, each start that waited for any
+    /// goes on (S-CLUSTER-03), woken once the place is let go.
+    fn heard(&self, reply: Option<&[u8]>) {
+        let starts = self.change(|place| {
+            if AdoptedGrants::heard(reply, &mut place.adopted) {
+                std::mem::take(&mut place.starts)
+            } else {
+                Vec::new()
+            }
+        });
+        starts.into_iter().for_each(|(_, waker)| waker.wake());
     }
-    /// A machine of this app was asked something: from now on this life needs the app's grants, and if it has adopted
-    /// none, its node is to ask for them at its program's next turn ([`NodeGrants::wanted`]), since this is it being
-    /// asked. The place is marked first and the life after, so a turn that finds the life's mark finds the place's.
-    fn need(&self) {
+
+    /// A start of one of this app's actors waits for any to be adopted. Each is kept once, by its actor, however often it
+    /// looks, with the waker of its latest look.
+    fn wake_when_adopted(&self, start: &str, waker: &Waker) {
+        self.change(|place| match place.starts.iter_mut().find(|(one, _)| one == start) {
+            Some((_, kept)) => kept.clone_from(waker),
+            None => place.starts.push((start.to_owned(), waker.clone())),
+        });
+    }
+
+    /// The start of the actor under `start` ended before any was adopted (the runtime's limit on a hook, a fence, a
+    /// let-go), so it alone is kept no more.
+    fn stop_waking(&self, start: &str) {
+        self.change(|place| place.starts.retain(|(one, _)| one != start));
+    }
+
+    /// A run of a machine of this app is to decide and this life has adopted none of the app's grants: its node is to ask
+    /// for them at its program's next turn ([`NodeGrants::wanted`]), since this is it being asked. The place is marked
+    /// first and the life after, so a turn that finds the life's mark finds the place's.
+    fn want(&self) {
         let wanted = self.change(|place| {
-            place.needed = true;
             place.wanted |= place.adopted.is_none();
             place.wanted
         });
@@ -124,17 +169,100 @@ impl HeldGrants for GrantsHere {
             self.wanting.store(true, Ordering::Release);
         }
     }
-    fn needed(&self) -> bool {
-        locked(&self.kept).get(&self.app).is_some_and(|place| place.needed)
+}
+
+/// One life of a node's following of one app's grants. It dies with the process, and all it keeps is where its node keeps
+/// them, when to ask next, and whether this life has confirmed a commit of the control actor. It is the node program's,
+/// as is its time to ask: the kernel holds no period (decision 157 (13)).
+#[derive(Debug)]
+pub struct FollowedGrants {
+    control: String,
+    held: GrantsHere,
+    next_ask_ms: AtomicU64,
+    /// This life of the node has confirmed a commit of the control actor, as only its holder does, so it holds it or
+    /// has held it. Every copy [`FollowedGrants::again`] makes shares it, so a commit one thread of a node's program
+    /// hears reaches what another asks before a request.
+    confirmed_here: Arc<AtomicBool>,
+}
+
+impl FollowedGrants {
+    /// A life of a node that follows the control actor under this name, into this place, and has asked nothing yet.
+    fn of(control: String, held: GrantsHere) -> Self {
+        Self {
+            control,
+            held,
+            next_ask_ms: AtomicU64::new(0),
+            confirmed_here: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// The same following, for another thread of a node's program. Each keeps its own time to ask, and all of them
+    /// know whether this life has confirmed a commit of the control actor.
+    #[must_use]
+    pub fn again(&self) -> Self {
+        Self {
+            control: self.control.clone(),
+            held: self.held.clone(),
+            next_ask_ms: AtomicU64::new(0),
+            confirmed_here: Arc::clone(&self.confirmed_here),
+        }
+    }
+
+    /// The name the runtime holds that control actor under.
+    pub fn control(&self) -> &str {
+        &self.control
+    }
+
+    /// Whether this following's time to ask has come; if it has, the next one counts from now.
+    fn due(&self, now_ms: u64) -> bool {
+        if now_ms < self.next_ask_ms.load(Ordering::Relaxed) {
+            return false;
+        }
+        self.next_ask_ms
+            .store(now_ms.saturating_add(GRANTS_ASK_AGAIN.value().0), Ordering::Relaxed);
+        true
+    }
+
+    /// What to ask that control actor, whatever the time, for a program that has heard its log has moved: the kernel's one
+    /// way to ask ([`AdoptedGrants::ask`]).
+    pub fn ask(&self) -> Option<Vec<u8>> {
+        AdoptedGrants::ask()
+    }
+
+    /// This life of the node has heard the control actor's log confirm a commit, which only its holder hears. From now
+    /// on [`FollowedGrants::before_a_request`] asks it before every request.
+    pub fn confirmed_here(&self) {
+        self.confirmed_here.store(true, Ordering::Release);
+    }
+
+    /// What to ask that control actor before this node decides a caller's request, if anything. A node that has
+    /// confirmed a commit of it asks every time, since what it decides must be under its own latest commit, and the
+    /// caller who heard that commit answered asks only after it was confirmed (S-POLICY-04, DST findings 179). Any other
+    /// node asks once `GRANTS_ASK_AGAIN` has passed since this following last asked, whether or not a machine here has
+    /// needed the grants (S-POLICY-04's window, decision 178; DST findings 181). The node that decides the request may be
+    /// another, its actor's holder, and an ask with no answer leaves the older grants in place for that long again.
+    pub fn before_a_request(&self, now_ms: u64) -> Option<Vec<u8>> {
+        if self.confirmed_here.load(Ordering::Acquire) || self.due(now_ms) {
+            return self.ask();
+        }
+        None
+    }
+
+    /// What came of an ask. What is no older than what it holds is what it decides under from here on, and an ask that
+    /// found no answer changes nothing, with the next one on its way.
+    pub fn heard(&self, reply: Option<&[u8]>) {
+        self.held.heard(reply);
     }
 }
 
-/// One ask a life is to send to an app's control actor: that actor's name, as the runtime holds it, and what to ask it.
+/// One ask a life is to send to an app's control actor: that actor's name, as the runtime holds it, and what to ask it;
+/// and whether a mark sent it ([`NodeGrants::wanted`]), the one ask of its app whose end lets the next mark's go.
 #[derive(Clone, Debug)]
 pub struct GrantsAsk {
     pub control: String,
     pub body: Vec<u8>,
     app: ScopeHandle<AppScope>,
+    marked: bool,
 }
 
 /// The name the runtime holds this app's control actor under.
@@ -228,10 +356,11 @@ impl NodeGrants {
         }
     }
 
-    /// This app's place here, needed from a life's start, so its node asks again once its time has come (decision 141).
-    fn needed_from_the_start(&self, app: &ScopeHandle<AppScope>) -> GrantsHere {
+    /// This app's place here, kept from now on: from a life's start its grants are needed, so its node asks again once
+    /// its time has come (decision 141), and each machine of the app here is handed what it holds.
+    fn kept_from_now(&self, app: &ScopeHandle<AppScope>) -> GrantsHere {
         let here = self.place(app);
-        here.change(|place| place.needed = true);
+        here.change(|_| ());
         here
     }
 
@@ -248,30 +377,27 @@ impl NodeGrants {
         if !bundle.reads_grants() {
             return bundle;
         }
-        let here = self.needed_from_the_start(app);
+        let here = self.kept_from_now(app);
         if !self.started_with(app) {
-            let followed = FollowedGrants::of(control_of(app), here.again());
+            let followed = FollowedGrants::of(control_of(app), here);
             self.started.push((app.clone(), followed));
         }
-        bundle.deciding_under(Box::new(here))
+        bundle.deciding_by_its_grants()
     }
 
-    /// How a machine of an app this life finds in its store gets its place here, if this life finds any.
+    /// How each machine of an app this life follows gets what it holds of that app's grants before each run, an app it
+    /// was started with and one it finds in its store as it runs if it finds any, which its node's program hands its host.
     #[must_use]
-    pub fn follower(&self) -> Option<Box<dyn FollowsGrants>> {
-        if !self.finds {
-            return None;
-        }
-        let follower: Box<dyn FollowsGrants> = Box::new(self.clone());
-        Some(follower)
+    pub fn follower(&self) -> Box<dyn FollowsGrants> {
+        Box::new(self.clone())
     }
 
     /// This app's place among those this life finds as it runs, and its following, from now on if it had none.
     fn found_place(&self, app: &ScopeHandle<AppScope>) -> GrantsHere {
-        let here = self.needed_from_the_start(app);
+        let here = self.kept_from_now(app);
         let mut found = locked(&self.found);
         if found.get(app).is_none() {
-            let followed = FollowedGrants::of(control_of(app), here.again());
+            let followed = FollowedGrants::of(control_of(app), here.clone());
             found.insert(app, Found { followed });
         }
         here
@@ -302,6 +428,7 @@ impl NodeGrants {
                     control: control.clone(),
                     body,
                     app: app.clone(),
+                    marked: false,
                 })
                 .collect();
         }
@@ -310,7 +437,14 @@ impl NodeGrants {
         }
         self.found_place(&app);
         let body = locked(&self.found).get(&app).and_then(|one| one.followed.ask());
-        body.map(|body| GrantsAsk { control, body, app }).into_iter().collect()
+        body.map(|body| GrantsAsk {
+            control,
+            body,
+            app,
+            marked: false,
+        })
+        .into_iter()
+        .collect()
     }
 
     /// What to ask before answering what a caller asks, at this time on the node's clock: each app it was started with
@@ -329,6 +463,7 @@ impl NodeGrants {
                     control: one.control().to_owned(),
                     body,
                     app: app.clone(),
+                    marked: false,
                 })
             })
             .collect()
@@ -336,10 +471,15 @@ impl NodeGrants {
 
     /// What to ask before asking this actor anything for a caller, at this time on the node's clock, if its app is one
     /// this life found as it ran: that app's control actor, if this life has heard nothing of it yet, or its time to ask
-    /// again has come.
+    /// again has come. An actor of such an app, but its control actor, gives the app its place here on the first ask of it
+    /// in a life, so this node asks that control actor and the request waits for its answer (S-POLICY-04, S-CLUSTER-03).
+    /// That fills this node's place alone: a machine of the app that another node holds decides under that node's.
     #[must_use]
     pub fn before_asking(&self, actor: &RunningScope, now_ms: u64) -> Option<GrantsAsk> {
         let app = app_of(actor).filter(|app| !self.started_with(app))?;
+        if self.finds && !is_control(actor) {
+            self.found_place(&app);
+        }
         let unheard = self.place(&app).adopted().is_none();
         let found = locked(&self.found);
         let one = &found.get(&app)?.followed;
@@ -353,6 +493,7 @@ impl NodeGrants {
             control: control_of(&app),
             body,
             app,
+            marked: false,
         })
     }
 
@@ -370,15 +511,28 @@ impl NodeGrants {
     /// is taken before the list is read, so a list that misses the actor, as serve's does when its runtime's look doesn't
     /// answer in time or the actor was let go by then, leaves that app to its machine's next need, which a caller asking
     /// again or a timer's move brings: a turn never looks again on its own.
+    ///
+    /// `waiting` is looked through with `held`, read after the mark as `held` is: each actor whose start waits for its
+    /// app's grants, which the node's board names ([`crate::pointers::waits_for_grants`]) and the program mints through
+    /// the one door as it does `held`, since a start that waits may be one the runtime doesn't list as held yet. Such an
+    /// app is asked once for each time a start found it so, as any other is, and whatever adopts the answer wakes that
+    /// start. At most one ask a mark sends is out for an app at a time; the door's and a commit's own asks are apart.
     #[must_use]
-    pub fn wanted(&self, held: impl FnOnce() -> Vec<RunningScope>) -> Vec<GrantsAsk> {
-        let wanted = self.started.iter().filter(|(app, _)| self.place(app).wanted_now());
-        let mut asks: Vec<GrantsAsk> = wanted
+    pub fn wanted(
+        &self,
+        held: impl FnOnce() -> Vec<RunningScope>,
+        waiting: impl FnOnce() -> Vec<RunningScope>,
+    ) -> Vec<GrantsAsk> {
+        let mut asks: Vec<GrantsAsk> = self
+            .started
+            .iter()
             .filter_map(|(app, followed)| {
-                Some(GrantsAsk {
+                let body = followed.ask()?;
+                self.place(app).wanted_now().then(|| GrantsAsk {
                     control: followed.control().to_owned(),
-                    body: followed.ask()?,
+                    body,
                     app: app.clone(),
+                    marked: true,
                 })
             })
             .collect();
@@ -386,7 +540,7 @@ impl NodeGrants {
             return asks;
         }
         let mut looked = BTreeSet::new();
-        for actor in held() {
+        for actor in held().into_iter().chain(waiting()) {
             let Some(app) = app_of(&actor).filter(|app| !self.started_with(app)) else {
                 continue;
             };
@@ -402,6 +556,7 @@ impl NodeGrants {
                     control: control_of(&app),
                     body,
                     app,
+                    marked: true,
                 });
             }
         }
@@ -409,7 +564,9 @@ impl NodeGrants {
     }
 
     /// What came of this ask: no answer changes nothing, and what is no older than what this life holds is what it
-    /// decides under from here on. Says whether the control actor answered with its grants.
+    /// decides under from here on. Says whether the control actor answered with its grants. The end of the ask a mark
+    /// sent lets its app's next one go, and if a mark was kept while it was out and still none is adopted, the program
+    /// is to look again at its next turn: that mark asks once more, as it would have had no ask been out.
     pub fn heard(&self, ask: &GrantsAsk, reply: Option<&[u8]>) -> bool {
         let prefix = ask.app.app_key_prefix();
         for (_, followed) in self.started.iter().filter(|(app, _)| app.app_key_prefix() == prefix) {
@@ -418,17 +575,49 @@ impl NodeGrants {
         if let Some(one) = locked(&self.found).get(&ask.app) {
             one.followed.heard(reply);
         }
+        if ask.marked {
+            let kept = self.place(&ask.app).change(|place| {
+                place.asking = false;
+                place.wanted && place.adopted.is_none()
+            });
+            if kept {
+                self.wanting.store(true, Ordering::Release);
+            }
+        }
         let told = reply.and_then(|reply| ControlReply::from_bytes(reply).ok());
         matches!(told, Some(ControlReply::Grants { .. }))
     }
 }
 
-impl FollowsGrants for NodeGrants {
-    fn of_app(&self, app: &ScopeHandle<AppScope>) -> Option<Box<dyn HeldGrants>> {
-        if !self.finds {
-            return None;
+impl NodeGrants {
+    /// Whether this actor's start waits for its app's grants and nothing has woken it: whatever drives the node holds
+    /// back a wake of it till then, as a real waker does not fire (the simulator's executor, which wakes by its schedule).
+    #[must_use]
+    pub fn holds_a_start_of(&self, actor: &RunningScope) -> bool {
+        match actor {
+            RunningScope::Actor(held) => self.place(&held.app()).holds_the_start(&held.runtime_name()),
+            RunningScope::PlatformLog(_) => false,
         }
-        let here: Box<dyn HeldGrants> = Box::new(self.found_place(app));
-        Some(here)
+    }
+}
+
+impl FollowsGrants for NodeGrants {
+    /// An app this life was started with has its place from the start; one it finds as it runs has its place, and its
+    /// following, from the first machine of it that decides by its grants, if this life finds any.
+    fn of_app(&self, app: &ScopeHandle<AppScope>, wants: bool) -> Option<Option<AdoptedGrants>> {
+        if self.finds && !self.started_with(app) {
+            self.found_place(app);
+        }
+        let adopted = locked(&self.kept).get(app).map(|place| place.adopted.clone())?;
+        if wants && adopted.is_none() {
+            self.place(app).want();
+        }
+        Some(adopted)
+    }
+    fn wake_when_adopted(&self, app: &ScopeHandle<AppScope>, start: &str, waker: &Waker) {
+        self.place(app).wake_when_adopted(start, waker);
+    }
+    fn stop_waking(&self, app: &ScopeHandle<AppScope>, start: &str) {
+        self.place(app).stop_waking(start);
     }
 }

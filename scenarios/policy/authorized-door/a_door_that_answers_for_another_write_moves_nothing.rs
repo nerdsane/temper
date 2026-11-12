@@ -16,7 +16,7 @@ use temper_ir::values::OpaqueId;
 use temper_kernel::commit::{CommitRecord, DoorOfNothing, MachineFrom, MoveReply, MoveTable, RefusedFor, Serving};
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::policy::{
-    Authority, DecidedBy, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer, ReadRequest,
+    Authority, ChangeRequest, DecidedBy, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer, ReadRequest,
 };
 use temper_policy::CedarDoor;
 use temper_sim::{Event, Failure, NodeView, Options, Request, Scenario, Schedule, Sim, World};
@@ -69,6 +69,9 @@ impl PolicyDoor for AnswersElsewhere {
     }
     fn part_readable(&self, request: &PartRequest) -> PolicyAnswer {
         self.0.part_readable(request)
+    }
+    fn change_permitted(&self, request: &ChangeRequest) -> PolicyAnswer {
+        self.0.change_permitted(request)
     }
     /// The real engine's, which writes nothing, so nothing here needs keeping.
     fn of_nothing(&self) -> DoorOfNothing<'_> {

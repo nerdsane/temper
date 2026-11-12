@@ -160,6 +160,7 @@ fn verified(world: &mut World<PlatformMachine>, door: &CallerDoor, seed: u64) ->
 fn asked(door: &CallerDoor, who: &VerifiedCaller, action: &str, input: Vec<(String, Value)>, ends: Ends) -> Asked {
     let arrival = temper_kernel::caller::Arrival::default();
     let move_asked = AskedMove {
+        set: name(CASE),
         action: name(action),
         record: OpaqueId::new(RECORD.to_owned()),
         input: input.clone(),
@@ -168,7 +169,7 @@ fn asked(door: &CallerDoor, who: &VerifiedCaller, action: &str, input: Vec<(Stri
     };
     let request: MoveRequest = door
         .move_from(who, &arrival, move_asked, &app().policy)
-        .unwrap_or_else(|_| request_of(RECORD, action, &who.principal, input));
+        .unwrap_or_else(|_| request_of(RECORD, CASE, action, &who.principal, input));
     Asked {
         actor: actor_of((CASE, RECORD)),
         request,
@@ -184,7 +185,7 @@ fn moves_of(door: &CallerDoor, callers: &Callers) -> Vec<Asked> {
     use Ends::{Applied, PolicyRefused};
     let from_a_service = |action: &str, ends| Asked {
         actor: actor_of((CASE, RECORD)),
-        request: request_of(RECORD, action, &no_person_behind_it(), vec![]),
+        request: request_of(RECORD, CASE, action, &no_person_behind_it(), vec![]),
         ends,
     };
     vec![

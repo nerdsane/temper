@@ -44,7 +44,7 @@ use super::{
     MoveReply, MoveRequest, RefusedFor, Slot, Stored, kernel_request, seam_ms, set_wake,
 };
 use crate::claims::{ClaimFact, name_to_send_to};
-use crate::dedup::{Settled, outcome_key};
+use crate::dedup::{Settled, minted_id, outcome_key};
 use crate::log::{Reader, put_bytes, put_text, read_value, write_value};
 use crate::{MachineError, Txn};
 
@@ -61,7 +61,11 @@ pub(super) fn leaves_work(follow_ons: &[Planned<Value>]) -> bool {
 const fn is_work(follow_on: &Planned<Value>) -> bool {
     matches!(
         follow_on,
-        Planned::Intent { .. } | Planned::Message { .. } | Planned::GiveUp { .. } | Planned::Make { .. }
+        Planned::Intent { .. }
+            | Planned::Message { .. }
+            | Planned::GiveUp { .. }
+            | Planned::Make { .. }
+            | Planned::MakeMinted { .. }
     )
 }
 
@@ -77,6 +81,9 @@ pub(in crate::commit) struct Pending {
     follow_on: Planned<Value>,
     /// The record that commit moved, whose declared paths an outcome takes.
     record: OpaqueId,
+    /// That record's type, whose actions those paths and an intent on that record are (S-IR-05), and as which a
+    /// message names its sender to its receiver (decision 191 (j)).
+    of_type: Name,
     /// That commit's time, from which a message's bound is counted.
     at: Time,
     principal: Principal,
@@ -114,8 +121,9 @@ impl Pending {
     }
 
     /// A move this work makes, as the identity its commit stored (S-AUTH-07).
-    fn move_of(&self, action: Name, record: OpaqueId, input: &BTreeMap<Name, Value>) -> MoveRequest {
+    fn move_of(&self, (set, action): (Name, Name), record: OpaqueId, input: &BTreeMap<Name, Value>) -> MoveRequest {
         MoveRequest {
+            set,
             action,
             record,
             input: input
@@ -131,29 +139,36 @@ impl Pending {
 
     /// A copy of this message as this actor sends it, unless it is past its bound or names no actor.
     fn copy_from(&self, from: &str, now_ms: u64) -> Result<Option<Vec<u8>>, MachineError> {
-        let Some((_, to)) = self.receiver() else {
+        let Some((set, to)) = self.receiver() else {
             return Ok(None);
         };
         let asks = match &self.follow_on {
             // A make is its type's initial action, asked of the record its id names: on a record that is there it is
-            // refused as any first move there is, writing nothing, and its sender reads that by its own commit.
+            // refused as any first move there is, writing nothing, and its sender reads that by its own commit. Either
+            // moves a record of the type its id is of, whose action it names (S-IR-05).
             Planned::Message { action, input, .. } | Planned::Make { action, input, .. } => {
-                Asks::Move(Box::new(self.move_of(action.clone(), to.clone(), input)))
+                Asks::Move(Box::new(self.move_of((set.clone(), action.clone()), to.clone(), input)))
             }
             Planned::GiveUp { slot, .. } => Asks::GiveUp(Slot(slot.clone())),
+            // Pending work holds a minted make as the make to its minted id (`as_it_goes`), so none goes as this.
             Planned::Intent { .. }
             | Planned::ToOtherApp { .. }
             | Planned::ArmTimer { .. }
             | Planned::CancelTimer { .. }
             | Planned::OutsideCall { .. }
             | Planned::ModuleCall { .. }
-            | Planned::Grant { .. } => return Ok(None),
+            | Planned::Grant { .. }
+            | Planned::MakeMinted { .. } => return Ok(None),
         };
         if now_ms >= ms_of(&self.at)?.saturating_add(MESSAGE_RESEND_BOUND.value().0) {
             return Ok(None);
         }
         let copy = Copy {
             from: String::from(from),
+            sender: Value::Id {
+                record: self.of_type.clone(),
+                id: self.record.clone(),
+            },
             sent_at: self.position,
             step: self.step,
             key: self.key.clone(),
@@ -169,6 +184,9 @@ impl Pending {
 struct Copy {
     /// The bare name of the actor that sent it, which its answer comes back to.
     from: String,
+    /// The record whose move sent it, as an id of its type: what its receiver's move reads as its sender, which this
+    /// kernel writes from the sending commit, so no app writes it (S-WORK-05, decision 191 (j)).
+    sender: Value,
     sent_at: u64,
     step: u64,
     key: CommitKey,
@@ -191,6 +209,7 @@ impl Copy {
     fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = alloc::vec![b'd'];
         put_text(&self.from, &mut out)?;
+        write_value(&self.sender, &mut out)?;
         write_u64(self.sent_at, &mut out);
         write_u64(self.step, &mut out);
         self.key.put(&mut out)?;
@@ -218,6 +237,13 @@ impl Copy {
             .into());
         };
         let from = reader.text()?;
+        let sender = read_value(&mut reader)?;
+        if !matches!(sender, Value::Id { .. }) {
+            return Err(InputError::Malformed {
+                reading: "a copy of a message's sender",
+            }
+            .into());
+        }
         let sent_at = reader.number()?;
         let step = reader.number()?;
         let key = CommitKey::read(&mut reader)?;
@@ -241,6 +267,7 @@ impl Copy {
         reader.finished()?;
         Ok(Self {
             from,
+            sender,
             sent_at,
             step,
             key,
@@ -280,6 +307,34 @@ impl Answer {
     }
 }
 
+/// A follow-on as it goes: as its commit holds it, but a make that left its id to the kernel, which goes to the id its
+/// stored key mints, of the type its commit stored (decisions 174 and 191 (p)). That key and that type are facts the commit
+/// stores, so every holder that reads the commit sends the make to one record, whatever bundle it serves, and a replay or a
+/// retry of its move to that one (S-COMMIT-05).
+fn as_it_goes(follow_on: &Planned<Value>, key: &CommitKey) -> Result<Planned<Value>, MachineError> {
+    let Planned::MakeMinted {
+        record,
+        action,
+        input,
+        paths,
+        if_missing,
+    } = follow_on
+    else {
+        return Ok(follow_on.clone());
+    };
+    let id = minted_id(key).map_err(|why| MachineError(format!("a make's id did not mint: {why:?}")))?;
+    Ok(Planned::Make {
+        action: action.clone(),
+        to: Value::Id {
+            record: record.clone(),
+            id,
+        },
+        input: input.clone(),
+        paths: paths.clone(),
+        if_missing: *if_missing,
+    })
+}
+
 impl LogSoFar {
     /// What one commit does to the work pending: an outcome ends a message, a move under an intent's key ends that
     /// intent, and what it leaves is pending from here.
@@ -310,8 +365,9 @@ impl LogSoFar {
                     position: commit.position,
                     step,
                     key: key.clone(),
-                    follow_on: follow_on.clone(),
+                    follow_on: as_it_goes(follow_on, key)?,
                     record: own.id.clone(),
+                    of_type: own.record.clone(),
                     at: commit.commit_time.clone(),
                     principal: commit.principal.clone(),
                     trace_context: commit.trace_context.clone(),
@@ -464,15 +520,16 @@ impl MoveMachine {
         let Planned::Intent { action, on, input } = &intent.follow_on else {
             return Err(MachineError(String::from("only an intent runs as an intent")));
         };
-        let record = if let Some((_, Value::Id { id, .. })) = on {
-            id.clone()
+        let (set, record) = if let Some((child, Value::Id { id, .. })) = on {
+            (child.clone(), id.clone())
         } else {
-            intent.record.clone()
+            (intent.of_type.clone(), intent.record.clone())
         };
-        let request = intent.move_of(action.clone(), record, input);
+        let request = intent.move_of((set, action.clone()), record, input);
         let carried = Carried {
             key: intent.key.clone(),
             message_outcome: None,
+            sender: None,
         };
         let asked = (&request, Cause::IntentDelivery, Some(intent.position), Some(carried));
         let position = log.next_position;
@@ -492,7 +549,9 @@ impl MoveMachine {
         let no_paths = OutcomePaths::default();
         let (paths, if_missing) = match &message.follow_on {
             Planned::Message { paths, .. } => (paths, false),
-            Planned::Make { paths, if_missing, .. } => (paths, *if_missing),
+            Planned::Make { paths, if_missing, .. } | Planned::MakeMinted { paths, if_missing, .. } => {
+                (paths, *if_missing)
+            }
             Planned::GiveUp { .. } => (&no_paths, false),
             Planned::Intent { .. }
             | Planned::ToOtherApp { .. }
@@ -521,10 +580,16 @@ impl MoveMachine {
         let position = log.next_position;
         if let Some(path) = path {
             let no_input = BTreeMap::new();
-            let request = message.move_of(path.clone(), message.record.clone(), &no_input);
+            let request = message.move_of(
+                (message.of_type.clone(), path.clone()),
+                message.record.clone(),
+                &no_input,
+            );
+            // How a message ended came from no record's move, so this move has no sender.
             let carried = Carried {
                 key,
                 message_outcome: Some(outcome),
+                sender: None,
             };
             let asked = (&request, Cause::Message, Some(message.position), Some(carried));
             self.commit_journaling(position, log, asked, None, (Vec::new(), Vec::new()), txn)?;
@@ -570,9 +635,11 @@ impl MoveMachine {
                     MessageEnded::Applied
                 }
                 Asks::Move(request) => {
+                    // The receiver's move reads the record that sent it, as this kernel wrote it in the copy.
                     let carried = Carried {
                         key: copy.key.clone(),
                         message_outcome: None,
+                        sender: Some(copy.sender.clone()),
                     };
                     let asked = (request.as_ref(), Cause::Message, None, Some(carried));
                     let position = log.next_position;
@@ -582,6 +649,8 @@ impl MoveMachine {
                     {
                         MoveReply::Refused { reason } => MessageEnded::Refused { reason },
                         MoveReply::Applied { .. } | MoveReply::Replayed { .. } => MessageEnded::Applied,
+                        // Only a caller's write is answered so. Anything else that stops fails, and comes again.
+                        MoveReply::BeforeItsKey { why } => return Err(MachineError(why)),
                     }
                 }
             },

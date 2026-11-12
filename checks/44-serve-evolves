@@ -1,0 +1,177 @@
+#!/usr/bin/env bash
+# A new version of a deployed app, on a real node over real HTTP, by tools/first-run/evolve.sh, a real process with a
+# real bucket and real disk, with admission a program of its own. The first version is deployed and a note is stored
+# under it. Each later version names the version it replaces in its `parent` file, and admission is given the files of
+# that version beside it. An additive version, which admission compares with the version it replaces (S-EVOLVE-02), is
+# admitted, deployed and taken up: the app's status names it, and the stored note takes the move only it has. A version
+# whose stored note would strand is refused through the one install gate (S-VERIFY-01), and the refusal names the
+# record type, which clause of the strand definition it fails and the converter or initial value that would fix it
+# (S-EVOLVE-13), while the app keeps serving the version before it. So are a version with a move off a status the one
+# it replaces left final, a version whose evidence is another version's files and one given no evidence: none is ever
+# admitted; one with two concerns is refused with "split it" (S-EVOLVE-07). A version admitted over the first, proposed
+# while the second is served, and one admitted as a first version,
+# naming no parent, are refused at their route, `new_version_not_checked_yet`, since each verdict is over another version.
+# The bucket is docker's SeaweedFS, pinned by its digest, so a machine this runs on needs docker and that image or a way
+# to pull it. Exit 1 means a promise is broken, and exit 2 means this could not run.
+# covers = ["S-EVOLVE-13", "S-VERIFY-01"]
+# route = "qa"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crate:temper-serve", "crate:temper-admission", "crate:temper-sim", "crate:temper-check", "tools/first-run", "docs/first-run", "checks/authoring-pilot/fill.rs", "version:python3", ".cargo", "outside:/home/user/opt/solvers", "scenarios/kernel/quint-apps/table_workload.rs", "scenarios/kernel/quint-apps/watching.rs"]
+set -uo pipefail
+if [ -n "${TEMPER_V2_SHARED_BUILD:-}" ]; then
+    export CARGO_BUILD_BUILD_DIR="$TEMPER_V2_SHARED_BUILD" CARGO_TARGET_DIR="$TEMPER_V2_SHARED_BUILD/checks/${0##*/}"
+fi
+image=docker.io/chrislusf/seaweedfs@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0
+for tool in docker curl openssl python3 rustup; do
+    command -v "$tool" >/dev/null || { echo "serve-evolves: $tool is not here, so this can't run"; exit 2; }
+done
+docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null ||
+    { echo "serve-evolves: the bucket's image can't be had, so this can't run"; exit 2; }
+work="$(mktemp -d)" || exit 2
+bucket=temper-serve-evolves-$$
+trap 'docker rm -f "$bucket" >/dev/null 2>&1; rm -rf "$work"' EXIT
+# temper-sim builds the seed program, temper-seeds, which admission runs as one of its tools (S-VERIFY-10); the author's
+# tool that writes a spec's marked part links temper-check and temper-ir.
+cargo build -q --locked -p temper-serve -p temper-admission -p temper-sim -p temper-check -p temper-ir || exit 2
+
+broken=0
+wrong() { echo "serve-evolves: $1"; broken=1; }
+
+mkdir -p "$work/data" "$work/secrets"
+(umask 077
+    { openssl rand -hex 12; openssl rand -hex 24; } >"$work/secrets/keys"
+    { read -r access; read -r secret; } <"$work/secrets/keys"
+    printf '{"identities":[{"name":"run","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List"]}]}' \
+        "$access" "$secret" >"$work/secrets/s3.json"
+    printf 'user = "%s:%s"\naws-sigv4 = "aws:amz:us-east-1:s3"\n' "$access" "$secret" >"$work/secrets/curl.conf")
+read -r port listen < <(python3 -I tools/first-run/free-ports.py 1 2)
+[ -n "${listen:-}" ] || { echo "serve-evolves: no ports here are free, so this can't run"; exit 2; }
+docker run -d --name "$bucket" --user "$(id -u):$(id -g)" -p "127.0.0.1:$port:8333" -v "$work/data:/data" \
+    -v "$work/secrets/s3.json:/s3.json:ro" "$image" server -dir=/data -s3 -s3.config=/s3.json -s3.port=8333 \
+    -volume.max=20 -master.volumeSizeLimitMB=128 >/dev/null || { echo "serve-evolves: the bucket did not start"; exit 2; }
+endpoint=http://127.0.0.1:$port
+s3() { curl -s --config "$work/secrets/curl.conf" -o /dev/null -w '%{http_code}' "$@"; }
+echo ready >"$work/ready"
+for _ in $(seq 1 60); do
+    s3 -X PUT "$endpoint/run" >/dev/null
+    [ "$(s3 -T "$work/ready" "$endpoint/run/ready")" = 200 ] && break
+    sleep 1
+done
+[ "$(s3 -X DELETE "$endpoint/run/ready")" = 204 ] || { echo "serve-evolves: the bucket did not come up"; exit 2; }
+
+FIRST_RUN_PORT=$listen tools/first-run/evolve.sh "$work/run" "$endpoint" run "$work/secrets/keys" >"$work/printed" 2>&1
+printed=$work/printed
+grep -q '^first [0-9a-f]\{64\} ' "$printed" || { cut -c1-200 "$printed" | tail -n 30; echo "serve-evolves: the run did not get as far as its first deploy, so this can't judge"; exit 2; }
+
+# What one request was answered, by the line that names it: its nth such answer.
+answer_to() { grep -A1 -F -- "$1" "$printed" | grep -E '^[0-9]{3} ' | sed -n "${2:-1}p"; }
+# What admission said last, after the line that ran it.
+admission_of() { grep -A1 -F -- "--bundle $1 " "$printed" | sed -n '2p'; }
+
+first=$(sed -n 's/^first \([0-9a-f]*\) .*/\1/p' "$printed")
+deploys="/bundles  # as ann"
+
+# The first version and its note.
+case "$(answer_to "$deploys" 1)" in 200\ *"\"bundle\":\"$first\""*) ;; *) wrong "the first version's deploy was not answered with its bundle: $(answer_to "$deploys" 1 | cut -c1-200)" ;; esac
+case "$(answer_to "App.write  # as ann" 1)" in 200\ *) ;; *) wrong "the note was not stored under the first version: $(answer_to "App.write  # as ann" 1 | cut -c1-200)" ;; esac
+case "$(answer_to "App.sign  # as ann" 1)" in 200\ *) wrong "the first version took a move only a later version has" ;; esac
+
+# The additive version: compared with the first, admitted, deployed and taken up.
+case "$(admission_of notes-signed.input)" in "admission: admitted "*) ;; *) wrong "admission did not admit the additive version over the first: $(admission_of notes-signed.input | cut -c1-300)" ;; esac
+second=$(answer_to "$deploys" 2)
+case "$second" in
+200\ *'"bundle":"'*) ;;
+*'new_version_not_checked_yet'*) wrong "a second, additive version over a deployed one was refused at its route, new_version_not_checked_yet, though admission compared it with the version it replaces" ;;
+*) wrong "the additive version's deploy was not answered with its bundle: ${second:0:300}" ;;
+esac
+second_hash=$(sed -n 's/^second version: \([0-9a-f]*\) at .*/\1/p' "$printed")
+verdict=$(find "$work/run/stores" -path "*/${second_hash:-none}/*.verdict" | head -n 1)
+if [ -n "$second_hash" ] && [ -n "$verdict" ]; then
+    grep -q "^bound the evolution check against stored records: compared with the version of hash $first: " "$verdict" ||
+        wrong "the additive version's verdict does not say it was compared with the first version"
+elif [ -n "$second_hash" ]; then
+    wrong "admission wrote no verdict on the additive version it admitted"
+fi
+grep -q '^adopted everywhere through ' <(sed -n '/^second version: /,$p' "$printed") ||
+    wrong "the app's status never said every node had adopted the additive version"
+case "$(answer_to "App.sign  # as ann" 2)" in 200\ *) ;; *) wrong "the stored note did not take the additive version's move: $(answer_to "App.sign  # as ann" 2 | cut -c1-200)" ;; esac
+grep -A1 -F "Note('kept')  # as ann" "$printed" | grep -q '"says":"signed under the second version"' ||
+    wrong "the stored note did not read back as the additive version's move left it"
+
+# The stranding version: refused through the gate, naming the type, the clause and the fix; the version before it stays.
+told=$(admission_of notes-tagged.input)
+case "$told" in
+"admission: refused "*) ;;
+*) wrong "admission did not refuse a version whose stored note would strand: ${told:0:300}" ;;
+esac
+for words in "Note's tag" "would not be of its type" "give the field an initial value, or add a converter on Note" "this version is not additive: the action write changes"; do
+    grep -qF -- "$words" <<<"$told" || wrong "the stranding version's refusal does not say \"$words\": ${told:0:400}"
+done
+refused=$(answer_to "$deploys" 3)
+case "$refused" in
+*'"code":"refused_by_admission"'*"Note's tag"*) ;;
+*) wrong "the stranding version's proposal was not refused by admission, naming the field: ${refused:0:300}" ;;
+esac
+grep -qxF "\$ the status after the stranding version names ${second_hash:-none}" "$printed" ||
+    wrong "after the stranding version was refused, the app does not serve the additive version: $(grep -F 'after the stranding version' "$printed")"
+
+# Evidence that is another version's files, and none at all: admission refuses each, and neither is ever admitted.
+for case in "evidence-of-another.input:4:another's evidence:hash to $first" "no-evidence.bundle:5:no evidence:none of that version's files"; do
+    IFS=: read -r shown nth said words <<<"$case"
+    told=$(admission_of "$shown")
+    case "$told" in
+    "admission: refused "*"$words"*) ;;
+    *) wrong "admission did not refuse the version with $said, saying \"$words\": ${told:0:300}" ;;
+    esac
+    refused=$(answer_to "$deploys" "$nth")
+    case "$refused" in
+    *'"code":"refused_by_admission"'*) ;;
+    *) wrong "the version with $said was not refused by admission at its proposal: ${refused:0:300}" ;;
+    esac
+    grep -qxF "\$ the status after the version with $said names ${second_hash:-none}" "$printed" ||
+        wrong "after the version with $said was refused, the app does not serve the additive version"
+done
+
+# A version admitted over the first, proposed while the second is served: a verdict over another version admits nothing.
+case "$(admission_of over-the-first.input)" in "admission: admitted "*) ;; *) wrong "admission did not admit the version over the first: $(admission_of over-the-first.input | cut -c1-300)" ;; esac
+case "$(answer_to "$deploys" 6)" in
+*'"code":"new_version_not_checked_yet"'*) ;;
+*) wrong "a verdict over the first version admitted a proposal while the second is served: $(answer_to "$deploys" 6 | cut -c1-300)" ;;
+esac
+grep -qxF "\$ the status after the version over the first names ${second_hash:-none}" "$printed" ||
+    wrong "after the version over the first was refused, the app does not serve the additive version"
+
+# A move off a status the version it replaces left final: refused, naming the move and the status.
+told=$(admission_of notes-reopened.input)
+case "$told" in
+"admission: refused "*"the move reopen leaves Note in Closed"*) ;;
+*) wrong "admission did not refuse a move off a status left final, naming it: ${told:0:300}" ;;
+esac
+case "$(answer_to "$deploys" 7)" in
+*'"code":"refused_by_admission"'*) ;;
+*) wrong "the version with a move off a final status was not refused by admission: $(answer_to "$deploys" 7 | cut -c1-300)" ;;
+esac
+grep -qxF "\$ the status after the version off a final status names ${second_hash:-none}" "$printed" ||
+    wrong "after the version off a final status was refused, the app does not serve the additive version"
+
+# Two concerns in one version: refused, "split it", naming each group.
+told=$(admission_of notes-split.input)
+case "$told" in
+"admission: refused "*"split it: [the action sign, the permit for person callers on Note's sign] [the permit for the role owner to read Note]"*) ;;
+*) wrong "admission did not refuse two concerns with \"split it\", naming each: ${told:0:400}" ;;
+esac
+
+# The same additive version admitted as a first version, compared with nothing: not this proposal's verdict.
+case "$(answer_to "$deploys" 8)" in
+*'"code":"new_version_not_checked_yet"'*) ;;
+*) wrong "a version whose verdict compared it with nothing was not refused at its route: $(answer_to "$deploys" 8 | cut -c1-300)" ;;
+esac
+grep -qxF "\$ the status after the version compared with nothing names ${second_hash:-none}" "$printed" ||
+    wrong "after the version compared with nothing was refused, the app does not serve the additive version"
+
+if [ "$broken" = 0 ]; then
+    echo "serve-evolves: ok"
+else
+    cut -c1-200 "$printed" | tail -n 40
+fi
+exit "$broken"

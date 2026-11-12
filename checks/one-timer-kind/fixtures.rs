@@ -229,6 +229,7 @@ fn agent() -> Principal {
 
 fn request(called: &str, key: &str) -> MoveRequest {
     MoveRequest {
+        set: name("Ticket"),
         action: name(called),
         record: id("t"),
         input: Vec::new(),

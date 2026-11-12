@@ -364,6 +364,8 @@ impl Ends {
         match reply {
             MoveReply::Applied { .. } | MoveReply::Replayed { .. } => self == Self::Applied,
             MoveReply::Refused { reason } => self.holds_for(reason),
+            // A move that stopped before its key was looked up ended no way a seed asks for.
+            MoveReply::BeforeItsKey { .. } => false,
         }
     }
 
@@ -416,6 +418,7 @@ impl Asked {
 
     fn request(&self, key: &str) -> MoveRequest {
         MoveRequest {
+            set: name("Note"),
             action: name(&self.action),
             record: opaque(&self.id),
             input: self.input.clone(),

@@ -40,10 +40,10 @@ use std::collections::BTreeMap;
 
 use temper_ir::encoding::write_u64;
 use temper_ir::hash::{bundle_hash, sha256};
-use temper_ir::json::{Json, field_to_json, from_json, to_json};
+use temper_ir::json::{Json, fields_to_json, from_json, to_json};
 use temper_ir::kinds::App;
-use temper_ir::kinds::policy::{Grantable, GroupRef, RoleRef};
-use temper_ir::kinds::principal::{CallerKind, Principal};
+use temper_ir::kinds::policy::{AppChange, AppPart, Grantable, GroupRef, RoleRef};
+use temper_ir::kinds::principal::Principal;
 use temper_ir::limits::{
     Bytes, Count, DEPLOY_ANSWER_ASK_AGAIN, DEPLOY_ANSWER_ASKS, DepthLeft, IDEMPOTENCY_KEY, Limit,
     MOVES_ONE_AUTHORIZE_ASKS, PROPOSALS_OF_ONE_REQUEST, RECURSION, REQUEST_BODY,
@@ -52,15 +52,15 @@ use temper_ir::scope::{ActorId, AppId, TenantId};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
 use temper_ir::verdict_record::VerdictRecord;
 use temper_kernel::asked::{AskedAnswer, AskedMove};
+use temper_kernel::asks::Asks;
 use temper_kernel::caller::{
-    ActsIn, Arrival, CallerDoor, CallerRefusal, Verification, VerifiedCaller, Verifying, VerifyingAsk, platform_read,
+    ActsIn, Arrival, CallerDoor, CallerRefusal, Verification, VerifiedCaller, Verifying, VerifyingAsk, platform_asks,
+    platform_read,
 };
 use temper_kernel::chain::{CommitRange, HeadNamed, Link, links_from_reply};
 use temper_kernel::claims::{ClaimedMove, TaskStep, actor_at_the_door, created_id};
 use temper_kernel::commit::{Conditional, MoveReply, MoveRequest, PlatformPosition, RefusedFor};
-use temper_kernel::control::{
-    AdmissionOutcome, CONTROL_ACTOR, ControlRefusal, ControlReply, ControlRequest, Grant, GrantAsked,
-};
+use temper_kernel::control::{AdmissionOutcome, CONTROL_ACTOR, ControlReply, ControlRequest, GrantAsked};
 use temper_kernel::grants::AdoptedGrants;
 use temper_kernel::history::{
     HistoryCursor, HistoryOutcome, HistoryPage, HistoryRequest, history_outcome, refused_page_told,
@@ -90,7 +90,8 @@ use crate::refusal::{
     Status, answer, by_policy, document, failed, of_caller, of_control, of_move, of_platform, refused, refused_for,
     refused_naming, refused_past, telling, unavailable,
 };
-use crate::route::{Describing, Route, actor_of, route_of};
+use crate::route::{Describing, actor_of};
+pub use crate::route::{Route, route_of};
 pub use crate::status::{NodeAsk, NodeHeard};
 use crate::status::{StatusAsked, StatusAt};
 
@@ -125,6 +126,24 @@ struct GrantChanging {
 enum HolderNamed {
     Id(OpaqueId),
     Subject(String),
+}
+
+/// The platform's give or take of a grant on an app of this tenant, whose holder a subject names under this issuer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PlatformGrant {
+    tenant: TenantId,
+    issuer: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PlatformGranting {
+    principal: Principal,
+    platform: PlatformGrant,
+    app: AppId,
+    gives: bool,
+    holder: HolderNamed,
+    grant: (Grantable, Option<Value>),
+    key: String,
 }
 
 /// What is left of a bounded retry.
@@ -195,12 +214,23 @@ impl Asking {
         }
     }
 
+    /// The apps a status asks the node's reports of, by what each of their actors' names starts with, for an ask of
+    /// [`NodeAsk::Reports`]: the node says nothing of any other.
+    pub fn status_apps(&self) -> Vec<String> {
+        if let At::Status(StatusAt::Reports(reading)) = self.at.as_ref() {
+            reading.app_prefixes()
+        } else {
+            Vec::new()
+        }
+    }
+
     /// Whether what a node heard can have moved what this wait reads, for an ask of [`NodeAsk::Change`].
     pub fn moved_by(&self, heard: &NodeHeard<'_>) -> bool {
         if let At::Status(StatusAt::Change(waiting)) = self.at.as_ref() {
             match heard {
                 NodeHeard::Start(actor) => waiting.moved_by_start_of(actor),
                 NodeHeard::Commit(actor) => waiting.moved_by_commit_of(actor),
+                NodeHeard::Adopted(actors) => waiting.moved_by_adoption_of(actors),
                 NodeHeard::NodeWent => true,
             }
         } else {
@@ -259,6 +289,7 @@ enum Job {
         holder: HolderNamed,
         grant: (Grantable, Option<Value>),
         key: String,
+        platform: Option<PlatformGrant>,
     },
     Move {
         app: AppId,
@@ -292,6 +323,7 @@ enum Job {
         page: Option<PageAsked>,
     },
     Status(Box<StatusAsked>),
+    AppStatus(Box<StatusAsked>),
     /// What needs the app and what it serves.
     OfApp {
         app: AppId,
@@ -401,13 +433,20 @@ enum At {
         binding: Binding,
     },
     Binding,
+    /// A person's vault write, decided by the app's control actor and carried to the tenant's log as the platform (C1).
+    KeyToWrite {
+        writing: Box<KeyWriting>,
+    },
+    KeyWriteDecided {
+        writing: Box<KeyWriting>,
+    },
     WritingVaultKey,
     MakingApp {
         caller: Box<VerifiedCaller>,
         key: u64,
         nonce: NonceBytes,
     },
-    /// The tenant's log made the app: its first owner goes on its control actor's log (S-POLICY-09).
+    /// The tenant's log made the app: its maker goes on its control actor's log (S-POLICY-09, B1).
     RecordingOwner {
         first: ApiAnswer,
         caller: Box<VerifiedCaller>,
@@ -424,13 +463,8 @@ enum At {
         check_only: bool,
         wait_ms: Option<u64>,
     },
-    OwnersOfProposal {
+    MayPropose {
         proposing: Box<Proposing>,
-    },
-    OwnersOfProposalRead {
-        proposal: u64,
-        principal: Principal,
-        control: String,
     },
     PointerOfProposal {
         proposing: Box<Proposing>,
@@ -471,11 +505,13 @@ enum At {
     },
     AppToChangeGrant {
         change: Box<GrantChanging>,
-        log: String,
     },
-    HolderOfOwnership {
-        change: Box<GrantChanging>,
-        control: String,
+    TenantOfGrant {
+        asked: Box<PlatformGranting>,
+    },
+    HolderInTenant {
+        asked: Box<PlatformGranting>,
+        log: String,
     },
     GrantChanged,
     AppToRead {
@@ -531,6 +567,13 @@ enum At {
         authorizing: Box<Authorizing>,
         actors: String,
     },
+    AppToReadStatus {
+        asked: Box<StatusAsked>,
+        principal: Principal,
+    },
+    MayReadStatus {
+        asked: Box<StatusAsked>,
+    },
     ProposalToRead {
         proposal: u64,
         principal: Principal,
@@ -541,16 +584,15 @@ enum At {
     },
 }
 
-/// Is this caller one of the app's owners now, or an agent for one, by its control actor's grants (S-POLICY-09)?
-fn owns_by_grant(grants: &[Grant], principal: &Principal) -> bool {
-    let person = match principal.kind() {
-        CallerKind::Person => Some(principal.id()),
-        CallerKind::AgentForPerson => principal.acting_for(),
-        CallerKind::App | CallerKind::Platform | CallerKind::Anonymous => None,
-    };
-    grants
-        .iter()
-        .any(|grant| grant.gives == Grantable::Ownership && Some(&grant.holder) == person)
+/// A vault key's write on its way: the tenant's log it goes to, the caller's key, what it names and who asks it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct KeyWriting {
+    log: String,
+    key: u64,
+    input: Vec<(String, Value)>,
+    principal: Principal,
+    /// The user of a per-user key, if it is one.
+    user: Option<OpaqueId>,
 }
 
 /// What a move's answer names of what it ran under.
@@ -943,13 +985,17 @@ fn ask_of(body: &[u8]) -> Option<(Asked, OpaqueId)> {
 /// What a grant's route says: who holds it, as an id or a subject, and the one thing it gives, in the words its row holds
 /// them by, and when it ends, if it does. How far it reaches short of the app, and its budget, are not read yet
 /// (`docs/NOT-WIRED.md`).
-fn grant_of(body: &[u8]) -> Option<(HolderNamed, (Grantable, Option<Value>))> {
-    let (mut holder, mut gives, mut expiry) = (None, None, None);
+/// What a grant gives, and when it ends, if it does.
+type GrantOf = (Grantable, Option<Value>);
+
+fn grant_of(body: &[u8]) -> Option<(HolderNamed, Option<String>, GrantOf)> {
+    let (mut holder, mut gives, mut expiry, mut issuer) = (None, None, None, None);
     let (mut module, mut destination) = (None, None);
     for (key, value) in fields_of(body)? {
         match (key.as_str(), value) {
             ("holder", value) if holder.is_none() => holder = Some(HolderNamed::Id(OpaqueId::new(some_text(value)?))),
             ("subject", value) if holder.is_none() => holder = Some(HolderNamed::Subject(some_text(value)?)),
+            ("issuer", value) if issuer.is_none() => issuer = Some(some_text(value)?),
             ("expiry", value) if expiry.is_none() => {
                 let Value::Int(ends) = as_value(value)? else {
                     return None;
@@ -984,7 +1030,7 @@ fn grant_of(body: &[u8]) -> Option<(HolderNamed, (Grantable, Option<Value>))> {
         (None, Some(key_use)) => key_use,
         _ => return None,
     };
-    Some((holder?, (gives, expiry)))
+    Some((holder?, issuer, (gives, expiry)))
 }
 
 fn text_of(fact: &std::collections::BTreeMap<Name, Value>, word: &str) -> Option<String> {
@@ -1045,21 +1091,11 @@ fn control_key(key: &str, what: &str, attempt: u64) -> String {
     sha256(&framed).hex()
 }
 
-/// A record's fields as an answer writes them, or `None` if a value goes deeper than a value may: by the table, but a
-/// field that the IR serving it says keeps a text form by that field's rule, so what a read gives a move takes as it is
-/// (S-IR-06). With no IR held, by the table alone. The record spends one level of the limit, as its value would.
+/// A record's fields as an answer writes them, or `None` if a value goes deeper than a value may: by the IR serving it,
+/// an optional field as what it holds or left out and a field that keeps a text form by that field's rule, so what a read
+/// gives a move takes as it is (S-IR-06, `temper_ir::json::fields_to_json`). With no IR held, by the table alone.
 fn fields_form(app: Option<&App>, record: &Name, fields: &BTreeMap<Name, Value>) -> Option<String> {
-    let declared = app.and_then(|app| Some((app, app.record(record)?)));
-    let mut made = Vec::new();
-    for (name, value) in fields {
-        let field = declared.and_then(|(app, held)| Some((app, held.fields.iter().find(|field| &field.name == name)?)));
-        let form = match field {
-            Some((app, field)) => field_to_json(app, record, field, value),
-            None => to_json(value, DepthLeft::of(RECURSION)),
-        };
-        made.push((name.as_str().to_owned(), form.ok()?));
-    }
-    written(&Json::Object(made), DepthLeft::of(RECURSION))
+    written(&fields_to_json(app, record, fields).ok()?, DepthLeft::of(RECURSION))
 }
 
 /// A page of history as its answer says it, or `None` if a value goes deeper than a value may. Each value is written
@@ -1354,6 +1390,15 @@ impl Api {
                 };
                 Ok(Read::Job(Job::Status(Box::new(asked))))
             }
+            Route::AppStatus { app, after } => {
+                body_empty()?;
+                let request = request.clone();
+                Ok(Read::Job(Job::AppStatus(Box::new(StatusAsked {
+                    app: Some(app),
+                    after,
+                    request,
+                }))))
+            }
             Route::KernelRoutes => {
                 options.none()?;
                 body_empty()?;
@@ -1458,14 +1503,21 @@ impl Api {
                 let (asked, record) = ask_of(body)?;
                 Job::AskDecision { app, asked, record }
             }
-            Route::ChangeGrant { app, gives } => {
-                let (holder, grant) = grant_of(body)?;
+            Route::ChangeGrant { app, gives, tenant } => {
+                let (holder, issuer, grant) = grant_of(body)?;
+                let platform = match (tenant, &holder) {
+                    (Some(_), HolderNamed::Subject(_)) if issuer.is_none() => return None,
+                    (Some(tenant), _) => Some(PlatformGrant { tenant, issuer }),
+                    (None, _) if issuer.is_some() => return None,
+                    (None, _) => None,
+                };
                 Job::ChangeGrant {
                     app,
                     gives,
                     holder,
                     grant,
                     key,
+                    platform,
                 }
             }
             Route::Move {
@@ -1505,7 +1557,8 @@ impl Api {
             | Route::KernelOpenApi
             | Route::KernelClient
             | Route::Named { .. }
-            | Route::Status { .. } => return None,
+            | Route::Status { .. }
+            | Route::AppStatus { .. } => return None,
         })
     }
 
@@ -1717,17 +1770,19 @@ impl Api {
                         Value::Int(Int::from_i128(i128::from(expected))),
                     ),
                 ];
-                if let Some(user) = user {
-                    input.push((field::USER.to_owned(), Value::User(user)));
+                if let Some(user) = &user {
+                    input.push((field::USER.to_owned(), Value::User(user.clone())));
                 }
-                let asked = PlatformRequest {
+                // The app's control actor decides it by its policy, and the platform carries it (S-DOOR-03, C1).
+                let principal = caller.principal.clone();
+                let writing = Box::new(KeyWriting {
+                    log,
                     key,
-                    action: PlatformAction::WriteVaultKey,
                     input,
-                    principal: caller.principal.clone(),
-                    verified_under: caller.verified_under.clone(),
-                };
-                Self::ask_log(&log, &asked, At::WritingVaultKey)
+                    principal,
+                    user,
+                });
+                Self::ask_its_log(&caller, app, At::KeyToWrite { writing })
             }
             Job::Propose {
                 app,
@@ -1799,6 +1854,32 @@ impl Api {
                 holder,
                 grant,
                 key,
+                platform: Some(platform),
+            } => {
+                if caller.acts_in != ActsIn::Platform {
+                    return not_allowed();
+                }
+                let Some(body) = platform_read(PlatformAction::ReadTenants, Vec::new()) else {
+                    return done(unavailable());
+                };
+                let asked = Box::new(PlatformGranting {
+                    principal: caller.principal.clone(),
+                    platform,
+                    app,
+                    gives,
+                    holder,
+                    grant,
+                    key,
+                });
+                asking(CLUSTER_LOG.to_owned(), body, At::TenantOfGrant { asked })
+            }
+            Job::ChangeGrant {
+                app,
+                gives,
+                holder,
+                grant,
+                key,
+                platform: None,
             } => {
                 let Some(log) = caller.tenant_log().map(str::to_owned) else {
                     return not_allowed();
@@ -1859,6 +1940,18 @@ impl Api {
                 }
                 status::first_ask(*asked)
             }
+            // Its app's policy decides, through its control actor's door, and the status is then read as the
+            // platform's is (S-CLUSTER-07, decision 191 (o)).
+            Job::AppStatus(asked) => match asked.app {
+                Some(app) => {
+                    let at = At::AppToReadStatus {
+                        asked,
+                        principal: caller.principal.clone(),
+                    };
+                    Self::ask_its_log(&caller, app, at)
+                }
+                None => done(unavailable()),
+            },
         }
     }
 
@@ -1867,6 +1960,10 @@ impl Api {
         let Some(log) = caller.tenant_log().map(str::to_owned) else {
             return not_allowed();
         };
+        Self::ask_log_of_app(log, app, at)
+    }
+
+    fn ask_log_of_app(log: String, app: AppId, at: At) -> Turn {
         let read = platform_read(PlatformAction::ReadApp, vec![(field::APP.to_owned(), app_value(app))]);
         let Some(body) = read else {
             return done(unavailable());
@@ -1902,6 +1999,8 @@ impl Api {
                 binding,
             } => Self::heard_claim(platform_reply(reply), key, principal, binding),
             At::Binding => Self::heard_binding(platform_reply(reply), platform_head(reply).as_ref()),
+            At::KeyToWrite { writing } => Self::heard_key_to_write(platform_reply(reply), writing),
+            At::KeyWriteDecided { writing } => Self::heard_key_write_decided(control_reply(reply), *writing),
             At::WritingVaultKey => Self::heard_vault_write(platform_reply(reply)),
             At::MakingApp { caller, key, nonce } => {
                 Self::heard_app(platform_reply(reply), platform_head(reply).as_ref(), caller, key, nonce)
@@ -1920,7 +2019,7 @@ impl Api {
                 check_only,
                 wait_ms,
             } => Self::heard_app_to_change(platform_reply(reply), principal, key, bundle, check_only, wait_ms),
-            At::OwnersOfProposal { proposing } => Self::heard_owners_of_proposal(control_reply(reply), proposing),
+            At::MayPropose { proposing } => Self::heard_may_propose(control_reply(reply), proposing),
             At::PointerOfProposal { proposing } => Self::heard_pointer_of_proposal(control_reply(reply), proposing),
             At::Proposed { proposing } => Self::heard_proposed(control_reply(reply), proposing),
             At::EndingAdmission { proposing } => Self::heard_admission(control_reply(reply), proposing),
@@ -1953,10 +2052,9 @@ impl Api {
                     None => done(unavailable()),
                 },
             },
-            At::AppToChangeGrant { change, log } => {
-                Self::heard_app_to_change_grant(platform_reply(reply), change, &log)
-            }
-            At::HolderOfOwnership { change, control } => Self::heard_holder(platform_reply(reply), *change, &control),
+            At::AppToChangeGrant { change } => Self::heard_app_to_change_grant(platform_reply(reply), change),
+            At::TenantOfGrant { asked } => self.heard_tenant_of_grant(platform_reply(reply), asked),
+            At::HolderInTenant { asked, log } => self.heard_holder_in_tenant(platform_reply(reply), asked, log),
             At::GrantChanged => Self::heard_grant_change(control_reply(reply), control_head(reply).as_ref()),
             At::UnlessARepeat { actor, served, code } => Self::heard_if_repeat(ended, &actor, &served, code),
             At::AppToRead { reading } => Self::heard_app_to_read(platform_reply(reply), reading),
@@ -1983,14 +2081,25 @@ impl Api {
                 self.heard_pointer_to_authorize(control_reply(reply), authorizing, actors)
             }
             At::Authorizing { authorizing, actors } => self.heard_authorizing(reply, authorizing, actors),
+            At::AppToReadStatus { asked, principal } => {
+                let actors = match actors_named(platform_reply(reply)) {
+                    Ok((actors, _)) => actors,
+                    Err(turn) => return turn,
+                };
+                let may = ControlRequest::MayRead {
+                    part: AppPart::Status,
+                    principal,
+                };
+                Self::ask_control(&format!("{actors}{CONTROL_ACTOR}"), &may, At::MayReadStatus { asked })
+            }
+            At::MayReadStatus { asked } => match control_reply(reply) {
+                Some(ControlReply::Permitted) => status::first_ask(*asked),
+                Some(ControlReply::Refused { reason }) => done(of_control(&reason)),
+                Some(_) | None => done(unavailable()),
+            },
             At::ProposalToRead { proposal, principal } => {
                 Self::heard_proposal_to_read(platform_reply(reply), proposal, principal)
             }
-            At::OwnersOfProposalRead {
-                proposal,
-                principal,
-                control,
-            } => Self::heard_owners_of_proposal_read(control_reply(reply), proposal, &principal, &control),
             At::Proposal => Self::heard_proposal(control_reply(reply), control_head(reply).as_ref()),
             At::AppNamed { rest } => Self::heard_app_named(platform_reply(reply), &rest),
             At::Status(at) => status::heard(at, reply),
@@ -2010,8 +2119,14 @@ impl Api {
     /// goes on under no decision made before it waited. A status seals nothing, so it needs no nonce of its own: it is
     /// the platform's alone, and the platform has no identity record to make.
     pub fn changed(&self, asked: Asking, now_ms: u64) -> Turn {
+        self.changed_under(asked, now_ms, &Nonce(NonceBytes::default()))
+    }
+
+    /// The same, under the nonce the shell drew for this request, as a node's shell goes on with a wait: who waits on
+    /// an app's status may be a person of its tenant, whose request may seal what any request of theirs seals.
+    pub fn changed_under(&self, asked: Asking, now_ms: u64, nonce: &Nonce) -> Turn {
         if let At::Status(StatusAt::Change(waiting)) = asked.at.as_ref() {
-            self.begin(&waiting.request, now_ms, &Nonce(NonceBytes::default()))
+            self.begin(&waiting.request, now_ms, nonce)
         } else {
             done(unavailable())
         }
@@ -2063,6 +2178,40 @@ impl Api {
         }
     }
 
+    /// The app's control actor decides a person's vault write by the policy of the version its pointer names (C1).
+    fn heard_key_to_write(reply: Option<PlatformReply>, writing: Box<KeyWriting>) -> Turn {
+        let actors = match actors_named(reply) {
+            Ok((actors, _)) => actors,
+            Err(turn) => return turn,
+        };
+        let asked = ControlRequest::Change {
+            change: AppChange::WriteVaultKey,
+            principal: writing.principal.clone(),
+            key: control_key(&writing.key.to_string(), "vault", 0),
+            user: writing.user.clone(),
+        };
+        Self::ask_control(
+            &format!("{actors}{CONTROL_ACTOR}"),
+            &asked,
+            At::KeyWriteDecided { writing },
+        )
+    }
+
+    /// What the control actor permitted, the platform carries to the tenant's log, naming the position that decided it.
+    fn heard_key_write_decided(reply: Option<ControlReply>, mut writing: KeyWriting) -> Turn {
+        let position = match reply {
+            Some(ControlReply::Committed { position }) => position,
+            Some(ControlReply::Refused { reason }) => return done(of_control(&reason)),
+            Some(_) | None => return done(unavailable()),
+        };
+        let decided_at = Value::Int(Int::from_i128(i128::from(position)));
+        writing.input.push((field::DECIDED_AT.to_owned(), decided_at));
+        match platform_asks(writing.key, PlatformAction::WriteVaultKey, writing.input) {
+            Some(body) => asking(writing.log, body, At::WritingVaultKey),
+            None => done(unavailable()),
+        }
+    }
+
     /// A vault key's write: its version is its commit's position, and a key at another version is the writer's to read
     /// again (S-DOOR-03). A value the node could not seal reads as no answer, and the same request again seals it.
     fn heard_vault_write(reply: Option<PlatformReply>) -> Turn {
@@ -2105,7 +2254,7 @@ impl Api {
             key,
             nonce,
         };
-        let Ok(asked) = ControlRequest::first_owner(position, person) else {
+        let Ok(asked) = ControlRequest::maker(position, person) else {
             return done(unavailable());
         };
         Self::ask_control(&format!("{actors}{CONTROL_ACTOR}"), &asked, at)
@@ -2166,44 +2315,38 @@ impl Api {
             refused_at: None,
         };
         let control = proposing.control.clone();
+        let asked = ControlRequest::MayPropose {
+            principal: proposing.principal.clone(),
+        };
         Self::ask_control(
             &control,
-            &ControlRequest::Grants,
-            At::OwnersOfProposal {
+            &asked,
+            At::MayPropose {
                 proposing: Box::new(proposing),
             },
         )
     }
 
-    /// Only an owner now may propose or check, or an agent for one: who holds an ownership grant on the app's control
-    /// actor's log (S-POLICY-09), and never whoever made the app, if that is no longer so.
-    fn heard_owners_of_proposal(reply: Option<ControlReply>, proposing: Box<Proposing>) -> Turn {
-        let Some(ControlReply::Grants { grants, .. }) = reply else {
-            return done(unavailable());
-        };
-        if !owns_by_grant(&grants, &proposing.principal) {
-            return not_allowed();
+    fn heard_may_propose(reply: Option<ControlReply>, proposing: Box<Proposing>) -> Turn {
+        match reply {
+            Some(ControlReply::Permitted) => {
+                let control = proposing.control.clone();
+                Self::ask_control(&control, &ControlRequest::Pointer, At::PointerOfProposal { proposing })
+            }
+            Some(ControlReply::Refused { reason }) => done(of_control(&reason)),
+            Some(_) | None => done(unavailable()),
         }
-        let control = proposing.control.clone();
-        Self::ask_control(&control, &ControlRequest::Pointer, At::PointerOfProposal { proposing })
     }
 
-    /// Nothing is deployed at position zero, since a deploy follows its proposal in the log. A new version over what
-    /// is stored is refused until the evolution check lands, and the same hash again is already served.
+    /// Nothing is deployed at position zero, since a deploy follows its proposal in the log, and the same hash again is
+    /// already served. Any other bundle is a version over the one the pointer names, its parent, which the gate's
+    /// verdict must have compared it with (S-EVOLVE-02, S-EVOLVE-03).
     fn heard_pointer_of_proposal(reply: Option<ControlReply>, mut proposing: Box<Proposing>) -> Turn {
         let Some(ControlReply::Pointer { bundle, position }) = reply else {
             return done(unavailable());
         };
-        if position > 0 {
-            if bundle == proposing.hash && !proposing.check_only {
-                return Self::ask_the_answer(position, proposing, 0);
-            }
-            if bundle != proposing.hash {
-                return done(under_bundle(
-                    refused(Status::Refused, "new_version_not_checked_yet"),
-                    &bundle,
-                ));
-            }
+        if position > 0 && bundle == proposing.hash && !proposing.check_only {
+            return Self::ask_the_answer(position, proposing, 0);
         }
         proposing.parent = bundle;
         if proposing.check_only {
@@ -2293,6 +2436,12 @@ impl Api {
     /// it found, but for a proposal that only checks, which journals nothing.
     pub fn admitted(&self, asked: Admitting, verdict: Option<&VerdictRecord>, _now_ms: u64) -> Turn {
         let mut proposing = asked.proposal;
+        if verdict.is_some_and(|verdict| !Self::judged_over_its_parent(&proposing, verdict)) {
+            return done(under_bundle(
+                refused(Status::Refused, "new_version_not_checked_yet"),
+                &proposing.parent,
+            ));
+        }
         if proposing.check_only {
             return done(Self::check_answer(&proposing, verdict));
         }
@@ -2307,6 +2456,15 @@ impl Api {
         };
         let control = proposing.control.clone();
         Self::ask_control(&control, &end, At::EndingAdmission { proposing })
+    }
+
+    /// Whether the gate judged this bundle as the version over the one the pointer named when it was proposed: its
+    /// verdict compared the two, or, for a first version, names none (S-EVOLVE-03). Any other verdict, one admission
+    /// wrote with no parent named or over another, was not checked against the version it would replace, so it is not
+    /// this proposal's, and its end is not journaled. A check of what is served is answered by the verdict it is served
+    /// under.
+    fn judged_over_its_parent(proposing: &Proposing, verdict: &VerdictRecord) -> bool {
+        proposing.parent == proposing.hash || verdict.is_over(&proposing.parent)
     }
 
     fn heard_admission(reply: Option<ControlReply>, mut proposing: Box<Proposing>) -> Turn {
@@ -2441,9 +2599,9 @@ impl Api {
         (gives, holder, (what, expiry)): (bool, OpaqueId, (Grantable, Option<Value>)),
         key: String,
     ) -> Turn {
-        let Some(log) = caller.tenant_log().map(str::to_owned) else {
+        if caller.tenant_log().is_none() {
             return not_allowed();
-        };
+        }
         let grant = GrantAsked {
             expiry,
             ..GrantAsked::of(holder, what)
@@ -2454,39 +2612,94 @@ impl Api {
             key,
             principal: caller.principal.clone(),
         });
-        Self::ask_its_log(caller, app, At::AppToChangeGrant { change, log })
+        Self::ask_its_log(caller, app, At::AppToChangeGrant { change })
     }
 
-    /// The caller's tenant holds this app. An owner is a person, and only the tenant's log can say an id is one, so a grant
-    /// of ownership asks that first (S-POLICY-09). The control actor decides the rest, a current owner's move or no move.
-    fn heard_app_to_change_grant(reply: Option<PlatformReply>, change: Box<GrantChanging>, log: &str) -> Turn {
+    /// Which log is the tenant's the platform names, as the cluster's log lists it. A subject is turned into its id
+    /// there, as a person's own grant does it under its issuer.
+    fn heard_tenant_of_grant(&self, reply: Option<PlatformReply>, asked: Box<PlatformGranting>) -> Turn {
+        let fact = match reply {
+            Some(PlatformReply::Found { fact, .. }) => fact,
+            Some(PlatformReply::Refused { reason, .. }) => return done(of_platform(&reason)),
+            Some(PlatformReply::Applied { .. }) | None => return done(unavailable()),
+        };
+        let Some(log) = status::log_of_tenant(&fact, asked.platform.tenant) else {
+            return done(of_platform(&PlatformRefusal::NoSuch));
+        };
+        let HolderNamed::Subject(subject) = &asked.holder else {
+            return Self::platform_grant(asked, log);
+        };
+        let Some(issuer) = &asked.platform.issuer else {
+            return done(refused(Status::Malformed, "malformed_body"));
+        };
+        match self.door.ask_of_subject_in(asked.platform.tenant, issuer, subject) {
+            Some(body) => asking(log.clone(), body, At::HolderInTenant { asked, log }),
+            None => done(unavailable()),
+        }
+    }
+
+    fn heard_holder_in_tenant(
+        &self,
+        reply: Option<PlatformReply>,
+        mut asked: Box<PlatformGranting>,
+        log: String,
+    ) -> Turn {
+        let told = match reply {
+            Some(PlatformReply::Refused { reason, .. }) => return done(of_platform(&reason)),
+            Some(told) => told,
+            None => return done(unavailable()),
+        };
+        let (HolderNamed::Subject(subject), Some(issuer)) = (&asked.holder, &asked.platform.issuer) else {
+            return done(unavailable());
+        };
+        match self
+            .door
+            .id_of_subject_in(asked.platform.tenant, issuer, subject, &told)
+        {
+            Some(holder) => {
+                asked.holder = HolderNamed::Id(holder);
+                Self::platform_grant(asked, log)
+            }
+            None => done(unavailable()),
+        }
+    }
+
+    /// The platform's grant goes the way a person's does, from the app the tenant's log holds to its control actor,
+    /// whose door decides it by the built-in statements under the app's own (S-POLICY-09).
+    fn platform_grant(asked: Box<PlatformGranting>, log: String) -> Turn {
+        let PlatformGranting {
+            principal,
+            app,
+            gives,
+            holder: HolderNamed::Id(holder),
+            grant: (what, expiry),
+            key,
+            ..
+        } = *asked
+        else {
+            return done(unavailable());
+        };
+        let grant = GrantAsked {
+            expiry,
+            ..GrantAsked::of(holder, what)
+        };
+        let change = Box::new(GrantChanging {
+            gives,
+            grant,
+            key,
+            principal,
+        });
+        Self::ask_log_of_app(log, app, At::AppToChangeGrant { change })
+    }
+
+    /// The caller's tenant holds this app. Its control actor decides the move, by the policy of the version its pointer
+    /// names (S-POLICY-03, S-POLICY-09).
+    fn heard_app_to_change_grant(reply: Option<PlatformReply>, change: Box<GrantChanging>) -> Turn {
         let actors = match actors_named(reply) {
             Ok((actors, _)) => actors,
             Err(turn) => return turn,
         };
-        let control = format!("{actors}{CONTROL_ACTOR}");
-        if change.gives && change.grant.gives == Grantable::Ownership {
-            let holder = Value::User(change.grant.holder.clone());
-            let read = platform_read(PlatformAction::ReadIdentity, vec![(field::USER.to_owned(), holder)]);
-            let Some(body) = read else {
-                return done(unavailable());
-            };
-            return asking(log.to_owned(), body, At::HolderOfOwnership { change, control });
-        }
-        Self::change_grant(*change, &control)
-    }
-
-    /// What the tenant's log says of who would own the app.
-    fn heard_holder(reply: Option<PlatformReply>, change: GrantChanging, control: &str) -> Turn {
-        match reply {
-            Some(PlatformReply::Found { .. }) => Self::change_grant(change, control),
-            Some(PlatformReply::Refused {
-                reason: PlatformRefusal::NoSuch,
-                ..
-            }) => done(of_control(&ControlRefusal::BadGrant)),
-            Some(PlatformReply::Refused { reason, .. }) => done(of_platform(&reason)),
-            Some(PlatformReply::Applied { .. }) | None => done(unavailable()),
-        }
+        Self::change_grant(*change, &format!("{actors}{CONTROL_ACTOR}"))
     }
 
     fn change_grant(change: GrantChanging, control: &str) -> Turn {
@@ -2519,11 +2732,13 @@ impl Api {
     fn refused_by_version(&self, actors: &str, bundle: &str, moving: &Moving) -> Option<&'static str> {
         let held = self.held_of(actors, bundle)?;
         let app = &held.app;
-        let declared = app.action(&moving.action)?;
-        if declared.record != moving.set {
-            return Some("action_of_another_set");
+        // An action is named by its set and its name, as the path names both (S-IR-05), so a name this set doesn't
+        // declare is no move of it. One that only other sets declare is told so, and one no set does the machine refuses.
+        if app.action(&moving.set, &moving.action).is_none() {
+            let elsewhere = app.actions.iter().any(|one| one.name == moving.action);
+            return elsewhere.then_some("action_of_another_set");
         }
-        is_internal(&app.policy, &moving.action).then_some("internal_action")
+        is_internal(&app.policy, (&moving.set, &moving.action)).then_some("internal_action")
     }
 
     /// The actor a record of this set and id is in, under the version serving. A set's parents are that version's to say, and
@@ -2571,6 +2786,7 @@ impl Api {
         } = *moving;
         let made = made.then(|| record.clone());
         let asked = MoveRequest {
+            set: set.clone(),
             action: action.clone(),
             record: OpaqueId::new(record),
             input: request,
@@ -3038,6 +3254,7 @@ impl Api {
             ));
         };
         let request = MoveRequest {
+            set: asked.set.clone(),
             action: asked.action.clone(),
             record: OpaqueId::new(asked.id.clone()),
             input: asked.input.clone(),
@@ -3100,29 +3317,13 @@ impl Api {
             Ok((actors, _)) => actors,
             Err(turn) => return turn,
         };
+        // Who may read a proposal is the control actor's to decide, by the policy of the version its pointer names.
         let control = format!("{actors}{CONTROL_ACTOR}");
-        let at = At::OwnersOfProposalRead {
-            proposal,
-            principal,
-            control: control.clone(),
-        };
-        Self::ask_control(&control, &ControlRequest::Grants, at)
-    }
-
-    /// A proposal is its app's owners' to read, as it is theirs to make.
-    fn heard_owners_of_proposal_read(
-        reply: Option<ControlReply>,
-        proposal: u64,
-        principal: &Principal,
-        control: &str,
-    ) -> Turn {
-        let Some(ControlReply::Grants { grants, .. }) = reply else {
-            return done(unavailable());
-        };
-        if !owns_by_grant(&grants, principal) {
-            return not_allowed();
-        }
-        Self::ask_control(control, &ControlRequest::AdmissionOf { proposal }, At::Proposal)
+        Self::ask_control(
+            &control,
+            &ControlRequest::ProposalOf { proposal, principal },
+            At::Proposal,
+        )
     }
 
     fn heard_proposal(reply: Option<ControlReply>, head: Option<&HeadNamed>) -> Turn {
@@ -3165,7 +3366,8 @@ impl Api {
     fn heard_move(ended: CallEnded<'_>, actor: &str, served: &MoveServed) -> Turn {
         let bundle = served.bundle.as_str();
         done(under_bundle(
-            match write_outcome(actor, ended) {
+            // Every move through the API carries its caller's key (S-COMMIT-03), so one that never ran is unknown.
+            match write_outcome(actor, Asks::UnderItsKey, ended) {
                 WriteOutcome::Committed { receipt } => {
                     let replayed = ended.reply().and_then(|bytes| MoveReply::from_bytes(bytes).ok());
                     let mark = if matches!(replayed, Some(MoveReply::Replayed { .. })) {

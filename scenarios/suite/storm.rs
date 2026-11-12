@@ -10,18 +10,15 @@
 //! seed draws, as it draws the storm's length; a setup that installs nothing in that many fails the seed. Every
 //! invariant (`invariant::every`) is checked after every transition of the run,
 //! whatever took it.
-#![expect(
-    dead_code,
-    reason = "the storm's calls for quiet.rs and schedules.rs, which come next (run/unit-notes/new-dst-design.md)"
-)]
 use temper_ir::kinds::App;
+use temper_kernel::commit::MoveReply;
 use temper_kernel::platform::PlatformMachine;
-use temper_sim::{BundleStore, Failure, Options, Request, Scenario, Schedule, Sim, Step, World};
+use temper_sim::{BundleStore, Event, Failure, Options, Request, Scenario, Schedule, Sim, Step, World};
 
 use super::apps::{self, Loaded, Place};
 use super::caller::{Claims, Issuer};
 use super::front::{self, Front};
-use super::invariant::{self, Heard, Invariant, Observed};
+use super::invariant::{self, Heard, Invariant, Observed, Snapshot};
 use crate::Ending;
 use crate::client::{self, Asked, Asks, To};
 use temper_ir::kinds::principal::CallerKind;
@@ -34,6 +31,11 @@ const NODES: [u64; 3] = [3, 4, 5];
 /// How many steps a storm draws, each as likely, and how many requests of the install path its setup may make before
 /// them: a storm draw.
 const STEPS: [usize; 3] = [40, 80, 160];
+/// How many tries the storm's setup makes at the install path before it says nothing was installed, the first counting the
+/// start's own pass (`found`) and each of up to its drawn number of requests (STEPS). One, as the setup has always had:
+/// more tries raise this bound, which is held for Sesh (run/held-for-sesh.md in the records, with the measure that would
+/// set it).
+const SETUP_TRIES: usize = 1;
 /// How many records of each app a storm's callers ask of, each as likely: a storm draw.
 const RECORDS: [usize; 3] = [2, 4, 8];
 /// How many tenants the platform makes in a seed's cluster, each with one counter and one relay: a storm draw.
@@ -171,12 +173,12 @@ impl Scenario for Judge {
     }
 }
 
-/// What a storm made through the front for one tenant: the tenant and its platform log as its answer named them, the
-/// issuer it binds to it that signs its people in, and each app made in it, by the storm's app it is and its id.
+/// What a storm made through the front for one tenant: the tenant as its answer named it (which names its platform log
+/// too), the issuer it binds to it that signs its people in, and each app made in it, by the storm's app it is and its
+/// id.
 #[derive(Clone, Debug)]
 pub struct Made {
     pub tenant: String,
-    pub log: String,
     pub issuer: Issuer,
     pub apps: Vec<(usize, String)>,
 }
@@ -229,6 +231,32 @@ const AUDIENCE: &str = "records";
 /// The apps the storm makes in each tenant, by readable name.
 const APP_NAMES: [&str; 2] = ["counter", "relay"];
 
+impl Judge {
+    /// The run is over: every invariant's last look, at what an observer saw of it once its quiet phase was over, with
+    /// no handle to the run.
+    pub fn at_the_end(&self, seen: Snapshot) -> Result<(), Failure> {
+        for invariant in &self.invariants {
+            let covers = invariant.covers().join(", ");
+            invariant.at_the_end(&seen).map_err(|broken| Failure {
+                seed: seen.seed,
+                transition: seen.transition,
+                message: format!(
+                    "{} ({covers}) broke at the run's end: {}",
+                    broken.invariant, broken.what
+                ),
+                trace: seen.trace.clone(),
+            })?;
+        }
+        // The audit looks again, by its same rules, at every answer the client heard, the quiet phase's among them.
+        super::audit::after_the_quiet_phase(&seen).map_err(|message| Failure {
+            seed: seen.seed,
+            transition: seen.transition,
+            message,
+            trace: seen.trace.clone(),
+        })
+    }
+}
+
 /// One storm's run: production's nodes under the seed's faults, and the judge that watches them.
 pub struct Run {
     pub sim: Sim<PlatformMachine>,
@@ -254,6 +282,10 @@ pub struct Run {
     callers: Vec<String>,
     /// How many requests of the install path the run has made, each with its tries.
     install_requests: usize,
+    /// How many of them went through.
+    installs_through: usize,
+    /// The status the last of them was answered with, or `None` for no answer.
+    last_install_heard: Option<u16>,
 }
 
 impl Run {
@@ -313,6 +345,8 @@ impl Run {
             pending: vec![],
             callers: vec![],
             install_requests: 0,
+            installs_through: 0,
+            last_install_heard: None,
             swarm,
         };
         for _ in 0..run.swarm.tenants {
@@ -321,12 +355,6 @@ impl Run {
         run.found()
             .map_err(|failure| Ending::failed(failure.trace, failure.message))?;
         Ok(run)
-    }
-
-    /// The run's clock.
-    #[must_use]
-    pub fn now_ms(&self) -> u64 {
-        self.sim.world().elapsed_ms()
     }
 
     /// The install path, each of its requests tried once, in its order, under the seed's faults: the platform makes each
@@ -349,13 +377,20 @@ impl Run {
         self.pending.push(Pending { is, key });
     }
 
-    /// The first request of the install path not yet gone through that `this` takes, tried; with none, a step of the
-    /// seed's own schedule.
+    /// The first request of the install path not yet gone through that `this` takes, tried, and put at the back if it
+    /// did not go through; with none, a step of the seed's own schedule.
     fn install_next(&mut self, this: impl Fn(Install) -> bool) -> Result<(), Failure> {
-        match self.pending.iter().position(|pending| this(pending.is)) {
-            Some(at) => self.install(at).map(drop),
-            None => self.steps(1),
+        let Some(at) = self.pending.iter().position(|pending| this(pending.is)) else {
+            return self.steps(1);
+        };
+        // One that did not go through goes to the back, under its key, so the next step's try is another's: one request
+        // a fault keeps failing does not keep the rest of the install path from being tried (seeds 13, 16, 24, 41, 54
+        // and 59 at ea61b45a2, each of which retried its first pending request alone).
+        if !self.install(at)? && at < self.pending.len() {
+            let tried = self.pending.remove(at);
+            self.pending.push(tried);
         }
+        Ok(())
     }
 
     /// One request of the install path, by its tries at a node's front under its key (`at_a_door`), and what it made if
@@ -410,12 +445,15 @@ impl Run {
             }
             _ => return Ok(false),
         };
-        let Some(answer) = self.at_a_door(&path, &key, &signer, &body)? else {
+        let heard = self.at_a_door(&path, &key, &signer, &body)?;
+        self.last_install_heard = heard.as_ref().map(|answer| answer.status);
+        let Some(answer) = heard else {
             return Ok(false);
         };
         if !front::done(&answer) {
             return Ok(false);
         }
+        self.installs_through = self.installs_through.saturating_add(1);
         self.pending.remove(at);
         self.made_by(is, &answer)?;
         Ok(true)
@@ -425,13 +463,12 @@ impl Run {
     fn made_by(&mut self, is: Install, answer: &temper_api::ApiAnswer) -> Result<(), Failure> {
         match is {
             Install::Tenant => {
-                let (Some(tenant), Some(log)) = (front::said(answer, "tenant"), front::said(answer, "log")) else {
+                let (Some(tenant), Some(_)) = (front::said(answer, "tenant"), front::said(answer, "log")) else {
                     return Err(self.failed(format!("a made tenant's answer names no tenant or log: {answer:?}")));
                 };
                 let issuer = Issuer::drawn(self.swarm.seed, &format!("https://t{tenant}.example/site"), 1);
                 self.made.push(Made {
                     tenant,
-                    log,
                     issuer,
                     apps: vec![],
                 });
@@ -658,23 +695,71 @@ impl Run {
         self.sim.apply(step, &mut self.judge)
     }
 
+    /// One try of exactly this node at its door, sent now and nothing waited for, as a written schedule sends one: what
+    /// comes of it comes under what runs next. It is kept among what the client asked, with nothing heard of it, since
+    /// it waited for nothing; a schedule that means to hear its end asks it again under its key.
+    pub fn send_now(&mut self, node: u64, request: &Request) -> Result<(), Failure> {
+        if !self.judge.actors.contains(&request.actor) {
+            self.judge.actors.push(request.actor.clone());
+        }
+        let is = Asks::of(&request.body);
+        let ask = Ask {
+            way: Way::Door,
+            is,
+            actor: &request.actor,
+            body: &request.body,
+        };
+        self.judge.asking = Some(Heard {
+            actor: request.actor.clone(),
+            body: request.body.clone(),
+            is,
+            to: To::Prefer(node),
+            ended: None,
+        });
+        let sent = client::send_now(&mut self.sim, &mut self.judge, node, ask);
+        let heard = self.judge.asking.take();
+        self.judge.heard.extend(heard);
+        sent
+    }
+
+    /// One step of those `allowed` that moves work along, if there is one, with the seed's faults drawn after it while the
+    /// run's faults are on, as `Sim::drive` draws them: a schedule holds back one kind of step this way and nothing else.
+    /// Returns whether it took one.
+    pub fn drive_one(&mut self, allowed: impl Fn(&Step) -> bool) -> Result<bool, Failure> {
+        let before = self.sim.world().transition();
+        self.sim
+            .drive(&mut self.judge, allowed, |world| world.transition() > before)
+    }
+
+    /// What an observer sees now, as the invariants see it after each step, read by `look`.
+    pub fn observed<T>(&self, look: impl FnOnce(&Observed<'_>) -> T) -> T {
+        let world = self.sim.world();
+        let judge = &self.judge;
+        let seen = Observed::of(
+            &world,
+            (&judge.heard, judge.asking.as_ref()),
+            &judge.actors,
+            (&judge.apps, &judge.served),
+        );
+        look(&seen)
+    }
+
     /// This many steps of the seed's own schedule, its faults among them.
     pub fn steps(&mut self, steps: usize) -> Result<(), Failure> {
         self.sim.run_for(steps, &mut self.judge)
     }
 
-    /// Each keyed ask a caller made at a node's door whose last try ended with no answer: it may have run, or nothing
-    /// was heard of it. A node's shell's ask for a request at its front is its caller's request's, which that caller
-    /// sends again under its key (`install_the_rest`).
+    /// Each keyed ask a caller made at a node's door whose last try ended with no answer, or with one that stopped before
+    /// its key was looked up: it may have run, or nothing was heard of it (DST findings 185). A node's shell's ask for a
+    /// request at its front is its caller's request's, which that caller sends again under its key (`install_the_rest`).
     #[must_use]
     pub fn open(&self) -> Vec<Heard> {
         let by_a_shell = &self.judge.by_a_shell;
-        let open = self
-            .judge
-            .heard
-            .iter()
-            .enumerate()
-            .filter(|(at, heard)| heard.is == Asks::UnderItsKey && !heard.answered() && !by_a_shell.contains(at));
+        let open = self.judge.heard.iter().enumerate().filter(|(at, heard)| {
+            heard.is == Asks::UnderItsKey
+                && (!heard.answered() || stopped_before_its_key(heard))
+                && !by_a_shell.contains(at)
+        });
         open.map(|(_, heard)| heard.clone()).collect()
     }
 
@@ -712,21 +797,67 @@ impl Run {
     }
 
     /// The storm itself: its setup, the storm's own mix of steps until an app is installed through the front, and then
-    /// each of the seed's steps, one draw at a time, under the seed's faults throughout. A setup that has made its
-    /// requests of the install path with no app installed fails the seed: nothing was installed under its faults.
+    /// each of the seed's steps, one draw at a time, under the seed's faults throughout. A setup whose tries at the
+    /// install path all made their requests with no app installed fails the seed, never passes it: nothing was installed
+    /// under its faults, so nothing was tested.
     pub fn storm(&mut self) -> Result<(), Failure> {
-        while !self.installed() {
-            if self.install_requests >= self.swarm.setup || self.pending.is_empty() {
-                return Err(self.failed(format!(
-                    "nothing installed under its faults: seed {}'s setup made {} requests of the install path, of its \
-                     {}, and installed no app through the front",
-                    self.swarm.seed, self.install_requests, self.swarm.setup
-                )));
-            }
-            self.a_step()?;
-        }
+        self.set_up()?;
         for _ in 0..self.swarm.steps {
             self.a_step()?;
+        }
+        Ok(())
+    }
+
+    /// The storm's setup: its own mix of steps, under its faults, until an app is installed through the front.
+    pub fn set_up(&mut self) -> Result<(), Failure> {
+        self.set_up_until(Self::installed, "app")
+    }
+
+    /// The setup a written schedule takes, which places its race on a counter: the same, until a counter is installed
+    /// through the front.
+    pub fn set_up_a_counter(&mut self) -> Result<(), Failure> {
+        self.set_up_until(Self::counter_installed, "counter")
+    }
+
+    /// The setup's steps until `done`. Each try makes up to the seed's drawn number of requests of the install path, the
+    /// first counting the start's own pass, and the next goes on from where it left off, the faults still on. When
+    /// `SETUP_TRIES` of them have not installed the `what` it waits for, it fails, naming each: nothing was installed, so
+    /// nothing could be tested.
+    fn set_up_until(&mut self, done: fn(&Self) -> bool, what: &str) -> Result<(), Failure> {
+        let mut tries = Vec::new();
+        let (mut made, mut through) = (0, 0);
+        while !done(self) {
+            while !done(self)
+                && !self.pending.is_empty()
+                && self.install_requests.saturating_sub(made) < self.swarm.setup
+            {
+                self.a_step()?;
+            }
+            if done(self) {
+                break;
+            }
+            let next = self.pending.first().map(|pending| pending.is);
+            tries.push(format!(
+                "try {}: {} requests, {} through, {} still to go (next {next:?}), the last answered {}",
+                tries.len().saturating_add(1),
+                self.install_requests.saturating_sub(made),
+                self.installs_through.saturating_sub(through),
+                self.pending.len(),
+                self.last_install_heard
+                    .map_or_else(|| "nothing".to_owned(), |status| status.to_string()),
+            ));
+            if tries.len() >= SETUP_TRIES || self.pending.is_empty() {
+                return Err(self.failed(format!(
+                    "nothing tested: nothing installed under its faults: seed {}'s setup made {} tries at the install \
+                     path, each of up to {} requests, and installed no {what} through the front, so no caller asked \
+                     anything of one: {}",
+                    self.swarm.seed,
+                    tries.len(),
+                    self.swarm.setup,
+                    tries.join("; ")
+                )));
+            }
+            (made, through) = (self.install_requests, self.installs_through);
         }
         Ok(())
     }
@@ -736,6 +867,11 @@ impl Run {
         self.places
             .iter()
             .any(|tenant| tenant.counter.is_some() || tenant.relay.is_some())
+    }
+
+    /// Whether a counter is installed through the front.
+    fn counter_installed(&self) -> bool {
+        self.places.iter().any(|tenant| tenant.counter.is_some())
     }
 
     /// One step of the storm, of the kind its mix draws.
@@ -835,9 +971,32 @@ impl Run {
         self.places.get(at).copied()
     }
 
-    /// How the run ended: what broke, if anything did.
+    /// What an observer sees of the run now, read once into plain data, for its invariants' look at its end.
+    #[must_use]
+    pub fn snapshot(&self) -> Snapshot {
+        let world = self.sim.world();
+        let judge = &self.judge;
+        let seen = Observed::of(
+            &world,
+            (&judge.heard, judge.asking.as_ref()),
+            &judge.actors,
+            (&judge.apps, &judge.served),
+        );
+        // Each actor a client asked of, as the bucket's files rebuild it, for the audit's look after the quiet phase.
+        let rebuilt = judge
+            .actors
+            .iter()
+            .map(|actor| (actor.clone(), self.sim.rebuilt_rows(actor)))
+            .collect();
+        Snapshot::of(&seen, (self.sim.seed(), world.transition(), self.sim.trace_hash())).holding_the_bucket(rebuilt)
+    }
+
+    /// How the run ended: what broke, if anything did, its invariants' look at its end among it. A run that ends with
+    /// nothing broken has that look here, as the storm's entry has it after its quiet phase, so what an invariant put
+    /// off till a later look is judged before any run that holds them passes.
     #[must_use]
     pub fn ended(&self, failure: Option<Failure>) -> Ending {
+        let failure = failure.or_else(|| self.judge.at_the_end(self.snapshot()).err());
         match failure {
             Some(failure) => Ending::failed(
                 failure.trace,
@@ -863,4 +1022,12 @@ fn move_of(body: &[u8]) -> Option<MoveRequest> {
     AskedOfASet::from_bytes(body)
         .ok()
         .and_then(|asked| move_of(&asked.asked))
+}
+
+/// An answer that says its try stopped before its key was looked up, which settles nothing of the ask (DST findings 185).
+fn stopped_before_its_key(heard: &Heard) -> bool {
+    matches!(
+        &heard.ended,
+        Some(Event::Answered { reply, .. }) if matches!(MoveReply::from_bytes(reply), Ok(MoveReply::BeforeItsKey { .. }))
+    )
 }

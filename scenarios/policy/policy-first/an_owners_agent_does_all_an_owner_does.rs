@@ -157,7 +157,7 @@ fn asked(run: &mut Node, who: &Principal, grant: GrantAsked, change: Change) -> 
 
 /// The app's first owner, as its making records her.
 fn olga_owns_the_app(run: &mut Node) -> Result<(), Failure> {
-    let first = ControlRequest::first_owner(0, id(OLGA)).or_else(|why| run.fail(format!("{why:?}")))?;
+    let first = ControlRequest::maker(0, id(OLGA)).or_else(|why| run.fail(format!("{why:?}")))?;
     let body = first.to_bytes().or_else(|why| run.fail(format!("{why:?}")))?;
     let answered = run.call(&actor_of("control"), &body)?;
     match &answered {

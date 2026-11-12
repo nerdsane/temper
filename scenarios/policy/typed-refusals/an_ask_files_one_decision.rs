@@ -225,6 +225,7 @@ impl Run {
         self.answer(&control(), &control_body(&ControlRequest::Pointer))?;
         let ticket = actor_of("t1");
         let refused_move = MoveRequest {
+            set: name(TICKET),
             action: name("Hold"),
             record: id(&ticket),
             input: vec![],

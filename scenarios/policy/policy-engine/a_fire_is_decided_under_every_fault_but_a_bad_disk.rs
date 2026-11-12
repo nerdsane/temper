@@ -168,7 +168,7 @@ fn script<M: MakesMachine>(
 fn fire_of_a_note(at: Named<'_>, kind: &str, ends: Ends) -> Asked {
     Asked {
         actor: actor_of(at),
-        request: request_of(at.1, &action_name(NOTE, kind), &caller(ALICE), vec![]),
+        request: request_of(at.1, NOTE, &action_name(NOTE, kind), &caller(ALICE), vec![]),
         ends,
     }
 }
@@ -176,7 +176,7 @@ fn fire_of_a_note(at: Named<'_>, kind: &str, ends: Ends) -> Asked {
 fn look_at_a_note(at: Named<'_>) -> Asked {
     Asked {
         actor: actor_of(at),
-        request: request_of(at.1, &action_name(NOTE, "Nobody"), &caller(DAVE), vec![]),
+        request: request_of(at.1, NOTE, &action_name(NOTE, "Nobody"), &caller(DAVE), vec![]),
         ends: Ends::PolicyRefused,
     }
 }

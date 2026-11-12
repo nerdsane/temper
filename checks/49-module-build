@@ -2,7 +2,17 @@
 # Admission is the only builder of module binaries. Through the real build step and the pinned rustc: a module built from
 # Rust runs through the real engine on every shape its interface can hold and answers what its source says, one source
 # built in two clean stores gives one set of bytes, another source another, and a source that names a crate past the
-# allowlist, the standard library or a source Verus did not prove leaves no binary. The rebuild of each built-in in a clean
+# allowlist, reaches the standard library's I/O, which no stand-in gives, or Verus did not prove leaves no binary. A module
+# is built with the standard library for wasm32-unknown-unknown (Sesh, decision 191 (o)): one of f64's floor, ceil, abs
+# and sqrt reads as taking its one import alone and answers what the same Rust gives here, bit for bit, its trusted lines
+# and its verdict naming exactly what it calls (decision 175), a module of f64's and f32's clamp is built, reads as taking
+# its one import alone, and answers as the same Rust does while its bounds are in order, its call ending failed where
+# either's are crossed or one is NaN, as any trap does, each of its trusted lines saying clamp may stop (decision 192 (e)),
+# and for each float, one module of every function of the
+# standard library's is read by Verus, built with nothing imported for it, and runs. What keeps a module from the host is
+# that nothing is given: a source that reads the clock is refused by Verus, and built past Verus, modules that read either
+# clock, a file or a map's order each read as taking their one import alone, the clocks stop the call, the file is
+# unsupported, and the order is one on every call and load. The rebuild of each built-in in a clean
 # store must come to what ships, the repository holds no compiled module, a bundle can't bring one, and what serves links
 # nothing that could build one.
 # covers = ["S-MODULE-03"]
@@ -35,4 +45,9 @@ verus="$(readlink -f "$(command -v verus)")" || exit 2
 compiler="$(rustc --print sysroot)/bin/rustc"
 macros="$(dirname "$(readlink -f "$verus")")/libverus_builtin_macros.so"
 [ -x "$compiler" ] && [ -f "$macros" ] || exit 2
+# What the modules that read the host are built past, to show what the sandbox does with them: a Verus that says it proved
+# all, since Verus refuses each of them.
+mkdir -p "$built/says-proved" || exit 2
+printf '#!/bin/sh\necho "verification results:: 1 verified, 0 errors"\nexit 0\n' > "$built/says-proved/rust_verify" || exit 2
+chmod +x "$built/says-proved/rust_verify" || exit 2
 "$built/build" "$verus" "$compiler" "$macros" "$built" "$compiling/temper-module-compile"

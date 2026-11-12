@@ -30,6 +30,7 @@ use temper_kernel::commit::{KernelCause, KernelMove};
 use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest, position_on_board};
 use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle};
 use temper_kernel::{MachineError, NodeRow, Row};
+use temperd_execution::facts::{NodeReads, Standing as Stands, held_under, open_work, standing, stored_under};
 
 use temper_ir::limits::{CONVERSION_PASS_AFTER, POINTER_ASK_AGAIN, POINTER_ASK_LASTS, POINTER_TURN_EVERY};
 
@@ -42,6 +43,7 @@ const fn kind_of(row: NodeRow) -> &'static str {
         NodeRow::Counts => "counts:",
         NodeRow::Pass => "pass:",
         NodeRow::Waiting => "waiting:",
+        NodeRow::WaitsForGrants => "unheard:",
     }
 }
 
@@ -58,7 +60,7 @@ pub fn board_key(running: &RunningScope, row: NodeRow) -> Option<Vec<u8>> {
         return None;
     };
     Some(match row {
-        NodeRow::Waiting => key_of(row, &actor.runtime_name()),
+        NodeRow::Waiting | NodeRow::WaitsForGrants => key_of(row, &actor.runtime_name()),
         NodeRow::Pointer | NodeRow::Barrier | NodeRow::Wants | NodeRow::Counts | NodeRow::Pass => {
             key_of(row, &actor.app().app_key_prefix())
         }
@@ -78,13 +80,13 @@ impl BoardApp {
     }
 
     /// The app a row of this kind is kept for, read back from the key the host wrote.
-    fn in_key(key: &[u8], row: NodeRow) -> Option<Self> {
+    pub(crate) fn in_key(key: &[u8], row: NodeRow) -> Option<Self> {
         let under = key.strip_prefix(kind_of(row).as_bytes())?;
         core::str::from_utf8(under).ok().map(|prefix| Self(prefix.to_owned()))
     }
 
     /// What starts the runtime's name of each of its actors.
-    fn prefix(&self) -> &str {
+    pub(crate) fn prefix(&self) -> &str {
         &self.0
     }
 
@@ -104,6 +106,19 @@ pub fn barrier_key(app: &BoardApp) -> Vec<u8> {
 #[must_use]
 pub fn waiting_key(actor: &str) -> Vec<u8> {
     key_of(NodeRow::Waiting, actor)
+}
+
+/// The row that says this actor's start waits for its app's grants.
+#[must_use]
+pub fn unheard_key(actor: &str) -> Vec<u8> {
+    key_of(NodeRow::WaitsForGrants, actor)
+}
+
+/// Each actor whose start waits for its app's grants, by the runtime's name for it, for the program to look through.
+pub fn waits_for_grants(board: &[Row]) -> impl Iterator<Item = &str> {
+    let kind = kind_of(NodeRow::WaitsForGrants).as_bytes();
+    let names = board.iter().filter_map(move |(key, _)| key.strip_prefix(kind));
+    names.filter_map(|name| core::str::from_utf8(name).ok())
 }
 
 /// What a row of a node's board asks of the node, which it takes off the board once it has read it.
@@ -161,6 +176,39 @@ pub trait NodeFacts {
     /// The actors the bucket has an owner record for under this name's start.
     fn stored_under(&self, prefix: &str) -> Vec<String>;
     fn standing(&self, actor: &str) -> Standing;
+}
+
+/// A node's facts for its turn, read through what it reads of itself (`temperd_execution::facts::NodeReads`): its clock,
+/// what its execution holds and its store. The rules over those reads are temperd's own (`temperd_execution::facts`), as
+/// a real node's `Node::open_work`, `held_under`, `stored_under` and `standing` run them, so serve and the simulator each
+/// hand over only their reads and neither keeps a rule of its own (A1-6).
+pub struct FactsOf<'a, R: ?Sized>(pub &'a R);
+
+impl<R: NodeReads + ?Sized> NodeFacts for FactsOf<'_, R> {
+    fn now_ms(&self) -> u64 {
+        self.0.now_ms()
+    }
+    fn open_work(&self, actor: &str) -> OpenWork {
+        let open = open_work(self.0, actor);
+        OpenWork {
+            messages: open.messages.into_iter().collect(),
+            no_caller: open.no_caller,
+        }
+    }
+    fn held_under(&self, prefix: &str) -> Vec<String> {
+        held_under(self.0, prefix)
+    }
+    fn stored_under(&self, prefix: &str) -> Vec<String> {
+        stored_under(self.0, prefix)
+    }
+    fn standing(&self, actor: &str) -> Standing {
+        match standing(self.0, actor) {
+            Stands::Clean => Standing::Clean,
+            Stands::Stored => Standing::Stored,
+            Stands::Claimed => Standing::Claimed,
+            Stands::Older => Standing::Older,
+        }
+    }
 }
 
 /// What a node asked an actor, for its reply to come back to.

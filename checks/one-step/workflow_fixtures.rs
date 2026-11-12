@@ -15,7 +15,7 @@ use std::collections::BTreeSet;
 use std::process::ExitCode;
 
 use temper_check::loader_checks::{Ceilings, check_app};
-use temper_ir::kinds::action::{Action, Effect, FollowOn, OutcomePaths, Require, Sources, Target};
+use temper_ir::kinds::action::{Action, Effect, FollowOn, ModulePaths, OutcomePaths, Require, Sources, Target};
 use temper_ir::kinds::door::{Destination, Door, Endpoint, Reach, Scheme};
 use temper_ir::kinds::expr::{BinaryOp, Expr};
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
@@ -110,6 +110,16 @@ fn paths(applied: &str, failed: &str) -> OutcomePaths {
         failed: Some(name(failed)),
         unknown: Some(name(failed)),
         refused: Some(name(failed)),
+    }
+}
+
+/// A module call's paths: `applied` on its answer, and `failed` on every other outcome, each a list of one.
+fn module_paths(applied: &str, failed: &str) -> ModulePaths {
+    ModulePaths {
+        applied: vec![name(applied)],
+        failed: vec![name(failed)],
+        unknown: vec![name(failed)],
+        refused: vec![name(failed)],
     }
 }
 
@@ -216,6 +226,7 @@ fn orders() -> App {
             ],
             vec![
                 FollowOn::Message {
+                    record: name("Shipment"),
                     action: name("Ship"),
                     to: shipment_id,
                     input: Default::default(),
@@ -224,7 +235,7 @@ fn orders() -> App {
                 FollowOn::ModuleCall {
                     module: name("receipt"),
                     input: Expr::Literal(Value::Text("charged".to_string().into())),
-                    paths: paths("ReceiptKept", "ReceiptKept"),
+                    paths: module_paths("ReceiptKept", "ReceiptKept"),
                 },
             ],
         ),
@@ -338,8 +349,9 @@ impl Walk {
             commit_time: Time(Int::from_i128(NOW)),
             stored_bytes: None,
         };
-        let declared = self.table.app().action(&name(action)).expect("a fixture's action is declared");
+        let declared = self.table.app().action(&name("Order"), &name(action)).expect("a fixture's action is declared");
         let one = Move {
+            set: declared.record.clone(),
             action: declared.name.clone(),
             record: order_id(),
             input: declared.input.check_request(keys, &server).expect("a fixture's request fits"),
@@ -360,7 +372,7 @@ impl Walk {
                 return None;
             }
         };
-        let declared = self.table.app().action(&name(action)).expect("a fixture's action is declared");
+        let declared = self.table.app().action(&name("Order"), &name(action)).expect("a fixture's action is declared");
         if moved.follow_ons().len() != declared.follow_ons.len() {
             self.broken.push(format!(
                 "{action} declares {} follow-ons and left {}",
@@ -483,7 +495,7 @@ fn the_long_way(table: &TransitionTable) -> Vec<String> {
         ] if *action == name("Ship")
             && *heard == paths("ShipHeard", "ShipHeard")
             && *module == name("receipt")
-            && *kept == paths("ReceiptKept", "ReceiptKept") => {}
+            && *kept == module_paths("ReceiptKept", "ReceiptKept") => {}
         other => walk.broken.push(format!("Charged left {other:?}")),
     }
     let another_actor = walk.actor.record(&name("Shipment"), &OpaqueId::new("the_shipment".to_string()));

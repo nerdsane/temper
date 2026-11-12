@@ -1,0 +1,18 @@
+check: 49-quint-skin
+why: S-IR-02: the skin lowers a make whose id is not the maker's own id as it is, an id a field holds or text included, instead of refusing it, so an app's text can make a record under an id the kernel neither gives nor mints.
+by: plantwriter
+
+diff --git a/crates/temper-quint/src/lower_app.rs b/crates/temper-quint/src/lower_app.rs
+index 543461ab7..45d47b28d 100644
+--- a/crates/temper-quint/src/lower_app.rs
++++ b/crates/temper-quint/src/lower_app.rs
+@@ -2074,9 +2074,6 @@ impl<'p, 'a> Reading<'p, 'a> {
+                     None
+                 } else {
+                     let own = self.reading_own_id(|reading| value_of_field(reading, "id"))?;
+-                    if !matches!(own.expr, Ir::OwnId) {
+-                        return self.lowering.refuse(module, given.span, Reason::MadeIdNotOwnOrMinted);
+-                    }
+                     Some(own.expr)
+                 };
+                 // A make's move value names the made record's module's move (S-IR-05, decision 191 (o)).

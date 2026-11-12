@@ -236,6 +236,9 @@ module order_record {
   pure val settled_paths: Paths = {
     applied: Some("settled"), failed: Some("settled"), unknown: Some("settled"), refused: Some("settled"),
   }
+  pure val settled_module_paths: ModulePaths = {
+    applied: ["settled"], failed: ["settled"], unknown: ["settled"], refused: ["settled"],
+  }
 
   pure def open_order_guard(i: OpenIn, c: Ctx): bool = and {
     require(i.total >= 0, "A total is never below zero."),
@@ -284,7 +287,7 @@ module order_record {
         ArmTimer({ timer: "by_field", input: DoRemind(Nothing) }),
         CancelTimer("nightly"),
         CallOutside({ destination: "payments", request: AskCharge({ amount: i.amount }), paths: settled_paths }),
-        RunModule({ mod: "score", input: AskScore({ total: v.self.total }), paths: settled_paths }),
+        RunModule({ mod: "score", input: AskScore({ total: v.self.total }), paths: settled_module_paths }),
         GiveGrant({ holder: v.self.owner, what: GrantGroup("staff"), scope: None, expiry: Some(c.now), budget: None, paths: settled_paths }),
         TakeGrant({ holder: v.self.owner, what: GrantKeyUse({ mod: "charge", destination: "payments" }), scope: None, expiry: None, budget: Some(3), paths: no_paths }),
       ],
@@ -305,14 +308,14 @@ module order_record {
     follow: [],
   }
   pure def remind_guard(v: View, i: NoInput, c: Ctx): bool = true
-  /// A reminder makes a customer under the order's code, and makes it again only if missing, so the second hears the first
+  /// A reminder makes a customer under the order's own id, and makes it again only if missing, so the second hears the first
   /// is there and goes on by its path for applied. It greets the order's customer only while the order holds a total,
   /// by a message sent only while an optional Id holds an Id.
   pure def remind_apply(v: View, i: NoInput, c: Ctx): Move[View, Do, Msg, Ask] = {
     next: { ...v, self: { ...v.self, total: total_kept(v.self) } },
     follow: [
-      Make({ record: "Customer", id: v.self.code, msg: DoJoin({ nick: v.self.code }), paths: settled_paths }),
-      MakeIfMissing({ record: "Customer", id: v.self.code, msg: DoJoin({ nick: "again" }), paths: no_paths }),
+      Make({ record: "Customer", id: own_id(c), msg: DoJoin({ nick: v.self.code }), paths: settled_paths }),
+      MakeIfMissing({ record: "Customer", id: own_id(c), msg: DoJoin({ nick: "again" }), paths: no_paths }),
       SendToRecordIfAny({ to: if (v.self.total > 0) Some(v.self.customer) else None, msg: DoGreet({ note: "reminded" }), paths: no_paths }),
     ],
   }

@@ -21,7 +21,7 @@ const AUDIENCE: &str = "records";
 const WORK: u64 = 6;
 const STRANGER: &str = "stranger";
 
-const WRITE: &str = r#"{"says":"a note","tag":"t0","billed_to":"a","seen_by":"p","urgency":"Low","sizes":[],"maybe_sizes":[],"labels":[],"weights":[],"place":{"shelf":"s","slot":"None"},"due":0,"wait":0,"done":false,"total":"0"}"#;
+const WRITE: &str = r#"{"says":"a note","tag":"t0","billed_to":"a","seen_by":"p","urgency":"Low","sizes":[],"maybe_sizes":[],"labels":[],"weights":[],"place":{"shelf":"s"},"due":0,"wait":0,"done":false,"total":"0"}"#;
 
 /// What is no list of kinds a binding could hold.
 const NO_LIST: &[&str] = &[

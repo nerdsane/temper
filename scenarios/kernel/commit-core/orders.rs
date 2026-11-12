@@ -121,6 +121,7 @@ fn cancel(timer: &str) -> FollowOn {
 
 fn tell_the_shipment() -> FollowOn {
     FollowOn::Message {
+        record: name("Shipment"),
         action: name("Told"),
         to: Expr::Literal(Value::Id {
             record: name("Shipment"),
@@ -362,6 +363,7 @@ pub fn the_agent() -> Principal {
 /// A move of this action on this order, under this key.
 pub fn move_of(called: &str, order: &str, key: &str) -> MoveRequest {
     MoveRequest {
+        set: name("Order"),
         action: name(called),
         record: OpaqueId::new(order.to_owned()),
         input: vec![],
