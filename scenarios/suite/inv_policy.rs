@@ -11,11 +11,12 @@
 //! names a role. The ledger's turn on both: post on the clerk role a grant gives, amend on the entry being a draft.
 //!
 //! What a row turns on is read from what an observer sees:
-//! - The caller's roles: each set it held under some state of its app's control log, from none of the log to all of
-//!   it, since a node decides under the grants it has adopted, which S-POLICY-04 lets lag the log. A write breaks it
-//!   only if the table refuses it under every one, and a refusal only if the table permits it under every one. So a
-//!   refusal of a move only a role permits is never judged here: whether a grant reached the node in time is
-//!   S-POLICY-04's, which inv_grants holds.
+//! - The caller's roles, from what the client saw, never from a log: at most every role a grant the client asked for
+//!   gave the caller, and at least none, since a node decides under the grants it has adopted, which S-POLICY-04 lets
+//!   lag, and a take may have come between. A write breaks it only if the table refuses it under every one, and a
+//!   refusal only if the table permits it under every one. So a write by a caller no grant the client asked for gave
+//!   the role breaks it, and a refusal of a move only a role permits is never judged here: whether a grant reached the
+//!   node in time is S-POLICY-04's, which inv_grants holds.
 //! - The record's state: a commit's, the record as the log's commits before it left it. A refusal a client heard
 //!   doesn't say how far the log had come (Sesh, decision 99), so its record may have stood in any state from the log
 //!   as the last look before its ask saw it to the log as served now, and it is judged under each.
@@ -24,11 +25,14 @@
 //!
 //! What it holds, after every step:
 //! - (a) A write commits only where the table permits it. This is checked on each write of each commit in each node's
-//!   log of each app actor, as that node serves it, by the commit's principal's kind, its action and the record type it
-//!   wrote. It is also checked on each move the one client heard applied, by its request's.
-//! - (b) A move the table permits is never refused by the policy (`PolicyRefused`) or for want of a decision
-//!   (`EngineError`). That holds for a client's request, as its client heard it. It holds as well for a move made by a
-//!   message, a message's outcome, a timer or a module's answer, whose refusal its own actor's log commits (S-WORK-05).
+//!   log of each app actor, as that node serves it, by the commit's principal's kind, its action, the record type it
+//!   wrote, the roles that principal may have held and the state the record stood in. It is also checked on each move
+//!   the one client heard applied, by its request's. It breaks only where the table refuses the write under every
+//!   roles and state it may have been decided under.
+//! - (b) A move the table permits under every roles and state it may have been decided under is never refused by the
+//!   policy (`PolicyRefused`) or for want of a decision (`EngineError`). That holds for a client's request, as its
+//!   client heard it. It holds as well for a move made by a message, a message's outcome, a timer or a module's
+//!   answer, whose refusal its own actor's log commits (S-WORK-05).
 //! - (c) A refusal names what refused it, in its own bundle. A policy refusal a client heard names no statement, since
 //!   no fixture holds a forbid ("a move no statement permits has no statement to name", S-POLICY-01's reading). It says
 //!   that the callers the table permits that action to would pass. A guard's refusal, heard or committed, names a
@@ -82,7 +86,7 @@ use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::values::{Name, OpaqueId, Value};
 use temper_kernel::asks::Asks;
 use temper_kernel::commit::{CommitCause, CommitRecord, MoveReply, RefusedFor};
-use temper_kernel::control::{CONTROL_ACTOR, grants_in};
+use temper_kernel::control::{CONTROL_ACTOR, ControlRequest};
 use temper_kernel::outcome::{CallEnded, heard_refusal};
 use temper_kernel::refusal::{LetThrough, RefusedBy, WouldLetThrough};
 use temper_kernel::scope::{RunningScope, mint_running};
@@ -706,6 +710,15 @@ impl Table {
         Ok(said)
     }
 
+    /// Every role a row of this table turns on.
+    fn roles(&self) -> BTreeSet<String> {
+        let named = self.rows.iter().filter_map(|row| match row.holding {
+            Holding::Holds(role) | Holding::Lacks(role) => Some(role.to_owned()),
+            Holding::Any => None,
+        });
+        named.collect()
+    }
+
     /// Who the permits of this action let through, as a policy refusal of it says would pass.
     fn would_pass(&self, action: &str) -> Result<Vec<LetThrough>, String> {
         let mut who = vec![];
@@ -980,12 +993,10 @@ fn judge_log(
     // The records as the commits before the first one not judged before left them, folded only once one is found,
     // and then kept up past each commit: a look that finds nothing new folds nothing.
     let mut stood: Option<Stood> = None;
-    // The app's control log, read once, and only where a row turns on the caller's roles.
-    let mut control: Option<Vec<CommitRecord>> = None;
     for (at, commit) in log.iter().enumerate() {
         if judged_at.get(&commit.position) != Some(commit) {
             let before = stood.get_or_insert_with(|| fold(log.get(..at).unwrap_or_default()));
-            judge_commit(seen, bundles, (node, actor), (commit, log), (before, &mut control))?;
+            judge_commit(seen, bundles, (node, actor), (commit, log), before)?;
             judged_at.insert(commit.position, commit.clone());
         }
         if let Some(stood) = stood.as_mut() {
@@ -1013,7 +1024,7 @@ fn judge_commit(
     bundles: &[Bundle],
     (node, actor): (u64, &str),
     (commit, log): (&CommitRecord, &[CommitRecord]),
-    (stood, control): (&Stood, &mut Option<Vec<CommitRecord>>),
+    stood: &Stood,
 ) -> Result<(), Unjudged> {
     // The kernel's own commit decides nothing of the app's policy (S-AUTH-04).
     let CommitCause::Move(cause) = commit.cause else {
@@ -1051,14 +1062,11 @@ fn judge_commit(
     let principal = &commit.principal;
     let who = principal.kind();
     let action = commit.action.as_str();
-    let mut roles = |record: &str| -> Result<Vec<BTreeSet<String>>, Unjudged> {
+    let roles = |record: &str| -> Result<Vec<BTreeSet<String>>, Unjudged> {
         if !table.turns_on(who, record, action).0 {
             return Ok(vec![BTreeSet::new()]);
         }
-        if control.is_none() {
-            *control = Some(control_log(seen, actor).map_err(Unjudged::NotYet)?);
-        }
-        Ok(roles_held(control.as_deref().unwrap_or_default(), principal)?)
+        Ok(roles_seen(seen, actor, principal, table)?)
     };
     match &commit.refused {
         Some(reason @ (RefusedFor::PolicyRefused | RefusedFor::EngineError { .. })) => {
@@ -1216,49 +1224,30 @@ fn states_since(
     Ok(states)
 }
 
-/// Each set of roles this caller holds under some state of its app's control log, from none of the log to all of it:
-/// a node decides under the grants it has adopted, which S-POLICY-04 lets lag the log, so any may have been the one.
-/// A role is held by a grant in force naming its holder: the caller itself, or for an agent acting for a person, that
-/// person (Sesh, decision 134).
-fn roles_held(control: &[CommitRecord], who: &Principal) -> Result<Vec<BTreeSet<String>>, String> {
-    let holder = if who.kind() == CallerKind::AgentForPerson {
-        who.person()
-    } else {
-        Some(who.id())
-    };
-    let mut each = vec![];
-    for end in 0..=control.len() {
-        let mut roles = BTreeSet::new();
-        for grant in grants_in(control.get(..end).unwrap_or_default()) {
-            let Grantable::Role(RoleRef(role)) = &grant.gives else {
-                continue;
-            };
-            if Some(&grant.holder) != holder {
-                continue;
-            }
-            if grant.scope.is_some() {
-                return Err(format!(
-                    "a grant of the role {} to {:?} has a scope, which no row of a table names",
-                    role.as_str(),
-                    grant.holder
-                ));
-            }
-            roles.insert(role.as_str().to_owned());
-        }
-        if !each.contains(&roles) {
-            each.push(roles);
-        }
+/// Each set of roles this caller may have held as its move was decided, read from what the client saw, not from any
+/// log: at most every role a grant the client asked for gave this caller, whether or not its answer came back, and at
+/// least none, since a node decides under the grants it has adopted, which S-POLICY-04 lets lag the control log, and a
+/// take may have come between. A role no grant the client asked for gave this caller, it can't have held, since a role
+/// comes only from a grant (S-POLICY-03). A caller who is an agent acting for a person isn't read: the storm sends
+/// none, so it may have held any role the table names.
+fn roles_seen(seen: &dyn Sees, actor: &str, who: &Principal, table: &Table) -> Result<Vec<BTreeSet<String>>, String> {
+    if who.kind() == CallerKind::AgentForPerson {
+        return Ok(vec![BTreeSet::new(), table.roles()]);
     }
-    Ok(each)
-}
-
-/// The longest log of this actor's app's control actor that a node holding a place for it serves: `Err` where one of
-/// them doesn't read, or lies on a disk a fault changed.
-fn control_log(seen: &dyn Sees, actor: &str) -> Result<Vec<CommitRecord>, String> {
     let Ok(RunningScope::Actor(handle)) = mint_running(actor) else {
         return Err(format!("{actor} is no actor of an app"));
     };
-    longest_log(seen, &format!("{}{CONTROL_ACTOR}", handle.app().app_key_prefix()))
+    let control = format!("{}{CONTROL_ACTOR}", handle.app().app_key_prefix());
+    let mut given = BTreeSet::new();
+    for ask in seen.sent().into_iter().filter(|ask| ask.actor == control) {
+        if let Ok(ControlRequest::Give { grant, .. }) = ControlRequest::from_bytes(&ask.body)
+            && grant.holder == *who.id()
+            && let Grantable::Role(RoleRef(role)) = &grant.gives
+        {
+            given.insert(role.as_str().to_owned());
+        }
+    }
+    Ok(vec![BTreeSet::new(), given])
 }
 
 /// The longest log of this actor that a node holding a place for it serves: `Err` where one of them doesn't read, or
@@ -1342,15 +1331,17 @@ fn judge_heard(seen: &dyn Sees, bundles: &[Bundle], heard: &Heard, floor: usize)
     // where a row turns on them.
     let (on_roles, on_state) = table.turns_on(who, &record, action);
     let held = if on_roles {
-        roles_held(
-            &control_log(seen, &heard.actor).map_err(Unjudged::NotYet)?,
-            &request.principal,
-        )?
+        roles_seen(seen, &heard.actor, &request.principal, table)?
     } else {
         vec![BTreeSet::new()]
     };
     let states = if on_state {
         let log = longest_log(seen, &heard.actor).map_err(Unjudged::NotYet)?;
+        // A log no node shows now, of an actor the client's ask found standing or moved, isn't the record's history:
+        // it waits for a look that shows it.
+        if log.is_empty() && (floor > 0 || matches!(answer, MoveReply::Applied { .. } | MoveReply::Replayed { .. })) {
+            return Err(Unjudged::NotYet(format!("no node shows {}'s log now", heard.actor)));
+        }
         states_since(&bundle.app, (&record, &request.record), &log, floor)?
     } else {
         vec![State::Absent]
