@@ -1,9 +1,9 @@
 // Two record types that each send the other a message under the skin's `Do<Action>` convention (S-IR-02): a
 // note's moves make its entry, and the entry's first move answers the note that sent it. Each Msg is a sum of one
 // variant whose label the other module's Do, of two moves or more, declares too. Quint 0.33 types such a constructor
-// as a sum of more variants with that label declared before it, in a module it doesn't import, so whichever of the two
-// comes first, the other's Msg is refused unless the generator names the variants of each such Do apart (DST findings
-// 192). The note comes first here, and the entry in `two_way_entry_first.qnt`.
+// as a sum of more variants with that label declared before it in another module, imported or not, so whichever of the
+// two comes first, the other's Msg is refused unless the generator names the variants of each such Do apart (DST
+// findings 192). The note comes first here, and the entry in `two_way_entry_first.qnt`.
 module note_record {
   import temper.* from "./temper"
 
