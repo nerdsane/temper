@@ -109,7 +109,7 @@ scenario=platform_names_stay_out_of_tenant_reach seed=0 commit=321957fea3caed5c4
 
 ## A message the pace lets by
 
-The gate's `60-dst` at a24e6008 failed `a_follow_on_acts_as_its_cause_stored` on seed 18, and it failed so on main from 81a1efcd, the push that brought B-10's pace (e2f2b16b), with d97cb46a before it passing. The note's overdue nudge started eight times in one millisecond, each attempt rolling back on a full disk. The ninth was turned away by its pace, and the message that went next was refused by the vendored turns audit, which predated the pace (DST-FINDINGS 72). The audit change came in d0103fb8, with this scenario's file unchanged. Seed 18 failed so at the commit below, which is an ancestor of it, through `ws-run`, and is named here so that every run of many seeds tries it.
+The background checks' `60-dst` at a24e6008 failed `a_follow_on_acts_as_its_cause_stored` on seed 18, and it failed so on main from 81a1efcd, the push that brought B-10's pace (e2f2b16b), with d97cb46a before it passing. The note's overdue nudge started eight times in one millisecond, each attempt rolling back on a full disk. The ninth was turned away by its pace, and the message that went next was refused by the vendored turns audit, which predated the pace (DST-FINDINGS 72). The audit change came in d0103fb8, with this scenario's file unchanged. Seed 18 failed so at the commit below, which is an ancestor of it, through `ws-run`, and is named here so that every run of many seeds tries it.
 
 scenario=a_follow_on_acts_as_its_cause_stored seed=18 commit=56a3ae8f6216a4ab36d4d1681765e6cda2c7e6e1 assertion=transition 4036: two messages ran in a row on t00000000000000000000000000000001-a00000000000000000000000000000001-nudged-note while a timer was due
 
