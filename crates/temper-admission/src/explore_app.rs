@@ -1781,8 +1781,10 @@ impl AppOnTheStep {
         after
     }
 
-    /// What a move leaves pending, worked out once for what was pending before it and what it did. A search makes few
-    /// of these for all the states it reaches, since what a move changes of them doesn't depend on the records.
+    /// What a move leaves pending, worked out once for what was pending before it, what it did, and the little of the
+    /// records it reads: whether a refused make if missing finds its record there, and for a move that makes a minted
+    /// record the records themselves, which its stand-in reads. A search makes few of these for all the states it
+    /// reaches, since what most moves change of them doesn't depend on the records.
     fn pending_after(&self, state: &AppState, one_move: &AppMove, ran: Option<&Ran>) -> Option<Pending> {
         let mut key = Vec::new();
         with_room(&mut key, state.lanes.plain_bytes().len());
