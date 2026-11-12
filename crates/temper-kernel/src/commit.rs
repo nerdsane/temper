@@ -3042,10 +3042,8 @@ impl MoveMachine {
                 platform_positions: Vec::new(),
             }
         };
-        // The first candidate whose guard holds over the result and the record as it stands is the move taken
-        // (S-MODULE-06): whatever then becomes of that move, refused by the policy or anything else, is what the
-        // outcome comes to, and no later candidate is tried in its place. Where no candidate's guard holds, the last is
-        // the one journaled, refused by its guard, so nothing moves.
+        // Whatever becomes of the candidate taken, refused by the policy or anything else, is what the outcome comes to,
+        // and no later one is tried in its place. Where no candidate's guard holds, the last is journaled refused.
         let now = log.commit_time(txn.now());
         let mut taken = None;
         for action in candidates {
@@ -3070,19 +3068,27 @@ impl MoveMachine {
         Ok(())
     }
 
-    /// Whether this move's guard holds over its input and the records as they stand: the step alone, run on them and
-    /// written nowhere and told to no watcher, refuses it for no guard. A move whose action, input or anything else the
-    /// step reads before its guard can't be read is taken as holding, so that its own refusal is what it comes to.
+    /// "The kernel takes the first of the candidate moves the spec lists for that result whose guard holds over the
+    /// result and the current state of the record's actor" (S-MODULE-06): the step alone, written nowhere and told to
+    /// no watcher, gets past this move's from-statuses, its record's presence and its guard, over an input the answer
+    /// can be.
     fn guard_holds(&self, request: &MoveRequest, now: &Time, log: &LogSoFar) -> bool {
         let app = self.table.app();
         let Some(declared) = app.action(&request.set, &request.action) else {
-            return true;
+            return false;
         };
         let Ok(one) = move_of(app, request, declared, Cause::ModuleAnswer, now) else {
-            return true;
+            return false;
         };
         match step(&self.table, &log.records, &one) {
-            StepOutcome::Refused(refused) => !matches!(RefusedFor::from(refused.refusal), RefusedFor::Guard { .. }),
+            StepOutcome::Refused(refused) => !matches!(
+                refused.refusal,
+                Refusal::UndeclaredAction
+                    | Refusal::RecordExists
+                    | Refusal::NoSuchRecord
+                    | Refusal::WrongStatus
+                    | Refusal::Guard { .. }
+            ),
             StepOutcome::Applied(_) => true,
         }
     }
