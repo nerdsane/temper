@@ -38,11 +38,13 @@
 //!
 //! A request waited at a start when, while the node could not have heard, a look at the restarted node's status
 //! (S-CLUSTER-07's report, every `LOOK_EVERY_MS` of the cut) found its counter's start in its hook there while it was
-//! out and had not run. A try is reached when one request waited across that moment, still out, unrun and its counter's
-//! start in its hook at the last look before it, and one was dropped while it waited (ended with nothing decided, never
-//! having run) while another request was waiting and went on waiting. A try that isn't placed or reached is followed by
-//! another on fresh counters, a lease of the run's clock between, up to `TRIES`; a run that never reaches one says
-//! "nothing tested" and fails. Every try is judged, reached or not.
+//! out and had not run. The run has tested what it is for once some try had a request wait across that moment, still
+//! out, unrun and its counter's start in its hook at the last look before it, and some try had one dropped while it
+//! waited (ended with nothing decided, never having run) while another request was waiting and went on waiting. Until
+//! then each try is followed by another on fresh counters, a lease of the run's clock between, up to `TRIES`; a run
+//! that never gets both says "nothing tested" and fails. Every try is judged, whatever it reached. A run that got
+//! both goes on, its faults on, for a lease and until no disk is failing its reads (`settle`), before the suite's look
+//! at its end.
 //!
 //! Not judged here: a fresh life of another node, which no cut holds; and whether a start left waiting goes on once its
 //! grants are heard. A start never woken ends at its hook's limit, and its requests are told they never ran, which the
@@ -135,24 +137,27 @@ struct Reached {
 }
 
 impl Reached {
-    /// A request waited at a start across the moment its node could first have heard its app's grants, and one was
-    /// dropped while it waited while another waited, and went on waiting.
-    fn both(&self) -> bool {
-        let across = self.waited.iter().any(|one| one.across);
-        let dropped_while_another_waited = self.waited.iter().enumerate().any(|(at, dropped)| {
+    /// A request waited at a start across the moment its node could first have heard its app's grants.
+    fn across(&self) -> bool {
+        self.waited.iter().any(|one| one.across)
+    }
+
+    /// A request was dropped while it waited at a start while another waited, and went on waiting.
+    fn dropped_while_another_waited(&self) -> bool {
+        self.waited.iter().enumerate().any(|(at, dropped)| {
             dropped.dropped
                 && self.waited.iter().enumerate().any(|(other, one)| {
                     other != at && one.from <= dropped.until && one.until > dropped.until
                 })
-        });
-        across && dropped_while_another_waited
+        })
     }
 
     fn said(&self) -> String {
         let across = self.waited.iter().filter(|one| one.across).count();
         let dropped = self.waited.iter().filter(|one| one.dropped).count();
         format!(
-            "{} waited at a start, {across} of them across the moment it could hear, {dropped} dropped while waiting; {}",
+            "{} waited at a start, {across} of them across the moment it could hear, {dropped} dropped while \
+             waiting; {}",
             self.waited.len(),
             self.came_to
         )
@@ -399,8 +404,15 @@ fn reached(sent: &[Sent], (listened, looks): (&[(usize, Event)], &Looks), until:
     reached
 }
 
-/// One try at the race on fresh counters: what it reached if it was placed, and `Err` if something broke.
-fn a_try(run: &mut Run, seed: u64, (place, at): (Place, usize)) -> Result<Result<Reached, String>, Failure> {
+/// One try at the race on fresh counters: what it reached if it was placed, and `Err` if something broke. `had` says
+/// whether an earlier try had a request wait across the moment its node could hear, and one dropped while another
+/// waited: its cut ends once what the run still lacks has been seen.
+fn a_try(
+    run: &mut Run,
+    seed: u64,
+    (place, at): (Place, usize),
+    had: (bool, bool),
+) -> Result<Result<Reached, String>, Failure> {
     let control = place.control();
     let mut draw = Schedule::stream(seed, &format!("grants wait {at}"));
     // Counters started through doors that don't hold the app's control actor, from one the seed draws on, a counter a
@@ -435,7 +447,8 @@ fn a_try(run: &mut Run, seed: u64, (place, at): (Place, usize)) -> Result<Result
     }
     let Some((restarted, counters)) = on.into_iter().max_by_key(|(_, counters)| counters.len()) else {
         return Ok(Err(format!(
-            "no counter started through nodes {through:?} was held by a node up but the control actor's, {holds_control:?}"
+            "no counter started through nodes {through:?} was held by a node up but the control actor's, \
+             {holds_control:?}"
         )));
     };
     if nodes(run).iter().all(|node| *node == restarted) {
@@ -480,12 +493,14 @@ fn a_try(run: &mut Run, seed: u64, (place, at): (Place, usize)) -> Result<Result
                 run.send_now(door, &request)?;
             }
         }
-        // Past its least time, the cut ends once a request has been seen waiting at a start now and one dropped while
-        // another waited, or once the control actor has started on the restarted node itself, so it could hear.
+        // Past its least time, the cut ends once what the run still lacks has been seen (a request waiting at a start
+        // now, one dropped while another waited), or once the control actor has started on the restarted node itself,
+        // so it could hear.
         let now = run.sim.world().transition();
         let listened = run.judge.listened.as_deref().unwrap_or_default();
         let heard_itself = control_on(listened, (restarted, &control), from).is_some();
-        let seen = reached(&sent, (listened, &looks), now).both();
+        let so_far = reached(&sent, (listened, &looks), now);
+        let seen = (had.0 || so_far.across()) && (had.1 || so_far.dropped_while_another_waited());
         if passed >= least_ms && (seen || heard_itself || passed >= least_ms + CUT_MORE_MS) {
             break;
         }
@@ -626,9 +641,9 @@ fn judged(
     Ok(reached)
 }
 
-/// Before the run's end, the run goes on, its faults on, until no node's disk is failing its reads by the run's own
-/// record of that fault (`World::reads_failing`), for at most `SETTLE_LEASES` leases: the suite's look at the run's end
-/// judges each log a look could not read, and one on a disk failing its reads at that moment reads at no later look.
+/// Before the run's end, the run goes on, its faults on, for a lease and then until no node's disk is failing its reads
+/// by the run's own record of that fault (`World::reads_failing`), for at most `SETTLE_LEASES` leases in all: the
+/// suite's look at the run's end judges each log a look could not read, which only a later look can read again.
 fn settle(run: &mut Run) -> Result<(), Failure> {
     let lease_ms = run.sim.lease_ms();
     let mut passed = 0;
@@ -637,7 +652,7 @@ fn settle(run: &mut Run) -> Result<(), Failure> {
             let world = run.sim.world();
             run.swarm.nodes.iter().any(|node| world.reads_failing(*node))
         };
-        if !failing {
+        if passed >= lease_ms && !failing {
             return Ok(());
         }
         pass(run, LOOK_EVERY_MS)?;
@@ -662,16 +677,22 @@ pub fn a_start_waits_for_its_apps_grants(seed: u64) -> Ending {
         Ok(run) => run,
         Err(ending) => return ending,
     };
-    let mut missed = vec![];
+    // Once some try has had a request wait at a start across the moment its node could hear, and some try one dropped
+    // while another waited, the run has tested what it is for: each try is judged on its own all the same.
+    let (mut missed, mut across, mut dropped) = (vec![], false, false);
     for at in 0..TRIES {
-        match a_try(&mut run, seed, (place, at)) {
-            Ok(Ok(reached)) if reached.both() => {
-                let settled = settle(&mut run);
-                return run.ended(settled.err());
+        match a_try(&mut run, seed, (place, at), (across, dropped)) {
+            Ok(Ok(reached)) => {
+                across |= reached.across();
+                dropped |= reached.dropped_while_another_waited();
+                missed.push(format!("try {at}: {}", reached.said()));
             }
-            Ok(Ok(reached)) => missed.push(format!("try {at}: {}", reached.said())),
             Ok(Err(why)) => missed.push(format!("try {at} not placed: {why}")),
             Err(failure) => return run.ended(Some(failure)),
+        }
+        if across && dropped {
+            let settled = settle(&mut run);
+            return run.ended(settled.err());
         }
         // A lease passes before the next try, the seed's schedule running as ever, so a cluster the faults have left
         // with too few nodes up has the time a supervisor takes to bring them back.
@@ -681,8 +702,17 @@ pub fn a_start_waits_for_its_apps_grants(seed: u64) -> Ending {
         }
     }
     let message = format!(
-        "in {TRIES} tries, no request waited at a start for its app's grants across the moment its node could hear them \
-         while another waiting one was dropped: nothing tested ({})",
+        "in {TRIES} tries, {}: nothing tested ({})",
+        match (across, dropped) {
+            (false, false) => {
+                "no request waited at a start for its app's grants across the moment its node could hear them, and \
+                 none was dropped while another waited"
+            }
+            (false, true) => {
+                "no request waited at a start for its app's grants across the moment its node could hear them"
+            }
+            (true, _) => "no request was dropped while it waited at a start while another waited",
+        },
         missed.join("; ")
     );
     let failure = failed(&run, seed, message);
