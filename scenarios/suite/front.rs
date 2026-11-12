@@ -17,14 +17,17 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use temper_api::shell::{self, AskEnded, ShellsNode};
-use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, NodeHeard};
+use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, NodeHeard, Route, route_of};
+use temper_host::status::{node_report, served_on_board};
+use temper_ir::limits::{Milliseconds, STATUS_WAIT_HELD};
 use temper_ir::verdict_record::VerdictRecord;
+use temper_kernel::Row;
 use temper_kernel::admitted::verdicts_among;
 use temper_kernel::outcome::CallEnded;
 use temper_kernel::outside::Journaled;
 use temper_kernel::platform::PlatformMachine;
 use temper_kernel::seal::{KeyMaterial, Nonce};
-use temper_kernel::status::NodeReport;
+use temper_kernel::status::{ActorReport, AppServed, KernelCommit, NodeReport};
 use temper_sim::{ASK_HEAR_ITS_END_MS, ASK_WITHIN_MS, Event, Failure, Schedule, Sim};
 
 use super::apps;
@@ -95,6 +98,7 @@ impl Front {
             request,
             moves: moves.map(|actor| (actor.to_owned(), to)),
             shell: None,
+            reads_a_status_at: None,
         })
     }
 
@@ -108,6 +112,7 @@ impl Front {
             request: Box::new(move |_| request.clone()),
             moves: moves.map(|actor| (actor.to_owned(), To::Prefer(node))),
             shell: None,
+            reads_a_status_at: None,
         })
     }
 
@@ -247,7 +252,9 @@ impl Front {
         }
     }
 
-    /// The clocks each shell reads, as the run has them now.
+    /// The clocks each shell reads, as the run has them now; and what each node a shell reads a status at says of
+    /// itself, as a status reads it there (`OnNode::reports`). Only those nodes are read, since a read of every node
+    /// after every transition would read each of its actors for nothing.
     fn read_clocks(&self, sim: &Sim<PlatformMachine>) {
         let world = sim.world();
         let mut book = self.book.borrow_mut();
@@ -257,6 +264,38 @@ impl Front {
             .iter()
             .map(|view| (view.id(), view.wall_ms().unwrap_or_else(|| world.elapsed_ms())))
             .collect();
+        let reading: Vec<u64> = self
+            .callers
+            .iter()
+            .filter_map(|calling| calling.reads_a_status_at)
+            .collect();
+        let mut said = BTreeMap::new();
+        for view in world.nodes().iter().filter(|view| reading.contains(&view.id())) {
+            let board = view.board();
+            let served = served_on_board(&board);
+            // A pointer this node adopted since the front last read it may move a held wait, as serve's pointer turns
+            // tell its wait of each app its board newly says it serves.
+            if let Some(before) = book.said.get(&view.id()) {
+                let adopted: Vec<Moved> = served
+                    .iter()
+                    .filter(|app| !before.served.contains(app))
+                    .map(|app| Moved::Adopted(app.actors.clone()))
+                    .collect();
+                book.heard_by_nodes(adopted.into_iter().map(|moved| (view.id(), moved)).collect());
+            }
+            let commit = view.kernel_commit().cloned();
+            let actors = view.actor_reports();
+            said.insert(
+                view.id(),
+                Said {
+                    commit,
+                    actors,
+                    board,
+                    served,
+                },
+            );
+        }
+        book.said = said;
     }
 
     /// One caller goes on as far as it can without the run moving: whether it did anything, and its last try's answer
@@ -270,6 +309,7 @@ impl Front {
                     return (moved, None);
                 };
                 calling.shell = None;
+                calling.reads_a_status_at = None;
                 moved = true;
                 match calling.tries.as_mut() {
                     Some(tries) => tries.heard(answer.clone(), unavailable(&answer), world.elapsed_ms()),
@@ -296,6 +336,11 @@ impl Front {
                 store: self.store.clone(),
             };
             let request = (calling.request)(world.elapsed_ms());
+            let reads_a_status = matches!(
+                route_of(&request.method, &request.path),
+                Some(Route::Status { .. } | Route::AppStatus { .. })
+            );
+            calling.reads_a_status_at = reads_a_status.then_some(node);
             let api = Rc::clone(&self.api);
             calling.shell = Some(Box::pin(async move { shell::answer(&api, &on, &request).await }));
             moved = true;
@@ -332,6 +377,8 @@ struct Calling {
     moves: Option<(String, To)>,
     /// Its try's shell, while it goes on.
     shell: Option<Pin<Box<dyn Future<Output = ApiAnswer>>>>,
+    /// The node its try's shell reads a status at, while it goes on.
+    reads_a_status_at: Option<u64>,
 }
 
 /// What the shells in flight ask of their nodes, shared between each shell (`OnNode`), the front that sends their asks
@@ -351,12 +398,74 @@ pub struct Book {
     stalls: u64,
     /// The id the last ask took.
     last_ask: u64,
+    /// What each node a shell reads a status at says of itself, by its number, as the front last read it.
+    said: BTreeMap<u64, Said>,
+    /// What the nodes heard that may move a status, in the order they heard it, by the node that heard it, while any
+    /// status wait is held: none is kept while none is, so it holds nothing from before the earliest wait held now.
+    moves: Vec<(u64, Moved)>,
+    /// Each status wait held now, by its number, with where it began in `moves`.
+    holds: BTreeMap<u64, usize>,
+    /// The number the last status wait took.
+    last_hold: u64,
 }
 
 impl Book {
     /// That this ask ended so, for its shell to take.
     pub fn ended(&mut self, id: u64, ended: AskEnded) {
         self.ended.insert(id, ended);
+    }
+
+    /// What these nodes heard that may move a status, for any status wait held now.
+    pub fn heard_by_nodes(&mut self, heard: Vec<(u64, Moved)>) {
+        if !self.holds.is_empty() {
+            self.moves.extend(heard);
+        }
+    }
+}
+
+/// What a node a shell reads a status at says of itself, as the front read it: the kernel commit it runs, if it names
+/// one (`NodeView::kernel_commit`), the simulator's word on each actor it has a place for and each start of this life
+/// (`NodeView::actor_reports`), and its board, with each app it says it serves.
+#[derive(Debug)]
+struct Said {
+    commit: Option<KernelCommit>,
+    actors: Vec<ActorReport>,
+    board: Vec<Row>,
+    served: Vec<AppServed>,
+}
+
+/// Something a node heard that may move a status (S-CLUSTER-07), as a held status wait hears it on a real node: an
+/// actor's start that ended, failed in its store, or was unloaded (`Node::start_hearing`), a commit of an actor its
+/// program heard confirmed (`outside::start`'s `hear_commit`), or an app its board newly says it serves, by its app's
+/// actors.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Moved {
+    Start(String),
+    Commit(String),
+    Adopted(String),
+}
+
+impl Moved {
+    fn as_heard(&self) -> NodeHeard<'_> {
+        match self {
+            Self::Start(actor) => NodeHeard::Start(actor),
+            Self::Commit(actor) => NodeHeard::Commit(actor),
+            Self::Adopted(actors) => NodeHeard::Adopted(actors),
+        }
+    }
+}
+
+/// What this event says a node heard that may move a status, if anything: the runtime tells whoever runs a node of
+/// each start's end, each store's failure and each unload, and its program hears each commit it confirms, as serve's
+/// hear them.
+#[must_use]
+pub fn moved_by(event: &Event) -> Option<(u64, Moved)> {
+    match event {
+        Event::StartEnded { node, actor } | Event::StoreFailed { node, actor } | Event::Unloaded { node, actor } => {
+            Some((*node, Moved::Start(actor.clone())))
+        }
+        Event::CommitConfirmed { node, actor } => Some((*node, Moved::Commit(actor.clone()))),
+        _ => None,
     }
 }
 
@@ -461,6 +570,39 @@ impl Future for Until {
     }
 }
 
+/// A status wait a shell holds (`?after=`): until its node hears something that may move what it reads, as `moved`
+/// takes it, or the longest a wait is held passes on the run's clock (`STATUS_WAIT_HELD`), or the run, asked for a
+/// transition, takes none, as the one client's wait ends then (`client::wait`).
+struct Held<'a> {
+    book: Rc<RefCell<Book>>,
+    node: u64,
+    moved: &'a dyn Fn(&NodeHeard<'_>) -> bool,
+    /// Its number among the waits held.
+    hold: u64,
+    until_ms: u64,
+    stalls: u64,
+}
+
+impl Future for Held<'_> {
+    type Output = ();
+    fn poll(self: Pin<&mut Self>, _context: &mut Context<'_>) -> Poll<()> {
+        let mut book = self.book.borrow_mut();
+        let from = book.holds.get(&self.hold).copied().unwrap_or(book.moves.len());
+        let heard = book.moves.get(from..).unwrap_or_default();
+        let moved = heard
+            .iter()
+            .any(|(node, one)| *node == self.node && (self.moved)(&one.as_heard()));
+        if !moved && book.elapsed_ms < self.until_ms && book.stalls <= self.stalls {
+            return Poll::Pending;
+        }
+        book.holds.remove(&self.hold);
+        if book.holds.is_empty() {
+            book.moves.clear();
+        }
+        Poll::Ready(())
+    }
+}
+
 impl ShellsNode for OnNode {
     fn now_ms(&self) -> u64 {
         let book = self.book.borrow();
@@ -495,19 +637,34 @@ impl ShellsNode for OnNode {
     fn verdicts_of(&self, asked: &Admitting, hash: &str) -> Option<Vec<VerdictRecord>> {
         Some(verdicts_among(hash, &apps::journaled(&self.store, &asked.store, hash)))
     }
-    /// Not judged yet: a node of the suite says nothing of itself, as serve's says nothing when it can't name the kernel
-    /// commit it runs, so a status read here answers that this node can't say (`503`). No storm step reads a status
-    /// today; when one does, this reads the simulated node's own reports (`NodeView::actor_reports`) through
-    /// temper-host's `status::placed` and `served_on_board`, as serve's does (run/unit-notes/suite-coverage.md).
-    fn reports(&self, _apps: &[String]) -> Option<Vec<NodeReport>> {
-        None
+    /// What this node says of itself to a status of these apps, as serve's does (`temper_host::status::node_report`):
+    /// the simulated node's own word on its actors and its board, as the front read them once the run last moved, under
+    /// the kernel commit it says it runs. One that names none says nothing, so the status answers that it can't (`503`).
+    /// It knows only itself, as serve's does (docs/NOT-WIRED.md).
+    fn reports(&self, apps: &[String]) -> Option<Vec<NodeReport>> {
+        let book = self.book.borrow();
+        let said = book.said.get(&self.node)?;
+        let commit = said.commit.clone()?;
+        let report = node_report(self.node, commit, said.actors.clone(), (apps, &said.board));
+        Some(vec![report])
     }
-    /// Not judged yet: a status wait reads again at once, where serve's holds it until its node hears something move or
-    /// its longest hold passes. With `reports` saying nothing, no wait here reads anything that could move. When a storm
-    /// step reads a status, this awaits the seed's schedule, faults and all, until the node hears what `moved` takes or
-    /// that hold passes, as `wait_ms` does (run/unit-notes/suite-coverage.md).
-    fn hold_until(&self, _moved: &dyn Fn(&NodeHeard<'_>) -> bool) -> impl Future<Output = ()> {
-        core::future::ready(())
+    /// A status wait, held while the run goes on under the seed's schedule, faults and all, until this node hears what
+    /// `moved` takes or its longest hold passes (`Held`).
+    fn hold_until(&self, moved: &dyn Fn(&NodeHeard<'_>) -> bool) -> impl Future<Output = ()> {
+        let Milliseconds(longest) = STATUS_WAIT_HELD.value();
+        let mut book = self.book.borrow_mut();
+        book.last_hold = book.last_hold.saturating_add(1);
+        let hold = book.last_hold;
+        let from = book.moves.len();
+        book.holds.insert(hold, from);
+        Held {
+            book: Rc::clone(&self.book),
+            node: self.node,
+            moved,
+            hold,
+            until_ms: book.elapsed_ms.saturating_add(longest),
+            stalls: book.stalls,
+        }
     }
     fn say(&self, _said: &str) {}
     fn heard_a_move(&self, _actor: &str, _ended: CallEnded<'_>) {}

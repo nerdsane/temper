@@ -3533,6 +3533,7 @@ dependencies = [
  "temper-api",
  "temper-check",
  "temper-egress",
+ "temper-host",
  "temper-ir",
  "temper-kernel",
  "temper-policy",

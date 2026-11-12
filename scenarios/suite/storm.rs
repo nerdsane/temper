@@ -182,6 +182,9 @@ pub struct Judge {
     /// Which of `heard` are a storm move's own asks whose caller the front told nothing (a 503, or no answer): the move
     /// is open to its caller whatever the shell heard of it, so the quiet phase asks it again under its key.
     pub told_nothing: Vec<usize>,
+    /// What each node heard in the transition going on that may move a status, for the front to take once it is over
+    /// (`settle`), as a held status wait hears it (`front::Moved`).
+    moves: Vec<(u64, front::Moved)>,
 }
 
 impl Judge {
@@ -209,6 +212,7 @@ impl Judge {
     /// Each ask whose end the transitions so far brought is finished, in the order the ends were heard, and its shell
     /// told how it ended.
     pub fn settle(&mut self, book: &mut Book) {
+        book.heard_by_nodes(std::mem::take(&mut self.moves));
         for (id, event, at) in std::mem::take(&mut self.ends) {
             let Some(place) = self.asking.iter().position(|heard| heard.id == id) else {
                 continue;
@@ -243,6 +247,9 @@ impl Scenario for Judge {
     /// transition, the last of them, whose end this replaces. Several shells can ask one actor the same bytes at once
     /// (a control actor's grants, say), each from its own node, and each hears its own node's answer.
     fn heard(&mut self, event: &Event, _world: &World<'_>) -> Result<(), String> {
+        if let Some(moved) = front::moved_by(event) {
+            self.moves.push(moved);
+        }
         let (Event::Answered { node, actor, body, .. } | Event::NotAnswered { node, actor, body, .. }) = event else {
             return Ok(());
         };
@@ -333,6 +340,15 @@ struct Pending {
     key: String,
 }
 
+/// A commit an operator names, in lower-case hex, as long as git's: from a stream of its own, so every draw before it is
+/// as it was.
+fn a_kernel_commit(seed: u64) -> String {
+    let mut draw = Schedule::stream(seed, "suite operator kernel commit");
+    (0..40)
+        .filter_map(|_| char::from_digit(u32::try_from(draw.choose(16)).unwrap_or(0), 16))
+        .collect()
+}
+
 /// The audience a tenant's people's credentials are for.
 const AUDIENCE: &str = "records";
 /// The apps the storm makes in each tenant, by readable name.
@@ -420,10 +436,13 @@ impl Run {
             at: at.clone(),
             read: apps::stored,
         };
+        // Its operator names the kernel commit its nodes run, as one names a development build's to serve
+        // (`--kernel-commit`), drawn from the seed: each node says it in its status (S-CLUSTER-07).
         let options = Options {
             nodes: swarm.nodes.clone(),
             operator,
             store: Some(store),
+            kernel_commit: Some(a_kernel_commit(seed)),
             ..Options::weighted_for_a_storm(seed)
         };
         let mut judge = Judge {
@@ -442,6 +461,7 @@ impl Run {
             served: vec![],
             by_a_shell: vec![],
             told_nothing: vec![],
+            moves: vec![],
         };
         let sim = Sim::<PlatformMachine>::start(seed, options, &mut judge)
             .map_err(|failure| Ending::failed(failure.trace, failure.message))?;

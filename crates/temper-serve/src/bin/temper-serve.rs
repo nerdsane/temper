@@ -32,7 +32,7 @@ use temper_host::grants::{GrantsAsk, NodeGrants};
 use temper_host::pointers::{FactsOf, NodeWork, PointerTurns, waits_for_grants};
 use temper_host::program::{ProgramSeam, node_program};
 use temper_host::start::{StartWork, Starting};
-use temper_host::status::kernel_commit;
+use temper_host::status::{kernel_commit, node_report};
 use temper_host::status::{placed, served_on_board, start_ended};
 use temper_host::{BundleStore, Given, Hosted};
 use temper_io::listen::{Reading, Ready, listen_from_now};
@@ -56,7 +56,7 @@ use temper_kernel::scope::{
 };
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, NonceBytes};
 use temper_kernel::start::{ConfiguredIssuer, OperatorConfig, StartEnded, StartReport, StoreSaid, status_of};
-use temper_kernel::status::{ActorReport, AppServed, Durability, KernelCommit, NodeReport, Placed};
+use temper_kernel::status::{ActorReport, AppServed, KernelCommit, NodeReport, Placed};
 use temper_wasm::{DeadlineClock, ModuleHost};
 use temperd_runtime::node::{
     Asked, Confirmed, FailedAs, Node, NodeMessaging, NodeSettings, StartHeard, file_under, on_a_thread, run_here,
@@ -666,34 +666,25 @@ impl ShellsNode for Shell {
             .into_iter()
             .map(|held| placed(held.actor, held.epoch, (held.serving, held.in_its_hook), None))
             .collect();
-        // Each actor of an app the status reads that this node has a place for, by how its latest start here ended,
-        // each read by its own scope. One the runtime has no place for any more isn't listed, since nothing here walks
-        // every scope (docs/NOT-WIRED.md).
+        // Each actor this node has a place for, by how its latest start here ended, each read by its own scope. One the
+        // runtime has no place for any more isn't listed, since nothing here walks every scope (docs/NOT-WIRED.md).
         let starts = self.starts.lock().unwrap_or_else(PoisonError::into_inner);
-        let of_an_app = |one: &&Placed| apps.iter().any(|prefix| one.actor.starts_with(prefix.as_str()));
-        let actors = placed
-            .iter()
-            .filter(of_an_app)
+        let actors: Vec<ActorReport> = placed
+            .into_iter()
             .map(|one| {
                 let ended = actor_of(&one.actor).and_then(|actor| starts.get(&actor).map(|ActorEnded(ended)| *ended));
                 ActorReport {
-                    actor: one.actor.clone(),
-                    holding: one.holding,
                     start: status_of(ended, one.holding),
                     epoch: one.epoch.or_else(|| ended.map(|ended| ended.epoch())),
+                    actor: one.actor,
+                    holding: one.holding,
                     next_due_ms: one.next_due_ms,
                 }
             })
             .collect();
         drop(starts);
-        // One node knows only itself: the node transport carries no status between nodes yet (docs/NOT-WIRED.md).
-        Some(vec![NodeReport {
-            node: self.node_number,
-            commit,
-            durability: Durability::OnOneMachine,
-            actors,
-            apps: served_on_board(&self.node.board_rows()),
-        }])
+        let board = self.node.board_rows();
+        Some(vec![node_report(self.node_number, commit, actors, (apps, &board))])
     }
     fn hold_until(&self, moved: &dyn Fn(&NodeHeard<'_>) -> bool) -> impl Future<Output = ()> {
         self.status.hold_until(moved);
