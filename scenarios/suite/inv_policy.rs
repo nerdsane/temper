@@ -705,5 +705,8 @@ fn judge_heard(seen: &dyn Sees, bundles: &[Bundle], heard: &Heard) -> Result<(),
             Ok(())
         }
         MoveReply::Refused { .. } => Ok(()),
+        // Stopped before its key was looked up: nothing of its move ran and nothing was decided, by the policy or
+        // anything else (DST findings 185), so it is no outcome a table names; what committed is its log's to judge.
+        MoveReply::BeforeItsKey { .. } => Ok(()),
     }
 }
