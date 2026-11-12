@@ -128,7 +128,10 @@ impl<'a> Program<'a> {
         let module = self.module(from)?;
         match name.as_plain() {
             Some(plain) => self.find_plain_by(from, plain.text, own),
-            None => own(*module.qualifiers.get(name.first.text)?, name_of(name)),
+            None => {
+                let behind = *module.qualifiers.get(name.first.text)?;
+                own(behind, name_of(name))
+            }
         }
     }
 
