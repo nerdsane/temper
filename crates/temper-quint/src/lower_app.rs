@@ -91,6 +91,7 @@ pub fn lower_spec(program: &Program<'_>) -> Result<SpecRead, Refusal> {
         imported_moves: BTreeMap::new(),
         armed: Vec::new(),
         statuses: BTreeMap::new(),
+        module_inputs: BTreeMap::new(),
     };
     reading.index_records()?;
     reading.read()
@@ -103,6 +104,9 @@ struct Reading<'p, 'a> {
     imported_moves: BTreeMap<String, Name>,
     armed: Vec<(Name, Name, usize, Span)>,
     statuses: BTreeMap<Name, (Name, BTreeSet<Name>)>,
+    /// Each declared module's input type, read before any action, so a module call's input is taken as its contract
+    /// takes it.
+    module_inputs: BTreeMap<Name, IrType>,
 }
 
 #[derive(Clone)]
@@ -337,6 +341,11 @@ impl<'p, 'a> Reading<'p, 'a> {
         let mut actions = Vec::new();
         let mut rules = Vec::new();
         let mut timers = Vec::new();
+        let (module_contracts, module_hashes) = self.read_modules(last)?;
+        self.module_inputs = module_contracts
+            .iter()
+            .map(|contract| (contract.name.clone(), contract.input.clone()))
+            .collect();
         let record_modules: Vec<usize> = self.lowering.records.keys().copied().collect();
         let mut text_forms = Vec::new();
         for index in record_modules {
@@ -366,7 +375,6 @@ impl<'p, 'a> Reading<'p, 'a> {
             rules.extend(self.read_rules(index)?);
         }
         let mut doors = self.read_doors(last)?;
-        let (module_contracts, module_hashes) = self.read_modules(last)?;
         let replies = self.read_short_lived_replies(last, &doors, &module_contracts)?;
         doors.extend(text_forms);
         doors.extend(replies);
@@ -2014,6 +2022,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                         }
                     }
                 };
+                let span = self.literal_field(module, payload, "input")?.span;
+                let input = self.input_as_its_contract_takes(module, &named, input, span)?;
                 FollowOn::ModuleCall {
                     module: named,
                     input,
@@ -2258,6 +2268,31 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
         }
         Ok(paths)
+    }
+
+    /// A module call's input as its contract takes it (S-MODULE-04, DST findings 195): as written, where the record's `Ask`
+    /// is the contract's input type; or, where `Ask` is a sum of one variant per ask, the payload of the variant the call
+    /// names, where that payload is the contract's input type, since the variant only says which ask it is. Any other
+    /// input is refused, as no call of it could be given its declared input. A module no contract declares is the
+    /// loader's to refuse.
+    fn input_as_its_contract_takes(&self, module: usize, named: &Name, input: Ir, span: Span) -> Result<Ir, Refusal> {
+        let Some(wanted) = self.module_inputs.get(named) else {
+            return Ok(input);
+        };
+        let Some(indexed) = self.program().module(module) else {
+            return Ok(input);
+        };
+        let ask = self.named_alias(module, indexed, "Ask", span)?;
+        if ask == *wanted {
+            return Ok(input);
+        }
+        if let (IrType::Sum(variants), Ir::Variant { name, payload: Some(payload) }) = (&ask, &input)
+            && variants.get(name).and_then(Option::as_ref) == Some(wanted)
+        {
+            return Ok((**payload).clone());
+        }
+        self.lowering
+            .refuse_named(module, span, Reason::ModuleInputNotItsContract, named.as_str())
     }
 
     fn read_module_paths(&mut self, module: usize, expr: &'a Expr<'a>) -> Result<ModulePaths, Refusal> {
