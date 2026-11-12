@@ -4105,13 +4105,38 @@ pub fn actions_it_sends_to_input<'a>(action: &'a Action, key: &Name) -> Vec<(&'a
 /// is `timer_due`'s to say.
 pub fn declared_wait(timer: &Timer) -> Option<&Value> {
     match &timer.when {
-        TimerWhen::Wait { after } | TimerWhen::WhileIn { after, .. } => {
-            if let Expr::Literal(value) = after {
-                Some(value)
-            } else {
-                None
-            }
-        }
+        TimerWhen::Wait { after } | TimerWhen::WhileIn { after, .. } => match after {
+            Expr::Literal(value) => Some(value),
+            Expr::Bound { .. }
+                | Expr::This { .. }
+                | Expr::OwnId { .. }
+                | Expr::Sender { .. }
+                | Expr::Table { .. }
+                | Expr::NextTable { .. }
+                | Expr::Input { .. }
+                | Expr::Context { .. }
+                | Expr::CausedBy { .. }
+                | Expr::CallerIs { .. }
+                | Expr::AgentKindIs { .. }
+                | Expr::Field { .. }
+                | Expr::Stamp { .. }
+                | Expr::Unary { .. }
+                | Expr::Binary { .. }
+                | Expr::Many { .. }
+                | Expr::If { .. }
+                | Expr::MakeRecord { .. }
+                | Expr::With { .. }
+                | Expr::MakeMap { .. }
+                | Expr::Put { .. }
+                | Expr::Variant { .. }
+                | Expr::Match { .. }
+                | Expr::Bind { .. }
+                | Expr::Fold { .. }
+                | Expr::Format { .. }
+                | Expr::CronNext { .. }
+                | Expr::Digest { .. }
+                | Expr::Calendar { .. } => None,
+        },
         TimerWhen::Cron { .. } => None,
     }
 }
