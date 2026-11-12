@@ -1210,11 +1210,9 @@ impl Run {
 
     /// Whether an app is installed through the front for a caller to ask of.
     fn installed(&self) -> bool {
-        self.places
-            .iter()
-            .any(|tenant| {
-                tenant.counter.is_some() || tenant.relay.is_some() || tenant.pager.is_some() || tenant.waits.is_some()
-            })
+        self.places.iter().any(|tenant| {
+            tenant.counter.is_some() || tenant.relay.is_some() || tenant.pager.is_some() || tenant.waits.is_some()
+        })
     }
 
     /// Whether a counter is installed through the front.
@@ -1276,7 +1274,12 @@ impl Run {
             CallerKind::Person
         };
         let principal = apps::caller(
-            tenant.counter.or(tenant.relay).or(tenant.pager).or(tenant.waits)?.tenant,
+            tenant
+                .counter
+                .or(tenant.relay)
+                .or(tenant.pager)
+                .or(tenant.waits)?
+                .tenant,
             kind,
         );
         // A caller asks a move of an app its tenant has installed.
