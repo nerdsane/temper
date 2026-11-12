@@ -455,11 +455,11 @@ impl Part {
         );
         let mut chosen = Vec::new();
         let mut left = 0;
-        let mut to_the_gate = Vec::new();
+        let mut to_the_background = Vec::new();
         for script in scripts {
             let name = script.file_name().unwrap_or_default().to_string_lossy().to_string();
             match touches(&name, &kept::inputs(tree, &head, &name, &script), &changed, everything) {
-                Touched::Gate => to_the_gate.push(name),
+                Touched::Background => to_the_background.push(name),
                 Touched::Take(why) => {
                     println!("  takes {name}: {why}");
                     chosen.push(script);
@@ -469,10 +469,10 @@ impl Part {
         }
         println!(
             "touched-by: {} check(s) to run, {left} read nothing the diff touches, and decision 186 leaves {} to the \
-             gate: {}",
+             background checks: {}",
             chosen.len(),
-            to_the_gate.len(),
-            to_the_gate.join(", ")
+            to_the_background.len(),
+            to_the_background.join(", ")
         );
         Ok(chosen)
     }
@@ -857,7 +857,7 @@ fn all_records(state: &Path) -> Vec<Record> {
 
 #[derive(PartialEq, Eq, Debug)]
 enum Touched {
-    Gate,
+    Background,
     Take(String),
     Not,
 }
@@ -869,9 +869,9 @@ fn touches(name: &str, inputs: &kept::Inputs, changed: &[String], everything: bo
             .find(|file| SCENARIOS_BUILT_FROM.iter().any(|from| file.starts_with(from)))
         {
             Some(file) => Some(format!("the scenarios binary is built from {file}")),
-            None => return Touched::Gate,
+            None => return Touched::Background,
         },
-        kept::Inputs::NoLine | kept::Inputs::Unnamed if gate_only(name) => return Touched::Gate,
+        kept::Inputs::NoLine | kept::Inputs::Unnamed if background_only(name) => return Touched::Background,
         kept::Inputs::NoLine => Some("it has no reads line, so every diff touches it".to_string()),
         kept::Inputs::Unnamed => {
             Some("its reads line names what this can't follow, so every diff touches it".to_string())
@@ -896,10 +896,10 @@ fn touches(name: &str, inputs: &kept::Inputs, changed: &[String], everything: bo
     why.map_or(Touched::Not, Touched::Take)
 }
 
-const GATE_ONLY: &str = include_str!("gate-only.txt");
+const BACKGROUND_ONLY: &str = include_str!("background-only.txt");
 
-fn gate_only(name: &str) -> bool {
-    let globs = GATE_ONLY
+fn background_only(name: &str) -> bool {
+    let globs = BACKGROUND_ONLY
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with('#'));
@@ -918,7 +918,7 @@ fn fits(glob: &str, name: &str) -> bool {
 
 pub fn touched_cases() -> (usize, Vec<String>) {
     let paths = || kept::Inputs::Paths(vec!["crates/a".to_string()]);
-    let (take, not, gate) = (Some(true), Some(false), None);
+    let (take, not, background) = (Some(true), Some(false), None);
     let cases = [
         (
             "45-assertion-backends",
@@ -933,13 +933,13 @@ pub fn touched_cases() -> (usize, Vec<String>) {
         ("49-x", paths(), "crates/ab/src/lib.rs", false, not),
         ("49-x", paths(), "crates/b/src/lib.rs", true, take),
         ("60-dst", kept::Inputs::NoLine, "scenarios/x/it.rs", false, take),
-        ("60-dst", kept::Inputs::NoLine, "docs/x.md", true, gate),
+        ("60-dst", kept::Inputs::NoLine, "docs/x.md", true, background),
         (
             "61-no-unrun-code",
             kept::Inputs::NoLine,
             "crates/x/src/lib.rs",
             true,
-            gate,
+            background,
         ),
         ("10-build", paths(), "crates/a/src/lib.rs", false, take),
         ("10-build", paths(), "crates/b/src/lib.rs", false, not),
@@ -948,7 +948,7 @@ pub fn touched_cases() -> (usize, Vec<String>) {
     for (name, inputs, file, everything, taken) in &cases {
         let touched = touches(name, inputs, &[(*file).to_string()], *everything);
         let said = match touched {
-            Touched::Gate => None,
+            Touched::Background => None,
             Touched::Take(_) => Some(true),
             Touched::Not => Some(false),
         };
@@ -958,7 +958,7 @@ pub fn touched_cases() -> (usize, Vec<String>) {
             ));
         }
     }
-    let to_the_gate = [
+    let to_the_background = [
         ("47-sim-runs-production", true),
         ("49-module-proofs", true),
         ("60-dst", true),
@@ -966,12 +966,12 @@ pub fn touched_cases() -> (usize, Vec<String>) {
         ("49-leaner", false),
         ("45-assertion-backends", false),
     ];
-    for (name, left) in to_the_gate {
-        if gate_only(name) != left {
-            broken.push(format!("touched-by: {name} left to the gate: {left}, and is not"));
+    for (name, left) in to_the_background {
+        if background_only(name) != left {
+            broken.push(format!("touched-by: {name} left to the background checks: {left}, and is not"));
         }
     }
-    (cases.len() + to_the_gate.len(), broken)
+    (cases.len() + to_the_background.len(), broken)
 }
 
 fn check_cmd(args: &[String]) -> Result<bool> {
