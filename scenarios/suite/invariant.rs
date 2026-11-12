@@ -75,6 +75,10 @@ pub trait Sees {
     fn holding(&self, node: u64) -> Vec<String>;
     /// This node's log of this actor as it serves it: `None` if it holds no such log, `Err` if the read fails.
     fn served_log(&self, node: u64, actor: &str) -> Result<Option<ServedLog>, String>;
+    /// This node's log of this actor as it serves it, undecoded: the one read `served_log` makes, and how it failed if it
+    /// failed, so an invariant that keeps what it decoded of a log before reads it as one that decodes it all again does,
+    /// and `decoded` makes of its rows what `served_log` makes of them.
+    fn served_rows(&self, node: u64, actor: &str) -> Result<Option<Vec<temper_kernel::Row>>, String>;
     /// A fault has changed this node's disk where it lay.
     fn disk_damaged(&self, node: u64) -> bool;
     /// This node's rows of this actor's log as it serves them, undecoded: `None` if the node holds no such log, and how
@@ -86,6 +90,9 @@ pub trait Sees {
     fn heard(&self) -> &[Heard];
     /// Every request the one client has sent, the one it is asking now last.
     fn sent(&self) -> Vec<&Heard>;
+    /// The ask the one client is making now, with nothing heard of it yet, if it is making one: what `sent` holds past
+    /// `heard`.
+    fn asking(&self) -> Option<&Heard>;
     /// The app a bundle of this hash is, as the storm loaded it.
     fn app_of(&self, bundle: &str) -> Option<&App>;
     /// The app this actor is one of, as the storm loaded it at its app's place.
@@ -104,14 +111,14 @@ pub fn every() -> Vec<Box<dyn Invariant>> {
         // First, so a handler's panic is named as the cause of what it breaks next, a poisoned lock's read among them.
         Box::new(super::inv_no_panic::NoHandlerPanicked),
         Box::new(super::inv_no_gap::NoGap::default()),
-        Box::new(super::inv_holder::OneHolderAtAPosition),
+        Box::new(super::inv_holder::OneHolderAtAPosition::default()),
         Box::new(super::inv_timers_messages::EachArmingEndsOnce::default()),
         Box::new(super::inv_timers_messages::MessagesInTheirSendersOrder::default()),
         Box::new(super::inv_door::DoorHolds::default()),
         Box::new(super::inv_grants::GrantsReachInTime::default()),
         Box::new(super::inv_tenant::NoTenantCrossed::default()),
         Box::new(super::inv_policy::PolicyHolds::default()),
-        Box::new(super::inv_durable::LaterAnswersSeeAReceipt),
+        Box::new(super::inv_durable::LaterAnswersSeeAReceipt::default()),
     ]
 }
 
@@ -165,6 +172,99 @@ pub fn plain_move(body: &[u8]) -> Option<MoveRequest> {
     AskedOfASet::from_bytes(body)
         .ok()
         .and_then(|asked| plain_move(&asked.asked))
+}
+
+/// The client's finished asks as an invariant has read them so far, each kept whole, so that a look reads only the asks
+/// after them once it has found every one of them still there and the same, at its place. If one is not, none counts as
+/// read, and every ask is read afresh: what an invariant judged of the asks it read stands only while they stand.
+#[derive(Debug, Default)]
+pub struct HeardSoFar {
+    read: Vec<Heard>,
+}
+
+impl HeardSoFar {
+    /// How many of these asks, from the first, are the asks read before, each the same now (`Some`), the rest being new;
+    /// or `None` when one read before is not there as it was. Either way, these are the asks read from now on.
+    pub fn read(&mut self, heard: &[Heard]) -> Option<usize> {
+        let before = self.read.len();
+        let same = heard.len() >= before && heard.iter().zip(&self.read).all(|(now, then)| same_ask(now, then));
+        if same {
+            self.read
+                .extend(heard.get(before..).unwrap_or_default().iter().cloned());
+            Some(before)
+        } else {
+            self.read = heard.to_vec();
+            None
+        }
+    }
+
+    /// The asks read so far, in order.
+    #[must_use]
+    pub fn asks(&self) -> &[Heard] {
+        &self.read
+    }
+}
+
+/// Two asks are the same: each field of each, and how each ended, field by field. An ask that ended any way but answered
+/// or not answered is never the same as another here, so an invariant reads it, and every ask after it, again at every
+/// look.
+fn same_ask(now: &Heard, then: &Heard) -> bool {
+    let Heard {
+        actor,
+        body,
+        is,
+        to,
+        ended,
+    } = now;
+    let same_end = match (ended, &then.ended) {
+        (None, None) => true,
+        (
+            Some(Event::Answered {
+                node,
+                call,
+                actor,
+                body,
+                reply,
+            }),
+            Some(Event::Answered {
+                node: was_node,
+                call: was_call,
+                actor: was_actor,
+                body: was_body,
+                reply: was_reply,
+            }),
+        ) => node == was_node && call == was_call && actor == was_actor && body == was_body && reply == was_reply,
+        (
+            Some(Event::NotAnswered {
+                node,
+                call,
+                actor,
+                body,
+                may_have_run,
+                error,
+                told,
+            }),
+            Some(Event::NotAnswered {
+                node: was_node,
+                call: was_call,
+                actor: was_actor,
+                body: was_body,
+                may_have_run: was_may_have_run,
+                error: was_error,
+                told: was_told,
+            }),
+        ) => {
+            node == was_node
+                && call == was_call
+                && actor == was_actor
+                && body == was_body
+                && may_have_run == was_may_have_run
+                && error == was_error
+                && told == was_told
+        }
+        _ => false,
+    };
+    *actor == then.actor && *body == then.body && *is == then.is && *to == then.to && same_end
 }
 
 /// An answer came back to an ask that ended so: its actor replied, whatever the reply said.
@@ -294,20 +394,10 @@ impl<'a> Observed<'a> {
     /// This node's log of this actor as it serves it, each row by the key it is under and the commit it holds: `None`
     /// if the node holds no such log now.
     pub fn served_log(&self, node: u64, actor: &str) -> Result<Option<ServedLog>, String> {
-        let nodes = self.world.nodes();
-        let Some(view) = nodes.iter().find(|view| view.id() == node) else {
+        let Some(rows) = self.served_rows(node, actor)? else {
             return Ok(None);
         };
-        let Some(rows) = view.rows(actor, LOG_PREFIX)? else {
-            return Ok(None);
-        };
-        let mut log = vec![];
-        for (key, row) in rows {
-            let commit = CommitRecord::from_row(&row)
-                .map_err(|why| format!("{actor} on node {node}: a row of its log does not read: {why:?}"))?;
-            log.push((key, commit));
-        }
-        Ok(Some(log))
+        decoded(node, actor, rows).map(Some)
     }
 
     /// This node's rows of this actor's log as it serves them, undecoded: `Err` if the node's read of them fails, and
@@ -416,6 +506,9 @@ impl Sees for Observed<'_> {
     fn served_log(&self, node: u64, actor: &str) -> Result<Option<ServedLog>, String> {
         Observed::served_log(self, node, actor)
     }
+    fn served_rows(&self, node: u64, actor: &str) -> Result<Option<Vec<temper_kernel::Row>>, String> {
+        Observed::served_rows(self, node, actor)
+    }
     fn disk_damaged(&self, node: u64) -> bool {
         Observed::disk_damaged(self, node)
     }
@@ -430,6 +523,9 @@ impl Sees for Observed<'_> {
     }
     fn sent(&self) -> Vec<&Heard> {
         Observed::sent(self)
+    }
+    fn asking(&self) -> Option<&Heard> {
+        self.asking
     }
     fn app_of(&self, bundle: &str) -> Option<&App> {
         Observed::app_of(self, bundle)
@@ -454,6 +550,8 @@ struct NodeSeen {
     disk_damaged: bool,
     /// Each log the snapshot read of this node, by the name it was asked under, and how the read came out.
     logs: BTreeMap<String, Result<Option<ServedLog>, String>>,
+    /// The same logs undecoded, as that one read of each gave them (`Sees::served_rows`).
+    served: BTreeMap<String, ServedRows>,
     /// The rows of the log of each actor this node has a place for, undecoded, as `Observed::log_rows` read them.
     rows: BTreeMap<String, LogRows>,
 }
@@ -462,6 +560,26 @@ struct NodeSeen {
 /// Each row is a key and a value, as `temper_kernel::Row` is, spelled out: checks/dst-guards reads a type the end look
 /// holds by its last name, and inv_policy.rs has a `Row` of its own.
 type LogRows = Result<Option<Vec<(Vec<u8>, Vec<u8>)>>, LogUnread>;
+
+/// How the read `served_log` makes of one actor's log came out, undecoded: its rows, none when the node holds no log of
+/// it, or why it did not read. Spelled out as `LogRows` is.
+type ServedRows = Result<Option<Vec<(Vec<u8>, Vec<u8>)>>, String>;
+
+/// One node's log of one actor, decoded from the rows its node serves, as `Sees::served_log` gives it: each row by its
+/// key and the commit it holds, or, for the first row that does not decode, what `served_log` says of it.
+pub fn decoded(node: u64, actor: &str, rows: Vec<temper_kernel::Row>) -> Result<ServedLog, String> {
+    let mut log = vec![];
+    for (key, row) in rows {
+        log.push((key, decoded_row(node, actor, &row)?));
+    }
+    Ok(log)
+}
+
+/// The commit one row of this node's log of this actor holds, or what `served_log` says of a row that does not decode.
+pub fn decoded_row(node: u64, actor: &str, row: &[u8]) -> Result<CommitRecord, String> {
+    CommitRecord::from_row(row)
+        .map_err(|why| format!("{actor} on node {node}: a row of its log does not read: {why:?}"))
+}
 
 /// One actor's rows as the bucket's files rebuild them (`Sim::rebuilt_rows`, temperd's own reader), spelled out as
 /// `LogRows` is: none while they rebuild to no database yet, and why they don't read if they don't.
@@ -523,26 +641,42 @@ impl Snapshot {
         let each_node = seen
             .nodes()
             .into_iter()
-            .map(|id| NodeSeen {
-                id,
-                held: seen.held(id),
-                holding: seen.holding(id),
-                disk_damaged: seen.disk_damaged(id),
-                rows: seen
+            .map(|id| {
+                let (held, holding, disk_damaged) = (seen.held(id), seen.holding(id), seen.disk_damaged(id));
+                let rows = seen
                     .held(id)
                     .into_iter()
                     .map(|name| {
                         let rows = seen.log_rows(id, &name);
                         (name, rows)
                     })
-                    .collect(),
-                logs: named(id)
+                    .collect();
+                // Each log read once, as `served_log` reads it, and decoded as it decodes it.
+                let served: BTreeMap<String, ServedRows> = named(id)
                     .into_iter()
                     .map(|name| {
-                        let log = seen.served_log(id, &name);
-                        (name, log)
+                        let rows = Sees::served_rows(seen, id, &name);
+                        (name, rows)
                     })
-                    .collect(),
+                    .collect();
+                let logs = served
+                    .iter()
+                    .map(|(name, rows)| {
+                        let log = rows
+                            .clone()
+                            .and_then(|rows| rows.map(|rows| decoded(id, name, rows)).transpose());
+                        (name.clone(), log)
+                    })
+                    .collect();
+                NodeSeen {
+                    id,
+                    held,
+                    holding,
+                    disk_damaged,
+                    logs,
+                    served,
+                    rows,
+                }
             })
             .collect();
         // Each actor it can name, read once, whatever nodes there are: a client's, each app's control actor, and each one a
@@ -595,6 +729,16 @@ impl Sees for Snapshot {
             ))
         })
     }
+    fn served_rows(&self, node: u64, actor: &str) -> Result<Option<Vec<temper_kernel::Row>>, String> {
+        let Some(seen) = self.node(node) else {
+            return Ok(None);
+        };
+        seen.served.get(actor).cloned().unwrap_or_else(|| {
+            Err(format!(
+                "{actor} on node {node}: the snapshot at the run's end read no log of it"
+            ))
+        })
+    }
     fn disk_damaged(&self, node: u64) -> bool {
         self.node(node).is_some_and(|seen| seen.disk_damaged)
     }
@@ -611,6 +755,9 @@ impl Sees for Snapshot {
     }
     fn sent(&self) -> Vec<&Heard> {
         self.heard.iter().chain(self.asking.as_ref()).collect()
+    }
+    fn asking(&self) -> Option<&Heard> {
+        self.asking.as_ref()
     }
     fn app_of(&self, bundle: &str) -> Option<&App> {
         app_of(&self.apps, bundle)
