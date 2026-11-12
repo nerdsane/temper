@@ -124,9 +124,14 @@ pub enum ControlRequest {
         key: String,
     },
     /// Journal the end of the admission of the proposal at this position, from the verdict record's text.
-    EndAdmission { proposal: u64, verdict: String },
+    EndAdmission {
+        proposal: u64,
+        verdict: String,
+    },
     /// Where the admission of the proposal at this position stands.
-    AdmissionOf { proposal: u64 },
+    AdmissionOf {
+        proposal: u64,
+    },
     /// Move the pointer to the bundle of the proposal at this position.
     Deploy {
         proposal: u64,
@@ -134,7 +139,9 @@ pub enum ControlRequest {
         key: String,
     },
     /// Whether the barrier has answered the deploy at this position.
-    AnswerOf { deploy: u64 },
+    AnswerOf {
+        deploy: u64,
+    },
     /// What the pointer names now.
     Pointer,
     /// Each grant this log holds, for a node to decide under (S-POLICY-04) and for who reads an app's whole sheet
@@ -168,11 +175,19 @@ pub enum ControlRequest {
     },
     /// Whether the policy of the version the pointer names lets this caller read this part of the app (S-POLICY-02,
     /// S-POLICY-08). It writes nothing.
-    MayRead { part: AppPart, principal: Principal },
-    MayPropose { principal: Principal },
+    MayRead {
+        part: AppPart,
+        principal: Principal,
+    },
+    MayPropose {
+        principal: Principal,
+    },
     /// Where the admission of the proposal at this position stands, for this caller, if the policy of the version the
     /// pointer names lets it read the app's proposals (S-POLICY-09). It writes nothing.
-    ProposalOf { proposal: u64, principal: Principal },
+    ProposalOf {
+        proposal: u64,
+        principal: Principal,
+    },
     /// Decide this change of the app, which the tenant's platform log makes (C1): its rename, its delete or a vault key's
     /// write. A permitted one is journaled here, and the platform carries it to that log naming this position. Holding an
     /// app (S-EVOLVE-15) is not built, so it is no change this takes yet.
