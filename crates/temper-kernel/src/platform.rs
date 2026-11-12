@@ -122,7 +122,7 @@ pub mod field {
     pub const VERSION: &str = "version";
     /// A position of this log, which a read of a commit names.
     pub const POSITION: &str = "position";
-    /// The position of the app's control actor's log whose move permitted this rename, delete or person's vault write
+    /// The position of the app's control actor's log whose move permitted this rename, delete or vault write
     /// (S-TENANT-09, S-DOOR-03), which the platform carries here.
     pub const DECIDED_AT: &str = "decided_at";
     /// One commit of this log, as its row in hex, which holds names and never a value (S-LOG-04).
@@ -1372,12 +1372,12 @@ impl Asked<'_> {
     /// key's version is what the input's [`field::EXPECTED`] says, and says the new version as [`field::VERSION`]. A
     /// key at another version is [`PlatformRefusal::StaleVersion`], and the input holds no value.
     fn write_vault_key(&self) -> Result<Decided, PlatformRefusal> {
-        let ([app, handle, expected], [user, decided_at]) = taken_and_maybe(
+        let ([app, handle, expected, decided_at], [user]) = taken_and_maybe(
             self.request,
-            [field::APP, field::HANDLE, field::EXPECTED],
-            [field::USER, field::DECIDED_AT],
+            [field::APP, field::HANDLE, field::EXPECTED, field::DECIDED_AT],
+            [field::USER],
         )?;
-        decided_at.map(a_position).transpose()?;
+        a_position(decided_at)?;
         let expected = a_position(expected)?;
         let key = self.vault_key_named(app, user, handle)?;
         let current = self.facts.vault.get(&key).copied().unwrap_or(0);
