@@ -326,6 +326,73 @@ fn clamp_stops_its_call(found: &Found, compiler: &Compiler, broken: &mut Vec<Str
     Ok(())
 }
 
+/// A module that reads a JSON `\u` escape's code point as a char, by core's `char::from_u32`: none for a surrogate or past
+/// the last code point, and the char's own number otherwise.
+const ESCAPES: &str = r#"pub fn call(input: Input) -> Option<Answer> {
+    if input < 0 || input > 1114113 {
+        return None;
+    }
+    match char::from_u32(input as u32) {
+        Some(read) => Some(read as u32 as i64),
+        None => Some(-1),
+    }
+}
+"#;
+
+/// What [`ESCAPES`] gives here, by the same Rust.
+fn escapes_here(input: i64) -> Option<i64> {
+    if !(0..=1114113).contains(&input) {
+        return None;
+    }
+    match char::from_u32(input as u32) {
+        Some(read) => Some(i64::from(u32::from(read))),
+        None => Some(-1),
+    }
+}
+
+/// A module may call any function of Rust's core and alloc its source can call, each as opaque (Sesh, decision 197 (a):
+/// "what if some new set of app wanna do something ... it won't be able to do it"), with no list of which: one that calls
+/// `char::from_u32` proves and builds, its trusted lines name it, it reads as taking its one import alone, and on the real
+/// engine it answers what the same Rust gives here.
+fn core_and_alloc_are_opaque(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(), String> {
+    let contract = pure_contract("escapes", ESCAPES, Type::Int, Type::Int);
+    if let Err(why) = found.builder("escapes").prove_and_build(&contract, ESCAPES) {
+        broken.push(format!("a module of char::from_u32 was refused: {why}"));
+        return Ok(());
+    }
+    let named = called_in(&trusted_lines(&contract, ESCAPES), "escapes");
+    if named != ["char::from_u32"] {
+        broken.push(format!("a module of char::from_u32 is said to trust {named:?}"));
+    }
+    let bytes = built_bytes("escapes", found, &contract)?;
+    let read = compiler.read(&ModuleForm::Pure, &bytes);
+    if read != Read::Taken {
+        broken.push(format!("a module of char::from_u32 reads as {read:?}"));
+    }
+    let host = ModuleHost::new().map_err(|why| format!("{why:?}"))?;
+    let ceilings = Ceilings {
+        destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
+    };
+    let source = "pub fn call(input: Input) -> Option<Answer> { None }\n";
+    let app = load(&app_files("true", "", "", "", source), &ceilings)
+        .map_err(|why| format!("the fixture app did not load: {why:?}"))?
+        .ir;
+    let compiled = compiler.compile(&bytes);
+    let module = host
+        .load(&app, &contract, &compiled.named, &compiled.bytes)
+        .map_err(|why| format!("a module of char::from_u32 did not load: {why:?}"))?;
+    for input in [-1, 0, 65, 127, 55295, 55296, 57343, 57344, 1114111, 1114112, 1114113, 1114114] {
+        let given: BTreeMap<Name, Given<'_>> = [(name("escapes"), Given::Built(int(i128::from(input))))].into();
+        let inputs = DeclaredInputs::gather(&contract, &given).map_err(|why| format!("{why:?}"))?;
+        let expected = escapes_here(input).map(|answer| int(i128::from(answer)));
+        let ended = module.call(&inputs).ended;
+        if !matches!(&ended, Ok(answer) if *answer == expected) {
+            broken.push(format!("char::from_u32 of {input} came to {ended:?} in a module, and {expected:?} here"));
+        }
+    }
+    Ok(())
+}
+
 /// What these trusted-base lines say a module calls, by its name.
 fn called_in(lines: &[String], module: &str) -> Vec<String> {
     let prefix = format!("module {module} calls ");
@@ -602,6 +669,7 @@ fn run(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(
     runs_as_it_says(found, compiler, broken)?;
     floats_are_their_own(found, compiler, broken)?;
     clamp_stops_its_call(found, compiler, broken)?;
+    core_and_alloc_are_opaque(found, compiler, broken)?;
     every_float_function_builds(found, compiler, broken)?;
     the_host_gives_nothing(found, compiler, broken)?;
     nothing_else_builds(found, broken);
