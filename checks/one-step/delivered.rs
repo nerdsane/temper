@@ -90,7 +90,7 @@ pub fn deliver_follow_on<R: FixtureLog>(
             machine.handle(copy, rows)?;
         }
         Cause::ModuleAnswer => {
-            let own = own_record(rows)?;
+            let own = sender_of_a_call(rows, &asking)?;
             let call = Planned::ModuleCall {
                 module: Name::parse(MODULE)?,
                 input: Value::Record(BTreeMap::new().into()),
@@ -112,7 +112,7 @@ pub fn deliver_follow_on<R: FixtureLog>(
             machine.handle(&ended.to_bytes()?, rows)?;
         }
         Cause::EffectAnswer => {
-            let own = own_record(rows)?;
+            let own = sender_of_a_call(rows, &asking)?;
             let text = |text: &str| Value::Text(text.to_string().into());
             let sent = [("method", text("POST")), ("path", text("/")), ("body", text(""))];
             let call = Planned::OutsideCall {
@@ -186,6 +186,25 @@ fn own_record<R: FixtureLog>(rows: &R) -> Result<WrittenRecord, MachineError> {
         }
     }
     own.ok_or_else(|| MachineError("no move has committed on this actor, so none left it work".to_string()))
+}
+
+/// The record the move that asked a module or an outside effect wrote first: the one this request moves, as the last
+/// commit that wrote it left it, since every path of a call's outcome is an action of the sender's own record type and
+/// moves the record the sender moved (S-IR-05, decision 191 (o)). Where the request names no declared action, or no
+/// commit has written its record yet, it is the actor's own record, as it was before a move was named by its type.
+fn sender_of_a_call<R: FixtureLog>(rows: &R, asking: &Asking<'_>) -> Result<WrittenRecord, MachineError> {
+    let Ok((record, _)) = asking.target() else {
+        return own_record(rows);
+    };
+    let mut moved = None;
+    for position in 0..rows.next_position() {
+        for written in rows.commit_at(position)?.written {
+            if written.record == record && written.id == asking.request.record {
+                moved = Some(written);
+            }
+        }
+    }
+    moved.map_or_else(|| own_record(rows), Ok)
 }
 
 /// The move that left a follow-on for this request, as its commit holds it.

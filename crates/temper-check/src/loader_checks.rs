@@ -943,6 +943,12 @@ fn check_actions(app: &App) -> Result<(), LoaderRefusal> {
             .filter(|action| action.published)
             .map(|action| &action.name),
     )?;
+    // Every action's own record type is declared before any form that names an action by its type and its name is read,
+    // so an action on an undeclared type is refused as that, and not as a form elsewhere that names it under the type it
+    // lost (S-IR-05).
+    for action in &app.actions {
+        must_declare(app.record(&action.record).is_some(), kind, &action.name, &action.record)?;
+    }
     for action in &app.actions {
         let Some(record) = app.record(&action.record) else {
             return refuse(kind, &action.name, Problem::Undeclared(action.record.clone()));

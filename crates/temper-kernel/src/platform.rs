@@ -1900,12 +1900,14 @@ impl ActorMachine for PlatformMachine {
         let facts = Facts::fold(txn)?;
         let word = Name::parse(request.action.word())?;
         let record = OpaqueId::parse(fact::PLATFORM_ISSUER)?;
+        // The set its commit names, which its repeat is digested under too, so every try under a key is one write.
+        let set = kernel_set()?;
         let typed_key = CallerKey::parse(&key).ok_or_else(|| MachineError(String::from("a number that is no key")))?;
         let mut read = facts.read_by_a_decision(log);
         if !request.action.only_reads()
             && let Some(first) = facts.receipts.get(&CommitKey::of_caller(&typed_key))
         {
-            let digest = params_digest(&record, &request.input)?;
+            let digest = params_digest(&set, &record, &request.input)?;
             let reply = if DedupEntry::of(first)?.fingerprint == fingerprint(&word, &digest, &request.principal)? {
                 PlatformReply::Applied {
                     position: first.position,
@@ -1937,7 +1939,7 @@ impl ActorMachine for PlatformMachine {
             }) => {
                 read.extend(also_read);
                 let commit = MoveRequest {
-                    set: kernel_set()?,
+                    set,
                     action: word,
                     record,
                     input: request.input.clone(),

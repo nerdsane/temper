@@ -192,13 +192,16 @@ impl DedupEntry {
     }
 }
 
-/// A digest of the params of a write, in one order however they came, with the record they are for. It takes them
-/// as sent, since a repeat must match its first attempt under whatever bundle serves by then, and no schema of a
-/// later version can read what an earlier one took.
-pub(crate) fn params_digest(record: &OpaqueId, input: &[(String, Value)]) -> Result<Vec<u8>, MachineError> {
+/// A digest of the params of a write, in one order however they came, with the record they are for by its type and
+/// its id, so that a repeat that names another type's action of one name is another write (S-COMMIT-03, S-IR-05). It
+/// takes them as sent, since a repeat must match its first attempt under whatever bundle serves by then, and no schema
+/// of a later version can read what an earlier one took. Every repeat check and every commit takes it from here, with
+/// the set the commit names, so no try under a key digests another set than the one its first try committed.
+pub(crate) fn params_digest(set: &Name, record: &OpaqueId, input: &[(String, Value)]) -> Result<Vec<u8>, MachineError> {
     let mut ordered: Vec<_> = input.iter().collect();
     ordered.sort_by(|one, two| one.0.cmp(&two.0));
     let mut fed = Vec::new();
+    write(set, &mut fed)?;
     write(record, &mut fed)?;
     put_count(ordered.len(), &mut fed);
     for (key, value) in ordered {
@@ -208,20 +211,9 @@ pub(crate) fn params_digest(record: &OpaqueId, input: &[(String, Value)]) -> Res
     Ok(sha256(&fed).0.to_vec())
 }
 
-/// A request's digest: the record it names, by its type and its id, and its params, so that a repeat that names another
-/// type's action of one name is another write (S-COMMIT-03, S-IR-05). Only a request has one.
+/// A request's digest: its set, its record and its params, as [`params_digest`] takes them. Only a request has one.
 pub(crate) fn move_digest(request: &MoveRequest) -> Result<Vec<u8>, MachineError> {
-    let mut ordered: Vec<_> = request.input.iter().collect();
-    ordered.sort_by(|one, two| one.0.cmp(&two.0));
-    let mut fed = Vec::new();
-    write(&request.set, &mut fed)?;
-    write(&request.record, &mut fed)?;
-    put_count(ordered.len(), &mut fed);
-    for (key, value) in ordered {
-        put_text(key, &mut fed)?;
-        write(value, &mut fed)?;
-    }
-    Ok(sha256(&fed).0.to_vec())
+    params_digest(&request.set, &request.record, &request.input)
 }
 
 /// What a repeat is compared by: the action, the digest of the params and the principal.

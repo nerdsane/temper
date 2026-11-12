@@ -43,7 +43,7 @@ use crate::commit::{
     CommitKey, CommitRecord, MoveRequest, Serving, WrittenRecord, append_fact_move, commit_time_after, every_commit,
     kernel_request, kernel_set, platform_principal,
 };
-use crate::dedup::{fingerprint, params_digest};
+use crate::dedup::{fingerprint, move_digest};
 use crate::facts::{BundleHash, CallerKey, Fact, GrantGives, GrantRow, Parent, RefusedWhy};
 use crate::log::{
     Reader, put_count, put_text, read_grantable, read_optional, read_value, write_grantable, write_optional,
@@ -1267,7 +1267,8 @@ impl<G: FindsTables> Control<'_, G> {
         let Some(made) = self.log.commits.iter().find(|commit| commit.key == key) else {
             return Ok(None);
         };
-        let digest = params_digest(&asked.record, &asked.input)?;
+        // The request its commit stores, so its digest is the one that commit holds.
+        let digest = move_digest(asked)?;
         let same = fingerprint(&asked.action, &digest, &asked.principal)?
             == fingerprint(&made.action, &made.params_digest, &made.principal)?;
         if same {
