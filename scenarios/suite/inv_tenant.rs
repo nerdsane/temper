@@ -34,8 +34,8 @@
 //! before any look reads it is never seen.
 //!
 //! A look reads every log as it did, and judges each thing once where what it is judged by can't change: what it carries
-//! to the next is what later looks need. Each finished ask is read once, at the first look that sees it, while every ask
-//! read before is still there and the same (`HeardSoFar`; if one is not, every ask is read again), for each tenant some
+//! to the next is what later looks need. Each finished ask is read once, at the first look that sees it (what the client
+//! heard is only ever added to, `HeardLog`), for each tenant some
 //! look has told is there, as it was written then: whether its answer names that tenant where its request did not, and
 //! whether its request names it. A tenant is kept by its id and how the runtime wrote it, so one written another way at
 //! a later look is another to look for; one first told at a later look is looked for in every ask read before. Each
@@ -43,7 +43,7 @@
 //! tenant it read, and each tenant kept that it names; a later look that reads those same rows first reads only the rows
 //! past them. What a look judges is then what it judged before: the first answer, in the order heard, that names a
 //! tenant told at this look, as this look writes it; and each log read now, row by row, against the tenants told now,
-//! what was sent to its actor so far, the one ask going now among it, and what the messages in its log as read now named.
+//! what was sent to its actor so far, the asks going now among it, and what the messages in its log as read now named.
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
@@ -221,17 +221,10 @@ impl Carried {
         place
     }
 
-    /// Each finished ask no look has read yet, read for each tenant told so far; every ask again, if one read before is
-    /// not there as it was.
+    /// Each finished ask no look has read yet, read for each tenant told so far.
     fn hear(&mut self, seen: &dyn Sees) {
         let heard = seen.heard();
-        let from = self.heard.read(heard).unwrap_or_else(|| {
-            self.asked.clear();
-            for told in &mut self.told {
-                told.first_answer = None;
-            }
-            0
-        });
+        let from = self.heard.read(heard);
         for (at, one) in heard.iter().enumerate().skip(from) {
             for (place, told) in self.told.iter_mut().enumerate() {
                 if told.first_answer.is_none() && answer_names(one, (told.tenant, &told.written)) {
@@ -351,7 +344,7 @@ impl NoTenantCrossed {
             let Some(own) = kept.tenant_of(actor) else { continue };
             let log = kept.log((*node, actor));
             let asked = kept.asked.get(actor);
-            let going = going.filter(|heard| heard.actor == *actor);
+            let going: Vec<&Heard> = going.iter().filter(|heard| heard.actor == *actor).collect();
             let by_message = || {
                 log.iter()
                     .filter(|row| row.commit.cause.of_move() == Some(Cause::Message))
@@ -375,7 +368,7 @@ impl NoTenantCrossed {
                         && row.names.contains(&place)
                         && !told.written.in_bytes(actor.as_bytes())
                         && !asked.is_some_and(|asked| asked.contains(&place))
-                        && !going.is_some_and(|heard| told.written.in_bytes(&heard.body))
+                        && !going.iter().any(|heard| told.written.in_bytes(&heard.body))
                         && !by_message().any(|taken| taken.names.contains(&place))
                 });
                 if let Some((other, _)) = other {

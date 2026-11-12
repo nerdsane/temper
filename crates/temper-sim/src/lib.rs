@@ -26,7 +26,6 @@ mod recording;
 mod roll;
 mod runs;
 mod sustained;
-pub use sustained::CutEnds;
 mod watch;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -452,6 +451,10 @@ pub struct Options {
     pub rates: Vec<(FaultKind, u32)>,
     /// The kinds of partition a seed picks from.
     pub cut_shapes: Vec<CutShape>,
+    /// A partition that keeps one side from the bucket takes a minority of the nodes for that side, so most of the
+    /// cluster keeps the store through it (the lead's ruling, 11 November, for the suite's storm). A cut between peers
+    /// alone may take any side, and every node's loss of the bucket stays every node's. Off by default.
+    pub bucket_cuts_take_a_minority: bool,
     /// One ordinary move in this many is the elected scanner's next scan, as if its time had come, so a
     /// run of a few simulated minutes sees wakes. None by default.
     pub scan_every: usize,
@@ -555,6 +558,7 @@ impl Default for Options {
             plant: None,
             rates: vec![],
             cut_shapes: CutShape::ALL.to_vec(),
+            bucket_cuts_take_a_minority: false,
             scan_every: 0,
             plant_illegal_steps: None,
             keep_log: false,
@@ -640,6 +644,7 @@ impl Options {
         Self {
             faults,
             rates,
+            bucket_cuts_take_a_minority: true,
             ..Self::default()
         }
     }
@@ -669,6 +674,7 @@ impl Debug for Options {
             .field("plant", &self.plant)
             .field("rates", &self.rates)
             .field("cut_shapes", &self.cut_shapes)
+            .field("bucket_cuts_take_a_minority", &self.bucket_cuts_take_a_minority)
             .field("scan_every", &self.scan_every)
             .field("plant_illegal_steps", &self.plant_illegal_steps.is_some())
             .field("keep_log", &self.keep_log)
@@ -1201,8 +1207,8 @@ pub struct World<'a> {
     seam: bool,
     outside: Option<&'a outside::Outside>,
     /// The nodes a written schedule's cut keeps one from opening a connection to the other now, if one does, and when on
-    /// the run's clock the cut ends, once that is set.
-    connections_cut: Option<((u64, u64), Option<u64>)>,
+    /// the run's clock the cut ends.
+    connections_cut: Option<((u64, u64), u64)>,
 }
 impl World<'_> {
     /// Every whole request the outside world's services have read so far, in order, as each service's own log would show
@@ -1285,9 +1291,9 @@ impl World<'_> {
     }
     /// The nodes a written schedule's cut keeps one from opening a connection to the other now, `(from, to)`, if one
     /// does (`Sim::cut_connections`), as an observer of the network sees those opens go unanswered, and when on the run's
-    /// clock that cut ends: none yet for one that ends past the faults until their end has set its time.
+    /// clock that cut ends.
     #[must_use]
-    pub const fn connections_cut(&self) -> Option<((u64, u64), Option<u64>)> {
+    pub const fn connections_cut(&self) -> Option<((u64, u64), u64)> {
         self.connections_cut
     }
     /// Disk work of this kind that this node could run now.
@@ -1583,9 +1589,9 @@ pub struct Sim<M: MakesMachine> {
     kit: conformance::Kit,
     /// The partition in force, if one is.
     partition: Option<sustained::Partition>,
-    /// The nodes a written schedule has cut one from opening a connection to the other, if it has, and when that cut
-    /// ends (`Sim::cut_connections`).
-    outbound_cut: Option<((u64, u64), CutEnds)>,
+    /// The nodes a written schedule has cut one from opening a connection to the other, if it has, and when on the run's
+    /// clock that cut ends (`Sim::cut_connections`).
+    outbound_cut: Option<((u64, u64), u64)>,
     /// How many more ordinary moves come before the next draw for a fault.
     moves_before_a_draw: usize,
     /// The kinds of partition this run has not had since it last had them all.
@@ -2918,11 +2924,6 @@ impl<M: MakesMachine> Sim<M> {
         // A node that woke with its lease long gone has only now looked at it, and stopped.
         if self.revive(scenario)? {
             self.pass(QUIET_LEASES * self.lease_ms(), &nodes, scenario)?;
-        }
-        // A cut a written schedule placed to end past the faults ends that long from now, on the run's clock.
-        if let Some((nodes, CutEnds::PastTheFaults(ms))) = self.outbound_cut {
-            let until = self.cluster.elapsed_ms().saturating_add(ms);
-            self.cut_connections(nodes, CutEnds::At(until));
         }
         Ok(())
     }

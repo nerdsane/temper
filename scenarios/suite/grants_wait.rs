@@ -1,26 +1,27 @@
 //! A written schedule: starts that wait for their app's grants, reached under the run's faults, and then the suite's
-//! quiet phase, inside which the last cut ends. Its app is the guarded counter (apps/guarded.qnt), whose stop takes a
-//! role, so its policy reads a grant and a node decides its moves only under what it has heard of the app's control
-//! actor's log. The first tenant the run makes installs it through the front, as the storm's own apps are installed,
-//! under the seed's faults.
+//! quiet phase, inside which the last try's cut ends. Its app is the guarded counter (apps/guarded.qnt), whose stop
+//! takes a role, so its policy reads a grant and a node decides its moves only under what it has heard of the app's
+//! control actor's log. The first tenant the run makes installs it through the front, as the storm's own apps are
+//! installed, under the seed's faults.
 //!
 //! A try starts guarded counters through doors that don't hold the app's control actor, and restarts the node holding
 //! the most of them of those that don't. From just before the restart until a drawn time on the run's clock, no life of
 //! that node opens a connection to the node holding the control actor (`Sim::cut_connections`, a one-way cut the
 //! schedule places, as it places a pause, and which ends on the run's clock as a partition does): nothing it asks of the
 //! control actor can leave it, so it can hear nothing of its app's grants, while its connections to every other node,
-//! and that node's to it, stay open, so callers' requests reach it and its answers go back on them. Through the other nodes' fronts, each a single try, as separate callers send, requests go
-//! to the counters it holds, one at a time, while the cut lasts. The seed's faults stay on throughout, and the suite's
-//! invariants judge every step, as in the storm. Every try is judged, whatever it reached. Tries go on, a lease of the
-//! run's clock between, until one has had a request wait at a start, or `TRIES` have not, and the run says "nothing
-//! tested" and fails.
+//! and that node's to it, stay open, so callers' requests reach it and its answers go back on them. Through the other
+//! nodes' fronts, each a single try, as separate callers send, requests go to the counters it holds, one at a time,
+//! while the cut lasts. The seed's faults stay on throughout, and the suite's invariants judge every step, as in the
+//! storm. Every try is judged, whatever it reached. Tries go on, a lease of the run's clock between, until one has had
+//! a request wait at a start, or `TRIES` have not, and the run says "nothing tested" and fails.
 //!
-//! After the try that reached one, the node holding the most of the run's guarded counters is restarted once more,
-//! under a cut that ends `PAST_THE_FAULTS_MS` after the faults' own end (`CutEnds::PastTheFaults`): a partition placed
-//! before the faults' end that heals inside the quiet phase, which draws no fault. The suite's entry then runs the
-//! quiet phase (quiet.rs), whose own asks of each actor the run's callers asked of (a write of its own, and each request
-//! the front told nothing asked again under its key) meet that node's starts waiting for their app's grants as the cut
-//! ends: the guarded counters', and any other app's records it holds.
+//! After the try that reached one, the last try: the node holding the most of the run's guarded counters is restarted
+//! once more, under a cut of `LAST_CUT_MS`, and a request to each of its counters, up to `OUT`, is begun at another
+//! node's front and left in flight (`Run::begin`, the front carrying several at once). Once one of them is in flight
+//! at its counter's start on that node, in its hook, with the cut still on, the run is handed over to the suite's
+//! entry, which runs the quiet phase (quiet.rs): the faults stop, and the faults' own end waits the cut out as it waits
+//! out a partition (`Sim::quiet`), so the cut ends inside the quiet phase, which draws no fault, with those requests
+//! still waiting. A last try that doesn't come to that drains its requests under the faults and is tried again.
 //!
 //! What it judges, in SPEC's words: S-CLUSTER-03, "requests that arrive before then wait for the ready actor's answer
 //! or its typed failure, never an answer from partly recovered or older state"; S-POLICY-04, "the authority that
@@ -38,31 +39,29 @@
 //!   from before then, not yet lifted);
 //! - once the faults have stopped and its node can hear its app's grants, a request that waits at a start for them is
 //!   decided: S-CLUSTER-03's "requests that arrive before then wait for the ready actor's answer", read as the lead
-//!   reads it (12 November): the ask of a record of an app installed (the guarded counter's or any other's) in flight
-//!   as the last cut ends, inside the quiet phase, whose start on that node, begun once the faults were over, was in
-//!   its hook at the last look before, is answered applied, replayed or refused by its first end (`Watch::judged`, at
-//!   the run's end). Told it never ran,
-//!   failed, or nothing at all, is no ready actor's answer, since what the faults did is over and grants once heard are
-//!   no failure of its start's; told unknown is allowed only where S-COMMIT-02 puts it, "its holder lost the actor":
-//!   its node's life ended, or a later start of its counter began, before that end. If no such ask came, the run's end
-//!   says "nothing tested" and fails.
+//!   reads it (12 November): each ask of a guarded counter in flight as the last try's cut ends, inside the quiet
+//!   phase, whose start on that node was in its hook at the last look before, is answered applied, replayed or refused
+//!   by its first end (`Watch::judged`, at the run's end). Told it never ran, failed, or nothing at all, is no ready
+//!   actor's answer, since what the faults did is over and grants once heard are no failure of its start's; told unknown
+//!   is allowed only where S-COMMIT-02 puts it, "its holder lost the actor": its node's life ended, or a later start of
+//!   its counter began, before that end. If none was in flight so, the run's end says "nothing tested" and fails.
 //!
 //! When the restarted node could first have heard its app's grants is read from what an observer sees: the first
 //! connection any life of it opened after the restart to the node that held the control actor, the only way there for
 //! what it asks of it, or the control actor's start or a run of it on any other node (where it went, the restarted node
-//! itself among them), whichever came first. That is the earliest it could have,
-//! not when it did: a decision between that moment and its own answer is not caught here.
+//! itself among them), whichever came first. That is the earliest it could have, not when it did: a decision between
+//! that moment and its own answer is not caught here.
 //!
 //! A request waited at a start when, while the node could not have heard, the restarted node's status (S-CLUSTER-07's
 //! report, which the run's judge looks at after every transition) had its counter's start in its hook while it was out
 //! and had not run.
 //!
-//! Waiting for B's concurrent front (branch to come), and not judged until then: a dropped request doesn't release
-//! another's wait. The first rule above holds for every request whatever became of the others, so once one request is
-//! dropped while others wait at the same start, they must still decide nothing until the grants can have been heard;
-//! `Reached::dropped_while_another_waited` finds such a drop. The front here carries one request at a time (front.rs:
-//! each request's shell asks until its end), so no request waits while another is dropped, and the run neither
-//! requires one nor says it judged one.
+//! Not placed yet, and not judged: a dropped request doesn't release another's wait. The first rule above holds for
+//! every request whatever became of the others, so once one request is dropped while others wait at the same start,
+//! they must still decide nothing until the grants can have been heard; `Reached::dropped_while_another_waited` finds
+//! such a drop. The faults-on tries send one request at a time, and the last try drops none, so no run here has one
+//! request dropped while another waits, and none requires one or says it judged one. B's concurrent front, which the
+//! last try's requests ride, can carry such a race; placing it is the next landing's.
 //!
 //! Not judged here: a fresh life of another node, which no cut holds. It names no SPEC promise until a plant
 //! registered for it shows it can fail (run/unit-notes/new-dst-design.md).
@@ -78,7 +77,7 @@ use temper_ir::kinds::principal::CallerKind;
 use temper_kernel::commit::MoveReply;
 use temper_kernel::outcome::{CallEnded, WriteOutcome};
 use temper_kernel::start::Holding;
-use temper_sim::{CutEnds, Event, Failure, Schedule, Step, World};
+use temper_sim::{Event, Failure, Schedule, Step, World};
 
 /// The guarded counter's one record type.
 const COUNTER: &str = "Counter";
@@ -92,10 +91,12 @@ const CUTS_MS: [u64; 2] = [2_000, 5_000];
 const SENDS: usize = 8;
 /// How many tries a run makes before it says nothing was tested.
 const TRIES: usize = 20;
-/// How long the last cut lasts past the faults' own end: long enough for the quiet phase's first asks to reach the
-/// restarted node's counters, and well under a hook's limit (temperd's `hook_limit_ms`, 30 s, which the simulator
-/// doesn't vary), so that a start begun once the faults were over still waits in its hook as the cut ends.
-const PAST_THE_FAULTS_MS: u64 = 15_000;
+/// How long the last try's cut lasts on the run's clock: long enough for a request begun at a front to reach a start
+/// on the restarted node, and well under a hook's limit (temperd's `hook_limit_ms`, 30 s, which the simulator doesn't
+/// vary), so that a start waiting as the cut ends, inside the quiet phase, has its time left once its node can hear.
+const LAST_CUT_MS: u64 = 5_000;
+/// How many requests the last try leaves in flight at once, each to a counter of its own on the restarted node.
+const OUT: usize = 2;
 
 /// A request a try sent: to which counter, under which key, through which door, and the transition it went at.
 #[derive(Clone, Debug)]
@@ -121,33 +122,25 @@ enum Told {
 
 /// What the schedule watches of one node, after every transition (`Judge::watch`): of these actors, each whose start
 /// the node reports in its hook (S-CLUSTER-07's report), kept each time that changes, with the transition it changed
-/// at. One `held` to S-CLUSTER-03 once the faults are over watches the record actors of every app installed, the
-/// guarded counter's among them, and also keeps the shell's ask of one of them in flight as the node's cut ended past
-/// the faults, and how that ask ended.
+/// at. One `held` to S-CLUSTER-03 also keeps each of the shell's asks of one of them in flight as the node's cut ended,
+/// its start in its hook just before, and how each ask ended.
 #[derive(Clone, Debug, Default)]
 pub struct Watch {
     node: u64,
     actors: Vec<String>,
-    /// For one held to S-CLUSTER-03: each installed app's actors' prefix, and its control actor, which is no record's.
-    apps: Vec<(String, String)>,
     looks: Vec<(usize, Vec<String>)>,
     held: bool,
-    /// The transition at which the cut's end was first seen set, once the faults' end had set it, and the one it
-    /// ended at.
-    timed: Option<usize>,
+    /// The transition the schedule handed the run over at, its faults still on, for the suite's entry to stop them
+    /// (`tries`), and the one the node's cut ended at.
+    handed_over: Option<usize>,
     lifted: Option<usize>,
-    /// Each actor's start on the node, by the transition it last began at.
-    began: BTreeMap<String, usize>,
-    across: Option<Across>,
+    across: Vec<Across>,
     /// What was in flight as the cut ended, and what the look before it found in its hook, in words, for a run that
     /// says nothing was tested.
     at_its_end: String,
-    /// Between the faults' end and the cut's, each shell ask as it began (its actor and node) and each start of a
-    /// watched actor (its node), the first few, in words, for the same.
-    meanwhile: Vec<String>,
 }
 
-/// The ask of a watched actor in flight as the cut ended past the faults, its start in its hook just before.
+/// An ask of a watched actor in flight as the cut ended, its start in its hook just before.
 #[derive(Clone, Debug)]
 struct Across {
     actor: String,
@@ -169,26 +162,16 @@ impl Watch {
         }
     }
 
-    /// A watch of the record actors of these apps on this node, held to S-CLUSTER-03 once the faults are over.
-    fn held(node: u64, apps: &[Place]) -> Self {
+    /// The same, held to S-CLUSTER-03 as the node's cut ends.
+    fn held(node: u64, actors: Vec<String>) -> Self {
         Self {
             held: true,
-            apps: apps.iter().map(|place| (place.actor(""), place.control())).collect(),
-            ..Self::of(node, vec![])
+            ..Self::of(node, actors)
         }
     }
 
-    /// Whether this actor is one it watches.
-    fn watches(&self, actor: &str) -> bool {
-        if self.held {
-            let of_an_app = |(prefix, control): &(String, String)| actor.starts_with(prefix.as_str()) && actor != control;
-            return self.apps.iter().any(of_an_app);
-        }
-        self.actors.iter().any(|one| one == actor)
-    }
-
-    /// A look after this transition, with the shell's ask in flight, if one is.
-    pub fn look(&mut self, world: &World<'_>, asking: Option<&Heard>) {
+    /// A look after this transition, with the shell's asks in flight.
+    pub fn look(&mut self, world: &World<'_>, asking: &[Heard]) {
         let now = world.transition();
         let nodes = world.nodes();
         let hooked: Vec<String> = nodes
@@ -197,7 +180,7 @@ impl Watch {
             .map(|view| {
                 let reports = view.actor_reports().into_iter();
                 let hooked = reports.filter(|report| {
-                    matches!(report.holding, Holding::InItsHook) && self.watches(&report.actor)
+                    matches!(report.holding, Holding::InItsHook) && self.actors.contains(&report.actor)
                 });
                 hooked.map(|report| report.actor).collect()
             })
@@ -206,36 +189,14 @@ impl Watch {
         if self.looks.last().is_none_or(|(_, last)| *last != hooked) {
             self.looks.push((now, hooked));
         }
-        if !self.held {
+        let cut = world.connections_cut().filter(|((from, _), _)| *from == self.node);
+        if !self.held || self.lifted.is_some() || cut.is_some() {
             return;
         }
-        let cut = world.connections_cut().filter(|((from, _), _)| *from == self.node);
-        if self.timed.is_none() && cut.is_some_and(|(_, until)| until.is_some()) {
-            self.timed = Some(now);
-        }
-        if self.timed.is_some() && self.lifted.is_none() && self.meanwhile.len() < 24 {
-            let said = asking.map(|ask| format!("ask of {} at {:?}", ask.actor, ask.to));
-            if let Some(said) = said
-                && self.meanwhile.last() != Some(&said)
-            {
-                self.meanwhile.push(said);
-            }
-        }
-        if let Some(timed) = self.timed
-            && self.lifted.is_none()
-            && cut.is_none()
-        {
-            self.lifted = Some(now);
-            self.at_its_end = format!(
-                "the ask in flight then was of {:?}, the starts in their hook just before were {before:?}, begun at \
-                 {:?}; before then {:?}",
-                asking.map(|ask| ask.actor.as_str()),
-                self.began,
-                self.meanwhile
-            );
-            let began_since = |actor: &str| self.began.get(actor).is_some_and(|at| *at >= timed);
-            let waiting = asking.filter(|ask| before.contains(&ask.actor) && began_since(&ask.actor));
-            self.across = waiting.and_then(|ask| {
+        self.lifted = Some(now);
+        let waiting = asking.iter().filter(|ask| before.contains(&ask.actor));
+        self.across = waiting
+            .filter_map(|ask| {
                 Some(Across {
                     actor: ask.actor.clone(),
                     key: move_of(&ask.body)?.key,
@@ -243,70 +204,75 @@ impl Watch {
                     lost: false,
                     end: None,
                 })
-            });
-        }
+            })
+            .collect();
+        let in_flight: Vec<&str> = asking.iter().map(|ask| ask.actor.as_str()).collect();
+        self.at_its_end =
+            format!("the asks in flight then were of {in_flight:?}, the starts in their hook just before {before:?}");
     }
 
     /// An event at this transition.
-    pub fn heard(&mut self, event: &Event, at: usize) {
-        if let Event::RestoreBegan { node, actor, .. } = event
-            && self.watches(actor)
-        {
-            if *node == self.node {
-                self.began.insert(actor.clone(), at);
+    pub fn heard(&mut self, event: &Event, _at: usize) {
+        for across in self.across.iter_mut().filter(|across| across.end.is_none()) {
+            match event {
+                Event::RestoreBegan { actor, .. } if *actor == across.actor => across.lost = true,
+                Event::Stopped { node, .. } | Event::NodeLost { node, .. } if *node == self.node => across.lost = true,
+                Event::Answered { actor, body, .. } | Event::NotAnswered { actor, body, .. }
+                    if *actor == across.actor && move_of(body).is_some_and(|asked| asked.key == across.key) =>
+                {
+                    across.end = Some(event.clone());
+                }
+                _ => {}
             }
-            if self.held && self.lifted.is_none() && self.meanwhile.len() < 24 {
-                self.meanwhile.push(format!("start of {actor} on node {node} at {at}"));
-            }
-        }
-        let Some(across) = self.across.as_mut().filter(|across| across.end.is_none()) else {
-            return;
-        };
-        match event {
-            Event::RestoreBegan { actor, .. } if *actor == across.actor => across.lost = true,
-            Event::Stopped { node, .. } | Event::NodeLost { node, .. } if *node == self.node => across.lost = true,
-            Event::Answered { actor, body, .. } | Event::NotAnswered { actor, body, .. }
-                if *actor == across.actor && move_of(body).is_some_and(|asked| asked.key == across.key) =>
-            {
-                across.end = Some(event.clone());
-            }
-            _ => {}
         }
     }
 
-    /// S-CLUSTER-03's liveness clause, at the run's end, for a watch held to it: the ask in flight as the cut ended past
-    /// the faults got the ready actor's answer by its first end, or its holder lost the actor and it was told unknown.
+    /// The schedule hands the run over now, its faults still on.
+    fn hand_over(&mut self, at: usize) {
+        self.handed_over = Some(at);
+    }
+
+    /// S-CLUSTER-03's liveness clause, at the run's end, for a watch held to it: the node's cut ended after the
+    /// schedule handed the run over, so once the faults were over, and each ask in flight then at a start in its hook got
+    /// the ready actor's answer by its first end, or its holder lost the actor and it was told unknown.
     pub fn judged(&self) -> Result<(), String> {
         if !self.held {
             return Ok(());
         }
-        let Some(across) = &self.across else {
+        let in_the_quiet_phase = matches!((self.handed_over, self.lifted), (Some(over), Some(lifted)) if lifted > over);
+        if !in_the_quiet_phase || self.across.is_empty() {
             return Err(format!(
-                "nothing tested: once the faults were over, no ask of an app's record was in flight as node {}'s cut \
-                 ended (its end set at transition {:?}, come at {:?}) with that record's start there, begun since the \
-                 faults' end, in its hook at the last look before: the liveness clause tested nothing ({})",
-                self.node, self.timed, self.lifted, self.at_its_end
+                "nothing tested: no ask was in flight at a start in its hook on node {} as its cut ended once the \
+                 faults were over (the run handed over at transition {:?}, the cut ended at {:?}; {}): the liveness \
+                 clause tested nothing",
+                self.node, self.handed_over, self.lifted, self.at_its_end
             ));
-        };
-        let told = across.end.as_ref().and_then(told);
-        match &told {
-            Some(Told::Decided(_)) => Ok(()),
-            Some(Told::Unknown(_)) if across.lost => Ok(()),
-            _ => Err(format!(
-                "the ask of {} under key {} waited at its start on node {} for its app's grants as the node's cut \
-                 ended, once the faults were over (transition {}), and its first end was {told:?}{}, not the ready \
-                 actor's answer: S-CLUSTER-03, \"requests that arrive before then wait for the ready actor's answer\"",
-                across.actor,
-                across.key,
-                self.node,
-                across.at,
-                if across.lost {
-                    ", its holder having lost the actor"
-                } else {
-                    ""
-                }
-            )),
         }
+        for across in &self.across {
+            let told = across.end.as_ref().and_then(told);
+            match &told {
+                Some(Told::Decided(_)) => {}
+                Some(Told::Unknown(_)) if across.lost => {}
+                _ => {
+                    return Err(format!(
+                        "the ask of {} under key {} waited at its start on node {} for its app's grants as the node's \
+                         cut ended, once the faults were over (transition {}), and its first end was {told:?}{}, not \
+                         the ready actor's answer: S-CLUSTER-03, \"requests that arrive before then wait for the ready \
+                         actor's answer\"",
+                        across.actor,
+                        across.key,
+                        self.node,
+                        across.at,
+                        if across.lost {
+                            ", its holder having lost the actor"
+                        } else {
+                            ""
+                        }
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -553,7 +519,8 @@ fn hooked_in(looks: &[(usize, Vec<String>)], counter: &str, (from, to): (usize, 
 }
 
 /// The run's tries at the race under the seed's faults, once the guarded counter is installed, until one reached it,
-/// and the last cut placed for the quiet phase: what the suite's entry runs before that phase (mod.rs).
+/// and then the last try, which leaves requests waiting at the restarted node's starts as it hands the run over: what
+/// the suite's entry runs before the quiet phase (mod.rs).
 pub fn tries(run: &mut Run) -> Result<(), Failure> {
     run.set_up_its_own()?;
     let Some(place) = run.more.first().copied().flatten() else {
@@ -564,20 +531,25 @@ pub fn tries(run: &mut Run) -> Result<(), Failure> {
     };
     let mut started = vec![];
     let mut missed = vec![];
+    let mut reached = false;
     for at in 0..TRIES {
-        match a_try(run, (place, at), &mut started)? {
-            Ok(reached) if !reached.waited.is_empty() => {
-                // What of the install path is left goes through first, under the faults, so that the quiet phase's
-                // first asks are the counters'.
-                for _ in 0..TRIES {
-                    if run.install_the_rest()? {
-                        break;
+        if reached {
+            match last_try(run, place, &started)? {
+                Ok(()) => {
+                    let at = run.sim.world().transition();
+                    if let Some(watch) = run.judge.watch.as_mut() {
+                        watch.hand_over(at);
                     }
+                    return Ok(());
                 }
-                return last_cut(run, place, &started);
+                Err(why) => missed.push(format!("last try {at} not placed: {why}")),
             }
-            Ok(reached) => missed.push(format!("try {at}: {}", reached.said())),
-            Err(why) => missed.push(format!("try {at} not placed: {why}")),
+        } else {
+            match a_try(run, (place, at), &mut started)? {
+                Ok(this) if !this.waited.is_empty() => reached = true,
+                Ok(this) => missed.push(format!("try {at}: {}", this.said())),
+                Err(why) => missed.push(format!("try {at} not placed: {why}")),
+            }
         }
         // A lease passes before the next try, the seed's schedule running as ever, so a cluster the faults have left
         // with too few nodes up has the time a supervisor takes to bring them back.
@@ -587,8 +559,12 @@ pub fn tries(run: &mut Run) -> Result<(), Failure> {
     Err(failed(
         run,
         format!(
-            "in {TRIES} tries, no request waited at a start for its app's grants while its node could not have heard \
-             them: nothing tested ({})",
+            "in {TRIES} tries, {}: nothing tested ({})",
+            if reached {
+                "no last try left a request waiting at the restarted node's start as it handed the run over"
+            } else {
+                "no request waited at a start for its app's grants while its node could not have heard them"
+            },
             missed.join("; ")
         ),
     ))
@@ -600,53 +576,87 @@ pub fn run_of(seed: u64) -> Result<Run, Ending> {
     Run::start_holding(seed, vec![("guarded", guarded)])
 }
 
-/// The last cut, for the quiet phase: the node up, but the control actor's, that holds the most of the run's guarded
-/// counters is restarted once more, under a cut of its connections to the control actor's node that ends
-/// `PAST_THE_FAULTS_MS` after the faults' own end, and the run's judge watches it, held to S-CLUSTER-03
-/// (`Watch::judged`).
-fn last_cut(run: &mut Run, place: Place, started: &[String]) -> Result<(), Failure> {
-    let holds_control = holder(run, &place.control());
-    let Some(control_on) = holds_control else {
-        return Err(failed(
-            run,
-            "nothing tested: no node was seen to hold the guarded app's control actor for the last cut".to_owned(),
-        ));
+/// The last try, under the seed's faults: the node up, but the control actor's, that holds the most of the run's guarded
+/// counters is restarted once more, under a cut of its connections to the control actor's node that ends `LAST_CUT_MS`
+/// from now on the run's clock, and a request to each of its counters, up to `OUT`, is begun at another node's front
+/// and left in flight. The fronts go on until the node's status has one of those counters' starts in its hook while
+/// that request's ask of it is in flight, with the cut still on: then the run is handed over, with the requests in
+/// flight, for the quiet phase, whose own end of the faults waits out the cut (`Sim::quiet`), and the run's judge
+/// holds each ask in flight as the cut ends to S-CLUSTER-03 (`Watch::judged`). What did not come to that is drained,
+/// under the faults, and why is said.
+fn last_try(run: &mut Run, place: Place, started: &[(String, String)]) -> Result<Result<(), String>, Failure> {
+    let Some(control_on) = holder(run, &place.control()) else {
+        return Ok(Err("no node was seen to hold the control actor".to_owned()));
     };
     let up = nodes(run);
-    let mut on: BTreeMap<u64, Vec<String>> = BTreeMap::new();
-    for actor in started {
-        let held = holder(run, actor).filter(|node| Some(*node) != holds_control && up.contains(node));
+    let mut on: BTreeMap<u64, Vec<(String, String)>> = BTreeMap::new();
+    for counter in started {
+        let held = holder(run, &counter.1).filter(|node| *node != control_on && up.contains(node));
         if let Some(node) = held {
-            on.entry(node).or_default().push(actor.clone());
+            on.entry(node).or_default().push(counter.clone());
         }
     }
-    let Some((node, _)) = on.into_iter().max_by_key(|(_, actors)| actors.len()) else {
-        return Err(failed(
-            run,
-            format!(
-                "nothing tested: no guarded counter the run started was held by a node up but the control actor's, \
-                 {holds_control:?}, for the last cut"
-            ),
-        ));
+    let Some((node, counters)) = on.into_iter().max_by_key(|(_, counters)| counters.len()) else {
+        return Ok(Err(format!(
+            "no guarded counter the run started was held by a node up, {up:?}, but the control actor's, {control_on}"
+        )));
     };
-    // Every app installed is watched there, the guarded counter's among them: a start of any of them that waits for
-    // its app's grants as the cut ends is held to the same clause.
-    let apps: Vec<Place> = run
-        .places
-        .iter()
-        .flat_map(|tenant| [tenant.counter, tenant.relay])
-        .chain(run.more.iter().copied())
-        .flatten()
-        .collect();
-    run.judge.watch = Some(Watch::held(node, &apps));
-    run.sim
-        .cut_connections((node, control_on), CutEnds::PastTheFaults(PAST_THE_FAULTS_MS));
+    let doors: Vec<u64> = up.iter().copied().filter(|door| *door != node).collect();
+    if doors.is_empty() {
+        return Ok(Err(format!("no node but node {node} was up to be a door")));
+    }
+    let counters: Vec<(String, String)> = counters.into_iter().take(OUT).collect();
+    let names: Vec<String> = counters.iter().map(|(_, actor)| actor.clone()).collect();
+    run.judge.watch = Some(Watch::held(node, names.clone()));
+    let until = run.sim.world().elapsed_ms().saturating_add(LAST_CUT_MS);
+    run.sim.cut_connections((node, control_on), until);
     run.apply(Step::Crash(node))?;
     // The seed's schedule may bring it back first, as a supervisor does.
     if !nodes(run).contains(&node) {
         run.apply(Step::Boot(node))?;
     }
-    Ok(())
+    let principal = apps::caller(place.tenant, CallerKind::Person);
+    let mut keys = vec![];
+    for (one, (record, _)) in counters.iter().enumerate() {
+        let input = vec![("amount".to_owned(), apps::int(1))];
+        let key = format!("{record}-last-{one}");
+        let request = apps::a_move(place, (COUNTER, record), ("bump", input), principal.clone(), &key)
+            .map_err(|why| failed(run, why))?;
+        let door = doors[one % doors.len()];
+        run.begin(To::Prefer(door), &request)?;
+        keys.push(key);
+    }
+    loop {
+        let cut_on = run
+            .sim
+            .world()
+            .connections_cut()
+            .is_some_and(|((from, _), _)| from == node);
+        if !cut_on {
+            break;
+        }
+        let hooked = run
+            .judge
+            .watch
+            .as_ref()
+            .and_then(|watch| watch.looks.last().map(|(_, hooked)| hooked.clone()))
+            .unwrap_or_default();
+        let waiting = run.judge.asking.iter().any(|ask| {
+            hooked.contains(&ask.actor) && move_of(&ask.body).is_some_and(|asked| keys.contains(&asked.key))
+        });
+        if waiting {
+            return Ok(Ok(()));
+        }
+        if run.a_turn()? == 0 {
+            break;
+        }
+    }
+    let looks = run.judge.watch.take().map(|watch| watch.looks).unwrap_or_default();
+    run.drain()?;
+    Ok(Err(format!(
+        "node {node}'s cut ended, or its requests did, before one waited at its counter's start there in flight (its \
+         looks {looks:?})"
+    )))
 }
 
 /// One try at the race on fresh counters: what it reached if it was placed, and `Err` if something broke. Each counter
@@ -654,7 +664,7 @@ fn last_cut(run: &mut Run, place: Place, started: &[String]) -> Result<(), Failu
 fn a_try(
     run: &mut Run,
     (place, at): (Place, usize),
-    started: &mut Vec<String>,
+    started: &mut Vec<(String, String)>,
 ) -> Result<Result<Reached, String>, Failure> {
     let control = place.control();
     let mut draw = Schedule::stream(run.swarm.seed, &format!("grants wait {at}"));
@@ -691,7 +701,7 @@ fn a_try(
             None => "no end",
         });
         if matches!(outcome, Some(WriteOutcome::Committed { .. })) {
-            started.push(start.actor.clone());
+            started.push((record.clone(), start.actor.clone()));
             fresh.push((record, start.actor));
         }
     }
@@ -729,7 +739,7 @@ fn a_try(
         .world()
         .elapsed_ms()
         .saturating_add(CUTS_MS[draw.choose(CUTS_MS.len())]);
-    run.sim.cut_connections((restarted, control_on), CutEnds::At(until));
+    run.sim.cut_connections((restarted, control_on), until);
     run.apply(Step::Crash(restarted))?;
     // The seed's schedule may bring it back first, as a supervisor does.
     if !nodes(run).contains(&restarted) {
@@ -766,7 +776,13 @@ fn a_try(
     let listened = run.judge.listened.take().unwrap_or_default();
     let looks = run.judge.watch.take().map(|watch| watch.looks).unwrap_or_default();
     let steps = steps_taken(run);
-    judged(run, ((restarted, control_on), &control, from), &sent, (&listened, &steps, &looks)).map(Ok)
+    judged(
+        run,
+        ((restarted, control_on), &control, from),
+        &sent,
+        (&listened, &steps, &looks),
+    )
+    .map(Ok)
 }
 
 /// The try judged, by what an observer saw of it: what it reached, or what broke.
@@ -780,7 +796,9 @@ fn judged(
     // held the control actor, or the control actor's start or run anywhere else.
     let opened = steps
         .iter()
-        .find(|(at, step)| *at > from && matches!(step, Step::NetOpen(opener, to) if (*opener, *to) == (restarted, held_on)))
+        .find(|(at, step)| {
+            *at > from && matches!(step, Step::NetOpen(opener, to) if (*opener, *to) == (restarted, held_on))
+        })
         .map(|(at, _)| *at);
     let moved = control_elsewhere(listened, (held_on, control), from);
     let could_hear = opened.unwrap_or(usize::MAX).min(moved.unwrap_or(usize::MAX));

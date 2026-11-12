@@ -53,8 +53,8 @@
 //!
 //! A look reads every log it read before, as it did, and judges only what is new: what it carries to the next is what
 //! later looks need. Each ask the client finished is read once, for its key, its move and the position its answer is a
-//! receipt at, while every ask read before is still there and the same (`HeardSoFar`); if one is not, every ask is read
-//! again. Each node's log of an actor keeps the rows a walk of it came to, with each record as those rows wrote it, so a
+//! receipt at, and when it was sent and its end heard: what the client heard is only ever added to, each ask as it
+//! finished (`HeardLog`), so an ask read once reads the same at every later look. Each node's log of an actor keeps the rows a walk of it came to, with each record as those rows wrote it, so a
 //! later look that reads those same rows first, their commits at positions that rose, goes on from past them: `door_holds`
 //! puts each commit it passes in `judged_at` at its position, judged or counted as one it can't judge, so each of theirs
 //! is the commit there that a walk from the first row would find and pass over, writing what it wrote. Any other log, and
@@ -63,9 +63,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
-use super::invariant::{
-    Broken, Heard, HeardSoFar, Invariant, Observed, Sees, Snapshot, SpecId, decoded_row, plain_move,
-};
+use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId, decoded_row, plain_move};
 
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::Action;
@@ -217,8 +215,8 @@ pub struct DoorHolds {
     /// Each node's log of an actor that a look could not read, with why: read again at every later look until it reads,
     /// and at the run's end it must have.
     unread: Mutex<BTreeMap<(u64, String), String>>,
-    /// Each ask the client has finished, in order, read once, and those asks as read.
-    asks: Mutex<(HeardSoFar, Vec<AskRead>)>,
+    /// Each ask the client has finished, in the order their ends were heard, read once.
+    asks: Mutex<Vec<AskRead>>,
     /// How far a walk of each node's log of an actor came (`Walked`).
     walked: Mutex<BTreeMap<(u64, String), Walked>>,
     /// Each node's log of an app's control actor, as last decoded.
@@ -263,16 +261,13 @@ impl DoorHolds {
     /// One look: each log each node holds, and each one a look could not read before, read now and judged where it reads.
     fn look(&self, seen: &dyn Sees) -> Result<(), String> {
         let poisoned = || "a check before this one panicked".to_owned();
-        // Each ask the client made, in order, read once: those it finished, and the one it is making now.
-        let mut kept = self.asks.lock().map_err(|_| poisoned())?;
-        let (read_so_far, asks) = &mut *kept;
+        // Each ask the client made, read once: those it finished, past those read before, and those it is making now.
+        let mut asks = self.asks.lock().map_err(|_| poisoned())?;
         let heard = seen.heard();
-        // Past the asks read before, if each is still there and the same; else from the first.
-        let from = read_so_far.read(heard).filter(|from| *from == asks.len()).unwrap_or(0);
-        asks.truncate(from);
+        let from = asks.len();
         asks.extend(heard.get(from..).unwrap_or_default().iter().map(AskRead::of));
-        let going = seen.asking().map(AskRead::of);
-        let every_ask = || asks.iter().chain(going.as_ref());
+        let going: Vec<AskRead> = seen.asking().iter().map(AskRead::of).collect();
+        let every_ask = || asks.iter().chain(&going);
         let mut judged = self.judged.lock().map_err(|_| poisoned())?;
         let mut unread = self.unread.lock().map_err(|_| poisoned())?;
         let mut walked = self.walked.lock().map_err(|_| poisoned())?;
@@ -342,15 +337,23 @@ impl DoorHolds {
             };
             // The move as the client first asked it under this key, and each key it first asked after it heard this
             // commit's receipt: the write was decided before that. With no receipt heard, no ask is known to be later.
+            // Many asks go on at once, so first is first sent, the receipt is the first heard of those told it, and
+            // after it is sent after its end was heard: an ask sent while it went on is not known to be later.
             let sent_as = |key: &str, position: u64| {
-                let request = every_ask().find_map(|ask| ask.request.as_ref().filter(|request| request.key == key))?;
-                let receipt =
-                    every_ask().position(|ask| ask.receipt == Some(position) && ask.key.as_deref() == Some(key));
-                let asked_after = receipt.map_or_else(BTreeSet::new, |at| {
-                    let upto = at.saturating_add(1);
-                    let asked_before: BTreeSet<&String> =
-                        every_ask().take(upto).filter_map(|ask| ask.key.as_ref()).collect();
-                    let after = every_ask().skip(upto).filter_map(|ask| ask.key.as_ref());
+                let under_it = every_ask().filter(|ask| ask.request.as_ref().is_some_and(|request| request.key == key));
+                let request = under_it.min_by_key(|ask| ask.sent_at)?.request.as_ref()?;
+                let receipt = every_ask()
+                    .filter(|ask| ask.receipt == Some(position) && ask.key.as_deref() == Some(key))
+                    .filter_map(|ask| ask.ended_at)
+                    .min();
+                let asked_after = receipt.map_or_else(BTreeSet::new, |ended| {
+                    let asked_before: BTreeSet<&String> = every_ask()
+                        .filter(|ask| ask.sent_at < ended)
+                        .filter_map(|ask| ask.key.as_ref())
+                        .collect();
+                    let after = every_ask()
+                        .filter(|ask| ask.sent_at > ended)
+                        .filter_map(|ask| ask.key.as_ref());
                     after.filter(|key| !asked_before.contains(key)).cloned().collect()
                 });
                 Some((request.clone(), asked_after))
@@ -446,6 +449,9 @@ struct AskRead {
     key: Option<String>,
     request: Option<MoveRequest>,
     receipt: Option<u64>,
+    /// When it was sent, and its end heard (`Heard::sent_at`, `Heard::ended_at`).
+    sent_at: usize,
+    ended_at: Option<usize>,
 }
 
 impl AskRead {
@@ -454,6 +460,8 @@ impl AskRead {
             key: key_of(&heard.body),
             request: heard.the_move(),
             receipt: receipt_at(heard),
+            sent_at: heard.sent_at,
+            ended_at: heard.ended_at,
         }
     }
 }
@@ -570,24 +578,29 @@ pub(super) const WINDOW_MS: u64 = GRANTS_ASK_AGAIN
     .saturating_add(ALLOWED_CLOCK_SKEW.value().0.saturating_mul(2));
 
 /// The length of the shortest prefix of the control log that holds every change of it the client heard committed
-/// before this ask was sent, or with a window, by more than it before.
+/// before an ask was sent at the moment `sent_at` (`Heard::sent_at`), or with a window, by more than it before.
 pub(super) fn heard_committed(
     heard: &[Heard],
     control: &str,
-    (at, sent_after, window): (usize, u64, Option<u64>),
-    ended_by: &[u64],
+    (sent_at, sent_after, window): (usize, u64, Option<u64>),
+    ended_by: &BTreeMap<u64, u64>,
 ) -> usize {
-    let before = heard.get(..at).unwrap_or_default();
-    let committed = before.iter().zip(ended_by).filter_map(|(one, &ended)| {
-        let Some(Event::Answered { reply, .. }) = &one.ended else {
-            return None;
-        };
-        let ControlReply::Committed { position } = ControlReply::from_bytes(reply).ok()? else {
-            return None;
-        };
-        let long_before = window.is_none_or(|window| sent_after.saturating_sub(ended) > window);
-        (one.actor == control && long_before).then_some(position)
-    });
+    // Each ask whose end was heard before this one was sent, and the time of the look that first saw it end.
+    let before = heard
+        .iter()
+        .filter(|one| one.ended_at.is_some_and(|ended| ended < sent_at));
+    let committed = before
+        .filter_map(|one| Some((one, *ended_by.get(&one.id)?)))
+        .filter_map(|(one, ended)| {
+            let Some(Event::Answered { reply, .. }) = &one.ended else {
+                return None;
+            };
+            let ControlReply::Committed { position } = ControlReply::from_bytes(reply).ok()? else {
+                return None;
+            };
+            let long_before = window.is_none_or(|window| sent_after.saturating_sub(ended) > window);
+            (one.actor == control && long_before).then_some(position)
+        });
     committed.max().map_or(0, |position| {
         usize::try_from(position).unwrap_or(usize::MAX).saturating_add(1)
     })
