@@ -1511,9 +1511,6 @@ pub struct Sim<M: MakesMachine> {
     exiting: BTreeSet<(u64, u64)>,
     /// The node whose exit is being taken now, so that its crash is no fault's harm.
     exiting_now: Option<u64>,
-    /// The harness's harm records, by place in its list, that an exit made: no fault did them, so no fault's landings,
-    /// no death in a node's own recovery and no late harm count them, as the roll's own stop is not counted.
-    exit_harms: BTreeSet<usize>,
     handlers: u64,
     nodes_that_ran: BTreeSet<u64>,
     /// What S-LOG-06's kit adds: the conditions turned on, and what the seam's node part has said.
@@ -1791,7 +1788,6 @@ impl<M: MakesMachine> Sim<M> {
             creep_wanted: None,
             exiting: BTreeSet::new(),
             exiting_now: None,
-            exit_harms: BTreeSet::new(),
             handlers: 0,
             nodes_that_ran: BTreeSet::new(),
             kit: conformance::Kit::new(seed),
@@ -2914,9 +2910,6 @@ impl<M: MakesMachine> Sim<M> {
     pub fn landed(&self) -> BTreeMap<FaultKind, Landings> {
         let mut landed = BTreeMap::<FaultKind, Landings>::new();
         for (at, record) in self.cluster.landed.iter().enumerate() {
-            if self.exit_harms.contains(&at) {
-                continue;
-            }
             let kind = if self.read_failures_drawn.contains(&at) {
                 Some(FaultKind::DiskReadsFail)
             } else {
@@ -2938,20 +2931,11 @@ impl<M: MakesMachine> Sim<M> {
         }
         landed
     }
-    /// How many of the harness's harm records came in a node's recovery, an exit's left out.
-    fn fired_in_recovery(&self) -> u64 {
-        let records = self.cluster.landed.iter().enumerate();
-        records
-            .filter(|(at, record)| record.recovering && !self.exit_harms.contains(at))
-            .count() as u64
-    }
     /// How many nodes died during their own recovery, which the harness saw happen.
     #[must_use]
     pub fn killed_in_own_recovery(&self) -> usize {
-        let records = self.cluster.landed.iter().enumerate();
-        records
-            .filter(|(at, record)| record.harm == Harm::KilledRecovering && !self.exit_harms.contains(at))
-            .count()
+        let records = self.cluster.landed.iter();
+        records.filter(|record| record.harm == Harm::KilledRecovering).count()
     }
     /// How much harm came in the last quarter of the run so far, which says that faults stayed on.
     #[must_use]
@@ -2961,9 +2945,7 @@ impl<M: MakesMachine> Sim<M> {
         // the kinds it always drew, and an asker that heard nothing by its limit. A drawn read failure's record, an answer
         // lost with its connection and the new kinds' landings count toward their own landings, not toward this.
         let records = self.cluster.landed.iter().enumerate();
-        let records = records.filter(|(at, record)| {
-            record.at_step >= from && !self.read_failures_drawn.contains(at) && !self.exit_harms.contains(at)
-        });
+        let records = records.filter(|(at, record)| record.at_step >= from && !self.read_failures_drawn.contains(at));
         let unheard = self
             .unheard_by_their_limit
             .iter()
@@ -3133,7 +3115,7 @@ impl<M: MakesMachine> Sim<M> {
             starts: &self.starts,
             programs: &self.programs,
             fired: &self.fired,
-            fired_in_recovery: self.fired_in_recovery(),
+            fired_in_recovery: self.cluster.landed.iter().filter(|record| record.recovering).count() as u64,
             disks_damaged: &self.disks_damaged,
             reads_failing: &self.reads_failing,
             seam: self.options.seam,
@@ -4464,8 +4446,10 @@ impl<M: MakesMachine> Sim<M> {
         self.note_damage(&seen).map_err(|message| self.failure(message))?;
         self.note_refusals();
         if rolls_own {
+            // An exit's crash is its process's own end, so the harness's records of it, the last on its list, go: no
+            // reader of harm, `fired` included, counts them.
             if self.exiting_now.is_some() {
-                self.exit_harms.extend(harms_before..self.cluster.landed.len());
+                self.cluster.landed.truncate(harms_before);
             }
             self.landed_seen = self.cluster.landed.len();
         }
@@ -4770,7 +4754,7 @@ impl<M: MakesMachine> Sim<M> {
             starts: &self.starts,
             programs: &self.programs,
             fired: &self.fired,
-            fired_in_recovery: self.fired_in_recovery(),
+            fired_in_recovery: self.cluster.landed.iter().filter(|record| record.recovering).count() as u64,
             disks_damaged: &self.disks_damaged,
             reads_failing: &self.reads_failing,
             seam: self.options.seam,
