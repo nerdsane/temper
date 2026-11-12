@@ -273,6 +273,83 @@ const COUNTER: Table = Table {
     ],
 };
 
+/// The guarded counter's moves a person's kind decides alone: its stop takes the role `stopper`, which is a grant.
+const GUARDED_MOVES: &[&str] = &["start", "bump"];
+/// The guarded counter's first statement, in `scenarios/suite/apps/guarded.qnt`'s module `guarded`.
+const GUARDED_STATEMENT: &str =
+    "guarded's first statement: Permit CallerPerson MovesOf Counter [start, bump] when Always";
+
+/// The guarded counter (`scenarios/suite/apps/guarded.qnt`), which only a written schedule loads. It has no row for a
+/// stop, whoever asks: its policy permits one only to a holder of the role `stopper`, which a grant on the app's control
+/// actor's log gives, and the schedule that loads it asks none, so a stop asked of it is no row's and fails closed.
+const GUARDED: Table = Table {
+    name: "guarded",
+    loaded: apps::guarded,
+    rows: &[
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Any,
+            actions: GUARDED_MOVES,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: GUARDED_STATEMENT,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Any,
+            actions: GUARDED_MOVES,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_AGENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Any,
+            actions: GUARDED_MOVES,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_APP,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Any,
+            actions: GUARDED_MOVES,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_PLATFORM,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Any,
+            actions: GUARDED_MOVES,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_ONE,
+        },
+    ],
+    passes: &[
+        Passes {
+            actions: GUARDED_MOVES,
+            by: PassBy::Kind(CallerKind::Person),
+            on_condition: false,
+        },
+        Passes {
+            actions: &["stop"],
+            by: PassBy::Role("stopper"),
+            on_condition: false,
+        },
+    ],
+    guards: &[
+        ("start", "A count starts at zero or more."),
+        ("bump", "A bump adds something."),
+    ],
+};
+
 /// The relay's desk's moves, and its runner's.
 const DESK_MOVES: &[&str] = &["open_desk", "take"];
 const RUNNER_MOVES: &[&str] = &["send_run", "run_landed", "run_turned"];
@@ -703,7 +780,7 @@ const LEDGER: Table = Table {
 };
 
 /// Every fixture bundle's table.
-const TABLES: [&Table; 4] = [&COUNTER, &RELAY, &PAGER, &LEDGER];
+const TABLES: [&Table; 5] = [&COUNTER, &RELAY, &PAGER, &LEDGER, &GUARDED];
 
 /// A table, with the bundle the storm loads it as.
 struct Bundle {

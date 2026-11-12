@@ -52,6 +52,10 @@ pub fn settle(run: &mut Run) -> Result<(), Failure> {
     let bound = bound_ms(run);
     let stopping = run.sim.world().elapsed_ms();
     run.sim.quiet(&mut run.judge)?;
+    // What a written schedule left in flight at the nodes' fronts goes on to its end through them, the faults stopped,
+    // before anything here asks or waits: the steps above take none of the fronts' turns. A storm has drained its own
+    // (`Run::storm`), so it has none here. Its time counts in the faults' own end.
+    run.drain()?;
     if run.sim.world().elapsed_ms() > stopping.saturating_add(bound) {
         return Err(broke(run, format!("the faults' own end took longer than {bound} ms")));
     }
@@ -59,6 +63,16 @@ pub fn settle(run: &mut Run) -> Result<(), Failure> {
         return Err(broke(
             run,
             "the storm asked no actor, so its quiet phase has nothing to hold".to_owned(),
+        ));
+    }
+    // Every wait below passes the run's own time, which turns no front: nothing may be in flight at one.
+    if run.front.in_flight() > 0 {
+        return Err(broke(
+            run,
+            format!(
+                "{} requests were in flight at the fronts as the quiet phase's waits began",
+                run.front.in_flight()
+            ),
         ));
     }
     within(

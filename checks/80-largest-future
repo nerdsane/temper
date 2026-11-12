@@ -10,6 +10,6 @@ program="${CARGO_TARGET_DIR:-target}/budgets/budgets"
 mkdir -p "$(dirname "$program")"
 rustc --edition 2024 -C opt-level=2 -C debug-assertions=on --cap-lints allow -o "$program" tools/temper-v2/src/budgets.rs || exit 2
 # It cleans v2's crates so that the compiler reports on them. In a build directory of its own, that
-# leaves the next gate's build its incremental state, which took 80 s off 10-build.
+# leaves the background checks' next build its incremental state, which took 80 s off 10-build.
 export CARGO_TARGET_DIR="$(cd "$(dirname "$program")" && pwd)/build"
 exec "$program" largest-future

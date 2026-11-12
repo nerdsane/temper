@@ -8,7 +8,7 @@
 # `checks/85-quint-models-on-tlc --larger`.
 #
 # TLC reads the compiled TLA+ module, not the Quint text. Quint 0.33's `quint compile --target tlaplus` runs Apalache 0.62.1, which
-# it fetches from GitHub on first use, and the gate's machines build offline and mostly don't have it. So the compiled modules are
+# it fetches from GitHub on first use, and the background checks' machines build offline and mostly don't have it. So the compiled modules are
 # checked in under models/kernel/quint/tla, with the two modules they extend, Apalache and Variants, from that Apalache's jar, and
 # compiled.txt there names the sha256 of each Quint file and each module: a Quint file changed with no compile after it fails here.
 # Where the pinned Quint and that Apalache are both on the machine, each model is compiled again here, with no network but a
@@ -22,7 +22,7 @@
 # for a holder at epoch 3 or later finds nothing at the default size, whose epoch stops at 3, and breaks
 # an_answered_commit_survives_every_later_restore at STEALS=2, which reaches epoch 4.
 #
-# Decision 116 keeps the per-commit gate light: a check whose inputs a commit didn't change keeps its last answer. So, as
+# Decision 116 keeps the background checks' after-each-landing part light: a check whose inputs a commit didn't change keeps its last answer. So, as
 # checks/77 does, a pass is kept under the hash of what it read: this file, results.txt, the Quint text and the modules under
 # tla/, the TLC on PATH and the jar it runs, and whether a compiler was here to compare with. A commit that changes none of those
 # runs no TLC and passes on that; one that changes any runs all of results.txt again. --larger keeps nothing.

@@ -3,7 +3,7 @@
 # twice to one trace, and the scenarios listed and the covers lines declared must agree. Only a scenario that never
 # passed on main may fail, on the seed its RED.md names, and it counts for nothing. A scenarios binary byte for byte the
 # same as one that already passed on these seeds takes that answer, since one binary and one seed give one trace. Every
-# scenario on 200 seeds, and new seeds past them, run without stopping on main's newest commit on the gate's
+# scenario on 200 seeds, and new seeds past them, run without stopping on main's newest commit on the background checks'
 # continuous machine, which names each red seed with its commit. Sesh, decision 138: "per code commit, `60-dst` runs
 # every scenario at 3 seeds, one of them run twice to compare", in place of decisions 115 and 116's 20 seeds twice.
 # checks/dst-seeds stays the count a plant's scenario runs on.
