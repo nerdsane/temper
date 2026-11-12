@@ -2,8 +2,8 @@
 # Every fact about an app enters through its actors' logs, in one versioned schema, and everything else is a
 # read model or one of the stores the entry lists. From the compiler: nothing in a core or kernel crate writes
 # an actor's rows but the commit line and the read models' one line, which stores what folding a commit gives,
-# no second journal among them, and only admission's verdict store and its solvers' scratch write a file. From
-# the real machine, on an app the real loader admits:
+# no second journal among them, and only admission's verdict store, its solvers' scratch and its module step's
+# scratch write a file. From the real machine, on an app the real loader admits:
 # every row is a commit in that schema or what folding the log gives, a row of another version is refused, and
 # a move that changes the key table, the vault or the blob bytes is one commit that names the key or the hash.
 # From the real key table: one object per key under the cluster's prefix, wrapped by the root key or a plugin,

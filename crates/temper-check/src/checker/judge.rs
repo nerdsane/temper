@@ -1,7 +1,3 @@
-//! What a proof has shown so far, with what each command does to it (C-12, S-VERIFY-03). The rest of a run reads text
-//! and works out what a rule concludes, and what is here is what `checkCommand` in `Checker/Proof.lean` does with that,
-//! on Lean's state, which a ghost field holds beside the run's.
-
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -25,9 +21,6 @@ use super::steps::{Scope, names_are_ordered};
 use temper_step::terms::*;
 @*/
 
-/// What a proof has shown so far, with what each command does to it. The rest of a run reads text and works out
-/// what a rule concludes. What is here is what `checkCommand` in `Checker/Proof.lean` does with that, and
-/// `Judge::mirrors` holds the two together.
 pub(super) struct Judge<'t, 'l> {
     pub(super) terms: &'l mut Terms,
     pub(super) facts: BTreeSet<TermId>,
@@ -365,7 +358,6 @@ impl<'t, 'l> Judge<'t, 'l> {
 @*/
 
 impl<'t, 'l> Judge<'t, 'l> {
-    /// A proof at its start, over a question's facts.
     pub(super) fn starting(terms: &'l mut Terms, facts: BTreeSet<TermId>) -> Self /*@ named fresh @*/
     /*@
         requires
@@ -389,7 +381,6 @@ impl<'t, 'l> Judge<'t, 'l> {
         }
     }
 
-    /// Records a step's conclusion under its name, in the innermost scope open.
     pub(super) fn conclude(&mut self, name: &'t str, concluded: TermId) -> Result<(), Why> /*@ named done @*/
     /*@
         requires
@@ -538,7 +529,6 @@ impl<'t, 'l> Judge<'t, 'l> {
         Ok(())
     }
 
-    /// What this visible step concluded.
     pub(super) fn premise(&self, name: &'t str) -> Result<TermId, Why> /*@ named found @*/
     /*@
         requires
@@ -554,7 +544,6 @@ impl<'t, 'l> Judge<'t, 'l> {
         }
     }
 
-    /// `assume`: only what is one of the question's facts.
     pub(super) fn take_fact(&mut self, name: &'t str, fact: TermId) -> Result<(), Why> /*@ named done @*/
     /*@
         requires
@@ -582,7 +571,6 @@ impl<'t, 'l> Judge<'t, 'l> {
         self.conclude(name, fact)
     }
 
-    /// `suppose`: opens a scope, and the supposed term is its first step.
     pub(super) fn suppose(&mut self, name: &'t str, supposed: TermId) -> Result<(), Why> /*@ named done @*/
     /*@
         requires
@@ -690,7 +678,6 @@ impl<'t, 'l> Judge<'t, 'l> {
         Ok(())
     }
 
-    /// `discharge`: closes the innermost scope. What it held is gone, and what it showed is now conditional.
     pub(super) fn discharge(&mut self, name: &'t str, premise: &'t str) -> Result<(), Why> /*@ named done @*/
     /*@
         requires
@@ -798,7 +785,6 @@ impl<'t, 'l> Judge<'t, 'l> {
         self.conclude(name, implication)
     }
 
-    /// What each of these visible steps concluded.
     pub(super) fn premises(&self, names: &[&'t str]) -> Result<Vec<TermId>, Why> /*@ named found @*/
     /*@
         requires
@@ -860,7 +846,6 @@ impl<'t, 'l> Judge<'t, 'l> {
         Ok(concluded)
     }
 
-    /// What this row, written by hand, concludes on what a step gives, if it is a formula.
     pub(super) fn by_computed(
         &mut self,
         rule: Computed,
@@ -921,14 +906,12 @@ impl<'t, 'l> Judge<'t, 'l> {
                 lemmas@.map_values(|facts: Vec<TermId>| before.trees_of(facts@)), before.trees_of(given_premises@), given_args@, arg_trees(*before.terms, given_args@));
         }
         @*/
-        // What a rule gives that is no formula is no conclusion, as Lean's checker has it.
         if self.terms.sort_of(concluded)? != BOOL {
             return Err(Why::Term(TermError::IllSorted));
         }
         Ok(concluded)
     }
 
-    /// What this row of data concludes on what a step gives, if it is a formula.
     pub(super) fn by_row<'r>(
         &mut self,
         var_sexps: &[Sexp<'r>],
@@ -981,7 +964,6 @@ impl<'t, 'l> Judge<'t, 'l> {
         Ok(concluded)
     }
 
-    /// The token a proof earns, if it has ended as a proof must.
     pub(super) fn earned(&self, names_this_obligation: bool) -> Option<ProofAccepted> /*@ named token @*/
     /*@
         requires

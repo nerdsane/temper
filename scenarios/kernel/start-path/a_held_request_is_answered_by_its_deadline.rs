@@ -11,7 +11,6 @@
 //! This runs the listener a node runs, `temper_io::listen::take_connections`, on the simulator's connections and clock.
 //! What a caller sends is read by the API's own framing, in pieces of the sizes the seed picks, and the callers come at
 //! times the seed picks.
-use std::sync::Arc;
 
 use crate::Ending;
 use temper_api::http::{Framing, busy, frame, framed, not_ready};
@@ -64,7 +63,7 @@ fn shown(heard: &[u8]) -> String {
 }
 
 fn script(seed: u64, said: &mut Vec<u8>) -> Result<(), String> {
-    let (mut door, ready) = Doorway::before_ready(seed, busy(), not_ready(), Arc::new(reading));
+    let (mut door, ready) = Doorway::before_ready(seed, busy(), not_ready(), reading);
     let within = REQUEST_READ_WITHIN.value().0;
     let mut when = Schedule::stream(seed, "callers come");
     let comes: Vec<u64> = (0..CALLERS)
