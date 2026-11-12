@@ -354,13 +354,20 @@ impl Run {
         self.pending.push(Pending { is, key });
     }
 
-    /// The first request of the install path not yet gone through that `this` takes, tried; with none, a step of the
-    /// seed's own schedule.
+    /// The first request of the install path not yet gone through that `this` takes, tried, and put at the back if it
+    /// did not go through; with none, a step of the seed's own schedule.
     fn install_next(&mut self, this: impl Fn(Install) -> bool) -> Result<(), Failure> {
-        match self.pending.iter().position(|pending| this(pending.is)) {
-            Some(at) => self.install(at).map(drop),
-            None => self.steps(1),
+        let Some(at) = self.pending.iter().position(|pending| this(pending.is)) else {
+            return self.steps(1);
+        };
+        // One that did not go through goes to the back, under its key, so the next step's try is another's: one request
+        // a fault keeps failing does not keep the rest of the install path from being tried (seeds 13, 16, 24, 41, 54
+        // and 59 at ea61b45a2, each of which retried its first pending request alone).
+        if !self.install(at)? && at < self.pending.len() {
+            let tried = self.pending.remove(at);
+            self.pending.push(tried);
         }
+        Ok(())
     }
 
     /// One request of the install path, by its tries at a node's front under its key (`at_a_door`), and what it made if
