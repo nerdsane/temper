@@ -14,12 +14,16 @@
 //! takes (front.rs), until as many are in flight as the seed drew, and what is still in flight at the storm's end goes
 //! on to its end before anything looks at what the storm left. Every invariant (`invariant::every`) is checked after
 //! every transition of the run, whatever took it.
+use core::net::{IpAddr, Ipv4Addr};
 use std::collections::BTreeMap;
 
 use temper_ir::kinds::App;
 use temper_kernel::commit::MoveReply;
 use temper_kernel::platform::PlatformMachine;
-use temper_sim::{BundleStore, Event, Failure, Options, Request, Scenario, Schedule, Sim, Step, World};
+use temper_sim::outside::Outside;
+use temper_sim::{
+    BundleStore, Event, Failure, ModulesStore, Options, OutsideWork, Request, Scenario, Schedule, Sim, Step, World,
+};
 
 use super::apps::{self, Loaded, Place};
 use super::caller::{Claims, Issuer};
@@ -61,6 +65,11 @@ const ONE_IN: usize = 4;
 const COUNTER_SET: &str = "Counter";
 const DESK_SET: &str = "Desk";
 const RUNNER_SET: &str = "Runner";
+/// The pager's record type.
+const PAGE_SET: &str = "Page";
+/// Where the pager's one destination answers, in the run's one outside world: keeper.declared.example, as pager.qnt
+/// declares it.
+const KEEPER: (&str, [u8; 4]) = ("keeper.declared.example", [93, 184, 216, 60]);
 
 /// The kinds of step a storm draws from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,6 +119,7 @@ pub struct Swarm {
 pub struct Tenant {
     pub counter: Option<Place>,
     pub relay: Option<Place>,
+    pub pager: Option<Place>,
 }
 
 impl Swarm {
@@ -353,7 +363,10 @@ struct Pending {
 /// The audience a tenant's people's credentials are for.
 const AUDIENCE: &str = "records";
 /// The apps the storm makes in each tenant, by readable name.
-const APP_NAMES: [&str; 2] = ["counter", "relay"];
+const APP_NAMES: [&str; 3] = ["counter", "relay", "pager"];
+/// The pager, among `APP_NAMES`: each tenant's requests to make and deploy it go after the counter's and the relay's,
+/// so the start's first pass at the install path tries those two first, as it did before the pager.
+const PAGER: usize = 2;
 
 impl Judge {
     /// The run is over: every invariant's last look, at what an observer saw of it once its quiet phase was over, with
@@ -428,6 +441,10 @@ pub struct Run {
     /// Each of the storm's moves begun and left in flight at the fronts (`begin`), by its caller's number, with where its
     /// first try went.
     flying: Vec<(u64, Request, To)>,
+    /// Each made tenant whose pager is to be made once the start's first pass at the install path is over.
+    pagers_after_the_first_pass: Vec<usize>,
+    /// Whether the start's first pass at the install path is over.
+    first_pass_over: bool,
 }
 
 impl Run {
@@ -443,6 +460,7 @@ impl Run {
         let swarm = Swarm::of(seed);
         let refused = |why: String| Ending::failed(String::new(), why);
         let (counter, relay) = (apps::counter().map_err(refused)?, apps::relay().map_err(refused)?);
+        let pager = apps::pager().map_err(refused)?;
         let (more_names, more): (Vec<&'static str>, Vec<Loaded>) = more.into_iter().unzip();
         // Every node is configured with the platform's issuer, and its own start records it (S-CLUSTER-02).
         let platform = Issuer::drawn(seed, "https://operator.example/", 1);
@@ -460,10 +478,16 @@ impl Run {
             at: at.clone(),
             read: apps::stored,
         };
+        // The run's one outside world, under the seed's faults: the pager's destination answers there, and an app a node
+        // finds in its store reaches its own declared doors in it, as a real node's outside work does.
+        let world = Outside::new(seed);
+        let (keeper, [a, b, c, d]) = KEEPER;
+        world.name(keeper, vec![vec![IpAddr::V4(Ipv4Addr::new(a, b, c, d))]]);
         let options = Options {
             nodes: swarm.nodes.clone(),
             operator,
             store: Some(store),
+            outside: Some(OutsideWork { world, doors: vec![] }),
             ..Options::weighted_for_a_storm(seed)
         };
         let mut judge = Judge {
@@ -474,7 +498,7 @@ impl Run {
             moments: 0,
             sent_from: BTreeMap::new(),
             actors: vec![],
-            apps: [&counter, &relay]
+            apps: [&counter, &relay, &pager]
                 .into_iter()
                 .chain(&more)
                 .map(|loaded| (loaded.hash.clone(), loaded.app.clone()))
@@ -486,8 +510,13 @@ impl Run {
             listened: None,
             watch: None,
         };
-        let sim = Sim::<PlatformMachine>::start(seed, options, &mut judge)
+        let mut sim = Sim::<PlatformMachine>::start(seed, options, &mut judge)
             .map_err(|failure| Ending::failed(failure.trace, failure.message))?;
+        // A node's outside work reads a found app's modules from the storm's store, as serve's reads its `--stores`.
+        sim.reading_modules_in(ModulesStore {
+            read_modules: apps::modules_named,
+            read_artefact: apps::beside,
+        });
         let mut run = Self {
             sim,
             judge,
@@ -500,13 +529,15 @@ impl Run {
             places: vec![],
             more: vec![None; more.len()],
             more_names,
-            fixtures: [counter, relay].into_iter().chain(more).collect(),
+            fixtures: [counter, relay, pager].into_iter().chain(more).collect(),
             pending: vec![],
             callers: vec![],
             install_requests: 0,
             installs_through: 0,
             last_install_heard: None,
             flying: vec![],
+            pagers_after_the_first_pass: vec![],
+            first_pass_over: false,
             swarm,
         };
         for _ in 0..run.swarm.tenants {
@@ -521,8 +552,21 @@ impl Run {
     /// of the storm's tenants and binds its issuer, and one of that tenant's people makes each of the storm's apps in it
     /// and proposes its bundle. What a fault keeps from going through stays to be drawn again (`Kind::Install`,
     /// `Kind::Deploy`), and the storm goes on with what was made.
+    /// Each made tenant's pager comes after that pass, at the back of what the install path still has to send: a second
+    /// loop tries each of its requests once, its App and the Deploy that App's going through brings, as the first pass
+    /// tries the others, so the install path takes two requests a tenant more and the counter's and relay's come first,
+    /// as they did before it.
     fn found(&mut self) -> Result<(), Failure> {
         let mut at = 0;
+        while at < self.pending.len() {
+            if !self.install(at)? {
+                at = at.saturating_add(1);
+            }
+        }
+        self.first_pass_over = true;
+        for tenant in std::mem::take(&mut self.pagers_after_the_first_pass) {
+            self.pending_install(Install::App(tenant, PAGER));
+        }
         while at < self.pending.len() {
             if !self.install(at)? {
                 at = at.saturating_add(1);
@@ -641,8 +685,13 @@ impl Run {
             Install::Issuer(tenant) => {
                 // The first tenant made installs a written schedule's own apps too.
                 let more = if tenant == 0 { self.more_names.len() } else { 0 };
-                for app in 0..APP_NAMES.len().saturating_add(more) {
+                for app in (0..APP_NAMES.len().saturating_add(more)).filter(|app| *app != PAGER) {
                     self.pending_install(Install::App(tenant, app));
+                }
+                if self.first_pass_over {
+                    self.pending_install(Install::App(tenant, PAGER));
+                } else {
+                    self.pagers_after_the_first_pass.push(tenant);
                 }
             }
             Install::App(tenant, app) => {
@@ -668,20 +717,22 @@ impl Run {
                 let at = self.places.iter().position(|one| {
                     one.counter
                         .or(one.relay)
+                        .or(one.pager)
                         .is_some_and(|known| known.tenant == place.tenant)
                 });
                 let at = at.unwrap_or_else(|| {
                     self.places.push(Tenant {
                         counter: None,
                         relay: None,
+                        pager: None,
                     });
                     self.places.len().saturating_sub(1)
                 });
                 if let (Some(installed), Some(fixture)) = (self.places.get_mut(at), self.fixtures.get(app)) {
-                    if app == 0 {
-                        installed.counter = Some(place);
-                    } else {
-                        installed.relay = Some(place);
+                    match app {
+                        0 => installed.counter = Some(place),
+                        PAGER => installed.pager = Some(place),
+                        _ => installed.relay = Some(place),
                     }
                     self.judge.served.push((place.control(), fixture.hash.clone()));
                 }
@@ -902,7 +953,7 @@ impl Run {
         let place = self
             .places
             .iter()
-            .flat_map(|tenant| [tenant.counter, tenant.relay])
+            .flat_map(|tenant| [tenant.counter, tenant.relay, tenant.pager])
             .chain(self.more.iter().copied())
             .flatten()
             .find(|place| request.actor.starts_with(&place.actor("")));
@@ -1205,7 +1256,7 @@ impl Run {
     fn installed(&self) -> bool {
         self.places
             .iter()
-            .any(|tenant| tenant.counter.is_some() || tenant.relay.is_some())
+            .any(|tenant| tenant.counter.is_some() || tenant.relay.is_some() || tenant.pager.is_some())
     }
 
     /// Whether a counter is installed through the front.
@@ -1271,11 +1322,12 @@ impl Run {
         } else {
             CallerKind::Person
         };
-        let principal = apps::caller(tenant.counter.or(tenant.relay)?.tenant, kind);
+        let principal = apps::caller(tenant.counter.or(tenant.relay).or(tenant.pager)?.tenant, kind);
         // A caller asks a move of an app its tenant has installed.
         let moves: Vec<usize> = [
             (tenant.counter, [0, 1, 2].as_slice()),
             (tenant.relay, [3, 4].as_slice()),
+            (tenant.pager, [5, 6].as_slice()),
         ]
         .iter()
         .filter(|(app, _)| app.is_some())
@@ -1296,6 +1348,14 @@ impl Run {
             ),
             2 => (tenant.counter?, COUNTER_SET, "stop", vec![]),
             3 => (tenant.relay?, DESK_SET, "open_desk", vec![]),
+            // A page asks the pager's calling module's run, and asks it again once that has ended.
+            5 => (
+                tenant.pager?,
+                PAGE_SET,
+                "ask",
+                vec![("path".to_owned(), apps::text(&format!("page-{record}")))],
+            ),
+            6 => (tenant.pager?, PAGE_SET, "ask_again", vec![]),
             _ => {
                 // A runner's desk is one of its own app's, or now and then another tenant's, by its whole name.
                 let desk = format!("r{}", self.draw.choose(self.swarm.records.max(1)));

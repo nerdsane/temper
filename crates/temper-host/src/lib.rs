@@ -25,10 +25,12 @@ use temper_kernel::start::{BundleUnreadable, StartFailure, StartRead, StoreSaid,
 use temper_step::TransitionTable;
 use temperd_execution::FailureKind;
 
+use crate::modules::FoundBundles;
 use crate::pointers::board_key;
 use crate::scope::{name_under, running_scope};
 
 pub mod grants;
+pub mod modules;
 pub mod node_task;
 pub mod pointers;
 pub mod program;
@@ -96,6 +98,7 @@ pub struct Given {
     bundles: NodeBundles,
     store: Option<BundleStore>,
     grants: Option<Box<dyn FollowsGrants>>,
+    found: Option<FoundBundles>,
 }
 
 impl From<NodeBundles> for Given {
@@ -104,6 +107,7 @@ impl From<NodeBundles> for Given {
             bundles,
             store: None,
             grants: None,
+            found: None,
         }
     }
 }
@@ -127,16 +131,29 @@ impl Given {
         self.grants = Some(grants);
         self
     }
+
+    /// From here on each bundle a machine of an app finds in that store is kept here, for this life's outside work to
+    /// start that app's work by (DST findings 184).
+    #[must_use]
+    pub fn keeping_what_it_finds_in(mut self, found: FoundBundles) -> Self {
+        self.found = Some(found);
+        self
+    }
 }
 
-/// The table in this store of this bundle of this app, if it holds one, or why what it holds is none.
+/// The table in this store of this bundle of this app, if it holds one, or why what it holds is none. A bundle it holds is
+/// kept as found, whether or not it reads.
 fn table_in(
     store: Option<&BundleStore>,
+    found: Option<&FoundBundles>,
     app: &ScopeHandle<AppScope>,
     bundle: &str,
 ) -> Option<Result<TransitionTable, BundleUnreadable>> {
     let store = store?;
     let stored = (store.read)(&store.at, app, bundle)?;
+    if let Some(found) = found {
+        found.found(app, bundle);
+    }
     Some(table_of_stored(&stored))
 }
 
@@ -151,7 +168,7 @@ impl FindsTables for Given {
 
     fn table_of(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Result<TransitionTable, BundleUnreadable>> {
         let held = self.bundles.table_held(app, bundle);
-        held.or_else(|| table_in(self.store.as_ref(), app, bundle))
+        held.or_else(|| table_in(self.store.as_ref(), self.found.as_ref(), app, bundle))
     }
 
     fn grants_of(&self, app: &ScopeHandle<AppScope>, wants: bool) -> Option<Option<AdoptedGrants>> {

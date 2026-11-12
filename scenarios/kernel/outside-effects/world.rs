@@ -905,6 +905,7 @@ impl Run {
         }
         let mut ledger = Ledger::new(outside);
         let options = Options {
+            seam: true,
             outside: Some(OutsideWork {
                 world: outside.clone(),
                 doors: doors(),

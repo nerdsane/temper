@@ -111,12 +111,12 @@ impl AppSource for GitDirectory {
 fn main() -> ExitCode {
     let args = arguments();
     let [locator, version, path] = args.as_slice() else {
-        say(&format!("source: {USAGE}"));
-        return ExitCode::from(2);
+        say(&format!("source: will not run: {USAGE}"));
+        return ExitCode::FAILURE;
     };
     let Some((_, git)) = find_on_path(PROGRAM) else {
-        say("source: not resolved: there is no git on the search path");
-        return ExitCode::from(2);
+        say("source: will not run: there is no git on the search path");
+        return ExitCode::FAILURE;
     };
     let asked = SourceRef {
         locator: locator.clone(),
