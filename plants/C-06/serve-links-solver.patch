@@ -1,4 +1,5 @@
 check: 41-crate-graph
+line: temper-serve links temper-admission; serving links no solver or verifier
 why: the serving binary links admission, which runs the solvers.
 
 diff --git a/crates/temper-serve/Cargo.toml b/crates/temper-serve/Cargo.toml
