@@ -20,7 +20,8 @@ use crate::push;
 use crate::source::{attributes, is_plain_name, scan, source_files};
 use crate::structure;
 use crate::{
-    Record, Result, all_records, cargo, check_scripts, git, git_opt, git_paths, is_ancestor, is_executable, repo_root,
+    Record, Result, all_records, cargo, check_scripts, git, git_opt, git_paths, git_raw, is_ancestor, is_executable,
+    repo_root,
 };
 
 pub const ROUTES: [&str; 6] = ["proven", "runtime", "dst", "qa", "structure", "budget"];
@@ -539,13 +540,176 @@ pub fn check_cmd() -> Result<bool> {
         println!(
             "ledger-check: ok ({} IDs, {} covers lines, {} cases of the rules of red, {sample_cases} of a sample, \
              {suite_cases} of the suite's invariants, {plant_cases} of the plant runner's, {invariant_cases} of dst's \
-             list of invariants, {list_cases} of push's lists, {approval_cases} of push's approvals)",
+             lists, {list_cases} of push's lists, {approval_cases} of push's approvals)",
             ids.len(),
             decls.len(),
             red_cases.ran
         );
     }
     Ok(broken.is_empty())
+}
+
+/// Whether a list lost and changed no line, and each run of lines it gained is whole declarations in their place, for
+/// push and the rules of red. In `main.rs` a unit's `#[path = "../../../scenarios/<area>[/<unit>]/mod.rs"]` over its
+/// `mod <name>;`, and its `.chain(<name>::SCENARIOS)` in the list. In another `mod.rs` a `mod` or `pub mod`, alone or
+/// under a `#[path]` in its folder, and its `Entry { name: "<name>", run: <name>::run }` in its `SCENARIOS`. A module
+/// line sits at the line's start beside the others and under no attribute, so none is split, re-aimed or put in a
+/// body. A judging list (push's `LISTS_THAT_JUDGE`) gains nothing. A new module may still add methods to the crate's
+/// types, as a new file always could; a name listed twice is refused by `temper-v2 dst` (`listed_twice`).
+pub fn adds_only_declarations(root: &Path, path: &str, from: &str, to: &str) -> bool {
+    let main = path == SCENARIO_MAIN;
+    let list = path.ends_with("/mod.rs") && !push::LISTS_THAT_JUDGE.contains(&path);
+    // A file git reads as binary has no lines in a diff, and `only_adds_lines` refuses it.
+    if !(main || list) || !only_adds_lines(root, path, from, to) {
+        return false;
+    }
+    let literal = format!(":(literal){path}");
+    let (Ok(diff), Ok(text)) = (
+        git(root, &["diff", "-U0", "--no-renames", from, to, "--", &literal]),
+        git_raw(root, &["show", &format!("{to}:{path}")]),
+    ) else {
+        return false;
+    };
+    let lines: Vec<&str> = text.lines().collect();
+    let runs: Option<Vec<(usize, usize)>> = diff
+        .lines()
+        .filter_map(|line| line.strip_prefix("@@ "))
+        .map(added_run)
+        .collect();
+    let Some(runs) = runs.filter(|runs| !runs.is_empty()) else {
+        return false;
+    };
+    let gained = |&(start, count): &(usize, usize)| lines.get(start..start.checked_add(count)?);
+    let Some(gained) = runs.iter().map(gained).collect::<Option<Vec<_>>>() else {
+        return false;
+    };
+    let declared: Vec<&str> = gained
+        .iter()
+        .flat_map(|run| modules_declared(main, run).unwrap_or_default())
+        .collect();
+    runs.iter().zip(&gained).all(|(&(start, count), run)| {
+        // The lines above and below the run in the file as it now stands.
+        let above = start.checked_sub(1).and_then(|i| lines.get(i)).copied();
+        let below = lines.get(start.saturating_add(count)).copied();
+        let among_modules = above.is_some_and(|line| module_named(line).is_some())
+            || below.is_some_and(|line| module_named(line).is_some() || line.starts_with("#[path = \""));
+        let under_an_attribute = above.is_some_and(|line| line.trim_start().starts_with("#["));
+        let declares = modules_declared(main, run).is_some() && among_modules && !under_an_attribute;
+        let lists = if main {
+            let joins = above.is_some_and(chains_a_list) || below.is_some_and(chains_a_list);
+            joins
+                && run
+                    .iter()
+                    .all(|line| chained(line).is_some_and(|name| declared.contains(&name)))
+        } else {
+            in_the_scenarios(&lines, start, below)
+                && entries_named(run).is_some_and(|names| names.iter().all(|name| declared.contains(name)))
+        };
+        declares || lists
+    })
+}
+
+/// A file whose lines decide what runs or how it is judged: the crate's `main.rs` and push's `LISTS_THAT_JUDGE`.
+fn judges(path: &str) -> bool {
+    path == SCENARIO_MAIN || push::LISTS_THAT_JUDGE.contains(&path)
+}
+
+/// A hunk's header, `-<a>,0 +<c>[,<d>] @@`: where its added lines start in the later file, from 0, and how many.
+fn added_run(header: &str) -> Option<(usize, usize)> {
+    let later = header.split(' ').nth(1)?.strip_prefix('+')?;
+    let (start, count) = later.split_once(',').unwrap_or((later, "1"));
+    let (start, count): (usize, usize) = (start.parse().ok()?, count.parse().ok()?);
+    Some((start.checked_sub(1)?, count))
+}
+
+/// The module a line at the line's start declares from a file: `mod <name>;` or `pub mod <name>;`.
+fn module_named(line: &str) -> Option<&str> {
+    let rest = line.strip_prefix("pub mod ").or_else(|| line.strip_prefix("mod "))?;
+    let name = rest.strip_suffix(';')?;
+    let plain = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    plain.then_some(name)
+}
+
+/// The names a run of lines declares, if it is only whole module declarations: in `main.rs` each a unit's `#[path]`
+/// over its `mod`, and in any other list a `mod` alone or under a `#[path]` that stays in the list's folder.
+fn modules_declared<'a>(main: bool, run: &[&'a str]) -> Option<Vec<&'a str>> {
+    let mut names = Vec::new();
+    let mut rest = run;
+    while let [first, after @ ..] = rest {
+        let path = first
+            .strip_prefix("#[path = \"")
+            .and_then(|line| line.strip_suffix("\"]"));
+        let (module, left) = match path {
+            Some(path)
+                if if main {
+                    is_a_unit(path)
+                } else {
+                    stays_in_its_folder(path)
+                } =>
+            {
+                after.split_first()?
+            }
+            Some(_) => return None,
+            None if main => return None,
+            None => (first, after),
+        };
+        names.push(module_named(module)?);
+        rest = left;
+    }
+    (!names.is_empty()).then_some(names)
+}
+
+/// `../../../scenarios/<area>[/<unit>]/mod.rs`, as `main.rs` names a unit.
+fn is_a_unit(path: &str) -> bool {
+    let folder = path
+        .strip_prefix("../../../scenarios/")
+        .and_then(|rest| rest.strip_suffix("/mod.rs"));
+    folder.is_some_and(|folder| folder.split('/').count() <= 2 && folder.split('/').all(is_plain_name))
+}
+
+/// A Rust file at or under the list's own folder, by plain names.
+fn stays_in_its_folder(path: &str) -> bool {
+    path.strip_suffix(".rs")
+        .is_some_and(|path| path.split('/').all(is_plain_name))
+}
+
+/// A line of `main.rs`'s list of scenarios that joins one unit's: `.chain(<name>::SCENARIOS)`.
+fn chained(line: &str) -> Option<&str> {
+    line.trim()
+        .strip_prefix(".chain(")
+        .and_then(|rest| rest.strip_suffix("::SCENARIOS)"))
+}
+
+fn chains_a_list(line: &str) -> bool {
+    chained(line).is_some()
+}
+
+/// The scenarios a run of lines lists, if it is only whole entries of the one shape
+/// `Entry { name: "<name>", run: <name>::run }`, as rustfmt writes it.
+fn entries_named<'a>(run: &[&'a str]) -> Option<Vec<&'a str>> {
+    if run.is_empty() || !run.len().is_multiple_of(4) {
+        return None;
+    }
+    run.chunks(4)
+        .map(|entry| {
+            let [open, name, runs, close] = entry else { return None };
+            let named = name.trim().strip_prefix("name: \"")?.strip_suffix("\",")?;
+            let ran = runs.trim().strip_prefix("run: ")?.strip_suffix("::run,")?;
+            (open.trim() == "Entry {" && close.trim() == "}," && named == ran).then_some(named)
+        })
+        .collect()
+}
+
+/// Whether lines added at `start` sit among the entries of the list's `SCENARIOS`, and not of another list.
+fn in_the_scenarios(lines: &[&str], start: usize, below: Option<&str>) -> bool {
+    let opener = lines.get(..start).and_then(|before| {
+        before
+            .iter()
+            .rev()
+            .find(|line| line.ends_with("= &[") || line.trim() == "];")
+    });
+    let opens_the_scenarios = opener.is_some_and(|line| *line == "pub const SCENARIOS: &[Entry] = &[");
+    opens_the_scenarios && below.is_some_and(|line| matches!(line.trim(), "Entry {" | "];"))
 }
 
 // ---- the rules of red, on a history of their own ----
@@ -557,6 +721,8 @@ const OWN_README: &str = "scenarios/area/unit/README.md";
 const OWN_MANIFEST: &str = "scenarios/area/unit/Cargo.toml";
 const OWN_NEIGHBOUR: &str = "scenarios/area/unit/neighbour.rs";
 const SHARED: &str = "scenarios/area/unit/shared.rs";
+/// Its name ends as a `mod.rs` does, and it is not one.
+const NAMED_LIKE_A_LIST: &str = "scenarios/area/unit/listmod.rs";
 /// Its name ends the way the scenarios binary's `main.rs` does, and it is not that file.
 const NAMED_LIKE_MAIN: &str = "scenarios/area/unit/domain.rs";
 const CRATE_MANIFEST: &str = "crates/temper-scenarios/Cargo.toml";
@@ -567,6 +733,9 @@ const OTHER_MANIFEST: &str = "scenarios/area/other/Cargo.toml";
 const OTHER_SCENARIO: &str = "scenarios/area/other/another.rs";
 const OTHER_RUST: &str = "scenarios/area/other/helper.rs";
 const USED_RUST: &str = "scenarios/area/used/helper.rs";
+const USED_LIST: &str = "scenarios/area/used/mod.rs";
+/// A list whose lines judge (push's `LISTS_THAT_JUDGE`).
+const JUDGING_LIST: &str = "scenarios/suite/mod.rs";
 const DEEPER_RUST: &str = "scenarios/area/deeper/helper.rs";
 const CODE_FILE: &str = "crates/code/src/lib.rs";
 const EDITED: &str = "fn scenario() { edited(); }\n";
@@ -587,7 +756,7 @@ fn main() {}
 ";
 
 /// The tree each case starts from.
-const FIRST_TREE: [(&str, &str); 18] = [
+const FIRST_TREE: [(&str, &str); 19] = [
     (OWN_FILE, "fn scenario() {}\n"),
     (OWN_LIST, RUST),
     (OWN_README, WORDS),
@@ -595,6 +764,7 @@ const FIRST_TREE: [(&str, &str); 18] = [
     (OWN_NEIGHBOUR, DECLARES),
     (SHARED, RUST),
     (NAMED_LIKE_MAIN, RUST),
+    (NAMED_LIKE_A_LIST, RUST),
     (SCENARIO_MAIN, MAIN),
     (CRATE_MANIFEST, WORDS),
     (CRATE_HELPER, RUST),
@@ -636,8 +806,8 @@ impl Edit {
 }
 
 /// One file edited between red and green, and whether the red must still count.
-const BETWEEN_RED_AND_GREEN: [(&str, &str, Edit, bool); 24] = [
-    ("main.rs", SCENARIO_MAIN, Edit::Gains, true),
+const BETWEEN_RED_AND_GREEN: [(&str, &str, Edit, bool); 25] = [
+    ("main.rs", SCENARIO_MAIN, Edit::Gains, false),
     ("main.rs", SCENARIO_MAIN, Edit::Loses, false),
     ("main.rs", SCENARIO_MAIN, Edit::Changes, false),
     ("the crate's Cargo.toml", CRATE_MANIFEST, Edit::Gains, true),
@@ -645,7 +815,7 @@ const BETWEEN_RED_AND_GREEN: [(&str, &str, Edit, bool); 24] = [
     ("the crate's Cargo.toml", CRATE_MANIFEST, Edit::Changes, false),
     ("a Cargo.toml in its own folder", OWN_MANIFEST, Edit::Gains, true),
     ("a Cargo.toml in its own folder", OWN_MANIFEST, Edit::Changes, false),
-    ("a mod.rs in its own folder", OWN_LIST, Edit::Gains, true),
+    ("a mod.rs in its own folder", OWN_LIST, Edit::Gains, false),
     ("a mod.rs in its own folder", OWN_LIST, Edit::Loses, false),
     ("a README in its own folder", OWN_README, Edit::Changes, true),
     (
@@ -661,6 +831,12 @@ const BETWEEN_RED_AND_GREEN: [(&str, &str, Edit, bool); 24] = [
     (
         "a Rust file only named like main.rs",
         NAMED_LIKE_MAIN,
+        Edit::Gains,
+        false,
+    ),
+    (
+        "a Rust file only named like mod.rs",
+        NAMED_LIKE_A_LIST,
         Edit::Gains,
         false,
     ),
@@ -1001,6 +1177,98 @@ fn red_cases() -> Result<RedCases> {
         cases.expect(&format!("across folders, {what}"), counts)?;
     }
 
+    // `main.rs` may gain another unit, whole and in its place, and only that.
+    let listed = format!(
+        "{MAIN}fn listed() -> usize {{\n    area_unit::SCENARIOS\n        \
+                          .chain(area_other::SCENARIOS)\n}} // l\n"
+    );
+    let l = listed.as_str();
+    let put = |text: &str, at: &str, added: &str| text.replacen(at, &format!("{added}{at}"), 1);
+    let unit = "#[path = \"../../../scenarios/area/new-unit/mod.rs\"]\nmod area_new_unit;\n";
+    let suite = "#[path = \"../../../scenarios/suite/mod.rs\"]\nmod suite;\n";
+    let climbs = "#[path = \"../../../scenarios/area/../../../crates/code/mod.rs\"]\nmod area_new_unit;\n";
+    let lone = "#[path = \"../../../scenarios/area/new-unit/mod.rs\"]\n";
+    let indented = "    #[path = \"../../../scenarios/area/new-unit/mod.rs\"]\n    mod area_new_unit;\n";
+    let (end, body, every, other) = (
+        "} // l",
+        "    area_unit::SCENARIOS",
+        "fn every_scenario",
+        "mod area_other;",
+    );
+    let other_chain = "        .chain(area_deeper::SCENARIOS)\n";
+    let lists_it = put(&put(l, every, unit), end, "        .chain(area_new_unit::SCENARIOS)\n");
+    let no_unit = format!("{}pub use area_used::helper;\n", put(MAIN, every, unit));
+    let binary = format!("{MAIN}// \0\n");
+    let binary_gains = format!("{binary}fn gained() {{}}\n");
+    let main_cases: [(&str, &str, String, bool); 11] = [
+        ("gains a unit's #[path] and mod", MAIN, put(MAIN, every, unit), true),
+        ("gains a unit and lists it", l, lists_it, true),
+        ("gains a unit one folder down", MAIN, put(MAIN, every, suite), true),
+        ("gains a #[path] that climbs", MAIN, put(MAIN, every, climbs), false),
+        ("gains a unit and a line no unit's", MAIN, no_unit, false),
+        ("gains a lone #[path] over a mod", MAIN, put(MAIN, other, lone), false),
+        ("splits a unit with another", MAIN, put(MAIN, other, unit), false),
+        ("gains a unit in a body, indented", l, put(l, body, indented), false),
+        ("gains a unit in a body, unindented", l, put(l, body, unit), false),
+        ("lists a unit it does not gain", l, put(l, end, other_chain), false),
+        ("gains a line, read as binary", &binary, binary_gains, false),
+    ];
+    for (what, at_red, at_green, counts) in main_cases {
+        cases.back_to(&said_red)?;
+        cases.red(&[(SCENARIO_MAIN, at_red)])?;
+        cases.commit(&[(SCENARIO_MAIN, &at_green)])?;
+        cases.builds()?;
+        cases.expect(&format!("main.rs {what}"), counts)?;
+    }
+
+    // A list it uses may gain a module, but not one whose lines judge.
+    let names_the_suite = format!("{MAIN}#[path = \"../../../scenarios/suite/mod.rs\"]\nmod suite;\n");
+    let uses_both = "use crate::area_used::helper::thing;\nuse crate::suite::invariant;\n";
+    for (list, counts) in [(USED_LIST, true), (JUDGING_LIST, false)] {
+        cases.back_to(&said_red)?;
+        cases.red(&[
+            (SCENARIO_MAIN, &names_the_suite),
+            (SHARED, uses_both),
+            (USED_LIST, "mod helper;\n"),
+            (JUDGING_LIST, "mod helper;\n"),
+        ])?;
+        cases.commit(&[(list, "mod helper;\nmod added;\n")])?;
+        cases.builds()?;
+        cases.expect(&format!("{list}, which it uses, gains a module"), counts)?;
+    }
+
+    // A unit's mod.rs may gain whole modules and their scenarios' entries in their place, and only that.
+    let list = "//! A unit.\nmod it;\nmod neighbour;\n\nfn helper() {\n    one();\n}\n\npub const OTHERS: &[Entry] = &[\n];\n\n\
+                pub const SCENARIOS: &[Entry] = &[\n    Entry {\n        name: \"it\",\n        run: it::run,\n    },\n];\n// e\n";
+    let entry =
+        |module: &str| format!("    Entry {{\n        name: \"added\",\n        run: {module}::run,\n    }},\n");
+    let (ent, misnamed) = (entry("added"), entry("neighbour"));
+    let (mods, tail, others) = ("\nfn helper", "];\n// e", "];\n\npub const SCENARIOS");
+    let (held, one, fn_end) = ("mod neighbour;", "    one();", "}\n\npub const OTHERS");
+    let (module, two, impostor) = ("mod added;\n", "    two();\n", "#[path = \"impostor.rs\"]\n");
+    let below = "#[path = \"sub/added.rs\"]\nmod added;\n";
+    let above = "#[path = \"../other/helper.rs\"]\nmod added;\n";
+    let modded = put(list, mods, module);
+    let unit_cases: [(&str, String, bool); 10] = [
+        ("gains a module and its entry", put(&modded, tail, &ent), true),
+        ("gains a module", modded.clone(), true),
+        ("gains a #[path] module in its folder", put(list, mods, below), true),
+        ("gains a #[path] module that climbs out", put(list, mods, above), false),
+        ("re-aims a module it holds", put(list, held, impostor), false),
+        ("gains an entry for no new module", put(list, tail, &ent), false),
+        ("gains an entry in another list", put(&modded, others, &ent), false),
+        ("gains a line inside a function", put(list, fn_end, two), false),
+        ("gains a module inside a function", put(list, one, module), false),
+        ("gains an entry of another shape", put(&modded, tail, &misnamed), false),
+    ];
+    for (what, at_green, counts) in unit_cases {
+        cases.back_to(&said_red)?;
+        cases.red(&[(OWN_LIST, list)])?;
+        cases.commit(&[(OWN_LIST, &at_green)])?;
+        cases.builds()?;
+        cases.expect(&format!("a unit's mod.rs {what}"), counts)?;
+    }
+
     // The chain is followed: this unit uses one that uses another.
     cases.back_to(&said_red)?;
     let first = "use crate::area_used::helper::thing;\n";
@@ -1013,7 +1281,7 @@ fn red_cases() -> Result<RedCases> {
         false,
     )?;
 
-    // `main.rs` may gain a line, and a line that shares a unit reaches it from every scenario.
+    // A line of `main.rs` that shares a unit reaches it from every scenario.
     cases.back_to(&said_red)?;
     cases.red(&[(SCENARIO_MAIN, &format!("{MAIN}pub use area_used::helper;\n"))])?;
     cases.edits(USED_RUST, Edit::Changes)?;
@@ -1435,9 +1703,11 @@ impl History {
     /// Is this the scenario that ran at `from`? Its own file must not have changed, and neither may
     /// the Rust it shares: the scenarios crate, its own folder, and any folder its code reaches. Rust in
     /// another unit's folder that it doesn't reach says nothing about it. New files may arrive, and
-    /// another scenario's file beside it may change. A `mod.rs`, the crate's `main.rs` and a `Cargo.toml`
-    /// may gain lines to list something new, and may not lose or change one. Any other file that isn't
-    /// Rust may change: a `RED.md` grows, and a README is not the scenario.
+    /// another scenario's file beside it may change. A `Cargo.toml` may gain lines, and may not lose or
+    /// change one. A `mod.rs` and the crate's `main.rs` may gain only whole declarations in their place
+    /// (`adds_only_declarations`), and a `mod.rs` whose lines decide what runs or how it is judged not even
+    /// those. A file that judges is never freed by holding another scenario's covers line (`judges`). Any
+    /// other file that isn't Rust may change: a `RED.md` grows, and a README is not the scenario.
     fn same_scenario(&self, name: &str, file: &str, from: &str, to: &str) -> bool {
         if !self.same_file(file, from, to) {
             return false;
@@ -1460,13 +1730,13 @@ impl History {
         changed.chunks(2).all(|change| {
             let [status, path] = change else { return false };
             let manifest = path.ends_with("/Cargo.toml");
-            let may_gain_lines = manifest || path == SCENARIO_MAIN || path.ends_with("mod.rs");
             let elsewhere = !in_folder(path, &own) && !path.starts_with(SCENARIO_CRATE);
             status == "A"
                 || (!manifest && !path.ends_with(".rs"))
                 || (elsewhere && !reaches(path))
-                || (!elsewhere && self.speaks_for_another(name, path, from))
-                || (may_gain_lines && only_adds_lines(&self.root, path, from, to))
+                || (!elsewhere && !judges(path) && self.speaks_for_another(name, path, from))
+                || (manifest && only_adds_lines(&self.root, path, from, to))
+                || adds_only_declarations(&self.root, path, from, to)
         })
     }
 

@@ -13,7 +13,7 @@ use std::process::Stdio;
 use std::time::Instant;
 
 use crate::gate::{Red, passes};
-use crate::ledger::{Tree, decls, only_adds_lines};
+use crate::ledger::{Tree, adds_only_declarations, decls, only_adds_lines};
 use crate::{
     IN_BOX, PROTECTED_IF_CHANGED, Result, cargo, check_scripts, determinism, dst, git, git_opt, git_paths, is_ancestor,
     is_build_setting, is_protected, plant, repo_root, run_boxed, run_in_box, state_dir, structure, systemd_scopes_work,
@@ -35,17 +35,35 @@ const AT_THE_GATE: [&str; 7] = [
     "71-trace-check-canaries",
     "72-trace-check-against-the-model",
 ];
-/// Lines added to these only list something new.
-const LISTS: [&str; 3] = ["/RED.md", "/mod.rs", "crates/temper-scenarios/src/main.rs"];
-/// Lists whose added lines also judge, so adding one is a change like any other: the scenarios binary's main, which
-/// prints the suite's invariants (`--invariants`) and how a seed failed, and the suite's mod.rs, which runs the storm and
-/// names each invariant's module. A line added to either could forge an invariant's covers, relabel a failure as an
-/// invariant's break, or point an invariant's module at another file.
-const LISTS_THAT_JUDGE: [&str; 2] = ["crates/temper-scenarios/src/main.rs", "scenarios/suite/mod.rs"];
+/// Lines added to these only list something new. The scenarios binary's `main.rs` is not one: it prints the suite's
+/// invariants (`--invariants`) and how a seed failed, so a line added to it is a change like any other.
+const LISTS: [&str; 2] = ["/RED.md", "/mod.rs"];
+/// Lists whose lines also decide what runs or how it is judged, so a line added to one is a change like any other (the
+/// lead, about 5:10 pm): the suite's storm and the apps it loads, the simulator's assertions and conformance kit, its
+/// foundation scenarios, and the explorer's fixtures. The rules of red hold them too (`adds_only_declarations`).
+pub const LISTS_THAT_JUDGE: [&str; 6] = [
+    "scenarios/suite/mod.rs",
+    "scenarios/suite/apps/mod.rs",
+    "crates/temper-sim/src/assertions/mod.rs",
+    "crates/temper-sim/src/conformance/mod.rs",
+    "scenarios/sim/foundation/mod.rs",
+    "checks/explorer/src/fixtures/mod.rs",
+];
 
 /// Whether lines added to this file only list something new, and so need no words.
 fn lists_freely(path: &str) -> bool {
     LISTS.iter().any(|list| path.ends_with(list)) && !LISTS_THAT_JUDGE.contains(&path)
+}
+
+/// A list that gained only what lists something new: lines added to a `RED.md`, or whole module declarations
+/// and their scenarios' entries in a `mod.rs` (`adds_only_declarations`, which the rules of red hold too).
+fn gains_only_a_list(dir: &Path, path: &str, from: &str, to: &str) -> bool {
+    lists_freely(path)
+        && if path.ends_with("/RED.md") {
+            only_adds_lines(dir, path, from, to)
+        } else {
+            adds_only_declarations(dir, path, from, to)
+        }
 }
 
 /// The rule above on paths a change could touch: which files may gain lines with no words.
@@ -56,7 +74,12 @@ pub fn list_cases() -> (usize, Vec<String>) {
         ("scenarios/suite/mod.rs", false),
         ("crates/temper-scenarios/src/main.rs", false),
         ("scenarios/suite/invariant.rs", false),
-        ("crates/temper-sim/src/conformance/mod.rs", true),
+        ("crates/temper-sim/src/conformance/mod.rs", false),
+        ("crates/temper-sim/src/assertions/mod.rs", false),
+        ("scenarios/suite/apps/mod.rs", false),
+        ("scenarios/sim/foundation/mod.rs", false),
+        ("checks/explorer/src/fixtures/mod.rs", false),
+        ("scenarios/kernel/timersmod.rs", false),
     ];
     let mut broken = vec![];
     for (path, free) in cases {
@@ -80,7 +103,7 @@ fn protected_changes(dir: &Path, from: &str, to: &str) -> Result<Vec<String>> {
     for change in git_paths(dir, &["diff", "--name-status", "--no-renames", &range])?.chunks(2) {
         let [status, path] = change else { continue };
         let guarded = PROTECTED_IF_CHANGED.iter().any(|p| path.starts_with(p));
-        let free = status == "A" || (status == "M" && lists_freely(path) && only_adds_lines(dir, path, from, to));
+        let free = status == "A" || (status == "M" && gains_only_a_list(dir, path, from, to));
         if is_protected(path) || (guarded && !free) {
             hits.push(format!("{status} {path:?}"));
         }
