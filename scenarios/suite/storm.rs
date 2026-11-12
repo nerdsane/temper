@@ -1264,7 +1264,9 @@ impl Run {
             .iter()
             .map(|actor| (actor.clone(), self.sim.rebuilt_rows(actor)))
             .collect();
-        Snapshot::of(&seen, (self.sim.seed(), world.transition(), self.sim.trace_hash())).holding_the_bucket(rebuilt)
+        Snapshot::of(&seen, (self.sim.seed(), world.transition(), self.sim.trace_hash()))
+            .holding_the_bucket(rebuilt)
+            .told_nothing(judge.told_nothing.clone())
     }
 
     /// How the run ended: what broke, if anything did, its invariants' look at its end among it. A run that ends with

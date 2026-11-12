@@ -11,12 +11,18 @@
 //! - **A receipt names a confirmed commit (S-LOG-02, its durable half).** When the client heard a write committed at a
 //!   position, the actor's rebuilt log holds an applied commit at that position under the key the write was sent
 //!   under. An actor whose files rebuild to nothing fails this.
-//! - **A refused or failed write committed nothing (S-COMMIT-02).** When the client heard one, the rebuilt log holds
-//!   no applied commit under its key. At the look at the run's end, one commit is not held against it: the one a
-//!   later ask under its key was told `Applied` at, the very position the bucket holds it at, which was that ask's own
-//!   move. A refused or failed try keeps no key, and the quiet phase asks again every keyed write the storm left with
-//!   no answer, a failed one among them, which may then commit. A later ask told `Replayed` onto that commit is no
-//!   such ask: the commit was there before it, so the refused or failed answer is held to it.
+//! - **A refused or failed write committed nothing (S-COMMIT-02).** When a caller was told one, the rebuilt log holds
+//!   no applied commit under its key. What a caller was told is what its request at a node's front ended on: the last
+//!   ask of its record's actor its own request made (`Heard::front_request`), whose end the front answered it by
+//!   (storm.rs's `the_callers` holds the front to it), and nothing at all where the front told it nothing (a `503`, or
+//!   no answer: `Judge::told_nothing`). A try its own request asked again past, a handler that failed on a node's disk
+//!   and was asked again under the same key, say, was never told to its caller, so it is held to nothing here, and
+//!   counted unjudged (DST-FINDINGS 201). At the look at the run's end, one commit is not held against a refused or
+//!   failed answer: the one a later ask under its key, sent after that answer's end was heard, was told `Applied` at,
+//!   the very position the bucket holds it at, which was that ask's own move. A refused or failed try keeps no key,
+//!   and the quiet phase asks again every keyed write the storm left with no answer, a failed one among them, which may
+//!   then commit. A later ask told `Replayed` onto that commit is no such ask: the commit was there before it, so the
+//!   refused or failed answer is held to it.
 //! - **A read reflects only what is confirmed (S-LOG-02).** A read's or a page's answer that reflects a position
 //!   reflects one the rebuilt log holds. The storm sends only keyed moves today, so this judges nothing yet; it counts
 //!   what it judges.
@@ -141,7 +147,11 @@ impl Audit {
     /// One look: every answer the client has heard and this has not looked at is held to the bucket as it stands now.
     /// `heard` is each ask the client finished, in order; `rebuilt` gives an actor's rows as the bucket's files rebuild
     /// them.
-    pub fn look(&mut self, heard: &[Heard], rebuilt: impl Fn(&str) -> Rebuilt) -> Result<Judged, String> {
+    pub fn look(
+        &mut self,
+        (heard, told_nothing): (&[Heard], &[usize]),
+        rebuilt: impl Fn(&str) -> Rebuilt,
+    ) -> Result<Judged, String> {
         let mut judged = Judged::default();
         let mut now: BTreeMap<String, Option<BTreeMap<u64, Vec<u8>>>> = BTreeMap::new();
         let mut log_now = |actor: &str| -> Result<Option<BTreeMap<u64, Vec<u8>>>, String> {
@@ -208,6 +218,12 @@ impl Audit {
                         }
                         judged.receipts = judged.receipts.saturating_add(1);
                     }
+                    // A refused or failed try its caller was never told holds nothing.
+                    WriteOutcome::Refused { .. } | WriteOutcome::Failed { .. }
+                        if !told_its_caller(heard, (at, one), told_nothing) =>
+                    {
+                        judged.unjudged = judged.unjudged.saturating_add(1);
+                    }
                     WriteOutcome::Refused { .. } | WriteOutcome::Failed { .. } => {
                         // After the quiet phase, the commit under its key may be a later ask's own: one under that key,
                         // sent after this one's end was heard, the client was told Applied at that very position. A
@@ -273,6 +289,21 @@ impl Audit {
     }
 }
 
+/// Whether this answer is one its caller was told: no answer of the front's request it was asked for, when its caller
+/// was told nothing (`Judge::told_nothing`), and else the last ask of its actor its own request made, which the front
+/// answered its caller by (`the_callers`). An ask no request at a front made is its own caller's answer.
+fn told_its_caller(heard: &[Heard], (at, one): (usize, &Heard), told_nothing: &[usize]) -> bool {
+    if told_nothing.contains(&at) {
+        return false;
+    }
+    let Some(caller) = one.front_request else {
+        return true;
+    };
+    !heard.iter().any(|later| {
+        later.front_request == Some(caller) && later.actor == one.actor && later.sent_after_the_end_of(one)
+    })
+}
+
 /// The audit after the storm: one look, which must hold a receipt to the bucket.
 pub fn after_the_storm(run: &Run) -> Result<(), Failure> {
     let fails = |message: String| Failure {
@@ -286,7 +317,7 @@ pub fn after_the_storm(run: &Run) -> Result<(), Failure> {
     };
     let sim = &run.sim;
     let judged = Audit::default()
-        .look(&run.judge.heard, |actor| sim.rebuilt_rows(actor))
+        .look((&run.judge.heard, &run.judge.told_nothing), |actor| sim.rebuilt_rows(actor))
         .map_err(fails)?;
     if judged.receipts == 0 {
         return Err(fails(format!(
@@ -308,7 +339,7 @@ pub fn after_the_quiet_phase(seen: &Snapshot) -> Result<(), String> {
         after_the_quiet_phase: true,
     };
     audit
-        .look(Sees::heard(seen), |actor| seen.rebuilt(actor))
+        .look((Sees::heard(seen), seen.told_nothing_at()), |actor| seen.rebuilt(actor))
         .map(drop)
         .map_err(|message| format!("the audit after the quiet phase ({}): {message}", COVERS.join(", ")))
 }
