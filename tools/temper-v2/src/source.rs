@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 pub struct Scan {
     /// Words and punctuation, and each literal or lifetime as one token, its quote included.
     pub tokens: Vec<String>,
+    /// Where each token lies, as the range of its characters in the source, a BOM left out.
+    pub spans: Vec<(usize, usize)>,
     pub comments: Vec<String>,
     /// A literal or comment ran off the end of the file, so this scan lost its place.
     pub unterminated: bool,
@@ -23,6 +25,7 @@ pub fn scan(src: &str) -> Scan {
     let piece = |from: usize, to: usize| -> String { chars[from..to].iter().collect() };
     let mut out = Scan {
         tokens: Vec::new(),
+        spans: Vec::new(),
         comments: Vec::new(),
         unterminated: false,
     };
@@ -50,17 +53,21 @@ pub fn scan(src: &str) -> Scan {
                 break;
             }
             out.tokens.push(piece(i, end));
+            out.spans.push((i, end));
             i = end;
         } else if is_word(c) {
             let raw = c == 'r' && next == Some('#') && chars.get(i + 2).copied().is_some_and(is_word_start);
             let start = if raw { i + 2 } else { i };
             i = word_end(&chars, start);
             out.tokens.push(piece(start, i));
+            out.spans.push((start, i));
         } else if c == ':' && next == Some(':') {
             out.tokens.push("::".to_string());
+            out.spans.push((i, i + 2));
             i += 2;
         } else {
             out.tokens.push(c.to_string());
+            out.spans.push((i, i + 1));
             i += 1;
         }
     }
