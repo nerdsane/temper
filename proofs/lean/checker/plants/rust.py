@@ -194,7 +194,7 @@ PLANTS = [
 """, "    let _ = is_builtin_sort(name);\n"),
     ("a-binder-named-as-a-reserved-word",X,"            if self.in_question {\n                refuse_reserved(name)?;\n            }\n",""),
     ("a-name-past-a-number-is-a-name", X, "        || is_number_of_any_size(word)\n", ""),
-    ("a-step-concludes-what-is-no-formula",J,"is no conclusion, as Lean's checker has it.\n        if self.terms.sort_of(concluded)? != BOOL {\n            return Err(Why::Term(TermError::IllSorted));\n        }\n        Ok(concluded)","is no conclusion, as Lean's checker has it.\n        Ok(concluded)"),
+    ("a-step-concludes-what-is-no-formula",J,"        @*/\n        if self.terms.sort_of(concluded)? != BOOL {\n            return Err(Why::Term(TermError::IllSorted));\n        }\n        Ok(concluded)","        @*/\n        Ok(concluded)"),
     # What a solver reads otherwise, or refuses.
     ("a-bar-is-a-letter",X,"                | b'?'\n                | b'/',\n","                | b'?'\n                | b'/'\n                | b'|',\n"),
     ("a-question-holds-any-word",X,"        refuse_words_a_solver_reads_otherwise(command, DepthLeft::of(top))?;\n","        let _ = (refuse_words_a_solver_reads_otherwise, command);\n"),
