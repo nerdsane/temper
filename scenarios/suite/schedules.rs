@@ -554,7 +554,36 @@ fn committed(said: Option<&WriteOutcome>) -> Option<u64> {
     }
 }
 
-fn settled_before_its_timer(run: &mut Run, seed: u64, wait: &str) -> Tried {
+/// Each wait a try of this run moved, by the try, as the schedule names it.
+fn wait_named(at: usize) -> String {
+    format!("w-settled-{at}")
+}
+
+/// Each wait the tries up to this one moved, asked once more (a poke, which a wait no longer waiting refuses) until a
+/// node that holds it serves its log, up to `TRIES` asks of each, as a caller asks again: the schedule runs on under its
+/// faults past its last ask, so a node that decided a wait's moves may be gone by its end, and a log no node shows
+/// judges nothing (`grants_reach_in_time` holds each answered move to a look that reads it). Returns this try's wait's
+/// logs as the nodes that serve one show them then.
+fn shown_again(run: &mut Run, seed: u64, place: Place, at: usize) -> Result<Vec<(u64, ServedLog)>, Missed> {
+    let mut logs = vec![];
+    for one in 0..=at {
+        let wait = wait_named(one);
+        let actor = place.record(WAIT, &wait);
+        let look = wait_move(run, seed, &wait, "poke", &format!("{wait}-look"))?;
+        for _ in 0..TRIES {
+            run.ask(To::Any, &look)?;
+            let held = run.sim.world().owner(&actor).and_then(|(holder, _)| holder);
+            logs = logs_of(run, seed, &actor)?;
+            if held.is_some_and(|holder| logs.iter().any(|(node, _)| *node == holder)) {
+                break;
+            }
+        }
+    }
+    Ok(logs)
+}
+
+fn settled_before_its_timer(run: &mut Run, seed: u64, at: usize) -> Tried {
+    let wait = &wait_named(at);
     let Some(place) = waits_place(run) else {
         return Err(Missed::Placing(failed(
             run,
@@ -627,8 +656,17 @@ fn settled_before_its_timer(run: &mut Run, seed: u64, wait: &str) -> Tried {
         let said = format!("the run's clock was not past {past} after {DRIVE_STEPS} of the seed's steps");
         return Err(Missed::Unjudged(failed(run, seed, format!("{said}: nothing tested"))));
     }
-    // What the race can break, said of each log of the wait: a fire of the arming the settle cancelled.
-    for (node, log) in logs_of(run, seed, &actor)? {
+    // What the race can break, said of each log of the wait as far as its settle: a fire of the arming the settle
+    // cancelled. With none that far, what it holds can't be read.
+    let logs = shown_again(run, seed, place, at)?;
+    if !logs
+        .iter()
+        .any(|(_, log)| log.iter().any(|(_, commit)| commit.position >= settled_at))
+    {
+        let said = format!("no node serves {wait}'s log as far as its settle at {settled_at} at the end");
+        return Err(Missed::Unjudged(failed(run, seed, format!("{said}: nothing tested"))));
+    }
+    for (node, log) in logs {
         let fired = log
             .iter()
             .map(|(_, commit)| commit)
@@ -654,9 +692,7 @@ pub fn a_wait_settled_before_its_timer(seed: u64) -> Ending {
     if let Err(failure) = run.set_up_the_waits() {
         return run.ended(Some(failure));
     }
-    tried(run, |run, at| {
-        settled_before_its_timer(run, seed, &format!("w-settled-{at}"))
-    })
+    tried(run, |run, at| settled_before_its_timer(run, seed, at))
 }
 
 pub fn two_writes_to_one_record_from_two_nodes_at_once(seed: u64) -> Ending {
