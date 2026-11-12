@@ -65,7 +65,7 @@ Trusting a part means: if it is wrong, a proof here can be wrong with it, and no
 
 ## What is not in the base
 
-Solvers and agents are not trusted: everything they produce is checked, by the small checker for a proof and by the gate for a build. So cvc5 is here only as a source of proofs, and Z3 only as Verus's solver and a second opinion that can refuse and can't accept. That solvers stay unproven is the default until Sesh answers (section 18 of SPEC).
+Solvers and agents are not trusted: everything they produce is checked, by the small checker for a proof and by the checks for a build. So cvc5 is here only as a source of proofs, and Z3 only as Verus's solver and a second opinion that can refuse and can't accept. That solvers stay unproven is the default until Sesh answers (section 18 of SPEC).
 
 Lean runs only in the checks and in these proofs. No kernel crate links it or starts it, and `checks/49-core-proofs` holds that.
 

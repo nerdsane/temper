@@ -191,7 +191,7 @@ Each is named by a check, so it stays. A caller would add nothing.
 | `App::final_statuses`, `App::reply_short_lived`, `CheckedInput::keys` | `checks/ir-vocabulary` | ir-vocabulary | yes |
 | `MoveMachine::run_move` (a follow-on's move runs under the key its commit stored, which this has no way to take) | `checks/one-step`, `checks/kernel-generic` | one-step | yes |
 | `QualifiedName::parts` | `checks/quint-parser` | quint-parser | yes |
-| `instances_of_row`, `cvc5_version`, `ask_cvc5`, `second_opinion`, `judge_claims`, `ethos_accepts`, `logos_accepts`, `mutants_of`, `compare_at`, `temper_io::write_text` (S-VERIFY-03 has "the checks" run the checker on a mutation corpus, and S-VERIFY-05 has Ethos and Logos re-check stored proofs "in the checks": that is the build's checks' `proof-gate`, not an install. An install asks cvc5 and Z3 through the counted calls alone) | `checks/43-small-checker` | small-checker | yes |
+| `instances_of_row`, `cvc5_version`, `ask_cvc5`, `second_opinion`, `judge_claims`, `ethos_accepts`, `logos_accepts`, `mutants_of`, `compare_at`, `temper_io::write_text` (S-VERIFY-03 has "the checks" run the checker on a mutation corpus, and S-VERIFY-05 has Ethos and Logos re-check stored proofs "in the checks": that is the build's own run of `proof-gate`, not an install. An install asks cvc5 and Z3 through the counted calls alone) | `checks/43-small-checker` | small-checker | yes |
 | `Kind::proof_method`, `AggregateForm::proof_method` (S-IR-04 asks that each kind has a stated proof method, by route structure: every rule goes the one way a rule goes, and nothing picks a step by it) | `checks/ir-vocabulary` | ir-vocabulary | yes |
 
 ## What the read door doesn't reach yet (S-READ-01)
