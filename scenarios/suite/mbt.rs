@@ -540,6 +540,9 @@ struct Replay {
     pick: Schedule,
 }
 
+/// What clients heard, as (key, move), and each key's first receipt's position.
+type Heard = (BTreeSet<(String, String)>, BTreeMap<String, u64>);
+
 impl Replay {
     fn failed(&self, why: impl Into<String>) -> String {
         why.into()
@@ -961,8 +964,67 @@ impl Replay {
         Ok(())
     }
 
+    /// Every answer a client heard, and each key's first receipt, read before anything else the step is held to, so a
+    /// move refused for any reason (`Refused { NeedsClaims }`, which only the shell carries on from, among them) or not
+    /// answered is the failure named, not a log it left short (the lead and B, about 6:43 pm).
+    fn heard(&self) -> Result<Heard, String> {
+        // Every answer a client heard, as the key it asked under and the move it asked for; and each receipt under one
+        // key: none after the first is a commit of its own, each after it is marked a repeat, and all name one position
+        // (S-COMMIT-03).
+        let mut heard = BTreeSet::new();
+        let mut receipts: BTreeMap<String, u64> = BTreeMap::new();
+        for event in &self.hearing.events {
+            match event {
+                Event::Answered { body, reply, .. } => {
+                    let request = MoveRequest::from_bytes(body).map_err(|why| format!("a body reads as {why:?}"))?;
+                    let reply = MoveReply::from_bytes(reply).map_err(|why| format!("a reply reads as {why:?}"))?;
+                    let (position, repeat) = match reply {
+                        MoveReply::Applied { position } => (position, false),
+                        MoveReply::Replayed { position } => (position, true),
+                        MoveReply::Refused { .. } => {
+                            return Err(format!(
+                                "{} under {} was refused: {reply:?}",
+                                request.action.as_str(),
+                                request.key
+                            ));
+                        }
+                    };
+                    // A first heard may be a repeat's: its commit's own answer can have been held back by the fence.
+                    match (receipts.get(&request.key), repeat) {
+                        (None, _) => {
+                            receipts.insert(request.key.clone(), position);
+                        }
+                        (Some(first), false) => {
+                            return Err(format!(
+                                "a second receipt under {} is a commit of its own at {position}, the first at {first}",
+                                request.key
+                            ));
+                        }
+                        (Some(first), true) if *first != position => {
+                            return Err(format!(
+                                "a repeat under {} names position {position}, its first receipt {first}",
+                                request.key
+                            ));
+                        }
+                        (Some(_), true) => {}
+                    }
+                    heard.insert((request.key.clone(), request.action.as_str().to_owned()));
+                }
+                Event::NotAnswered { body, error, .. } => {
+                    return Err(format!(
+                        "a client was told {error} for {:?}",
+                        MoveRequest::from_bytes(body).ok().map(|r| r.key)
+                    ));
+                }
+                _ => {}
+            }
+        }
+        Ok((heard, receipts))
+    }
+
     /// What the cluster shows, held to the model's state after the step.
     fn compare(&self, model: &State) -> Result<(), String> {
+        let (heard, receipts) = self.heard()?;
         let world = self.sim.world();
         let epoch = world.owner_epoch(&self.actor).map_or(0, i128::from);
         if epoch != model.store_epoch {
@@ -1040,57 +1102,6 @@ impl Replay {
                 ));
             }
         }
-        // Every answer a client heard, as the key it asked under and the move it asked for; and each receipt under one
-        // key: none after the first is a commit of its own, each after it is marked a repeat, and all name one position
-        // (S-COMMIT-03).
-        let mut heard = BTreeSet::new();
-        let mut receipts: BTreeMap<String, u64> = BTreeMap::new();
-        for event in &self.hearing.events {
-            match event {
-                Event::Answered { body, reply, .. } => {
-                    let request = MoveRequest::from_bytes(body).map_err(|why| format!("a body reads as {why:?}"))?;
-                    let reply = MoveReply::from_bytes(reply).map_err(|why| format!("a reply reads as {why:?}"))?;
-                    let (position, repeat) = match reply {
-                        MoveReply::Applied { position } => (position, false),
-                        MoveReply::Replayed { position } => (position, true),
-                        MoveReply::Refused { .. } => {
-                            return Err(format!(
-                                "{} under {} was refused: {reply:?}",
-                                request.action.as_str(),
-                                request.key
-                            ));
-                        }
-                    };
-                    // A first heard may be a repeat's: its commit's own answer can have been held back by the fence.
-                    match (receipts.get(&request.key), repeat) {
-                        (None, _) => {
-                            receipts.insert(request.key.clone(), position);
-                        }
-                        (Some(first), false) => {
-                            return Err(format!(
-                                "a second receipt under {} is a commit of its own at {position}, the first at {first}",
-                                request.key
-                            ));
-                        }
-                        (Some(first), true) if *first != position => {
-                            return Err(format!(
-                                "a repeat under {} names position {position}, its first receipt {first}",
-                                request.key
-                            ));
-                        }
-                        (Some(_), true) => {}
-                    }
-                    heard.insert((request.key.clone(), request.action.as_str().to_owned()));
-                }
-                Event::NotAnswered { body, error, .. } => {
-                    return Err(format!(
-                        "a client was told {error} for {:?}",
-                        MoveRequest::from_bytes(body).ok().map(|r| r.key)
-                    ));
-                }
-                _ => {}
-            }
-        }
         let answered: BTreeSet<(String, String)> = model
             .answers
             .iter()
@@ -1159,6 +1170,8 @@ fn replay(seed: u64, trace: &str, text: &[u8]) -> Result<String, (String, String
     for (at, frame) in frames.iter().enumerate() {
         let from = run.hearing.events.len();
         let went = run.take(&before, frame).and_then(|()| run.compare(&frame.state));
+        // A move the step sent that was refused or not answered is the failure named, wherever the step stopped.
+        let went = went.map_err(|why| run.heard().err().unwrap_or(why));
         if let Err(why) = went {
             let heard: Vec<String> = run.hearing.events[from..]
                 .iter()
