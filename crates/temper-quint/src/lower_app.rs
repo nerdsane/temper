@@ -8,7 +8,7 @@ use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
-use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePaths, Require, Sources, Target};
+use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, ModulePaths, OutcomePaths, Require, Sources, Target};
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::{
     Destination, Door, DoorMark, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, StatusQuery, StreamDecoder,
@@ -2063,7 +2063,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             "RunModule" => FollowOn::ModuleCall {
                 module: self.literal_name(module, payload, "mod")?,
                 input: value_of_field(self, "input")?.expr,
-                paths: self.read_paths(module, self.literal_field(module, payload, "paths")?)?,
+                paths: self.read_module_paths(module, self.literal_field(module, payload, "paths")?)?,
             },
             "Make" | "MakeIfMissing" => {
                 let record = self.literal_name(module, payload, "record")?;
@@ -2311,6 +2311,58 @@ impl<'p, 'a> Reading<'p, 'a> {
                 "failed" => paths.failed = chosen,
                 "unknown" => paths.unknown = chosen,
                 "refused" => paths.refused = chosen,
+                other => return self.not_literal(module, field.value.span, other),
+            }
+        }
+        Ok(paths)
+    }
+
+    /// A module call's paths: for each outcome a literal list of its candidate moves, in their order (S-MODULE-06), or a
+    /// `pure val` that holds one.
+    fn read_module_paths(&mut self, module: usize, expr: &'a Expr<'a>) -> Result<ModulePaths, Refusal> {
+        let mut paths = ModulePaths::default();
+        let mut expr = expr;
+        if let ExprKind::Name(name) = &expr.kind {
+            if name.last().text == "no_module_paths" {
+                return Ok(paths);
+            }
+            let Some(Found::Definition {
+                module: behind,
+                definition,
+            }) = self.program().find_value(module, name)
+            else {
+                return self.not_literal(module, expr.span, "paths");
+            };
+            let Some(body) = &definition.body else {
+                return self.not_literal(module, expr.span, "paths");
+            };
+            self.lowering.used.insert((behind, name.last().text));
+            expr = body;
+        }
+        let ExprKind::Record { spread, fields } = &expr.kind else {
+            return self.not_literal(module, expr.span, "paths");
+        };
+        if let Some(spread) = spread
+            && !matches!(&spread.kind, ExprKind::Name(name) if name.last().text == "no_module_paths")
+        {
+            return self.not_literal(module, expr.span, "paths");
+        }
+        for field in fields {
+            let ExprKind::List(items) = &field.value.kind else {
+                return self.not_literal(module, field.value.span, "paths");
+            };
+            let mut candidates = Vec::with_capacity(items.len());
+            for item in items {
+                match text_of(item) {
+                    Some(text) => candidates.push(self.move_named(module, text, item.span)?),
+                    None => return self.not_literal(module, item.span, "paths"),
+                }
+            }
+            match field.label.text {
+                "applied" => paths.applied = candidates,
+                "failed" => paths.failed = candidates,
+                "unknown" => paths.unknown = candidates,
+                "refused" => paths.refused = candidates,
                 other => return self.not_literal(module, field.value.span, other),
             }
         }

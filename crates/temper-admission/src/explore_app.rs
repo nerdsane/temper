@@ -42,7 +42,7 @@ use temper_io::shared::{Once, Shared};
 use temper_ir::errors::LimitReached;
 use temper_ir::hash::{bytes_of_hex, hex_of};
 use temper_ir::kinds::App;
-use temper_ir::kinds::action::{Action, OutcomePaths, Sources};
+use temper_ir::kinds::action::{Action, ModulePaths, OutcomePaths, Sources};
 use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::rule::{Rule, RuleForm};
@@ -2019,7 +2019,7 @@ impl AppOnTheStep {
             }
             Planned::ModuleCall { paths, .. } => {
                 let answers = state.answers.write();
-                answers.push(answer_row((actor_type, action), record, Cause::ModuleAnswer, paths));
+                answers.push(module_answer_row((actor_type, action), record, paths));
                 answers.sort();
             }
             Planned::ToOtherApp { paths, .. } | Planned::Grant { paths, .. } => {
@@ -2182,6 +2182,25 @@ fn answer_row((set, action): (&Name, &Name), record: &OpaqueId, cause: Cause, pa
         set: set.clone(),
         record: record.clone(),
         cause,
+        paths: named,
+        may_end_here,
+    }
+}
+
+/// A module call's answer row: every candidate of every outcome is a move its answer may take, and an outcome with no
+/// candidate may end it here (S-MODULE-06).
+fn module_answer_row((set, action): (&Name, &Name), record: &OpaqueId, paths: &ModulePaths) -> AnswerRow {
+    let mut named: Vec<Name> = paths.named().cloned().collect();
+    let may_end_here = [&paths.applied, &paths.failed, &paths.unknown, &paths.refused]
+        .iter()
+        .any(|candidates| candidates.is_empty());
+    named.sort();
+    named.dedup();
+    AnswerRow {
+        maker: action.clone(),
+        set: set.clone(),
+        record: record.clone(),
+        cause: Cause::ModuleAnswer,
         paths: named,
         may_end_here,
     }

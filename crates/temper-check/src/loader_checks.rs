@@ -1043,7 +1043,7 @@ fn link_saying_a_message_caused_it(app: &App, action: &Action) -> Option<usize> 
         }
         // A path is an action of its sender's own record type.
         let a_path = sender.record == action.record;
-        if a_path && paths_of(one).is_some_and(|paths| paths.named().any(|path| *path == action.name)) {
+        if a_path && names_a_path(one, &action.name) {
             return None;
         }
     }
@@ -1056,16 +1056,24 @@ fn link_saying_a_message_caused_it(app: &App, action: &Action) -> Option<usize> 
         .position(|link| link.condition == Expr::CausedBy(Cause::Message))
 }
 
-/// The paths a follow-on's outcome goes on to, if it has any.
+/// Whether a follow-on's outcome goes on to this action: one of its paths, or of a module call's candidates.
+fn names_a_path(follow_on: &FollowOn, action: &Name) -> bool {
+    match follow_on {
+        FollowOn::ModuleCall { paths, .. } => paths.named().any(|path| path == action),
+        _ => paths_of(follow_on).is_some_and(|paths| paths.named().any(|path| path == action)),
+    }
+}
+
+/// The paths a follow-on's outcome goes on to, if it has any but a module call's, whose candidates are its own form.
 fn paths_of(follow_on: &FollowOn) -> Option<&OutcomePaths> {
     match follow_on {
-        FollowOn::Message { paths, .. }
-        | FollowOn::OutsideCall { paths, .. }
-        | FollowOn::ModuleCall { paths, .. }
-        | FollowOn::Make { paths, .. } => Some(paths),
+        FollowOn::Message { paths, .. } | FollowOn::OutsideCall { paths, .. } | FollowOn::Make { paths, .. } => {
+            Some(paths)
+        }
         FollowOn::ToOtherApp(message) => Some(&message.paths),
         FollowOn::Grant(change) => Some(&change.paths),
-        FollowOn::Intent { .. }
+        FollowOn::ModuleCall { .. }
+        | FollowOn::Intent { .. }
         | FollowOn::ArmTimer { .. }
         | FollowOn::CancelTimer { .. }
         | FollowOn::WhenLeft { .. }
@@ -1450,7 +1458,9 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
         FollowOn::ModuleCall { module, paths, .. } => {
             let declared = app.module_contracts.iter().any(|contract| contract.name == *module);
             must_declare(declared, kind, &action.name, module)?;
-            check_paths(app, action, paths)?;
+            for path in paths.named() {
+                action_in_actor(app, Kind::Action, &action.name, (&action.record, &action.record), path)?;
+            }
         }
         FollowOn::Grant(change) => check_grant(app, action, change)?,
         FollowOn::Make {

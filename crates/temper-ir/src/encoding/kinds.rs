@@ -9,7 +9,7 @@ use crate::encoding::fields::*;
 use crate::encoding::{Canonical, FromTag, Tag, decode_tag, encode_tag, read_byte, spent};
 //@ use crate::encoding::{holds_at, lemma_byte_form, lemma_holds_at_both, lemma_holds_at_tag, lemma_subrange_join};
 use crate::errors::InputError;
-use crate::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePaths, Require, Sources, Target};
+use crate::kinds::action::{Action, Effect, FollowOn, GrantChange, ModulePaths, OutcomePaths, Require, Sources, Target};
 use crate::kinds::converter::Converter;
 use crate::kinds::door::{
     Destination, Door, DoorMark, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, StatusQuery, StreamDecoder,
@@ -512,6 +512,41 @@ impl Canonical for OutcomePaths {
             read4::<Option<Name>, Option<Name>, Option<Name>, Option<Name>>(input, at, below.child())?;
         Ok((
             OutcomePaths {
+                applied: got_applied,
+                failed: got_failed,
+                unknown: got_unknown,
+                refused: got_refused,
+            },
+            next,
+        ))
+    }
+}
+
+impl Canonical for ModulePaths {
+    //@ open spec fn encoded(&self) -> Seq<u8> { fields4(self.applied, self.failed, self.unknown, self.refused) }
+    //@ open spec fn is_value(&self, levels: nat) -> bool {
+    //@     levels > 1 && self.applied.is_value((levels - 2) as nat) && self.failed.is_value((levels - 2) as nat) && self.unknown.is_value((levels - 2) as nat) && self.refused.is_value((levels - 2) as nat)
+    //@ }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.applied.same_as(&other.applied) && self.failed.same_as(&other.failed) && self.unknown.same_as(&other.unknown) && self.refused.same_as(&other.refused) }
+
+    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
+        let below = spent(depth.deeper())?;
+        write4(
+            &self.applied,
+            &self.failed,
+            &self.unknown,
+            &self.refused,
+            out,
+            below.child(),
+        )
+    }
+
+    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
+        let below = spent(depth.deeper())?;
+        let ((got_applied, got_failed, got_unknown, got_refused), next) =
+            read4::<Vec<Name>, Vec<Name>, Vec<Name>, Vec<Name>>(input, at, below.child())?;
+        Ok((
+            ModulePaths {
                 applied: got_applied,
                 failed: got_failed,
                 unknown: got_unknown,
@@ -2189,7 +2224,7 @@ impl Canonical for FollowOn {
             }
             b'\x06' => {
                 let ((got_module, got_input, got_paths), next) =
-                    read3::<Name, Expr, OutcomePaths>(input, n0, below.child())?;
+                    read3::<Name, Expr, ModulePaths>(input, n0, below.child())?;
                 //@ proof { lemma_subrange_join(input@, at as int, n0 as int, next as int); }
                 Ok((
                     FollowOn::ModuleCall {

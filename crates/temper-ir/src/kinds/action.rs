@@ -117,11 +117,12 @@ pub enum FollowOn {
         request: Expr,
         paths: OutcomePaths,
     },
-    /// A call of a declared module (S-MODULE-08).
+    /// A call of a declared module (S-MODULE-08), each of whose outcomes names an ordered list of candidate moves
+    /// (S-MODULE-06).
     ModuleCall {
         module: Name,
         input: Expr,
-        paths: OutcomePaths,
+        paths: ModulePaths,
     },
     /// The only way an action gives or takes a grant (S-POLICY-03).
     Grant(Box<GrantChange>),
@@ -199,6 +200,85 @@ impl Clone for OutcomePaths {
 //@ } // verus!
 
 impl OutcomePaths {
+    pub fn named(&self) -> impl Iterator<Item = &Name> {
+        [&self.applied, &self.failed, &self.unknown, &self.refused]
+            .into_iter()
+            .flatten()
+    }
+}
+
+//@ verus! {
+
+/*~ verus! { ~*/
+
+/// The moves a module call's outcome goes on to (S-MODULE-06, decision 191 (g)): for each outcome an ordered list of
+/// candidate moves, each an action of the sender's own record type, and the first whose guard holds over the result is
+/// the one taken. An empty list moves nothing, and a list of one reads as one path does.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ModulePaths {
+    /// It answered.
+    pub applied: Vec<Name>,
+    pub failed: Vec<Name>,
+    pub unknown: Vec<Name>,
+    pub refused: Vec<Name>,
+}
+
+/// A copy of a list of names, name by name.
+fn copy_of_names(names: &Vec<Name>) -> Vec<Name> /*~ named copy ~*/
+/*~ ensures copy@ == names@, ~*/
+{
+    let mut copy = Vec::new();
+    let mut at: usize = 0;
+    while at < names.len()
+    /*~
+        invariant
+            at <= names@.len(),
+            copy@ == names@.take(at as int),
+        decreases names@.len() - at,
+    ~*/
+    {
+        copy.push(names[at].clone());
+        /*~ proof { assert(copy@ =~= names@.take(at + 1)); } ~*/
+        at += 1;
+    }
+    /*~ proof { assert(names@.take(names@.len() as int) =~= names@); } ~*/
+    copy
+}
+
+impl Clone for ModulePaths {
+    fn clone(&self) -> Self /*~ named copy ~*/
+    /*~
+        ensures
+            copy.applied@ == self.applied@,
+            copy.failed@ == self.failed@,
+            copy.unknown@ == self.unknown@,
+            copy.refused@ == self.refused@,
+    ~*/ {
+        Self {
+            applied: copy_of_names(&self.applied),
+            failed: copy_of_names(&self.failed),
+            unknown: copy_of_names(&self.unknown),
+            refused: copy_of_names(&self.refused),
+        }
+    }
+}
+
+/*~ } ~*/
+//@ } // verus!
+
+impl Default for ModulePaths {
+    fn default() -> Self {
+        Self {
+            applied: Vec::new(),
+            failed: Vec::new(),
+            unknown: Vec::new(),
+            refused: Vec::new(),
+        }
+    }
+}
+
+impl ModulePaths {
+    /// Each candidate of each outcome, in order.
     pub fn named(&self) -> impl Iterator<Item = &Name> {
         [&self.applied, &self.failed, &self.unknown, &self.refused]
             .into_iter()

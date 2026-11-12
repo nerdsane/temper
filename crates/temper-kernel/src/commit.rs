@@ -3019,28 +3019,45 @@ impl MoveMachine {
             return Ok(());
         }
         let app = self.table.app();
-        let path = match &entry.ended {
-            ModuleEnded::Answered(Some(_)) => call.paths.applied.as_ref(),
-            ModuleEnded::Answered(None) => None,
-            ModuleEnded::Failed(_) => call.paths.failed.as_ref(),
-            ModuleEnded::Refused(_) => call.paths.refused.as_ref(),
+        let candidates: &[Name] = match &entry.ended {
+            ModuleEnded::Answered(Some(_)) => &call.paths.applied,
+            ModuleEnded::Answered(None) => &[],
+            ModuleEnded::Failed(_) => &call.paths.failed,
+            ModuleEnded::Refused(_) => &call.paths.refused,
         };
-        let Some(action) = path.cloned() else {
+        let key = effect_key_text(&effect_step_key(&call.asked.key, b'm', 0)?);
+        let request_of = |action: &Name| {
+            let input = match &entry.ended {
+                ModuleEnded::Answered(Some(answer)) => answer_as_input(app.action(&call.set, action), answer),
+                ModuleEnded::Answered(None) | ModuleEnded::Failed(_) | ModuleEnded::Refused(_) => Vec::new(),
+            };
+            MoveRequest {
+                set: call.set.clone(),
+                action: action.clone(),
+                record: call.asked.record.clone(),
+                input,
+                principal: call.principal.clone(),
+                key: key.clone(),
+                trace_context: call.trace_context.clone(),
+                platform_positions: Vec::new(),
+            }
+        };
+        // The first candidate whose guard holds over the result and the record as it stands is the move taken
+        // (S-MODULE-06): whatever then becomes of that move, refused by the policy or anything else, is what the outcome
+        // comes to, and no later candidate is tried in its place. Where no candidate's guard holds, the last is the one
+        // journaled, refused by its guard, so nothing moves.
+        let now = log.commit_time(txn.now());
+        let mut taken = None;
+        for action in candidates {
+            let request = request_of(action);
+            let holds = self.guard_holds(&request, &now, &log);
+            taken = Some(request);
+            if holds {
+                break;
+            }
+        }
+        let Some(request) = taken else {
             return self.journal_module_call(position, log, &call, entry, txn);
-        };
-        let input = match &entry.ended {
-            ModuleEnded::Answered(Some(answer)) => answer_as_input(app.action(&call.set, &action), answer),
-            ModuleEnded::Answered(None) | ModuleEnded::Failed(_) | ModuleEnded::Refused(_) => Vec::new(),
-        };
-        let request = MoveRequest {
-            set: call.set.clone(),
-            action,
-            record: call.asked.record.clone(),
-            input,
-            principal: call.principal.clone(),
-            key: effect_key_text(&effect_step_key(&call.asked.key, b'm', 0)?),
-            trace_context: call.trace_context.clone(),
-            platform_positions: Vec::new(),
         };
         self.commit_journaling(
             position,
@@ -3051,6 +3068,23 @@ impl MoveMachine {
             txn,
         )?;
         Ok(())
+    }
+
+    /// Whether this move's guard holds over its input and the records as they stand: the step alone, run on them and
+    /// written nowhere and told to no watcher, refuses it for no guard. A move whose action, input or anything else the
+    /// step reads before its guard can't be read is taken as holding, so that its own refusal is what it comes to.
+    fn guard_holds(&self, request: &MoveRequest, now: &Time, log: &LogSoFar) -> bool {
+        let app = self.table.app();
+        let Some(declared) = app.action(&request.set, &request.action) else {
+            return true;
+        };
+        let Ok(one) = move_of(app, request, declared, Cause::ModuleAnswer, now) else {
+            return true;
+        };
+        match step(&self.table, &log.records, &one) {
+            StepOutcome::Refused(refused) => !matches!(RefusedFor::from(refused.refusal), RefusedFor::Guard { .. }),
+            StepOutcome::Applied(_) => true,
+        }
     }
 
     /// One bookkeeping commit about a module call, as the platform (S-AUTH-07), holding its outcome and nothing else.
