@@ -139,26 +139,11 @@ impl Front {
         let world = sim.world();
         let moved = world.transition() != before;
         judge.settle(&mut self.book.borrow_mut());
-        let mut book = self.book.borrow_mut();
         if !moved {
+            let mut book = self.book.borrow_mut();
             book.stalls = book.stalls.saturating_add(1);
         }
-        // An ask whose end no one heard in the time a node promises it, or in a run that took no step, ended unheard,
-        // as the one client's own wait for an end does (`client::ask_to`).
-        let now_ms = world.elapsed_ms();
-        let unheard: Vec<u64> = book
-            .until
-            .iter()
-            .filter(|(id, until_ms)| (!moved || now_ms >= **until_ms) && judge.is_asking(**id))
-            .map(|(id, _)| *id)
-            .collect();
-        for id in unheard {
-            book.until.remove(&id);
-            judge.heard_no_end(id);
-            book.ended.insert(id, AskEnded::MayHaveRun);
-        }
-        book.until.retain(|id, _| judge.is_asking(*id));
-        drop(book);
+        self.unheard(judge, world.elapsed_ms(), moved);
         for calling in &mut self.callers {
             if let Some(tries) = calling.tries.as_mut() {
                 tries.stepped(moved);
@@ -177,6 +162,8 @@ impl Front {
         loop {
             self.send((sim, judge))?;
             judge.settle(&mut self.book.borrow_mut());
+            // A send can take the run on, its node's listener holding it or the node stopped, past an ask's time.
+            self.unheard(judge, sim.world().elapsed_ms(), true);
             self.read_clocks(sim);
             let world = sim.world();
             let mut waiting = std::mem::take(&mut self.callers);
@@ -202,6 +189,26 @@ impl Front {
                 return Ok(over);
             }
         }
+    }
+
+    /// Each ask whose end no one heard in the time a node promises it, or, where the run was asked for a transition and
+    /// took none (`moved` false), every ask going on, ended unheard, as the one client's own wait for an end ends
+    /// (`client::ask_to`): it looks before each transition it would wait on, so an ask whose time ran out while it was
+    /// being sent waits on no transition more.
+    fn unheard(&self, judge: &mut Judge, now_ms: u64, moved: bool) {
+        let mut book = self.book.borrow_mut();
+        let unheard: Vec<u64> = book
+            .until
+            .iter()
+            .filter(|(id, until_ms)| (!moved || now_ms >= **until_ms) && judge.is_asking(**id))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in unheard {
+            book.until.remove(&id);
+            judge.heard_no_end(id);
+            book.ended.insert(id, AskEnded::MayHaveRun);
+        }
+        book.until.retain(|id, _| judge.is_asking(*id));
     }
 
     /// Each ask the shells made, sent once, in the order they made them.
