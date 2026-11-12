@@ -1278,7 +1278,12 @@ fn try_admission(
         Some(last) if last.contains(FIRST_STEP) => broken.push(format!(
             "the release's admission stopped at its first step, so this tried only that: {last}"
         )),
-        Some(last) if last.starts_with("admission: admitted") || last.starts_with("admission: refused") => {}
+        Some(last) if last.starts_with("admission: admitted") => {}
+        // checks/admission-binary/app.qnt is an app the gate admits: a release whose admission refuses it can't admit
+        // what it has to, whatever step it refused it at.
+        Some(last) if last.starts_with("admission: refused") => broken.push(format!(
+            "the release's admission refused checks/admission-binary/app.qnt, which it has to admit: {last}"
+        )),
         other => broken.push(format!("the release's admission gave no verdict: {other:?}")),
     }
     if fs::read_dir(&store).map_or(true, |mut written| written.next().is_none()) {
