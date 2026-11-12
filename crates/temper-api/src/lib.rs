@@ -221,6 +221,7 @@ enum Job {
         handle: String,
         expected: u64,
         user: Option<OpaqueId>,
+        tenant: Option<TenantId>,
     },
     Propose {
         app: AppId,
@@ -374,6 +375,11 @@ enum At {
         writing: Box<KeyWriting>,
     },
     WritingVaultKey,
+    TenantOfKey {
+        writing: Box<KeyWriting>,
+        tenant: TenantId,
+        app: AppId,
+    },
     MakingApp {
         caller: Box<VerifiedCaller>,
         key: u64,
@@ -1326,7 +1332,7 @@ impl Api {
         let body = request.body.as_slice();
         let numbered = platform_key(&[key.as_bytes()]);
         Some(match route {
-            Route::WriteVaultKey { app, handle } => {
+            Route::WriteVaultKey { app, handle, tenant } => {
                 (!body.is_empty()).then_some(())?;
                 let expected = one_header(request, VAULT_EXPECTED_HEADER).ok()??.parse().ok()?;
                 let user = one_header(request, VAULT_USER_HEADER).ok()?;
@@ -1340,6 +1346,7 @@ impl Api {
                     handle,
                     expected,
                     user,
+                    tenant,
                 }
             }
             Route::MakeTenant => {
@@ -1611,9 +1618,13 @@ impl Api {
                 handle,
                 expected,
                 user,
+                tenant,
             } => {
-                let Some(log) = caller.tenant_log().map(str::to_owned) else {
-                    return not_allowed();
+                let log = match (tenant, caller.tenant_log()) {
+                    (Some(_), _) if caller.acts_in != ActsIn::Platform => return not_allowed(),
+                    (Some(_), _) => String::new(),
+                    (None, Some(log)) => log.to_owned(),
+                    (None, None) => return not_allowed(),
                 };
                 let Ok(handle) = Name::parse(&handle) else {
                     return done(refused(Status::NotFound, "no_such"));
@@ -1637,6 +1648,12 @@ impl Api {
                     principal,
                     user,
                 });
+                if let Some(tenant) = tenant {
+                    let Some(body) = platform_read(PlatformAction::ReadTenants, Vec::new()) else {
+                        return done(unavailable());
+                    };
+                    return asking(CLUSTER_LOG.to_owned(), body, At::TenantOfKey { writing, tenant, app });
+                }
                 Self::ask_its_log(&caller, app, At::KeyToWrite { writing })
             }
             Job::Propose {
@@ -1851,6 +1868,9 @@ impl Api {
             At::KeyToWrite { writing } => Self::heard_key_to_write(platform_reply(reply), writing),
             At::KeyWriteDecided { writing } => Self::heard_key_write_decided(control_reply(reply), *writing),
             At::WritingVaultKey => Self::heard_vault_write(platform_reply(reply)),
+            At::TenantOfKey { writing, tenant, app } => {
+                Self::heard_tenant_of_key(platform_reply(reply), writing, (tenant, app))
+            }
             At::MakingApp { caller, key, nonce } => {
                 Self::heard_app(platform_reply(reply), platform_head(reply).as_ref(), caller, key, nonce)
             }
@@ -2050,6 +2070,27 @@ impl Api {
             Some(body) => asking(writing.log, body, At::WritingVaultKey),
             None => done(unavailable()),
         }
+    }
+
+    /// The platform's own write of an app's key, in the log of the tenant it names as the cluster's log lists it, goes the
+    /// way a person's does from there: the app's control actor decides it by its one rule of who writes a vault key and
+    /// the door's built-in statements, and the tenant's log takes it from the platform naming that decision
+    /// (S-DOOR-03, S-LOG-11).
+    fn heard_tenant_of_key(
+        reply: Option<PlatformReply>,
+        mut writing: Box<KeyWriting>,
+        (tenant, app): (TenantId, AppId),
+    ) -> Turn {
+        let fact = match reply {
+            Some(PlatformReply::Found { fact, .. }) => fact,
+            Some(PlatformReply::Refused { reason, .. }) => return done(of_platform(&reason)),
+            Some(PlatformReply::Applied { .. }) | None => return done(unavailable()),
+        };
+        let Some(log) = status::log_of_tenant(&fact, tenant) else {
+            return done(of_platform(&PlatformRefusal::NoSuch));
+        };
+        writing.log = log.clone();
+        Self::ask_log_of_app(log, app, At::KeyToWrite { writing })
     }
 
     fn heard_vault_write(reply: Option<PlatformReply>) -> Turn {

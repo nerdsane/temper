@@ -58,6 +58,7 @@ pub enum Route {
     WriteVaultKey {
         app: AppId,
         handle: String,
+        tenant: Option<TenantId>,
     },
     ChangeGrant {
         app: AppId,
@@ -323,6 +324,12 @@ fn post_route(segments: &[&str]) -> Option<Route> {
         [APPS, id, VAULT, handle] => Some(Route::WriteVaultKey {
             app: app_named(id)?,
             handle: decoded(handle)?,
+            tenant: None,
+        }),
+        [TENANTS, tenant, APPS, id, VAULT, handle] => Some(Route::WriteVaultKey {
+            app: app_named(id)?,
+            handle: decoded(handle)?,
+            tenant: Some(tenant_named(tenant)?),
         }),
         [APPS, id, GRANTS] => Some(Route::ChangeGrant {
             app: app_named(id)?,
