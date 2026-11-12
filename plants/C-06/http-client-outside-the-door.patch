@@ -1,4 +1,5 @@
 check: 41-crate-graph
+line: temper-api links the HTTP client hyper; only the door may
 why: a crate other than the door depends on an HTTP client.
 
 diff --git a/crates/temper-api/Cargo.toml b/crates/temper-api/Cargo.toml

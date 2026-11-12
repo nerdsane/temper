@@ -46,6 +46,15 @@ const PAGER_SOURCE: &str = include_str!("pager.rs");
 const PAGER_VERDICT: &str = include_str!("pager.verdict");
 /// What admission compiled of the pager's module, as it writes it beside that verdict.
 const PAGER_ARTEFACT: &str = include_str!("pager.artefact");
+/// The keyed app's text: a calling module that calls its one destination once with the key its bundle binds there and
+/// once with none (S-DOOR-10, decision 173).
+const KEYED: &str = include_str!("keyed.qnt");
+/// The keyed app's module's source.
+const KEYED_SOURCE: &str = include_str!("keyed.rs");
+/// What admission journals on the keyed app.
+const KEYED_VERDICT: &str = include_str!("keyed.verdict");
+/// What admission compiles of the keyed app's module.
+const KEYED_ARTEFACT: &str = include_str!("keyed.artefact");
 /// The ledger's text.
 const LEDGER: &str = include_str!("ledger.qnt");
 /// What the real admission program journals on the ledger's bundle.
@@ -95,6 +104,15 @@ pub fn pager() -> Result<Loaded, String> {
         ("pager.qnt", PAGER),
         &[("pager.rs", PAGER_SOURCE)],
         (PAGER_VERDICT, &[("pager", PAGER_ARTEFACT)]),
+    )
+}
+
+/// The keyed app and its module's source, one bundle, through the real generator and the one loader.
+pub fn keyed() -> Result<Loaded, String> {
+    loaded(
+        ("keyed.qnt", KEYED),
+        &[("keyed.rs", KEYED_SOURCE)],
+        (KEYED_VERDICT, &[("keyed", KEYED_ARTEFACT)]),
     )
 }
 

@@ -26,7 +26,9 @@ use temper_io::{make_directories, run_verus_driver, run_with_input, write_text};
 use temper_ir::errors::LimitReached;
 use temper_ir::hash::Hash;
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
-use temper_ir::limits::{Count, DepthLeft, MODULE_FLAT_PARAMETERS, MODULE_TOOL_SAID_CHARACTERS, RECURSION};
+use temper_ir::limits::{
+    Count, DepthLeft, MODULE_FLAT_PARAMETERS, MODULE_TOOL_SAID_CHARACTERS, MODULE_VERUS_RUNS, RECURSION,
+};
 use temper_ir::values::{Name, Type};
 
 use crate::opaque_core::{StandIn, asked_in, stand_ins_text};
@@ -506,6 +508,9 @@ fn door_types(destinations: &[Name]) -> Vec<Declared> {
                     Shape::List(Box::new(Shape::Pair(Box::new(Shape::Text), Box::new(Shape::Text)))),
                 ),
                 ("body".to_string(), Shape::Text),
+                // The key it goes with, by its handle, or none (decision 173): the door attaches it only where the bundle
+                // binds that handle to the call's destination, and refuses the call otherwise (S-DOOR-10).
+                ("key".to_string(), Shape::Optional(Box::new(Shape::Text))),
             ],
         },
         Declared::Record {
@@ -1003,8 +1008,9 @@ pub fn door_call(request: DoorRequest) -> (reply: DoorReply) { DoorReply::Unknow
 "#;
 
 /// What every built calling module holds besides, outside module source: the door's one call function, as the canonical
-/// ABI lowers its request flat, eight values, and lifts its reply from where the host wrote it. A variant of no payload
-/// crosses as its case's byte, and a list as where its items are and how many.
+/// ABI lowers its request flat, eleven values, and lifts its reply from where the host wrote it. A variant of no payload
+/// crosses as its case's byte, a list as where its items are and how many, and an option of text as whether it holds one,
+/// then where that text is and how long, or nothing there.
 const CALLING_RUNTIME: &str = r#"#[link(wasm_import_module = "$root")]
 unsafe extern "C" {
     #[link_name = "door-call"]
@@ -1017,6 +1023,7 @@ unsafe extern "C" {
         headers_length: usize,
         body: *const u8,
         body_length: usize,
+        holds_key: i32, key: *const u8, key_length: usize,
         reply: *mut u8,
     );
 }
@@ -1025,13 +1032,15 @@ unsafe extern "C" {
 /// ends, and its reply as the run's journal holds it.
 pub fn door_call(request: DoorRequest) -> DoorReply {
     unsafe {
-        let DoorRequest { destination, method, path, headers, body } = request;
+        let DoorRequest { destination, method, path, headers, body, key } = request;
         let case = take_room(2, 1);
         destination.store(case);
         method.store(case.add(1));
         let items = take_room(8, 4);
         headers.store(items);
         let (path, body) = (core::mem::ManuallyDrop::new(path), core::mem::ManuallyDrop::new(body));
+        let key = core::mem::ManuallyDrop::new(key);
+        let (holds_key, key_at, key_length) = key.as_ref().map_or((0, core::ptr::null(), 0), |key| (1, key.as_ptr(), key.len()));
         let reply = take_room(<DoorReply as Crosses>::SIZE, <DoorReply as Crosses>::ALIGN);
         the_door_call(
             *case as i32,
@@ -1042,6 +1051,7 @@ pub fn door_call(request: DoorRequest) -> DoorReply {
             (items.add(4) as *const u32).read() as usize,
             body.as_ptr(),
             body.len(),
+            holds_key, key_at, key_length,
             reply,
         );
         <DoorReply as Crosses>::load(reply)
@@ -1207,22 +1217,18 @@ fn verus_over(
     Ok(Some((refused, format!("{}\n{}", finished.errors, finished.output))))
 }
 
-/// The most times Verus runs over one module: each run past the first gives it at least one more stand-in of core's or
-/// alloc's it declared, and a module's calls of theirs are all named by the first run but those of what the stand-ins
-/// themselves take and give.
-const MOST_VERUS_RUNS: usize = 8;
-
 /// Verus over a module's generated file, again with each stand-in of core's and alloc's it declares for a call of the
 /// source's, until it proves all it was given (decision 197 (a), [`crate::opaque_core`]): the stand-ins it was given, or
 /// its refusal. A run that names one admission gives no stand-in for, or that gives no stand-in it was not given before,
-/// or the last run, ends in a refusal.
+/// or the last run `MODULE_VERUS_RUNS` allows, ends in a refusal.
 fn prove_given(
     contract: &ModuleContract,
     source: &str,
     (tools, proof_at, directory): (&ModuleToolPaths, &str, &str),
 ) -> Result<Vec<StandIn>, ModuleStepFailed> {
     let mut given: BTreeSet<StandIn> = BTreeSet::new();
-    for _ in 0..MOST_VERUS_RUNS {
+    let runs = MODULE_VERUS_RUNS.value().0;
+    for _ in 0..runs {
         let held: Vec<StandIn> = given.iter().cloned().collect();
         write_text(proof_at, &proof_file_given(contract, source, &held)?)
             .map_err(|failure| could_not_run("admission", &failure))?;
@@ -1243,7 +1249,7 @@ fn prove_given(
     Err(ModuleStepFailed::Refused {
         tool: "verus",
         would_not: "prove it",
-        said: format!("it was given stand-ins of core's and alloc's {MOST_VERUS_RUNS} times and still asked for more"),
+        said: format!("it was given stand-ins of core's and alloc's {runs} times and still asked for more"),
     })
 }
 

@@ -26,7 +26,7 @@ impl IoFailure {
     }
 }
 
-fn failed(doing: &'static str) -> impl Fn(io::Error) -> IoFailure {
+pub(crate) fn failed(doing: &'static str) -> impl Fn(io::Error) -> IoFailure {
     move |error| IoFailure {
         doing,
         kind: error.kind(),

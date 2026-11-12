@@ -4585,12 +4585,14 @@ impl<M: MakesMachine> Sim<M> {
                         }
                         _ => None,
                     };
+                    let vault = self.vault(node);
                     let reach = node_work::Reach {
                         world: &outside.world,
                         apps: &self.outside_apps,
                         modules: &self.modules,
                         api_names: &self.api_hosts,
                         finding,
+                        vault,
                     };
                     self.outside_work.heard((node, self.seed), &reach, &actor, epoch);
                 }

@@ -470,6 +470,23 @@ pub const MODULE_TOOL_SAID_CHARACTERS: Limit<Count> = Limit::new(
     Reason::Attack("a module whose errors fill a verdict record, which every node reads"),
 );
 
+/// The most times admission runs Verus over one module (S-MODULE-08, decision 197 (a)): each run past the first gives it
+/// at least one more stand-in of core's or alloc's it declared, and a module's calls of theirs are all named by the first
+/// run but those of what the stand-ins themselves take and give.
+pub const MODULE_VERUS_RUNS: Limit<Count> = Limit::new(
+    "runs of Verus over one module, each with more stand-ins of core's and alloc's",
+    Count(8),
+    Reason::Resource("each a whole run of Verus, where the first names every call the source makes of core and alloc"),
+);
+
+/// The most lines of what Verus said that admission reads as one stand-in it declares for an item of core's or alloc's
+/// (S-MODULE-08): its attributes, its signature and its bounds, up to the `;` that ends it.
+pub const STAND_IN_LINES: Limit<Count> = Limit::new(
+    "lines of one stand-in Verus declares for an item of core's or alloc's",
+    Count(32),
+    Reason::Resource("one declaration as Verus prints it: its attributes, its signature and its bounds"),
+);
+
 /// The most bytes one debug message may hold, checked before any byte is copied (S-MODULE-09).
 pub const MODULE_DEBUG_MESSAGE_BYTES: Limit<Bytes> = Limit::new(
     "bytes of a single message to the debug function",

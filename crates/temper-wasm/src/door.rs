@@ -8,7 +8,7 @@
 //   variant door-destination { <each destination its contract declares, in order> }
 //   variant door-method { get, head, post, put, patch, delete }
 //   record door-request { destination: door-destination, method: door-method, path: string,
-//                         headers: list<tuple<string, string>>, body: string }
+//                         headers: list<tuple<string, string>>, body: string, key: option<string> }
 //   record door-answer { status: u64, body: string }
 //   variant door-reply { answered(door-answer), failed(u64), refused, unknown }
 //   import door-call: func(request: door-request) -> door-reply;
@@ -28,6 +28,8 @@ const METHOD: &str = "method";
 const PATH: &str = "path";
 const HEADERS: &str = "headers";
 const BODY: &str = "body";
+/// The key a call goes with, by its handle, or none (decision 173).
+const KEY: &str = "key";
 const STATUS: &str = "status";
 const ANSWERED: &str = "answered";
 const FAILED: &str = "failed";
@@ -133,11 +135,12 @@ fn is_request(ty: &Type, destinations: &[String]) -> bool {
     let methods: Vec<String> = DoorMethod::ALL.into_iter().map(method_label).collect();
     is_record(
         ty,
-        &[DESTINATION, METHOD, PATH, HEADERS, BODY],
+        &[DESTINATION, METHOD, PATH, HEADERS, BODY, KEY],
         |name, field| match name {
             DESTINATION => is_named_cases(field, destinations),
             METHOD => is_named_cases(field, &methods),
             HEADERS => is_string_pairs(field),
+            KEY => matches!(field, Type::Option(optional) if is_text(&optional.ty())),
             _ => is_text(field),
         },
     )
@@ -206,8 +209,9 @@ fn text_of(value: &Val) -> Option<String> {
     Some(text.clone())
 }
 
-/// The request a module made, as the kernel takes it, its destination named by the contract's own name. What the form
-/// checked at load makes this always read, and a value it does not read is no request.
+/// The request a module made, as the kernel takes it, its destination named by the contract's own name, and its key by
+/// the handle it names, if it names one. What the form checked at load makes this always read but for a key's text that
+/// is no handle's name, and a value it does not read is no request, which is refused with nothing sent.
 pub fn request_of(value: &Val, destinations: &[Name]) -> Option<DoorRequest> {
     let Val::Record(fields) = value else {
         return None;
@@ -234,12 +238,20 @@ pub fn request_of(value: &Val, destinations: &[Name]) -> Option<DoorRequest> {
         };
         headers.push((text_of(name)?, text_of(value)?));
     }
+    // The key handle an option of text names, if it names one; text that is no handle's name is no request.
+    let Val::Option(key) = field(KEY)? else {
+        return None;
+    };
+    let key = key
+        .as_deref()
+        .map_or(Some(None), |key| Name::parse(&text_of(key)?).ok().map(Some))?;
     Some(DoorRequest {
         destination,
         method,
         path: text_of(field(PATH)?)?,
         headers,
         body: text_of(field(BODY)?)?,
+        key,
     })
 }
 

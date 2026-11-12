@@ -8,6 +8,12 @@
 //!
 //! A call is a [`DoorCall`], which owns all it says, because the real network holds its thread while a step is under
 //! way: a node runs one where its deadline can still end the wait for it.
+//!
+//! A call goes with a key only when it asks for one, by its handle (decision 173): an `OutsideCall`'s request by a
+//! `key_handle` field, of text, beside the other three, and a calling module's door call by its request's `key`. Its node
+//! reads that key's value from the app's vault and hands it to the call, and the door attaches it only where the bundle
+//! binds that handle to the call's destination (S-DOOR-10). A call that asks for a key and is handed none sends nothing:
+//! the door's `no_key`. One that asks for none goes out with none, even to a destination a key is bound to.
 
 use std::future::{Future, poll_fn};
 use std::pin::{Pin, pin};
@@ -20,7 +26,8 @@ use temper_kernel::effects::AttemptHeard;
 use temper_kernel::module_call::{DoorHeard, DoorRequest};
 
 use crate::client::{ClientError, Method};
-use crate::door::{EffectDescriptor, EgressDoor, Outcome};
+use crate::door::{EffectDescriptor, EgressDoor, Outcome, RefusedFor, refused};
+use crate::secret::Secret;
 
 /// The header that carries an effect's stored key, on every attempt and every status query, whether or not
 /// its destination honours keys.
@@ -39,16 +46,9 @@ async fn within<T>(work: impl Future<Output = T>, deadline: impl Future<Output =
     .await
 }
 
+/// The method this word names, as HTTP says it.
 fn method_of(word: &str) -> Option<Method> {
-    match word {
-        "GET" => Some(Method::Get),
-        "HEAD" => Some(Method::Head),
-        "POST" => Some(Method::Post),
-        "PUT" => Some(Method::Put),
-        "PATCH" => Some(Method::Patch),
-        "DELETE" => Some(Method::Delete),
-        _ => None,
-    }
+    Method::ALL.into_iter().find(|method| method.word() == word)
 }
 
 /// One text field of a request.
@@ -104,6 +104,9 @@ pub struct DoorCall {
     /// What a calling module's call adds to the key's header. An effect's attempt and a status query add nothing.
     headers: Vec<(String, String)>,
     body: String,
+    /// The key this call asks to go with, by its handle, if it asks for one (decision 173), with that key's value once
+    /// its node has read it from the app's vault.
+    key_asked: Option<(Name, Option<Secret>)>,
 }
 
 /// A call of the door still under way.
@@ -113,6 +116,9 @@ impl DoorCall {
     /// One attempt of an effect its node has the go-ahead for, under its stored key. A request a commit stored in a form
     /// no door can send has no call, and is a typed failure that leaves nothing.
     pub fn of_attempt((destination, request): (&Name, &Value), key: &str) -> Option<Self> {
+        // The key it goes with, by the handle its `key_handle` field names: a handle that is no handle's name is no request
+        // a door can send, and a field of no text names none.
+        let handle = field(request, "key_handle").map(Name::parse).transpose().ok()?;
         Some(Self {
             destination: destination.clone(),
             method: field(request, "method").and_then(method_of)?,
@@ -120,6 +126,7 @@ impl DoorCall {
             key: key.to_owned(),
             headers: Vec::new(),
             body: field(request, "body")?.to_owned(),
+            key_asked: handle.map(|handle| (handle, None)),
         })
     }
 
@@ -136,11 +143,12 @@ impl DoorCall {
         }
         Some(Self {
             destination: request.destination.clone(),
-            method: method_of(request.method.word())?,
+            method: request.method,
             path: request.path.clone(),
             key: key.to_owned(),
             headers: request.headers.clone(),
             body: request.body.clone(),
+            key_asked: request.key.clone().map(|handle| (handle, None)),
         })
     }
 
@@ -178,10 +186,27 @@ impl DoorCall {
             key: key.to_owned(),
             headers: Vec::new(),
             body: String::new(),
+            key_asked: None,
         }
     }
 
-    /// This call, through this door.
+    /// The key this call asks to go with, by its handle, if it asks for one.
+    pub fn handle(&self) -> Option<&Name> {
+        self.key_asked.as_ref().map(|(handle, _)| handle)
+    }
+
+    /// This call, handed the value of the key it asks for. A value under another handle, or for a call that asks for
+    /// none, is not this call's, and it goes as it was.
+    #[must_use]
+    pub fn with_key(mut self, secret: Secret) -> Self {
+        if self.handle() == Some(secret.handle()) {
+            self.key_asked = self.key_asked.map(|(handle, _)| (handle, Some(secret)));
+        }
+        self
+    }
+
+    /// This call, through this door: with the key it asks for, where the door attaches it, or with none if it asks for
+    /// none. A call that asks for a key it was not handed sends nothing (decision 173).
     pub async fn through(&self, door: &EgressDoor) -> Outcome {
         let added = self.headers.iter().map(|(name, value)| (name.as_str(), value.as_str()));
         let headers: Vec<(&str, &str)> = core::iter::once((KEY_HEADER, self.key.as_str())).chain(added).collect();
@@ -192,7 +217,11 @@ impl DoorCall {
             headers: &headers,
             body: self.body.as_bytes(),
         };
-        door.call(&descriptor).await
+        match &self.key_asked {
+            None => door.call(&descriptor).await,
+            Some((_, Some(secret))) => door.call_with_key(&descriptor, secret).await,
+            Some((_, None)) => refused(0, RefusedFor::NoKey),
+        }
     }
 }
 

@@ -328,7 +328,7 @@ pub(crate) fn put_count(count: usize, out: &mut Vec<u8>) {
     write_u64(u64::try_from(count).unwrap_or(u64::MAX), out);
 }
 
-/// A position of a log, if there is one to name.
+/// A position of a log, if there is one to name, or any other number a row may hold or not: an effect's time to retry.
 pub(crate) fn put_position(position: Option<u64>, out: &mut Vec<u8>) {
     match position {
         Some(position) => {

@@ -2,18 +2,18 @@ check: 44-serve-own-api
 why: S-DOOR-07: serve still takes and checks each --api-name and carries the names to every app's outside work, but makes that app's egress door with none of them, as before decision 191 (h), so an app's call to this cluster's own API is never refused as the cluster's API; the real-node check must fail.
 
 diff --git a/crates/temper-serve/src/bin/temper-serve.rs b/crates/temper-serve/src/bin/temper-serve.rs
-index 97c21f7fc..b487728e3 100644
+index 54cc5f0af..6fb7b0373 100644
 --- a/crates/temper-serve/src/bin/temper-serve.rs
 +++ b/crates/temper-serve/src/bin/temper-serve.rs
-@@ -1022,10 +1022,9 @@ mod outside {
-             modules: ModulesHere,
-             (seed, trusted, api_names): (KeyBytes, Authorities, Vec<String>),
-         ) -> Self {
--            let refused: Vec<&str> = api_names.iter().map(String::as_str).collect();
+@@ -1197,10 +1197,9 @@ mod outside {
+         /// It takes its authorities whole and copies nothing, so `clone` calls this and this never calls back: a copy is the
+         /// caller's to make.
+         fn of(node: ThisNode, doors: &[Door], modules: ModulesHere, (seed, held): (KeyBytes, Held)) -> Self {
+-            let refused: Vec<&str> = held.api_names.iter().map(String::as_str).collect();
              Self {
                  node,
--                door: EgressDoor::new(Client::on_this_host(&trusted), doors, &refused),
-+                door: EgressDoor::new(Client::on_this_host(&trusted), doors, &[]),
-                 trusted,
-                 api_names,
+-                door: EgressDoor::new(Client::on_this_host(&held.trusted), doors, &refused),
++                door: EgressDoor::new(Client::on_this_host(&held.trusted), doors, &[]),
                  doors: doors.to_vec(),
+                 modules,
+                 seed,

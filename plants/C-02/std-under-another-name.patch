@@ -1,4 +1,5 @@
 check: 41-crate-graph
+line: crates/temper-bundle/src/lib.rs reaches std::self
 why: a shell crate renames std, so no path names the filesystem.
 
 diff --git a/crates/temper-bundle/Cargo.toml b/crates/temper-bundle/Cargo.toml
