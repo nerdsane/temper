@@ -92,7 +92,8 @@ fn group_id(id: &OpaqueId) -> OpaqueId {
 }
 
 fn renamed_id(id: &OpaqueId, renaming: &Renaming) -> OpaqueId {
-    let children = |id: OpaqueId, parts: &[String]| parts.iter().rev().fold(id, |id, part| OpaqueId::of_child(&id, part));
+    let children =
+        |id: OpaqueId, parts: &[String]| parts.iter().rev().fold(id, |id, part| OpaqueId::of_child(&id, part));
     let mut minted = Vec::new();
     let mut top = id.clone();
     let mut renamed = loop {
@@ -101,7 +102,8 @@ fn renamed_id(id: &OpaqueId, renaming: &Renaming) -> OpaqueId {
             parts.push(part);
             top = parent;
         }
-        let stand_in_of = stand_in_parts(top.as_str()).map(|(count, of_type, sender)| (count, of_type.to_string(), sender));
+        let stand_in_of =
+            stand_in_parts(top.as_str()).map(|(count, of_type, sender)| (count, of_type.to_string(), sender));
         match (slot_of(top.as_str()), stand_in_of) {
             (Some(slot), _) => break children(slot_id(renaming.to(slot)), &parts),
             // A stand-in for a minted id is its sender's, so it goes where its sender goes.

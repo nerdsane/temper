@@ -157,10 +157,7 @@ enum NotLoaded {
 const NO_PARENT_HASH: &str =
     "parse and type-check into canonical IR: its parent file names no bundle's hash, in lower-case hex";
 
-fn the_version_replaced(
-    named: Option<&str>,
-    replaced: Option<&[u8]>,
-) -> Result<Option<(App, Vec<u8>)>, NotOverStored> {
+fn the_version_replaced(named: Option<&str>, replaced: Option<&[u8]>) -> Result<Option<(App, Vec<u8>)>, NotOverStored> {
     let (named, replaced) = match (named, replaced) {
         (None, None) => return Ok(None),
         (None, Some(_)) => {
@@ -982,7 +979,9 @@ pub fn judge_with_modules(
         Ok((admitted, sources, named)) => {
             let replaced = match the_version_replaced(named.as_deref(), replaced.as_deref()) {
                 Ok(replaced) => replaced,
-                Err(NotOverStored(why)) => return Judged::stopped_at(RULE_VERDICTS, format!("{STORED_RECORDS}: {why}")),
+                Err(NotOverStored(why)) => {
+                    return Judged::stopped_at(RULE_VERDICTS, format!("{STORED_RECORDS}: {why}"));
+                }
             };
             let parent = replaced.as_ref().map(|(app, hash)| Parent { app, hash });
             let judged = judge_loaded((&admitted.ir, parent.as_ref()), &sources, rule_step, (steps, last_step));

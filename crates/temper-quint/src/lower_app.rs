@@ -2015,7 +2015,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                 let taken = match self.reading_own_id(|reading| value_of_field(reading, "input")) {
                     Ok(input) => {
                         let span = self.literal_field(module, payload, "input")?.span;
-                        let taken = self.input_as_its_contract_takes(module, &named, input.expr, span, below.child())?;
+                        let taken =
+                            self.input_as_its_contract_takes(module, &named, input.expr, span, below.child())?;
                         Ok(taken)
                     }
                     Err(refused) => Err(refused),
