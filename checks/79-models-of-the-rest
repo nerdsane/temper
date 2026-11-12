@@ -2,7 +2,7 @@
 # The models beside the kernel's, as C-11's default line puts anything new: each runs here to a complete search at the fast
 # size checks/models-of-the-rest/results.txt names, its rules taken out in turn, and what each property and witness comes to
 # must be what that file says, so a model that stops catching what it caught fails, and so does a rule taken out of a model.
-# docs/MODELS.md says which SPEC row each one holds, how far, and how the code is tied to it. Two models no gate ran before are
+# docs/MODELS.md says which SPEC row each one holds, how far, and how the code is tied to it. Two models the background checks never ran before are
 # here too: index-chain at its smaller sizes and most of its rules out, and isolation, which has its own words for what it found.
 #
 # Like checks/76-models-on-host-every-rule, this builds a copy of the models outside any tree, so a plant of one can be
@@ -18,7 +18,7 @@
 # checks/models-of-the-rest/ties.txt names which scenario holds the program to which rule, and a name there that no longer
 # stands fails too, so a tie can't go stale in silence.
 #
-# Decision 116 keeps the per-commit gate light: a check whose inputs a commit didn't change keeps its last answer. So a pass is
+# Decision 116 keeps the background checks' after-each-landing part light: a check whose inputs a commit didn't change keeps its last answer. So a pass is
 # kept, as checks/77 and 85 keep theirs, under the hash of what it reads as git holds it at HEAD: this file, its lists, models/,
 # scenarios/ (whose names ties.txt reads), crates/ and vendor/ (which the ties build on), the lock files and the toolchain, and
 # what rustc says it is. A tree with changes there that aren't committed keeps nothing and reads nothing kept.

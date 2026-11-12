@@ -22,12 +22,14 @@ use temper_kernel::commit::MoveReply;
 use temper_kernel::platform::PlatformMachine;
 use temper_sim::outside::Outside;
 use temper_sim::{
-    BundleStore, Event, Failure, ModulesStore, Options, OutsideWork, Request, Scenario, Schedule, Sim, Step, World,
+    BundleStore, Event, Failure, ModulesStore, Options, OutsideWork, Request, Scenario, Schedule, Sim, Step, VaultAt,
+    World,
 };
 
 use super::apps::{self, Loaded, Place};
 use super::caller::{Claims, Issuer};
 use super::front::{self, Book, Front};
+use super::grants_wait::Watch;
 use super::invariant::{self, Heard, HeardLog, Invariant, Observed, Snapshot};
 use crate::Ending;
 use crate::client::{Asked, Asks, To};
@@ -76,6 +78,11 @@ const PAGE_SET: &str = "Page";
 /// Where the pager's one destination answers, in the run's one outside world: keeper.declared.example, as pager.qnt
 /// declares it.
 const KEEPER: (&str, [u8; 4]) = ("keeper.declared.example", [93, 184, 216, 60]);
+/// The waits' record type.
+const WAIT_SET: &str = "Wait";
+/// The waits' moves a caller asks, each as likely: the first, and each later one a person may make (its fire is its
+/// timer's alone).
+const WAIT_MOVES: [&str; 5] = ["open", "poke", "settle", "reopen", "close"];
 
 /// The kinds of step a storm draws from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,6 +138,7 @@ pub struct Tenant {
     pub counter: Option<Place>,
     pub relay: Option<Place>,
     pub pager: Option<Place>,
+    pub waits: Option<Place>,
 }
 
 impl Swarm {
@@ -207,6 +215,13 @@ pub struct Judge {
     /// Which of `heard` are a storm move's own asks whose caller the front told nothing (a 503, or no answer): the move
     /// is open to its caller whatever the shell heard of it, so the quiet phase asks it again under its key.
     pub told_nothing: Vec<usize>,
+    /// Every event since a written schedule began to listen, in order, each with the transition it came at and the
+    /// run's clock then: what an observer of the nodes' network and reports heard, for that schedule's own judging.
+    /// `None` while none listens.
+    pub listened: Option<Vec<(usize, u64, Event)>>,
+    /// What the grants-wait schedule watches of one node after every transition, and holds to S-CLUSTER-03 once the
+    /// faults are over (grants_wait.rs). `None` while none watches.
+    pub watch: Option<Watch>,
 }
 
 impl Judge {
@@ -267,7 +282,13 @@ impl Scenario for Judge {
     /// else the earliest sent, since a node lost meanwhile sends from another; or, where every one has an end this
     /// transition, the last of them, whose end this replaces. Several shells can ask one actor the same bytes at once
     /// (a control actor's grants, say), each from its own node, and each hears its own node's answer.
-    fn heard(&mut self, event: &Event, _world: &World<'_>) -> Result<(), String> {
+    fn heard(&mut self, event: &Event, world: &World<'_>) -> Result<(), String> {
+        if let Some(listened) = self.listened.as_mut() {
+            listened.push((world.transition(), world.elapsed_ms(), event.clone()));
+        }
+        if let Some(watch) = self.watch.as_mut() {
+            watch.heard(event, world.transition());
+        }
         let (Event::Answered { node, actor, body, .. } | Event::NotAnswered { node, actor, body, .. }) = event else {
             return Ok(());
         };
@@ -289,6 +310,9 @@ impl Scenario for Judge {
     }
 
     fn across_nodes(&mut self, world: &World<'_>) -> Result<(), String> {
+        if let Some(watch) = self.watch.as_mut() {
+            watch.look(world, &self.asking);
+        }
         let seen = Observed::of(
             world,
             (&self.heard, &self.asking),
@@ -313,6 +337,8 @@ pub struct Made {
     pub tenant: String,
     pub issuer: Issuer,
     pub apps: Vec<(usize, String)>,
+    /// The id its person goes by, as the front told them who they are (`POST /api/authorize`), once it has.
+    pub person: Option<String>,
 }
 
 /// A request of the install path.
@@ -326,6 +352,11 @@ enum Install {
     App(usize, usize),
     /// One of its people proposes the bundle of this one of its made apps, which the operator ran admission on first.
     Deploy(usize, usize),
+    /// Its person asks the front who they are, about this one of its made apps, once its bundle is deployed.
+    Whom(usize, usize),
+    /// Its person writes their own per-user key of this one of its made apps, once they know who they are (S-DOOR-03,
+    /// decision 192 (d) item 4): the value the request holds is sealed by the node's vault before it is answered.
+    OwnKey(usize, usize),
 }
 
 /// Who signs a request at the front: the issuer bound to a tenant, the audience its credentials are for and its subject,
@@ -361,16 +392,44 @@ struct Pending {
 /// The audience a tenant's people's credentials are for.
 const AUDIENCE: &str = "records";
 /// The apps the storm makes in each tenant, by readable name.
-const APP_NAMES: [&str; 3] = ["counter", "relay", "pager"];
-/// The pager, among `APP_NAMES`: each tenant's requests to make and deploy it go after the counter's and the relay's,
-/// so the start's first pass at the install path tries those two first, as it did before the pager.
+const APP_NAMES: [&str; 4] = ["counter", "relay", "pager", "waits"];
+/// The pager, among `APP_NAMES`: each tenant's requests to make and deploy it go after the counter's, the relay's and
+/// the waits', so the start's first pass at the install path tries those three first, as it did before the pager.
 const PAGER: usize = 2;
+/// The waits, among `APP_NAMES`.
+const WAITS: usize = 3;
+/// The handle of each person's own per-user key in each app: a name, not a bound.
+const OWN_KEY: &str = "token";
+/// How many letters the value of each person's own key holds, each the seed's: a size, not a bound.
+const OWN_KEY_VALUE_CHARS: usize = 24;
+/// The operator's object store, off every node, where each node's vault keeps the key table and the sealed values, as
+/// a node is told of it (`--vault-store`): its host, the address the run's one outside world gives that name, and its
+/// address with the path every object's name starts with. Names, not bounds.
+const STORE_HOST: &str = "store.cluster.example";
+const STORE_ADDRESS: IpAddr = IpAddr::V4(Ipv4Addr::new(93, 184, 216, 40));
+const STORE: &str = "http://store.cluster.example/vault";
+/// The cluster's name, one segment, which every key's object on the store is under (serve's `--bucket`): a name.
+const CLUSTER: &str = "suite-cluster";
+/// The cluster's own API, as its operator names it to each node (serve's `--api-name`), and the address the run's one
+/// outside world gives that name: each node's egress door refuses an app's call to it, on every hop (S-DOOR-07, A1-18,
+/// DST-FINDINGS 190). Names, not bounds.
+const API_HOST: &str = "api.cluster.example";
+const API_ADDRESS: IpAddr = IpAddr::V4(Ipv4Addr::new(93, 184, 216, 62));
 
 impl Judge {
     /// The run is over: every invariant's last look, at what an observer saw of it once its quiet phase was over, with
     /// no handle to the run.
     pub fn at_the_end(&self, seen: Snapshot) -> Result<(), Failure> {
-        for invariant in &self.invariants {
+        // What a written schedule held to S-CLUSTER-03 once the faults were over (grants_wait.rs).
+        if let Some(watch) = &self.watch {
+            watch.judged().map_err(|message| Failure {
+                seed: seen.seed,
+                transition: seen.transition,
+                message,
+                trace: seen.trace.clone(),
+            })?;
+        }
+        let last_looks = self.invariants.iter().try_for_each(|invariant| {
             let covers = invariant.covers().join(", ");
             invariant.at_the_end(&seen).map_err(|broken| Failure {
                 seed: seen.seed,
@@ -380,8 +439,19 @@ impl Judge {
                     broken.invariant, broken.what
                 ),
                 trace: seen.trace.clone(),
-            })?;
+            })
+        });
+        // The seed's report of how much each invariant that counts judged, once each has had its last look, broken or
+        // not: one line on stderr, which `temper-v2 dst` reads past as a note, and which the trace holds nothing of.
+        let counted: Vec<String> = self
+            .invariants
+            .iter()
+            .filter_map(|invariant| invariant.counted())
+            .collect();
+        if !counted.is_empty() {
+            eprintln!("note: seed {} judged: {}", seen.seed, counted.join("; "));
         }
+        last_looks?;
         // The audit looks again, by its same rules, at every answer the client heard, the quiet phase's among them.
         super::audit::after_the_quiet_phase(&seen).map_err(|message| Failure {
             seed: seen.seed,
@@ -413,9 +483,17 @@ pub struct Run {
     asked: u64,
     /// Each actor a caller has written to, with its app's place, its record's type and its id.
     written: Vec<(String, (Place, String, String))>,
+    /// Each wait a caller has asked to open, by its app's place and its record's id, whether or not it opened.
+    opened: Vec<(Place, String)>,
     /// Each tenant's installed apps, which the storm's callers ask of.
     pub places: Vec<Tenant>,
-    /// The storm's apps, by `APP_NAMES`, as the one loader made them, with what admission journals on each.
+    /// Where each app a written schedule installs beyond the storm's own was installed, in the first tenant made, by
+    /// its place among them (`start_holding`): none until its deploy goes through.
+    pub more: Vec<Option<Place>>,
+    /// Their readable names, by the same places.
+    more_names: Vec<&'static str>,
+    /// The storm's apps, by `APP_NAMES`, as the one loader made them, with what admission journals on each, and then a
+    /// written schedule's own.
     fixtures: Vec<Loaded>,
     /// What of the install path has not yet gone through.
     pending: Vec<Pending>,
@@ -441,10 +519,19 @@ pub struct Run {
 impl Run {
     /// The seed's cluster up, holding the storm's apps.
     pub fn start(seed: u64) -> Result<Self, Ending> {
+        Self::start_holding(seed, vec![])
+    }
+
+    /// The same, and its first tenant made installs these apps too, each under its readable name, through the same
+    /// install path as the storm's own, under the seed's faults: a written schedule's own apps, which the storm's mix
+    /// never asks of.
+    pub fn start_holding(seed: u64, more: Vec<(&'static str, Loaded)>) -> Result<Self, Ending> {
         let swarm = Swarm::of(seed);
         let refused = |why: String| Ending::failed(String::new(), why);
         let (counter, relay) = (apps::counter().map_err(refused)?, apps::relay().map_err(refused)?);
         let pager = apps::pager().map_err(refused)?;
+        let waits = apps::waits().map_err(refused)?;
+        let (more_names, more): (Vec<&'static str>, Vec<Loaded>) = more.into_iter().unzip();
         // Every node is configured with the platform's issuer, and its own start records it (S-CLUSTER-02).
         let platform = Issuer::drawn(seed, "https://operator.example/", 1);
         let operator = OperatorConfig {
@@ -461,16 +548,32 @@ impl Run {
             at: at.clone(),
             read: apps::stored,
         };
-        // The run's one outside world, under the seed's faults: the pager's destination answers there, and an app a node
-        // finds in its store reaches its own declared doors in it, as a real node's outside work does.
+        // The run's one outside world, under the seed's faults: the pager's destination answers there, an app a node
+        // finds in its store reaches its own declared doors in it, as a real node's outside work does, and the operator's
+        // store is in it, which each node's vault reaches. The root key every node is configured with is what its routes,
+        // its key table and its vault read.
         let world = Outside::new(seed);
         let (keeper, [a, b, c, d]) = KEEPER;
         world.name(keeper, vec![vec![IpAddr::V4(Ipv4Addr::new(a, b, c, d))]]);
+        world.name(STORE_HOST, vec![vec![STORE_ADDRESS]]);
+        world.name(API_HOST, vec![vec![API_ADDRESS]]);
+        world.keeps_objects(STORE_ADDRESS);
+        let root = front::cluster_root(seed);
         let options = Options {
             nodes: swarm.nodes.clone(),
             operator,
             store: Some(store),
-            outside: Some(OutsideWork { world, doors: vec![] }),
+            outside: Some(OutsideWork {
+                world: world.clone(),
+                doors: vec![],
+            }),
+            root_key: Some(root),
+            api_names: vec![API_HOST.to_owned()],
+            vault: Some(VaultAt {
+                store: STORE.to_owned(),
+                cluster: CLUSTER.to_owned(),
+                world,
+            }),
             ..Options::weighted_for_a_storm(seed)
         };
         let mut judge = Judge {
@@ -481,15 +584,17 @@ impl Run {
             moments: 0,
             sent_from: BTreeMap::new(),
             actors: vec![],
-            apps: vec![
-                (counter.hash.clone(), counter.app.clone()),
-                (relay.hash.clone(), relay.app.clone()),
-                (pager.hash.clone(), pager.app.clone()),
-            ],
+            apps: [&counter, &relay, &pager, &waits]
+                .into_iter()
+                .chain(&more)
+                .map(|loaded| (loaded.hash.clone(), loaded.app.clone()))
+                .collect(),
             // Each control actor whose app a node serves, with the hash of the bundle it serves, as its deploy goes through.
             served: vec![],
             by_a_shell: vec![],
             told_nothing: vec![],
+            listened: None,
+            watch: None,
         };
         let mut sim = Sim::<PlatformMachine>::start(seed, options, &mut judge)
             .map_err(|failure| Ending::failed(failure.trace, failure.message))?;
@@ -501,7 +606,7 @@ impl Run {
         let mut run = Self {
             sim,
             judge,
-            front: Front::of(seed, &at),
+            front: Front::of(seed, root, &at),
             platform,
             made: vec![],
             draw: Schedule::stream(seed, "suite storm steps"),
@@ -510,8 +615,11 @@ impl Run {
             approvers: vec![],
             asked: 0,
             written: vec![],
+            opened: vec![],
             places: vec![],
-            fixtures: vec![counter, relay, pager],
+            more: vec![None; more.len()],
+            more_names,
+            fixtures: [counter, relay, pager, waits].into_iter().chain(more).collect(),
             pending: vec![],
             callers: vec![],
             install_requests: 0,
@@ -590,7 +698,11 @@ impl Run {
         let platform = (self.platform.clone(), "platform".to_owned(), "operator".to_owned());
         let made = match is {
             Install::Tenant => None,
-            Install::Issuer(tenant) | Install::App(tenant, _) | Install::Deploy(tenant, _) => {
+            Install::Issuer(tenant)
+            | Install::App(tenant, _)
+            | Install::Deploy(tenant, _)
+            | Install::Whom(tenant, _)
+            | Install::OwnKey(tenant, _) => {
                 let Some(made) = self.made.get(tenant).cloned() else {
                     return Ok(false);
                 };
@@ -601,6 +713,7 @@ impl Run {
             let subject = person_of(0, &made.tenant);
             (made.issuer.clone(), AUDIENCE.to_owned(), subject)
         });
+        let mut headers = vec![];
         let (path, signer, body) = match (is, made.as_ref(), person) {
             (Install::Tenant, _, _) => ("/tenants".to_owned(), platform, "{}".to_owned()),
             (Install::Issuer(_), Some(made), _) => (
@@ -609,7 +722,11 @@ impl Run {
                 made.issuer.binding(AUDIENCE),
             ),
             (Install::App(_, app), Some(_), Some(person)) => {
-                let readable = APP_NAMES.get(app).copied().unwrap_or_default();
+                let readable = APP_NAMES
+                    .get(app)
+                    .or_else(|| self.more_names.get(app.saturating_sub(APP_NAMES.len())))
+                    .copied()
+                    .unwrap_or_default();
                 (
                     "/apps".to_owned(),
                     person,
@@ -630,9 +747,44 @@ impl Run {
                 apps::admit(&self.front.store, &place.actor(""), fixture);
                 (format!("/apps/{id}/bundles"), person, fixture.written.clone())
             }
+            (Install::Whom(_, app), Some(made), Some(person)) => {
+                let Some(id) = made.apps.iter().find(|(made, _)| *made == app).map(|(_, id)| id) else {
+                    return Ok(false);
+                };
+                (
+                    "/api/authorize".to_owned(),
+                    person,
+                    format!(r#"{{"app":"{id}","moves":[]}}"#),
+                )
+            }
+            (Install::OwnKey(tenant, app), Some(made), Some(person)) => {
+                let (Some(id), Some(user)) = (
+                    made.apps.iter().find(|(made, _)| *made == app).map(|(_, id)| id),
+                    made.person.as_ref(),
+                ) else {
+                    return Ok(false);
+                };
+                // A person's first write of their key, at version 0, its value the seed's.
+                headers.push((
+                    temper_api::kernel_routes::VAULT_EXPECTED_HEADER.to_owned(),
+                    "0".to_owned(),
+                ));
+                headers.push((temper_api::kernel_routes::VAULT_USER_HEADER.to_owned(), user.clone()));
+                let mut drawn = Schedule::stream(self.swarm.seed, &format!("suite own key of {tenant}, {app}"));
+                let value: String = (0..OWN_KEY_VALUE_CHARS)
+                    .map(|_| char::from(b'a'.saturating_add(u8::try_from(drawn.choose(26)).unwrap_or(0))))
+                    .collect();
+                (format!("/apps/{id}/vault/{OWN_KEY}"), person, value)
+            }
             _ => return Ok(false),
         };
-        let heard = self.at_a_door(&path, &key, &signer, &body)?;
+        // A read of who one is takes no key, since it changes nothing.
+        let key = if matches!(is, Install::Whom(..)) {
+            String::new()
+        } else {
+            key
+        };
+        let heard = self.at_a_door(&path, (&key, &headers), &signer, &body)?;
         self.last_install_heard = heard.as_ref().map(|answer| answer.status);
         let Some(answer) = heard else {
             return Ok(false);
@@ -658,11 +810,14 @@ impl Run {
                     tenant,
                     issuer,
                     apps: vec![],
+                    person: None,
                 });
                 self.pending_install(Install::Issuer(self.made.len().saturating_sub(1)));
             }
             Install::Issuer(tenant) => {
-                for app in (0..APP_NAMES.len()).filter(|app| *app != PAGER) {
+                // The first tenant made installs a written schedule's own apps too.
+                let more = if tenant == 0 { self.more_names.len() } else { 0 };
+                for app in (0..APP_NAMES.len().saturating_add(more)).filter(|app| *app != PAGER) {
                     self.pending_install(Install::App(tenant, app));
                 }
                 if self.first_pass_over {
@@ -684,10 +839,18 @@ impl Run {
                 let Some(place) = self.place_of(tenant, app)? else {
                     return Ok(());
                 };
+                if let Some(more) = app.checked_sub(APP_NAMES.len()) {
+                    if let (Some(installed), Some(fixture)) = (self.more.get_mut(more), self.fixtures.get(app)) {
+                        *installed = Some(place);
+                        self.judge.served.push((place.control(), fixture.hash.clone()));
+                    }
+                    return Ok(());
+                }
                 let at = self.places.iter().position(|one| {
                     one.counter
                         .or(one.relay)
                         .or(one.pager)
+                        .or(one.waits)
                         .is_some_and(|known| known.tenant == place.tenant)
                 });
                 let at = at.unwrap_or_else(|| {
@@ -695,6 +858,7 @@ impl Run {
                         counter: None,
                         relay: None,
                         pager: None,
+                        waits: None,
                     });
                     self.places.len().saturating_sub(1)
                 });
@@ -702,11 +866,23 @@ impl Run {
                     match app {
                         0 => installed.counter = Some(place),
                         PAGER => installed.pager = Some(place),
+                        WAITS => installed.waits = Some(place),
                         _ => installed.relay = Some(place),
                     }
                     self.judge.served.push((place.control(), fixture.hash.clone()));
                 }
+                self.pending_install(Install::Whom(tenant, app));
             }
+            Install::Whom(tenant, app) => {
+                let Some(caller) = front::said(answer, "caller") else {
+                    return Err(self.failed(format!("an authorize answer names no caller: {answer:?}")));
+                };
+                if let Some(made) = self.made.get_mut(tenant) {
+                    made.person = Some(caller);
+                }
+                self.pending_install(Install::OwnKey(tenant, app));
+            }
+            Install::OwnKey(..) => {}
         }
         Ok(())
     }
@@ -737,11 +913,11 @@ impl Run {
     fn at_a_door(
         &mut self,
         path: &str,
-        key: &str,
+        (key, headers): (&str, &[(String, String)]),
         signer: &(Issuer, String, String),
         body: &str,
     ) -> Result<Option<temper_api::ApiAnswer>, Failure> {
-        self.at_a_door_refused_only_as(path, key, signer, body, &[])
+        self.at_a_door_refused_only_as(path, (key, headers), signer, body, &[])
     }
 
     /// The same, where a refusal with one of these codes is an answer the request may get, and any other still ends the
@@ -749,7 +925,7 @@ impl Run {
     fn at_a_door_refused_only_as(
         &mut self,
         path: &str,
-        key: &str,
+        (key, headers): (&str, &[(String, String)]),
         (issuer, audience, subject): &(Issuer, String, String),
         body: &str,
         refusals: &[&str],
@@ -766,7 +942,7 @@ impl Run {
             subject: subject.clone(),
             program: None,
         };
-        let heard = self.at_the_front(first, path, key, Some(&signer), body)?;
+        let heard = self.at_the_front(first, path, (key, headers), Some(&signer), body)?;
         if let Some(answer) = heard.as_ref()
             && !front::done(answer)
             && !front::under_way(answer)
@@ -791,11 +967,11 @@ impl Run {
         &mut self,
         first: To,
         path: &str,
-        key: &str,
+        (key, headers): (&str, &[(String, String)]),
         signer: Option<&Signer>,
         body: &str,
     ) -> Result<Option<temper_api::ApiAnswer>, Failure> {
-        let caller = self.a_caller(first, None, (path, key, signer, body));
+        let caller = self.a_caller(first, None, (path, key, signer, body), headers);
         self.until_over(caller)
     }
 
@@ -805,11 +981,15 @@ impl Run {
         first: To,
         moves: Option<&str>,
         (path, key, signer, body): (&str, &str, Option<&Signer>, &str),
+        headers: &[(String, String)],
     ) -> u64 {
         let (path, key, signer, body) = (path.to_owned(), key.to_owned(), signer.cloned(), body.to_owned());
+        let headers = headers.to_vec();
         let request = Box::new(move |now_ms: u64| {
             let credential = signer.as_ref().map(|signer| signer.signed(now_ms));
-            front::post(&path, &key, credential.as_deref(), &body)
+            let mut request = front::post(&path, &key, credential.as_deref(), &body);
+            request.headers.extend(headers.iter().cloned());
+            request
         });
         let now_ms = self.sim.world().elapsed_ms();
         self.front.begin_tries(first, moves, request, now_ms)
@@ -856,6 +1036,16 @@ impl Run {
         ))
     }
 
+    /// One turn of the fronts (`drive`), for a written schedule that watches what the requests it left in flight
+    /// (`begin`) meet: every request in flight goes on, and the run takes a step if one is due. How many are still in
+    /// flight.
+    pub fn a_turn(&mut self) -> Result<usize, Failure> {
+        if let Some(over) = self.drive()?.0.first() {
+            return Err(self.unawaited(over));
+        }
+        Ok(self.front.in_flight())
+    }
+
     /// Every request in flight at the fronts, driven to its end, with nothing new begun.
     pub fn drain(&mut self) -> Result<(), Failure> {
         while self.front.in_flight() > 0 {
@@ -895,7 +1085,7 @@ impl Run {
     /// A caller's request, by the one client, its first try at this node's front, kept with how its last try ended.
     pub fn ask(&mut self, to: To, request: &Request) -> Result<Asked, Failure> {
         let (path, key, signer, body) = self.at_its_front(request)?;
-        let caller = self.a_caller(to, Some(&request.actor), (&path, &key, signer.as_ref(), &body));
+        let caller = self.a_caller(to, Some(&request.actor), (&path, &key, signer.as_ref(), &body), &[]);
         let answer = self.until_over(caller)?;
         self.the_callers(request, (caller, to), answer.as_ref())
     }
@@ -904,7 +1094,7 @@ impl Run {
     /// was told is held to what its shell heard once it is over (`drive`), as `ask` holds it.
     pub fn begin(&mut self, to: To, request: &Request) -> Result<(), Failure> {
         let (path, key, signer, body) = self.at_its_front(request)?;
-        let caller = self.a_caller(to, Some(&request.actor), (&path, &key, signer.as_ref(), &body));
+        let caller = self.a_caller(to, Some(&request.actor), (&path, &key, signer.as_ref(), &body), &[]);
         self.flying.push((caller, request.clone(), to));
         Ok(())
     }
@@ -934,7 +1124,8 @@ impl Run {
         let place = self
             .places
             .iter()
-            .flat_map(|tenant| [tenant.counter, tenant.relay, tenant.pager])
+            .flat_map(|tenant| [tenant.counter, tenant.relay, tenant.pager, tenant.waits])
+            .chain(self.more.iter().copied())
             .flatten()
             .find(|place| request.actor.starts_with(&place.actor("")));
         let Some((app, made)) = place.and_then(|place| self.front_of(place)) else {
@@ -1141,6 +1332,9 @@ impl Run {
             .map(|(_, at)| at.clone())?;
         let (action, input) = if set == COUNTER_SET {
             ("bump", vec![("amount".to_owned(), apps::int(1))])
+        } else if set == WAIT_SET {
+            // A wait's poke, which its own statuses may refuse: an answer all the same.
+            ("poke", vec![])
         } else {
             ("open_desk", vec![])
         };
@@ -1179,6 +1373,17 @@ impl Run {
     /// through the front.
     pub fn set_up_a_counter(&mut self) -> Result<(), Failure> {
         self.set_up_until(Self::counter_installed, "counter")
+    }
+
+    /// The setup a written schedule on the waits takes: the same, until a waits app is installed through the front.
+    pub fn set_up_the_waits(&mut self) -> Result<(), Failure> {
+        self.set_up_until(Self::waits_installed, "waits")
+    }
+
+    /// The setup a written schedule takes whose race is on its own apps (`start_holding`): the same, until each is
+    /// installed through the front.
+    pub fn set_up_its_own(&mut self) -> Result<(), Failure> {
+        self.set_up_until(Self::more_installed, "app of the schedule's own")
     }
 
     /// The setup's steps until `done`. Each try makes up to the seed's drawn number of requests of the install path, the
@@ -1228,14 +1433,24 @@ impl Run {
 
     /// Whether an app is installed through the front for a caller to ask of.
     fn installed(&self) -> bool {
-        self.places
-            .iter()
-            .any(|tenant| tenant.counter.is_some() || tenant.relay.is_some() || tenant.pager.is_some())
+        self.places.iter().any(|tenant| {
+            tenant.counter.is_some() || tenant.relay.is_some() || tenant.pager.is_some() || tenant.waits.is_some()
+        })
     }
 
     /// Whether a counter is installed through the front.
     fn counter_installed(&self) -> bool {
         self.places.iter().any(|tenant| tenant.counter.is_some())
+    }
+
+    /// Whether a waits app is installed through the front.
+    fn waits_installed(&self) -> bool {
+        self.places.iter().any(|tenant| tenant.waits.is_some())
+    }
+
+    /// Whether every app a written schedule installs beyond the storm's own is installed through the front.
+    fn more_installed(&self) -> bool {
+        self.more.iter().all(Option::is_some)
     }
 
     /// One step of the storm, of the kind its mix draws.
@@ -1293,18 +1508,52 @@ impl Run {
             CallerKind::Person
         };
         let person = self.people_draw.choose(self.swarm.people.max(1));
-        let principal = apps::caller_as(tenant.counter.or(tenant.relay).or(tenant.pager)?.tenant, kind, person);
+        let principal = apps::caller_as(
+            tenant
+                .counter
+                .or(tenant.relay)
+                .or(tenant.pager)
+                .or(tenant.waits)?
+                .tenant,
+            kind,
+            person,
+        );
         // A caller asks a move of an app its tenant has installed.
         let moves: Vec<usize> = [
             (tenant.counter, [0, 1, 2].as_slice()),
             (tenant.relay, [3, 4].as_slice()),
             (tenant.pager, [5, 6].as_slice()),
+            (tenant.waits, [7, 8, 9, 10, 11].as_slice()),
         ]
         .iter()
         .filter(|(app, _)| app.is_some())
         .flat_map(|(_, moves)| moves.iter().copied())
         .collect();
-        let (place, set, action, input) = match moves.get(self.draw.choose(moves.len().max(1))).copied()? {
+        let drawn = moves.get(self.draw.choose(moves.len().max(1))).copied()?;
+        // A wait's move but its open names a wait its tenant's callers asked to open, each as likely as the fresh
+        // record: settled, reopened and settled again, closed, each while its timer may be armed, is a life only an
+        // open wait has, and a fresh record each time reached it on no seed (the plant run at 1f6337fec: 46 seeds to
+        // the run's end, 28 waits opened, none left waiting by a move before its timer).
+        let record = match (drawn, tenant.waits) {
+            (8..=11, Some(waits)) => {
+                let open: Vec<&String> = self
+                    .opened
+                    .iter()
+                    .filter(|(at, _)| *at == waits)
+                    .map(|(_, id)| id)
+                    .collect();
+                open.get(self.draw.choose(open.len().saturating_add(1)))
+                    .map_or(record, |id| (*id).clone())
+            }
+            (7, Some(waits)) => {
+                if !self.opened.iter().any(|(at, id)| *at == waits && *id == record) {
+                    self.opened.push((waits, record.clone()));
+                }
+                record
+            }
+            _ => record,
+        };
+        let (place, set, action, input) = match drawn {
             0 => (
                 tenant.counter?,
                 COUNTER_SET,
@@ -1327,6 +1576,8 @@ impl Run {
                 vec![("path".to_owned(), apps::text(&format!("page-{record}")))],
             ),
             6 => (tenant.pager?, PAGE_SET, "ask_again", vec![]),
+            // A wait: opened, poked, settled, reopened or closed, each by its caller; its timer's fire is the step's.
+            at @ 7..=11 => (tenant.waits?, WAIT_SET, *WAIT_MOVES.get(at.saturating_sub(7))?, vec![]),
             _ => {
                 // A runner's desk is one of its own app's, or now and then another tenant's, by its whole name.
                 let desk = format!("r{}", self.draw.choose(self.swarm.records.max(1)));
@@ -1345,10 +1596,7 @@ impl Run {
             }
         };
         let request = apps::a_move(place, (set, &record), (action, input), principal, &key).ok()?;
-        if !self.written.iter().any(|(name, _)| *name == request.actor) {
-            self.written
-                .push((request.actor.clone(), (place, set.to_owned(), record)));
-        }
+        self.wrote(&request.actor, (place, set, &record));
         Some(request)
     }
 
@@ -1369,7 +1617,7 @@ impl Run {
             .places
             .get(at)
             .map(|tenant| {
-                [tenant.counter, tenant.relay, tenant.pager]
+                [tenant.counter, tenant.relay, tenant.pager, tenant.waits]
                     .into_iter()
                     .flatten()
                     .collect()
@@ -1402,7 +1650,7 @@ impl Run {
         let key = self.a_key();
         let platform = (self.platform.clone(), "platform".to_owned(), "operator".to_owned());
         let refusals = ["bad_grant", "no_such_grant"];
-        let heard = self.at_a_door_refused_only_as(&path, &key, &platform, &body, &refusals)?;
+        let heard = self.at_a_door_refused_only_as(&path, (&key, &[]), &platform, &body, &refusals)?;
         let told = heard.as_ref().filter(|answer| !front::unavailable(answer));
         let code = told.and_then(|answer| front::said(answer, "code"));
         let at = (place, person);
@@ -1450,6 +1698,15 @@ impl Run {
         Ok(())
     }
 
+    /// This actor kept among those a caller has written to, by its app's place, its record's type and its id, so that the
+    /// quiet phase asks it a write of its own: the storm's requests keep theirs so, and a written schedule's.
+    pub fn wrote(&mut self, actor: &str, (place, set, record): (Place, &str, &str)) {
+        if !self.written.iter().any(|(name, _)| name == actor) {
+            self.written
+                .push((actor.to_owned(), (place, set.to_owned(), record.to_owned())));
+        }
+    }
+
     /// One of the storm's tenants, each as likely.
     fn a_tenant(&mut self) -> Option<Tenant> {
         let at = self.draw.choose(self.places.len().max(1));
@@ -1494,7 +1751,7 @@ impl Run {
 
 /// The caller's move an ask carries, in whichever of the kernel's forms the shell asked it: as it came, under a
 /// condition, with the claims it was granted, or of its record's set. The quiet phase asks again by the caller's move.
-fn move_of(body: &[u8]) -> Option<MoveRequest> {
+pub fn move_of(body: &[u8]) -> Option<MoveRequest> {
     if let Ok(asked) = MoveRequest::from_bytes(body) {
         return Some(asked);
     }

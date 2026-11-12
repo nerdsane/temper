@@ -1,14 +1,17 @@
 //! The apps a storm loads, each through production's one loader as an author's file is: the counter
 //! checks/admission-binary runs through admission (a keyed write on one record, `bump`, among its moves, and a rule),
-//! the suite's own relay (relay.qnt: a message to the record its input names) and its pager (pager.qnt: a move that asks
-//! a calling module's run, pager.rs, of two door calls). Each of a storm's tenants installs one of each through the
-//! front, under the verdict the real admission program journals on it, which is held beside it (`counter.verdict`,
-//! `relay.verdict`, `pager.verdict`), with what admission compiled of each module it names (`pager.artefact`, hex as
-//! admission writes it), and which checks/85-suite-verdicts-are-admissions holds to what admission journals now, as
-//! production reads it, so no solver and no compiler runs in a storm. A node reads a bundle it was not started with,
+//! the suite's own relay (relay.qnt: a message to the record its input names), its pager (pager.qnt: a move that asks
+//! a calling module's run, pager.rs, of two door calls), and the waits of checks/49-status-timers (a timer declared on
+//! a status, which the step arms and cancels, decision 191 (p) item 4). Each of a storm's tenants installs one of each
+//! through the front, under the verdict the real admission program journals on it, which is held beside it
+//! (`counter.verdict`, `relay.verdict`, `pager.verdict`, `waits.verdict`), with what admission compiled of each module
+//! it names (`pager.artefact`, hex as admission writes it), and which checks/85-suite-verdicts-are-admissions holds to
+//! what admission journals now, as production reads it, so no solver and no compiler runs in a storm. A node reads a bundle it was not started with,
 //! and its modules, from what admission journaled for that app, as temper-serve's program reads its store. The ledger
 //! (ledger.qnt), whose policy turns on a role and a state, loads the same way for inv_policy's table; the storm installs
-//! it once its grant step does.
+//! it once its grant step does. A written schedule may install one more the same way, a guarded counter (guarded.qnt: a
+//! counter whose stop takes a role, so its policy reads a grant, its verdict `guarded.verdict`), which the storm's own
+//! mix never asks of.
 use std::cell::RefCell;
 
 use temper_check::gate::{bundle_hash, bundle_of_files};
@@ -47,6 +50,15 @@ const PAGER_ARTEFACT: &str = include_str!("pager.artefact");
 const LEDGER: &str = include_str!("ledger.qnt");
 /// What the real admission program journals on the ledger's bundle.
 const LEDGER_VERDICT: &str = include_str!("ledger.verdict");
+/// The guarded counter's text.
+const GUARDED: &str = include_str!("guarded.qnt");
+/// What the real admission program journals on the guarded counter's bundle.
+const GUARDED_VERDICT: &str = include_str!("guarded.verdict");
+/// The waits' text: the authored part of checks/status-timers/waits.qnt, its marked part left for the generator as
+/// relay.qnt's is, which checks/49-status-timers holds byte for byte to that file's.
+const WAITS: &str = include_str!("waits.qnt");
+/// What the real admission program journals on the waits' bundle.
+const WAITS_VERDICT: &str = include_str!("waits.verdict");
 
 /// An app a storm can install, as the one loader made it, with what admission journals on it.
 pub struct Loaded {
@@ -72,6 +84,11 @@ pub fn relay() -> Result<Loaded, String> {
     loaded(("relay.qnt", RELAY), &[], (RELAY_VERDICT, &[]))
 }
 
+/// The waits, through the real generator and the one loader.
+pub fn waits() -> Result<Loaded, String> {
+    loaded(("waits.qnt", WAITS), &[], (WAITS_VERDICT, &[]))
+}
+
 /// The pager and its module's source, one bundle, through the real generator and the one loader.
 pub fn pager() -> Result<Loaded, String> {
     loaded(
@@ -84,6 +101,11 @@ pub fn pager() -> Result<Loaded, String> {
 /// The ledger, through the real generator and the one loader.
 pub fn ledger() -> Result<Loaded, String> {
     loaded(("ledger.qnt", LEDGER), &[], (LEDGER_VERDICT, &[]))
+}
+
+/// The guarded counter, through the real generator and the one loader.
+pub fn guarded() -> Result<Loaded, String> {
+    loaded(("guarded.qnt", GUARDED), &[], (GUARDED_VERDICT, &[]))
 }
 
 /// An app's text and its modules' sources, one bundle as its author proposes it, through the real generator and the one

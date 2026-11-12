@@ -13,7 +13,7 @@ use temper_kernel::scope::{InputError, RunningScope};
 use temper_kernel::start::{OperatorConfig, StartReport};
 
 use crate::grants::FollowedGrants;
-use crate::start::{StartWork, Starting};
+use crate::start::{StartSaid, StartWork, Starting};
 
 /// What a node's program needs of the node it runs on, as it starts. What each listing, ask and wait is while under way
 /// is a type the seam names, not a trait object, so what the program reaches through its seam is what that seam does:
@@ -51,7 +51,7 @@ pub trait ProgramSeam: Send + Sync {
     /// Asks this actor this, through the node, as the node asks for its own work.
     fn ask<'a>(&'a self, actor: &'a str, body: Vec<u8>) -> Self::Asking<'a>;
     /// Says what happened, for whoever runs the node.
-    fn say(&self, said: &str);
+    fn heard_at_start(&self, said: &StartSaid);
     /// This node's first start: [`asks_of_the_cluster_log`] over this seam, run as this node runs its I/O, so that what
     /// a first start reaches is what this seam does (43-no-issuer reads a first start by what its seam is).
     fn first_start<'a>(&'a self, config: &'a OperatorConfig) -> Self::Starting<'a>;
@@ -142,7 +142,7 @@ pub async fn asks_of_the_cluster_log<S: ProgramSeam>(seam: &S, config: &Operator
             }
         }
         for said in starting.said() {
-            seam.say(&said);
+            seam.heard_at_start(&said);
         }
     }
     starting.starts().reports()

@@ -3,12 +3,12 @@
 Decision 189: a red the suite finds is a finding, and it stays in the gate with its cause. Nothing in the storm, its
 invariants or its bounds was changed to step around any of them.
 
-The red lines below are the storm's red seeds at main ebffd6aee, as the gate's per-commit `60-dst` printed them (seeds
-0-2 and each seed this file named before; run/logs/dstp-d/storm-reds-ebffd6aee.txt in the records, from the gate's
+The red lines below are the storm's red seeds at main ebffd6aee, as the background checks' after-each-landing `60-dst` printed them (seeds
+0-2 and each seed this file named before; run/logs/dstp-d/storm-reds-ebffd6aee.txt in the records, from the background checks'
 log). That commit has the storm's per-seed fault draw (95731eef8, decision 191 (a)) and its minority bucket cuts
 (ebffd6aee, the lead's ruling of 11 November), which moved every seed's faults. Of the 24 seeds this file named at
 365411652, 10 are still red there (8, 9, 13, 14, 18, 22, 25, 27, 34 and 61) and 14 pass (4, 15, 16, 19, 24, 28, 29, 39,
-41, 51, 54, 55, 59 and 60); seed 0, not named before, is red. The gate's continuous run of 0-63 names the rest.
+41, 51, 54, 55, 59 and 60); seed 0, not named before, is red. The background checks' continuous run of 0-63 names the rest.
 
 Before the draw, at 365411652 (`work/dstp-B-suite-install`, ws-9, opt-level 0), seeds 0-63 gave 39 passed, 17 installed
 nothing, 7 failed the audit's floor, and seed 44 had no ending within two hours. Traces don't depend on the opt-level:
@@ -29,11 +29,11 @@ none); partitions fired about 750 to 1,000 times a try (5,110 in all), crash-res
 platform log's holder changed some 536 times (its owner epoch 145 to 681), over about five hours of simulated time. So
 this is decision 179's fault rates, not production. With up to six tries on scratch builds, seeds 13, 16 and 24
 installed nothing in six, and 15, 18, 19, 27 and 28 nothing within 45 minutes (run/logs/dstp-B/ in the records).
-Since the per-seed draw and the minority cuts (ebffd6aee), seven of the seeds the gate ran there install nothing, where
+Since the per-seed draw and the minority cuts (ebffd6aee), seven of the seeds the background checks ran there install nothing, where
 17 of the same 27 did at 365411652: 13, 18 and 27 still do, 9, 22 and 34 moved here from the audit's floor, and seed 0
 moved here at ebffd6aee ("80 requests, 12 through, 6 still to go", trace 02850e11c5e1ad86), having passed at 28ad08a22,
 before the draw and the cuts; no run sets the draw apart from the cuts there. The other 14 install and pass. The seeds
-the gate did not run at ebffd6aee (3, 5-7 and the rest of 0-63) are its continuous run's to name: B's run of the same
+the background checks did not run at ebffd6aee (3, 5-7 and the rest of 0-63) are their continuous run's to name: B's run of the same
 traces (c9e357e89) has seed 3 on the audit's floor, with no line here yet.
 
 scenario=a_storm_holds_every_invariant seed=0 commit=ebffd6aee89fa027a4a55bf1d7a8388a82b089d2 assertion=transition 58527: nothing tested: nothing installed under its faults: seed 0's setup made 1 tries at the install path, each of up to 80 requests, and installed no app through the front, so no caller asked anything of one: try 1: 80 requests, 12 through, 6 still to go (next Some(Deploy(0, 1))), the last answered 503
@@ -123,3 +123,27 @@ where that run's time went, and it is no loop: 34 minutes all in setup, one or t
 judge every heard ask at every look: door_holds took 1,024 s of 2,020, a_later_answer_sees_a_receipt 574 s and
 no_tenant_crossed 210 s. So it is the draw, as above, and a per-look cost of the invariants that grows with what was
 heard.
+
+## The node keeps no vault (sim-vault, S-DOOR-03)
+
+At 4ac4a967e the storm has one outside world with the operator's store and tells each node of its vault and root key, but
+no simulated node keeps a vault: the front's shell says it keeps none, so a person's write of their own per-user key is
+never sealed and is answered 503 under its key every time, and the install path never goes through. From the scenarios
+binary that `temper-v2 dst` runs, at that commit, on ws-3 (opt-level 0, `env -i`, an empty directory):
+
+scenario=a_storm_holds_every_invariant seed=3 commit=4ac4a967eb0a4db7ed4d1d48bae4e53de49f02d8 assertion=transition 41192: a request of the install path the storm left with no answer had not gone through within 193000 ms, the faults stopped
+scenario=a_storm_holds_every_invariant seed=5 commit=4ac4a967eb0a4db7ed4d1d48bae4e53de49f02d8 assertion=transition 17488: a request of the install path the storm left with no answer had not gone through within 193000 ms, the faults stopped
+
+At that commit the storm gave `Options::outside`, which turns the simulator's seam on; a later commit (ebb8a3cf6) gives
+the vault the store's world itself, so the seam stays off, as serve runs its node. Neither red's cause is the seam: no
+node kept a vault. Seed 3 passes at ebb8a3cf6 (trace 2dc25ce9a386ed2c), where each node's life keeps the real vault and
+the shell carries out on it. On the base this branch had then (744ad35ca, before 198's fix 43ec1e0c7), seeds 0 and 1
+at eede64c9c and seeds 2 and 5 at ebb8a3cf6 ended on `POST /apps/<id>/bundles was refused: 403` (DST-FINDINGS 198, as B
+read it), and seed 4 installs nothing (the draw, above), so none of those counts here. After main 28ad08a22 was merged
+(12feef44d), seed 3 passes (trace 6e3c763e128bf811) and seed 0 ends on the audit floor ("its look after the storm held no
+receipt to the bucket"), the kind "The storm committed nothing" above; seeds 1, 2, 4 and 5 were not run there.
+After main f364c90c2 (module calls and the concurrent front) was merged, seed 3 ends on that audit floor too (trace
+86128eada474460d), as main f364c90c2 does on its own (trace f669df5e37758357; B, ws-9): seed 3 draws FLYING=4, which
+is DST-FINDINGS 202's class above. Seed 0 there passes the setup with the vault and ends on the audit floor, where main's
+installs nothing. So no seed of these stands as the vault's own red or green after that merge; the one red-then-green is
+seed 3 at 4ac4a967e and 12feef44d.
