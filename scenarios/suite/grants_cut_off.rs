@@ -45,7 +45,18 @@
 //! door. A request is sent there again under its key until something decided it, at most as many times as the run has
 //! nodes, as the client's tries going round them would.
 //!
-//! It names no SPEC promise until a plant registered for it shows it can fail (run/unit-notes/new-dst-design.md).
+//! A second schedule here, `a_grant_revoked_while_its_holders_wall_clock_steps_back`, is the same race with the cut-off
+//! node's wall clock stepped back during the cut, after it could last have heard an answer: just after the cut, the
+//! schedule sets that node's skew to the widest skew behind (`WIDEST_SKEW_MS`), as the seed's own clock-skew fault sets a
+//! skew (`Step::SkewWall`), while its monotonic clock goes on. The second stop is sent once a millisecond more than
+//! `GRANTS_ASK_AGAIN` has passed on the run's clock since the cut, with no wait for the cut-off node's wall clock, which
+//! the step has put behind by however far it went back. The 10 s are measured on the run's own time, never on that wall
+//! clock: the race is placed only if, besides all the above, the cut-off node was not paused from the cut to the second
+//! stop's end, so that its monotonic clock ran with the run's, the step put its wall clock back, and every run of the
+//! second stop began more than `GRANTS_ASK_AGAIN` after the cut on the run's clock. What it breaks on, and what holds, is
+//! the same: the second stop decided permitted, more than 10 s of the node's elapsed time after the last answer it heard.
+//!
+//! Neither names a SPEC promise until a plant registered for it shows it can fail (run/unit-notes/new-dst-design.md).
 use super::apps::{self, Place};
 use super::caller::Claims;
 use super::front;
@@ -68,17 +79,35 @@ const ROLE: &str = "stopper";
 const PLATFORM_AUDIENCE: &str = "platform";
 const OPERATOR: &str = "operator";
 
-/// The schedule's run: tries until one places its race, and the run's end.
+/// How the cut-off node's wall clock goes through the cut.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Clock {
+    /// As the seed's faults leave it.
+    AsItRuns,
+    /// Stepped back just after the cut, to the widest skew behind.
+    SteppedBack,
+}
+
+/// The first schedule's run: tries until one places its race, and the run's end.
 pub fn a_grant_revoked_while_its_holder_is_cut_off(seed: u64) -> Ending {
+    scheduled(seed, Clock::AsItRuns)
+}
+
+/// The second schedule's run, the cut-off node's wall clock stepped back during the cut.
+pub fn a_grant_revoked_while_its_holders_wall_clock_steps_back(seed: u64) -> Ending {
+    scheduled(seed, Clock::SteppedBack)
+}
+
+fn scheduled(seed: u64, clock: Clock) -> Ending {
     let mut run = match run_of(seed) {
         Ok(run) => run,
         Err(ending) => return ending,
     };
-    let failure = tries(&mut run).err();
+    let failure = tries(&mut run, clock).err();
     run.ended(failure)
 }
 
-fn tries(run: &mut Run) -> Result<(), Failure> {
+fn tries(run: &mut Run, clock: Clock) -> Result<(), Failure> {
     run.set_up_its_own()?;
     let Some(place) = run.more.first().copied().flatten() else {
         return Err(failed(
@@ -90,7 +119,7 @@ fn tries(run: &mut Run) -> Result<(), Failure> {
     let mut missed = vec![];
     let mut at = 0;
     loop {
-        match a_try(run, (place, at))? {
+        match a_try(run, (place, at), clock)? {
             Ok(()) => return Ok(()),
             Err(why) => missed.push(format!("try {at}: {why}")),
         }
@@ -114,9 +143,9 @@ fn tries(run: &mut Run) -> Result<(), Failure> {
 
 /// One try on fresh counters, the cut it placed ended after: `Err` for what broke, `Ok(Err)` for why the race was not
 /// placed, `Ok(Ok)` for a race placed that held.
-fn a_try(run: &mut Run, (place, at): (Place, usize)) -> Result<Result<(), String>, Failure> {
+fn a_try(run: &mut Run, (place, at): (Place, usize), clock: Clock) -> Result<Result<(), String>, Failure> {
     run.judge.listened = Some(vec![]);
-    let came = placed(run, (place, at));
+    let came = placed(run, (place, at), clock);
     let cut = run.sim.world().connections_cut();
     if let Some((cut, _)) = cut {
         let now = run.sim.world().elapsed_ms();
@@ -127,7 +156,7 @@ fn a_try(run: &mut Run, (place, at): (Place, usize)) -> Result<Result<(), String
 }
 
 /// The try itself, its steps in the order the module's doc gives them.
-fn placed(run: &mut Run, (place, at): (Place, usize)) -> Result<Result<(), String>, Failure> {
+fn placed(run: &mut Run, (place, at): (Place, usize), clock: Clock) -> Result<Result<(), String>, Failure> {
     let tag = format!("cut-{at}");
     // A person no try before asked for, so each try's give is a grant of its own.
     let person = at + 1;
@@ -202,6 +231,14 @@ fn placed(run: &mut Run, (place, at): (Place, usize)) -> Result<Result<(), Strin
     if run.sim.linked(node, held_on) {
         run.apply(Step::NetBreak(node, held_on))?;
     }
+    let pauses = run.sim.took(|step| matches!(step, Step::Pause(on) if *on == node));
+    let stepped_back = match clock {
+        Clock::AsItRuns => None,
+        Clock::SteppedBack => match wall_stepped_back(run, node)? {
+            Ok(by) => Some(by),
+            Err(why) => return Ok(Err(why)),
+        },
+    };
     let taken = grant(run, (place, person), (true, &format!("{tag}-take")), Via::Once(held_on))?;
     if !taken.as_ref().is_some_and(front::done) {
         return Ok(Err(format!(
@@ -211,17 +248,21 @@ fn placed(run: &mut Run, (place, at): (Place, usize)) -> Result<Result<(), Strin
     }
     let taken_at = run.sim.world().elapsed_ms();
     let window = GRANTS_ASK_AGAIN.value().0;
-    let past = cut_at
-        .saturating_add(window)
-        .saturating_add(WIDEST_SKEW_MS)
-        .saturating_add(WIDEST_SKEW_MS);
+    let past = match clock {
+        Clock::AsItRuns => cut_at
+            .saturating_add(window)
+            .saturating_add(WIDEST_SKEW_MS)
+            .saturating_add(WIDEST_SKEW_MS),
+        // A millisecond past the window on the run's clock, whatever the node's wall clock reads.
+        Clock::SteppedBack => cut_at.saturating_add(window).saturating_add(1),
+    };
     let now = run.sim.world().elapsed_ms();
     if now < past {
         pass(run, past - now)?;
     }
     let sent_at = run.sim.world().elapsed_ms();
     let sent_wall = wall_of(run, node);
-    if !sent_wall.is_some_and(|wall| wall > cut_wall.saturating_add(window)) {
+    if clock == Clock::AsItRuns && !sent_wall.is_some_and(|wall| wall > cut_wall.saturating_add(window)) {
         return Ok(Err(format!(
             "node {node}'s own clock read {sent_wall:?} at {sent_at} ms, not more than {window} ms past the \
              {cut_wall} it read at the cut"
@@ -250,10 +291,44 @@ fn placed(run: &mut Run, (place, at): (Place, usize)) -> Result<Result<(), Strin
         .or_else(|| {
             (!came.runs.iter().all(|(_, _, on)| *on == node))
                 .then(|| format!("the second stop ran off node {node}: {}", came.said()))
+        })
+        .or_else(|| {
+            let paused = run.sim.took(|step| matches!(step, Step::Pause(on) if *on == node)) != pauses;
+            (clock == Clock::SteppedBack && paused).then(|| {
+                format!("node {node} was paused after the cut, so its monotonic clock did not run with the run's")
+            })
+        })
+        .or_else(|| {
+            let early = came.runs.iter().any(|(_, ms, _)| *ms <= cut_at.saturating_add(window));
+            (clock == Clock::SteppedBack && early).then(|| {
+                format!(
+                    "a run of the second stop began no more than {window} ms after the cut at {cut_at} ms: {}",
+                    came.said()
+                )
+            })
         });
     if came.permitted() {
         if let Some(why) = not_placed {
             return Ok(Err(format!("the second stop was decided permitted, and {why}")));
+        }
+        if let Some(by) = stepped_back {
+            return Err(failed(
+                run,
+                format!(
+                    "node {node} decided person {person}'s stop of {race} under key {race_key} permitted ({}), under \
+                     the {ROLE} grant whose take the platform was told committed at {taken_at} ms on the run's clock: \
+                     the stop came in through node {held_on}'s front, sent at {sent_at} ms on the run's clock, more \
+                     than GRANTS_ASK_AGAIN ({window} ms) after {cut_at} ms, when node {node}'s connections to node \
+                     {held_on}, which held the app's control actor throughout, were cut, the last moment it could have \
+                     heard an answer of that actor; node {node}'s wall clock was stepped back {by} ms just after the \
+                     cut, to the widest skew behind (it read {cut_wall} at the cut and {sent_wall:?} at the send), and \
+                     node {node} was not paused meanwhile, so its monotonic clock ran with the run's: it decided the \
+                     stop more than 10 s of its own elapsed time after the last answer it heard. S-POLICY-04: a node \
+                     that doesn't hold the app's control actor \"may decide a caller's request under the grants it \
+                     last heard for a named window of at most 10 s\" (DST-FINDINGS 209, its wall clock stepped back)",
+                    came.said()
+                ),
+            ));
         }
         return Err(failed(
             run,
@@ -287,6 +362,43 @@ fn placed(run: &mut Run, (place, at): (Place, usize)) -> Result<Result<(), Strin
         )));
     }
     Ok(Ok(()))
+}
+
+/// The cut-off node's wall clock stepped back to the widest skew behind, as the seed's clock-skew fault sets a node's
+/// skew (`Step::SkewWall`, which moves it by what it is given): by how many milliseconds, or why it could not be.
+fn wall_stepped_back(run: &mut Run, node: u64) -> Result<Result<u64, String>, Failure> {
+    let world_wall = run.sim.world().wall_ms();
+    let stalled = run
+        .sim
+        .world()
+        .nodes()
+        .iter()
+        .find(|view| view.id() == node)
+        .map(NodeView::stalled);
+    let wall = wall_of(run, node);
+    let (Some(false), Some(wall)) = (stalled, wall) else {
+        return Ok(Err(format!(
+            "node {node} was paused or down at the cut (paused {stalled:?}, its wall clock {wall:?}), so its skew \
+             could not be read from its clock"
+        )));
+    };
+    let (Ok(wall), Ok(world_wall), Ok(widest)) = (
+        i64::try_from(wall),
+        i64::try_from(world_wall),
+        i64::try_from(WIDEST_SKEW_MS),
+    ) else {
+        return Ok(Err(format!("node {node}'s wall clock {wall} reads past what a skew can be added to")));
+    };
+    let skew = wall.saturating_sub(world_wall);
+    let delta = widest.saturating_neg().saturating_sub(skew);
+    let Ok(by) = u64::try_from(delta.saturating_neg()) else {
+        return Ok(Err(format!("node {node}'s skew, {skew} ms, was already the widest behind")));
+    };
+    if by == 0 {
+        return Ok(Err(format!("node {node}'s skew, {skew} ms, was already the widest behind")));
+    }
+    run.apply(Step::SkewWall(node, delta))?;
+    Ok(Ok(by))
 }
 
 /// The person stops the first counter through the cut-off node's own front, and it is decided there, applied: so that

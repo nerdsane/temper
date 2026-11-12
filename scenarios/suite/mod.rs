@@ -67,6 +67,10 @@ pub const SCENARIOS: &[Entry] = &[
         name: "a_grant_revoked_while_its_holder_is_cut_off",
         run: grants_cut_off::a_grant_revoked_while_its_holder_is_cut_off,
     },
+    Entry {
+        name: "a_grant_revoked_while_its_holders_wall_clock_steps_back",
+        run: grants_cut_off::a_grant_revoked_while_its_holders_wall_clock_steps_back,
+    },
 ];
 
 /// One seed's storm, judged after every step, then its audit (audit.rs), and then its quiet phase (quiet.rs). The suite's
