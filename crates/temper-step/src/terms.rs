@@ -333,12 +333,8 @@ pub enum SortNode {
     Bool,
     Int,
     Declared(NameId),
-    /// A datatype a question declares, closed over its constructors.
     Datatype(NameId),
-    Array {
-        index: SortId,
-        element: SortId,
-    },
+    Array { index: SortId, element: SortId },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -377,8 +373,10 @@ pub enum Node {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Symbol {
-    /// A function, or a constant when it takes no parameters.
-    Function { params: Vec<SortId>, result: SortId },
+    Function {
+        params: Vec<SortId>,
+        result: SortId,
+    },
     Constructor {
         datatype: SortId,
         fields: Vec<SortId>,
