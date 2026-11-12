@@ -1,5 +1,5 @@
 check: 49-quint-forms
-why: S-IR-02: the step hands a move it was given no sender its own record as one, so a move a message caused that the kernel handed nothing answers itself instead of stopping on NoSender (decision 191 (j)).
+why: S-IR-02: the step hands a move it was given no sender its own record as one, so a move a message caused that the kernel handed nothing answers itself, where the step refuses it since its answer to the sender can't be planned (EffectCannotApply) (decision 191 (j)).
 
 diff --git a/crates/temper-step/src/one_move.rs b/crates/temper-step/src/one_move.rs
 index 50c94b1..5427088 100644
