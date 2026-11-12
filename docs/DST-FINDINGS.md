@@ -895,6 +895,18 @@ This record starts from what was written down by 9 November, so some details are
 
 # Part 2: bugs in the DST harness itself
 
+## 190. The simulator gave each node's egress door no cluster API names, so S-DOOR-07's refusal of a call to the cluster's own API never ran in DST
+
+- **Scenario:** none yet. The red is the plant writer's plant, which takes the door's ClusterApi refusal out (`crates/temper-egress/src/door.rs`, `RefusedFor::ClusterApi`). The storm catches it once it names an API host for its nodes and an app of its run declares a destination at that host. That step is B's, once sim-vault's outside world for the storm is on main.
+- **Found at:** main 912ea82b5, by reading `crates/temper-sim/src/node_work.rs` (row A1-18, kernel-owners', for decision 191 (h); the lead's check, 11 November).
+- **Found by:** (e) reading, not a DST run.
+- **Wrong:** the simulator, not the node. temper-serve hands each app's egress door this cluster's own API names, as its operator gives them (`--api-name`, each held to `temper_egress::cluster_api::host_alone`; `OnThisHost::of`, `EgressDoor::new(.., doors, &refused)`). So the door refuses an app's call to any of them as `cluster_api`, on every hop (S-DOOR-07, decision 191 (h)). The simulator made each node's door with no names (`EgressDoor::new(client, doors, &[])`). So no node's outside work in a DST run could reach that refusal, and no run could catch it taken out: a stand-in above the I/O boundary.
+- **Where:** the simulator: `crates/temper-sim/src/node_work.rs` (`NodesWork::on_node`), and `Options` in `crates/temper-sim/src/lib.rs`.
+- **Fixed:** in the push that adds this entry.
+  - `Options::api_names` holds the operator's API names, for every node. At the run's start each is held to `host_alone`, as serve holds `--api-name`, and a name that is not a host alone fails the start, as serve refuses to serve.
+  - Each app's door is made with them, as serve's is. There are none by default, as when serve is given none.
+  - The deploy-time refusal (`temper_kernel::deploy::destination_naming_own_api`) is not part of this. It is held (docs/NOT-WIRED.md, promises/held.txt).
+
 ## 178. The assertion library saw a reply under its caller's name for the actor and its release under the simulator's, so a reply a current holder let go broke a_reply_comes_only_from_a_current_holder
 
 - **Scenario:** `a_storm_holds_every_invariant` (the suite's storm, decision 189) at 522869136 (`work/dstp-B-suite-tenants`, stream B's storm of two or three tenants), red at seeds 2, 4, 5 and 7 of 0 to 7 (ws-8): "a_reply_comes_only_from_a_current_holder is broken: a caller of t00000000000000000000000000000001-a00000000000000000000000000000001-Counter-r0 got a reply to "…start…", which no check let go from a current holder" (seed 2, transition 877). Every one is a counter of tenant 1's app 1, on a `start` its caller heard `Applied { position: 0 }`.
