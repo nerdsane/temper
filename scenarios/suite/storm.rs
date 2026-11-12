@@ -5,8 +5,8 @@
 //! install path the storm has not yet heard go through: the platform making a tenant or binding its issuer, a person
 //! making an app, or proposing its bundle, each by a caller who sends it again under its key after a `503`, as a real
 //! operator does, for as long as a node promises its caller of an ask; and the platform reading the status of an app
-//! whose deploy went through, at the node that holds its control actor or else last held it, until it says the app is
-//! adopted through it, each read held until the status changes. What a fault kept from going through at the start is
+//! whose deploy went through, at whichever node it reaches, until it says the app is adopted through it, each read
+//! held until the status changes. What a fault kept from going through at the start is
 //! drawn again later. The storm's own steps count from its first app installed through the front, after a
 //! setup that draws the storm's own mix of steps under the same faults for as many requests of the install path as the
 //! seed draws, as it draws the storm's length; a setup that installs nothing in that many fails the seed. A seed also
@@ -37,7 +37,6 @@ use crate::client::{Asked, Asks, To};
 use temper_ir::kinds::principal::CallerKind;
 use temper_kernel::claims::GrantedMove;
 use temper_kernel::commit::{AskedOfASet, Conditional, MoveRequest};
-use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::outcome::{WriteOutcome, write_outcome};
 use temper_kernel::start::{ConfiguredIssuer, OperatorConfig};
 
@@ -200,9 +199,6 @@ pub struct Judge {
     /// What each node heard in the transitions since the front last took them that may move a status, for the front to
     /// take once a transition is over (`settle`), as a held status wait hears it.
     moves: Vec<(u64, temper_api::StatusMoved)>,
-    /// Each app's control actor, by its runtime name, with the node that last held it: where a start of it last ran or
-    /// ended.
-    pub control_held_on: BTreeMap<String, u64>,
 }
 
 impl Judge {
@@ -267,11 +263,6 @@ impl Scenario for Judge {
     fn heard(&mut self, event: &Event, _world: &World<'_>) -> Result<(), String> {
         if let Some(moved) = front::moved_by(event) {
             self.moves.push(moved);
-        }
-        if let Event::Started { node, actor, .. } | Event::StartEnded { node, actor } = event
-            && actor.strip_suffix(CONTROL_ACTOR).is_some_and(|app| app.ends_with('-'))
-        {
-            self.control_held_on.insert(actor.clone(), *node);
         }
         let (Event::Answered { node, actor, body, .. } | Event::NotAnswered { node, actor, body, .. }) = event else {
             return Ok(());
@@ -547,7 +538,6 @@ impl Run {
             by_a_shell: vec![],
             told_nothing: vec![],
             moves: vec![],
-            control_held_on: BTreeMap::new(),
         };
         let mut sim = Sim::<PlatformMachine>::start(seed, options, &mut judge)
             .map_err(|failure| Ending::failed(failure.trace, failure.message))?;
@@ -661,7 +651,7 @@ impl Run {
             (made.issuer.clone(), AUDIENCE.to_owned(), subject)
         });
         let mut headers = vec![];
-        let (mut method, mut first) = ("POST", None);
+        let mut method = "POST";
         let (path, signer, body) = match (is, made.as_ref(), person) {
             (Install::Tenant, _, _) => ("/tenants".to_owned(), platform, "{}".to_owned()),
             (Install::Issuer(_), Some(made), _) => (
@@ -720,11 +710,11 @@ impl Run {
                     .collect();
                 (format!("/apps/{id}/vault/{OWN_KEY}"), person, value)
             }
-            (Install::Adopted(tenant, app, _), Some(made), _) => {
+            (Install::Adopted(_, app, _), Some(made), _) => {
                 let Some(id) = made.apps.iter().find(|(made, _)| *made == app).map(|(_, id)| id) else {
                     return Ok(false);
                 };
-                (method, first) = ("GET", self.control_holder(tenant, app)?);
+                method = "GET";
                 let path = match &after {
                     Some(version) => format!("/status/{id}?after={version}"),
                     None => format!("/status/{id}"),
@@ -739,7 +729,7 @@ impl Run {
         } else {
             key
         };
-        let heard = self.at_a_door((method, &path), first, (&key, &headers), &signer, &body)?;
+        let heard = self.at_a_door((method, &path), (&key, &headers), &signer, &body)?;
         self.last_install_heard = heard.as_ref().map(|answer| answer.status);
         let Some(answer) = heard else {
             return Ok(false);
@@ -848,20 +838,6 @@ impl Run {
         Ok(())
     }
 
-    /// The node that holds this made app's control actor now, or else the node that last held it, if one has.
-    fn control_holder(&self, tenant: usize, app: usize) -> Result<Option<To>, Failure> {
-        let Some(place) = self.place_of(tenant, app)? else {
-            return Ok(None);
-        };
-        let control = place.control();
-        let world = self.sim.world();
-        let holder = world.nodes().into_iter().find(|view| view.actors().contains(&control));
-        let node = holder
-            .map(|view| view.id())
-            .or_else(|| self.judge.control_held_on.get(&control).copied());
-        Ok(node.map(To::Prefer))
-    }
-
     /// The place the kernel minted for this made tenant's app, read from the ids its answers named.
     fn place_of(&self, tenant: usize, app: usize) -> Result<Option<Place>, Failure> {
         let Some(made) = self.made.get(tenant) else {
@@ -888,20 +864,16 @@ impl Run {
     fn at_a_door(
         &mut self,
         (method, path): (&str, &str),
-        first: Option<To>,
         (key, headers): (&str, &[(String, String)]),
         (issuer, audience, subject): &(Issuer, String, String),
         body: &str,
     ) -> Result<Option<temper_api::ApiAnswer>, Failure> {
-        let first = match first {
-            Some(first) => first,
-            None => self
-                .swarm
-                .nodes
-                .get(self.draw.choose(self.swarm.nodes.len().max(1)))
-                .copied()
-                .map_or(To::Any, To::Prefer),
-        };
+        let first = self
+            .swarm
+            .nodes
+            .get(self.draw.choose(self.swarm.nodes.len().max(1)))
+            .copied()
+            .map_or(To::Any, To::Prefer);
         let signer = Signer {
             issuer: issuer.clone(),
             audience: audience.clone(),
