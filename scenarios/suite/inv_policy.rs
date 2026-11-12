@@ -3,12 +3,25 @@
 //!
 //! `inv_door` asks the real door again, so it can't see a door that is itself wrong, nor a kernel that asks the door
 //! about something other than the move itself (plants/S-AUTH-04). This file evaluates no policy: no Cedar, no
-//! statement, no condition. Each fixture bundle the storm loads has a table here. A row reads `(kind of caller,
-//! actions, record type, the state the record is in) -> permit or refuse`, and cites the statement of that bundle's
-//! text it comes from, or that no statement names that caller, so the default deny decides (S-POLICY-01). A row is data
-//! its author read off the text, not a rule the suite works out. No statement of these bundles has a condition, so each
-//! row holds from every state, the record's absence included. None names a group, a role or the owners, so no row turns
-//! on a grant.
+//! statement, no condition. Each fixture bundle the storm loads has a table here. A row reads `(kind of caller, the
+//! roles it holds, actions, record type, the state the record is in) -> permit or refuse`, and cites the statement of
+//! that bundle's text it comes from, or that no statement names that caller, so the default deny decides
+//! (S-POLICY-01). A row is data its author read off the text, not a rule the suite works out. The counter's and the
+//! relay's rows hold whatever the caller's roles and from every state, since no statement of theirs has a condition or
+//! names a role. The ledger's turn on both: post on the clerk role a grant gives, amend on the entry being a draft.
+//!
+//! What a row turns on is read from what an observer sees:
+//! - The caller's roles: each set it held under some state of its app's control log, from none of the log to all of
+//!   it, since a node decides under the grants it has adopted, which S-POLICY-04 lets lag the log. A write breaks it
+//!   only if the table refuses it under every one, and a refusal only if the table permits it under every one. So a
+//!   refusal of a move only a role permits is never judged here: whether a grant reached the node in time is
+//!   S-POLICY-04's, which inv_grants holds.
+//! - The record's state: a commit's, the record as the log's commits before it left it. A refusal a client heard
+//!   doesn't say how far the log had come (Sesh, decision 99), so its record may have stood in any state from the log
+//!   as the last look before its ask saw it to the log as served now, and it is judged under each.
+//! - A timer's fire runs as the identity its arming stored (S-AUTH-07), so it is held to the table as its arming
+//!   commit's principal: a fire that ran as anyone else, the platform after a restart, is judged by what its arming
+//!   was permitted.
 //!
 //! What it holds, after every step:
 //! - (a) A write commits only where the table permits it. This is checked on each write of each commit in each node's
@@ -51,8 +64,8 @@
 //! the-door-asked-as-a-person, which it catches, is filed against no invariant.
 //!
 //! Known gaps:
-//! - A row that held from one state only couldn't judge a policy refusal its client heard, since such a refusal doesn't
-//!   tell its caller how far the record's log had come (Sesh, decision 99). No row does.
+//! - A refusal a client heard is judged under the states its record stood in from the last look before its ask: a
+//!   tail a node lost after that look, unacknowledged, can leave the state it was decided on out of them.
 //! - Nothing yet asks a floor of how much a run judged.
 //! - A commit that a node's log held only between two looks, gone at the next, is never read: the looks come after
 //!   every transition, so only a transition that both wrote it and dropped the log could do that.
