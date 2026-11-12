@@ -359,7 +359,8 @@ fn fields_of_status(
     nodes: &[NodeReport],
     pointers: &[(String, u64)],
 ) -> Result<Vec<(&'static str, String)>, ApiAnswer> {
-    let pointer_of = |app: &ListedApp| pointers.iter().find(|(actors, _)| *actors == app.actors).map(|(_, at)| *at);
+    let named = |app: &ListedApp| pointers.iter().find(|(actors, _)| *actors == app.actors);
+    let pointer_of = |app: &ListedApp| named(app).map(|(_, at)| *at);
     let read = |app: &ListedApp| app_fields(app, &reading_of(&app.actors, nodes, pointer_of(app)));
     if let Some(wanted) = reading.asked.app {
         return match reading.apps.iter().find(|app| app.app == wanted) {
@@ -405,8 +406,8 @@ pub fn reported(reading: &Reading, nodes: &[NodeReport]) -> Turn {
     nodes.sort_by_key(|node| node.node);
     let read = |app: &&ListedApp| reading.asked.app.is_none_or(|wanted| app.app == wanted);
     let held_by_none = |app: &&ListedApp| !nodes.iter().any(|node| holds_any_of(node, &app.actors));
-    let left = reading.apps.iter().filter(read).filter(held_by_none).map(|app| app.actors.clone());
-    let left = left.collect();
+    let unheld = reading.apps.iter().filter(read).filter(held_by_none);
+    let left = unheld.map(|app| app.actors.clone()).collect();
     next_pointer(Box::new(Pointing {
         reading: Box::new(reading.clone()),
         nodes,
