@@ -981,6 +981,14 @@ impl Replay {
                     let (position, repeat) = match reply {
                         MoveReply::Applied { position } => (position, false),
                         MoveReply::Replayed { position } => (position, true),
+                        // A move that stopped before its key was looked up fails the run, as a try not answered does.
+                        MoveReply::BeforeItsKey { why } => {
+                            return Err(format!(
+                                "{} under {} stopped before its key: {why:?}",
+                                request.action.as_str(),
+                                request.key
+                            ));
+                        }
                         MoveReply::Refused { .. } => {
                             return Err(format!(
                                 "{} under {} was refused: {reply:?}",

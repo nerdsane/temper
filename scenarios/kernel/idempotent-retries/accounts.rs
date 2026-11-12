@@ -855,6 +855,9 @@ impl FirstReceipts {
                 ));
             }
             (MoveReply::Refused { .. }, None) => return Ok(()),
+            // A move that stopped before its key was looked up says nothing of a first receipt, as a handler's failure
+            // it was before it had a reply of its own said nothing here.
+            (MoveReply::BeforeItsKey { .. }, _) => return Ok(()),
             (MoveReply::Applied { position } | MoveReply::Replayed { position }, _) => position,
         };
         match self.first.get(&at) {

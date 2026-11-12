@@ -3,6 +3,8 @@
 # From a checkout with temper-serve, temper-admission and temper-seeds built. Bucket, admission and node are separate processes. Every
 # key is made here, for this run, and nothing prints one. The last life ends by kill -9, or by the command named, after
 # which it waits for the node to end by itself.
+# FIRST_RUN_NO_APP=1 starts the later life with no --app too, so that node finds both apps in its store after boot: the
+# path an app installed through the front takes on every restart (DST finding 189).
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 base=$1 endpoint=$2 bucket=$3 bucket_keys=$4 ends_last_life=${5:-}
@@ -144,7 +146,11 @@ echo "\$ kill -9 $pid"; kill -9 "$pid"; wait "$pid" 2>/dev/null
 # ---- told at its start of a second app, whose verdicts directory holds none ----
 serving=(--app "$prefix" "$hash" "$store/$hash" --app "$unadmitted_prefix" "$hash" "$base/stores/no-verdict-was-written"
     --overdue-fires "$prefix" 4 "this first run's one small node" 2 "its bucket is one process on this machine")
-start_node "${serving[@]}"
+if [ -n "${FIRST_RUN_NO_APP:-}" ]; then
+    start_node
+else
+    start_node "${serving[@]}"
+fi
 wait_for_life 2
 call ann GET "$record"
 call ann POST "$record/App.amend" "$(body '{"says":"amended by a later life"}')"

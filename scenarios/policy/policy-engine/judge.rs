@@ -66,6 +66,8 @@ impl Ends {
         match reply {
             MoveReply::Applied { .. } | MoveReply::Replayed { .. } => self == Self::Applied,
             MoveReply::Refused { reason } => self.holds_for_refusal(reason),
+            // A move that stopped before its key was looked up ended no way a scenario asks for.
+            MoveReply::BeforeItsKey { .. } => false,
         }
     }
 

@@ -52,7 +52,7 @@ pub fn is_internal(policy: &Policy, action: &Name) -> bool {
         let permits = statement.decision == Decision::Permit && !matches!(statement.who, Who::ImportedApp(_));
         let names_it = match &statement.what {
             What::Moves { actions, .. } => actions.iter().any(|one| one.0 == *action),
-            What::Reads { .. } | What::ReadsOfApp(_) => false,
+            What::Reads { .. } | What::ReadsOfApp(_) | What::ChangesOfApp(_) => false,
         };
         permits && names_it
     })
