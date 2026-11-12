@@ -52,6 +52,10 @@ const ONE_IN: usize = 4;
 const COUNTER_SET: &str = "Counter";
 const DESK_SET: &str = "Desk";
 const RUNNER_SET: &str = "Runner";
+const WAIT_SET: &str = "Wait";
+/// The waits' moves a caller asks, each as likely: the first, and each later one a person may make (its fire is its
+/// timer's alone).
+const WAIT_MOVES: [&str; 5] = ["open", "poke", "settle", "reopen", "close"];
 
 /// The kinds of step a storm draws from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,6 +105,7 @@ pub struct Swarm {
 pub struct Tenant {
     pub counter: Option<Place>,
     pub relay: Option<Place>,
+    pub waits: Option<Place>,
 }
 
 impl Swarm {
@@ -215,7 +220,7 @@ struct Pending {
 /// The audience a tenant's people's credentials are for.
 const AUDIENCE: &str = "records";
 /// The apps the storm makes in each tenant, by readable name.
-const APP_NAMES: [&str; 2] = ["counter", "relay"];
+const APP_NAMES: [&str; 3] = ["counter", "relay", "waits"];
 
 impl Judge {
     /// The run is over: every invariant's last look, at what an observer saw of it once its quiet phase was over, with
@@ -280,6 +285,7 @@ impl Run {
         let swarm = Swarm::of(seed);
         let refused = |why: String| Ending::failed(String::new(), why);
         let (counter, relay) = (apps::counter().map_err(refused)?, apps::relay().map_err(refused)?);
+        let waits = apps::waits().map_err(refused)?;
         // The run scope's counter is held as a node is started with it; every other app is installed through the front.
         let held = if swarm.run_scope {
             vec![(RUN_SCOPE.control(), counter.bundle.clone())]
@@ -324,6 +330,7 @@ impl Run {
             apps: vec![
                 (counter.hash.clone(), counter.app.clone()),
                 (relay.hash.clone(), relay.app.clone()),
+                (waits.hash.clone(), waits.app.clone()),
             ],
             served,
             by_a_shell: vec![],
@@ -340,7 +347,7 @@ impl Run {
             asked: 0,
             written: vec![],
             places: vec![],
-            fixtures: vec![counter, relay],
+            fixtures: vec![counter, relay, waits],
             pending: vec![],
             callers: vec![],
             install_requests: 0,
@@ -352,6 +359,7 @@ impl Run {
             run.places.push(Tenant {
                 counter: Some(RUN_SCOPE),
                 relay: None,
+                waits: None,
             });
         }
         for _ in 0..run.swarm.tenants {
@@ -500,20 +508,22 @@ impl Run {
                 let at = self.places.iter().position(|one| {
                     one.counter
                         .or(one.relay)
+                        .or(one.waits)
                         .is_some_and(|known| known.tenant == place.tenant)
                 });
                 let at = at.unwrap_or_else(|| {
                     self.places.push(Tenant {
                         counter: None,
                         relay: None,
+                        waits: None,
                     });
                     self.places.len().saturating_sub(1)
                 });
                 if let (Some(installed), Some(fixture)) = (self.places.get_mut(at), self.fixtures.get(app)) {
-                    if app == 0 {
-                        installed.counter = Some(place);
-                    } else {
-                        installed.relay = Some(place);
+                    match app {
+                        0 => installed.counter = Some(place),
+                        1 => installed.relay = Some(place),
+                        _ => installed.waits = Some(place),
                     }
                     self.judge.served.push((place.control(), fixture.hash.clone()));
                 }
@@ -723,6 +733,9 @@ impl Run {
             .map(|(_, at)| at.clone())?;
         let (action, input) = if set == COUNTER_SET {
             ("bump", vec![("amount".to_owned(), apps::int(1))])
+        } else if set == WAIT_SET {
+            // A wait's poke, which its own statuses may refuse: an answer all the same.
+            ("poke", vec![])
         } else {
             ("open_desk", vec![])
         };
@@ -809,7 +822,9 @@ impl Run {
     fn installed(&self) -> bool {
         self.places
             .iter()
-            .any(|tenant| through_the_front(tenant.counter) || through_the_front(tenant.relay))
+            .any(|tenant| {
+                through_the_front(tenant.counter) || through_the_front(tenant.relay) || through_the_front(tenant.waits)
+            })
     }
 
     /// Whether a counter is installed through the front.
@@ -855,11 +870,12 @@ impl Run {
         } else {
             CallerKind::Person
         };
-        let principal = apps::caller(tenant.counter.or(tenant.relay)?.tenant, kind);
+        let principal = apps::caller(tenant.counter.or(tenant.relay).or(tenant.waits)?.tenant, kind);
         // A caller asks a move of an app its tenant has installed.
         let moves: Vec<usize> = [
             (tenant.counter, [0, 1, 2].as_slice()),
             (tenant.relay, [3, 4].as_slice()),
+            (tenant.waits, [5, 6, 7, 8, 9].as_slice()),
         ]
         .iter()
         .filter(|(app, _)| app.is_some())
@@ -880,6 +896,13 @@ impl Run {
             ),
             2 => (tenant.counter?, COUNTER_SET, "stop", vec![]),
             3 => (tenant.relay?, DESK_SET, "open_desk", vec![]),
+            // A wait: opened, poked, settled, reopened or closed, each by its caller; its timer's fire is the step's.
+            at @ 5..=9 => (
+                tenant.waits?,
+                WAIT_SET,
+                *WAIT_MOVES.get(at.saturating_sub(5))?,
+                vec![],
+            ),
             _ => {
                 // A runner's desk is one of its own app's, or now and then another tenant's, by its whole name.
                 let desk = format!("r{}", self.draw.choose(self.swarm.records.max(1)));

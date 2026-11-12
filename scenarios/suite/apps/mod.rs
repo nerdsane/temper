@@ -1,6 +1,7 @@
 //! The apps a storm loads, each through production's one loader as an author's file is: the counter
-//! checks/admission-binary runs through admission (a keyed write on one record, `bump`, among its moves, and a rule) and
-//! the suite's own relay (relay.qnt: a message to the record its input names). Each of a storm's tenants installs one of
+//! checks/admission-binary runs through admission (a keyed write on one record, `bump`, among its moves, and a rule),
+//! the suite's own relay (relay.qnt: a message to the record its input names), and the waits of
+//! checks/49-status-timers (a timer declared on a status, which the step arms and cancels, decision 191 (p) item 4). Each of a storm's tenants installs one of
 //! each through the front, under the verdict the real admission program journals on it, which is held beside it
 //! (`counter.verdict`, `relay.verdict`) and which checks/85-suite-verdicts-are-admissions holds to what admission
 //! journals now, as production reads it, so no solver runs in a storm. A node reads a bundle it was not started with from what
@@ -32,6 +33,10 @@ const COUNTER_VERDICT: &str = include_str!("counter.verdict");
 const RELAY: &str = include_str!("relay.qnt");
 /// What the real admission program journals on the relay's bundle.
 const RELAY_VERDICT: &str = include_str!("relay.verdict");
+/// The waits' text, as checks/49-status-timers holds it.
+const WAITS: &str = include_str!("../../../checks/status-timers/waits.qnt");
+/// What the real admission program journals on the waits' bundle.
+const WAITS_VERDICT: &str = include_str!("waits.verdict");
 
 /// An app a storm can load, as the one loader made it and as a node holds it, with what admission journals on it.
 pub struct Loaded {
@@ -53,6 +58,11 @@ pub fn counter() -> Result<Loaded, String> {
 /// The relay, through the real generator and the one loader.
 pub fn relay() -> Result<Loaded, String> {
     loaded("relay.qnt", RELAY, RELAY_VERDICT)
+}
+
+/// The waits, through the real generator and the one loader.
+pub fn waits() -> Result<Loaded, String> {
+    loaded("waits.qnt", WAITS, WAITS_VERDICT)
 }
 
 /// An app's text, through the real generator and the one loader, held as a node holds it before any deploy, with the

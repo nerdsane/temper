@@ -112,6 +112,7 @@ pub fn every() -> Vec<Box<dyn Invariant>> {
         Box::new(super::inv_tenant::NoTenantCrossed::default()),
         Box::new(super::inv_policy::PolicyHolds::default()),
         Box::new(super::inv_durable::LaterAnswersSeeAReceipt),
+        Box::new(super::inv_status_timers::StatusTimersFollowTheirStatus::default()),
     ]
 }
 
