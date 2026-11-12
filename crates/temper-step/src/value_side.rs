@@ -12,7 +12,10 @@ use temper_ir::values::{Name, Text, Value};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StepError {
     Limit(LimitReached),
-    WrongType { operation: &'static str },
+    /// An operation met a value it has no meaning for.
+    WrongType {
+        operation: &'static str,
+    },
     DivideByZero,
     NegativeMilliseconds,
     EmptyList,
@@ -31,7 +34,9 @@ pub enum StepError {
     FormatArguments,
     NotAChildId,
     NoCronFunction,
-    EffectCannotApply { effect: Name },
+    EffectCannotApply {
+        effect: Name,
+    },
     TimeOffTheCalendar,
 }
 
