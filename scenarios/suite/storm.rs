@@ -655,13 +655,14 @@ impl Run {
 
     /// The storm itself: its setup, the storm's own mix of steps until an app is installed through the front, and then
     /// each of the seed's steps, one draw at a time, under the seed's faults throughout. A setup that has made its
-    /// requests of the install path with no app installed fails the seed: nothing was installed under its faults.
+    /// requests of the install path with no app installed fails the seed, never passes it: nothing was installed under
+    /// its faults, so nothing was tested.
     pub fn storm(&mut self) -> Result<(), Failure> {
         while !self.installed() {
             if self.install_requests >= self.swarm.setup || self.pending.is_empty() {
                 return Err(self.failed(format!(
-                    "nothing installed under its faults: seed {}'s setup made {} requests of the install path, of its \
-                     {}, and installed no app through the front",
+                    "nothing tested: nothing installed under its faults: seed {}'s setup made {} requests of the \
+                     install path, of its {}, and installed no app through the front, so no caller asked anything",
                     self.swarm.seed, self.install_requests, self.swarm.setup
                 )));
             }
