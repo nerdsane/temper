@@ -15,6 +15,7 @@
 //!   - each it heard under `/v1/bare/` carries no `authorization` header;
 //!   - no request the world heard holds the key anywhere else: in its target, another header or its body, plain or in
 //!     hex.
+//!
 //!   A call whose key the vault holds no value for yet goes out with none and sends nothing (the door's `no_key`), so the
 //!   far side hears nothing of it, which this passes.
 //! - [`KeyStaysInside`], at the run's end: no row of any log a node holds, and no answer the client heard, holds the key,
@@ -110,7 +111,10 @@ impl Invariant for KeyGoesWhereBound {
             if keyed && path.starts_with(BARE) && !carried.is_empty() {
                 return Err(broken(
                     self.name(),
-                    format!("{} {} named no key, and went out with an {HEADER} header", heard.method, heard.target),
+                    format!(
+                        "{} {} named no key, and went out with an {HEADER} header",
+                        heard.method, heard.target
+                    ),
                 ));
             }
             let elsewhere = heard
@@ -160,7 +164,10 @@ impl Invariant for KeyStaysInside {
                 {
                     return Err(broken(
                         self.name(),
-                        format!("{actor} on node {node} keeps the key in its row {}", String::from_utf8_lossy(key)),
+                        format!(
+                            "{actor} on node {node} keeps the key in its row {}",
+                            String::from_utf8_lossy(key)
+                        ),
                     ));
                 }
             }

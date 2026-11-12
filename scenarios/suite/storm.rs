@@ -1377,7 +1377,12 @@ impl Run {
             CallerKind::Person
         };
         let principal = apps::caller(
-            tenant.counter.or(tenant.relay).or(tenant.pager).or(tenant.keyed)?.tenant,
+            tenant
+                .counter
+                .or(tenant.relay)
+                .or(tenant.pager)
+                .or(tenant.keyed)?
+                .tenant,
             kind,
         );
         // A caller asks a move of an app its tenant has installed.
