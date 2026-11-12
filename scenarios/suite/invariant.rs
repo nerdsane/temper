@@ -140,7 +140,7 @@ pub struct Heard {
     pub sent_at: usize,
     /// The moment its end was heard, or its time ran out with none heard; `None` while it goes on.
     pub ended_at: Option<usize>,
-    /// The caller at a node's front it was asked for, by that caller's number (`Front::call`), or none.
+    /// The caller at a node's front it was asked for, by that caller's number (`Front::begin_tries`), or none.
     pub front_request: Option<u64>,
 }
 

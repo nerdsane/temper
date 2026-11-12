@@ -50,7 +50,7 @@ const TENANTS: [usize; 2] = [2, 3];
 /// How many of the storm's own requests a seed's callers have in flight at the nodes' fronts at most, each as likely: a
 /// storm draw, from a stream of its own. One is a caller who waits for each answer before asking again, as the storm
 /// asked before its front held more than one; more is that many callers asking at once, from any node, each a request
-/// in flight there (`Front::call`).
+/// in flight there (`Front::begin_tries`).
 const FLYING: [usize; 4] = [1, 2, 4, 8];
 /// One caller in this many is not a person (an agent acting for one, or no one), whom the apps' policies may refuse, and
 /// one relay in this many names a desk of another tenant's: a storm draw.
@@ -252,7 +252,7 @@ impl Scenario for Judge {
         let waiting = || self.asking.iter().filter(alike).filter(|heard| !ended(heard.id));
         let id = match waiting().find(|heard| from(heard.id)).or_else(|| waiting().next()) {
             Some(heard) => heard.id,
-            None => match self.asking.iter().filter(alike).last() {
+            None => match self.asking.iter().filter(alike).next_back() {
                 Some(heard) => heard.id,
                 None => return Ok(()),
             },
@@ -707,14 +707,19 @@ impl Run {
     }
 
     /// A caller at the fronts, its tries begun now: its number, by which `drive` says it is over.
-    fn a_caller(&mut self, first: To, moves: Option<&str>, (path, key, signer, body): (&str, &str, Option<&Signer>, &str)) -> u64 {
+    fn a_caller(
+        &mut self,
+        first: To,
+        moves: Option<&str>,
+        (path, key, signer, body): (&str, &str, Option<&Signer>, &str),
+    ) -> u64 {
         let (path, key, signer, body) = (path.to_owned(), key.to_owned(), signer.cloned(), body.to_owned());
         let request = Box::new(move |now_ms: u64| {
             let credential = signer.as_ref().map(|signer| signer.signed(now_ms));
             front::post(&path, &key, credential.as_deref(), &body)
         });
         let now_ms = self.sim.world().elapsed_ms();
-        self.front.call(first, moves, request, now_ms)
+        self.front.begin_tries(first, moves, request, now_ms)
     }
 
     /// The run driven until this caller is over: its last try's answer.
@@ -752,7 +757,10 @@ impl Run {
     /// A caller is over that no one waits on: every caller is awaited by whoever began it, or held to what its shell
     /// heard once it is over (`drive`).
     fn unawaited(&self, over: &front::Over) -> Failure {
-        self.failed(format!("the front's caller {} is over with no one waiting on it", over.caller))
+        self.failed(format!(
+            "the front's caller {} is over with no one waiting on it",
+            over.caller
+        ))
     }
 
     /// Every request in flight at the fronts, driven to its end, with nothing new begun.
