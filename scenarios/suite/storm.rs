@@ -292,6 +292,8 @@ pub struct Run {
     asked: u64,
     /// Each actor a caller has written to, with its app's place, its record's type and its id.
     written: Vec<(String, (Place, String, String))>,
+    /// Each wait a caller has asked to open, by its app's place and its record's id, whether or not it opened.
+    opened: Vec<(Place, String)>,
     /// Each tenant's installed apps, which the storm's callers ask of.
     pub places: Vec<Tenant>,
     /// The storm's apps, by `APP_NAMES`, as the one loader made them, with what admission journals on each.
@@ -363,6 +365,7 @@ impl Run {
             draw: Schedule::stream(seed, "suite storm steps"),
             asked: 0,
             written: vec![],
+            opened: vec![],
             places: vec![],
             fixtures: vec![counter, relay, waits],
             pending: vec![],
@@ -1000,7 +1003,31 @@ impl Run {
         .filter(|(app, _)| app.is_some())
         .flat_map(|(_, moves)| moves.iter().copied())
         .collect();
-        let (place, set, action, input) = match moves.get(self.draw.choose(moves.len().max(1))).copied()? {
+        let drawn = moves.get(self.draw.choose(moves.len().max(1))).copied()?;
+        // A wait's move but its open names a wait its tenant's callers asked to open, each as likely as the fresh
+        // record: settled, reopened and settled again, closed, each while its timer may be armed, is a life only an
+        // open wait has, and a fresh record each time reached it on no seed (the plant run at 1f6337fec: 46 seeds to
+        // the run's end, 28 waits opened, none left waiting by a move before its timer).
+        let record = match (drawn, tenant.waits) {
+            (6..=9, Some(waits)) => {
+                let open: Vec<&String> = self
+                    .opened
+                    .iter()
+                    .filter(|(at, _)| *at == waits)
+                    .map(|(_, id)| id)
+                    .collect();
+                open.get(self.draw.choose(open.len().saturating_add(1)))
+                    .map_or(record, |id| (*id).clone())
+            }
+            (5, Some(waits)) => {
+                if !self.opened.iter().any(|(at, id)| *at == waits && *id == record) {
+                    self.opened.push((waits, record.clone()));
+                }
+                record
+            }
+            _ => record,
+        };
+        let (place, set, action, input) = match drawn {
             0 => (
                 tenant.counter?,
                 COUNTER_SET,
