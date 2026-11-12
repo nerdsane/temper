@@ -6026,7 +6026,7 @@ fn pay_follow_ons(paths: &OutcomePaths, gives: Grantable, scope: Option<Expr>) -
         FollowOn::ModuleCall {
             module: name("score"),
             input: asks("AskScore", [(name("total"), this_field("Order", "total"))].into()),
-            paths: one_each(paths.clone()),
+            paths: one_each(outcome_paths("settled", "settled", "settled", "settled")),
         },
         FollowOn::Grant(Box::new(GrantChange {
             gives: true,
@@ -6425,6 +6425,27 @@ fn as_each_form_writes(spec: &str, score: &str, charge: &str, broken: &mut Vec<S
             same_as_written(four_paths, &pay, &Some(&written), broken);
         }
         None => broken.push(format!("changing {one_path:?} to {four_paths:?} no longer loads")),
+    }
+    // A module call's candidates, each outcome's list by itself and in its order, an empty one among them.
+    let one_each_list = "applied: [\"settled\"], failed: [\"settled\"], unknown: [\"settled\"], refused: [\"settled\"],";
+    let lists = "applied: [\"settled\", \"close\"], failed: [\"close\"], unknown: [], refused: [\"remind\", \"pay\"],";
+    match loads(one_each_list, lists) {
+        Some(ir) => {
+            let pay = ir.action(&name("Order"), &name("pay")).map(|pay| &pay.follow_ons);
+            let mut written = pay_follow_ons(&settled, staff(), None);
+            for one in &mut written {
+                if let FollowOn::ModuleCall { paths, .. } = one {
+                    *paths = ModulePaths {
+                        applied: vec![name("settled"), name("close")],
+                        failed: vec![name("close")],
+                        unknown: Vec::new(),
+                        refused: vec![name("remind"), name("pay")],
+                    };
+                }
+            }
+            same_as_written(lists, &pay, &Some(&written), broken);
+        }
+        None => broken.push(format!("changing {one_each_list:?} to {lists:?} no longer loads")),
     }
     let (sse_from, sse_to) = ("DeltasInNewlineJson", "DeltasInServerSentEvents");
     match loads(sse_from, sse_to) {
