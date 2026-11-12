@@ -62,8 +62,9 @@ seeds that had two or more requests in flight, and 3 (8, 20 and 43) among the 17
 too with the same traces. Traced at seeds 2 (FLYING 8) and 7 (FLYING 4): every move's shell asks the cluster log and
 its tenant's platform log before its record, those asks fail together under the faults for every request in flight,
 and the front answers nearly every move 503 before its record is asked (seed 7: 31 of 35, the other 4 401 for callers
-with no credential). Each caller tries again under its key for 60 s, by the one client's rule, and the quiet phase
-asks again; none got through.
+with no credential). Each caller tried again under its key for 60 s, by the one client's rule, and none got
+through. The quiet phase, which asks each again once the faults stop, does not run once the audit's floor has failed
+(mod.rs's `a_storm`), so whether these moves commit then is not shown.
 
 At ebffd6aee seeds 8, 14, 25 and 61 fail so; seeds 9, 22 and 34 now install nothing (above), and seed 0, traced here
 before, does too.

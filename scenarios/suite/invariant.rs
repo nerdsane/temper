@@ -590,8 +590,6 @@ pub struct Snapshot {
     /// Each actor a client asked of, with its rows as the bucket's files rebuilt them when this was taken, for the
     /// audit's look after the quiet phase (audit.rs).
     rebuilt: BTreeMap<String, BucketRows>,
-    /// Which of `heard` are a storm move's own asks whose caller the front told nothing (`Judge::told_nothing`).
-    told_nothing: Vec<usize>,
     wall_ms: u64,
     /// The run's seed, the transition it was taken at, and the run's trace so far, for a failure it shows.
     pub seed: u64,
@@ -605,20 +603,6 @@ impl Snapshot {
     pub fn holding_the_bucket(mut self, rebuilt: BTreeMap<String, BucketRows>) -> Self {
         self.rebuilt = rebuilt;
         self
-    }
-
-    /// The same, knowing which of its finished asks are a storm move's own whose caller the front told nothing
-    /// (`Judge::told_nothing`), by their places in what the client heard.
-    #[must_use]
-    pub fn told_nothing(mut self, at: Vec<usize>) -> Self {
-        self.told_nothing = at;
-        self
-    }
-
-    /// Which of its finished asks are a storm move's own whose caller the front told nothing.
-    #[must_use]
-    pub fn told_nothing_at(&self) -> &[usize] {
-        &self.told_nothing
     }
 
     /// This actor's rows as the bucket's files rebuilt them when this was taken: an error for an actor it read nothing
@@ -694,7 +678,6 @@ impl Snapshot {
             each_node,
             stored,
             rebuilt: BTreeMap::new(),
-            told_nothing: vec![],
             actors: seen.actors().to_vec(),
             heard: seen.heard.clone(),
             asking: seen.asking.to_vec(),
