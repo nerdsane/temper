@@ -43,7 +43,9 @@
 //! What it doesn't judge, and why:
 //! - A commit the kernel made on its own (S-AUTH-04: a bookkeeping commit writes no record of the app, and a conversion
 //!   takes its authority from its converter).
-//! - An app's control actor, whose requests no statement of the bundle decides.
+//! - An app's control actor. Its requests are no move, and the move table doesn't judge them; a change of the app that
+//!   a statement decides (`ChangesOfApp`: keyed's write of its own vault key, an owner's change request) isn't judged
+//!   here yet. That is the change half's (S-POLICY-09, S-DOOR-10).
 //! - A tenant's platform log.
 //!
 //! A commit under a bundle no table here holds breaks it, so an app or a version added to the storm comes with its
@@ -545,6 +547,76 @@ const PAGER: Table = Table {
     ],
 };
 
+/// The keyed app's job's moves.
+const JOB_MOVES: &[&str] = &["ask", "took", "call_failed", "call_refused"];
+/// The keyed app's one statement of moves, in `scenarios/suite/apps/keyed.qnt`'s module `keyed` (its others are of reads
+/// and of a change to the app's own key, which no move is).
+const KEYED_STATEMENT: &str =
+    "keyed's first statement: Permit CallerPerson MovesOf Job [ask, took, call_failed, call_refused] when Always";
+
+/// The keyed app (`scenarios/suite/apps/keyed.qnt`).
+const KEYED: Table = Table {
+    name: "keyed",
+    loaded: apps::keyed,
+    rows: &[
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Any,
+            actions: JOB_MOVES,
+            record: "Job",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: KEYED_STATEMENT,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Any,
+            actions: JOB_MOVES,
+            record: "Job",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_AGENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Any,
+            actions: JOB_MOVES,
+            record: "Job",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_APP,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Any,
+            actions: JOB_MOVES,
+            record: "Job",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_PLATFORM,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Any,
+            actions: JOB_MOVES,
+            record: "Job",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_ONE,
+        },
+    ],
+    passes: &[Passes {
+        actions: JOB_MOVES,
+        by: PassBy::Kind(CallerKind::Person),
+        on_condition: false,
+    }],
+    guards: &[
+        ("took", ONLY_THE_ANSWER),
+        ("call_failed", ONLY_THE_ANSWER),
+        ("call_refused", ONLY_THE_ANSWER),
+    ],
+};
+
 /// The ledger's moves.
 const OPEN_ENTRY: &[&str] = &["open_entry"];
 const AMEND: &[&str] = &["amend"];
@@ -845,7 +917,7 @@ const WAITS: Table = Table {
 };
 
 /// Every fixture bundle's table.
-const TABLES: [&Table; 6] = [&COUNTER, &RELAY, &PAGER, &LEDGER, &GUARDED, &WAITS];
+const TABLES: [&Table; 7] = [&COUNTER, &RELAY, &PAGER, &LEDGER, &GUARDED, &WAITS, &KEYED];
 
 /// A table, with the bundle the storm loads it as.
 struct Bundle {

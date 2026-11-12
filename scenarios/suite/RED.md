@@ -89,14 +89,6 @@ rule B (a refused or failed write committed nothing, S-COMMIT-02) reads the clie
 HTTP answers to control and platform writes are not among them. That is the storm's next step (front-moves: the front's
 answers as the client's), after which rule B can judge them.
 
-## A give of a grant its holder holds was written again (DST-FINDINGS 204)
-
-The grant step holds each give and take to what the front told the platform before. A give of an approver its holder
-already holds is answered 200 and written as a second row, where SPEC's reading of S-POLICY-03 (decision 157) says it
-changes nothing and is refused as no change. Seed 40 at 27b9e2383 on `work/dstp-B-suite-grants-2` fails so at
-transition 13084 (run/logs/dstp-B/grants-green-40-63.log in the records); the full run at the landed commit gives the
-rest.
-
 ## The written schedules' placement (a2-placement's)
 
 At seed 1 both schedules install their counter in their setup's first try and then fail to place their race: "in 3
@@ -108,6 +100,13 @@ two_writes_to_one_record_from_two_nodes_at_once (B's, with the concurrent front)
 after-each-landing run, at its seeds 0-2: seed 0 installed nothing, and at seeds 1 and 2 none of its 3 tries placed its
 race, the last "c-two-2's start was told None", as both older schedules' seed 1 there. It says "nothing tested" when
 its race isn't placed, never a pass.
+
+a_wait_settled_before_its_timer joins them at seed 1 after sim-vault-2's landing A (23829527e), whose install path asks
+two more requests of each made app after Whom and so can move a storm start's draws: the background checks'
+after-each-landing run at 63b44c207 says "in 3 tries, none placed its race; the last: w-settled-2's open was told None:
+nothing tested", where bcd3888a7 had seed 1 green and seeds 0 and 2 red. Which change moved it is not shown: the
+platform's vault route (owners-kernel's) landed in the same span, and no run between them splits the two. It is the
+placement class above, not a broken promise (the lead, 12 November).
 
 ## Slow seeds
 
