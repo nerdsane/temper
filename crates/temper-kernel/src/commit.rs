@@ -277,7 +277,7 @@ impl AskedOfASet {
     }
 
     /// The move it asks.
-    fn request(&self) -> Result<MoveRequest, MachineError> {
+    pub(crate) fn request(&self) -> Result<MoveRequest, MachineError> {
         if self.asked.first() == Some(&b'c') {
             return Ok(Conditional::from_bytes(&self.asked)?.request);
         }

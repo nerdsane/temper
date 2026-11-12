@@ -60,7 +60,7 @@ impl Asks {
             return keyed(&asked.request.key);
         }
         if let Ok(asked) = AskedOfASet::from_bytes(body) {
-            return Self::of(&asked.asked);
+            return asked.request().map_or(Self::UnderNoKey, |request| keyed(&request.key));
         }
         // A control actor's and a platform log's own dispatch read what follows: which of their requests only read,
         // and under which key a write goes.
