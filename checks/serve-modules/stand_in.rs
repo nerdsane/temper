@@ -211,6 +211,7 @@ fn run(out: &str, program: &str, modules: &str) -> Result<String, String> {
         refused_at: None,
         rules: vec![],
         log_positions: vec![],
+        compared_with: None,
         basis: Basis {
             trusted_base: vec![A_STAND_IN.to_owned()],
             not_yet_proven: vec![A_STAND_IN.to_owned()],

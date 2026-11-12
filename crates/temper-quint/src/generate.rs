@@ -9,12 +9,13 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use temper_ir::limits::{DepthLeft, RECURSION};
-use temper_quint_parser::{Expr, Location, Span, Type, TypeKind};
+use temper_quint_parser::{DeclarationKind, Expr, Location, Span, Type, TypeKind};
 
 use crate::forms::{StatusTimerForm, annotated, moves_of, parent_of, record_of, status_timers_of, texts_of, value_of};
 use crate::lower::AGENT_KINDS;
 use crate::program::{Indexed, Program, TypeDeclared};
 use crate::refusal::{Reason, Refusal};
+use crate::shape::in_marked_part;
 
 /// The first marker line, as it stands in a file.
 pub const BEGIN: &str = "// temper:generated begin";
@@ -78,6 +79,54 @@ pub fn move_value(name: &str) -> String {
     }
     made.push_str(letters.as_str());
     made
+}
+
+/// Does this record module's `Do` name its variants by the module as well? Quint 0.33 types the constructor of a sum of
+/// one variant as a sum of more variants with that label declared before it, in any module, imported or not, so a `Msg` of
+/// one variant under the convention above, after the `Do` of two or more its receiver's moves make, is refused, and two
+/// records that each send the other one are refused whichever comes first (DST findings 192). So where a label of this
+/// `Do` is one another module's sum declares too, in its authored part or as the `Do` written here, and one of the two
+/// sums has one variant and the other more, each variant here is `<module>_Do<Action>`, and a `pure def` under the
+/// convention's name makes it, so the authored part reads as it did. Either order counts, as Quint's error holds to none
+/// v2 promises. A module whose labels no such sum shares is written as before, byte for byte.
+fn names_its_moves_apart(program: &Program<'_>, index: usize, labels: &[String]) -> Result<bool, Refusal> {
+    let alone = labels.len() == 1;
+    for (other, module) in program.modules.iter().enumerate() {
+        if other == index {
+            continue;
+        }
+        for sum in sums_of(module)? {
+            if (sum.len() == 1) != alone && sum.iter().any(|label| labels.contains(label)) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Each sum a module declares, as its labels: each of its authored part, a bare `type T = A` as a sum of one, and for a
+/// record module with moves, the `Do` written here, under the convention's names. A marked part's own is left out, so
+/// what is written depends on nothing a marked part held.
+fn sums_of(module: &Indexed<'_>) -> Result<Vec<Vec<String>>, Refusal> {
+    let marked = marked_part(module.text, module.module.span)?;
+    let mut sums: Vec<Vec<String>> = Vec::new();
+    for declaration in &module.module.declarations {
+        if in_marked_part(declaration, marked) {
+            continue;
+        }
+        if let DeclarationKind::SumType { variants, .. } = &declaration.kind {
+            sums.push(variants.iter().map(|variant| variant.label.text.to_string()).collect());
+        } else if let DeclarationKind::BareTypeName { target, .. } = &declaration.kind {
+            sums.push(alloc::vec![target.text.to_string()]);
+        }
+    }
+    if !module.is_library && record_of(module).is_some() {
+        let moves = moves_of(module).unwrap_or_default();
+        if !moves.is_empty() {
+            sums.push(moves.iter().map(|one| move_value(one.name)).collect());
+        }
+    }
+    Ok(sums)
 }
 
 fn refuse_missing<T>(module: &Indexed<'_>, named: &str) -> Result<T, Refusal> {
@@ -168,16 +217,37 @@ fn write_record_part(program: &Program<'_>, module: &Indexed<'_>, out: &mut Stri
         inputs.push((one.name, written(module.text, input.span).to_string()));
     }
 
+    let index = program.module_named(module.name).unwrap_or_default();
+    let labels: Vec<String> = inputs.iter().map(|(name, _)| move_value(name)).collect();
+    let apart = !labels.is_empty() && names_its_moves_apart(program, index, &labels)?;
     out.push_str("  type Do =\n");
     if inputs.is_empty() {
         out.push_str("    | NoMoveDeclared\n");
     }
-    for (name, input) in &inputs {
+    for ((_, input), label) in inputs.iter().zip(&labels) {
         out.push_str("    | ");
-        out.push_str(&move_value(name));
+        if apart {
+            out.extend([table, "_"]);
+        }
+        out.push_str(label);
         out.push('(');
         out.push_str(input);
         out.push_str(")\n");
+    }
+    if apart {
+        for ((_, input), label) in inputs.iter().zip(&labels) {
+            out.extend([
+                "  pure def ",
+                label,
+                "(i: ",
+                input,
+                "): Do = ",
+                table,
+                "_",
+                label,
+                "(i)\n",
+            ]);
+        }
     }
     if !children.is_empty() {
         out.push_str("  type View = {\n    id: ");
@@ -206,7 +276,6 @@ fn write_record_part(program: &Program<'_>, module: &Indexed<'_>, out: &mut Stri
     same.push_str("_rows");
     write_table_action(table, "_keep", &same, out);
 
-    let index = program.module_named(module.name).unwrap_or_default();
     let on_status: Vec<OnStatus<'_>> = timers
         .iter()
         .map(|timer| OnStatus {

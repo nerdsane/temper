@@ -4649,12 +4649,9 @@ impl<M: MakesMachine> Sim<M> {
                 held.hold_stored(&actor.app(), stored, serving.clone());
             }
         }
-        let mut held = Given::from(held);
+        let mut held = Given::from(held).following_grants_by(grants.follower());
         if let Some(store) = self.options.store.clone() {
             held = held.finding_others_in(store);
-            if let Some(follower) = grants.follower() {
-                held = held.following_grants_by(follower);
-            }
         }
         self.grants.insert(node, grants);
         self.cluster.start_node_with(node, Arc::new(held));

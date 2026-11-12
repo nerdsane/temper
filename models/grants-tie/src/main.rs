@@ -1,9 +1,9 @@
 //! `grants-tie walk`: seeded walks of the grants-held model's steps, each asked of the real code too: the control actor on the
-//! one machine a host makes (`ServedMachine`), over rows in memory, and each node's following of its grants (`FollowedGrants`),
-//! as a node's program runs it. At each step the two must agree on whether a change was written or refused, which grants
-//! count, which decisions wait, and what each node has heard and decides under. Then each rule `walks.txt` says this holds is
-//! taken out of the model in turn, and some walk must find the machine still keeping it. `README.md` says what this reaches
-//! and what it doesn't.
+//! one machine a host makes (`ServedMachine`), over rows in memory, and each node's adoption of what that actor answers of
+//! its grants (`AdoptedGrants::heard`, the rule a node's program runs). At each step the two must agree on whether a change
+//! was written or refused, which grants count, which decisions wait, and what each node has heard and decides under. Then
+//! each rule `walks.txt` says this holds is taken out of the model in turn, and some walk must find the machine still
+//! keeping it. `README.md` says what this reaches and what it doesn't.
 //!
 //! Since decision 191 (l) the app has no owners: who may give or take a role is what the policy of the version the pointer
 //! names permits (S-POLICY-09). The app here serves one version from the start: at most sizes the model's content 1, as
@@ -20,16 +20,13 @@ use small::Small;
 use stateright::Model;
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::task::Waker;
 use temper_ir::kinds::App;
 use temper_ir::kinds::policy::{AppChange, AppPart, Decision, Grantable, Policy, RoleRef, Statement, What};
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::values::{Int, Name, OpaqueId, Time};
 use temper_kernel::commit::{CommitRecord, Serving};
 use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest, GrantAsked, grants_in, pending_decisions};
-use temper_kernel::grants::{AdoptedGrants, FollowedGrants, HeldGrants};
+use temper_kernel::grants::AdoptedGrants;
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::refusal;
 use temper_kernel::scope::{RunningScope, mint_running};
@@ -95,51 +92,6 @@ impl Txn for Rows {
     }
     fn cancel_timer(&mut self, _name: &str) -> Result<(), MachineError> {
         Ok(())
-    }
-}
-
-/// Where one life of a node keeps what it has adopted, as a node's program keeps it: `temper-serve` and the simulator each have one.
-/// It wakes each start that waits once it adopts any, as `temper_host::grants` does.
-#[derive(Clone, Debug, Default)]
-struct GrantsHere {
-    adopted: Arc<Mutex<Option<AdoptedGrants>>>,
-    needed: Arc<AtomicBool>,
-    starts: Arc<Mutex<Vec<(String, Waker)>>>,
-}
-
-impl HeldGrants for GrantsHere {
-    fn again(&self) -> Box<dyn HeldGrants> {
-        Box::new(self.clone())
-    }
-    fn adopted(&self) -> Option<AdoptedGrants> {
-        self.adopted.lock().unwrap_or_else(PoisonError::into_inner).clone()
-    }
-    fn adopt(&self, grants: AdoptedGrants) {
-        *self.adopted.lock().unwrap_or_else(PoisonError::into_inner) = Some(grants);
-        let starts = std::mem::take(&mut *self.starts.lock().unwrap_or_else(PoisonError::into_inner));
-        starts.into_iter().for_each(|(_, waker)| waker.wake());
-    }
-    fn need(&self) {
-        self.needed.store(true, Ordering::Relaxed);
-    }
-    fn needed(&self) -> bool {
-        self.needed.load(Ordering::Relaxed)
-    }
-    fn wake_when_adopted(&self, start: &str, waker: &Waker) -> bool {
-        let mut starts = self.starts.lock().unwrap_or_else(PoisonError::into_inner);
-        match starts.iter_mut().find(|(one, _)| one == start) {
-            Some((_, kept)) => {
-                kept.clone_from(waker);
-                false
-            }
-            None => {
-                starts.push((start.to_owned(), waker.clone()));
-                true
-            }
-        }
-    }
-    fn stop_waking(&self, start: &str) {
-        self.starts.lock().unwrap_or_else(PoisonError::into_inner).retain(|(one, _)| one != start);
     }
 }
 
@@ -269,10 +221,12 @@ fn control_name() -> String {
     format!("t{TENANT:032x}-a{APP:032x}-{CONTROL_ACTOR}")
 }
 
-/// One node of the model's: its following of the app's grants, where it keeps what it adopted, and each read on its way back.
+/// One node of the model's: what it has adopted of the app's grants, which it keeps as a node's program does (`temper-serve`
+/// and the simulator each keep theirs in `temper_host::grants`; the kernel keeps none), and each read on its way back. It
+/// asks and adopts by the kernel's own functions, `AdoptedGrants::ask` and `AdoptedGrants::heard`, which the node's program
+/// calls too, so the walk runs no copy of either.
 struct Node {
-    following: FollowedGrants,
-    here: GrantsHere,
+    adopted: Option<AdoptedGrants>,
     reads: [Option<Vec<u8>>; 2],
 }
 
@@ -312,10 +266,7 @@ impl Real {
         let rows = Rows { rows: BTreeMap::new(), epoch: 1, running: Some(running) };
         let machine = Self::started(&rows, &given).map_err(|why| format!("{why:?}"))?;
         let nodes = (0..nodes)
-            .map(|_| {
-                let here = GrantsHere::default();
-                Node { following: FollowedGrants::of(control_name(), here.again()), here, reads: [None, None] }
-            })
+            .map(|_| Node { adopted: None, reads: [None, None] })
             .collect();
         let mut real = Self { machine, given, rows, tail: None, nodes, key: 0 };
         let maker = ControlRequest::maker(0, id(Who::Maker)).map_err(|why| format!("{why:?}"))?;
@@ -331,9 +282,9 @@ impl Real {
             real.rows = real.tail.take().unwrap_or_default();
         }
         for node in 0..real.nodes.len() {
-            let asked = real.nodes[node].following.ask().ok_or("a node's ask has no bytes")?;
+            let asked = AdoptedGrants::ask().ok_or("a node's ask has no bytes")?;
             let answer = real.answer(&asked).map_err(|why| format!("{why:?}"))?;
-            real.nodes[node].following.heard(Some(&answer));
+            AdoptedGrants::heard(Some(&answer), &mut real.nodes[node].adopted);
         }
         Ok(real)
     }
@@ -451,19 +402,19 @@ fn step_both(m: &Grants, s: &State, step: Step, real: &mut Real) -> Result<Optio
             let slot = s.nodes[node as usize].reads.iter().position(Option::is_none);
             let next = m.next_state(s, step);
             if let (Some(_), Some(slot)) = (&next, slot) {
-                let asked = real.nodes[node as usize].following.ask().ok_or("a node's ask has no bytes")?;
+                let asked = AdoptedGrants::ask().ok_or("a node's ask has no bytes")?;
                 let answer = real.answer(&asked).map_err(failed)?;
                 real.nodes[node as usize].reads[slot] = Some(answer);
             }
             Ok(next)
         }
-        // That answer arrives, and the node's program hands it to its following.
+        // That answer arrives, and the node's program adopts it, or not.
         Step::Hear(node, read) => {
             let next = m.next_state(s, step);
             if next.is_some() {
                 let node = &mut real.nodes[node as usize];
                 let answer = node.reads[read as usize].take().ok_or("Hear: the model has a read on its way and the machine none")?;
-                node.following.heard(Some(&answer));
+                AdoptedGrants::heard(Some(&answer), &mut node.adopted);
             }
             Ok(next)
         }
@@ -516,7 +467,7 @@ fn agree(s: &State, real: &mut Real) -> Result<(), String> {
                 return Err(format!("node {number}'s read {slot} saw {:?} in the model and {real_read:?} of the machine", view.reads[slot]));
             }
         }
-        let adopted = node.here.adopted();
+        let adopted = node.adopted.clone();
         let position = adopted.as_ref().map_or(0, |one| one.position);
         if position != u64::from(view.position) {
             return Err(format!("node {number} is at {} in the model and has adopted {position} of the machine's", view.position));

@@ -52,8 +52,8 @@ pub const CALIBRATED_VALUES: &str = "8fc18c4bef0932dd1767b00939396a606ca8222956f
 /// The gate's step that compares a version with the one it replaces (S-VERIFY-01, S-EVOLVE-02), as a verdict names it.
 pub const STORED_RECORDS: &str = "the evolution check against stored records";
 
-/// How the one line opens that says which version a verdict judged its bundle over: the comparison's line in its basis,
-/// or its refusal, then that version's hash in hex and a colon. A serving node reads it here, since it links no gate.
+/// How the comparison's line in a verdict's basis, or its refusal, opens, then the version's hash in hex and a colon: for
+/// a person to read. What a node reads of it is the record's own `compared_with`.
 pub const COMPARED_WITH: &str = "the evolution check against stored records: compared with the version of hash ";
 
 /// What a verdict is held under.
@@ -301,6 +301,9 @@ pub struct VerdictRecord {
     pub rules: Vec<RuleVerdict>,
     /// What the evolution result also depends on: one position per actor it read.
     pub log_positions: Vec<LogPosition>,
+    /// The version the evolution check compared the bundle with, by its hash in hex, the one its `parent` file names:
+    /// none for a first version, or for a bundle refused before that step ran (S-EVOLVE-02, S-EVOLVE-03).
+    pub compared_with: Option<String>,
     pub basis: Basis,
     /// The app's policy sheet (S-POLICY-08), line by line, as admission rendered it from the bundle's IR. A bundle the
     /// loader refused has none.
@@ -366,6 +369,9 @@ impl VerdictRecord {
         for rule in &self.rules {
             line(&mut text, "rule", &format!("{} {}", rule.rule, rule.outcome.word()))?;
         }
+        if let Some(parent) = &self.compared_with {
+            line(&mut text, "compared-with", parent)?;
+        }
         for read in &self.log_positions {
             let actor = read.actor.to_string();
             if actor.contains(' ') {
@@ -423,20 +429,12 @@ impl VerdictRecord {
         rejected.map(|rule| rule.rule.clone()).collect()
     }
 
-    /// The version this verdict compared its bundle with, by its hash in hex, as its basis or its refusal says so
-    /// ([`COMPARED_WITH`]): none for a first version's verdict, or for one refused before that step ran.
-    pub fn compared_with(&self) -> Option<&str> {
-        let said = self.basis.bounds.iter().chain(self.refused_at.as_ref());
-        said.filter_map(|line| line.strip_prefix(COMPARED_WITH)?.split(':').next())
-            .find(|hash| Hash::of_hex(hash).is_some())
-    }
-
     /// Whether this verdict judged its bundle as a version over this one, by its hash in hex, empty for none
     /// (S-EVOLVE-03): it compared the bundle with that version, or it is a first version's and there is none, or it
     /// refused the bundle before the comparison ran, which no version it replaces changes. Any other verdict is not this
     /// proposal's, and admits nothing for it.
     pub fn is_over(&self, parent: &str) -> bool {
-        match self.compared_with() {
+        match self.compared_with.as_deref() {
             Some(compared) => compared == parent,
             None if parent.is_empty() => true,
             None => !self.is_admitting() && self.basis.steps_not_run.iter().any(|step| step == STORED_RECORDS),
@@ -466,6 +464,7 @@ impl VerdictRecord {
             refused_at: None,
             rules: Vec::new(),
             log_positions: Vec::new(),
+            compared_with: None,
             basis: Basis::default(),
             sheet: Vec::new(),
             published: Vec::new(),
@@ -494,6 +493,10 @@ impl VerdictRecord {
                     });
                 }
                 "log-position" => record.log_positions.push(LogPosition::read(value)?),
+                "compared-with" => {
+                    Hash::of_hex(value)?;
+                    record.compared_with = Some(value.to_string());
+                }
                 "tool" => {
                     let mut parts = value.split(' ');
                     basis.pinned_tools.push(PinnedTool {

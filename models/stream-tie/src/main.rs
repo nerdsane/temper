@@ -1,8 +1,9 @@
 //! `stream-tie walk [rule ...]`: seeded walks of the stream model's history steps (S-READ-05), each asked of the real code too: a
 //! record's actor and its app's control actor, each on the one machine a host makes (`ServedMachine`, handed the real Cedar doors as
-//! `temper_host` hands them), over rows in memory, and the node's following of that app's grants (`FollowedGrants`). At each step the
-//! two must agree on what was written and landed, whether the caller still holds its grant in the log and on the node, and on each
-//! page: refused or not, the position it reflects and the moves it holds. Then each rule named, or else each `walks.txt` names for
+//! `temper_host` hands them), over rows in memory, and what the node adopts of that app's grants (`AdoptedGrants::heard`), handed
+//! to each machine before each run as a host hands it. At each step the two must agree on what was written and landed, whether
+//! the caller still holds its grant in the log and on the node, and on each page: refused or not, the position it reflects and
+//! the moves it holds. Then each rule named, or else each `walks.txt` names for
 //! this tie, is taken out of the model in turn, and the walks must find the two apart, so a rule named is one these walks hold the
 //! code to. `README.md` says what this reaches and what it doesn't.
 #[path = "../../kernel/stateright/stream/src/model.rs"]
@@ -15,8 +16,6 @@ use small::Small;
 use stateright::Model;
 use std::collections::{BTreeMap, VecDeque};
 use std::process::ExitCode;
-use std::sync::{Arc, Mutex};
-use std::task::Waker;
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Effect, Sources, Target};
 use temper_ir::kinds::expr::Expr;
@@ -28,14 +27,16 @@ use temper_ir::values::{Name, OpaqueId, Type, Value};
 use temper_kernel::claims::name_at_the_door;
 use temper_kernel::commit::{MoveReply, MoveRequest, Serving};
 use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest, GrantAsked};
-use temper_kernel::grants::{AdoptedGrants, FollowedGrants, HeldGrants};
+use temper_kernel::grants::AdoptedGrants;
 use temper_kernel::history::{HistoryCursor, HistoryOutcome, HistoryPage, HistoryRequest, history_outcome};
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::outcome::CallEnded;
-use temper_kernel::scope::{RunningScope, mint_running};
-use temper_kernel::served::{HeldBundle, NodeBundles, ServedMachine};
+use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, mint_running};
+use temper_kernel::served::{FindsTables, HeldBundle, NodeBundles, ServedMachine};
+use temper_kernel::start::BundleUnreadable;
 use temper_kernel::{ActorMachine, MachineError, NodeRow, OnNode, Row, Txn};
 use temper_policy::CedarDoors;
+use temper_step::TransitionTable;
 
 const WALKS: u64 = 300;
 const LONGEST_WALK: usize = 40;
@@ -124,56 +125,27 @@ impl Rows {
     }
 }
 
-/// Where this node keeps what it has adopted of the app's grants, as a node's program keeps it (`temper-serve`'s `GrantsHere`): a
-/// core crate holds no lock, so the place is the program's, and all it does is hold what it is told, and wake each start
-/// that waits once it adopts any, as `temper_host::grants` does.
-#[derive(Clone, Debug, Default)]
-struct GrantsHere(Arc<Mutex<(Option<AdoptedGrants>, bool, Vec<(String, Waker)>)>>);
+/// What the node hands its machines, as a host's `Given` does: the app's one bundle, and what the node has adopted of the
+/// app's grants, which it keeps as a node's program keeps it (`temper_host::grants`; a core crate keeps none) and each
+/// machine is handed as a value before each run.
+#[derive(Debug, Default)]
+struct Given {
+    bundles: NodeBundles,
+    adopted: Option<AdoptedGrants>,
+}
 
-impl HeldGrants for GrantsHere {
-    fn again(&self) -> Box<dyn HeldGrants> {
-        Box::new(self.clone())
+impl FindsTables for Given {
+    fn held(&self, app: &ScopeHandle<AppScope>) -> Option<&HeldBundle> {
+        self.bundles.held(app)
     }
-    fn adopted(&self) -> Option<AdoptedGrants> {
-        self.0.lock().ok()?.0.clone()
+    fn follows(&self, app: &ScopeHandle<AppScope>) -> bool {
+        self.bundles.follows(app)
     }
-    fn adopt(&self, grants: AdoptedGrants) {
-        let starts = match self.0.lock() {
-            Ok(mut held) => {
-                held.0 = Some(grants);
-                std::mem::take(&mut held.2)
-            }
-            Err(_) => Vec::new(),
-        };
-        starts.into_iter().for_each(|(_, waker)| waker.wake());
+    fn table_of(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Result<TransitionTable, BundleUnreadable>> {
+        self.bundles.table_of(app, bundle)
     }
-    fn need(&self) {
-        if let Ok(mut held) = self.0.lock() {
-            held.1 = true;
-        }
-    }
-    fn needed(&self) -> bool {
-        self.0.lock().is_ok_and(|held| held.1)
-    }
-    fn wake_when_adopted(&self, start: &str, waker: &Waker) -> bool {
-        let Ok(mut held) = self.0.lock() else {
-            return false;
-        };
-        match held.2.iter_mut().find(|(one, _)| one == start) {
-            Some((_, kept)) => {
-                kept.clone_from(waker);
-                false
-            }
-            None => {
-                held.2.push((start.to_owned(), waker.clone()));
-                true
-            }
-        }
-    }
-    fn stop_waking(&self, start: &str) {
-        if let Ok(mut held) = self.0.lock() {
-            held.2.retain(|(one, _)| one != start);
-        }
+    fn grants_of(&self, _app: &ScopeHandle<AppScope>, _wants: bool) -> Option<Option<AdoptedGrants>> {
+        Some(self.adopted.clone())
     }
 }
 
@@ -301,7 +273,7 @@ fn holds_the_grant(gives: &Grantable, holder: &OpaqueId) -> bool {
 
 /// A machine as a host makes one and starts it (`temper_host`'s `activate`): in the scope its name mints, told what its node holds
 /// of its app, handed the node's doors, and started on what its restore holds. One bundle for good has no pointer to follow.
-fn started(given: &NodeBundles, rows: &Rows) -> Result<ServedMachine, MachineError> {
+fn started(given: &Given, rows: &Rows) -> Result<ServedMachine, MachineError> {
     let Some(RunningScope::Actor(actor)) = &rows.running else {
         return Err(MachineError("an actor's name is no actor's".into()));
     };
@@ -317,8 +289,12 @@ fn started(given: &NodeBundles, rows: &Rows) -> Result<ServedMachine, MachineErr
     Ok(machine)
 }
 
-/// What a handler of this machine answers, as a host asks it: what it answers from its node as well as its log first.
-fn answer(machine: &mut ServedMachine, given: &NodeBundles, request: &[u8], txn: &mut Rows) -> Result<Vec<u8>, MachineError> {
+/// What a handler of this machine answers, as a host asks it: handed what its node holds before it decides anything (a host's
+/// `following_the_pointer`; one bundle for good has no pointer to follow), then what it answers from its node as well as its
+/// log first.
+fn answer(machine: &mut ServedMachine, given: &Given, request: &[u8], txn: &mut Rows) -> Result<Vec<u8>, MachineError> {
+    let running = txn.running().cloned();
+    machine.follow_the_pointer(None, given, &CedarDoors, running.as_ref())?;
     match machine.handle_on_node(request, given, &CedarDoors, txn) {
         Some(replied) => replied,
         None => machine.handle(request, txn),
@@ -327,8 +303,9 @@ fn answer(machine: &mut ServedMachine, given: &NodeBundles, request: &[u8], txn:
 
 /// The real record actor and control actor on one node, and the node's following of the app's grants.
 struct Real {
-    /// What the node was started with: the app's one bundle, deciding under the grants it follows.
-    given: NodeBundles,
+    /// What the node was started with: the app's one bundle, deciding under the grants it follows, and what it has adopted
+    /// of them.
+    given: Given,
     order: ServedMachine,
     /// What has landed of the order's actor, durable: what a page that leaves now was read from.
     landed: Rows,
@@ -338,8 +315,6 @@ struct Real {
     on_the_way: VecDeque<Vec<(Vec<u8>, Vec<u8>)>>,
     control: ServedMachine,
     control_rows: Rows,
-    followed: FollowedGrants,
-    held: GrantsHere,
     /// The last move a page gave the reader, which a client asks the next page after.
     cursor: Option<u64>,
     keys: u64,
@@ -348,19 +323,17 @@ struct Real {
 impl Real {
     fn new() -> Result<Self, String> {
         let failed = |why: MachineError| format!("the machines could not start: {why:?}");
-        let held = GrantsHere::default();
         let serving = Serving { bundle: format!("{:064x}", 1), control_position: 0 };
-        let bundle = HeldBundle::of(app(), serving).deciding_under(Box::new(held.clone()));
+        let bundle = HeldBundle::of(app(), serving).deciding_by_its_grants();
         let control_rows = Rows::of(CONTROL_ACTOR);
         let Some(RunningScope::Actor(actor)) = &control_rows.running else {
             return Err("the control actor's name is no actor's".into());
         };
-        let mut given = NodeBundles::default();
-        given.hold(&actor.app(), bundle);
+        let mut given = Given::default();
+        given.bundles.hold(&actor.app(), bundle);
         let control = started(&given, &control_rows).map_err(failed)?;
         let rows = Rows::of(&order_actor());
         let order = started(&given, &rows).map_err(failed)?;
-        let followed = FollowedGrants::of(runtime_name(CONTROL_ACTOR), held.again());
         let mut real = Self {
             given,
             order,
@@ -369,8 +342,6 @@ impl Real {
             on_the_way: VecDeque::new(),
             control,
             control_rows,
-            followed,
-            held,
             cursor: None,
             keys: 0,
         };
@@ -403,10 +374,10 @@ impl Real {
 
     /// The node asks the control actor what its log holds of the grants, and adopts the answer, as its program does.
     fn adopt(&mut self) -> Result<(), MachineError> {
-        let asked = self.followed.ask().ok_or_else(|| MachineError("no ask of the grants".into()))?;
+        let asked = AdoptedGrants::ask().ok_or_else(|| MachineError("no ask of the grants".into()))?;
         let mut seen = self.control_rows.clone();
         let reply = answer(&mut self.control, &self.given, &asked, &mut seen)?;
-        self.followed.heard(Some(&reply));
+        AdoptedGrants::heard(Some(&reply), &mut self.given.adopted);
         Ok(())
     }
 
@@ -470,7 +441,7 @@ impl Real {
 
     /// Has the node adopted grants that still give it?
     fn the_node_gives_it(&self) -> bool {
-        self.held.adopted().is_some_and(|adopted| adopted.grants.iter().any(|one| holds_the_grant(&one.gives, &one.holder)))
+        self.given.adopted.as_ref().is_some_and(|adopted| adopted.grants.iter().any(|one| holds_the_grant(&one.gives, &one.holder)))
     }
 }
 
