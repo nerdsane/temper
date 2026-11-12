@@ -49,6 +49,16 @@ pub const PROOF_CHECKER_TABLE: &str = "7c2ba60acd52e35f33315badf2463079e9b8d7a07
 /// with this.
 pub const CALIBRATED_VALUES: &str = "8fc18c4bef0932dd1767b00939396a606ca8222956f6077931377a470358ab6f";
 
+/// The gate's step that compares a version with the one it replaces (S-VERIFY-01, S-EVOLVE-02), as a verdict names it.
+pub const STORED_RECORDS: &str = "the evolution check against stored records";
+
+/// How the one line opens that says which version a verdict judged its bundle over: the comparison's line in its basis,
+/// or its refusal, then that version's hash in hex and a colon. A serving node reads it here, since it links no gate.
+pub const COMPARED_WITH: &str = "the evolution check against stored records: compared with the version of hash ";
+
+/// How long a bundle's hash is in hex.
+const HASH_HEX: usize = 64;
+
 /// What a verdict is held under.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VerdictKey {
@@ -414,6 +424,27 @@ impl VerdictRecord {
     pub fn rejected_rules(&self) -> Vec<String> {
         let rejected = self.rules.iter().filter(|rule| rule.outcome.is_rejected());
         rejected.map(|rule| rule.rule.clone()).collect()
+    }
+
+    /// The version this verdict compared its bundle with, by its hash in hex, as its basis or its refusal says so
+    /// ([`COMPARED_WITH`]): none for a first version's verdict, or for one refused before that step ran.
+    pub fn compared_with(&self) -> Option<&str> {
+        let is_hex = |byte: u8| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte);
+        let said = self.basis.bounds.iter().chain(self.refused_at.as_ref());
+        said.filter_map(|line| line.strip_prefix(COMPARED_WITH)?.split(':').next())
+            .find(|hash| hash.len() == HASH_HEX && hash.bytes().all(is_hex))
+    }
+
+    /// Whether this verdict judged its bundle as a version over this one, by its hash in hex, empty for none
+    /// (S-EVOLVE-03): it compared the bundle with that version, or it is a first version's and there is none, or it
+    /// refused the bundle before the comparison ran, which no version it replaces changes. Any other verdict is not this
+    /// proposal's, and admits nothing for it.
+    pub fn is_over(&self, parent: &str) -> bool {
+        match self.compared_with() {
+            Some(compared) => compared == parent,
+            None if parent.is_empty() => true,
+            None => !self.is_admitting() && self.basis.steps_not_run.iter().any(|step| step == STORED_RECORDS),
+        }
     }
 
     /// The record this text is, or nothing if it is any less: a record cut short, one that names less than its

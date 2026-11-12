@@ -63,7 +63,7 @@ use temper_ir::json::{field_keeping_text, key_as_its_type};
 use temper_ir::kinds::action::{Action, Sources};
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::Destination;
-use temper_ir::kinds::policy::Policy;
+use temper_ir::kinds::policy::{AppPart, Policy};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::kinds::{App, Sentence};
@@ -105,7 +105,7 @@ use crate::module_call::{
 use crate::outcome::{CallEnded, FailureCode, ReadOutcome, ReadReply, ReadRequest, read_outcome};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
 use crate::platform::{PlatformMachine, written};
-use crate::policy::{Authority, DecidedBy, MakesDoors, PolicyAnswer, PolicyDoor, PolicyRequest};
+use crate::policy::{Authority, DecidedBy, MakesDoors, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest};
 use crate::read::{
     AuthorizedRead, GuardRead, Minted, ReadAt, ReadOfNothing, StoredRecord, UnderPolicy, decided_read,
     decided_read_of_nothing, guard_may_read, read_of_nothing,
@@ -2241,6 +2241,10 @@ impl MoveMachine {
         &self.serving
     }
 
+    pub(crate) const fn table(&self) -> &TransitionTable {
+        &self.table
+    }
+
     /// From here on this serves what the app's pointer names at this position, with this table if that is another
     /// bundle than the one it serves. The door was made over the old table, so it goes with it: a door left behind is
     /// the old bundle's forbid deciding on (S-POLICY-01, L2-112).
@@ -3467,15 +3471,23 @@ impl MoveMachine {
         Ok(WhoHolds::answer_to_bytes(holds.then_some(&asked.id))?)
     }
 
-    /// A range of this actor's commits, for one of its app's owners: each one's bytes as stored and its previous hash,
-    /// so that a tool that keeps heads verifies from those (S-LOG-07).
+    /// A range of this actor's commits, for a caller its app's policy lets read them (S-LOG-07, `AppCommits`): each one's
+    /// bytes as stored and its previous hash, so that a tool that keeps heads verifies from those. No built-in statement
+    /// lets anyone, so only the app's own does.
     fn run_range(&self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         let asked = CommitRange::from_bytes(request)?;
-        let is_owner = self
-            .door
-            .as_ref()
-            .is_some_and(|under| under.authority.is_owner(&asked.principal));
-        if !is_owner {
+        let now = Time(Int::of_count(txn.now()));
+        let may_read = self.door.as_ref().is_some_and(|under| {
+            let read = PartRequest::for_part(
+                &asked.principal,
+                Cause::Request,
+                now,
+                AppPart::Commits,
+                &under.authority,
+            );
+            under.door.part_readable(&read) == PolicyAnswer::Permit
+        });
+        if !may_read {
             return Ok(alloc::vec![b'x']);
         }
         let most = usize::try_from(CHAIN_RANGE_COMMITS.value().0).unwrap_or(usize::MAX);
