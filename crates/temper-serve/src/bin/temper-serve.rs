@@ -32,7 +32,7 @@ use temper_host::grants::{GrantsAsk, NodeGrants};
 use temper_host::modules::{self, BesideABundle, FoundBundles, FoundIn, ModulesStore, NamedBytes};
 use temper_host::pointers::{FactsOf, NodeWork, PointerTurns, waits_for_grants};
 use temper_host::program::{ProgramSeam, node_program};
-use temper_host::start::{StartWork, Starting};
+use temper_host::start::{StartSaid, StartWork, Starting};
 use temper_host::status::kernel_commit;
 use temper_host::status::{placed, served_on_board, start_ended};
 use temper_host::{BundleStore, Given, Hosted};
@@ -512,7 +512,7 @@ struct Shell {
     started_with: StartedWith,
     /// Where admission keeps each app's store, by the app's key prefix.
     stores: Option<String>,
-    vault: Option<Arc<Vault<RootKey, ShellDraws>>>,
+    vault: Option<Vault<RootKey, ShellDraws>>,
     /// What this life of the node follows of its apps' grants, which a machine may be waiting on.
     grants: NodeGrants,
     /// What makes each request's nonce its own: a digest of the root key's file, this node, this boot, and how many came
@@ -616,7 +616,7 @@ fn vault_of(
     seed: KeyBytes,
     (node, boot): (u64, u64),
     trusted: &Authorities,
-) -> Result<Option<Arc<Vault<RootKey, ShellDraws>>>, WillNotServe> {
+) -> Result<Option<Vault<RootKey, ShellDraws>>, WillNotServe> {
     let Some(store) = &settings.vault_store else {
         return Ok(None);
     };
@@ -634,7 +634,7 @@ fn vault_of(
     let client = Client::on_this_host(trusted);
     let vault = Vault::new(client, store, table, draw)
         .map_err(|_| WillNotServe::Malformed("--vault-store is no URL the one parse takes"))?;
-    Ok(Some(Arc::new(vault)))
+    Ok(Some(vault))
 }
 
 /// This node as its shell meets it while it answers a request, the one answer loop a simulated node's runs too
@@ -660,10 +660,12 @@ impl ShellsNode for Shell {
         self.vault.is_some()
     }
     fn carry_out(&self, change: Journaled, value: &[u8]) -> impl Future<Output = bool> {
-        let carried = self.vault.as_ref().is_some_and(|vault| {
-            let (vault, value) = (Arc::clone(vault), value.to_vec());
-            run_here(Box::pin(async move { vault.carry_out(&change, &value).await })).is_ok()
-        });
+        // The vault goes out over this host's network, whose every future is ready on its first poll, so its change runs to
+        // its end here, on this connection's thread, over the shell's own vault: nothing needs it beyond this call.
+        let carried = self
+            .vault
+            .as_ref()
+            .is_some_and(|vault| temper_io::listen::on_this_thread(vault.carry_out(&change, value)).is_ok());
         core::future::ready(carried)
     }
     /// What admission, a program of its own, wrote of this bundle in this app's store, under the verdicts directory the
@@ -676,8 +678,11 @@ impl ShellsNode for Shell {
         };
         verdicts_on(hash, &verdicts).ok()
     }
-    fn say(&self, said: &str) {
-        say(&format!("serve: {said}"));
+    fn heard_no_verdict(&self, asked: &Admitting, hash: &str) {
+        say(&format!(
+            "serve: no verdict lets this node load {hash}, so it serves {} nothing",
+            asked.store
+        ));
     }
     fn reports(&self, apps: &[String]) -> Option<Vec<NodeReport>> {
         let commit = self.kernel_commit.clone()?;
@@ -742,6 +747,14 @@ fn asked_ended(asked: Asked) -> AskEnded {
 fn tell_a_moves_end(actor: &str, ended: CallEnded<'_>) {
     if let Some(Ok(said)) = ended.reply().map(MoveReply::from_bytes) {
         say(&format!("serve: {actor} said {said:?}"));
+    }
+}
+
+/// What a start said, in the words this program says it in.
+fn start_said(said: &StartSaid) -> String {
+    match said {
+        StartSaid::ListingFailed => format!("a listing of {CLUSTER_LOG} failed"),
+        StartSaid::AskUnread(why) => format!("the cluster's log could not read what a start asked: {why:?}"),
     }
 }
 
@@ -857,8 +870,8 @@ impl ProgramSeam for ServeSeam {
     fn ask<'a>(&'a self, actor: &'a str, body: Vec<u8>) -> Self::Asking<'a> {
         Done(Some(reply_of(self.0.ask(actor, &body))))
     }
-    fn say(&self, said: &str) {
-        say(&format!("serve: {said}"));
+    fn heard_at_start(&self, said: &StartSaid) {
+        say(&format!("serve: {}", start_said(said)));
     }
     /// Its first start, on this thread to its end, as each of this host's calls holds its thread until done: what it
     /// asks the cluster's log when it boots, which records the issuer the operator named if none is recorded
@@ -882,7 +895,7 @@ impl ProgramSeam for ServeSeam {
                 }
             }
             for said in starting.said() {
-                say(&format!("serve: {said}"));
+                self.heard_at_start(&said);
             }
         }
         Done(Some(starting.starts().reports()))

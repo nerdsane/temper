@@ -6,7 +6,7 @@ asked, on one line. Every port of every run is below the kernel's ephemeral rang
 to 60999 on Linux by default), so no outgoing connection can be handed one between this choice and the bind that uses
 it. Each is bound here once on every IPv4 address and let go, so no TCP socket holds it already, and no two runs of
 one call share a port. A port chosen in the ephemeral range was how a node's start failed with "starting the node
-(address in use)" while the gate ran (11 November): its messaging port, the listener's plus one, was held by an
+(address in use)" while the background checks ran (11 November): its messaging port, the listener's plus one, was held by an
 outgoing connection.
 
 Usage: python3 -I free-ports.py [count]...  (one port if none is given). Exits 2 if no such run can be found.

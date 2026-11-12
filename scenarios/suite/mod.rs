@@ -1,11 +1,13 @@
 //! The suite (decision 189, run/unit-notes/new-dst-design.md): seeded storms over production, through its seams, judged
 //! after every step by invariants that read only what an observer could see and say which SPEC promises they hold.
 use crate::{Ending, Entry};
+use temper_sim::Failure;
 
 pub mod apps;
 mod audit;
 pub mod caller;
 pub mod front;
+mod grants_wait;
 mod inv_door;
 mod inv_durable;
 mod inv_grants;
@@ -17,6 +19,7 @@ mod inv_policy;
 mod inv_status_timers;
 mod inv_tenant;
 mod inv_timers_messages;
+mod inv_vault;
 pub mod invariant;
 mod mbt;
 mod quiet;
@@ -50,6 +53,10 @@ pub const SCENARIOS: &[Entry] = &[
         run: schedules::two_writes_to_one_record_from_two_nodes_at_once,
     },
     Entry {
+        name: "a_start_waits_for_its_apps_grants",
+        run: a_start_waits_for_its_apps_grants,
+    },
+    Entry {
         name: "a_wait_settled_before_its_timer",
         run: schedules::a_wait_settled_before_its_timer,
     },
@@ -58,14 +65,26 @@ pub const SCENARIOS: &[Entry] = &[
 /// One seed's storm, judged after every step, then its audit (audit.rs), and then its quiet phase (quiet.rs). The suite's
 /// phases after the storm come here, in their order, so that storm.rs never names one.
 fn a_storm(seed: u64) -> Ending {
-    let mut run = match storm::Run::start(seed) {
-        Ok(run) => run,
-        Err(ending) => return ending,
-    };
-    // The audit holds what the client heard to the bucket as the storm left it (audit.rs), before the quiet phase.
-    let failure = run
-        .storm()
-        .and_then(|()| audit::after_the_storm(&run))
+    match storm::Run::start(seed) {
+        // The audit holds what the client heard to the bucket as the storm left it (audit.rs), before the quiet phase.
+        Ok(run) => then_quiet(run, |run| run.storm().and_then(|()| audit::after_the_storm(run))),
+        Err(ending) => ending,
+    }
+}
+
+/// The grants-wait schedule's tries under the seed's faults (grants_wait.rs), and then its quiet phase, inside which
+/// the cut its last try placed ends.
+fn a_start_waits_for_its_apps_grants(seed: u64) -> Ending {
+    match grants_wait::run_of(seed) {
+        Ok(run) => then_quiet(run, grants_wait::tries),
+        Err(ending) => ending,
+    }
+}
+
+/// A run's own steps under its faults, then the suite's one quiet phase (quiet.rs), then the invariants' last look: the
+/// one way every entry here comes to the quiet phase.
+fn then_quiet(mut run: storm::Run, under_faults: impl FnOnce(&mut storm::Run) -> Result<(), Failure>) -> Ending {
+    let failure = under_faults(&mut run)
         .err()
         .or_else(|| quiet::settle(&mut run).err())
         .or_else(|| run.judge.at_the_end(run.snapshot()).err());
