@@ -838,20 +838,8 @@ impl Run {
     /// draws and each try signed by its caller then: sent again under the same key after a `503`, by the one client's
     /// rule for a write under a key (`client::Tries`), for as long as a node promises its caller of an ask. An answer
     /// that neither goes through, nor says admission is under way, nor says the node is unavailable ends the run, since
-    /// the storm's own requests are well formed and under faults the API answers only 503. None is what a caller hears
-    /// when no node took work in all that time.
-    fn at_a_door(
-        &mut self,
-        path: &str,
-        (key, headers): (&str, &[(String, String)]),
-        signer: &(Issuer, String, String),
-        body: &str,
-    ) -> Result<Option<temper_api::ApiAnswer>, Failure> {
-        self.at_a_door_refused_only_as(path, (key, headers), signer, body, &[])
-    }
-
-    /// The same, where a refusal with one of these codes is an answer the request may get, and any other still ends the
-    /// run.
+    /// the storm's own requests are well formed and under faults the API answers only 503; but a refusal with one of
+    /// these codes is an answer the request may get. None is what a caller hears when no node took work in all that time.
     fn at_a_door_refused_only_as(
         &mut self,
         path: &str,
