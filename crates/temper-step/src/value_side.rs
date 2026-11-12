@@ -70,9 +70,6 @@ pub enum StepError {
     FormatArguments,
     /// A parent's id and a part make no child's id: the part is empty or holds a `.`, or the whole is no id.
     NotAChildId,
-    /// A make names its record by text that is no id's (S-IR-05): empty, past the id bound, or holding a control
-    /// character.
-    NotAnId,
     /// A cron's next time is S-WORK-10's, and that function has not landed. A cron timer's move is
     /// refused until it does.
     NoCronFunction,
@@ -149,8 +146,6 @@ pub enum Asked<T> {
     NoMatchingArm,
     ChildId(T, T),
     IdOf(Name, T),
-    /// A record of this type's id, from the text a make gives (decision 146).
-    MadeId(Name, T),
     PersonOf(T),
     Format(Seq<u8>, Seq<T>),
     CronNext(Seq<u8>, Seq<u8>, T),
@@ -504,9 +499,6 @@ pub trait ValueSide: Sized {
     /// The same id, as an id of this record type: where a table is keyed by it.
     fn id_of(&mut self, record: &Name, id: &Self::Term) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::IdOf(*record, *id), made), @*/;
-    /// The id of a record of this type a make names by this text, or an error if the text is no id's (S-IR-05).
-    fn made_id(&mut self, record: &Name, text: &Self::Term) -> Step<Self::Term> /*@ named made @*/
-    /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::MadeId(*record, *text), made), @*/;
     fn person_of(&mut self, principal: &Self::Term) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::PersonOf(*principal), made), @*/;
 
