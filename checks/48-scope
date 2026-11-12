@@ -1007,9 +1007,11 @@ fn block_end(tokens: &[String], at: usize) -> usize {
     tokens.len()
 }
 
-/// What `shared_holders` read wrong before decision 157, as a kernel crate's file, and how many lines are due: a `let` of
-/// an unkeyed list in one fn made every holder of that name anywhere in the file share it.
-const SCOPE_CASES: [(&str, usize); 2] = [
+/// What `shared_holders` read wrong before, as a kernel crate's file, and how many lines are due. Before decision 157, a
+/// `let` of an unkeyed list in one fn made every holder of that name anywhere in the file share it. Before 12 November,
+/// an enum's variant names were read as types, so serve's `WillNotServe::Node(IoFailure)` shared whatever temper-step's
+/// `Node` held. A variant's fields are still read, and a trait object in one is still refused.
+const SCOPE_CASES: [(&str, usize); 5] = [
     (
         "fn one() -> usize { let held = [String::new()]; held.len() }\n\
          fn two() -> Arc<ScopedMap<AppModules>> { let mut held = ScopedMap::new(); held.insert(&app, modules); Arc::new(held) }",
@@ -1018,6 +1020,24 @@ const SCOPE_CASES: [(&str, usize); 2] = [
     (
         "fn one() -> usize { 0 }\n\
          fn two() -> usize { let held = [String::new()]; let shared = Arc::new(held); shared.len() }",
+        1,
+    ),
+    (
+        "enum Failed { Usage(&'static str), #[allow(dead_code)] Node(u8), ModuleHost }\n\
+         struct Node { held: Vec<String> }\n\
+         struct ModuleHost { held: Vec<String> }\n\
+         fn shared(failed: Arc<Failed>) {}",
+        0,
+    ),
+    (
+        "enum Failed { Node(Node), Other { node: Node }, Last = 3 }\n\
+         struct Node { held: Vec<String> }\n\
+         fn shared(failed: Arc<Failed>) {}",
+        1,
+    ),
+    (
+        "enum Failed { Node(u8), Hook(Box<dyn Fn() + Send>) }\n\
+         fn shared(failed: Arc<Failed>) {}",
         1,
     ),
 ];
