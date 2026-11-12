@@ -32,15 +32,23 @@
 //! table. A log whose read fails, whatever failed, is kept and read again on its node at every later look; so is a log
 //! on a disk a fault changed where it lay, which no look reads while that disk is so. If a kept log goes from its node
 //! at a look that can read that node, its actor waits for a look that reads its log on the node that owns it
-//! (`Observed::holding`). A log still unread, or an actor still waiting, at the run's end, after the quiet phase,
+//! (`Sees::holding`). A log still unread, or an actor still waiting, at the run's end, after the quiet phase,
 //! breaks it (`at_the_end`). An answer to a move that is no move's reply says nothing a table names, and is passed
 //! over.
 //!
-//! It names no SPEC promise in `covers` until its plants are filed (run/unit-notes/new-dst-design.md):
-//! - plants/S-AUTH-04's the-door-is-asked-as-a-person-whoever-calls, which needs a fixture that permits some kind of
-//!   caller other than a person a move no person may make: the ticket, which follows once the storm installs it;
-//! - a-message-is-asked-of-the-door-as-the-platform;
-//! - triage T3's the-door-asked-as-a-person.
+//! What it covers, each ID on another hand's plant it catches (run/unit-notes/suite-coverage.md): S-AUTH-07, a
+//! follow-on acts with the principal its cause's commit stored, never as the platform. Its plant, the plant writer's
+//! plants/S-AUTH-07/a-message-is-asked-of-the-door-as-the-platform.patch, asks the door of a message's move as the
+//! platform, so a take or an outcome's move the relay permits its sender's person is refused; caught at 50 of seeds
+//! 0-63 (run/logs/dstp-policy-inv/).
+//! check = "a_storm_holds_every_invariant"
+//! invariant = "policy_holds"
+//! covers = ["S-AUTH-07"] owner = "dstp-policy"
+//! route = "dst"
+//!
+//! Not yet covered: the-door-is-asked-as-a-person-whoever-calls needs a fixture that permits some kind of caller other
+//! than a person a move no person may make (the ticket, which follows once the storm installs it); triage T3's
+//! the-door-asked-as-a-person, which it catches, is filed against no invariant.
 //!
 //! Known gaps:
 //! - A row that held from one state only couldn't judge a policy refusal its client heard, since such a refusal doesn't
@@ -67,9 +75,9 @@ use temper_kernel::refusal::{LetThrough, RefusedBy, WouldLetThrough};
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_sim::Event;
 
-/// The SPEC IDs this invariant covers: none until its plants are filed by the per-invariant filing (the doc above).
+/// The SPEC IDs this invariant covers, each on a plant it catches (the covers block above).
 pub const fn covers() -> &'static [SpecId] {
-    &[]
+    &["S-AUTH-07"]
 }
 
 /// What a bundle's policy says of a move.
@@ -114,7 +122,8 @@ struct Table {
 const NO_AGENT: &str = "no statement names an agent acting for a person (S-POLICY-01's default deny)";
 const NO_APP: &str = "no statement names an app (S-POLICY-01's default deny)";
 const NO_PLATFORM: &str =
-    "no statement names the platform, which holds no permit of its own (S-POLICY-01's default deny, S-AUTH-04)";
+    "no statement permits the platform a move of the app's records; the library's built-ins permit it only changes of \
+     the app (S-POLICY-01's default deny, S-AUTH-04)";
 const NO_ONE: &str = "no statement names an anonymous caller (S-POLICY-01's default deny)";
 
 /// The counter's moves.
