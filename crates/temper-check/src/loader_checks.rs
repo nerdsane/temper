@@ -1692,7 +1692,7 @@ fn check_timer(app: &App, timer: &Timer) -> Result<(), LoaderRefusal> {
     let kind = Kind::Timer;
     must_declare(app.record(&timer.record).is_some(), kind, &timer.name, &timer.record)?;
     // A fire moves the record its arming moved, so what it fires is an action of the timer's own record type.
-    action_in_actor(app, kind, &timer.name, (&timer.record, &timer.record), &timer.fires)?;
+    let fires = action_in_actor(app, kind, &timer.name, (&timer.record, &timer.record), &timer.fires)?;
     match &timer.when {
         TimerWhen::Wait { after } => Site {
             this: Some(&timer.record),
