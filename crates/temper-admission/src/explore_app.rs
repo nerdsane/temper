@@ -40,6 +40,7 @@ use std::sync::Arc;
 use temper_check::vacuity::inputs_nothing_reads;
 use temper_io::shared::{Once, Shared};
 use temper_ir::errors::LimitReached;
+use temper_ir::hash::{bytes_of_hex, hex_of};
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, OutcomePaths, Sources};
 use temper_ir::kinds::expr::Expr;
@@ -788,9 +789,6 @@ fn renamed_answer(row: &AnswerRow, renaming: &Renaming) -> AnswerRow {
 /// What starts the explorer's stand-in for an id the kernel mints. The explorer's other ids are slots and their children.
 const STAND_IN_MARK: char = '~';
 
-/// The hex digits a stand-in writes its sender's id in.
-const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
-
 /// The explorer's stand-in for the id the kernel mints for a make. The kernel's is a digest of the sending actor by its
 /// type and id, the commit's key, its position and the make's step, so it names no record but that make's (decisions 174
 /// and 191 (p)). This one is the sender's type and id, and the first count of that sender's stand-ins that nothing in the
@@ -799,25 +797,16 @@ const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
 /// renaming that renames the sender renames it too (`renamed_id`). It reads the state's records, so what a move that makes
 /// one leaves pending is kept under them (`pending_after`).
 fn minted_stand_in(state: &AppState, sender_type: &Name, sender: &OpaqueId) -> OpaqueId {
-    let named = |id: &OpaqueId| {
-        state.records.values().any(|rows| rows.contains_key(id))
-            || state.lanes().iter().any(|(lane, rows)| {
-                lane.from.id == *id
-                    || lane.to.id == *id
-                    || rows.iter().any(|row| row.record == *id || row.sender == *id)
-            })
-    };
-    // At most this many ids are named, so one of the counts up to it is free.
-    let records = state.records.values().map(BTreeMap::len).fold(0, usize::saturating_add);
-    let taken = state
-        .lanes()
-        .values()
-        .map(|rows| rows.len().saturating_mul(2).saturating_add(2))
-        .fold(records, usize::saturating_add);
-    (0..=taken)
+    let mut named: BTreeSet<&OpaqueId> = state.records.values().flat_map(BTreeMap::keys).collect();
+    for (lane, rows) in state.lanes() {
+        named.extend([&lane.from.id, &lane.to.id]);
+        named.extend(rows.iter().flat_map(|row| [&row.record, &row.sender]));
+    }
+    // Each named id is at most one count's stand-in, so of one count more than there are named ids, one is free.
+    (0..=named.len())
         .map(|count| stand_in(count, sender_type.as_str(), sender))
-        .find(|id| !named(id))
-        .unwrap_or_else(|| stand_in(taken.saturating_add(1), sender_type.as_str(), sender))
+        .find(|id| !named.contains(id))
+        .unwrap_or_else(|| stand_in(named.len(), sender_type.as_str(), sender))
 }
 
 /// A stand-in's text: its mark, its count, its sender's type, and its sender's id in hex, since an id's text may hold what
@@ -828,36 +817,16 @@ fn stand_in(count: usize, sender_type: &str, sender: &OpaqueId) -> OpaqueId {
     text.push('-');
     text.push_str(sender_type);
     text.push('-');
-    for byte in sender.as_bytes() {
-        for digit in [byte >> 4, byte & 0x0f] {
-            if let Some(written) = HEX_DIGITS.get(usize::from(digit)) {
-                text.push(char::from(*written));
-            }
-        }
-    }
+    text.push_str(&hex_of(sender.as_bytes()));
     OpaqueId::new(text)
 }
 
 /// A stand-in's count, its sender's type and its sender's id, as `stand_in` wrote them, or nothing for any other id.
 fn stand_in_parts(id: &str) -> Option<(usize, &str, OpaqueId)> {
-    let mut parts = id.strip_prefix(STAND_IN_MARK)?.splitn(3, '-');
-    let count = parts.next()?.parse().ok()?;
-    let sender_type = parts.next()?;
-    let hex = parts.next()?.as_bytes();
-    let bytes: Option<Vec<u8>> = hex
-        .chunks(2)
-        .map(|pair| match pair {
-            [high, low] => Some(hex_value(*high)?.checked_mul(16)?.checked_add(hex_value(*low)?)?),
-            _ => None,
-        })
-        .collect();
-    let sender = String::from_utf8(bytes?).ok()?;
-    Some((count, sender_type, OpaqueId::new(sender)))
-}
-
-fn hex_value(digit: u8) -> Option<u8> {
-    let at = HEX_DIGITS.iter().position(|one| *one == digit)?;
-    u8::try_from(at).ok()
+    let (count, rest) = id.strip_prefix(STAND_IN_MARK)?.split_once('-')?;
+    let (sender_type, hex) = rest.split_once('-')?;
+    let sender = String::from_utf8(bytes_of_hex(hex)?).ok()?;
+    Some((count.parse().ok()?, sender_type, OpaqueId::new(sender)))
 }
 
 /// By its full canonical bytes, as the search tells states apart.
