@@ -167,6 +167,7 @@ fn intent(called: &str) -> FollowOn {
 /// This message to this depot, with a declared path for each way it can end.
 fn tell(called: &str, depot: &str) -> FollowOn {
     FollowOn::Message {
+        record: name("Depot"),
         action: name(called),
         to: Expr::Literal(Value::Id {
             record: name("Depot"),
@@ -373,9 +374,24 @@ pub fn the_agent() -> Principal {
     )
 }
 
+/// The record type of this app's one action of this name, which a move of it names.
+pub fn set_of(app: &App, action: &str) -> Option<Name> {
+    app.actions
+        .iter()
+        .find(|one| one.name == name(action))
+        .map(|one| one.record.clone())
+}
+
 /// This move on this actor, under this key.
 pub fn move_of(called: &str, actor: &str, key: &str) -> Vec<u8> {
+    let set = set_of(&app(), called).expect("a move here is of this app's action");
+    move_of_type(set.as_str(), called, actor, key)
+}
+
+/// This move of this record type's action on this actor, under this key.
+pub fn move_of_type(set: &str, called: &str, actor: &str, key: &str) -> Vec<u8> {
     let request = MoveRequest {
+        set: name(set),
         action: name(called),
         record: OpaqueId::new(actor.to_owned()),
         input: vec![],
@@ -681,7 +697,7 @@ impl Scenario for Watching {
         let key = format!("work-{}", work.left);
         let request = Request {
             actor: at_the_door(work.of, order),
-            body: move_of(action, order, &key),
+            body: move_of_type(work.of, action, order, &key),
         };
         work.asked.push(request.clone());
         Some(request)
@@ -828,7 +844,7 @@ pub fn moved_at_the_door(
     action: &str,
 ) -> Result<u64, Failure> {
     let app = app();
-    let Some(declared) = app.action(&name(action)) else {
+    let Some(declared) = set_of(&app, action).and_then(|set| app.action(&set, &name(action))) else {
         return Err(stopped(sim, seed, format!("{action} is not this app's action")));
     };
     let actor = at_the_door(declared.record.as_str(), id);
@@ -870,7 +886,7 @@ pub fn log_when_asked(
     let actor = at_the_door(record, id);
     let actor = actor.as_str();
     let key = checks.next_key();
-    ask_again(sim, checks, seed, actor, &move_of("Look", id, &key))?;
+    ask_again(sim, checks, seed, actor, &move_of_type(record, "Look", id, &key))?;
     let Some(node) = checks.ran_on.get(actor).copied() else {
         return Err(stopped(sim, seed, format!("{actor} answered and no handler ran it")));
     };

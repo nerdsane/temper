@@ -219,6 +219,7 @@ pub fn a_move(
     key: &str,
 ) -> Result<Request, String> {
     let request = MoveRequest {
+        set: Name::parse(set).map_err(|why| format!("no set {set}: {why:?}"))?,
         action: Name::parse(action).map_err(|why| format!("no action {action}: {why:?}"))?,
         record: OpaqueId::new(record.to_owned()),
         input,

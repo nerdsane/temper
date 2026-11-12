@@ -191,6 +191,9 @@ pub enum Reason {
     /// A move value that names no action, one that arms a timer as another move than the timer fires, or an input that
     /// is not a literal record.
     MoveValueNotLiteral,
+    /// A move value, or a move a route, a statement or a mark of the app module names by its Quint name, that two record
+    /// modules each declare, so it names no one move: a move is named by its record type and its name (S-IR-05).
+    AmbiguousMove,
     /// An action is lower-case, and the move value that names it capitalised.
     MoveNotLowerCase,
     /// The move's own id read other than as a child's parent, or than by `own_id` in a make's id.

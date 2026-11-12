@@ -997,7 +997,7 @@ impl World {
 /// A run of one script, as an ending.
 pub fn ran(seed: u64, script: impl FnOnce(&mut World) -> Result<(), Stop>) -> Ending {
     let table = notes_table();
-    if table.app().action(&name("write")).is_none() {
+    if table.app().action(&name(NOTE_SET), &name("write")).is_none() {
         return Ending::failed(
             String::new(),
             "the one loader took the notes spec and lost its first move",

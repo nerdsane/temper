@@ -405,6 +405,7 @@ pub fn the_agent() -> Principal {
 
 fn move_of(called: &str, record: &str, key: &str, input: Vec<(String, Value)>) -> MoveRequest {
     MoveRequest {
+        set: name("Order"),
         action: name(called),
         record: id_held_by(record),
         input,

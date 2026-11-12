@@ -157,7 +157,7 @@ impl MakesMachine for PastTheCeilingApp {
 fn asked_move(record: &str, action: &str, how_many: usize, key: u64) -> Vec<u8> {
     let asked = MoveRequest {
         key: format!("ask-{key}"),
-        ..request_of(record, action, &alice(), items(how_many))
+        ..request_of(record, SCALE, action, &alice(), items(how_many))
     };
     asked.to_bytes().expect("a move here has a form")
 }
@@ -296,7 +296,13 @@ fn answered(sim: &mut Sim<ScaleApp>, weighing: &mut Weighing, actor: &str, body:
 fn opened(record: &str, key: u64) -> Vec<u8> {
     let asked = MoveRequest {
         key: format!("open-{key}"),
-        ..request_of(record, OPEN, &alice(), vec![(LOAD.to_owned(), Value::List(vec![]))])
+        ..request_of(
+            record,
+            SCALE,
+            OPEN,
+            &alice(),
+            vec![(LOAD.to_owned(), Value::List(vec![]))],
+        )
     };
     asked.to_bytes().expect("a move here has a form")
 }
@@ -338,12 +344,18 @@ fn past_the_ceiling(seed: u64) -> Ending {
     let mut rng = Schedule::stream(seed, "a_request_is_weighed_before_it_is_read");
     let asked = |action: &str, how_many, ends| Asked {
         actor: at_the_door(SMALL),
-        request: request_of(SMALL, action, &alice(), items(how_many)),
+        request: request_of(SMALL, SCALE, action, &alice(), items(how_many)),
         ends,
     };
     let opens = [Asked {
         actor: at_the_door(SMALL),
-        request: request_of(SMALL, OPEN, &alice(), vec![(LOAD.to_owned(), Value::List(vec![]))]),
+        request: request_of(
+            SMALL,
+            SCALE,
+            OPEN,
+            &alice(),
+            vec![(LOAD.to_owned(), Value::List(vec![]))],
+        ),
         ends: Ends::Applied,
     }];
     let moves = vec![

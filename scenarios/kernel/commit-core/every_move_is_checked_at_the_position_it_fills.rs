@@ -74,7 +74,7 @@ impl CheckedAtItsPosition {
         let Some(request) = self.began.get(key) else {
             return Err(format!("its commit keeps the key {key:?}, and no such request began"));
         };
-        let Some(declared) = self.table.app().action(&commit.action) else {
+        let Some(declared) = self.table.app().action(&request.set, &commit.action) else {
             return Err("its action is not this app's".to_owned());
         };
         let server = ServerValues {
@@ -87,6 +87,7 @@ impl CheckedAtItsPosition {
             .check_request(&request.input, &server)
             .map_err(|why| format!("its input is refused at the position it fills: {why:?}"))?;
         let one = Move {
+            set: declared.record.clone(),
             action: commit.action.clone(),
             record: request.record.clone(),
             input,

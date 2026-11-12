@@ -7,6 +7,7 @@ mod audit;
 pub mod caller;
 pub mod front;
 mod inv_door;
+mod inv_durable;
 mod inv_grants;
 mod inv_holder;
 mod inv_no_gap;

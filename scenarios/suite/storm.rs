@@ -228,7 +228,13 @@ impl Judge {
                 trace: seen.trace.clone(),
             })?;
         }
-        Ok(())
+        // The audit looks again, by its same rules, at every answer the client heard, the quiet phase's among them.
+        super::audit::after_the_quiet_phase(&seen).map_err(|message| Failure {
+            seed: seen.seed,
+            transition: seen.transition,
+            message,
+            trace: seen.trace.clone(),
+        })
     }
 }
 
@@ -860,7 +866,13 @@ impl Run {
             &judge.actors,
             (&judge.apps, &judge.served),
         );
-        Snapshot::of(&seen, (self.sim.seed(), world.transition(), self.sim.trace_hash()))
+        // Each actor a client asked of, as the bucket's files rebuild it, for the audit's look after the quiet phase.
+        let rebuilt = judge
+            .actors
+            .iter()
+            .map(|actor| (actor.clone(), self.sim.rebuilt_rows(actor)))
+            .collect();
+        Snapshot::of(&seen, (self.sim.seed(), world.transition(), self.sim.trace_hash())).holding_the_bucket(rebuilt)
     }
 
     /// How the run ended: what broke, if anything did, its invariants' look at its end among it. A run that ends with
