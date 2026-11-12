@@ -150,12 +150,11 @@ pub trait FindsTables {
     /// What this life of the node holds by now of this app's grants, if it follows them (S-POLICY-04): `Some(None)` until
     /// it has adopted any. A machine asks before each run, so what it decides under is what its node held as the run
     /// began, a value and no handle (decision 157 (13)); its node keeps where, and when to ask the control actor again.
-    fn grants_of(&self, _app: &ScopeHandle<AppScope>) -> Option<Option<AdoptedGrants>> {
+    /// When the run `wants` them, as one that is to decide does, and its node has adopted none, its program asks for them
+    /// at its next turn (DST-FINDINGS 161).
+    fn grants_of(&self, _app: &ScopeHandle<AppScope>, _wants: bool) -> Option<Option<AdoptedGrants>> {
         None
     }
-    /// A run of this app's actor is to decide and this node has adopted none of the app's grants, so its program is to
-    /// ask for them at its next turn (DST-FINDINGS 161). A node that follows no grants has nothing to ask.
-    fn wants_grants(&self, _app: &ScopeHandle<AppScope>) {}
 }
 
 /// The table these bytes are, as a node's store holds a bundle, through the IR's one decoder (S-EVOLVE-08).
@@ -327,10 +326,7 @@ impl ServedMachine {
         let (Some(RunningScope::Actor(actor)), true) = (running, self.grants.is_some()) else {
             return;
         };
-        self.grants = Some(given.grants_of(&actor.app()).flatten());
-        if wants && matches!(self.grants, Some(None)) {
-            given.wants_grants(&actor.app());
-        }
+        self.grants = Some(given.grants_of(&actor.app(), wants).flatten());
     }
 
     fn moves(&mut self) -> Result<&mut MoveMachine, MachineError> {
@@ -356,7 +352,7 @@ impl ActorMachine for ServedMachine {
             let loaded = bundle.clone().machine();
             self.unreadable = loaded.as_ref().err().copied();
             self.moves = loaded.ok();
-            self.grants = bundle.grants.then(|| given.grants_of(&app).flatten());
+            self.grants = bundle.grants.then(|| given.grants_of(&app, false).flatten());
         }
     }
 
@@ -425,8 +421,7 @@ impl ActorMachine for ServedMachine {
             && self.grants.is_none()
             && reads_grants(&table.app().policy)
         {
-            self.grants = given.grants_of(&actor.app());
-            self.hand_in(given, Some(running), true);
+            self.grants = given.grants_of(&actor.app(), true);
         }
         match (found, &mut self.moves) {
             (Some(Ok(table)), Some(moves)) => moves.serve_under(serving, Some(table), (doors, running)),

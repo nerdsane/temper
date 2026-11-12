@@ -79,10 +79,10 @@ impl core::fmt::Debug for BundleStore {
 /// of each, which it fills by asking that app's control actor, and which each machine of the app is handed as a value
 /// before each run (decision 157 (13)); and the starts that wait for any to be adopted. Each is reached by an app's handle.
 pub trait FollowsGrants: core::fmt::Debug + Send + Sync {
-    /// What this life holds by now of this app's grants, if it follows them: `Some(None)` until it has adopted any.
-    fn of_app(&self, app: &ScopeHandle<AppScope>) -> Option<Option<AdoptedGrants>>;
-    /// A run of this app's actor is to decide and this life has adopted none, so it asks at its program's next turn.
-    fn want(&self, app: &ScopeHandle<AppScope>);
+    /// What this life holds by now of this app's grants, if it follows them: `Some(None)` until it has adopted any. When
+    /// a run of this app's actor `wants` them, as one that is to decide does, and none is adopted, the life asks for them at
+    /// its program's next turn.
+    fn of_app(&self, app: &ScopeHandle<AppScope>, wants: bool) -> Option<Option<AdoptedGrants>>;
     /// Wake this start once this life adopts any of this app's grants (S-CLUSTER-03).
     fn wake_when_adopted(&self, app: &ScopeHandle<AppScope>, waker: &Waker);
     /// A start that waited for them ended first, so nothing keeps its waker.
@@ -153,14 +153,8 @@ impl FindsTables for Given {
         held.or_else(|| table_in(self.store.as_ref(), app, bundle))
     }
 
-    fn grants_of(&self, app: &ScopeHandle<AppScope>) -> Option<Option<AdoptedGrants>> {
-        self.grants.as_ref()?.of_app(app)
-    }
-
-    fn wants_grants(&self, app: &ScopeHandle<AppScope>) {
-        if let Some(grants) = &self.grants {
-            grants.want(app);
-        }
+    fn grants_of(&self, app: &ScopeHandle<AppScope>, wants: bool) -> Option<Option<AdoptedGrants>> {
+        self.grants.as_ref()?.of_app(app, wants)
     }
 }
 

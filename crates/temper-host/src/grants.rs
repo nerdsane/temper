@@ -569,14 +569,15 @@ impl NodeGrants {
 impl FollowsGrants for NodeGrants {
     /// An app this life was started with has its place from the start; one it finds as it runs has its place, and its
     /// following, from the first machine of it that decides by its grants, if this life finds any.
-    fn of_app(&self, app: &ScopeHandle<AppScope>) -> Option<Option<AdoptedGrants>> {
+    fn of_app(&self, app: &ScopeHandle<AppScope>, wants: bool) -> Option<Option<AdoptedGrants>> {
         if self.finds && !self.started_with(app) {
             self.found_place(app);
         }
-        locked(&self.kept).get(app).map(|place| place.adopted.clone())
-    }
-    fn want(&self, app: &ScopeHandle<AppScope>) {
-        self.place(app).want();
+        let adopted = locked(&self.kept).get(app).map(|place| place.adopted.clone())?;
+        if wants && adopted.is_none() {
+            self.place(app).want();
+        }
+        Some(adopted)
     }
     fn wake_when_adopted(&self, app: &ScopeHandle<AppScope>, waker: &Waker) {
         self.place(app).wake_when_adopted(waker);
