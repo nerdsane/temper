@@ -131,9 +131,10 @@ const SCALES: [u32; 3] = [1, 2, 4];
 /// How often a storm draws a read, on `KINDS`' scale, before its seed scales it by one of `SCALES` drawn from a stream
 /// of its own, so no draw of the mix before it moves: a storm draw.
 const READS: u32 = 2_000;
-/// The read routes a read step asks, each as likely: a record, its history, its commits, a list of its type, and its
-/// app's status.
-const READ_ROUTES: usize = 5;
+/// The read routes a read step asks, each as likely: a record, its history, its commits, and a list of its type. An
+/// app's status is not among them until the suite's front reads its simulated node's reports (front.rs's
+/// `reports`, which answers none today), so that a status read is answered by the node and not by the front.
+const READ_ROUTES: usize = 4;
 
 /// What one seed's storm turns on, from a stream of its own, so the same seed always gets the same run.
 #[derive(Clone, Debug)]
@@ -1875,10 +1876,10 @@ impl Run {
 
     /// A person of a tenant reads one of its installed apps through a node's front, by production's GET routes, its choices
     /// on a stream of its own: a record a caller wrote, or now and then one of a type the app has that none may have, as
-    /// the record itself, its history (`$history`) or its commits (`$commits`); a list of its type; or the app's status.
-    /// A read changes nothing, so it takes no key, and its caller tries it again as a write's caller does. What the front
-    /// tells it is held to what production answers a read with: done, no such record, not allowed, or unavailable, and a
-    /// record read done names the position it reflects. What a read reflects is the invariants' to judge, by what the one
+    /// the record itself, its history (`$history`) or its commits (`$commits`); or a list of its type. A read asks for
+    /// no change, so it takes no key, and its caller tries it again as a write's caller does. What the front tells it is
+    /// held to what production answers a read with: done, no such record (a record's read or its history's), not
+    /// allowed, or unavailable; and a record's read or its history's told done names the position it reflects. What a read reflects is the invariants' to judge, by what the one
     /// client heard its shell ask of the record's actor (inv_durable's and inv_holder's read arms, and the audit's read
     /// rule, S-LOG-02); whether a read's decision is its app's policy's (S-READ-01) is a suite invariant of its own, not
     /// this step's.
@@ -1893,6 +1894,7 @@ impl Run {
                     (tenant.relay, &[DESK_SET, RUNNER_SET][..]),
                     (tenant.pager, &[PAGE_SET][..]),
                     (tenant.waits, &[WAIT_SET][..]),
+                    (tenant.keyed, &[JOB_SET][..]),
                 ]
                 .into_iter()
                 .filter_map(|(place, sets)| Some((place?, sets)))
@@ -1931,8 +1933,7 @@ impl Run {
             0 => of_one,
             1 => format!("{of_one}/$history"),
             2 => format!("{of_one}/$commits"),
-            3 => format!("/apps/{app}/tdata/{set}"),
-            _ => format!("/apps/{app}/status"),
+            _ => format!("/apps/{app}/tdata/{set}"),
         };
         let person = self.reads_draw.choose(self.swarm.people.max(1));
         let signer = Signer {
@@ -1952,16 +1953,16 @@ impl Run {
         };
         let code = front::said(&answer, "code");
         let as_a_read = match answer.status {
-            200 => route != 0 || position_told(&answer).is_some(),
-            404 => code.as_deref() == Some("no_such_record"),
+            200 => route > 1 || position_told(&answer).is_some(),
+            404 => route <= 1 && code.as_deref() == Some("no_such_record"),
             403 => code.as_deref() == Some("not_allowed"),
             503 => true,
             _ => false,
         };
         if !as_a_read {
             return Err(self.failed(format!(
-                "GET {path} as {} was told {} {}, where a read is told done (a record's naming the position it reflects), \
-                 no such record, not allowed or unavailable",
+                "GET {path} as {} was told {} {}, where a read is told done (a record's or its history's naming the \
+                 position it reflects), no such record (a record's or its history's), not allowed or unavailable",
                 signer.subject,
                 answer.status,
                 String::from_utf8_lossy(&answer.body)
