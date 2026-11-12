@@ -7,6 +7,7 @@ pub mod explore_app;
 pub mod gate;
 pub mod modules;
 pub mod mutation;
+pub mod opaque_core;
 pub mod opaque_std;
 pub mod proof_budget;
 pub mod review;
