@@ -8,6 +8,7 @@ use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::{Count, DepthLeft, MOVE_WORK, RECURSION};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_step::calendar::part_of;
+use temper_step::same_form;
 use temper_step::terms::{NameId, Node, Op, Quantifier, TermId, Terms};
 
 use crate::obligation::on_terms::{CALENDAR_PARTS, Definition, SIGNATURE, TEXT_PREFIX, WORD_PREFIX, Way, small_number};
@@ -62,14 +63,6 @@ fn items_of(over: &Value) -> Result<Vec<Value>, NotRead> {
         | Value::ForeignId { .. }
         | Value::User(_)
         | Value::Principal(_) => Err(NotRead::Stopped),
-    }
-}
-
-fn in_the_form_of(over: &Value, items: Vec<Value>) -> Value {
-    if matches!(over, Value::Set(_)) {
-        Value::Set(items.into_iter().collect())
-    } else {
-        Value::List(items)
     }
 }
 
@@ -537,6 +530,6 @@ impl<'a> Evaluator<'a> {
             return Ok(so_far);
         }
         made?;
-        Ok(in_the_form_of(&over, kept))
+        Ok(same_form(&over, kept))
     }
 }
