@@ -660,6 +660,7 @@ fn ir_app(acts: &[Act]) -> App {
                         input: input_map(&plan.input, act.record).into(),
                     },
                     Kind::Message { action, to, paths } => FollowOn::Message {
+                        record: name(RECEIVER),
                         action: name(action),
                         to: to.ir(act.record),
                         input: input_map(&plan.input, act.record).into(),
@@ -1063,6 +1064,12 @@ enum Result_ {
     Refused,
 }
 
+/// The record type that declares the action of this name. A sampled app names each action after its type, so one
+/// type declares each name.
+fn type_declaring<'a>(table: &'a TransitionTable, action: &Name) -> Option<&'a Name> {
+    table.app().actions.iter().find(|one| one.name == *action).map(|one| &one.record)
+}
+
 /// One move through the real step, on one actor's records.
 fn run_move(
     table: &TransitionTable,
@@ -1073,7 +1080,7 @@ fn run_move(
     now: i128,
     out: &mut String,
 ) -> Result_ {
-    let Some(declared) = table.app().action(action) else {
+    let Some(declared) = type_declaring(table, action).and_then(|set| table.app().action(set, action)) else {
         return Result_::Nothing;
     };
     let record = declared.record.clone();
@@ -1095,6 +1102,7 @@ fn run_move(
     };
     let checked = declared.input.check_request(&request, &server).expect("a sampled input fits");
     let one = Move {
+        set: declared.record.clone(),
         action: action.clone(),
         record: opaque.clone(),
         input: checked,
@@ -1137,7 +1145,7 @@ fn path_of(paths: &OutcomePaths, ended: Ended) -> Option<&Name> {
 
 /// What a move that was given these values takes: an action with no input keys takes none (S-IR-06).
 fn input_for(table: &TransitionTable, action: &Name, given: &GivenInput) -> BTreeMap<Name, Value> {
-    let declared = table.app().action(action);
+    let declared = type_declaring(table, action).and_then(|set| table.app().action(set, action));
     if declared.is_some_and(|action| action.input.keys.is_empty()) {
         BTreeMap::new()
     } else {

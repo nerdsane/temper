@@ -439,6 +439,10 @@ struct NodeSeen {
 /// holds by its last name, and inv_policy.rs has a `Row` of its own.
 type LogRows = Result<Option<Vec<(Vec<u8>, Vec<u8>)>>, LogUnread>;
 
+/// One actor's rows as the bucket's files rebuild them (`Sim::rebuilt_rows`, temperd's own reader), spelled out as
+/// `LogRows` is: none while they rebuild to no database yet, and why they don't read if they don't.
+pub type BucketRows = Result<Option<Vec<(Vec<u8>, Vec<u8>)>>, String>;
+
 /// What an observer saw of a run once its quiet phase was over, as plain data: every read an invariant may make, made
 /// once, with no handle to the simulator or its world (checks/dst-guards holds it so), so a look at it takes no step.
 /// It reads each node's log of every actor it can name: each the node has a place for or holds, each a client asked
@@ -455,6 +459,9 @@ pub struct Snapshot {
     served: Vec<(String, String)>,
     /// Each actor it can name whose change files the bucket holds some of.
     stored: BTreeSet<String>,
+    /// Each actor a client asked of, with its rows as the bucket's files rebuilt them when this was taken, for the
+    /// audit's look after the quiet phase (audit.rs).
+    rebuilt: BTreeMap<String, BucketRows>,
     wall_ms: u64,
     /// The run's seed, the transition it was taken at, and the run's trace so far, for a failure it shows.
     pub seed: u64,
@@ -463,6 +470,22 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    /// The same, holding these actors' rows as the bucket's files rebuild them, read once with it.
+    #[must_use]
+    pub fn holding_the_bucket(mut self, rebuilt: BTreeMap<String, BucketRows>) -> Self {
+        self.rebuilt = rebuilt;
+        self
+    }
+
+    /// This actor's rows as the bucket's files rebuilt them when this was taken: an error for an actor it read nothing
+    /// of, so what it did not read can't pass as empty.
+    pub fn rebuilt(&self, actor: &str) -> BucketRows {
+        self.rebuilt
+            .get(actor)
+            .cloned()
+            .unwrap_or_else(|| Err(format!("{actor}: the snapshot read nothing of it from the bucket")))
+    }
+
     /// What this observer sees now, read once, with the run's seed, the transition it is at and its trace so far.
     #[must_use]
     pub fn of(seen: &Observed<'_>, (seed, transition, trace): (u64, usize, String)) -> Self {
@@ -510,6 +533,7 @@ impl Snapshot {
         Self {
             each_node,
             stored,
+            rebuilt: BTreeMap::new(),
             actors: seen.actors().to_vec(),
             heard: seen.heard.to_vec(),
             asking: seen.asking.cloned(),

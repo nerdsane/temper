@@ -27,13 +27,13 @@ fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), 
         ("note".to_owned(), Value::Text("fragile".into())),
         ("insured".to_owned(), Value::Bool(false)),
     ];
-    let book = scripted(PARCEL, "book", booked, "script-book");
+    let book = scripted(PARCEL, "Parcel", "book", booked, "script-book");
     let reply = ask(sim, run, seed, &book)?;
     committed(sim, seed, "book", &reply)?;
-    let first = scripted(PARCEL, "print_label", part("first"), "script-first");
+    let first = scripted(PARCEL, "Parcel", "print_label", part("first"), "script-first");
     let reply = ask(sim, run, seed, &first)?;
     committed(sim, seed, "a first label", &reply)?;
-    let again = scripted(PARCEL, "print_label", part("first"), "script-again");
+    let again = scripted(PARCEL, "Parcel", "print_label", part("first"), "script-again");
     match ask(sim, run, seed, &again)? {
         MoveReply::Refused {
             reason: RefusedFor::Guard { sentence },
@@ -46,7 +46,7 @@ fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), 
             ));
         }
     }
-    let second = scripted(PARCEL, "print_label", part("second"), "script-second");
+    let second = scripted(PARCEL, "Parcel", "print_label", part("second"), "script-second");
     let reply = ask(sim, run, seed, &second)?;
     committed(sim, seed, "a label under another part", &reply)?;
     Ok(())

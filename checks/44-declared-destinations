@@ -347,6 +347,7 @@ fn doors() -> Vec<Door> {
                 kind: VerifierKind::RequestSignature,
                 key: name("secret"),
             },
+            record: name("Inbox"),
             action: name("take"),
         }),
         Door::KeyHandle(KeyHandle {
