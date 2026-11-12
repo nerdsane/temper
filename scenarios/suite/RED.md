@@ -31,9 +31,10 @@ this is decision 179's fault rates, not production. With up to six tries on scra
 installed nothing in six, and 15, 18, 19, 27 and 28 nothing within 45 minutes (run/logs/dstp-B/ in the records).
 Since the per-seed draw and the minority cuts (ebffd6aee), seven of the seeds the gate ran there install nothing, where
 17 of the same 27 did at 365411652: 13, 18 and 27 still do, 9, 22 and 34 moved here from the audit's floor, and seed 0
-moved here with the minority cuts ("80 requests, 12 through, 6 still to go", trace 02850e11c5e1ad86; B and
-kernel-names see it too). The other 14 install and pass. Seeds 3-7 and the rest of 0-63 at ebffd6aee are the gate's
-continuous run's to name.
+moved here at ebffd6aee ("80 requests, 12 through, 6 still to go", trace 02850e11c5e1ad86), having passed at 28ad08a22,
+before the draw and the cuts; no run sets the draw apart from the cuts there. The other 14 install and pass. The seeds
+the gate did not run at ebffd6aee (3, 5-7 and the rest of 0-63) are its continuous run's to name: B's run of the same
+traces (c9e357e89) has seed 3 on the audit's floor, with no line here yet.
 
 scenario=a_storm_holds_every_invariant seed=0 commit=ebffd6aee89fa027a4a55bf1d7a8388a82b089d2 assertion=transition 58527: nothing tested: nothing installed under its faults: seed 0's setup made 1 tries at the install path, each of up to 80 requests, and installed no app through the front, so no caller asked anything of one: try 1: 80 requests, 12 through, 6 still to go (next Some(Deploy(0, 1))), the last answered 503
 scenario=a_storm_holds_every_invariant seed=9 commit=ebffd6aee89fa027a4a55bf1d7a8388a82b089d2 assertion=transition 112346: nothing tested: nothing installed under its faults: seed 9's setup made 1 tries at the install path, each of up to 80 requests, and installed no app through the front, so no caller asked anything of one: try 1: 80 requests, 8 through, 4 still to go (next Some(Deploy(1, 1))), the last answered 503
