@@ -11,10 +11,10 @@
 //! no answer. Nothing to ask now may be an ask's wait to go again, and nothing to ask past that wait is the start's end.
 
 use temper_ir::limits::BOOT_ASK_AGAIN;
+use temper_kernel::MachineError;
 use temper_kernel::platform::a_start_told_on_nothing;
 use temper_kernel::scope::{InputError, RunningScope};
 use temper_kernel::start::{NodeStarts, OperatorConfig};
-use temper_kernel::MachineError;
 
 /// What a node's start does next. Each decision is the start's: a driver only does what this says and tells the start
 /// what came of it.
