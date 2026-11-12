@@ -437,9 +437,11 @@ fn two_writes_to_one_record_at_once(run: &mut Run, seed: u64, counter: &str) -> 
         of_it.filter_map(|heard| Some((heard.sent_at, heard.ended_at?))).collect()
     };
     let (first, second) = (its_asks(&keys[0]), its_asks(&keys[1]));
-    let together = first
-        .iter()
-        .any(|(sent, ended)| second.iter().any(|(other_sent, other_ended)| sent < other_ended && other_sent < ended));
+    let together = first.iter().any(|(sent, ended)| {
+        second
+            .iter()
+            .any(|(other_sent, other_ended)| sent < other_ended && other_sent < ended)
+    });
     if !together {
         let said = format!(
             "the two bumps' asks of {counter} were never in flight at once: the first's {first:?}, the second's \
@@ -462,7 +464,10 @@ fn two_writes_to_one_record_at_once(run: &mut Run, seed: u64, counter: &str) -> 
     if let [one, other] = receipts.as_slice()
         && one == other
     {
-        let said = format!("both bumps of {counter}, under {} and {}, were told committed at {one}", keys[0], keys[1]);
+        let said = format!(
+            "both bumps of {counter}, under {} and {}, were told committed at {one}",
+            keys[0], keys[1]
+        );
         return Err(Missed::Broke(failed(run, seed, said)));
     }
     never_twice(run, seed, counter)?;

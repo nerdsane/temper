@@ -252,7 +252,7 @@ impl Scenario for Judge {
         let waiting = || self.asking.iter().filter(alike).filter(|heard| !ended(heard.id));
         let id = match waiting().find(|heard| from(heard.id)).or_else(|| waiting().next()) {
             Some(heard) => heard.id,
-            None => match self.asking.iter().filter(alike).next_back() {
+            None => match self.asking.iter().rfind(alike) {
                 Some(heard) => heard.id,
                 None => return Ok(()),
             },

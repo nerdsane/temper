@@ -34,7 +34,7 @@ use temper_host::program::{ProgramSeam, node_program};
 use temper_host::start::{StartWork, Starting};
 use temper_host::status::{placed, served_on_board, start_ended};
 use temper_host::{BundleStore, Given, Hosted};
-use temper_io::listen::{Reading, Ready, listen_from_now, on_this_thread};
+use temper_io::listen::{Reading, Ready, listen_from_now};
 use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
 use temper_ir::built_from;
 use temper_ir::encoding::from_ir_bytes;
@@ -556,10 +556,9 @@ impl Shell {
         }
         // This node blocks where its shell waits (`ShellsNode for Shell`), so the shell's future is ready when it is
         // polled, on this connection's own thread, as it always ran here.
-        on_this_thread(shell::answer(&self.api, self, request))
+        temper_io::listen::on_this_thread(shell::answer(&self.api, self, request))
     }
 }
-
 
 /// The vault's randomness on this node: a digest of the root key's file, this node, this boot and how many came before
 /// it, since a program of ours reads no other source, and only who holds the root can work it out.
