@@ -206,7 +206,6 @@ struct Real {
     apps: BTreeMap<u8, String>,
     key: u64,
     made: u64,
-    boots: u64,
 }
 
 impl Real {
@@ -219,7 +218,6 @@ impl Real {
             apps: BTreeMap::new(),
             key: 0,
             made: 0,
-            boots: 0,
         };
         for index in 0..=tenants {
             let tenant = real.made_tenant(index)?;
@@ -421,18 +419,16 @@ fn step_both(m: &Platform, s: &State, step: Step, real: &mut Real, reached: &mut
             let wrote_model = next.as_ref().is_some_and(|n| n.first_start_records > s.first_start_records);
             let configured = ConfiguredIssuer { issuer: PLATFORM_ISSUER.to_owned(), keys: keys(0)? };
             let mut node = NodeStarts::booted_on(&OperatorConfig { platform_issuer: Some(configured) });
-            real.boots += 1;
-            let now = 1_000 * real.boots;
             let mut wrote = false;
             let mut asks = 0;
-            while let Some(ask) = node.next_ask(now) {
+            while let Some(ask) = node.next_ask() {
                 asks += 1;
                 if asks > 8 {
                     return Err(said("a node's first start asked on and on".to_owned()));
                 }
                 let (reply, wrote_one) = real.cluster.ask_bytes(&ask).map_err(failed)?;
                 wrote |= wrote_one;
-                node.heard(Some(&reply), now);
+                node.heard(Some(&reply));
             }
             sides(wrote_model, wrote)?;
             if !node.reports().is_empty() {

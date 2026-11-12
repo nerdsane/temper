@@ -1,4 +1,5 @@
 check: 41-crate-graph
+line: temper-step links stateright
 why: a kernel crate links a reference checker only the checks may use.
 
 diff --git a/crates/stateright/Cargo.toml b/crates/stateright/Cargo.toml
