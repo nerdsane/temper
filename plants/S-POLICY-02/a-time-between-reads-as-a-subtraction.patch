@@ -2,13 +2,13 @@ check: 49-policy-typed
 why: S-POLICY-02: a time between two times is Cedar's subtraction, so between(this.created, now) is the time since in a guard and that time below zero in a statement: a permit on it never holds, and a forbid on it never fires. As before finding 33.
 
 diff --git a/crates/temper-step/src/interpret/cedar_form.rs b/crates/temper-step/src/interpret/cedar_form.rs
-index 5de2a4e0..225cf9f0 100644
+index 25f653c1d..be9789af6 100644
 --- a/crates/temper-step/src/interpret/cedar_form.rs
 +++ b/crates/temper-step/src/interpret/cedar_form.rs
-@@ -190,12 +190,7 @@ fn binary<'a>(op: BinaryOp, one: CedarForm<'a>, two: CedarForm<'a>) -> CedarForm
+@@ -160,12 +160,7 @@ fn binary<'a>(op: BinaryOp, one: CedarForm<'a>, two: CedarForm<'a>) -> CedarForm
+         BinaryOp::NotEqual => CedarTwo::NotEqual,
+         BinaryOp::Add | BinaryOp::TimePlus => CedarTwo::Add,
          BinaryOp::Subtract => CedarTwo::Subtract,
-         // The count between two times, whichever comes first, as the step reads it. A subtraction alone would read one
-         // the other way round as below zero, so a forbid saying how long ago something was would never hold.
 -        BinaryOp::TimeBetween => {
 -            let earlier_first = CedarForm::Two(CedarTwo::Less, Box::new(one.clone()), Box::new(two.clone()));
 -            let the_other_way = CedarForm::Two(CedarTwo::Subtract, Box::new(two.clone()), Box::new(one.clone()));
