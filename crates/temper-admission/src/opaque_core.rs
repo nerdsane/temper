@@ -174,7 +174,8 @@ fn stand_in(item: &str, declared: Option<String>, is_type: bool) -> Result<Stand
         ));
     }
     if let Some((owner, method)) = item.split_once("%default%") {
-        let module = owner.rsplit_once("::").map_or(owner, |(module, _)| module);
+        let module: Vec<&str> = owner.split("::").take_while(|segment| !segment.starts_with("impl&")).collect();
+        let module = module.join("::");
         return Err(format!(
             "{method}, which a type of {module} inherits from its trait, is a trait's inherited method the pinned Verus \
              can't take a stand-in for (decision 197 (a)): call the type's own method"
