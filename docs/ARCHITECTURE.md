@@ -45,7 +45,7 @@ What the machine relies on from the host, each with a conformance scenario:
 - For one app, a way to tell that every node has adopted a change or can no longer reply for that app's actors.
 - The node transport keeps SPEC's mutual TLS, timeouts, caps and versioned protocol (S-CLUSTER-01).
 
-The scenarios also cover the node part. They count in the ledger only at a green gate, and a known-failing one carries its state until it passes (S-LOG-06).
+The scenarios also cover the node part. They count in the ledger by their newest answer on main, until what they read changes, and a known-failing one carries its state until it passes (S-LOG-06).
 
 ## Rules that the checks enforce
 
@@ -55,7 +55,7 @@ The scenarios also cover the node part. They count in the ledger only at a green
 - Only `temper-io` calls files, the environment or processes.
 - `temper-serve` links no solver, verifier or module compiler.
 - `temper-check` depends on no runtime, store or serving crate.
-- Node and the JVM run only in the build and the gate.
+- Node and the JVM run only in the build and the checks.
 - A kernel binary ships only through `checks/release-integrity/release.rs`, which stamps what it was built from into it (`temper_ir::built_from`). No crate reads its commit while compiling.
 - Kernel crates, which mean v2's own crates and exclude `vendor/temperd`, forbid unsafe code and lint suppressions, but for the one call in `temper-module-load`, which `checks/49-one-unsafe-call` holds as it is. The pinned runtime is held by the conformance kit, C-13 and B-13, and named in C-12's trusted base.
 - Every limit is one typed value with a unit and a reason.

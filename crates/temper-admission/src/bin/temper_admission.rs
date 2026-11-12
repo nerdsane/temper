@@ -118,6 +118,7 @@ fn run(args: &[String]) -> Result<bool, WillNotRun> {
         tools: tools_for_modules,
         store: inputs.store.to_string(),
         artefacts: format!("{}/{}", inputs.store, bundle_hash(&bundle)),
+        given: Default::default(),
     };
     let seeds = SeedTools {
         seeds: path_of("seeds"),

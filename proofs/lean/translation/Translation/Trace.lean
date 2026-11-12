@@ -1,7 +1,7 @@
 import Translation.Meaning
 
 /-!
-# What the gate's comparison prints
+# What the checks' comparison prints
 
 `checks/49-lean-meaning` (decision 51) sends sampled moves through `Meaning` and through the Rust step, and
 compares what each side prints. A generated file gives this the app and the steps, and this prints what

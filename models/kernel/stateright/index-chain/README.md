@@ -71,7 +71,7 @@ Each is small, and each stands for one part of the promises. See `size` in `src/
 | `heads` | a control or registry actor over more periods than it has commits, beside a record, one unknown; tampering |
 | `deploy` | a deploy with a converter and a new index whose first fill fails |
 | `chain` | a move that changes nothing, compaction, erasure; tampering |
-| `full` | `group` and three moves on a second actor, one of them changing nothing; run once, not for the gate |
+| `full` | `group` and three moves on a second actor, one of them changing nothing; run once, not for the checks |
 
 ## Running
 

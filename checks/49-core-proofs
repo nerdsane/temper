@@ -185,13 +185,13 @@ for crate in $(awk '$1 == "uses" { for (i = 3; i <= NF; i++) print $i }' checks/
     needs_a_row "$crate" "an outside crate on C-02's list"
 done
 
-# Lean runs only at the gate and in that proof: no crate starts it, and none links it.
+# Lean runs only in the checks and in that proof: no crate starts it, and none links it.
 if grep -rnE '"(lean|lake)"' crates --include='*.rs' >&2; then
-    echo "core-proofs: a crate starts Lean, which runs only at the gate" >&2
+    echo "core-proofs: a crate starts Lean, which runs only in the checks" >&2
     exit 1
 fi
 if grep -nE '^name = "(lean|lean4|lake)[-_"]' Cargo.lock >&2; then
-    echo "core-proofs: Lean is linked, and it runs only at the gate" >&2
+    echo "core-proofs: Lean is linked, and it runs only in the checks" >&2
     exit 1
 fi
 echo "trusted base: every part C-12 names has its reason in $base"

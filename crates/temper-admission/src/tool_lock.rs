@@ -1,4 +1,4 @@
-//! The one lock of the tools admission and the gate run: each one's name, version and sha256 (S-VERIFY-07).
+//! The one lock of the tools admission and the checks run: each one's name, version and sha256 (S-VERIFY-07).
 //! It is compiled in, so no flag, setting or variable can name another. What the search path resolves to
 //! is compared with it before a run starts: a solver upgraded on a machine would change verdicts with
 //! nothing noticing, so a different build stops the run, naming the tool.

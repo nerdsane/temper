@@ -1,6 +1,6 @@
 # The suite's reds
 
-Decision 189: a red the suite finds is a finding, and it stays in the gate with its cause. Nothing in the storm, its
+Decision 189: a red the suite finds is a finding, and it stays in the checks with its cause. Nothing in the storm, its
 invariants or its bounds was changed to step around any of them.
 
 The red lines below are the storm's red seeds at main ebffd6aee, as the background checks' after-each-landing `60-dst` printed them (seeds
