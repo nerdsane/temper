@@ -7,10 +7,10 @@
 //! run, leaves a grant held after a give and not held after a take, and unknown otherwise, until the next answer; one
 //! told it never ran changes nothing. A commit under a key the actor committed before is that move's repeat, its first
 //! receipt (S-COMMIT-03), and no second give or take.
-//! check = "a_storm_holds_every_invariant"
-//! invariant = "grants_held_as_told"
-//! covers = ["S-COMMIT-02"] owner = "B"
-//! route = "dst"
+//!
+//! It names no SPEC promise in `covers` until a plant registered against it is caught within the seeds the background
+//! checks run (run/unit-notes/new-dst-design.md): its covers line, S-COMMIT-02 by route dst with owner B, lands with
+//! that plant, the plant writer's.
 //!
 //! It reads only the asks the one client heard of an app's control actor, the platform's gives and takes among them
 //! (the storm's grant step, `Run::a_grant`), each once, in the order their ends were heard: what the client heard is
@@ -70,7 +70,7 @@ impl Invariant for GrantsHeldAsTold {
         "grants_held_as_told"
     }
     fn covers(&self) -> &'static [SpecId] {
-        &["S-COMMIT-02"]
+        &[]
     }
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
         self.judge(seen)
