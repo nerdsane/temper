@@ -108,6 +108,9 @@ const PROTECTED_IF_CHANGED: &[&str] = &[
     "guard-canaries/",
     "crates/temper-scenarios/",
     "crates/temper-sim/",
+    // The bundles the first-run scripts and the checks on a real process (the 44-serve-* checks) run, so a line changed in
+    // one can hollow out a protected check (the lead, 11 November, about 8:34 pm).
+    "docs/first-run/",
 ];
 /// Files in `checks/` that are its data. Every other file there is a check.
 const CHECK_DATA: [&str; 2] = ["crates.txt", "dst-seeds"];
@@ -449,7 +452,8 @@ enum Part {
     Only(Vec<String>),
     Skip(Vec<String>),
     /// The checks whose inputs, as their kept keys hold them, the diff from this base to HEAD touches, and every
-    /// check that keeps no pass by its inputs: what a landing must check again.
+    /// check whose inputs are not written down, but those of them decision 186 leaves to the gate: what a landing must
+    /// check again.
     TouchedBy(String),
 }
 
@@ -533,46 +537,18 @@ impl Part {
         let mut to_the_gate = Vec::new();
         for script in scripts {
             let name = script.file_name().unwrap_or_default().to_string_lossy().to_string();
-            let why = match kept::inputs(tree, &head, &name, &script) {
-                // What it reads is not written down, so no diff can say it is touched: the gate's runs check it.
-                // The simulator keeps its answer by its binary's bytes, so a landing runs it when the diff touches
-                // what that binary is built from, and its 3 seeds then run as the gate's do.
-                kept::Inputs::NoLine if name == "60-dst" => changed
-                    .iter()
-                    .find(|file| SCENARIOS_BUILT_FROM.iter().any(|from| file.starts_with(from)))
-                    .map(|file| format!("the scenarios binary is built from {file}")),
-                kept::Inputs::NoLine | kept::Inputs::Unnamed => {
-                    to_the_gate.push(name);
-                    continue;
-                }
-                _ if everything => Some("how a check is started or kept changed".to_string()),
-                kept::Inputs::Paths(paths) => {
-                    let reads = |file: &String| {
-                        paths.iter().any(|path| {
-                            file == path
-                                || file
-                                    .strip_prefix(path.as_str())
-                                    .is_some_and(|rest| rest.starts_with('/'))
-                        })
-                    };
-                    let hits: Vec<&String> = changed.iter().filter(|file| reads(file)).collect();
-                    hits.first().map(|first| match hits.len() {
-                        1 => format!("it reads {first}"),
-                        more => format!("it reads {first} and {} more changed", more - 1),
-                    })
-                }
-            };
-            match why {
-                Some(why) => {
+            match touches(&name, &kept::inputs(tree, &head, &name, &script), &changed, everything) {
+                Touched::Gate => to_the_gate.push(name),
+                Touched::Take(why) => {
                     println!("  takes {name}: {why}");
                     chosen.push(script);
                 }
-                None => left += 1,
+                Touched::Not => left += 1,
             }
         }
         println!(
-            "touched-by: {} check(s) to run, {left} read nothing the diff touches, and {} with no reads line, or one \
-             this can't follow, are left to the gate's own runs: {}",
+            "touched-by: {} check(s) to run, {left} read nothing the diff touches, and decision 186 leaves {} to the \
+             gate: {}",
             chosen.len(),
             to_the_gate.len(),
             to_the_gate.join(", ")
@@ -934,6 +910,140 @@ fn all_records(state: &Path) -> Vec<Record> {
         .unwrap_or_default();
     records.sort_by_key(|r| r.time);
     records
+}
+
+/// What `--touched-by` does with one check.
+#[derive(PartialEq, Eq, Debug)]
+enum Touched {
+    /// Decision 186 leaves it to the gate after the push, and no reads line says what touches it (`gate_only`).
+    Gate,
+    /// The diff touches it, for this reason.
+    Take(String),
+    Not,
+}
+
+/// What `--touched-by` does with a check. One whose reads aren't written down, or can't be followed, is taken by every
+/// diff, since no diff can say it is untouched (F and the lead, about 6:48 pm: 45-assertion-backends broke 171b unseen),
+/// but one decision 186 leaves to the gate stays there (61-no-unrun-code, 70-plants), and 60-dst stays there unless
+/// the diff touches what the scenarios binary is built from. Any other, a gate-only one
+/// among them, is taken when the diff touches what it reads, or how a check is started or kept, as before (the lead,
+/// about 7:37 pm).
+fn touches(name: &str, inputs: &kept::Inputs, changed: &[String], everything: bool) -> Touched {
+    let why = match inputs {
+        // The simulator keeps its answer by its binary's bytes, so a landing runs 60-dst when the diff touches what that
+        // binary is built from, as main did, and its 3 seeds then run as the gate's do.
+        kept::Inputs::NoLine if name == "60-dst" => match changed
+            .iter()
+            .find(|file| SCENARIOS_BUILT_FROM.iter().any(|from| file.starts_with(from)))
+        {
+            Some(file) => Some(format!("the scenarios binary is built from {file}")),
+            None => return Touched::Gate,
+        },
+        kept::Inputs::NoLine | kept::Inputs::Unnamed if gate_only(name) => return Touched::Gate,
+        kept::Inputs::NoLine => Some("it has no reads line, so every diff touches it".to_string()),
+        kept::Inputs::Unnamed => {
+            Some("its reads line names what this can't follow, so every diff touches it".to_string())
+        }
+        _ if everything => Some("how a check is started or kept changed".to_string()),
+        kept::Inputs::Paths(paths) => {
+            let reads = |file: &&String| {
+                paths.iter().any(|path| {
+                    *file == path
+                        || file
+                            .strip_prefix(path.as_str())
+                            .is_some_and(|rest| rest.starts_with('/'))
+                })
+            };
+            let hits: Vec<&String> = changed.iter().filter(reads).collect();
+            hits.first().map(|first| match hits.len() {
+                1 => format!("it reads {first}"),
+                more => format!("it reads {first} and {} more changed", more - 1),
+            })
+        }
+    };
+    why.map_or(Touched::Not, Touched::Take)
+}
+
+/// The checks a push leaves to the gate (decision 186): one list, which run/pre-push.sh reads too (D, on the lead's
+/// word, about 6:56 pm).
+const GATE_ONLY: &str = include_str!("gate-only.txt");
+
+fn gate_only(name: &str) -> bool {
+    let globs = GATE_ONLY
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'));
+    globs.into_iter().any(|glob| fits(glob, name))
+}
+
+/// A glob in which `*` stands for any run of characters.
+fn fits(glob: &str, name: &str) -> bool {
+    match glob.split_once('*') {
+        None => glob == name,
+        Some((head, rest)) => {
+            let tail = name.strip_prefix(head);
+            tail.is_some_and(|tail| (0..=tail.len()).any(|at| tail.is_char_boundary(at) && fits(rest, &tail[at..])))
+        }
+    }
+}
+
+/// `touches` on a few checks and diffs, and the gate's list on a few names, for ledger-check.
+pub fn touched_cases() -> (usize, Vec<String>) {
+    let paths = || kept::Inputs::Paths(vec!["crates/a".to_string()]);
+    let (take, not, gate) = (Some(true), Some(false), None);
+    let cases = [
+        (
+            "45-assertion-backends",
+            kept::Inputs::NoLine,
+            "crates/x/src/lib.rs",
+            false,
+            take,
+        ),
+        ("50-ledger", kept::Inputs::NoLine, "docs/x.md", false, take),
+        ("49-x", kept::Inputs::Unnamed, "docs/x.md", false, take),
+        ("49-x", paths(), "crates/a/src/lib.rs", false, take),
+        ("49-x", paths(), "crates/ab/src/lib.rs", false, not),
+        ("49-x", paths(), "crates/b/src/lib.rs", true, take),
+        ("60-dst", kept::Inputs::NoLine, "scenarios/x/it.rs", false, take),
+        ("60-dst", kept::Inputs::NoLine, "docs/x.md", true, gate),
+        (
+            "61-no-unrun-code",
+            kept::Inputs::NoLine,
+            "crates/x/src/lib.rs",
+            true,
+            gate,
+        ),
+        ("10-build", paths(), "crates/a/src/lib.rs", false, take),
+        ("10-build", paths(), "crates/b/src/lib.rs", false, not),
+    ];
+    let mut broken = vec![];
+    for (name, inputs, file, everything, taken) in &cases {
+        let touched = touches(name, inputs, &[(*file).to_string()], *everything);
+        let said = match touched {
+            Touched::Gate => None,
+            Touched::Take(_) => Some(true),
+            Touched::Not => Some(false),
+        };
+        if said != *taken {
+            broken.push(format!(
+                "touched-by: {name} on a diff of {file} is {touched:?}, not {taken:?}"
+            ));
+        }
+    }
+    let to_the_gate = [
+        ("47-sim-runs-production", true),
+        ("49-module-proofs", true),
+        ("60-dst", true),
+        ("49-lean-sheet", true),
+        ("49-leaner", false),
+        ("45-assertion-backends", false),
+    ];
+    for (name, left) in to_the_gate {
+        if gate_only(name) != left {
+            broken.push(format!("touched-by: {name} left to the gate: {left}, and is not"));
+        }
+    }
+    (cases.len() + to_the_gate.len(), broken)
 }
 
 // ---- commands ----

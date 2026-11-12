@@ -28,7 +28,8 @@ use std::thread;
 use crate::ledger::{Decl, Tree, decls, red_seeds};
 use crate::source::is_plain_name;
 use crate::{
-    IN_PLANT, Result, STOP_AT_RED, cargo, git, now, plant, repo_root, run_in_box, state_dir, structure, tree_is_commit,
+    IN_PLANT, Result, SHARED_BUILD, STOP_AT_RED, cargo, git, now, plant, repo_root, run_in_box, state_dir, structure,
+    tree_is_commit,
 };
 
 const BINARY: &str = "temper-scenarios";
@@ -215,13 +216,24 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
     if let Some(why) = structure::scenarios_miss_the_simulator(&root, BINARY)? {
         return Err(format!("{why}, so what it runs is not a simulation"));
     }
-    build(&root)?;
+    // A stream's plain `temper-v2 dst` in a shared tree builds in a target of its own, `<target>/dst` (the lead, about
+    // 6:44 pm): in the tree's target its link met objects another build's incremental session left, and at opt-level
+    // 1, ThinLTO with incremental, failed (ws-3, a2-placement). A target its caller names (CARGO_TARGET_DIR: a plant's
+    // slot, the gate's continuous runs), and the checks' own run after checks/10-build (SHARED_BUILD), keep theirs, where
+    // the binary is built already and cargo builds nothing more (the lead, about 7:37 pm).
+    let named = env::var_os("CARGO_TARGET_DIR").is_some() || env::var_os(SHARED_BUILD).is_some();
+    let own_target = if named {
+        target_dir.clone()
+    } else {
+        target_dir.join("dst")
+    };
+    build(&root, &own_target)?;
     let state = state_dir(&root)?;
     // The run is of a copy of what this build left, so a build beside it that links the program anew cannot change
     // the bytes between one seed and the next: the checks below 60 run beside it.
     let own = Nowhere::make_named(&state, "dst-binary")?;
     let binary = own.0.join(BINARY);
-    fs::copy(target_dir.join("debug").join(BINARY), &binary).map_err(|e| format!("a copy of {BINARY}: {e}"))?;
+    fs::copy(own_target.join("debug").join(BINARY), &binary).map_err(|e| format!("a copy of {BINARY}: {e}"))?;
     let nowhere = Nowhere::make(&state)?;
     let listed = list(&binary, &nowhere.0)?;
 
@@ -406,10 +418,12 @@ fn in_shard(listed: Vec<String>, (index, shards): (usize, usize)) -> Vec<String>
 /// Sesh: "building same stuff many times". `-p` alone settles features for this crate's tree, so its
 /// dependencies come out unlike those `cargo build --workspace` made, and every crate above them builds
 /// a second time in the same directory. `--workspace --bin` settles them as that build does and still
-/// builds only this program and what it links.
-fn build(root: &Path) -> Result<()> {
+/// builds only this program and what it links, in the target `dst_cmd` picks.
+fn build(root: &Path, target: &Path) -> Result<()> {
     let out = cargo()
         .args(["build", "-q", "--locked", "--workspace", "--bin", BINARY])
+        .arg("--target-dir")
+        .arg(target)
         .current_dir(root)
         .stdin(Stdio::null())
         .output()
