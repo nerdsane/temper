@@ -681,10 +681,17 @@ impl<'a> FormatText<'a> {
         }
         for follow_on in &action.follow_ons {
             let reached = match follow_on {
-                FollowOn::Intent { action: target, on, input } => Some(((target_record(action, on), target), input)),
-                FollowOn::Message { record, action, input, .. } | FollowOn::Make { record, action, input, .. } => {
-                    Some(((record, action), input))
+                FollowOn::Intent {
+                    action: target,
+                    on,
+                    input,
+                } => Some(((target_record(action, on), target), input)),
+                FollowOn::Message {
+                    record, action, input, ..
                 }
+                | FollowOn::Make {
+                    record, action, input, ..
+                } => Some(((record, action), input)),
                 FollowOn::ArmTimer { timer, input } => {
                     app.timer(timer).map(|timer| ((&timer.record, &timer.fires), input))
                 }
@@ -697,7 +704,9 @@ impl<'a> FormatText<'a> {
                 | FollowOn::WhenLeft { .. }
                 | FollowOn::WhenHolds { .. } => None,
             };
-            let Some(((target_type, target), input)) = reached else { continue };
+            let Some(((target_type, target), input)) = reached else {
+                continue;
+            };
             for (key, value) in input {
                 if self.holds_text(Some((&action.record, &action.name)), value) {
                     self.inputs.insert((target_type, target, key));
