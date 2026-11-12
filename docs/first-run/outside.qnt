@@ -179,7 +179,12 @@ module notes {
       reach: ReachEndpoint({ scheme: PlainHttp, host: "example.com", port: 81, path_prefix: "/", streamed: None }),
     }),
   ]
+  pure val roles: List[str] = ["owner"]
   pure val statements: List[Statement] = [
+    { decide: Permit, who: HasRole("owner"), what: ChangesOfApp(AppPropose), when: Always },
+    { decide: Permit, who: HasRole("owner"), what: ChangesOfApp(AppDeploy), when: Always },
+    { decide: Permit, who: HasRole("owner"), what: ChangesOfApp(AppGiveGrant), when: Always },
+    { decide: Permit, who: HasRole("owner"), what: ChangesOfApp(AppTakeGrant), when: Always },
     { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Note", moves: ["write", "tell", "tell_inside", "tell_nowhere", "told", "tell_failed", "tell_unknown", "tell_refused"] }), when: Always },
     { decide: Permit, who: CallerPerson, what: ReadsOf({ record: "Note", fields: AllFields }), when: Always },
   ]

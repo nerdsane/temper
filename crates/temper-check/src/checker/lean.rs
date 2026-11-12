@@ -1,13 +1,3 @@
-//! Lean's checker, as Verus specifications. What is here says what `proofs/lean/checker/Checker/Proof.lean`
-//! and `Checker/Rules/` say, under the same names as far as Rust's case allows, and it holds no code: rustc reads
-//! this file as comments. `mod.rs`, `judge.rs`, `apply.rs`, `arith.rs` and `schema.rs` prove that they do what is here.
-//!
-//! So the theorem `accepted_proof_means_the_claim_holds` reaches the Rust as far as what is here says what the
-//! Lean says. That is compared by reading, side by side. `checks/core-proofs/mirror.py` makes sure the reading
-//! happens, and doesn't do it: `proofs/lean/checker/README.md` says what holds them together, and which rows are proved.
-//!
-//! Lean's `List` is a `Seq` here, `Option` is `Option`, and `Term` is `Tm` from `temper_step::terms`.
-
 /*@ verus! { @*/
 
 /*@

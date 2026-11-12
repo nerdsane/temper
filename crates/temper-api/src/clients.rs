@@ -1,14 +1,8 @@
-//! The SDK and CLI clients, generated from an OpenAPI document (S-READ-03) and holding no rule: one file of Python, whose
-//! operations are a table read off the document and whose code only moves a request and prints its answer. Whatever a
-//! request is refused for, the kernel says. A write gets a key from the client if its caller gave none, so a rerun under
-//! the same `--key` is the same write (S-COMMIT-03).
-
 use temper_ir::json::Json;
 
 use crate::described::text_of;
 use crate::json::quoted;
 
-/// What a client's table holds of one operation.
 fn operation_row(path: &str, method: &str, operation: &Json) -> Option<Json> {
     let fields = as_object(operation)?;
     let id = field(fields, "operationId")?.clone();
@@ -45,7 +39,6 @@ fn field<'a>(fields: &'a [(String, Json)], name: &str) -> Option<&'a Json> {
 
 const HTTP_METHODS: [&str; 4] = ["get", "post", "put", "delete"];
 
-/// Every operation a document describes, in its own order.
 fn operations_of(document: &Json) -> Option<Json> {
     let paths = as_object(field(as_object(document)?, "paths")?)?;
     let mut rows = Vec::new();
@@ -59,7 +52,6 @@ fn operations_of(document: &Json) -> Option<Json> {
     Some(Json::Array(rows))
 }
 
-/// Where a document says its routes are.
 fn server_of(document: &Json) -> Option<&str> {
     let Some(Json::Array(servers)) = field(as_object(document)?, "servers") else {
         return None;
@@ -70,7 +62,6 @@ fn server_of(document: &Json) -> Option<&str> {
     }
 }
 
-/// The one file a client is, from this document, or `None` if it is no OpenAPI document.
 pub fn client_from(document: &Json) -> Option<String> {
     let table = text_of(&operations_of(document)?)?;
     let server = server_of(document)?;
@@ -81,7 +72,6 @@ pub fn client_from(document: &Json) -> Option<String> {
     )
 }
 
-/// The client's code, into which only its table and its server go, each as a quoted string.
 const CLIENT: &str = r#"#!/usr/bin/env python3
 """A client generated from an OpenAPI document of Temper's. It holds no rule: the kernel decides everything.
 
