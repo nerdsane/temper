@@ -122,8 +122,7 @@ struct Table {
 const NO_AGENT: &str = "no statement names an agent acting for a person (S-POLICY-01's default deny)";
 const NO_APP: &str = "no statement names an app (S-POLICY-01's default deny)";
 const NO_PLATFORM: &str =
-    "no statement permits the platform a move of the app's records; the library's built-ins permit it only changes of \
-     the app (S-POLICY-01's default deny, S-AUTH-04)";
+    "no statement permits the platform a move of the app's records (S-POLICY-01's default deny, S-AUTH-04)";
 const NO_ONE: &str = "no statement names an anonymous caller (S-POLICY-01's default deny)";
 
 /// The counter's moves.
