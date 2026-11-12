@@ -29,7 +29,7 @@ use temper_ir::schema::{InputKey, InputSchema, InputSource, ServerSource};
 use temper_ir::sorted::SortedMap;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_quint_parser::{
-    BinaryOperator, Expr, ExprKind, OperatorDefinition, QualifiedName, Qualifier, Span, Type, TypeKind,
+    BinaryOperator, Expr, ExprKind, OperatorDefinition, QualifiedName, Qualifier, RecordField, Span, Type, TypeKind,
 };
 
 use crate::forms::{annotated, constructor_of, field_of, list_items, moves_of, record_of, text_of, texts_of, value_of};
@@ -2231,12 +2231,18 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
     }
 
-    fn read_paths(&mut self, module: usize, expr: &'a Expr<'a>) -> Result<OutcomePaths, Refusal> {
-        let mut paths = OutcomePaths::default();
+    /// The fields a follow-on's paths are written with: a record literal, as written or as the body of the value it names,
+    /// with no spread but the name of the empty paths, `none`. That name alone is no fields at all: it takes no path.
+    fn paths_written(
+        &mut self,
+        module: usize,
+        expr: &'a Expr<'a>,
+        none: &str,
+    ) -> Result<Option<&'a [RecordField<'a>]>, Refusal> {
         let mut expr = expr;
         if let ExprKind::Name(name) = &expr.kind {
-            if name.last().text == "no_paths" {
-                return Ok(paths);
+            if name.last().text == none {
+                return Ok(None);
             }
             let Some(Found::Definition {
                 module: behind,
@@ -2255,10 +2261,18 @@ impl<'p, 'a> Reading<'p, 'a> {
             return self.not_literal(module, expr.span, "paths");
         };
         if let Some(spread) = spread
-            && !matches!(&spread.kind, ExprKind::Name(name) if name.last().text == "no_paths")
+            && !matches!(&spread.kind, ExprKind::Name(name) if name.last().text == none)
         {
             return self.not_literal(module, expr.span, "paths");
         }
+        Ok(Some(fields))
+    }
+
+    fn read_paths(&mut self, module: usize, expr: &'a Expr<'a>) -> Result<OutcomePaths, Refusal> {
+        let mut paths = OutcomePaths::default();
+        let Some(fields) = self.paths_written(module, expr, "no_paths")? else {
+            return Ok(paths);
+        };
         for field in fields {
             let chosen = match constructor_of(&field.value) {
                 Some(("None", None)) => None,
@@ -2312,32 +2326,9 @@ impl<'p, 'a> Reading<'p, 'a> {
 
     fn read_module_paths(&mut self, module: usize, expr: &'a Expr<'a>) -> Result<ModulePaths, Refusal> {
         let mut paths = ModulePaths::default();
-        let mut expr = expr;
-        if let ExprKind::Name(name) = &expr.kind {
-            if name.last().text == "no_module_paths" {
-                return Ok(paths);
-            }
-            let Some(Found::Definition {
-                module: behind,
-                definition,
-            }) = self.program().find_value(module, name)
-            else {
-                return self.not_literal(module, expr.span, "paths");
-            };
-            let Some(body) = &definition.body else {
-                return self.not_literal(module, expr.span, "paths");
-            };
-            self.lowering.used.insert((behind, name.last().text));
-            expr = body;
-        }
-        let ExprKind::Record { spread, fields } = &expr.kind else {
-            return self.not_literal(module, expr.span, "paths");
+        let Some(fields) = self.paths_written(module, expr, "no_module_paths")? else {
+            return Ok(paths);
         };
-        if let Some(spread) = spread
-            && !matches!(&spread.kind, ExprKind::Name(name) if name.last().text == "no_module_paths")
-        {
-            return self.not_literal(module, expr.span, "paths");
-        }
         for field in fields {
             let ExprKind::List(items) = &field.value.kind else {
                 return self.not_literal(module, field.value.span, "paths");

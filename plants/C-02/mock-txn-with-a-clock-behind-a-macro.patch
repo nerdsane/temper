@@ -27,7 +27,7 @@ index 0b04ae884..66af3a911 100644
 +pub mod mock_txn;
  pub mod modules;
  pub mod mutation;
- pub mod opaque_std;
+ pub mod opaque_core;
 diff --git a/crates/temper-admission/src/mock_txn.rs b/crates/temper-admission/src/mock_txn.rs
 new file mode 100644
 index 000000000..691c39fe4
