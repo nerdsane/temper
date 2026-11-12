@@ -283,7 +283,7 @@ impl EgressDoor {
     }
 }
 
-pub(crate) fn refused(hop: u32, cause: RefusedFor) -> Outcome {
+fn refused(hop: u32, cause: RefusedFor) -> Outcome {
     Outcome::Refused(Refused { hop, cause })
 }
 

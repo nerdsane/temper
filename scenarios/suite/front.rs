@@ -20,6 +20,7 @@ use temper_api::shell::{self, AskEnded, ShellsNode};
 use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, NodeHeard};
 use temper_ir::verdict_record::VerdictRecord;
 use temper_kernel::admitted::verdicts_among;
+use temper_kernel::caller::{NodeClaims, VerifyingAsk};
 use temper_kernel::outcome::CallEnded;
 use temper_kernel::outside::Journaled;
 use temper_kernel::platform::PlatformMachine;
@@ -41,6 +42,9 @@ pub struct Front {
     pub store: String,
     /// What the shells in flight ask of their nodes, and what came of it.
     book: Rc<RefCell<Book>>,
+    /// What each node's life keeps of the cluster log's claims of pairs, with that life, as serve's process keeps its
+    /// own: a node's later life, or a node that is down, keeps none of an earlier one's.
+    claims: Rc<RefCell<BTreeMap<u64, LifesClaims>>>,
     /// Each caller with a request in flight, its shell going on or its next try to come.
     callers: Vec<Calling>,
     /// The order in which the callers that can go on go on, the seed's.
@@ -69,6 +73,7 @@ impl Front {
             nonces: Schedule::stream(seed, "suite front nonces"),
             store: store.to_owned(),
             book: Rc::new(RefCell::new(Book::default())),
+            claims: Rc::default(),
             callers: vec![],
             order: Schedule::stream(seed, "suite front poll order"),
             next_caller: 0,
@@ -276,6 +281,21 @@ impl Front {
             .iter()
             .filter_map(|view| Some((view.id(), world.vault(view.id())?)))
             .collect();
+        book.lives = world
+            .nodes()
+            .iter()
+            .map(|view| Life {
+                node: view.id(),
+                boots: view.boots(),
+            })
+            .collect();
+        let lives = book.lives.clone();
+        self.claims.borrow_mut().retain(|node, kept| {
+            lives.contains(&Life {
+                node: *node,
+                boots: kept.boots,
+            })
+        });
     }
 
     /// One caller goes on as far as it can without the run moving: whether it did anything, and its last try's answer
@@ -315,6 +335,8 @@ impl Front {
                 store: self.store.clone(),
                 keeps_a_vault: world.keeps_vaults(),
                 vault: world.vault(node),
+                life: self.book.borrow().life_of(node),
+                claims: Rc::clone(&self.claims),
             };
             let request = (calling.request)(world.elapsed_ms());
             let api = Rc::clone(&self.api);
@@ -374,9 +396,30 @@ pub struct Book {
     stalls: u64,
     /// The id the last ask took.
     last_ask: u64,
+    /// Each node up and how many processes it has had, as the front last read them, so one life is told from the next.
+    lives: Vec<Life>,
+}
+
+/// A node up, and how many processes it has had, which tells its life from an earlier one's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Life {
+    node: u64,
+    boots: u64,
+}
+
+/// What one life of a node keeps of the cluster log's claims of pairs, with which of the node's processes it is.
+#[derive(Default)]
+struct LifesClaims {
+    boots: u64,
+    claims: NodeClaims,
 }
 
 impl Book {
+    /// How many processes this node has had, as the front last read it: none while it is down.
+    fn life_of(&self, node: u64) -> Option<u64> {
+        self.lives.iter().find(|life| life.node == node).map(|life| life.boots)
+    }
+
     /// That this ask ended so, for its shell to take.
     pub fn ended(&mut self, id: u64, ended: AskEnded) {
         self.ended.insert(id, ended);
@@ -423,6 +466,11 @@ struct OnNode {
     /// as serve's dies with its process.
     keeps_a_vault: bool,
     vault: Option<NodeVault>,
+    /// The life of the node when the try began, whose claims its shell reads and keeps to: a reply its shell hears after
+    /// that life ended is not kept, as serve's shell ends with its process.
+    life: Option<u64>,
+    /// What each node's life keeps of the cluster log's claims (`Front::claims`).
+    claims: Rc<RefCell<BTreeMap<u64, LifesClaims>>>,
 }
 
 impl OnNode {
@@ -591,6 +639,28 @@ impl ShellsNode for OnNode {
     }
     fn heard_no_verdict(&self, _asked: &Admitting, _hash: &str) {}
     fn heard_a_move(&self, _actor: &str, _ended: CallEnded<'_>) {}
+    fn kept(&self, asked: &VerifyingAsk) -> Option<Vec<u8>> {
+        let kept = self.claims.borrow();
+        let lifes = kept.get(&self.node)?;
+        (Some(lifes.boots) == self.life)
+            .then(|| lifes.claims.reply_to(asked))
+            .flatten()
+    }
+    fn heard_of_the_door(&self, asked: &VerifyingAsk, reply: &[u8]) {
+        let now = self.book.borrow().life_of(self.node);
+        let Some(life) = self.life.filter(|life| now == Some(*life)) else {
+            return;
+        };
+        let mut kept = self.claims.borrow_mut();
+        let lifes = kept.entry(self.node).or_default();
+        if lifes.boots != life {
+            *lifes = LifesClaims {
+                boots: life,
+                claims: NodeClaims::default(),
+            };
+        }
+        lifes.claims.heard(asked, reply);
+    }
 }
 
 /// A POST under a key of its own, under this credential if it presents one.
