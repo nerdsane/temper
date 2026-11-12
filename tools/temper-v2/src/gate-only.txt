@@ -1,0 +1,21 @@
+# The checks a push leaves to the gate whatever they cost (Sesh's decision 186, LANDING.md's rule 3). One list, read by
+# `temper-v2 check --touched-by` and by run/pre-push.sh, from this file in the tree being pushed. One glob a line, `*`
+# for any run of characters; a line that starts with `#` says why.
+10-build
+60-dst
+44-serve-*
+44-real-socket
+47-*
+48-explorer-*
+70-plants
+61-no-unrun-code
+71-trace-check-canaries
+72-trace-check-against-the-model
+73-models-on-host
+75-models-on-host-beside
+76-models-on-host-every-rule
+79-models-of-the-rest
+85-quint-models-on-tlc
+*proof*
+49-lean-*
+43-small-checker
