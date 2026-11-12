@@ -244,7 +244,11 @@ struct UntilItHearsItsGrants<'w, 'c, M: ActorMachine> {
 
 impl<M: ActorMachine> UntilItHearsItsGrants<'_, '_, M> {
     fn takes_its_row_off(&self) {
-        let Some(key) = self.txn.running().and_then(|running| board_key(running, NodeRow::WaitsForGrants)) else {
+        let Some(key) = self
+            .txn
+            .running()
+            .and_then(|running| board_key(running, NodeRow::WaitsForGrants))
+        else {
             return;
         };
         let board = board_of(self.txn);
