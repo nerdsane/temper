@@ -677,16 +677,11 @@ impl Run {
     #[must_use]
     pub fn open(&self) -> Vec<Heard> {
         let by_a_shell = &self.judge.by_a_shell;
-        let open = self
-            .judge
-            .heard
-            .iter()
-            .enumerate()
-            .filter(|(at, heard)| {
-                heard.is == Asks::UnderItsKey
-                    && (!heard.answered() || stopped_before_its_key(heard))
-                    && !by_a_shell.contains(at)
-            });
+        let open = self.judge.heard.iter().enumerate().filter(|(at, heard)| {
+            heard.is == Asks::UnderItsKey
+                && (!heard.answered() || stopped_before_its_key(heard))
+                && !by_a_shell.contains(at)
+        });
         open.map(|(_, heard)| heard.clone()).collect()
     }
 
