@@ -44,7 +44,7 @@ pub struct Front {
     book: Rc<RefCell<Book>>,
     /// What each node's life keeps of the cluster log's claims of pairs, with that life, as serve's process keeps its
     /// own: a node's later life, or a node that is down, keeps none of an earlier one's.
-    claims: Rc<RefCell<BTreeMap<u64, (u64, NodeClaims)>>>,
+    claims: Rc<RefCell<BTreeMap<u64, LifesClaims>>>,
     /// Each caller with a request in flight, its shell going on or its next try to come.
     callers: Vec<Calling>,
     /// The order in which the callers that can go on go on, the seed's.
@@ -281,11 +281,21 @@ impl Front {
             .iter()
             .filter_map(|view| Some((view.id(), world.vault(view.id())?)))
             .collect();
-        book.lives = world.nodes().iter().map(|view| (view.id(), view.boots())).collect();
+        book.lives = world
+            .nodes()
+            .iter()
+            .map(|view| Life {
+                node: view.id(),
+                boots: view.boots(),
+            })
+            .collect();
         let lives = book.lives.clone();
-        self.claims
-            .borrow_mut()
-            .retain(|node, (life, _)| lives.iter().any(|(up, now)| up == node && now == life));
+        self.claims.borrow_mut().retain(|node, kept| {
+            lives.contains(&Life {
+                node: *node,
+                boots: kept.boots,
+            })
+        });
     }
 
     /// One caller goes on as far as it can without the run moving: whether it did anything, and its last try's answer
@@ -387,13 +397,27 @@ pub struct Book {
     /// The id the last ask took.
     last_ask: u64,
     /// Each node up and how many processes it has had, as the front last read them, so one life is told from the next.
-    lives: Vec<(u64, u64)>,
+    lives: Vec<Life>,
+}
+
+/// A node up, and how many processes it has had, which tells its life from an earlier one's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Life {
+    node: u64,
+    boots: u64,
+}
+
+/// What one life of a node keeps of the cluster log's claims of pairs, with which of the node's processes it is.
+#[derive(Default)]
+struct LifesClaims {
+    boots: u64,
+    claims: NodeClaims,
 }
 
 impl Book {
-    /// The life this node is in, as the front last read it: none while it is down.
+    /// How many processes this node has had, as the front last read it: none while it is down.
     fn life_of(&self, node: u64) -> Option<u64> {
-        self.lives.iter().find(|(up, _)| *up == node).map(|(_, life)| *life)
+        self.lives.iter().find(|life| life.node == node).map(|life| life.boots)
     }
 
     /// That this ask ended so, for its shell to take.
@@ -446,7 +470,7 @@ struct OnNode {
     /// that life ended is not kept, as serve's shell ends with its process.
     life: Option<u64>,
     /// What each node's life keeps of the cluster log's claims (`Front::claims`).
-    claims: Rc<RefCell<BTreeMap<u64, (u64, NodeClaims)>>>,
+    claims: Rc<RefCell<BTreeMap<u64, LifesClaims>>>,
 }
 
 impl OnNode {
@@ -617,8 +641,10 @@ impl ShellsNode for OnNode {
     fn heard_a_move(&self, _actor: &str, _ended: CallEnded<'_>) {}
     fn kept(&self, asked: &VerifyingAsk) -> Option<Vec<u8>> {
         let kept = self.claims.borrow();
-        let (life, claims) = kept.get(&self.node)?;
-        (Some(*life) == self.life).then(|| claims.reply_to(asked)).flatten()
+        let lifes = kept.get(&self.node)?;
+        (Some(lifes.boots) == self.life)
+            .then(|| lifes.claims.reply_to(asked))
+            .flatten()
     }
     fn heard_of_the_door(&self, asked: &VerifyingAsk, reply: &[u8]) {
         let now = self.book.borrow().life_of(self.node);
@@ -626,12 +652,14 @@ impl ShellsNode for OnNode {
             return;
         };
         let mut kept = self.claims.borrow_mut();
-        let (held, claims) = kept.entry(self.node).or_default();
-        if *held != life {
-            *held = life;
-            *claims = NodeClaims::default();
+        let lifes = kept.entry(self.node).or_default();
+        if lifes.boots != life {
+            *lifes = LifesClaims {
+                boots: life,
+                claims: NodeClaims::default(),
+            };
         }
-        claims.heard(asked, reply);
+        lifes.claims.heard(asked, reply);
     }
 }
 
