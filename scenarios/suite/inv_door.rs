@@ -344,6 +344,7 @@ fn key_of(body: &[u8]) -> Option<String> {
         | ControlRequest::Pointer
         | ControlRequest::Grants
         | ControlRequest::MayRead { .. }
+        | ControlRequest::MayPropose { .. }
         | ControlRequest::ProposalOf { .. }
         | ControlRequest::AskDecision { .. } => None,
     }

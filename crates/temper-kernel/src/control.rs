@@ -169,6 +169,7 @@ pub enum ControlRequest {
     /// Whether the policy of the version the pointer names lets this caller read this part of the app (S-POLICY-02,
     /// S-POLICY-08). It writes nothing.
     MayRead { part: AppPart, principal: Principal },
+    MayPropose { principal: Principal },
     /// Where the admission of the proposal at this position stands, for this caller, if the policy of the version the
     /// pointer names lets it read the app's proposals (S-POLICY-09). It writes nothing.
     ProposalOf { proposal: u64, principal: Principal },
@@ -211,6 +212,7 @@ impl ControlRequest {
                 | Self::AdmissionOf { .. }
                 | Self::AnswerOf { .. }
                 | Self::MayRead { .. }
+                | Self::MayPropose { .. }
                 | Self::ProposalOf { .. }
         )
     }
@@ -222,6 +224,7 @@ impl ControlRequest {
         matches!(
             self,
             Self::MayRead { .. }
+                | Self::MayPropose { .. }
                 | Self::ProposalOf { .. }
                 | Self::Propose { .. }
                 | Self::Deploy { .. }
@@ -250,6 +253,7 @@ impl ControlRequest {
             | Self::AdmissionOf { .. }
             | Self::AnswerOf { .. }
             | Self::MayRead { .. }
+            | Self::MayPropose { .. }
             | Self::ProposalOf { .. } => None,
         }
     }
@@ -338,6 +342,10 @@ impl ControlRequest {
                 put_part(*part, &mut out);
                 write_value(&Value::Principal(principal.clone()), &mut out)?;
             }
+            Self::MayPropose { principal } => {
+                out.push(b'v');
+                write_value(&Value::Principal(principal.clone()), &mut out)?;
+            }
             Self::ProposalOf { proposal, principal } => {
                 out.push(b'q');
                 write_u64(*proposal, &mut out);
@@ -421,6 +429,9 @@ impl ControlRequest {
             },
             b'm' => Self::MayRead {
                 part: read_part(&mut reader)?,
+                principal: principal(&mut reader)?,
+            },
+            b'v' => Self::MayPropose {
                 principal: principal(&mut reader)?,
             },
             b'q' => Self::ProposalOf {
@@ -1893,6 +1904,7 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
             | ControlRequest::AdmissionOf { .. }
             | ControlRequest::AnswerOf { .. }
             | ControlRequest::MayRead { .. }
+            | ControlRequest::MayPropose { .. }
             | ControlRequest::ProposalOf { .. } => Err(MachineError(String::from(
                 "a read the control actor's dispatch took for a write",
             ))),
@@ -1916,6 +1928,16 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
                 grants: Held::of(&self.log.commits).live(),
             }),
             ControlRequest::MayRead { part, principal } => Ok(self.may_read(*part, principal, &self.decided_at(txn))),
+            ControlRequest::MayPropose { principal } => Ok(if !may_change_the_app(principal) {
+                ControlReply::Refused {
+                    reason: ControlRefusal::Caller,
+                }
+            } else {
+                match self.may_change(AppChange::Propose, principal, &self.decided_at(txn)) {
+                    Ok(()) => ControlReply::Permitted,
+                    Err(reason) => ControlReply::Refused { reason },
+                }
+            }),
             ControlRequest::Propose { .. }
             | ControlRequest::EndAdmission { .. }
             | ControlRequest::Deploy { .. }

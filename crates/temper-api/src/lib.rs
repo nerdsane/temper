@@ -443,6 +443,9 @@ enum At {
         check_only: bool,
         wait_ms: Option<u64>,
     },
+    MayPropose {
+        proposing: Box<Proposing>,
+    },
     PointerOfProposal {
         proposing: Box<Proposing>,
     },
@@ -1948,6 +1951,7 @@ impl Api {
                 check_only,
                 wait_ms,
             } => Self::heard_app_to_change(platform_reply(reply), principal, key, bundle, check_only, wait_ms),
+            At::MayPropose { proposing } => Self::heard_may_propose(control_reply(reply), proposing),
             At::PointerOfProposal { proposing } => Self::heard_pointer_of_proposal(control_reply(reply), proposing),
             At::Proposed { proposing } => Self::heard_proposed(control_reply(reply), proposing),
             At::EndingAdmission { proposing } => Self::heard_admission(control_reply(reply), proposing),
@@ -2240,15 +2244,28 @@ impl Api {
             wait_ms,
             refused_at: None,
         };
-        // Who may propose is the control actor's to decide, by the policy of the version its pointer names (S-POLICY-09).
         let control = proposing.control.clone();
+        let asked = ControlRequest::MayPropose {
+            principal: proposing.principal.clone(),
+        };
         Self::ask_control(
             &control,
-            &ControlRequest::Pointer,
-            At::PointerOfProposal {
+            &asked,
+            At::MayPropose {
                 proposing: Box::new(proposing),
             },
         )
+    }
+
+    fn heard_may_propose(reply: Option<ControlReply>, proposing: Box<Proposing>) -> Turn {
+        match reply {
+            Some(ControlReply::Permitted) => {
+                let control = proposing.control.clone();
+                Self::ask_control(&control, &ControlRequest::Pointer, At::PointerOfProposal { proposing })
+            }
+            Some(ControlReply::Refused { reason }) => done(of_control(&reason)),
+            Some(_) | None => done(unavailable()),
+        }
     }
 
     /// Nothing is deployed at position zero, since a deploy follows its proposal in the log. A new version over what
