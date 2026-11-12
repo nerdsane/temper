@@ -391,9 +391,12 @@ enum Install {
     /// Its person writes the per-user key of a user other than themselves, which the app's policy does not let them
     /// write either (S-POLICY-09's built-ins, finding 183). Through as `TheAppsKey` is.
     AnothersKey(usize, usize),
+    /// The platform writes this one of its made apps' own key, scoped to no user, once its bundle is deployed: the
+    /// operator's control plane acting as the platform principal (S-DOOR-03), through the platform's route.
+    AppKey(usize, usize),
     /// Its person writes the keyed app's own key, the one its bundle binds to its destination (S-DOOR-03, S-DOOR-10):
     /// the value the keyed app's calls go out with, which inv_keys.rs knows.
-    AppKey(usize),
+    PersonsKey(usize),
 }
 
 /// Who signs a request at the front: the issuer bound to a tenant, the audience its credentials are for and its subject,
@@ -440,6 +443,8 @@ const WAITS: usize = 3;
 const KEYED: usize = 4;
 /// The handle of each person's own per-user key in each app: a name, not a bound.
 const OWN_KEY: &str = "token";
+/// The handle of the key the platform writes in each app: a name, not a bound.
+const APP_KEY: &str = "api_token";
 /// How many letters the value of each person's own key holds, each the seed's: a size, not a bound.
 const OWN_KEY_VALUE_CHARS: usize = 24;
 /// The code the API refuses a write with that the app's policy does not permit its caller (`ControlRefusal::PolicyRefused`,
@@ -759,7 +764,8 @@ impl Run {
             | Install::OwnKey(tenant, _)
             | Install::TheAppsKey(tenant, _)
             | Install::AnothersKey(tenant, _)
-            | Install::AppKey(tenant) => {
+            | Install::AppKey(tenant, _)
+            | Install::PersonsKey(tenant) => {
                 let Some(made) = self.made.get(tenant).cloned() else {
                     return Ok(false);
                 };
@@ -838,13 +844,26 @@ impl Run {
                 if let Some(user) = user {
                     headers.push((temper_api::kernel_routes::VAULT_USER_HEADER.to_owned(), user));
                 }
-                let mut drawn = Schedule::stream(self.swarm.seed, &format!("suite {whose} key of {tenant}, {app}"));
-                let value: String = (0..OWN_KEY_VALUE_CHARS)
-                    .map(|_| char::from(b'a'.saturating_add(u8::try_from(drawn.choose(26)).unwrap_or(0))))
-                    .collect();
+                let value = a_value(self.swarm.seed, &format!("suite {whose} key of {tenant}, {app}"));
                 (format!("/apps/{id}/vault/{OWN_KEY}"), person, value)
             }
-            (Install::AppKey(_), Some(made), Some(person)) => {
+            (Install::AppKey(tenant, app), Some(made), _) => {
+                let Some(id) = made.apps.iter().find(|(made, _)| *made == app).map(|(_, id)| id) else {
+                    return Ok(false);
+                };
+                // The platform's first write of the app's own key, at version 0, its value the seed's.
+                headers.push((
+                    temper_api::kernel_routes::VAULT_EXPECTED_HEADER.to_owned(),
+                    "0".to_owned(),
+                ));
+                let value = a_value(self.swarm.seed, &format!("suite the platform's key of {tenant}, {app}"));
+                (
+                    format!("/tenants/{}/apps/{id}/vault/{APP_KEY}", made.tenant),
+                    platform,
+                    value,
+                )
+            }
+            (Install::PersonsKey(_), Some(made), Some(person)) => {
                 let Some(id) = made.apps.iter().find(|(made, _)| *made == KEYED).map(|(_, id)| id) else {
                     return Ok(false);
                 };
@@ -976,6 +995,7 @@ impl Run {
                     self.judge.served.push((place.control(), fixture.hash.clone()));
                 }
                 self.pending_install(Install::Whom(tenant, app));
+                self.pending_install(Install::AppKey(tenant, app));
             }
             Install::Whom(tenant, app) => {
                 let Some(caller) = front::said(answer, "caller") else {
@@ -988,15 +1008,19 @@ impl Run {
                 // Keyed's policy lets its person write the app's keys (keyed.qnt's `ChangesOfApp(AppWriteVaultKey)`, which
                 // the kernel asks of every write but a person's of their own per-user key), so neither write the others'
                 // policies refuse is refused there: its person writes the app's own key, the one its calls go out with,
-                // and that goes through (`AppKey`). Every other app's policy refuses both.
+                // and that goes through (`PersonsKey`). Every other app's policy refuses both.
                 if app == KEYED {
-                    self.pending_install(Install::AppKey(tenant));
+                    self.pending_install(Install::PersonsKey(tenant));
                 } else {
                     self.pending_install(Install::TheAppsKey(tenant, app));
                     self.pending_install(Install::AnothersKey(tenant, app));
                 }
             }
-            Install::OwnKey(..) | Install::TheAppsKey(..) | Install::AnothersKey(..) | Install::AppKey(..) => {}
+            Install::OwnKey(..)
+            | Install::TheAppsKey(..)
+            | Install::AnothersKey(..)
+            | Install::AppKey(..)
+            | Install::PersonsKey(..) => {}
         }
         Ok(())
     }
@@ -2017,6 +2041,14 @@ pub fn move_of(body: &[u8]) -> Option<MoveRequest> {
 /// The subject a tenant's person signs in as, the tenant by the id the API named it by: person 0 is its apps' maker.
 fn person_of(person: usize, tenant: &str) -> String {
     format!("person-{person}-of-{tenant}")
+}
+
+/// A value a key's write holds, its letters drawn from this stream of the seed's.
+fn a_value(seed: u64, stream: &str) -> String {
+    let mut drawn = Schedule::stream(seed, stream);
+    (0..OWN_KEY_VALUE_CHARS)
+        .map(|_| char::from(b'a'.saturating_add(u8::try_from(drawn.choose(26)).unwrap_or(0))))
+        .collect()
 }
 
 /// The log position a move's 200 names (`"position": <n>`), as temper-api answers a receipt.
