@@ -32,7 +32,19 @@
 //! the quiet phase, one still unread breaks this, a log that left its node before a read of it there succeeded among
 //! them. Every look reads, whether or not it sees two tenants to judge. Known gap: a commit compaction takes from a log
 //! before any look reads it is never seen.
+//!
+//! A look reads every log as it did, and judges each thing once where what it is judged by can't change: what it carries
+//! to the next is what later looks need. What the client has heard only grows, one finished ask at a time (`storm::Run`
+//! only extends it, as inv_grants reads it too), so each finished ask is read once, at the first look that sees it, for
+//! each tenant any look has told is there: whether its answer names that tenant where its request did not, and whether
+//! its request names it. A tenant first told at a later look is looked for in every ask read before. Each node's log of
+//! an actor keeps the rows a look read, each with the commit it reads as, the first platform log of another tenant it
+//! read, and each tenant it names; a later look that reads those same rows first reads only the rows past them. What a
+//! look judges is then what it judged before: the first answer, in the order heard, that names a tenant told at this
+//! look; and each log read now, row by row, against the tenants told now, what was sent to its actor so far, the one ask
+//! going now among it, and what the messages in its log as read now named.
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Mutex;
 
 use temper_ir::kinds::principal::Cause;
 use temper_kernel::commit::{CommitKey, CommitRecord};
@@ -40,19 +52,54 @@ use temper_kernel::platform::CLUSTER_LOG;
 use temper_kernel::scope::{RunningScope, ScopeHandle, TenantId, TenantScope, mint_running};
 use temper_sim::Event;
 
-use super::invariant::{Broken, Invariant, Observed, Sees, Snapshot, SpecId};
+use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId, decoded_row};
 use super::unread::Unread;
 
 #[derive(Debug, Default)]
 pub struct NoTenantCrossed {
     unread: Unread,
+    kept: Mutex<Carried>,
 }
 
 /// A tenant, by the bits of its id.
 type Tenant = u128;
-/// One node's log of one actor as it serves it: the node, the actor, and each row as the node holds it with the commit
-/// it reads as.
-type Served = (u64, String, Vec<(Vec<u8>, CommitRecord)>);
+
+/// What a look carries to the next.
+#[derive(Debug, Default)]
+struct Carried {
+    /// Each tenant some look has told is there: how the runtime writes it, and the first of the client's finished asks
+    /// read so far whose answer names it, of an actor of another tenant whose request did not.
+    tenants: BTreeMap<Tenant, TenantSeen>,
+    /// How many of the client's finished asks are read.
+    heard: usize,
+    /// Each actor a finished ask was sent to, and each tenant in `tenants` that one of those asks' requests names.
+    asked: BTreeMap<String, BTreeSet<Tenant>>,
+    /// Each node's log of each actor, as a look last read it (`RowRead`).
+    logs: BTreeMap<(u64, String), Vec<RowRead>>,
+    /// The tenant of each actor's name looked up so far, if its name names a scope.
+    named: BTreeMap<String, Option<Tenant>>,
+}
+
+/// A tenant some look has told is there.
+#[derive(Debug)]
+struct TenantSeen {
+    written: Written,
+    first_answer: Option<usize>,
+}
+
+/// One row of a node's log of an actor as a look read it: the row as the node holds it, the commit it reads as, the
+/// first platform log it read that is neither the cluster's nor its actor's tenant's, and each tenant in `Carried::tenants`
+/// its bytes name.
+#[derive(Debug)]
+struct RowRead {
+    row: (Vec<u8>, Vec<u8>),
+    commit: CommitRecord,
+    crossed_read: Option<usize>,
+    names: BTreeSet<Tenant>,
+}
+
+/// One node's log of one actor read now, by the node and the actor: its rows as read are kept (`Carried::logs`).
+type ReadNow = (u64, String);
 
 /// The tenant the runtime holds this actor under, if its name names a scope.
 fn handle_of(actor: &str) -> Option<ScopeHandle<TenantScope>> {
@@ -66,6 +113,7 @@ fn tenant_of(actor: &str) -> Option<Tenant> {
 }
 
 /// How the runtime writes a tenant's id: in the names under it, and as a value's text.
+#[derive(Debug)]
 struct Written {
     name: String,
     value: String,
@@ -96,6 +144,126 @@ fn reply_of(ended: Option<&Event>) -> Option<&[u8]> {
     }
 }
 
+/// This finished ask's answer names this tenant, which its request did not, and its actor is of another tenant.
+fn answer_names(heard: &Heard, (tenant, written): (Tenant, &Written)) -> bool {
+    let (Some(own), Some(reply)) = (tenant_of(&heard.actor), reply_of(heard.ended.as_ref())) else {
+        return false;
+    };
+    tenant != own && written.in_bytes(reply) && !written.in_bytes(&heard.body)
+}
+
+impl Carried {
+    /// The tenant this actor's name is under, looked up once.
+    fn tenant_of(&mut self, actor: &str) -> Option<Tenant> {
+        if let Some(tenant) = self.named.get(actor) {
+            return *tenant;
+        }
+        let tenant = tenant_of(actor);
+        self.named.insert(actor.to_owned(), tenant);
+        tenant
+    }
+
+    /// Every tenant an observer can tell is there now: each one an actor a client asked of, or a node holds, is under.
+    /// One told for the first time is looked for in every finished ask read and every row kept.
+    fn tenants(&mut self, seen: &dyn Sees) -> BTreeSet<Tenant> {
+        let mut actors: Vec<String> = seen.actors().to_vec();
+        for node in seen.nodes() {
+            actors.extend(seen.held(node));
+        }
+        let mut now = BTreeSet::new();
+        for actor in &actors {
+            let Some(tenant) = self.tenant_of(actor) else {
+                continue;
+            };
+            now.insert(tenant);
+            if !self.tenants.contains_key(&tenant)
+                && let Some(handle) = handle_of(actor)
+            {
+                self.told(seen, tenant, Written::of(&handle));
+            }
+        }
+        now
+    }
+
+    /// A tenant told for the first time: looked for in each finished ask read so far, and in each row kept.
+    fn told(&mut self, seen: &dyn Sees, tenant: Tenant, written: Written) {
+        let read = seen.heard().get(..self.heard).unwrap_or_default();
+        let first_answer = read.iter().position(|heard| answer_names(heard, (tenant, &written)));
+        for heard in read {
+            if written.in_bytes(&heard.body) {
+                self.asked.entry(heard.actor.clone()).or_default().insert(tenant);
+            }
+        }
+        for rows in self.logs.values_mut() {
+            for row in rows {
+                if written.in_bytes(&row.row.1) {
+                    row.names.insert(tenant);
+                }
+            }
+        }
+        self.tenants.insert(tenant, TenantSeen { written, first_answer });
+    }
+
+    /// Each finished ask no look has read yet, read for each tenant told so far.
+    fn hear(&mut self, seen: &dyn Sees) {
+        let heard = seen.heard();
+        // Fewer asks than were read are another client's: all of them are read afresh.
+        if heard.len() < self.heard {
+            self.heard = 0;
+            self.asked.clear();
+            for told in self.tenants.values_mut() {
+                told.first_answer = None;
+            }
+        }
+        for (at, one) in heard.iter().enumerate().skip(self.heard) {
+            for (&tenant, told) in &mut self.tenants {
+                if told.first_answer.is_none() && answer_names(one, (tenant, &told.written)) {
+                    told.first_answer = Some(at);
+                }
+                if told.written.in_bytes(&one.body) {
+                    self.asked.entry(one.actor.clone()).or_default().insert(tenant);
+                }
+            }
+        }
+        self.heard = heard.len();
+    }
+
+    /// This node's log of this actor as its rows read now: those that begin as the rows kept for it did are taken as kept,
+    /// and each after them is decoded and read for the tenants it names; the first that does not decode is `Err`.
+    fn read(&mut self, (node, actor): (u64, &str), rows: Vec<temper_kernel::Row>) -> Result<(), String> {
+        let own = self.tenant_of(actor);
+        let mut kept = self.logs.remove(&(node, actor.to_owned())).unwrap_or_default();
+        let same = kept
+            .iter()
+            .zip(&rows)
+            .take_while(|(kept, row)| kept.row == **row)
+            .count();
+        kept.truncate(same);
+        for row in rows.into_iter().skip(same) {
+            let commit = decoded_row(node, actor, &row.1)?;
+            let crossed_read = own.and_then(|own| {
+                let mut read = commit.platform_positions.iter();
+                read.position(|read| read.log != CLUSTER_LOG && self.tenant_of(&read.log) != Some(own))
+            });
+            let names = self.tenants.iter().filter(|(_, told)| told.written.in_bytes(&row.1));
+            let names = names.map(|(tenant, _)| *tenant).collect();
+            kept.push(RowRead {
+                row,
+                commit,
+                crossed_read,
+                names,
+            });
+        }
+        self.logs.insert((node, actor.to_owned()), kept);
+        Ok(())
+    }
+
+    /// This node's log of this actor as last read.
+    fn log(&self, (node, actor): (u64, &str)) -> &[RowRead] {
+        self.logs.get(&(node, actor.to_owned())).map_or(&[], Vec::as_slice)
+    }
+}
+
 impl NoTenantCrossed {
     fn broken(&self, what: String) -> Broken {
         Broken {
@@ -104,24 +272,11 @@ impl NoTenantCrossed {
         }
     }
 
-    /// Every tenant an observer can tell is there, and how the runtime writes it: each one an actor a client asked of,
-    /// or a node holds, is under.
-    fn tenants(seen: &dyn Sees) -> BTreeMap<Tenant, Written> {
-        let mut actors: Vec<String> = seen.actors().to_vec();
-        for node in seen.nodes() {
-            actors.extend(seen.held(node));
-        }
-        let handles = actors.iter().filter_map(|actor| handle_of(actor));
-        handles
-            .map(|handle| (handle.scope().tenant().bits(), Written::of(&handle)))
-            .collect()
-    }
-
     /// Each node's log of each actor it holds, as the node serves it now, a message's receiver included, which no
     /// client may have asked of, and each one an earlier look could not read: each row as the node holds it, and the
-    /// commit it reads as. A read that fails, whatever failed, and a node whose disk a fault changed, which shows nothing
-    /// a commit left, are kept for a later look (`Unread::look`).
-    fn served(&self, seen: &dyn Sees) -> Result<Vec<Served>, Broken> {
+    /// commit it reads as, kept. A read that fails, whatever failed, and a node whose disk a fault changed, which shows
+    /// nothing a commit left, are kept for a later look (`Unread::look`).
+    fn served(&self, seen: &dyn Sees, kept: &mut Carried) -> Result<Vec<ReadNow>, Broken> {
         let no_look = |node| {
             seen.disk_damaged(node).then(|| {
                 format!("node {node}'s disk was changed by a fault where it lay, so its rows show nothing of what a commit left")
@@ -129,37 +284,34 @@ impl NoTenantCrossed {
         };
         let mut logs = vec![];
         for (node, actor, rows) in self.unread.look(seen, no_look).map_err(|why| self.broken(why))? {
-            let mut log = Vec::with_capacity(rows.len());
-            for (_, row) in rows {
-                let commit = CommitRecord::from_row(&row).map_err(|why| {
-                    self.broken(format!(
-                        "{actor} on node {node}: a row of its log does not read: {why:?}"
-                    ))
-                })?;
-                log.push((row, commit));
-            }
-            logs.push((node, actor, log));
+            kept.read((node, &actor), rows).map_err(|why| self.broken(why))?;
+            logs.push((node, actor));
         }
         Ok(logs)
     }
 
-    /// No answer of an actor of one tenant names another, unless its request did.
-    fn answers(&self, seen: &dyn Sees, tenants: &BTreeMap<Tenant, Written>) -> Result<(), Broken> {
-        for heard in seen.heard() {
-            let (Some(own), Some(reply)) = (tenant_of(&heard.actor), reply_of(heard.ended.as_ref())) else {
-                continue;
-            };
-            let other = tenants
-                .iter()
-                .find(|(other, written)| **other != own && written.in_bytes(reply) && !written.in_bytes(&heard.body));
-            if let Some((other, _)) = other {
-                return Err(self.broken(format!(
-                    "{}'s answer names tenant {other:x}, which its request did not, and it is tenant {own:x}'s",
-                    heard.actor
-                )));
-            }
+    /// No answer of an actor of one tenant names another, unless its request did: the first answer heard that names a
+    /// tenant told now, and the first such tenant it names.
+    fn answers(&self, seen: &dyn Sees, kept: &Carried, tenants: &BTreeSet<Tenant>) -> Result<(), Broken> {
+        let first = tenants
+            .iter()
+            .filter_map(|tenant| kept.tenants.get(tenant).and_then(|told| told.first_answer))
+            .min();
+        let Some(heard) = first.and_then(|at| seen.heard().get(at)) else {
+            return Ok(());
+        };
+        let other = tenants.iter().find(|&&other| {
+            kept.tenants
+                .get(&other)
+                .is_some_and(|told| answer_names(heard, (other, &told.written)))
+        });
+        match (other, tenant_of(&heard.actor)) {
+            (Some(other), Some(own)) => Err(self.broken(format!(
+                "{}'s answer names tenant {other:x}, which its request did not, and it is tenant {own:x}'s",
+                heard.actor
+            ))),
+            _ => Ok(()),
         }
-        Ok(())
     }
 
     /// No commit of one tenant read another's platform log; and none that no message caused names another tenant that
@@ -167,43 +319,46 @@ impl NoTenantCrossed {
     /// give an id that holds another tenant's name, which the runtime then holds under the caller's own scope, so that
     /// text comes into an actor by a request, by its name or by a message, and a fire or an intent may carry it on from
     /// its actor's own state. A message's commit is judged by who sent it, in `messages`, not by the text it carries.
-    fn commits(&self, seen: &dyn Sees, logs: &[Served], tenants: &BTreeMap<Tenant, Written>) -> Result<(), Broken> {
-        let sent = seen.sent();
-        for (node, actor, log) in logs {
-            let Some(own) = tenant_of(actor) else { continue };
-            let asked: Vec<&[u8]> = sent
-                .iter()
-                .filter(|heard| heard.actor == *actor)
-                .map(|heard| heard.body.as_slice())
-                .collect();
-            let by_message: Vec<&[u8]> = log
-                .iter()
-                .filter(|(_, commit)| commit.cause.of_move() == Some(Cause::Message))
-                .map(|(row, _)| row.as_slice())
-                .collect();
-            for (row, commit) in log {
-                let at = commit.position;
-                if let Some(read) = commit
-                    .platform_positions
-                    .iter()
-                    .find(|read| read.log != CLUSTER_LOG && tenant_of(&read.log) != Some(own))
-                {
+    fn commits(
+        &self,
+        seen: &dyn Sees,
+        logs: &[ReadNow],
+        kept: &mut Carried,
+        tenants: &BTreeSet<Tenant>,
+    ) -> Result<(), Broken> {
+        let going = seen.asking();
+        for (node, actor) in logs {
+            let Some(own) = kept.tenant_of(actor) else { continue };
+            let log = kept.log((*node, actor));
+            let asked = kept.asked.get(actor);
+            let going = going.filter(|heard| heard.actor == *actor);
+            let by_message = || {
+                log.iter()
+                    .filter(|row| row.commit.cause.of_move() == Some(Cause::Message))
+            };
+            for row in log {
+                let at = row.commit.position;
+                if let Some(read) = row.crossed_read.and_then(|at| row.commit.platform_positions.get(at)) {
                     return Err(self.broken(format!(
                         "{actor} on node {node}: its commit at {at} read {} at {}, which is not tenant {own:x}'s",
                         read.log, read.position
                     )));
                 }
-                if commit.cause.of_move() == Some(Cause::Message) {
+                if row.commit.cause.of_move() == Some(Cause::Message) {
                     continue;
                 }
-                let other = tenants.iter().find(|(other, written)| {
-                    **other != own
-                        && written.in_bytes(row)
-                        && !written.in_bytes(actor.as_bytes())
-                        && !asked.iter().any(|body| written.in_bytes(body))
-                        && !by_message.iter().any(|taken| written.in_bytes(taken))
+                let other = tenants.iter().find(|&&other| {
+                    let Some(told) = kept.tenants.get(&other) else {
+                        return false;
+                    };
+                    other != own
+                        && row.names.contains(&other)
+                        && !told.written.in_bytes(actor.as_bytes())
+                        && !asked.is_some_and(|asked| asked.contains(&other))
+                        && !going.is_some_and(|heard| told.written.in_bytes(&heard.body))
+                        && !by_message().any(|taken| taken.names.contains(&other))
                 });
-                if let Some((other, _)) = other {
+                if let Some(other) = other {
                     return Err(self.broken(format!(
                         "{actor} on node {node}: its commit at {at} names tenant {other:x}, which no request sent to it, \
                          its name or a message it took named, and it is tenant {own:x}'s"
@@ -216,18 +371,20 @@ impl NoTenantCrossed {
 
     /// Every commit a message caused was sent from its own tenant: its key is a follow-on key of a sender's commit, as
     /// that sender's log holds it, and one such sender is in its tenant.
-    fn messages(&self, logs: &[Served]) -> Result<(), Broken> {
+    fn messages(&self, logs: &[ReadNow], kept: &mut Carried) -> Result<(), Broken> {
+        let owns: Vec<Option<Tenant>> = logs.iter().map(|(_, actor)| kept.tenant_of(actor)).collect();
         let mut senders: BTreeMap<&CommitKey, BTreeSet<Option<Tenant>>> = BTreeMap::new();
-        for (_, actor, log) in logs {
-            for (_, commit) in log {
-                for key in &commit.follow_on_keys {
-                    senders.entry(key).or_default().insert(tenant_of(actor));
+        for ((node, actor), own) in logs.iter().zip(&owns) {
+            for row in kept.log((*node, actor)) {
+                for key in &row.commit.follow_on_keys {
+                    senders.entry(key).or_default().insert(*own);
                 }
             }
         }
-        for (node, actor, log) in logs {
-            let Some(own) = tenant_of(actor) else { continue };
-            for (_, commit) in log {
+        for ((node, actor), own) in logs.iter().zip(&owns) {
+            let Some(own) = *own else { continue };
+            for row in kept.log((*node, actor)) {
+                let commit = &row.commit;
                 if commit.cause.of_move() != Some(Cause::Message) {
                     continue;
                 }
@@ -268,13 +425,18 @@ impl Invariant for NoTenantCrossed {
 impl NoTenantCrossed {
     /// One look. Every look reads, so a log kept unread is read again at it whatever this look can judge.
     fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
-        let logs = self.served(seen)?;
-        let tenants = Self::tenants(seen);
+        let mut kept = self
+            .kept
+            .lock()
+            .map_err(|_| self.broken("a check before this one panicked".to_owned()))?;
+        let logs = self.served(seen, &mut kept)?;
+        let tenants = kept.tenants(seen);
+        kept.hear(seen);
         if tenants.len() < 2 {
             return Ok(());
         }
-        self.answers(seen, &tenants)?;
-        self.commits(seen, &logs, &tenants)?;
-        self.messages(&logs)
+        self.answers(seen, &kept, &tenants)?;
+        self.commits(seen, &logs, &mut kept, &tenants)?;
+        self.messages(&logs, &mut kept)
     }
 }

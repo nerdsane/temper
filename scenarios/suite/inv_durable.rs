@@ -23,7 +23,13 @@
 //! can have (`ReadRequest::from_bytes` takes no other), so no answer to one is absent at none for any other cause. What
 //! others hold already is left to them: that a receipt names a commit the bucket holds (scenarios/suite/audit.rs), and
 //! that answers about one position name one commit there (inv_holder).
+//!
+//! Each answer is judged once, at the first look that sees it: what the client has heard only grows, one finished ask at
+//! a time (`storm::Run` only extends it, as inv_grants reads it too), and an answer is judged by the receipts heard before
+//! it alone, so a later look would judge it the same. What a look carries to the next is what judging the answers after
+//! needs: how many have been judged, and the furthest position a receipt so far names of each actor.
 use std::collections::BTreeMap;
+use std::sync::Mutex;
 
 use temper_kernel::claims::GrantedMove;
 use temper_kernel::commit::{AskedOfASet, Conditional, MoveReply, MoveRequest, RefusedFor};
@@ -33,7 +39,17 @@ use temper_sim::Event;
 use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId};
 
 #[derive(Debug, Default)]
-pub struct LaterAnswersSeeAReceipt;
+pub struct LaterAnswersSeeAReceipt {
+    judged: Mutex<Furthest>,
+}
+
+/// The answers judged so far, from the first: how many, and the furthest position of each actor a receipt among them
+/// names.
+#[derive(Debug, Default)]
+struct Furthest {
+    heard: usize,
+    confirmed: BTreeMap<String, u64>,
+}
 
 impl Invariant for LaterAnswersSeeAReceipt {
     fn name(&self) -> &'static str {
@@ -52,15 +68,27 @@ impl Invariant for LaterAnswersSeeAReceipt {
 }
 
 impl LaterAnswersSeeAReceipt {
-    /// Every answer the client has heard, in order, held to every receipt heard before it.
+    /// Every answer the client has heard, in order, held to every receipt heard before it: each one no look has judged
+    /// yet, held to what the answers before it left.
     fn judge(&self, seen: &dyn Sees) -> Result<(), Broken> {
         let broken = |what: String| Broken {
             invariant: self.name(),
             what,
         };
-        // The furthest position of each actor a receipt heard so far names.
-        let mut confirmed: BTreeMap<&str, u64> = BTreeMap::new();
-        for heard in seen.heard() {
+        let mut judged = self
+            .judged
+            .lock()
+            .map_err(|_| broken("a check before this one panicked".to_owned()))?;
+        let heard = seen.heard();
+        // Fewer answers than were judged are another client's: all of them are judged afresh.
+        if heard.len() < judged.heard {
+            *judged = Furthest::default();
+        }
+        let Furthest {
+            heard: so_far,
+            confirmed,
+        } = &mut *judged;
+        for heard in heard.get(*so_far..).unwrap_or_default() {
             let reply = reply_to_a_move(heard).map_err(broken)?;
             if let Some(&past) = confirmed.get(heard.actor.as_str()) {
                 match read_reflects(heard) {
@@ -102,9 +130,10 @@ impl LaterAnswersSeeAReceipt {
                 }
             }
             if let Some((MoveReply::Applied { position } | MoveReply::Replayed { position }, _)) = reply {
-                let furthest = confirmed.entry(heard.actor.as_str()).or_insert(position);
+                let furthest = confirmed.entry(heard.actor.clone()).or_insert(position);
                 *furthest = position.max(*furthest);
             }
+            *so_far = so_far.saturating_add(1);
         }
         Ok(())
     }
