@@ -4124,15 +4124,17 @@ impl<M: MakesMachine> Sim<M> {
         self.outside_turns(scenario)?;
         self.node_turns(scenario)
     }
-    /// A node whose runtime stopped exits once the step that stopped it is taken, as a real node's process does
-    /// (`std::process::exit(1)` on `Event::Stopped`). Its engine, program, listings, asks and connections go with it.
+    /// A node whose runtime stopped exits, as a real node's process does (`std::process::exit(1)` on `Event::Stopped`),
+    /// at the end of the `take` that heard the stop at the latest: after that step's checks, its events and its start
+    /// turns, any of whose own `take`s may take the exit sooner. Its engine, program, listings, asks and connections go
+    /// with it.
     /// What it already sent goes on, as a request already at the store does. Its work left on its way would otherwise
     /// keep the harness from seeing it stopped, so that nothing would bring it back until that work drained. The crash
     /// is the process's own end, no fault's: none of its harm is counted. Only the life that stopped exits. A step taken
     /// alone, outside `take`, leaves the exit to the next `take`.
     fn stopped_nodes_exit(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
         for (node, life) in std::mem::take(&mut self.exiting) {
-            if self.cluster.booted(node) && self.cluster.boots(node) == life {
+            if self.in_life(node, life) {
                 self.exiting_now = Some(node);
                 let taken = self.take_alone(Step::Crash(node), scenario);
                 self.exiting_now = None;
@@ -4140,6 +4142,10 @@ impl<M: MakesMachine> Sim<M> {
             }
         }
         Ok(())
+    }
+    /// Whether this node is up in this life: not gone down since, and not booted again.
+    fn in_life(&self, node: u64, life: u64) -> bool {
+        self.cluster.booted(node) && self.cluster.boots(node) == life
     }
     /// Each node's turn at its apps' pointers, as often as one leaves more to do. The node's own work goes through the
     /// same steps as a caller's.
@@ -4262,7 +4268,7 @@ impl<M: MakesMachine> Sim<M> {
             begun.map_err(|why| self.failure(format!("a node's pointers: {why:?}")))?;
             if life.turns.moves_a_row() {
                 self.between_a_turn_and_its_work(node, scenario)?;
-                if self.cluster.boots(node) != life.boots {
+                if !self.in_life(node, life.boots) {
                     return Ok(true);
                 }
             }
@@ -4280,7 +4286,9 @@ impl<M: MakesMachine> Sim<M> {
                     self.take(step, scenario)?;
                 }
             }
-            if self.cluster.boots(node) != life.boots {
+            // A step of this work may end the node's life (an exit, or a death in a step), and a process that has ended
+            // does no more of it.
+            if !self.in_life(node, life.boots) {
                 return Ok(true);
             }
         }
@@ -4397,8 +4405,9 @@ impl<M: MakesMachine> Sim<M> {
         }
         self.watch_before(&step).map_err(|message| self.failure(message))?;
         let seen = step.clone();
-        // A node the roll stops at its turn is no fault's doing.
-        let rolls_own = matches!(step, Step::Crash(n) if self.roll_is_stopping(n) || self.exiting_now == Some(n));
+        // A node the roll stops at its turn is no fault's doing, and nor is a stopped node's own exit.
+        let exits_own = matches!(step, Step::Crash(n) if self.exiting_now == Some(n));
+        let rolls_own = matches!(step, Step::Crash(n) if self.roll_is_stopping(n));
         let harms_before = self.cluster.landed.len();
         self.note_step(&step);
         self.trace.absorb(&step);
@@ -4445,12 +4454,11 @@ impl<M: MakesMachine> Sim<M> {
         ran.map_err(|message| self.failure(message))?;
         self.note_damage(&seen).map_err(|message| self.failure(message))?;
         self.note_refusals();
-        if rolls_own {
-            // An exit's crash is its process's own end, so the harness's records of it, the last on its list, go: no
-            // reader of harm, `fired` included, counts them.
-            if self.exiting_now.is_some() {
-                self.cluster.landed.truncate(harms_before);
-            }
+        // An exit's crash is its process's own end, so the harness's records of it, the last on its list, go: no reader
+        // of harm counts them, and what an earlier step left still reaches `fired`. The roll's own stop skips to the end.
+        if exits_own {
+            self.cluster.landed.truncate(harms_before);
+        } else if rolls_own {
             self.landed_seen = self.cluster.landed.len();
         }
         self.note_landed();
@@ -4526,7 +4534,12 @@ impl<M: MakesMachine> Sim<M> {
             else {
                 continue;
             };
+            // A step of this turn may end the node's life (an exit, or a death in a step), and a process that has ended
+            // lists and asks nothing more.
             for (ticket, actor) in asked.to_list {
+                if !self.in_life(node, boots) {
+                    break;
+                }
                 let Some(process) = self.cluster.engine(node).map(|engine| engine.node().process()) else {
                     continue;
                 };
@@ -4538,6 +4551,9 @@ impl<M: MakesMachine> Sim<M> {
                 self.take(Step::ListFiles { node, sequence, actor }, scenario)?;
             }
             for ask in asked.to_ask {
+                if !self.in_life(node, boots) {
+                    break;
+                }
                 self.next_call += 1;
                 self.program_calls.insert(self.next_call, (node, boots, ask.ticket));
                 let step = self.node_ask(node, self.next_call, (runtime_name(&ask.actor), ask.body));
