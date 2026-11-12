@@ -669,7 +669,6 @@ impl Log<'_> {
             | PlatformAction::RecordIdentity
             | PlatformAction::ReadIdentity
             | PlatformAction::RevokeIdentity
-            | PlatformAction::RecordVaultEntry
             | PlatformAction::ReadVaultEntry
             | PlatformAction::WriteVaultKey
             | PlatformAction::CreateApp
@@ -684,6 +683,7 @@ impl Log<'_> {
             | PlatformAction::EraseUser
             | PlatformAction::ReadStanding => matches!(self, Self::Tenant(_)),
             PlatformAction::ReadCommit => true,
+            PlatformAction::RecordVaultEntry => false,
         }
     }
 }
@@ -845,7 +845,6 @@ const fn may_ask(action: PlatformAction, who: Standing<'_>) -> bool {
         | PlatformAction::RecordIdentity
         | PlatformAction::ReadIdentity
         | PlatformAction::RevokeIdentity
-        | PlatformAction::RecordVaultEntry
         | PlatformAction::ReadVaultEntry
         | PlatformAction::ReadApp
         | PlatformAction::ReadAppNamed
@@ -861,6 +860,7 @@ const fn may_ask(action: PlatformAction, who: Standing<'_>) -> bool {
         | PlatformAction::WriteVaultKey => platform,
         PlatformAction::CreateApp | PlatformAction::ReadAppToChange => person || agent,
         PlatformAction::EraseUser => platform || person,
+        PlatformAction::RecordVaultEntry => false,
     }
 }
 
@@ -1345,16 +1345,6 @@ impl Asked<'_> {
         Ok((self.vault_key_named(app, user, handle)?, handle))
     }
 
-    /// The platform's record of an entry, which compares against nothing, so it can only name a key that has none yet
-    /// and can't go over a written one (S-DOOR-03).
-    fn record_vault_entry(&self) -> Result<Decided, PlatformRefusal> {
-        let (key, _) = self.vault_key()?;
-        if let Some(current) = self.facts.vault.get(&key) {
-            return Err(PlatformRefusal::StaleVersion { current: *current });
-        }
-        Ok(Decided::moved(vec![Fact::Change(OutsideChange::VaultSealed { key })]))
-    }
-
     /// It finds only what was sealed under this very key, with no fallback to another app's or another user's, or
     /// from a user's to the app's.
     fn read_vault_entry(&self) -> Result<Decided, PlatformRefusal> {
@@ -1604,7 +1594,7 @@ impl Asked<'_> {
             PlatformAction::RecordIdentity => self.record_identity(),
             PlatformAction::ReadIdentity => self.read_identity(),
             PlatformAction::RevokeIdentity => self.revoke_identity(),
-            PlatformAction::RecordVaultEntry => self.record_vault_entry(),
+            PlatformAction::RecordVaultEntry => Err(PlatformRefusal::NotAllowed),
             PlatformAction::ReadVaultEntry => self.read_vault_entry(),
             PlatformAction::WriteVaultKey => self.write_vault_key(),
             PlatformAction::ReadCommit => self.read_commit(),
