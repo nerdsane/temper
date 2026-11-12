@@ -509,6 +509,12 @@ fn run_part(tree: &Path, stop_at_red: bool, part: &Part) -> Result<Vec<CheckRun>
     fs::remove_file(passed_file(&state_dir(tree)?, commit.as_deref().unwrap_or_default())).ok();
     let mut runs = Vec::new();
     let scripts = part.choose_in(tree, check_scripts(tree)?)?;
+    let offline = |script: &PathBuf| fs::read_to_string(script).is_ok_and(|text| text.contains("--offline"));
+    if scripts.iter().any(offline) {
+        for unfetched in crates_fetched(tree) {
+            println!("  (crates not fetched: {unfetched})");
+        }
+    }
     for batch in scripts.chunk_by(|a, b| runs_beside_others(a) && runs_beside_others(b)) {
         if tree_hash(tree)? != at_start {
             println!("  {TREE_UNCHANGED} ... FAIL: what the last check built or ran changed the tree");
@@ -527,6 +533,52 @@ fn run_part(tree: &Path, stop_at_red: bool, part: &Part) -> Result<Vec<CheckRun>
         runs.push(stopped(TREE_UNCHANGED));
     }
     Ok(runs)
+}
+
+fn crates_fetched(tree: &Path) -> Vec<String> {
+    let locks = git_paths(tree, &["ls-files", "--", "*Cargo.lock"]).unwrap_or_default();
+    let locks: Vec<String> = locks.into_iter().filter(|lock| !lock.starts_with("vendor/")).collect();
+    let fetch = |lock: &str, offline: bool| {
+        let manifest = tree.join(lock).with_file_name("Cargo.toml");
+        let mut command = Command::new("cargo");
+        command
+            .args(["fetch", "--locked", "-q", "--manifest-path"])
+            .arg(&manifest);
+        if offline {
+            command.arg("--offline");
+        }
+        command.current_dir(tree).stdin(Stdio::null()).output()
+    };
+    let unfetched = Mutex::new(Vec::new());
+    let per = locks.len().div_ceil(8).max(1);
+    thread::scope(|scope| {
+        for chunk in locks.chunks(per) {
+            let (fetch, unfetched) = (&fetch, &unfetched);
+            scope.spawn(move || {
+                for lock in chunk {
+                    if fetch(lock, true).is_ok_and(|out| out.status.success()) {
+                        continue;
+                    }
+                    let why = match fetch(lock, false) {
+                        Ok(out) if out.status.success() => continue,
+                        Ok(out) => String::from_utf8_lossy(&out.stderr)
+                            .lines()
+                            .next()
+                            .unwrap_or("")
+                            .to_string(),
+                        Err(e) => e.to_string(),
+                    };
+                    unfetched
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push(format!("{lock}: {why}"));
+                }
+            });
+        }
+    });
+    let mut unfetched = unfetched.into_inner().unwrap_or_else(|e| e.into_inner());
+    unfetched.sort();
+    unfetched
 }
 
 fn runs_beside_others(script: &Path) -> bool {
