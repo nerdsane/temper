@@ -597,7 +597,7 @@ fn the_minted_id(dir: &Path, answered: &mut BTreeSet<&'static str>, broken: &mut
         ));
     }
     let read_again = fs::read_to_string(dir.join("forms/minted.qnt")).map_err(|why| why.to_string());
-    let renamed = read_again.map(|text| text.replace("\"Note\"", "\"Card\""));
+    let renamed = read_again.map(|text| text.replace("Note", "Card"));
     let renamed = renamed.and_then(|text| generate_marked_part(&text).map_err(|why| format!("{why:?}")));
     let renamed = renamed.and_then(|text| load(&[file("minted.qnt", &text)], &CEILINGS).map_err(|why| format!("{why:?}")));
     let another = match renamed {

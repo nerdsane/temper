@@ -2162,7 +2162,7 @@ fn action_breaks() -> Vec<Break> {
             change: |app| {
                 the_action(app, "Close").follow_ons.push(FollowOn::Make {
                     record: name("Customer"),
-                    id: this_field("Order", "customer"),
+                    id: Some(this_field("Order", "customer")),
                     action: name("Join"),
                     input: Default::default(),
                     paths: OutcomePaths::default(),
