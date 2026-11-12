@@ -157,7 +157,7 @@ grep -qxF "\$ the status after the version off a final status names ${second_has
 # Two concerns in one version: refused, "split it", naming each group.
 told=$(admission_of notes-split.input)
 case "$told" in
-"admission: refused "*"split it: [the action sign, the permit for person callers on Note's sign] [the permit for the app's owners to read Note]"*) ;;
+"admission: refused "*"split it: [the action sign, the permit for person callers on Note's sign] [the permit for the role owner to read Note]"*) ;;
 *) wrong "admission did not refuse two concerns with \"split it\", naming each: ${told:0:400}" ;;
 esac
 
