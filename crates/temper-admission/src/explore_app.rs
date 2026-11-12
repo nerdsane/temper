@@ -2309,6 +2309,12 @@ impl ExploreStep for AppOnTheStep {
         record_type.is_some_and(|record_type| !instance.slots_of(record_type).is_empty())
     }
 
+    /// The action's name as the app declares it, from the list its facts' labels are made of (`action_label`), so that
+    /// a label is only ever printed.
+    fn action_name(&self, action: usize) -> Option<Name> {
+        self.app().actions.get(action).map(|one| one.name.clone())
+    }
+
     fn step(&self, state: &AppState, one_move: &AppMove, taken: &mut Taken) -> Option<AppState> {
         // What ran and what it was: a request runs on what is there, and a delivery, a fire and an answer only if what
         // it delivers is still pending.
