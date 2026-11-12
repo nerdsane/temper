@@ -1328,21 +1328,34 @@ fn reach_of_tables(app: &App, tables: &[Name], over: &[&Expr]) -> Reach {
         return Reach::OneActor;
     };
     let root = app.group_root(first);
-    let has_children = app
-        .records
-        .iter()
-        .any(|record| record.parent.is_some() && app.group_root(&record.name) == root);
-    if !has_children || rest.iter().any(|table| app.group_root(table) != root) {
+    if rest.iter().any(|table| app.group_root(table) != root) {
         return Reach::AcrossActorsUncovered;
     }
-    let mut binders = 0_u64;
+    // One actor holds one record of the root and its group's children of it, so a rule is one actor's when it ranges
+    // over the root's keys by one binder and reads no table's keys otherwise: a count, a sum, or a binder over a child's
+    // keys alone, reads every actor's records (DST findings 205), whether or not the root has children.
+    let (mut binders, mut keys_read) = (0_u64, 0_u64);
     for expr in over {
         count_binders_over(root, expr, &mut binders);
+        count_keys_read(expr, &mut keys_read);
     }
-    if binders > 1 {
-        Reach::AcrossActorsUncovered
-    } else {
+    if binders == 1 && keys_read == 1 {
         Reach::OneActor
+    } else {
+        Reach::AcrossActorsUncovered
+    }
+}
+
+/// How many times this reads a table's keys, of any type, as a binder ranges over them or a count or a sum reads them.
+fn count_keys_read(expr: &Expr, count: &mut u64) {
+    let mut pending = alloc::vec![expr];
+    while let Some(current) = pending.pop() {
+        if let Expr::Unary(UnaryOp::Keys, table) = current
+            && let Expr::Table(_) | Expr::NextTable(_) = table.as_ref()
+        {
+            *count = count.saturating_add(1);
+        }
+        pending.extend(current.parts());
     }
 }
 
