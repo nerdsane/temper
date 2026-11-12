@@ -290,8 +290,7 @@ const RELAY: Table = Table {
 const PAGE_MOVES: &[&str] = &["ask", "ask_again", "took", "call_failed", "call_refused"];
 /// The pager's one statement of moves, in `scenarios/suite/apps/pager.qnt`'s module `pager` (its other is of reads,
 /// which no move is).
-const PAGER_STATEMENT: &str =
-    "pager's first statement: Permit CallerPerson MovesOf Page [ask, ask_again, took, call_failed, call_refused] when Always";
+const PAGER_STATEMENT: &str = "pager's first statement: Permit CallerPerson MovesOf Page [ask, ask_again, took, call_failed, call_refused] when Always";
 /// What the pager's answer moves' guards say: only the module's answer ends a page's call.
 const ONLY_THE_ANSWER: &str = "Only the module's answer ends it.";
 
