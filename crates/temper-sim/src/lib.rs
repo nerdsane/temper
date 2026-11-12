@@ -70,7 +70,7 @@ use temper_kernel::served::{HeldBundle, NodeBundles};
 use temper_kernel::start::{
     AppStatus, Holding, NodeStarts, OperatorConfig, StartRead, StartReport, StartStatus, StoreSaid, app_status_of,
 };
-use temper_kernel::status::{ActorReport, Placed};
+use temper_kernel::status::{ActorReport, KernelCommit, Placed};
 use temper_kernel::{ActorMachine, MakesMachine, Row};
 use temper_wasm::{AppModules, ModuleHost};
 pub use temperd_dst::exec::JobKind;
@@ -453,6 +453,10 @@ pub struct Options {
     pub rates: Vec<(FaultKind, u32)>,
     /// The kinds of partition a seed picks from.
     pub cut_shapes: Vec<CutShape>,
+    /// A partition that keeps one side from the bucket takes a minority of the nodes for that side, so most of the
+    /// cluster keeps the store through it (the lead's ruling, 11 November, for the suite's storm). A cut between peers
+    /// alone may take any side, and every node's loss of the bucket stays every node's. Off by default.
+    pub bucket_cuts_take_a_minority: bool,
     /// One ordinary move in this many is the elected scanner's next scan, as if its time had come, so a
     /// run of a few simulated minutes sees wakes. None by default.
     pub scan_every: usize,
@@ -476,6 +480,11 @@ pub struct Options {
     /// held to a host alone as serve holds it (`temper_egress::cluster_api::host_alone`). Each node's egress door refuses
     /// an app's call to any of them, on every hop, as serve's does (S-DOOR-07). None by default, as serve given none.
     pub api_names: Vec<String>,
+    /// The kernel commit each node's operator names (serve's `--kernel-commit`), for a development build. A node says it
+    /// runs the commit a release stamped into it, or else this one, by production's own rule
+    /// (`temper_host::status::kernel_commit`), and with neither it names none, as serve given none (S-CLUSTER-07). The
+    /// scenarios binary is never stamped, so in a run this is the whole of it. None by default.
+    pub kernel_commit: Option<String>,
     /// What the operator states for the overdue timers of each app named here by one of its actors (B-10).
     pub overdue_fires: Vec<(String, StatedOverdue)>,
     /// How many steps go by between two looks at the whole world, by every core's own rules and by the assertion library,
@@ -557,6 +566,7 @@ impl Default for Options {
             plant: None,
             rates: vec![],
             cut_shapes: CutShape::ALL.to_vec(),
+            bucket_cuts_take_a_minority: false,
             scan_every: 0,
             plant_illegal_steps: None,
             keep_log: false,
@@ -568,6 +578,7 @@ impl Default for Options {
             store: None,
             operator: OperatorConfig::default(),
             api_names: vec![],
+            kernel_commit: None,
             overdue_fires: vec![],
             steps_between_whole_looks: 1,
             listings_fail: false,
@@ -583,6 +594,69 @@ impl Default for Options {
 }
 
 impl Options {
+    /// A seed's run of the suite's storm (decision 191 (a)): the defaults, with the faults this seed draws, as
+    /// temperd's own storm draws its mix (vendor/temperd/crates/dst/src/scenarios/swarm.rs, `Swarm::draw`). Each
+    /// family of faults is on in about three seeds of four, each family on its own, and an on family's weights are its
+    /// kinds' usual weights times 1, 2 or 4. A seed that drew no fault family on gets one (a roll is none), so no seed
+    /// runs without faults.
+    /// The kinds are `default`'s, and a family that is off has its kinds off and weighed nothing. Only the suite's
+    /// storm runs this: the frozen scenarios keep `default`'s faults at their usual weights and the seed's rate.
+    #[must_use]
+    pub fn weighted_for_a_storm(seed: u64) -> Self {
+        // Each kind's family, as temperd's storm groups its own kinds of step (crashes, power loss, pauses, handoffs,
+        // the network, the store's losses, damage, the disk, skew): a match, so every kind has one.
+        let family = |kind: FaultKind| -> usize {
+            match kind {
+                FaultKind::CrashRestart
+                | FaultKind::CrashInCommit
+                | FaultKind::CrashBetweenWrites
+                | FaultKind::NodeLost => 0,
+                FaultKind::TornWrite | FaultKind::LostFsync => 1,
+                FaultKind::StalledHolder | FaultKind::HandlerStalled => 2,
+                FaultKind::Takeover => 3,
+                FaultKind::Partition
+                | FaultKind::MessageLost
+                | FaultKind::MessageDelayed
+                | FaultKind::MessageDuplicated
+                | FaultKind::MessageReordered => 4,
+                FaultKind::StoreReplyLost | FaultKind::StoreRequestTimedOut | FaultKind::AskAnswerLost => 5,
+                FaultKind::UploadCorrupted => 6,
+                FaultKind::DiskError | FaultKind::DiskFull | FaultKind::DiskReadsFail | FaultKind::DiskCorrupted => 7,
+                FaultKind::ClockSkew => 8,
+                FaultKind::StoreConflict => 9,
+                FaultKind::SlowStore | FaultKind::SlowNetwork => 10,
+                FaultKind::RollingUpgrade => 11,
+            }
+        };
+        let families = 12;
+        let mut draw = Schedule::stream(seed, "suite storm faults");
+        let mut on = vec![false; families];
+        let mut times = vec![1; families];
+        for at in 0..families {
+            on[at] = draw.choose(4) != 0;
+            times[at] = [1, 2, 4][draw.choose(3)];
+        }
+        // A roll (the last family) is no fault, so a seed whose fault families are all off gets one of them.
+        let fault_families = families - 1;
+        if !on[..fault_families].contains(&true) {
+            on[draw.choose(fault_families)] = true;
+        }
+        let kinds = Self::default().faults;
+        let faults: Vec<FaultKind> = kinds.iter().copied().filter(|kind| on[family(*kind)]).collect();
+        let rates = kinds
+            .iter()
+            .map(|kind| {
+                let at = family(*kind);
+                (*kind, if on[at] { kind.weight() * times[at] } else { 0 })
+            })
+            .collect();
+        Self {
+            faults,
+            rates,
+            bucket_cuts_take_a_minority: true,
+            ..Self::default()
+        }
+    }
     /// A run as a node's program is configured, whatever that is now: DST holds what a node runs.
     #[must_use]
     pub fn as_a_node_runs() -> Self {
@@ -609,6 +683,7 @@ impl Debug for Options {
             .field("plant", &self.plant)
             .field("rates", &self.rates)
             .field("cut_shapes", &self.cut_shapes)
+            .field("bucket_cuts_take_a_minority", &self.bucket_cuts_take_a_minority)
             .field("scan_every", &self.scan_every)
             .field("plant_illegal_steps", &self.plant_illegal_steps.is_some())
             .field("keep_log", &self.keep_log)
@@ -806,6 +881,10 @@ pub enum Event {
     Unloaded { node: u64, actor: String },
     /// This actor's start ended on this node, as the release runtime tells whoever runs a node.
     StartEnded { node: u64, actor: String },
+    /// This node's program heard a commit of this actor confirmed, as a real node's program hears each commit its node
+    /// confirms once it runs off its handlers (serve's program: `outside::start`'s `hear_commit`), which a status's hold
+    /// wakes on.
+    CommitConfirmed { node: u64, actor: String },
     /// Storage gave up on this actor on this node, as the release runtime tells whoever runs a node.
     StoreFailed { node: u64, actor: String },
     /// This node's machine is gone, disk and all. If `returns`, a blank one takes its number.
@@ -986,8 +1065,16 @@ pub struct NodeView<'a> {
     reports: &'a [StartReport],
     /// This life's program has begun its outside work and its hearing of the commits it confirms.
     hears_its_commits: bool,
+    kernel_commit: Option<&'a KernelCommit>,
 }
 impl NodeView<'_> {
+    /// The kernel commit this node says it runs, as a real node's status says it (S-CLUSTER-07): what a release stamped
+    /// into it, or else what its operator names (`Options::kernel_commit`). `None` when neither names one, and then a
+    /// real node gives no status.
+    #[must_use]
+    pub const fn kernel_commit(&self) -> Option<&KernelCommit> {
+        self.kernel_commit
+    }
     #[must_use]
     pub const fn id(&self) -> u64 {
         self.id
@@ -1067,20 +1154,25 @@ impl NodeView<'_> {
     pub fn read_by_start(&self, actor: &str) -> Option<StartRead> {
         self.starts?.read_by_start(&runtime_name(actor))
     }
-    /// How this node holds this actor now, and the epoch of its activation here if it has one.
-    fn holding(&self, actor: &str) -> (Holding, Option<u64>) {
+    /// How this node has a place for this actor, as serve's status says it, by production's own rule
+    /// (`temper_host::status::placed`): `None` for an actor this node has no place for.
+    fn placed(&self, actor: &str, next_due_ms: Option<u64>) -> Option<Placed> {
         let view = self
             .cluster
             .engine(self.id)
-            .and_then(|e| e.execution().view(&runtime_name(actor)));
-        view.map_or((Holding::NotHeld, None), |view| {
-            let holding = match view.epoch() {
-                Some(epoch) if view.serving() => Holding::Serving { epoch },
-                _ if view.in_its_hook() => Holding::InItsHook,
-                _ => Holding::OnItsWay,
-            };
-            (holding, view.epoch())
-        })
+            .and_then(|e| e.execution().view(&runtime_name(actor)))?;
+        let hold = (view.serving(), view.in_its_hook());
+        Some(temper_host::status::placed(
+            runtime_name(actor),
+            view.epoch(),
+            hold,
+            next_due_ms,
+        ))
+    }
+    /// How this node holds this actor now, and the epoch of its activation here if it has one.
+    fn holding(&self, actor: &str) -> (Holding, Option<u64>) {
+        self.placed(actor, None)
+            .map_or((Holding::NotHeld, None), |placed| (placed.holding, placed.epoch))
     }
     /// How this actor's start stands on this node (S-CLUSTER-03, S-TENANT-05).
     #[must_use]
@@ -1102,14 +1194,16 @@ impl NodeView<'_> {
     /// (S-CLUSTER-07).
     #[must_use]
     pub fn actor_reports(&self) -> Vec<ActorReport> {
+        // Each actor this node has a slot for is told as production's rule tells it. One with no view here, which an
+        // execution never lists, would be told as held by no one, as before.
         let placed = self.actors().into_iter().map(|actor| {
-            let (holding, epoch) = self.holding(&actor);
-            Placed {
-                next_due_ms: self.earliest_timer_ms(&actor),
+            let next_due_ms = self.earliest_timer_ms(&actor);
+            self.placed(&actor, next_due_ms).unwrap_or_else(|| Placed {
                 actor: runtime_name(&actor),
-                holding,
-                epoch,
-            }
+                holding: Holding::NotHeld,
+                epoch: None,
+                next_due_ms,
+            })
         });
         self.starts
             .map_or_else(Vec::new, |starts| starts.actor_reports(placed.collect()))
@@ -1140,6 +1234,7 @@ pub struct World<'a> {
     panics: &'a [HandlerPanic],
     seam: bool,
     outside: Option<&'a outside::Outside>,
+    kernel_commit: Option<&'a KernelCommit>,
 }
 impl World<'_> {
     /// Every whole request the outside world's services have read so far, in order, as each service's own log would show
@@ -1190,6 +1285,7 @@ impl World<'_> {
                     .programs
                     .get(&id)
                     .is_some_and(node_work::ProgramOfALife::runs_off_handlers),
+                kernel_commit: self.kernel_commit,
             })
             .collect()
     }
@@ -1670,6 +1766,8 @@ pub struct Sim<M: MakesMachine> {
     outside_apps: Vec<(String, Vec<Door>)>,
     /// The names this cluster's API answers under, each a host alone, as each node's operator gave them.
     api_hosts: Vec<String>,
+    /// The kernel commit each node says it runs, as `temper_host::status::kernel_commit` reads the options' at the start.
+    kernel_commit: Option<KernelCommit>,
     /// The commits each node has heard are confirmed and has yet to tell its work of.
     confirmed_heard: Vec<(u64, String, u64)>,
     taking_outside_turns: bool,
@@ -1835,6 +1933,7 @@ impl<M: MakesMachine> Sim<M> {
             outside_work: node_work::NodesWork::default(),
             outside_apps: vec![],
             api_hosts: vec![],
+            kernel_commit: None,
             confirmed_heard: vec![],
             taking_outside_turns: false,
             bundles: Arc::new(Given::default()),
@@ -1939,6 +2038,12 @@ impl<M: MakesMachine> Sim<M> {
             };
             sim.api_hosts.push(host);
         }
+        // The kernel commit each node says it runs, as serve reads its stamp or its `--kernel-commit`: a malformed one,
+        // and no node starts.
+        let Ok(commit) = temper_host::status::kernel_commit(sim.options.kernel_commit.as_deref()) else {
+            return Err(sim.failure("no node would start: --kernel-commit takes a commit in lower-case hex".to_owned()));
+        };
+        sim.kernel_commit = commit;
         sim.modules = Arc::new(node_work::HeldModules(modules));
         if sim.options.store.is_some() && sim.options.outside.is_some() {
             let host = ModuleHost::new().map_err(|refused| sim.failure(format!("no module engine: {refused:?}")))?;
@@ -3137,6 +3242,7 @@ impl<M: MakesMachine> Sim<M> {
             panics: &self.cluster.panics,
             seam: self.options.seam,
             outside: self.options.outside.as_ref().map(|work| &work.world),
+            kernel_commit: self.kernel_commit.as_ref(),
         }
     }
 
@@ -4489,6 +4595,10 @@ impl<M: MakesMachine> Sim<M> {
                 self.confirmed_heard
                     .push((*node, activation.actor.clone(), activation.epoch));
                 self.grants_commits.push((*node, activation.actor.clone()));
+                self.news.push(Event::CommitConfirmed {
+                    node: *node,
+                    actor: scenario_name(&activation.actor),
+                });
             }
         }
         self.runs.after_step(&outputs, &self.cluster);
@@ -4826,6 +4936,7 @@ impl<M: MakesMachine> Sim<M> {
             panics: &self.cluster.panics,
             seam: self.options.seam,
             outside: self.options.outside.as_ref().map(|work| &work.world),
+            kernel_commit: self.kernel_commit.as_ref(),
         };
         // The library judges every event of every run, a damaged disk's included: it reads no rows from a node
         // whose disk was damaged, and the rest of what that node and every other does is held to every property.

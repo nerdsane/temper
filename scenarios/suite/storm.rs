@@ -343,7 +343,7 @@ impl Run {
             operator,
             store: Some(store),
             outside: Some(OutsideWork { world, doors: vec![] }),
-            ..Options::default()
+            ..Options::weighted_for_a_storm(seed)
         };
         let mut judge = Judge {
             invariants: invariant::every(),

@@ -6,7 +6,9 @@
 //! `relay.verdict`, `pager.verdict`), with what admission compiled of each module it names (`pager.artefact`, hex as
 //! admission writes it), and which checks/85-suite-verdicts-are-admissions holds to what admission journals now, as
 //! production reads it, so no solver and no compiler runs in a storm. A node reads a bundle it was not started with,
-//! and its modules, from what admission journaled for that app, as temper-serve's program reads its store.
+//! and its modules, from what admission journaled for that app, as temper-serve's program reads its store. The ledger
+//! (ledger.qnt), whose policy turns on a role and a state, loads the same way for inv_policy's table; the storm installs
+//! it once its grant step does.
 use std::cell::RefCell;
 
 use temper_check::gate::{bundle_hash, bundle_of_files};
@@ -41,6 +43,10 @@ const PAGER_SOURCE: &str = include_str!("pager.rs");
 const PAGER_VERDICT: &str = include_str!("pager.verdict");
 /// What admission compiled of the pager's module, as it writes it beside that verdict.
 const PAGER_ARTEFACT: &str = include_str!("pager.artefact");
+/// The ledger's text.
+const LEDGER: &str = include_str!("ledger.qnt");
+/// What the real admission program journals on the ledger's bundle.
+const LEDGER_VERDICT: &str = include_str!("ledger.verdict");
 
 /// An app a storm can install, as the one loader made it, with what admission journals on it.
 pub struct Loaded {
@@ -73,6 +79,11 @@ pub fn pager() -> Result<Loaded, String> {
         &[("pager.rs", PAGER_SOURCE)],
         (PAGER_VERDICT, &[("pager", PAGER_ARTEFACT)]),
     )
+}
+
+/// The ledger, through the real generator and the one loader.
+pub fn ledger() -> Result<Loaded, String> {
+    loaded(("ledger.qnt", LEDGER), &[], (LEDGER_VERDICT, &[]))
 }
 
 /// An app's text and its modules' sources, one bundle as its author proposes it, through the real generator and the one

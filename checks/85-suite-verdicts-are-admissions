@@ -31,8 +31,9 @@
 # reads = ["scenarios/suite/apps", "checks/suite-verdicts", "tools/seeds", "rust-toolchain.toml", "checks/admission-binary/app.qnt", "checks/authoring-pilot/fill.rs", "checks/serve-modules/bundle.rs", "tools/module-compile", "crates", "crate:temper-admission", "crate:temper-check", "crate:temper-ir", "crate:temper-sim", "version:verus", ".cargo", "outside:$TEMPER_V2_SOLVERS"]
 set -uo pipefail
 dir=scenarios/suite/apps
-# Each app the storm installs, by the name its held record goes by, its author's file and its modules' sources, if any.
-apps=("counter checks/admission-binary/app.qnt" "relay $dir/relay.qnt" "pager $dir/pager.qnt $dir/pager.rs")
+# Each app held under scenarios/suite/apps, the storm's and those a suite invariant judges before the storm installs them,
+# by the name its held record goes by, its author's file and its modules' sources, if any.
+apps=("counter checks/admission-binary/app.qnt" "relay $dir/relay.qnt" "pager $dir/pager.qnt $dir/pager.rs" "ledger $dir/ledger.qnt")
 # Kept between runs, in a directory of this check's own, so that what is linked here is what was built here.
 target="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/85-suite-verdicts-are-admissions}"
 built="$target/suite-verdicts"

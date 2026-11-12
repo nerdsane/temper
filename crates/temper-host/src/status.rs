@@ -1,13 +1,28 @@
 //! What a node says of itself for a status (S-CLUSTER-07), from what its runtime says of each actor it has a place for
 //! and what its board says each app is served under, as a node's shell reads them.
 
+use temper_ir::built_from;
 use temper_kernel::commit::Serving;
 use temper_kernel::control::ControlReply;
 use temper_kernel::start::{Holding, StartEnded, StoreSaid};
-use temper_kernel::status::{AppServed, Placed};
+use temper_kernel::status::{AppServed, KernelCommit, Placed};
 use temper_kernel::{NodeRow, Row};
 
 use crate::pointers::BoardApp;
+
+/// What an operator named as a node's kernel commit, when it is no commit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NotACommit;
+
+/// The kernel commit a node says it runs (S-CLUSTER-07): what a release stamped into it, or else what its operator
+/// names, for a development build. With neither it names none, and gives no status.
+pub fn kernel_commit(operator: Option<&str>) -> Result<Option<KernelCommit>, NotACommit> {
+    let stamped = built_from::stamped().map(|from| from.commit);
+    match stamped.or(operator) {
+        Some(commit) => KernelCommit::parse(commit).map(Some).ok_or(NotACommit),
+        None => Ok(None),
+    }
+}
 
 /// How a node holds one actor, by what its runtime says of it: the epoch of its activation there if it has one, whether
 /// that activation serves, and whether its activation hook is running; with its earliest timer if the node knows it.
