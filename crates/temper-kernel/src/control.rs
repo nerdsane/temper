@@ -1288,6 +1288,9 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
                 reason: ControlRefusal::Caller,
             });
         }
+        if let Err(reason) = self.may_change(AppChange::Propose, principal, &self.decided_at(txn)) {
+            return Ok(ControlReply::Refused { reason });
+        }
         let (Some(hash), Some(built_on)) = (BundleHash::parse(bundle), Parent::parse(parent)) else {
             return Ok(ControlReply::Refused {
                 reason: ControlRefusal::NotABundle,
@@ -1299,17 +1302,13 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
             });
         };
         let this_move = (PROPOSAL, [(BUNDLE, bundle), (PARENT, parent)]);
-        let repeat = self
+        match self
             .log
-            .repeat_of(&typed_key, (PROPOSE, principal), (this_move.0, &this_move.1));
-        if let Ok(Some(position)) = repeat {
-            return Ok(ControlReply::Proposed { position });
-        }
-        if let Err(reason) = self.may_change(AppChange::Propose, principal, &self.decided_at(txn)) {
-            return Ok(ControlReply::Refused { reason });
-        }
-        if let Err(reason) = repeat {
-            return Ok(ControlReply::Refused { reason });
+            .repeat_of(&typed_key, (PROPOSE, principal), (this_move.0, &this_move.1))
+        {
+            Ok(Some(position)) => return Ok(ControlReply::Proposed { position }),
+            Ok(None) => {}
+            Err(reason) => return Ok(ControlReply::Refused { reason }),
         }
         let fact = Fact::Proposal {
             at: position,
@@ -1366,24 +1365,22 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
         if !may_change_the_app(principal) {
             return refused(ControlRefusal::Caller);
         }
+        if let Err(reason) = self.may_change(AppChange::Deploy, principal, &self.decided_at(txn)) {
+            return refused(reason);
+        }
         let Some(typed_key) = CallerKey::parse(key) else {
             return refused(ControlRefusal::NoKey);
         };
         let asked = self.log.proposal(proposal, txn.epoch());
         let bundle_asked = asked.as_ref().map_or_else(String::new, |one| one.bundle.hex());
-        let repeat = self.log.repeat_of(
+        match self.log.repeat_of(
             &typed_key,
             (DEPLOY, principal),
             (POINTER, &[(BUNDLE, bundle_asked.as_str())]),
-        );
-        if let Ok(Some(position)) = repeat {
-            return Ok(ControlReply::Committed { position });
-        }
-        if let Err(reason) = self.may_change(AppChange::Deploy, principal, &self.decided_at(txn)) {
-            return refused(reason);
-        }
-        if let Err(reason) = repeat {
-            return refused(reason);
+        ) {
+            Ok(Some(position)) => return Ok(ControlReply::Committed { position }),
+            Ok(None) => {}
+            Err(reason) => return refused(reason),
         }
         let Some(asked) = asked else {
             return refused(ControlRefusal::NoSuchProposal);
