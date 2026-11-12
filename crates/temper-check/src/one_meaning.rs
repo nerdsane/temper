@@ -181,7 +181,8 @@ fn values_handed(
 
 /// Reads the formula on a move's values: its conditions in order, then what it leaves. A run over terms keeps every
 /// follow-on that happens only on a condition, with that condition beside it, so each whose condition is false on
-/// these values is left out, as the step over values leaves it out.
+/// these values is left out, as the step over values leaves it out; each arming and cancel the step works out for a
+/// timer on a status is on a condition of its own, after those of the declared follow-ons.
 fn read_on_values(
     over_terms: &OverTerms,
     action: &Action,
@@ -221,6 +222,13 @@ fn read_on_values(
             true
         };
         if kept {
+            follow_ons.push(read_follow_on(&mut reader, planned)?);
+        }
+    }
+    // What the step leaves of a timer on a status follows what the action declares, each plan on its own condition.
+    for planned in &moved.status_timers {
+        let condition = conditions.next().ok_or(NotRead::NoAnswer)?;
+        if reader.holds(*condition)? {
             follow_ons.push(read_follow_on(&mut reader, planned)?);
         }
     }

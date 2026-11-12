@@ -1527,13 +1527,13 @@ fn cron_next<S: ValueSide>(side: &mut S, timer: &Timer, after: &S::Term) -> Step
         final(side).answers() == old(side).answers(),
         made matches Ok(value) ==> match timer.when {
             TimerWhen::Cron { schedule, zone } => old(side).answers()(Asked::CronNext(schedule@, zone@, *after)) == Some(value),
-            TimerWhen::Wait { .. } => false,
+            TimerWhen::Wait { .. } | TimerWhen::WhileIn { .. } => false,
         },
 @*/
 {
     match &timer.when {
         TimerWhen::Cron { schedule, zone } => side.cron_next(schedule, zone, after),
-        TimerWhen::Wait { .. } => Err(StepError::NotDeclared(timer.name.clone())),
+        TimerWhen::Wait { .. } | TimerWhen::WhileIn { .. } => Err(StepError::NotDeclared(timer.name.clone())),
     }
 }
 
@@ -1644,6 +1644,9 @@ pub struct Transition<T> {
     pub next: Tables<T>,
     pub written: Vec<(Name, T)>,
     pub follow_ons: Vec<Planned<T>>,
+    /// What the step itself leaves of each timer declared on a status of the move's own type, which no follow-on
+    /// names: an arming where the move enters that status, a cancel where it leaves it (S-WORK-01).
+    pub status_timers: Vec<Planned<T>>,
 }
 
 /// A move either happens or is refused.
@@ -2101,7 +2104,8 @@ spec fn effects_left<S: ValueSide>(
     }
 }
 
-/// When a timer armed by this move comes due, from the commit's time: its wait is read on what the move leaves.
+/// When a timer armed by this move comes due, from the commit's time: its wait, a status's included, is read on what
+/// the move leaves.
 pub closed spec fn timer_due_means<S: ValueSide>(
     answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
     app: App,
@@ -2113,33 +2117,48 @@ pub closed spec fn timer_due_means<S: ValueSide>(
 ) -> Option<S::Term> {
     match answers(Asked::Now) {
         Some(now) => match timer.when {
-            TimerWhen::Wait { after } => {
-                let own = if timer.record@ == action.record@ {
-                    match table_in(next, action.record) {
-                        Some(table) => match answers(Asked::Get(table, id)) {
-                            Some(own) => Some(Some(own)),
-                            None => None,
-                        },
-                        None => None,
-                    }
-                } else {
-                    Some(None)
-                };
-                match own {
-                    Some(own) => {
-                        let frame = match own {
-                            Some(row) => reading_own(frame_over(&app, &next), &row, &id),
-                            None => frame_over(&app, &next),
-                        };
-                        match means::<S>(answers, after, frame, levels) {
-                            Some(after) => answers(Asked::TimePlus(now, after)),
-                            None => None,
-                        }
-                    },
-                    None => None,
-                }
-            },
+            TimerWhen::Wait { after } => wait_due_means::<S>(answers, app, action, timer, id, next, levels, now, after),
+            TimerWhen::WhileIn { after, .. } => wait_due_means::<S>(answers, app, action, timer, id, next, levels, now, after),
             TimerWhen::Cron { schedule, zone } => answers(Asked::CronNext(schedule@, zone@, now)),
+        },
+        None => None,
+    }
+}
+
+/// When a wait armed by this move comes due: this long from the commit's time, read on what the move leaves, its own
+/// record included when the timer is of the move's own type.
+pub closed spec fn wait_due_means<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    app: App,
+    action: Action,
+    timer: Timer,
+    id: S::Term,
+    next: Tables<S::Term>,
+    levels: nat,
+    now: S::Term,
+    after: Expr,
+) -> Option<S::Term> {
+    let own = if timer.record@ == action.record@ {
+        match table_in(next, action.record) {
+            Some(table) => match answers(Asked::Get(table, id)) {
+                Some(own) => Some(Some(own)),
+                None => None,
+            },
+            None => None,
+        }
+    } else {
+        Some(None)
+    };
+    match own {
+        Some(own) => {
+            let frame = match own {
+                Some(row) => reading_own(frame_over(&app, &next), &row, &id),
+                None => frame_over(&app, &next),
+            };
+            match means::<S>(answers, after, frame, levels) {
+                Some(after) => answers(Asked::TimePlus(now, after)),
+                None => None,
+            }
         },
         None => None,
     }
@@ -2303,6 +2322,135 @@ pub closed spec fn holds_means<S: ValueSide>(
     }
 }
 
+/// Whether the move's own record was in this status before the move: there, and its status that one. An absent record,
+/// and the blank row an opening action starts from on an absent id, were in none (S-WORK-01).
+pub closed spec fn was_in_means<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    action: Action,
+    record: Record,
+    this: Option<S::Term>,
+    exists: S::Term,
+    status: Name,
+) -> Option<S::Term> {
+    match answers(Asked::Literal(Value::Bool(false))) {
+        Some(no) => match this {
+            None => Some(no),
+            Some(this) => match answers(Asked::Field(this, action.record, record.status)) {
+                Some(had) => match answers(Asked::IsVariant(had, status)) {
+                    Some(was) => answers(Asked::Choice(exists, Some(was), Some(no))),
+                    None => None,
+                },
+                None => None,
+            },
+        },
+        None => None,
+    }
+}
+
+/// Whether the move leaves its own record in this status.
+pub closed spec fn is_left_in_means<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    record: Record,
+    action: Action,
+    id: S::Term,
+    next: Tables<S::Term>,
+    status: Name,
+) -> Option<S::Term> {
+    match table_in(next, action.record) {
+        Some(table) => match answers(Asked::Get(table, id)) {
+            Some(own) => match answers(Asked::Field(own, action.record, record.status)) {
+                Some(left) => answers(Asked::IsVariant(left, status)),
+                None => None,
+            },
+            None => None,
+        },
+        None => None,
+    }
+}
+
+/// Whether the move enters a status, from whether its record was in it and whether the move leaves it there.
+pub closed spec fn enters_means<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    was: S::Term,
+    left: S::Term,
+) -> Option<S::Term> {
+    match answers(Asked::Literal(Value::Bool(false))) {
+        Some(no) => answers(Asked::Choice(was, Some(no), Some(left))),
+        None => None,
+    }
+}
+
+/// Whether the move leaves a status its record was in.
+pub closed spec fn leaves_means<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    was: S::Term,
+    left: S::Term,
+) -> Option<S::Term> {
+    match (answers(Asked::Not(left)), answers(Asked::Literal(Value::Bool(false)))) {
+        (Some(not_left), Some(no)) => answers(Asked::Choice(was, Some(not_left), Some(no))),
+        _ => None,
+    }
+}
+
+/// What the move leaves of the first `count` timers the app declares, in their order: of each one declared on a status of
+/// the move's own type, an arming at its wait from the commit's time, with nothing for its fire to take, exactly where the
+/// move enters that status, then a cancel exactly where it leaves it, each as `follows_on` reads its condition; of any
+/// other timer, nothing. So a move that keeps its record in the status, or out of it, leaves nothing of that timer
+/// (S-WORK-01, decision 191 (p) item 4).
+pub closed spec fn status_plans_as<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    app: App,
+    record: Record,
+    action: Action,
+    this: Option<S::Term>,
+    exists: S::Term,
+    id: S::Term,
+    next: Tables<S::Term>,
+    levels: nat,
+    count: nat,
+    planned: Seq<Planned<S::Term>>,
+) -> bool
+    decreases count,
+{
+    if count == 0 {
+        planned.len() == 0
+    } else {
+        let timer = app.timers@[count - 1];
+        let before = (count - 1) as nat;
+        if timer.when is WhileIn && timer.record@ == action.record@ {
+            let status = timer.when->WhileIn_status;
+            match (
+                was_in_means::<S>(answers, action, record, this, exists, status),
+                is_left_in_means::<S>(answers, record, action, id, next, status),
+            ) {
+                (Some(was), Some(left)) => match (enters_means::<S>(answers, was, left), leaves_means::<S>(answers, was, left)) {
+                    (Some(enters), Some(leaves)) => {
+                        let rest = if S::follows_on(leaves) { planned.drop_last() } else { planned };
+                        let earlier = if S::follows_on(enters) { rest.drop_last() } else { rest };
+                        &&& S::follows_on(leaves) ==> {
+                            &&& planned.len() > 0
+                            &&& planned.last() matches Planned::CancelTimer { timer: named }
+                            &&& named == timer.name
+                        }
+                        &&& S::follows_on(enters) ==> {
+                            &&& rest.len() > 0
+                            &&& rest.last() matches Planned::ArmTimer { timer: named, at, input }
+                            &&& named == timer.name
+                            &&& input@ == Map::<Name, S::Term>::empty()
+                            &&& timer_due_means::<S>(answers, app, action, timer, id, next, levels) == Some(at)
+                        }
+                        &&& status_plans_as::<S>(answers, app, record, action, this, exists, id, next, levels, before, earlier)
+                    },
+                    _ => false,
+                },
+                _ => false,
+            }
+        } else {
+            status_plans_as::<S>(answers, app, record, action, this, exists, id, next, levels, before, planned)
+        }
+    }
+}
+
 /// Whether the declared follow-on at this place is one the move leaves, by the condition right before it if there
 /// is one: a `WhenLeft` on the status the move leaves, or a `WhenHolds` on what its expression holds on the records
 /// before the move. With none before it, it is.
@@ -2363,6 +2511,40 @@ pub closed spec fn keeps<S: ValueSide>(
             None => true,
         },
         None => true,
+    }
+}
+
+/// What a move on these records leaves of each timer the app declares on a status of the move's own type, as the step
+/// works it out from the status its record was in and the one the move leaves it in (`status_plans_as`), wherever the
+/// move goes on past where it may start, and nothing anywhere else (S-WORK-01). So what follows a move's declared
+/// follow-ons is exactly these, and no plan of any other kind.
+pub closed spec fn status_timers_left<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    app: App,
+    action: Action,
+    before: Tables<S::Term>,
+    given_id: S::Term,
+    levels: nat,
+    next: Tables<S::Term>,
+    planned: Seq<Planned<S::Term>>,
+) -> bool {
+    match first_record(app.records@, action.record) {
+        Some(record) => match table_in(before, action.record) {
+            Some(table) => match answers(Asked::IdOf(action.record, given_id)) {
+                Some(id) => match answers(Asked::HasKey(table, id)) {
+                    Some(exists) => match began::<S>(answers, action, record, table, id, exists) {
+                        Some(Began::Goes(this)) => status_plans_as::<S>(
+                            answers, app, record, action, this, exists, id, next, levels, app.timers@.len(), planned,
+                        ),
+                        _ => planned.len() == 0,
+                    },
+                    None => planned.len() == 0,
+                },
+                None => planned.len() == 0,
+            },
+            None => planned.len() == 0,
+        },
+        None => planned.len() == 0,
     }
 }
 
@@ -2523,6 +2705,9 @@ pub closed spec fn decides_as<S: ValueSide>(
                             &&& moved.written@ == left.written
                             &&& follows_as::<S>(
                                 answers, app, record, action, id, frame, moved.next, levels, action.follow_ons@.len(), moved.follow_ons@,
+                            )
+                            &&& status_plans_as::<S>(
+                                answers, app, record, action, this, exists, id, moved.next, levels, app.timers@.len(), moved.status_timers@,
                             )
                         },
                     }
@@ -2820,6 +3005,9 @@ pub fn transition<S: ValueSide>(
                 &&& forall|at: int| 0 <= at < action.follow_ons@.len()
                     ==> plans(action.follow_ons@[at], #[trigger] moved.follow_ons@[at])
             }
+            // What it leaves of each timer on a status of its own type is the step's own: an arming where the move
+            // enters that status and a cancel where it leaves it, and nothing where it keeps its record in it or out of it.
+            &&& status_timers_left::<S>(old(side).answers(), *app, *action, *before, *given_id, depth.levels(), moved.next, moved.status_timers@)
             // And every record it wrote is known: its own, and what each effect names.
             &&& has_written(moved.written@, action.record)
             &&& forall|at: int| 0 <= at < action.effects@.len()
@@ -3129,10 +3317,25 @@ pub fn transition<S: ValueSide>(
         }
     }
     @*/
+    // What the move leaves of each timer on a status of its own type is the step's own to work out, from the status its
+    // record was in and the one the move leaves it in (S-WORK-01).
+    let status_timers = status_plans(side, &on, record, &this, &exists, &writes.next)?;
+    /*@
+    proof {
+        assert(first_record(app.records@, action.record) == Some(*record));
+        assert(answers(Asked::IdOf(action.record, *given_id)) == Some(id));
+        assert(table_in(*before, action.record) == Some(*table));
+        assert(answers(Asked::HasKey(*table, id)) == Some(exists));
+        assert(began::<S>(answers, *action, *record, *table, id, exists) == Some(Began::Goes(own)));
+        assert(status_plans_as::<S>(answers, *app, *record, *action, own, exists, id, writes.next, depth.levels(), app.timers@.len(), status_timers@));
+        assert(status_timers_left::<S>(answers, *app, *action, *before, *given_id, depth.levels(), writes.next, status_timers@));
+    }
+    @*/
     Ok(Decided::Applied(Transition {
         next: writes.next,
         written: writes.written,
         follow_ons,
+        status_timers,
     }))
 }
 
@@ -3195,6 +3398,241 @@ fn left_in<S: ValueSide>(
     /*@ proof { assert(statuses@.take(statuses@.len() as int) =~= statuses@); } @*/
     let set = side.make_set(items)?;
     side.contains(&set, &left)
+}
+
+/// Whether the move's own record was in this status before the move, as a term: there, and in it.
+fn was_in<S: ValueSide>(
+    side: &mut S,
+    action: &Action,
+    record: &Record,
+    this: &Option<S::Term>,
+    exists: &S::Term,
+    status: &Name,
+) -> Step<S::Term> /*@ named made @*/
+/*@
+    ensures
+        final(side).answers() == old(side).answers(),
+        made matches Ok(made) ==> was_in_means::<S>(old(side).answers(), *action, *record, *this, *exists, *status) == Some(made),
+@*/
+{
+    /*@ let ghost answers = side.answers(); @*/
+    let no = side.literal(&Value::Bool(false))?;
+    let Some(this) = this else {
+        return Ok(no);
+    };
+    let had = side.field(this, &action.record, &record.status)?;
+    let was = side.is_variant(&had, status)?;
+    /*@ let ghost was_then = was; @*/
+    /*@ let ghost no_then = no; @*/
+    side.choose(
+        exists,
+        |_side: &mut S| -> Step<S::Term> /*@ named chosen @*/
+        /*@
+            ensures
+                final(_side).answers() == old(_side).answers(),
+                chosen == Ok::<S::Term, StepError>(was_then),
+        @*/
+        { Ok(was) },
+        |_side: &mut S| -> Step<S::Term> /*@ named chosen @*/
+        /*@
+            ensures
+                final(_side).answers() == old(_side).answers(),
+                chosen == Ok::<S::Term, StepError>(no_then),
+        @*/
+        { Ok(no) },
+    )
+}
+
+/// Whether the move leaves its own record in this status, as a term.
+fn is_left_in<S: ValueSide>(
+    side: &mut S,
+    record: &Record,
+    action: &Action,
+    id: &S::Term,
+    next: &Tables<S::Term>,
+    status: &Name,
+) -> Step<S::Term> /*@ named made @*/
+/*@
+    requires
+        names_are_ordered(),
+        terms_behave::<S::Term>(),
+    ensures
+        final(side).answers() == old(side).answers(),
+        made matches Ok(made) ==> is_left_in_means::<S>(old(side).answers(), *record, *action, *id, *next, *status) == Some(made),
+@*/
+{
+    let own = side.get(table_of(next, &action.record)?, id)?;
+    let left = side.field(&own, &action.record, &record.status)?;
+    side.is_variant(&left, status)
+}
+
+/// The status a timer is declared on, when it is declared on a status of this action's own type.
+fn status_of_its_own<'a>(timer: &'a Timer, action: &Action) -> Option<&'a Name> /*@ named found @*/
+/*@
+    ensures
+        found matches Some(status) ==> timer.when is WhileIn && timer.record@ == action.record@ && *status == timer.when->WhileIn_status,
+        found is None ==> !(timer.when is WhileIn && timer.record@ == action.record@),
+@*/
+{
+    match &timer.when {
+        TimerWhen::WhileIn { status, .. } => {
+            if timer.record.same(&action.record) {
+                Some(status)
+            } else {
+                None
+            }
+        }
+        TimerWhen::Wait { .. } | TimerWhen::Cron { .. } => None,
+    }
+}
+
+/// What the move leaves of each timer the app declares on a status of the move's own type, in the order the app declares
+/// them: an arming where the move enters that status, then a cancel where it leaves it, each as `follows` keeps it, and
+/// nothing of any other timer (S-WORK-01, decision 191 (p) item 4). No follow-on names such a timer, so this is the
+/// only way one is armed or cancelled.
+fn status_plans<S: ValueSide>(
+    side: &mut S,
+    on: &OnMove<'_, '_, S::Term>,
+    record: &Record,
+    this: &Option<S::Term>,
+    exists: &S::Term,
+    next: &Tables<S::Term>,
+) -> Step<Vec<Planned<S::Term>>> /*@ named made @*/
+/*@
+    requires
+        names_are_ordered(),
+        terms_behave::<S::Term>(),
+    ensures
+        final(side).answers() == old(side).answers(),
+        made matches Ok(made) ==> status_plans_as::<S>(
+            old(side).answers(), *on.app, *record, *on.action, *this, *exists, *on.id, *next, on.depth.levels(), on.app.timers@.len(), made@,
+        ),
+@*/
+{
+    /*@ let ghost answers = side.answers(); @*/
+    let mut plans = Vec::new();
+    for timer in /*@ it: @*/ on.app.timers.iter()
+    /*@
+        invariant
+            names_are_ordered(),
+            terms_behave::<S::Term>(),
+            (*side).answers() == answers,
+            answers == old(side).answers(),
+            status_plans_as::<S>(answers, *on.app, *record, *on.action, *this, *exists, *on.id, *next, on.depth.levels(), it.index@ as nat, plans@),
+    @*/
+    {
+        /*@ let ghost at = it.index@ as int; @*/
+        /*@ let ghost so_far = plans@; @*/
+        /*@ proof { assert(on.app.timers@[at] == *timer); } @*/
+        if let Some(status) = status_of_its_own(timer, on.action) {
+            let Ok(was) = was_in(side, on.action, record, this, exists, status) else {
+                return Err(cannot_apply(&timer.name));
+            };
+            let Ok(left) = is_left_in(side, record, on.action, on.id, next, status) else {
+                return Err(cannot_apply(&timer.name));
+            };
+            let Ok(not_left) = side.not(&left) else {
+                return Err(cannot_apply(&timer.name));
+            };
+            let Ok(no) = side.literal(&Value::Bool(false)) else {
+                return Err(cannot_apply(&timer.name));
+            };
+            let Ok(none) = side.literal(&Value::Bool(false)) else {
+                return Err(cannot_apply(&timer.name));
+            };
+            /*@ let ghost was_then = was; @*/
+            /*@ let ghost left_then = left; @*/
+            /*@ let ghost not_left_then = not_left; @*/
+            /*@ let ghost no_then = no; @*/
+            /*@ let ghost none_then = none; @*/
+            /*@ proof { assert(no_then == none_then); } @*/
+            // In it now and not before.
+            let Ok(enters) = side.choose(
+                &was,
+                |_side: &mut S| -> Step<S::Term> /*@ named chosen @*/
+                /*@
+                    ensures
+                        final(_side).answers() == old(_side).answers(),
+                        chosen == Ok::<S::Term, StepError>(no_then),
+                @*/
+                { Ok(no) },
+                |_side: &mut S| -> Step<S::Term> /*@ named chosen @*/
+                /*@
+                    ensures
+                        final(_side).answers() == old(_side).answers(),
+                        chosen == Ok::<S::Term, StepError>(left_then),
+                @*/
+                { Ok(left) },
+            ) else {
+                return Err(cannot_apply(&timer.name));
+            };
+            // In it before and not now.
+            let Ok(leaves) = side.choose(
+                &was,
+                |_side: &mut S| -> Step<S::Term> /*@ named chosen @*/
+                /*@
+                    ensures
+                        final(_side).answers() == old(_side).answers(),
+                        chosen == Ok::<S::Term, StepError>(not_left_then),
+                @*/
+                { Ok(not_left) },
+                |_side: &mut S| -> Step<S::Term> /*@ named chosen @*/
+                /*@
+                    ensures
+                        final(_side).answers() == old(_side).answers(),
+                        chosen == Ok::<S::Term, StepError>(none_then),
+                @*/
+                { Ok(none) },
+            ) else {
+                return Err(cannot_apply(&timer.name));
+            };
+            /*@
+            proof {
+                assert(was_in_means::<S>(answers, *on.action, *record, *this, *exists, *status) == Some(was_then));
+                assert(is_left_in_means::<S>(answers, *record, *on.action, *on.id, *next, *status) == Some(left_then));
+                assert(enters_means::<S>(answers, was_then, left_then) == Some(enters));
+                assert(leaves_means::<S>(answers, was_then, left_then) == Some(leaves));
+            }
+            @*/
+            let Ok(arms) = side.follows(&enters) else {
+                return Err(cannot_apply(&timer.name));
+            };
+            if arms {
+                let Ok(at) = timer_due(side, on.app, on.action, timer, on.id, next, on.depth) else {
+                    return Err(cannot_apply(&timer.name));
+                };
+                plans.push(Planned::ArmTimer {
+                    timer: timer.name.clone(),
+                    at,
+                    input: BTreeMap::new(),
+                });
+            }
+            /*@ let ghost armed = plans@; @*/
+            let Ok(cancels) = side.follows(&leaves) else {
+                return Err(cannot_apply(&timer.name));
+            };
+            if cancels {
+                plans.push(Planned::CancelTimer {
+                    timer: timer.name.clone(),
+                });
+            }
+            /*@
+            proof {
+                if cancels {
+                    assert(plans@.drop_last() =~= armed);
+                } else {
+                    assert(plans@ =~= armed);
+                }
+                if arms {
+                    assert(armed.drop_last() =~= so_far);
+                } else {
+                    assert(armed =~= so_far);
+                }
+            }
+            @*/
+        }
+    }
+    Ok(plans)
 }
 
 fn apply_effect<S: ValueSide>(
@@ -3423,7 +3861,8 @@ fn timer_due<S: ValueSide>(
 {
     let now = side.now()?;
     match &timer.when {
-        TimerWhen::Wait { after } => {
+        // A status's wait is read as a delay's, on what the move that enters the status leaves.
+        TimerWhen::Wait { after } | TimerWhen::WhileIn { after, .. } => {
             let own = if timer.record.same(&action.record) {
                 Some(side.get(table_of(next, &action.record)?, id)?)
             } else {

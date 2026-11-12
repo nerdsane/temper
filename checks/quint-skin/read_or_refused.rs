@@ -1,7 +1,7 @@
 //! `checks/49-quint-skin`, its last part (S-IR-02): a declaration whose meaning nothing reads is refused, so each one
 //! the skin takes must change what it reads.
 //!
-//! The whole-form fixture holds every form a declaration may take. For each form of a record or app module, each
+//! The whole-form fixtures together hold every form a declaration may take. For each form of a record or app module, each
 //! constructor of the library's marks, doors, limits and follow-ons, and each literal a form holds, the fixture with
 //! that thing gone, or with that literal changed, must read differently or be refused. One that reads the same is a
 //! key the reader validates and throws away, and a mark or a form the fixture does not hold is one nothing tries.
@@ -60,15 +60,41 @@ fn main() -> ExitCode {
     }
 }
 
+/// The whole-form fixtures, beside the fixtures' folder: the shop, which a frozen scenario runs byte for byte, and the
+/// waits of `checks/49-status-timers`, which hold the form the shop has no room for, a timer on a status (decision 191
+/// (p) item 4). Every form and constructor must be in one of them, and every change to each must read differently or be
+/// refused.
+const WHOLE_FORM: [&str; 2] = ["shop/shop.qnt", "../status-timers/waits.qnt"];
+
 fn judge(fixtures: &Path) -> Result<Vec<String>, String> {
-    let path = fixtures.join("shop/shop.qnt");
-    let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let base = read_spec(&text).map_err(|refusal| format!("the whole-form fixture is refused: {refusal:?}"))?;
     let listed = constructors_listed()?;
-    let spec = parse(&text).map_err(|e| format!("the whole-form fixture does not parse: {e:?}"))?;
+    let mut seen = BTreeSet::new();
+    let mut broken = Vec::new();
+    for file in WHOLE_FORM {
+        broken.extend(judge_one(&fixtures.join(file), &listed, &mut seen)?);
+    }
+    for form in RECORD_FORMS.iter().chain(APP_FORMS.iter()) {
+        if !seen.contains(*form) {
+            broken.push(format!("no whole-form fixture holds the form {form}, so nothing shows it is read"));
+        }
+    }
+    for constructor in &listed {
+        if !seen.contains(constructor) {
+            broken.push(format!("no whole-form fixture holds {constructor}, so nothing shows it is read"));
+        }
+    }
+    Ok(broken)
+}
+
+/// One whole-form fixture: each of its forms, items and literals changed in turn must read differently or be refused.
+/// What it holds is added to `seen`.
+fn judge_one(path: &Path, listed: &BTreeSet<String>, seen: &mut BTreeSet<String>) -> Result<Vec<String>, String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let shown = path.display();
+    let base = read_spec(&text).map_err(|refusal| format!("the whole-form fixture {shown} is refused: {refusal:?}"))?;
+    let spec = parse(&text).map_err(|e| format!("the whole-form fixture {shown} does not parse: {e:?}"))?;
 
     let mut edits = Vec::new();
-    let mut seen = BTreeSet::new();
     for module in &spec.modules {
         let marked = marked_part(&text, module.span).map_err(|refusal| format!("{refusal:?}"))?;
         let forms: &[&str] = if declares(module, "record") { &RECORD_FORMS } else { &APP_FORMS };
@@ -95,35 +121,25 @@ fn judge(fixtures: &Path) -> Result<Vec<String>, String> {
                     });
                 }
                 for item in list_items(body).unwrap_or_default() {
-                    edits.push(remove_item(&text, module.name.last().text, name, item, &listed, &mut seen));
+                    edits.push(remove_item(&text, module.name.last().text, name, item, listed, seen));
                 }
                 literals_of(&text, module.name.last().text, name, body, &mut edits)?;
             } else if name.ends_with(APPLY) {
-                follow_ons_of(&text, module.name.last().text, name, body, &listed, &mut seen, &mut edits)?;
+                follow_ons_of(&text, module.name.last().text, name, body, listed, seen, &mut edits)?;
             }
         }
     }
     let mut broken = Vec::new();
-    for form in RECORD_FORMS.iter().chain(APP_FORMS.iter()) {
-        if !seen.contains(*form) {
-            broken.push(format!("the whole-form fixture holds no form {form}, so nothing shows it is read"));
-        }
-    }
-    for constructor in &listed {
-        if !seen.contains(constructor) {
-            broken.push(format!("the whole-form fixture holds no {constructor}, so nothing shows it is read"));
-        }
-    }
     let told = try_every_edit(&text, &base, &edits)?;
     broken.extend(told.same);
     println!(
-        "read-or-refused: {} changes to the whole-form fixture: {} read differently and {} are refused",
+        "read-or-refused: {} changes to the whole-form fixture {shown}: {} read differently and {} are refused",
         edits.len(),
         told.differ,
         told.refused
     );
     if told.differ == 0 {
-        broken.push("no change to the whole-form fixture changed what it reads, so this read nothing".to_string());
+        broken.push(format!("no change to the whole-form fixture {shown} changed what it reads, so this read nothing"));
     }
     Ok(broken)
 }
