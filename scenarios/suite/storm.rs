@@ -15,7 +15,7 @@
 //! on to its end before anything looks at what the storm left. Every invariant (`invariant::every`) is checked after
 //! every transition of the run, whatever took it.
 use core::net::{IpAddr, Ipv4Addr};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use temper_ir::kinds::App;
 use temper_kernel::commit::MoveReply;
@@ -387,6 +387,38 @@ enum Install {
     PersonsKey(usize),
 }
 
+impl Install {
+    /// One request of each kind: a kind of its own is added here.
+    fn every_kind() -> Vec<Self> {
+        vec![
+            Self::Tenant,
+            Self::Issuer(0),
+            Self::App(0, 0),
+            Self::Deploy(0, 0),
+            Self::Whom(0, 0),
+            Self::OwnKey(0, 0),
+            Self::TheAppsKey(0, 0),
+            Self::AnothersKey(0, 0),
+            Self::AppKey(0, 0),
+            Self::PersonsKey(0),
+        ]
+    }
+
+    /// Whether a tenant's install path holds one of this kind for each of its apps, or one in all.
+    const fn of_an_app(self) -> bool {
+        match self {
+            Self::Tenant | Self::Issuer(_) | Self::PersonsKey(_) => false,
+            Self::App(..)
+            | Self::Deploy(..)
+            | Self::Whom(..)
+            | Self::OwnKey(..)
+            | Self::TheAppsKey(..)
+            | Self::AnothersKey(..)
+            | Self::AppKey(..) => true,
+        }
+    }
+}
+
 /// Who signs a request at the front: the issuer bound to a tenant, the audience its credentials are for and its subject,
 /// and the program it was given to, for an agent acting for that subject.
 #[derive(Clone, Debug)]
@@ -533,6 +565,9 @@ pub struct Run {
     fixtures: Vec<Loaded>,
     /// What of the install path has not yet gone through.
     pending: Vec<Pending>,
+    /// The key of each request of the install path that has gone through: one that goes through again under its key
+    /// has come back after it went through.
+    gone_through: BTreeSet<String>,
     /// Each actor one of the storm's callers asked of at a node's door.
     callers: Vec<String>,
     /// How many requests of the install path the run has made, each with its tries.
@@ -661,6 +696,7 @@ impl Run {
             fixtures: [counter, relay, pager, waits, keyed].into_iter().chain(more).collect(),
             outside: outside.clone(),
             pending: vec![],
+            gone_through: BTreeSet::new(),
             callers: vec![],
             install_requests: 0,
             installs_through: 0,
@@ -734,6 +770,7 @@ impl Run {
         let Some(Pending { is, key }) = self.pending.get(at).cloned() else {
             return Ok(false);
         };
+        let queued_under = key.clone();
         self.install_requests = self.install_requests.saturating_add(1);
         let platform = (self.platform.clone(), "platform".to_owned(), "operator".to_owned());
         let made = match is {
@@ -892,6 +929,11 @@ impl Run {
         };
         if !through {
             return Ok(false);
+        }
+        if !self.gone_through.insert(queued_under.clone()) {
+            return Err(self.failed(format!(
+                "the install path's {is:?} went through again under its key {queued_under}, after it had gone through"
+            )));
         }
         self.installs_through = self.installs_through.saturating_add(1);
         self.pending.remove(at);
@@ -1460,6 +1502,18 @@ impl Run {
     #[must_use]
     pub const fn installs_pending(&self) -> usize {
         self.pending.len()
+    }
+
+    /// How many requests the install path can hold in all, each going through once: for each of the run's tenants, one
+    /// of each kind of its own, and one of each app's kind for each app it can make. A run that waits on more has
+    /// requests that kept coming back.
+    #[must_use]
+    pub fn install_tree_holds(&self) -> usize {
+        let (of_apps, of_its_own): (Vec<Install>, Vec<Install>) =
+            Install::every_kind().into_iter().partition(|kind| kind.of_an_app());
+        let apps = APP_NAMES.len().saturating_add(self.more_names.len());
+        let of_a_tenant = of_its_own.len().saturating_add(apps.saturating_mul(of_apps.len()));
+        self.swarm.tenants.saturating_mul(of_a_tenant)
     }
 
     /// A keyed write this actor's app takes, under a key of its own: its own rules may refuse it, which is an answer.
