@@ -44,7 +44,11 @@ impl StatusTimersFollowTheirStatus {
     /// One look: each log that reads now, and each kept from an earlier look, of an actor whose app declares a timer on a
     /// status, judged.
     fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
-        for (node, actor, rows) in self.unread.look(seen, |_| None).map_err(|what| broken(self.name(), what))? {
+        for (node, actor, rows) in self
+            .unread
+            .look(seen, |_| None)
+            .map_err(|what| broken(self.name(), what))?
+        {
             let Some(app) = seen.app_served(&actor) else {
                 continue;
             };
@@ -55,7 +59,10 @@ impl StatusTimersFollowTheirStatus {
             let mut log = Vec::with_capacity(rows.len());
             for (at, (_, row)) in rows.iter().enumerate() {
                 log.push(CommitRecord::from_row(row).map_err(|why| {
-                    broken(self.name(), format!("{actor} on node {node}: row {at} does not decode: {why:?}"))
+                    broken(
+                        self.name(),
+                        format!("{actor} on node {node}: row {at} does not decode: {why:?}"),
+                    )
                 })?);
             }
             follows_its_status(app, &on_status, &log)

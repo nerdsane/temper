@@ -33,8 +33,8 @@ const COUNTER_VERDICT: &str = include_str!("counter.verdict");
 const RELAY: &str = include_str!("relay.qnt");
 /// What the real admission program journals on the relay's bundle.
 const RELAY_VERDICT: &str = include_str!("relay.verdict");
-/// The waits' text, as checks/49-status-timers holds it.
-const WAITS: &str = include_str!("../../../checks/status-timers/waits.qnt");
+/// The waits' text: checks/49-status-timers' fixture as its author wrote it, its marked part left for the generator.
+const WAITS: &str = include_str!("waits.qnt");
 /// What the real admission program journals on the waits' bundle.
 const WAITS_VERDICT: &str = include_str!("waits.verdict");
 
