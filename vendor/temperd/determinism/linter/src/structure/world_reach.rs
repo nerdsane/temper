@@ -1,10 +1,13 @@
 //! Reaching the world from code that runs under a seeded scheduler.
 
+use std::mem;
+
 use rustc_hir::def_id::DefId;
-use rustc_hir::{Body, Expr, ExprKind, HirId, Item, ItemKind, Path};
+use rustc_hir::{Body, Expr, ExprKind, HirId, Item, ItemKind, Node, Path};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_span::Span;
 
+use super::pure_cache::{of_the_cell, PureCaches};
 use super::{
     held_in_body, in_a_sample_folder, may_reach_of_the_world, named_by_path, real_path, report,
     resolved, within,
@@ -13,12 +16,12 @@ use super::{
 /// What `std` itself defines and reaches nothing. The rest of it is the operating system
 /// or may be, so a new way to read a clock or a file is refused without anyone naming
 /// it. What another crate reaches is `structure_harness_reach`'s, since a row lists those.
-const PURE_STD: &[&str] = &["std::process::ExitCode", "std::process::Termination"];
+pub const PURE_STD: &[&str] = &["std::process::ExitCode", "std::process::Termination"];
 /// What decides in hash order, which the sample folders may do on purpose: a sample there
 /// can plant it, to show the same seed giving two traces.
 const HASH_ORDER: &[&str] = &["std::collections::hash", "std::hash::random"];
 /// The processor's counter and random numbers, the one world `core` holds.
-const CORE_WORLD: &str = "core::core_arch";
+pub const CORE_WORLD: &str = "core::core_arch";
 
 rustc_session::declare_lint! {
     /// ### What it does
@@ -29,6 +32,11 @@ rustc_session::declare_lint! {
     /// ### Why this is bad
     /// Under a seeded scheduler all of those go through the scheduler. Anything else
     /// makes a run depend on the machine, and the same seed stops meaning the same run.
+    ///
+    /// A process-wide static is `std`'s, and holds for one seed's run whatever an earlier
+    /// one put there. A pure cache is no finding (`structure/pure_cache.rs`): a `OnceLock`
+    /// only ever asked `get_or_init`, by an initialiser whose every reach reads none of
+    /// those, holding what can't change once made (Sesh, decision 164 (n)).
     ///
     /// ### Limits
     /// A lint reads the crate it compiles. What a dependency does inside a function
@@ -41,11 +49,21 @@ rustc_session::declare_lint! {
     "code under a seeded scheduler reaches the world directly"
 }
 
-rustc_session::declare_lint_pass!(WorldReach => [STRUCTURE_WORLD_REACH]);
+#[derive(Default)]
+pub struct WorldReach {
+    /// This crate's pure caches.
+    caches: PureCaches,
+    /// What a `use` names of a cache's cell, said only if one of its lines no pure cache holds is said too.
+    uses: Vec<(HirId, Span, String)>,
+    /// Whether a line of a cache's cell was said that no pure cache holds.
+    cell_said: bool,
+}
+
+rustc_session::impl_lint_pass!(WorldReach => [STRUCTURE_WORLD_REACH]);
 
 impl WorldReach {
     /// Report `definition` if it reaches the world.
-    fn check(cx: &LateContext<'_>, definition: DefId, hir_id: HirId, span: Span) {
+    fn check(&mut self, cx: &LateContext<'_>, definition: DefId, hir_id: HirId, span: Span) {
         let Some(this_crate_may) = may_reach_of_the_world() else {
             return;
         };
@@ -56,8 +74,23 @@ impl WorldReach {
         if reaches && !planted && !in_list(this_crate_may) {
             let message =
                 format!("reaches `{real}`, and only the seeded scheduler may reach the world");
+            if of_the_cell(&real) {
+                if self.caches.hold(hir_id) {
+                    return;
+                }
+                if is_a_use(cx, hir_id) {
+                    self.uses.push((hir_id, span, message));
+                    return;
+                }
+                self.cell_said = true;
+            }
             report(cx, STRUCTURE_WORLD_REACH, hir_id, span, message);
         }
+    }
+
+    /// Whether a value at this place is a pure cache's cell, as its static or its `get_or_init` holds it.
+    fn held_by_a_cache(&self, cx: &LateContext<'_>, definition: DefId, hir_id: HirId) -> bool {
+        self.caches.hold(hir_id) && of_the_cell(&real_path(cx, definition))
     }
 
     /// Report what leaves the language altogether, and names nothing a path could show.
@@ -68,11 +101,29 @@ impl WorldReach {
 }
 
 impl<'tcx> LateLintPass<'tcx> for WorldReach {
+    fn check_crate(&mut self, cx: &LateContext<'tcx>) {
+        if may_reach_of_the_world().is_some() {
+            self.caches = PureCaches::of(cx);
+        }
+    }
+
+    // A `use` of a cache's cell reaches nothing itself, and is said if any line of the cell is.
+    fn check_crate_post(&mut self, cx: &LateContext<'tcx>) {
+        if self.cell_said || self.caches.is_empty() {
+            for (hir_id, span, message) in mem::take(&mut self.uses) {
+                report(cx, STRUCTURE_WORLD_REACH, hir_id, span, message);
+            }
+        }
+    }
+
     // Every value, named or not: its type says what it holds.
     fn check_body(&mut self, cx: &LateContext<'tcx>, _: &Body<'tcx>) {
         if may_reach_of_the_world().is_some() {
-            for (definition, hir_id, span) in held_in_body(cx) {
-                Self::check(cx, definition, hir_id, span);
+            let held = held_in_body(cx, |definition, hir_id| {
+                self.held_by_a_cache(cx, definition, hir_id)
+            });
+            for (definition, hir_id, span) in held {
+                self.check(cx, definition, hir_id, span);
             }
         }
     }
@@ -83,7 +134,7 @@ impl<'tcx> LateLintPass<'tcx> for WorldReach {
             return;
         }
         if let Some(definition) = resolved(cx, expr) {
-            Self::check(cx, definition, expr.hir_id, expr.span);
+            self.check(cx, definition, expr.hir_id, expr.span);
         }
         if matches!(expr.kind, ExprKind::InlineAsm(_)) {
             Self::check_outside_the_language(cx, expr.hir_id, expr.span);
@@ -103,7 +154,12 @@ impl<'tcx> LateLintPass<'tcx> for WorldReach {
     // Every path written: in a `use`, a type or a bound.
     fn check_path(&mut self, cx: &LateContext<'tcx>, path: &Path<'tcx>, hir_id: HirId) {
         for definition in named_by_path(cx, path) {
-            Self::check(cx, definition, hir_id, path.span);
+            self.check(cx, definition, hir_id, path.span);
         }
     }
+}
+
+/// Whether this place is a `use`.
+fn is_a_use(cx: &LateContext<'_>, hir_id: HirId) -> bool {
+    matches!(cx.tcx.hir_node(hir_id), Node::Item(item) if matches!(item.kind, ItemKind::Use(..)))
 }

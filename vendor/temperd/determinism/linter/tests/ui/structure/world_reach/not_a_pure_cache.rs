@@ -1,0 +1,148 @@
+//@ compile-flags: --crate-type=lib -Dstructure
+//@ rustc-env: CARGO_PKG_NAME=temper-scenarios
+//@ aux-build: ../auxiliary/temper_sim.rs
+//@ aux-build: ../auxiliary/temperd_dst.rs
+//
+// A static whose initialiser can reach a clock, a file, the network, randomness or input keeps what the first seed's
+// run read for every later run in the process, so it stays a finding however far from the static the reading is: the
+// simulator's world and a program's arguments too, which a scenario may read and a cache may not. So does a static
+// whose value can change once made, one set anywhere but by its initialiser, and one whose initialiser takes a value
+// from whoever asks first.
+#![allow(determinism)]
+
+use std::sync::OnceLock;
+//~^ ERROR: reaches `std::sync::once_lock::OnceLock`
+
+fn stamped() -> String {
+    format!("{:?}", std::time::Instant::now())
+    //~^ ERROR: reaches `std::time::Instant`
+    //~| ERROR: reaches `std::time::Instant::now`
+    //~| ERROR: reaches `std::time::Instant`
+}
+
+/// A clock, a call away.
+pub fn a_clock() -> &'static str {
+    static HELD: OnceLock<String> = OnceLock::new();
+    //~^ ERROR: reaches `std::sync::once_lock::OnceLock`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock::new`
+    HELD.get_or_init(|| stamped())
+    //~^ ERROR: reaches `std::sync::once_lock::OnceLock::get_or_init`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock`
+}
+
+/// A file.
+pub fn a_file() -> &'static str {
+    static HELD: OnceLock<String> = OnceLock::new();
+    //~^ ERROR: reaches `std::sync::once_lock::OnceLock`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock::new`
+    HELD.get_or_init(|| std::fs::read_to_string("spec.qnt").unwrap_or_default())
+    //~^ ERROR: reaches `std::sync::once_lock::OnceLock::get_or_init`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock`
+    //~| ERROR: reaches `std::fs::read_to_string`
+    //~| ERROR: reaches `std::io::error::Error`
+}
+
+/// The network.
+pub fn the_network() -> &'static bool {
+    static HELD: OnceLock<bool> = OnceLock::new();
+    //~^ ERROR: reaches `std::sync::once_lock::OnceLock`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock::new`
+    HELD.get_or_init(|| std::net::UdpSocket::bind("127.0.0.1:0").is_ok())
+    //~^ ERROR: reaches `std::sync::once_lock::OnceLock::get_or_init`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock`
+    //~| ERROR: reaches `std::net::udp::UdpSocket::bind`
+    //~| ERROR: reaches `std::net::udp::UdpSocket`
+    //~| ERROR: reaches `std::net::udp::UdpSocket`
+    //~| ERROR: reaches `std::io::error::Error`
+}
+
+/// Randomness, in a map's hash order.
+pub fn randomness() -> &'static Vec<u8> {
+    static HELD: OnceLock<Vec<u8>> = OnceLock::new();
+    //~^ ERROR: reaches `std::sync::once_lock::OnceLock`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock::new`
+    HELD.get_or_init(|| std::collections::HashMap::<u8, ()>::from([(1, ()), (2, ())]).into_keys().collect())
+    //~^ ERROR: reaches `std::sync::once_lock::OnceLock::get_or_init`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock`
+    //~| ERROR: reaches `std::collections::hash::map::HashMap`
+    //~| ERROR: reaches `std::collections::hash::map::HashMap`
+    //~| ERROR: reaches `std::hash::random::RandomState`
+    //~| ERROR: reaches `std::collections::hash::map::IntoKeys`
+    //~| ERROR: reaches `std::collections::hash::map::HashMap::into_keys`
+}
+
+/// Input: the program's arguments, which a scenario may read and a cache may not.
+pub fn input() -> &'static Vec<String> {
+    static HELD: OnceLock<Vec<String>> = OnceLock::new();
+    //~^ ERROR: reaches `std::sync::once_lock::OnceLock`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock::new`
+    HELD.get_or_init(|| std::env::args().collect())
+    //~^ ERROR: reaches `std::sync::once_lock::OnceLock::get_or_init`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock`
+}
+
+/// The simulator's seeded world, which a scenario may reach and a cache may not.
+pub fn the_simulator() -> &'static () {
+    static HELD: OnceLock<()> = OnceLock::new();
+    //~^ ERROR: reaches `std::sync::once_lock::OnceLock`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock::new`
+    HELD.get_or_init(temper_sim::run)
+    //~^ ERROR: reaches `std::sync::once_lock::OnceLock::get_or_init`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock`
+}
+
+/// A value that can change once made: a count every run adds to.
+pub fn a_count() -> u64 {
+    static HELD: OnceLock<std::sync::atomic::AtomicU64> = OnceLock::new();
+    //~^ ERROR: reaches `std::sync::once_lock::OnceLock`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock::new`
+    let count = HELD.get_or_init(|| std::sync::atomic::AtomicU64::new(0));
+    //~^ ERROR: reaches `std::sync::once_lock::OnceLock::get_or_init`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock`
+    count.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Set by whoever asks first, not by its initialiser.
+static FIRST: OnceLock<u64> = OnceLock::new();
+//~^ ERROR: reaches `std::sync::once_lock::OnceLock`
+//~| ERROR: reaches `std::sync::once_lock::OnceLock`
+//~| ERROR: reaches `std::sync::once_lock::OnceLock`
+//~| ERROR: reaches `std::sync::once_lock::OnceLock::new`
+
+pub fn first() -> u64 {
+    *FIRST.get_or_init(|| 7)
+    //~^ ERROR: reaches `std::sync::once_lock::OnceLock::get_or_init`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock`
+}
+
+pub fn set_first(seed: u64) -> bool {
+    FIRST.set(seed).is_ok()
+    //~^ ERROR: reaches `std::sync::once_lock::OnceLock::set`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock`
+}
+
+/// An initialiser that takes the first caller's seed, and gives it to every later one.
+pub fn by_seed(seed: u64) -> u64 {
+    static HELD: OnceLock<u64> = OnceLock::new();
+    //~^ ERROR: reaches `std::sync::once_lock::OnceLock`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock::new`
+    *HELD.get_or_init(|| seed)
+    //~^ ERROR: reaches `std::sync::once_lock::OnceLock::get_or_init`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock`
+}
