@@ -8,7 +8,8 @@
 # record type, which clause of the strand definition it fails and the converter or initial value that would fix it
 # (S-EVOLVE-13), while the app keeps serving the version before it. So are a version with a move off a status the one
 # it replaces left final, a version whose evidence is another version's files and one given no evidence: none is ever
-# admitted. A version admitted over the first, proposed while the second is served, and one admitted as a first version,
+# admitted; one with two concerns is refused with "split it" (S-EVOLVE-07). A version admitted over the first, proposed
+# while the second is served, and one admitted as a first version,
 # naming no parent, are refused at their route, `new_version_not_checked_yet`, since each verdict is over another version.
 # The bucket is docker's SeaweedFS, pinned by its digest, so a machine this runs on needs docker and that image or a way
 # to pull it. Exit 1 means a promise is broken, and exit 2 means this could not run.
@@ -103,7 +104,7 @@ case "$told" in
 "admission: refused "*) ;;
 *) wrong "admission did not refuse a version whose stored note would strand: ${told:0:300}" ;;
 esac
-for words in "Note's tag" "would not be of its type" "give the field an initial value, or add a converter on Note"; do
+for words in "Note's tag" "would not be of its type" "give the field an initial value, or add a converter on Note" "this version is not additive: the action write changes"; do
     grep -qF -- "$words" <<<"$told" || wrong "the stranding version's refusal does not say \"$words\": ${told:0:400}"
 done
 refused=$(answer_to "$deploys" 3)
@@ -152,6 +153,13 @@ case "$(answer_to "$deploys" 7)" in
 esac
 grep -qxF "\$ the status after the version off a final status names ${second_hash:-none}" "$printed" ||
     wrong "after the version off a final status was refused, the app does not serve the additive version"
+
+# Two concerns in one version: refused, "split it", naming each group.
+told=$(admission_of notes-split.input)
+case "$told" in
+"admission: refused "*"split it: [the action sign, policy statement 5] [policy statement 6]"*) ;;
+*) wrong "admission did not refuse two concerns with \"split it\", naming each: ${told:0:400}" ;;
+esac
 
 # The same additive version admitted as a first version, compared with nothing: not this proposal's verdict.
 case "$(answer_to "$deploys" 8)" in

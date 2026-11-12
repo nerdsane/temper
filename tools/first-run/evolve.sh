@@ -42,7 +42,7 @@ umask 022
 # ---- the author's tool: each later version's marked part, by the real generator ----
 rustc --edition 2024 -o "$base/fill" -L "dependency=$built/deps" --extern "temper_check=$built/libtemper_check.rlib" \
     --extern "temper_ir=$built/libtemper_ir.rlib" "$root/checks/authoring-pilot/fill.rs" || exit 1
-for later in notes-signed notes-tagged notes-reopened; do
+for later in notes-signed notes-tagged notes-reopened notes-split; do
     "$base/fill" "$root/docs/first-run/$later.qnt" "$base/out/$later.qnt" "$base/out/$later.read" || exit 1
     echo "\$ fill docs/first-run/$later.qnt  # the loader read: $(cat "$base/out/$later.read")"
 done
@@ -192,6 +192,11 @@ admit notes-reopened.input "$base/out/reopened.input"
 call ann POST "/apps/$app/bundles" "$base/out/reopened.bundle"
 call platform GET "/status/$app"
 echo "\$ the status after the version off a final status names $(said bundle)"
+
+# ---- two concerns in one version over the first: refused, "split it" ----
+bundle_of "$base/out/split.bundle" parent "$over_first" spec.qnt "$base/out/notes-split.qnt"
+bundle_of "$base/out/split.input" parent "$over_first" parent/spec.qnt "$first" spec.qnt "$base/out/notes-split.qnt"
+admit notes-split.input "$base/out/split.input"
 
 # ---- the additive version as a first version, naming no parent: compared with nothing, refused at its route ----
 admit notes-signed-unparented.qnt "$base/out/notes-signed-unparented.qnt"

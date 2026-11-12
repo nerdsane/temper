@@ -21,6 +21,7 @@ use temper_ir::kinds::action::{Action, Effect, FollowOn, Sources, Target};
 use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::module::ModuleContract;
 use temper_ir::kinds::policy::{Decision, ReadFields, What, Who};
+use temper_ir::kinds::record::{Field, Record};
 use temper_ir::kinds::timer::TimerWhen;
 use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, DepthLeft, RECURSION};
 use temper_ir::values::{Name, Value};
@@ -773,7 +774,7 @@ fn not_additive(old: &App, new: &App) -> Vec<String> {
             continue;
         };
         for field in &was.fields {
-            if now.field(&field.name) != Some(field) {
+            if !kept(field, (was, now)) {
                 let (record, field) = (was.name.as_str(), field.name.as_str());
                 taken.push(format!(
                     "{record}'s field {field} changes or is removed: its type, marks and initial value stay as they were"
@@ -851,6 +852,27 @@ fn not_additive(old: &App, new: &App) -> Vec<String> {
         taken.push("its limits change".to_string());
     }
     taken
+}
+
+/// Is this field of the old type kept whole in the new one? Its status field may gain statuses, as an additive version
+/// may, and keeps every one it had with its payload; anything else of a field stays exactly as it was.
+fn kept(field: &Field, (was, now): (&Record, &Record)) -> bool {
+    let Some(kept) = now.field(&field.name) else {
+        return false;
+    };
+    if field.name != was.status {
+        return field == kept;
+    }
+    let had = was.statuses().into_iter().flat_map(|statuses| statuses.iter());
+    let has = now.statuses();
+    let statuses_kept = had
+        .into_iter()
+        .all(|(status, payload)| has.and_then(|has| has.get(status)) == Some(payload));
+    let rest = Field {
+        ty: kept.ty.clone(),
+        ..field.clone()
+    };
+    statuses_kept && has.is_some() && rest == *kept
 }
 
 /// The same action in both versions, but for its one sentence, which no rule reads.
