@@ -298,3 +298,12 @@ Each line says what it said and why, as far as that is known:
 
 - `a_nodes_door_asks_policy_first` seeds 7: "a first move a person may make heard Some(Committed { receip". Cause: under faults in waits (F: reproduce and triage).
 - `a_stranger_hears_one_answer_to_a_move` seeds 1: "c680 was asked and ended in Some(NotAnswered { node: 1, call". Cause: under faults in waits (F: reproduce and triage).
+
+## Frozen reds of owners out, step 3b and C1 (decision 191 (l), (p) B1, C1 and D; owners-kernel, about 10:47 pm, 11 Nov)
+
+Run by `temper-v2 dst all --seeds 1` on ws-8 at work/kernel-owners-door d3a6351e5 and at main's code 41ae3bb30 (main 6f1cf1040 with only checks/44-vault-runs and docs/first-run/vault.qnt taken from the joint branch). Under decision 191 (p) D they are recorded as frozen reds and their files are not edited. Owner: none to fix (frozen); D deletes them once the suite covers S-POLICY-09, S-LOG-11 and S-EVOLVE-01.
+
+Red on main already and red another way at the tip, main's words then the tip's, each cut at 120 characters:
+
+- `a_role_given_lets_its_first_move_through` seeds 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19: main "transition 298: Zoe holds the filer role, and her File on filed-814 at the door was told Refused { reason: NoSuchRecord "; tip "transition 181: the owner gave Zoe the role, and the control actor said Refused { reason: PolicyRefused }". Why: who may give or take a grant is the policy of the version the pointer names since step 3b (S-POLICY-09); this bundle permits no one, so the owner's give is refused.
+- `an_owners_agent_does_all_an_owner_does` seeds 0,1,2: main "transition 187: no log of t00000000000000000000000000000009-a0000000000000000000000000000005c-control to read: Some(Ok(N"; tip "transition 180: giving Zoe the filer role, by agent-of-olga acting for olga, must commit, and the control actor said Ref". Why: who may give or take a grant is the policy of the version the pointer names since step 3b (S-POLICY-09); this bundle permits no one, so the owner's give is refused.

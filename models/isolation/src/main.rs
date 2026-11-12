@@ -59,7 +59,7 @@ fn a_re_pointed_alias_takes_a_message_to_a_same_numbered_order() -> bool {
             who: bob,
             token: None,
             tenant: 0,
-            named_owner: None,
+            named_person: None,
         },
         call(c, Op::Deploy { target: Some(b) }),
         call(c, Op::Create { id: 1, code: 0 }),
