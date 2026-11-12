@@ -145,8 +145,12 @@ expect 403 "a person's write before the app serves any bundle"
 width() { printf '%32s' "$1" | tr ' ' 0; }
 PATH=$tools "$built/temper-admission" --bundle "$root/docs/first-run/vault.qnt" \
     --store "$work/stores/t$(width "$tenant")-a$(width "$app")-" >"$work/out/admission" 2>&1
-grep -q '^admission: admitted ' "$work/out/admission" ||
-    { echo "vault-runs: admission did not admit the bundle, so this can't run"; tail -n 20 "$work/out/admission"; exit 2; }
+# A promise already broken stays exit 1 when admission then keeps the rest from running.
+grep -q '^admission: admitted ' "$work/out/admission" || {
+    echo "vault-runs: admission did not admit the bundle, so the rest can't run"; tail -n 20 "$work/out/admission"
+    [ "$broken" = 0 ] || exit 1
+    exit 2
+}
 call ann "/apps/$app/bundles" "$root/docs/first-run/vault.qnt"
 expect 200 "the maker's first bundle"
 deployed=$(sed -n 's/.*"position":\([0-9]*\).*/\1/p' "$work/out/said")
