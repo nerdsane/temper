@@ -604,8 +604,9 @@ impl Run {
         Ok(())
     }
 
-    /// One request of the install path, by its tries at a node's front under its key (`at_a_door`), and what it made if
-    /// it went through: then it is done, and what comes next of the install path is to be sent. Says whether it went.
+    /// One request of the install path, by its tries at a node's front under its key (`at_a_door_refused_only_as`), and
+    /// what it made if it went through: then it is done, and what comes next of the install path is to be sent. Says
+    /// whether it went.
     fn install(&mut self, at: usize) -> Result<bool, Failure> {
         let Some(Pending { is, key }) = self.pending.get(at).cloned() else {
             return Ok(false);
