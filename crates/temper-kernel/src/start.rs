@@ -675,8 +675,9 @@ impl Txn for NothingStored {
     fn list(&mut self, _prefix: &[u8], _start: &[u8], _most: usize) -> Result<Vec<Row>, MachineError> {
         Ok(Vec::new())
     }
-    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) {
+    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) -> Result<(), MachineError> {
         self.wrote = true;
+        Ok(())
     }
     fn set_timer(&mut self, _name: &str, _deadline: u64, _payload: &[u8], _retries: u32) -> Result<(), MachineError> {
         self.wrote = true;
