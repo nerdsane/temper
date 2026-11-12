@@ -63,7 +63,7 @@ Sesh, 9 November: "formal model then to deterministic simulator it gets like run
 A piece is done when it has all three: a small model of it passes, it runs in the simulator on its real path, and an agent has used it from outside as a person or agent would, with what they saw in `docs/used-as-a-user/`. Until then it's in `docs/NOT-WIRED.md`, and that row names who owes the rest. A caller added only so that something is called doesn't count.
 ## What counts
 
-`temper-v2 status` computes one row per SPEC ID from git and the results at main's last green gate; `status --json` is the same as data. No report moves it. A row is met only under the rule in `docs/VERIFICATION.md`. `promises/ids.txt` and `promises/routes.txt` are generated from SPEC with `temper-v2 ids` and `temper-v2 ids --routes`, `promises/must-have.txt` lists the must-have IDs, `promises/extra.txt` lists rows SPEC does not hold yet, and `promises/held.txt` lists rows that can't count yet and why.
+`temper-v2 status` computes one row per SPEC ID from git and each check's newest result on main's line at or before its tip, a pass counting only while nothing it reads has changed since; `status --json` is the same as data. No report moves it. A row is met only under the rule in `docs/VERIFICATION.md`. `promises/ids.txt` and `promises/routes.txt` are generated from SPEC with `temper-v2 ids` and `temper-v2 ids --routes`, `promises/must-have.txt` lists the must-have IDs, `promises/extra.txt` lists rows SPEC does not hold yet, and `promises/held.txt` lists rows that can't count yet and why.
 
 - **Covers lines.** A check says what it covers in its own text: a script in `checks/`, a scenario in its source file under `scenarios/`, which the scenarios binary must compile. `covers = ["S-COMMIT-01"]`, in a comment or not, with `route = "dst"` on that line or within two lines of it, and a blank line before the next declaration. The route is proven, runtime, dst, qa, structure or budget, and only a check by the route SPEC gives the ID can meet its row. A covers line anywhere else fails the gate. So does a check with none, and a check that names an ID but never ran counts for nothing.
 - **Which check.** A dst check is a scenario, and any other route is a script in `checks/`. A script's name is its file name. A scenario's is one plain word: `check = "<name>"` beside the covers line, or else the file's stem. `temper-scenarios --list` and the covers lines under `scenarios/` must name the same scenarios.
@@ -85,7 +85,7 @@ Work goes straight to main in small pushes, from a checkout of your own. There a
 3. `git push origin HEAD:main`. If main moved, go back to step 1.
 
 - **Push whenever something works.** Commit red, then green, and push them together. Never push a scenario that fails.
-- **Don't run the whole `temper-v2 check` or `plant all`.** The background checks run them on main. Only a green gate counts a promise as met. If it goes red, the lead tells whoever broke it, and they fix it on main.
+- **Don't run the whole `temper-v2 check` or `plant all`.** The background checks run them on main. A promise counts as met on each check's newest answer on main's line, and on a pass only while nothing it reads has changed since. If a check goes red, the lead tells whoever broke it, and they fix it on main.
 - **Never loosen a check.** Don't remove or weaken a check, scenario or plant, and don't raise a budget, without Sesh's words. If you think one is wrong, return blocked and say why.
 
 ## Working rules

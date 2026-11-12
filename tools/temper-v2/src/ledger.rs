@@ -1,4 +1,4 @@
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::env;
 use std::fs;
@@ -12,7 +12,7 @@ use crate::source::{attributes, is_plain_name, scan, source_files};
 use crate::structure;
 use crate::{
     Record, Result, all_records, cargo, check_scripts, git, git_opt, git_paths, git_raw, is_ancestor, is_executable,
-    repo_root,
+    kept, repo_root, stale_by, starts_otherwise,
 };
 
 pub const ROUTES: [&str; 6] = ["proven", "runtime", "dst", "qa", "structure", "budget"];
@@ -466,6 +466,8 @@ pub fn check_cmd() -> Result<bool> {
     }
     let red_cases = red_cases()?;
     broken.extend(red_cases.broken.iter().cloned());
+    let (answer_cases, broken_answers) = answer_cases()?;
+    broken.extend(broken_answers);
     let (sample_cases, broken_sample) = dst::sample_cases()?;
     broken.extend(broken_sample);
     let (suite_cases, broken_suite) = suite_cases();
@@ -486,10 +488,10 @@ pub fn check_cmd() -> Result<bool> {
     }
     if broken.is_empty() {
         println!(
-            "ledger-check: ok ({} IDs, {} covers lines, {} cases of the rules of red, {sample_cases} of a sample, \
-             {suite_cases} of the suite's invariants, {plant_cases} of the plant runner's, {invariant_cases} of dst's \
-             lists, {list_cases} of push's lists, {approval_cases} of push's approvals, {touched_cases} of check's \
-             touched-by)",
+            "ledger-check: ok ({} IDs, {} covers lines, {} cases of the rules of red, {answer_cases} of how answers \
+             count, {sample_cases} of a sample, {suite_cases} of the suite's invariants, {plant_cases} of the plant \
+             runner's, {invariant_cases} of dst's lists, {list_cases} of push's lists, {approval_cases} of push's \
+             approvals, {touched_cases} of check's touched-by)",
             ids.len(),
             decls.len(),
             red_cases.ran
@@ -904,8 +906,8 @@ impl Drop for RedCases {
 }
 
 impl RedCases {
-    fn new() -> Result<RedCases> {
-        let root = env::temp_dir().join(format!("temper-v2-red-cases-{}", std::process::id()));
+    fn new(name: &str) -> Result<RedCases> {
+        let root = env::temp_dir().join(format!("temper-v2-{name}-{}", std::process::id()));
         fs::remove_dir_all(&root).ok();
         fs::create_dir_all(&root).map_err(|e| e.to_string())?;
         git(&root, &["init", "--quiet"])?;
@@ -913,11 +915,13 @@ impl RedCases {
             history: History {
                 root,
                 commits: Vec::new(),
-                gates: HashMap::new(),
+                line: Vec::new(),
+                records: HashMap::new(),
                 dst: HashMap::new(),
-                plants: Vec::new(),
+                plants: HashMap::new(),
                 seeds_needed: 1,
                 twice_first: None,
+                stale: RefCell::new(HashMap::new()),
             },
             made: 0,
             ran: 0,
@@ -986,19 +990,19 @@ impl RedCases {
         Ok(green)
     }
 
-    fn expect(&mut self, what: &str, counts: bool) -> Result<()> {
+    fn at_tip(&mut self) -> Result<()> {
         let root = &self.history.root;
         let tip = git(root, &["rev-parse", "HEAD"])?;
         let commits = git(root, &["rev-list", &tip])?;
         self.history.commits = commits.lines().map(str::to_string).collect();
-        let record = Record {
-            commit: tip.clone(),
-            time: 0,
-            ok: true,
-            gate: true,
-            checks: Vec::new(),
-        };
-        self.history.gates = HashMap::from([(tip, record)]);
+        let line = git(root, &["rev-list", "--first-parent", &tip])?;
+        self.history.line = line.lines().map(str::to_string).collect();
+        self.ran = self.ran.saturating_add(1);
+        Ok(())
+    }
+
+    fn scenario_at_tip(&mut self) -> Result<Covering> {
+        self.at_tip()?;
         let decl = Decl {
             file: OWN_FILE.to_string(),
             check: "it".to_string(),
@@ -1007,8 +1011,11 @@ impl RedCases {
             invariant: None,
             owner: None,
         };
-        self.ran = self.ran.saturating_add(1);
-        let covering = self.history.scenario(&decl);
+        Ok(self.history.scenario(&decl))
+    }
+
+    fn expect(&mut self, what: &str, counts: bool) -> Result<()> {
+        let covering = self.scenario_at_tip()?;
         if covering.counts != counts {
             let verdict = if counts {
                 "must count, and did not"
@@ -1019,6 +1026,65 @@ impl RedCases {
                 .push(format!("the rules of red: when {what}, the scenario {verdict}"));
         }
         self.covering = Some(covering);
+        Ok(())
+    }
+
+    fn answered(&mut self, commit: &str, check: &str, ok: bool) {
+        let records = self.history.records.entry(commit.to_string()).or_default();
+        records.push(Record {
+            commit: commit.to_string(),
+            time: 0,
+            ok,
+            checks: vec![(check.to_string(), ok, 0.0)],
+        });
+    }
+
+    fn verdict(&mut self, commit: &str, verdict: &str) {
+        let lines = self.history.plants.entry(commit.to_string()).or_default();
+        lines.extend(PlantLine::parse(&format!("S-X-01/a-bug 49-reads {verdict} 0 0")));
+    }
+
+    fn expect_answer(&mut self, what: &str, (counts, stale): (bool, bool), wanted: (bool, bool)) {
+        if (counts, stale) != wanted {
+            self.broken.push(format!(
+                "how answers count: when {what}, it counts: {counts}, and is stale: {stale}; it must be {wanted:?}"
+            ));
+        }
+    }
+
+    fn expect_check(&mut self, what: &str, name: &str, counts: bool, stale: bool) -> Result<()> {
+        self.at_tip()?;
+        let decl = Decl {
+            file: format!("checks/{name}"),
+            check: name.to_string(),
+            route: "structure".to_string(),
+            ids: Vec::new(),
+            invariant: None,
+            owner: None,
+        };
+        let covering = self.history.script(&decl);
+        self.expect_answer(what, (covering.counts, covering.stale), (counts, stale));
+        Ok(())
+    }
+
+    fn expect_scenario(&mut self, what: &str, counts: bool, stale: bool) -> Result<()> {
+        let covering = self.scenario_at_tip()?;
+        self.expect_answer(what, (covering.counts, covering.stale), (counts, stale));
+        Ok(())
+    }
+
+    fn expect_plant(&mut self, what: &str, caught: bool, stale: bool) -> Result<()> {
+        self.at_tip()?;
+        let plant = plant::Plant {
+            id: "S-X-01".to_string(),
+            name: "a-bug".to_string(),
+            file: "plants/S-X-01/a-bug.patch".to_string(),
+            check: "49-reads".to_string(),
+            invariant: None,
+            by: None,
+        };
+        let found = self.history.plant(&plant);
+        self.expect_answer(what, (found.caught(), found.stale), (caught, stale));
         Ok(())
     }
 }
@@ -1076,8 +1142,77 @@ const SAMPLE_AT_GREEN: [SampleAtGreen; 7] = [
     ),
 ];
 
+const READ: &str = "docs/read.md";
+const UNREAD: &str = "docs/unread.md";
+const READS_ONE: &str = "#!/bin/sh\n# reads = [\"docs/read.md\"]\ntest -f docs/read.md\n";
+const NO_READS: &str = "#!/bin/sh\ntrue\n";
+const STARTED: &str = "pub(crate) const RUNNER: &str = \"1\";\npub(crate) const INHERITED: [&str; 0] = [];\n";
+const ANSWER_TREE: [(&str, &str); 7] = [
+    ("tools/temper-v2/src/main.rs", STARTED),
+    ("checks/49-reads", READS_ONE),
+    ("checks/49-no-reads", NO_READS),
+    ("checks/60-dst", NO_READS),
+    ("checks/70-plants", NO_READS),
+    (READ, WORDS),
+    (UNREAD, WORDS),
+];
+
+/// On a small history of its own: a newer answer replaces an older one, and an older pass counts only while nothing it
+/// reads has changed since.
+fn answer_cases() -> Result<(usize, Vec<String>)> {
+    let mut cases = RedCases::new("answer-cases")?;
+    cases.red(&FIRST_TREE)?;
+    cases.commit(&ANSWER_TREE)?;
+    let base = cases.builds()?;
+    cases.answered(&base, "49-reads", true);
+    cases.answered(&base, "49-no-reads", true);
+    cases.verdict(&base, "caught");
+    cases.expect_check("a check passed at main's tip", "49-reads", true, false)?;
+    cases.expect_scenario("a scenario passed at main's tip", true, false)?;
+    cases.expect_plant("a plant was caught at main's tip", true, false)?;
+
+    let unread = cases.commit(&[(UNREAD, EDITED)])?;
+    cases.expect_check("nothing a check reads changed since its pass", "49-reads", true, false)?;
+    cases.expect_scenario("nothing the scenarios are built from changed since a pass", true, false)?;
+    cases.expect_check("a check with no reads line passed before a change", "49-no-reads", false, true)?;
+    cases.expect_plant("anything changed since a catch, and 70-plants has no reads line", false, true)?;
+    cases.answered(&unread, "49-reads", false);
+    cases.ran_at(&unread, true);
+    cases.verdict(&unread, "missed");
+    cases.expect_check("a newer red replaces an older pass", "49-reads", false, false)?;
+    cases.expect_scenario("a scenario's newer red replaces an older pass", false, false)?;
+    cases.expect_plant("a newer miss replaces an older catch", false, false)?;
+    let fixed = cases.commit(&[(UNREAD, EDITED_AGAIN)])?;
+    cases.answered(&fixed, "49-reads", true);
+    cases.expect_check("a newer pass replaces an older red", "49-reads", true, false)?;
+    cases.answered(&fixed, "49-reads", false);
+    cases.expect_check("a newer record at one commit replaces an older one", "49-reads", false, false)?;
+
+    let started = STARTED.replace("\"1\"", "\"2\"");
+    let check_edited = READS_ONE.replace("-f", "-s");
+    let since = [
+        ("what a check reads changed since its pass", READ, EDITED),
+        ("the check itself changed since its pass", "checks/49-reads", check_edited.as_str()),
+        ("how a check is started changed since its pass", "tools/temper-v2/src/main.rs", started.as_str()),
+    ];
+    for (what, path, text) in since {
+        cases.back_to(&base)?;
+        cases.commit(&[(path, text)])?;
+        cases.expect_check(what, "49-reads", false, true)?;
+    }
+    for (what, path, text) in [
+        ("what the scenarios are built from changed since a pass", CODE_FILE, EDITED),
+        ("checks/60-dst changed since a pass", "checks/60-dst", WORDS),
+    ] {
+        cases.back_to(&base)?;
+        cases.commit(&[(path, text)])?;
+        cases.expect_scenario(what, false, true)?;
+    }
+    Ok((cases.ran, cases.broken.clone()))
+}
+
 fn red_cases() -> Result<RedCases> {
-    let mut cases = RedCases::new()?;
+    let mut cases = RedCases::new("red-cases")?;
     cases.red(&FIRST_TREE)?;
     let said_red = git(&cases.history.root, &["rev-parse", "HEAD"])?;
     cases.builds()?;
@@ -1382,22 +1517,24 @@ fn declares_unit_test(tokens: &[String]) -> bool {
         .any(|attribute| attribute.iter().any(|t| t == "test"))
 }
 
+/// The rows at main's tip. Each check counts by its answer, its newest result, a whole run's or a part's, at a commit
+/// on main's line at or before the tip, and a pass there only while nothing it reads has changed since (decision 197).
 pub struct Ledger {
     rows: Vec<Row>,
     must_have: (usize, usize),
     apps: (usize, usize, usize),
     all: (usize, usize),
-    green: bool,
+    main: bool,
 }
 
 impl Ledger {
-    fn no_rows(green: bool) -> Ledger {
+    fn no_rows(main: bool) -> Ledger {
         Ledger {
             rows: Vec::new(),
             must_have: (0, 0),
             apps: (0, 0, 0),
             all: (0, 0),
-            green,
+            main,
         }
     }
 }
@@ -1421,6 +1558,8 @@ struct Covering {
     failing: bool,
     counts: bool,
     last_pass: Option<String>,
+    answer: Option<String>,
+    stale: bool,
     seeds: Option<u64>,
     twice_only_on: Option<u64>,
     red: Option<String>,
@@ -1434,16 +1573,25 @@ struct PlantState {
     by: Option<String>,
     verdict: String,
     commit: Option<String>,
+    stale: bool,
+}
+
+impl PlantState {
+    fn caught(&self) -> bool {
+        self.verdict == "caught" && !self.stale
+    }
 }
 
 struct History {
     root: PathBuf,
     commits: Vec<String>,
-    gates: HashMap<String, Record>,
+    line: Vec<String>,
+    records: HashMap<String, Vec<Record>>,
     dst: HashMap<String, Vec<DstLine>>,
-    plants: Vec<PlantLine>,
+    plants: HashMap<String, Vec<PlantLine>>,
     seeds_needed: u64,
     twice_first: Option<u64>,
+    stale: RefCell<HashMap<String, bool>>,
 }
 
 fn read_lines<T>(path: &Path, parse: impl Fn(&str) -> Option<T>) -> Vec<T> {
@@ -1514,21 +1662,32 @@ impl History {
             let commit = entry.file_name().to_string_lossy().to_string();
             dst.insert(commit, read_lines(&entry.path(), DstLine::parse));
         }
-        let commits: Vec<String> = if main.is_empty() {
-            Vec::new()
-        } else {
-            git(root, &["rev-list", main])?.lines().map(str::to_string).collect()
+        let mut plants = HashMap::new();
+        for entry in fs::read_dir(state.join("plants"))
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e.ok())
+        {
+            let commit = entry.file_name().to_string_lossy().to_string();
+            plants.insert(commit, read_lines(&entry.path(), PlantLine::parse));
+        }
+        let behind = |args: &[&str]| -> Result<Vec<String>> {
+            if main.is_empty() {
+                return Ok(Vec::new());
+            }
+            Ok(git(root, args)?.lines().map(str::to_string).collect())
         };
-        let mut gates = HashMap::new();
-        for record in all_records(state).into_iter().filter(|r| r.gate) {
-            gates.insert(record.commit.clone(), record);
+        let mut records: HashMap<String, Vec<Record>> = HashMap::new();
+        for record in all_records(state) {
+            records.entry(record.commit.clone()).or_default().push(record);
         }
         Ok(History {
             root: root.to_path_buf(),
-            commits,
-            gates,
+            commits: behind(&["rev-list", main])?,
+            line: behind(&["rev-list", "--first-parent", main])?,
+            records,
             dst,
-            plants: read_lines(&state.join("plants").join(main), PlantLine::parse),
+            plants,
             seeds_needed: at_main
                 .read(root, "checks/60-dst")
                 .as_deref()
@@ -1541,26 +1700,59 @@ impl History {
                 .filter(|seeds| *seeds > 0)
                 .unwrap_or(u64::MAX),
             twice_first: at_main.read(root, "checks/60-dst").as_deref().and_then(twice_first_in),
+            stale: RefCell::new(HashMap::new()),
         })
     }
 
-    fn tip_gate(&self) -> Option<&Record> {
-        self.gates.get(self.commits.first()?)
+    /// A check's answer: the commit of its newest result on main's line at or before the tip, and whether it passed.
+    fn answer(&self, name: &str) -> Option<(&String, bool)> {
+        let said = |record: &Record| record.checks.iter().find(|c| c.0 == name).map(|c| c.1);
+        let mut line = self.line.iter();
+        line.find_map(|commit| Some((commit, self.records.get(commit)?.iter().rev().find_map(said)?)))
+    }
+
+    fn counts(&self, name: &str) -> bool {
+        self.answer(name).is_some_and(|(at, ok)| ok && !self.stale_since(name, at))
+    }
+
+    /// Whether what this check reads, as `check --touched-by` judges it at the tip, changed from `since` to the tip.
+    fn stale_since(&self, name: &str, since: &str) -> bool {
+        let Some(tip) = self.line.first().filter(|tip| *tip != since) else {
+            return false;
+        };
+        let key = format!("{name} {since} {tip}");
+        if let Some(stale) = self.stale.borrow().get(&key) {
+            return *stale;
+        }
+        let stale = match git_paths(&self.root, &["diff", "--name-only", "--no-renames", since, tip]) {
+            Ok(changed) if changed.is_empty() => false,
+            Ok(changed) => {
+                let inputs = kept::inputs(&self.root, tip, name, &self.root.join("checks").join(name));
+                stale_by(name, &inputs, &changed, starts_otherwise(&self.root, since, tip, &changed))
+            }
+            Err(_) => true,
+        };
+        self.stale.borrow_mut().insert(key, stale);
+        stale
     }
 
     fn script(&self, decl: &Decl) -> Covering {
         let passed = |record: &Record| record.checks.iter().any(|c| c.0 == decl.check && c.1);
-        let ran = self.tip_gate().is_some_and(passed);
-        let last_pass = self.commits.iter().find(|c| self.gates.get(*c).is_some_and(passed));
+        let answer = self.answer(&decl.check);
+        let ran = answer.is_some_and(|(_, ok)| ok);
+        let stale = answer.is_some_and(|(at, _)| self.stale_since(&decl.check, at));
+        let last_pass = self.line.iter().find(|c| self.records.get(*c).is_some_and(|rs| rs.iter().any(passed)));
         Covering {
             name: decl.check.clone(),
             invariant: None,
             owner: None,
             route: decl.route.clone(),
             ran,
-            failing: false,
-            counts: ran,
+            failing: answer.is_some_and(|(_, ok)| !ok),
+            counts: ran && !stale,
             last_pass: last_pass.cloned(),
+            answer: answer.map(|(at, _)| at.clone()),
+            stale,
             seeds: None,
             twice_only_on: None,
             red: None,
@@ -1576,11 +1768,17 @@ impl History {
 
     fn scenario(&self, decl: &Decl) -> Covering {
         let name = decl.check.as_str();
-        let tip = self.commits.first().filter(|_| self.tip_gate().is_some());
-        let lines = tip.and_then(|tip| self.dst.get(tip)).into_iter().flatten();
-        let at_tip: Vec<&DstLine> = lines.filter(|l| l.scenario == name).collect();
-        let ran = !at_tip.is_empty() && at_tip.iter().all(|l| l.clean());
-        let repeated = at_tip.iter().filter(|l| l.repeated_enough(self.twice_first));
+        let mut line = self.line.iter();
+        let found = line.find_map(|commit| {
+            let lines = self.dst.get(commit).into_iter().flatten();
+            let lines: Vec<&DstLine> = lines.filter(|l| l.scenario == name).collect();
+            (!lines.is_empty()).then_some((commit, lines))
+        });
+        let (answer, at_answer) = found.unzip();
+        let at_answer = at_answer.unwrap_or_default();
+        let stale = answer.is_some_and(|at| self.stale_since("60-dst", at));
+        let ran = !at_answer.is_empty() && at_answer.iter().all(|l| l.clean());
+        let repeated = at_answer.iter().filter(|l| l.repeated_enough(self.twice_first));
         let answers = repeated.max_by_key(|l| (l.seeds, l.twice));
         let seeds = answers.map(|l| l.seeds);
         let as_it_stands = |c: &String| {
@@ -1590,7 +1788,7 @@ impl History {
         };
         let mut passes = self.commits.iter().rev().filter(|c| self.passed_at(name, c));
         let green = passes.find(|c| as_it_stands(c));
-        let red = green.and_then(|green| self.red_before(name, &decl.file, green, &at_tip));
+        let red = green.and_then(|green| self.red_before(name, &decl.file, green, &at_answer));
         let shown = decl.invariant.is_some() || red.is_some();
         Covering {
             name: name.to_string(),
@@ -1598,9 +1796,11 @@ impl History {
             owner: decl.owner.clone(),
             route: decl.route.clone(),
             ran,
-            failing: !at_tip.is_empty() && !ran,
-            counts: ran && shown && seeds.is_some_and(|n| n >= self.seeds_needed),
+            failing: !at_answer.is_empty() && !ran,
+            counts: ran && !stale && shown && seeds.is_some_and(|n| n >= self.seeds_needed),
             last_pass: self.commits.iter().find(|c| self.passed_at(name, c)).cloned(),
+            answer: answer.cloned(),
+            stale,
             seeds,
             twice_only_on: answers.filter(|l| !l.twice).map(|l| l.repeated),
             red,
@@ -1608,13 +1808,13 @@ impl History {
         }
     }
 
-    fn red_before(&self, name: &str, file: &str, green: &str, at_tip: &[&DstLine]) -> Option<String> {
+    fn red_before(&self, name: &str, file: &str, green: &str, at_answer: &[&DstLine]) -> Option<String> {
         let tip = self.commits.first()?;
         let parent = git_opt(&self.root, &["rev-parse", "--verify", "--quiet", &format!("{green}^")])?;
         let lines = red_lines(&self.root, &Tree::At(parent));
         let reds = lines.iter().filter_map(|line| parse_red(line));
         let reds = reds.map(|red| red.with_full_commit(&self.root));
-        let passes_now = |seed: u64| at_tip.iter().any(|l| l.clean() && l.ran(seed));
+        let passes_now = |seed: u64| at_answer.iter().any(|l| l.clean() && l.ran(seed));
         let mut reds = reds.filter(|red| red.scenario == name && self.seen_failing(red) && passes_now(red.seed));
         reds.find_map(|red| {
             let before = red.commit != green && is_ancestor(&self.root, &red.commit, green);
@@ -1731,15 +1931,17 @@ impl History {
 
     fn plant(&self, plant: &plant::Plant) -> PlantState {
         let key = format!("{}/{}", plant.id, plant.name);
-        let verdicts = self.plants.iter().rev().filter(|_| self.tip_gate().is_some());
-        let found = verdicts.into_iter().find(|l| l.key == key && l.check == plant.check);
+        let is_it = |l: &&PlantLine| l.key == key && l.check == plant.check;
+        let mut line = self.line.iter();
+        let found = line.find_map(|commit| Some((commit, self.plants.get(commit)?.iter().rev().find(is_it)?)));
         PlantState {
             name: plant.name.clone(),
             check: plant.check.clone(),
             invariant: plant.invariant.clone(),
             by: plant.by.clone(),
-            verdict: found.map_or("not run".to_string(), |line| line.verdict.clone()),
-            commit: found.and(self.commits.first().cloned()),
+            verdict: found.map_or("not run".to_string(), |(_, line)| line.verdict.clone()),
+            commit: found.map(|(commit, _)| commit.clone()),
+            stale: found.is_some_and(|(commit, _)| self.stale_since("70-plants", commit)),
         }
     }
 }
@@ -1754,6 +1956,8 @@ fn suite_cases() -> (usize, Vec<String>) {
         failing: false,
         counts,
         last_pass: None,
+        answer: None,
+        stale: false,
         seeds: None,
         twice_only_on: None,
         red: None,
@@ -1766,6 +1970,7 @@ fn suite_cases() -> (usize, Vec<String>) {
         by: by.map(str::to_string),
         verdict: verdict.to_string(),
         commit: None,
+        stale: false,
     };
     let it = Some("one_holder_at_a_position");
     let other = Some("a_log_has_no_gap");
@@ -1849,7 +2054,7 @@ fn counts_for(check: &Covering, plants: &[PlantState]) -> bool {
             && check.owner.is_some()
             && p.by != check.owner
     };
-    check.counts && (check.invariant.is_none() || plants.iter().filter(against).any(|p| p.verdict == "caught"))
+    check.counts && (check.invariant.is_none() || plants.iter().filter(against).any(PlantState::caught))
 }
 
 pub fn compute(root: &Path, state: &Path, main: &str) -> Result<Ledger> {
@@ -1889,7 +2094,7 @@ pub fn compute(root: &Path, state: &Path, main: &str) -> Result<Ledger> {
         }
         let by_route = |c: &&Covering| c.route == route && c.counts;
         let caught = |p: &PlantState| {
-            p.verdict == "caught"
+            p.caught()
                 && checks
                     .iter()
                     .filter(by_route)
@@ -1909,12 +2114,7 @@ pub fn compute(root: &Path, state: &Path, main: &str) -> Result<Ledger> {
     }
 
     let apps = list_lines(&tree.read(root, "promises/apps.txt").unwrap_or_default());
-    let passed = |prefix: &str, app: &String| {
-        let name = format!("{prefix}-{app}");
-        on_main
-            .tip_gate()
-            .is_some_and(|r| r.checks.iter().any(|c| c.0 == name && c.1))
-    };
+    let passed = |prefix: &str, app: &String| on_main.counts(&format!("{prefix}-{app}"));
     let admitted = apps.iter().filter(|app| passed("admit", app)).count();
     let parity = apps.iter().filter(|app| passed("parity", app)).count();
     let must_met = rows.iter().filter(|r| r.must_have && r.met).count();
@@ -1923,13 +2123,21 @@ pub fn compute(root: &Path, state: &Path, main: &str) -> Result<Ledger> {
         must_have: (must_met, must_have.len()),
         apps: (admitted, parity, apps.len()),
         all: (met, rows.len()),
-        green: true,
+        main: true,
         rows,
     })
 }
 
 fn short(commit: &str) -> &str {
     commit.get(..12).unwrap_or(commit)
+}
+
+fn answered(commit: Option<&str>, stale: bool) -> String {
+    match commit {
+        Some(commit) if stale => format!(", stale since {}", short(commit)),
+        Some(commit) => format!(" at {}", short(commit)),
+        None => String::new(),
+    }
 }
 
 impl Ledger {
@@ -1950,12 +2158,12 @@ impl Ledger {
         println!("  3. all promises met: {met} of {all}");
         let mut checks = self.rows.iter().flat_map(|row| &row.checks);
         if checks.any(|check| check.twice_only_on.is_some()) {
-            println!("  at this gate each dst seed ran once and only a sample ran twice, not every seed twice");
+            println!("  in these answers each dst seed ran once and only a sample ran twice, not every seed twice");
         }
-        if !self.green {
-            println!("no gate has been green on main yet, so no row counts");
+        if !self.main {
+            println!("there is no main yet, so no row counts");
         } else if self.rows.is_empty() {
-            println!("the last green gate's tree has no promises/ids.txt, so there are no rows");
+            println!("main's tip has no promises/ids.txt, so there are no rows");
         }
         println!("rows with a check or a plant:");
         for row in self
@@ -1977,9 +2185,10 @@ impl Ledger {
                 let mut line = format!("    {}{of} [{}]", check.name, check.route);
                 line.push_str(match (check.ran, check.failing) {
                     (true, _) => " ran",
-                    (_, true) => " red at the gate",
-                    _ => " no result at the gate",
+                    (_, true) => " red",
+                    _ => " no answer",
                 });
+                line.push_str(&answered(check.answer.as_deref(), check.stale));
                 if let Some(commit) = &check.last_pass {
                     line.push_str(&format!(", last pass {}", short(commit)));
                 }
@@ -2005,10 +2214,7 @@ impl Ledger {
                 println!("{line}");
             }
             for plant in &row.plants {
-                let at = plant
-                    .commit
-                    .as_deref()
-                    .map_or(String::new(), |c| format!(" at {}", short(c)));
+                let at = answered(plant.commit.as_deref(), plant.stale);
                 let of = plant
                     .invariant
                     .as_ref()
@@ -2039,13 +2245,15 @@ impl Ledger {
                     .iter()
                     .map(|c| {
                         format!(
-                            "{{\"check\":{},\"invariant\":{},\"route\":{},\"ran\":{},\"failing\":{},\"counts\":{},\"last_pass\":{},\"seeds\":{},\"twice_only_on\":{},\"red\":{},\"green\":{}}}",
+                            "{{\"check\":{},\"invariant\":{},\"route\":{},\"ran\":{},\"failing\":{},\"counts\":{},\"answer\":{},\"stale\":{},\"last_pass\":{},\"seeds\":{},\"twice_only_on\":{},\"red\":{},\"green\":{}}}",
                             quote(&c.name),
                             or_null(&c.invariant),
                             quote(&c.route),
                             c.ran,
                             c.failing,
                             c.counts,
+                            or_null(&c.answer),
+                            c.stale,
                             or_null(&c.last_pass),
                             c.seeds.map_or("null".to_string(), |n| n.to_string()),
                             c.twice_only_on.map_or("null".to_string(), |n| n.to_string()),
@@ -2059,13 +2267,14 @@ impl Ledger {
                     .iter()
                     .map(|p| {
                         format!(
-                            "{{\"plant\":{},\"check\":{},\"invariant\":{},\"verdict\":{},\"caught\":{},\"commit\":{}}}",
+                            "{{\"plant\":{},\"check\":{},\"invariant\":{},\"verdict\":{},\"caught\":{},\"commit\":{},\"stale\":{}}}",
                             quote(&p.name),
                             quote(&p.check),
                             or_null(&p.invariant),
                             quote(&p.verdict),
-                            p.verdict == "caught",
+                            p.caught(),
                             or_null(&p.commit),
+                            p.stale,
                         )
                     })
                     .collect();
@@ -2082,8 +2291,7 @@ impl Ledger {
             })
             .collect();
         format!(
-            "\"numbers\":{{\"must_have\":{{\"met\":{must_met},\"of\":{must_of}}},\"apps\":{{\"admitted\":{admitted},\"parity\":{parity},\"of\":{apps}}},\"all\":{{\"met\":{met},\"of\":{all}}}}},\"gate_green\":{},\"rows\":[{}]",
-            self.green,
+            "\"numbers\":{{\"must_have\":{{\"met\":{must_met},\"of\":{must_of}}},\"apps\":{{\"admitted\":{admitted},\"parity\":{parity},\"of\":{apps}}},\"all\":{{\"met\":{met},\"of\":{all}}}}},\"rows\":[{}]",
             rows.join(",")
         )
     }
