@@ -1,5 +1,5 @@
 temper-verdict
-bundle 6ea6e843d4c986e0fb1a1e6a6eb730808f8808eb75fc3374ea6948976b4d1993
+bundle ec5835d4d139f061f8bbe5313c85d316029a0ac50d34fb1861df76fdf5003206
 kernel 1
 verifier 2
 proof-checker 7
@@ -10,7 +10,7 @@ tool z3 4.15.4 1bfaf5bbe81fd0b7800500ee08eef426aaabe18f8b9c4c4c32adffcd72f86cd5
 tool verus 0.2026.10.26 1208c995c8e5244577693eba311d34bc2050c4acf984e10c4c7baf2003abff14
 tool module_compile 0.1.0 5701ecc8c051749c13cf0a0de6a4164a40c848e2ebdaf285ab46a0c9707f4f01
 tool rustc 1.99.1 b53b780f77f952062f8ca8a3b70aef2390b1e45ad91939be94afdc9543026853
-tool seeds development-build 1a8360ab9e2b7c53d74305cf81e1bea4b0b4893dbb27cc4cf90e126dce4ad470
+tool seeds development-build 48139cabf5be44571a6a496c695d843ae4375c19c80840181d28d42eabfe7ebf
 tool rust_verify 0.2026.10.26 7dc66fc35b1ef434d7db3d17f4a7bc9fe1f40b896cbe18a1193820270fa462f6
 tool verus_z3 4.16.0 e583c4186a45e72411fa2cb2048401eed03f0f8e5f24694676a8f6271a50b765
 trusted-base every kernel crate outside the core, checked by simulation and QA
@@ -32,15 +32,15 @@ bound the evolution check against stored records: a first version, its proposal'
 bound vacuity: each of 0 rules reads what some move writes, and each of 5 actions is enabled
 bound vacuity: one value tried of each input nothing reads but to copy it where nothing reads it: from of take
 bound vacuity: the actions of Desk, Runner: nothing new was left; explored to depth 9: 172 states, 2607 moves tried, 438 generated, 301 bytes per state; bounds: 2 records of Desk; 2 records of Runner; from of take in [Text(fresh)]; desk of send_run in [s0, s1, s4]; every commit's time in [0]; every move's principal in [Principal(Principal { kind: Person, id: OpaqueId(the_explorer, 12), acting_for: None, agent_kind: None })]; renamed: Desk, Runner; not renamed: none; depth at most 18446744073709551615, explored states at most 15000, bytes per state under 12700; actions never enabled: none (only over the 172 of 172 states it expanded); branches never taken: none (only over the 172 of 172 states it expanded)
-bound seeds: seeds bundle 6ea6e843d4c986e0fb1a1e6a6eb730808f8808eb75fc3374ea6948976b4d1993
-bound seeds: seed 1 passed trace bd8bc951a3cb4043 commits 46
-bound seeds: seed 2 passed trace 6e5b7481af0ee68b commits 47
-bound seeds: seed 3 passed trace 5ebb481c77ed07d9 commits 40
-bound seeds: seed 4 passed trace ea5b7db031ab9cc0 commits 18
-bound seeds: seed 5 passed trace 8049a31324aec78f commits 36
-bound seeds: seed 6 passed trace 48b77683493dd7e4 commits 37
-bound seeds: seed 7 passed trace 1c4e1d26a89bb12c commits 41
-bound seeds: seed 8 passed trace e087a9f4434d63e4 commits 20
+bound seeds: seeds bundle ec5835d4d139f061f8bbe5313c85d316029a0ac50d34fb1861df76fdf5003206
+bound seeds: seed 1 passed trace 812052ca9712c688 commits 46
+bound seeds: seed 2 passed trace 44ad2e5ffe2528a0 commits 47
+bound seeds: seed 3 passed trace 6b0896f5ef809b20 commits 40
+bound seeds: seed 4 passed trace 2f3f2c0622d9b968 commits 18
+bound seeds: seed 5 passed trace 35c01062e154b820 commits 36
+bound seeds: seed 6 passed trace da0c4bb03b1ee47b commits 37
+bound seeds: seed 7 passed trace ba6af6deb026bb79 commits 41
+bound seeds: seed 8 passed trace ed34573df2977167 commits 20
 bound seeds: landed CrashRestart 11
 bound seeds: landed CrashInCommit 3
 bound seeds: landed CrashBetweenWrites 0
@@ -70,7 +70,7 @@ bound seeds: landed SlowStore 1
 bound seeds: landed SlowNetwork 3
 bound seeds: seeds end
 bound seeds: a fault not run: nodes adopting a deploy at different moments: no seed's workload deploys a second version yet
-sheet # Policy sheet of bundle 6ea6e843d4c986e0fb1a1e6a6eb730808f8808eb75fc3374ea6948976b4d1993
+sheet # Policy sheet of bundle ec5835d4d139f061f8bbe5313c85d316029a0ac50d34fb1861df76fdf5003206
 sheet Rendered from this bundle's IR by admission. Nothing here is written by hand.
 sheet Admission admitted this bundle.
 sheet 
@@ -153,7 +153,7 @@ sheet | z3 4.15.4 1bfaf5bbe81fd0b7800500ee08eef426aaabe18f8b9c4c4c32adffcd72f86c
 sheet | verus 0.2026.10.26 1208c995c8e5244577693eba311d34bc2050c4acf984e10c4c7baf2003abff14 |
 sheet | module_compile 0.1.0 5701ecc8c051749c13cf0a0de6a4164a40c848e2ebdaf285ab46a0c9707f4f01 |
 sheet | rustc 1.99.1 b53b780f77f952062f8ca8a3b70aef2390b1e45ad91939be94afdc9543026853 |
-sheet | seeds development-build 1a8360ab9e2b7c53d74305cf81e1bea4b0b4893dbb27cc4cf90e126dce4ad470 |
+sheet | seeds development-build 48139cabf5be44571a6a496c695d843ae4375c19c80840181d28d42eabfe7ebf |
 sheet | rust_verify 0.2026.10.26 7dc66fc35b1ef434d7db3d17f4a7bc9fe1f40b896cbe18a1193820270fa462f6 |
 sheet | verus_z3 4.16.0 e583c4186a45e72411fa2cb2048401eed03f0f8e5f24694676a8f6271a50b765 |
 sheet 
@@ -190,15 +190,15 @@ sheet | the evolution check against stored records: a first version, its proposa
 sheet | vacuity: each of 0 rules reads what some move writes, and each of 5 actions is enabled |
 sheet | vacuity: one value tried of each input nothing reads but to copy it where nothing reads it: from of take |
 sheet | vacuity: the actions of Desk, Runner: nothing new was left; explored to depth 9: 172 states, 2607 moves tried, 438 generated, 301 bytes per state; bounds: 2 records of Desk; 2 records of Runner; from of take in [Text(fresh)]; desk of send_run in [s0, s1, s4]; every commit's time in [0]; every move's principal in [Principal(Principal { kind: Person, id: OpaqueId(the_explorer, 12), acting_for: None, agent_kind: None })]; renamed: Desk, Runner; not renamed: none; depth at most 18446744073709551615, explored states at most 15000, bytes per state under 12700; actions never enabled: none (only over the 172 of 172 states it expanded); branches never taken: none (only over the 172 of 172 states it expanded) |
-sheet | seeds: seeds bundle 6ea6e843d4c986e0fb1a1e6a6eb730808f8808eb75fc3374ea6948976b4d1993 |
-sheet | seeds: seed 1 passed trace bd8bc951a3cb4043 commits 46 |
-sheet | seeds: seed 2 passed trace 6e5b7481af0ee68b commits 47 |
-sheet | seeds: seed 3 passed trace 5ebb481c77ed07d9 commits 40 |
-sheet | seeds: seed 4 passed trace ea5b7db031ab9cc0 commits 18 |
-sheet | seeds: seed 5 passed trace 8049a31324aec78f commits 36 |
-sheet | seeds: seed 6 passed trace 48b77683493dd7e4 commits 37 |
-sheet | seeds: seed 7 passed trace 1c4e1d26a89bb12c commits 41 |
-sheet | seeds: seed 8 passed trace e087a9f4434d63e4 commits 20 |
+sheet | seeds: seeds bundle ec5835d4d139f061f8bbe5313c85d316029a0ac50d34fb1861df76fdf5003206 |
+sheet | seeds: seed 1 passed trace 812052ca9712c688 commits 46 |
+sheet | seeds: seed 2 passed trace 44ad2e5ffe2528a0 commits 47 |
+sheet | seeds: seed 3 passed trace 6b0896f5ef809b20 commits 40 |
+sheet | seeds: seed 4 passed trace 2f3f2c0622d9b968 commits 18 |
+sheet | seeds: seed 5 passed trace 35c01062e154b820 commits 36 |
+sheet | seeds: seed 6 passed trace da0c4bb03b1ee47b commits 37 |
+sheet | seeds: seed 7 passed trace ba6af6deb026bb79 commits 41 |
+sheet | seeds: seed 8 passed trace ed34573df2977167 commits 20 |
 sheet | seeds: landed CrashRestart 11 |
 sheet | seeds: landed CrashInCommit 3 |
 sheet | seeds: landed CrashBetweenWrites 0 |
