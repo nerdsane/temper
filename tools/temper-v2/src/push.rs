@@ -35,6 +35,40 @@ const AT_THE_GATE: [&str; 7] = [
 ];
 /// Lines added to these only list something new.
 const LISTS: [&str; 3] = ["/RED.md", "/mod.rs", "crates/temper-scenarios/src/main.rs"];
+/// Lists whose added lines also judge, so adding one is a change like any other: the scenarios binary's main, which
+/// prints the suite's invariants (`--invariants`) and how a seed failed, and the suite's mod.rs, which runs the storm and
+/// names each invariant's module. A line added to either could forge an invariant's covers, relabel a failure as an
+/// invariant's break, or point an invariant's module at another file.
+const LISTS_THAT_JUDGE: [&str; 2] = ["crates/temper-scenarios/src/main.rs", "scenarios/suite/mod.rs"];
+
+/// Whether lines added to this file only list something new, and so need no words.
+fn lists_freely(path: &str) -> bool {
+    LISTS.iter().any(|list| path.ends_with(list)) && !LISTS_THAT_JUDGE.contains(&path)
+}
+
+/// The rule above on paths a change could touch: which files may gain lines with no words.
+pub fn list_cases() -> (usize, Vec<String>) {
+    let cases = [
+        ("scenarios/kernel/timers/mod.rs", true),
+        ("scenarios/kernel/timers/RED.md", true),
+        ("scenarios/suite/mod.rs", false),
+        ("crates/temper-scenarios/src/main.rs", false),
+        ("scenarios/suite/invariant.rs", false),
+        ("crates/temper-sim/src/conformance/mod.rs", true),
+    ];
+    let mut broken = vec![];
+    for (path, free) in cases {
+        if lists_freely(path) != free {
+            let verdict = if free {
+                "may gain lines with no words"
+            } else {
+                "needs words for any line it gains"
+            };
+            broken.push(format!("push's lists: {path} {verdict}, and the rule says otherwise"));
+        }
+    }
+    (cases.len(), broken)
+}
 
 /// What in this change could loosen what judges, and so needs Sesh's words. Adding a check, a scenario,
 /// a plant or a model needs none, and neither does a line that lists one.
@@ -44,8 +78,7 @@ fn protected_changes(dir: &Path, from: &str, to: &str) -> Result<Vec<String>> {
     for change in git_paths(dir, &["diff", "--name-status", "--no-renames", &range])?.chunks(2) {
         let [status, path] = change else { continue };
         let guarded = PROTECTED_IF_CHANGED.iter().any(|p| path.starts_with(p));
-        let lists = LISTS.iter().any(|list| path.ends_with(list));
-        let free = status == "A" || (status == "M" && lists && only_adds_lines(dir, path, from, to));
+        let free = status == "A" || (status == "M" && lists_freely(path) && only_adds_lines(dir, path, from, to));
         if is_protected(path) || (guarded && !free) {
             hits.push(format!("{status} {path:?}"));
         }

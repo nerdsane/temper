@@ -103,6 +103,10 @@ pub fn form_of<'a>(expr: &'a Expr, depth: DepthLeft) -> CedarForm<'a> {
     match expr {
         Expr::Literal(value) => CedarForm::Literal(value),
         Expr::This => CedarForm::Resource,
+        // Only a make's id reads it, and no policy condition does.
+        Expr::OwnId => CedarForm::NoForm,
+        // Only a move a message caused reads its sender, and no policy condition does.
+        Expr::Sender => CedarForm::NoForm,
         Expr::Input(key) => CedarForm::Attribute(Box::new(in_context(INPUT)), key.as_str()),
         Expr::Context(Context::Now) => in_context(NOW),
         Expr::Context(Context::Principal) => CedarForm::Principal,

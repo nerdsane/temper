@@ -15,12 +15,17 @@
 //!   or its time to ask again has come ([`NodeGrants::before_asking`]). Each app's grants are needed from a life's start
 //!   (decision 141), so a node that doesn't hold an app's control actor hears a change within `GRANTS_ASK_AGAIN` of what
 //!   it is next asked, which decision 178 names as S-POLICY-04's window until the barrier (S-CLUSTER-01).
-//! - When a machine of an app it was started with is asked something while this life has adopted none of its grants, as
-//!   after a start's ask that was lost, at once ([`NodeGrants::wanted`], DST-FINDINGS 161).
+//! - When a machine of an app is asked something while this life has adopted none of that app's grants, as after a start's
+//!   ask that was lost, at the node program's next turn ([`NodeGrants::wanted`], DST-FINDINGS 161). That holds of an app
+//!   the node found as it ran too, whose actors it may hold with no caller ever asking through its own door, since what
+//!   other nodes' doors hand on comes to the machine here: the program looks for that app among the actors the node
+//!   holds, as its runtime names them, since what is kept here is kept by app and isn't walked.
 //!
 //! It never asks on a clock alone: a node asks as it is asked (S-WORK-04, decision 177).
 
+use std::collections::BTreeSet;
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use temper_kernel::control::{CONTROL_ACTOR, ControlReply};
@@ -63,6 +68,8 @@ fn locked<V: Scoped>(map: &Mutex<ScopedMap<V>>) -> MutexGuard<'_, ScopedMap<V>> 
 pub struct GrantsHere {
     kept: Arc<Mutex<ScopedMap<Place>>>,
     app: ScopeHandle<AppScope>,
+    /// This life's mark that some machine of some app here has wanted its grants since the program last looked.
+    wanting: Arc<AtomicBool>,
 }
 
 impl fmt::Debug for GrantsHere {
@@ -105,12 +112,17 @@ impl HeldGrants for GrantsHere {
         self.change(|place| place.adopted = Some(grants));
     }
     /// A machine of this app was asked something: from now on this life needs the app's grants, and if it has adopted
-    /// none, its node is to ask for them now ([`NodeGrants::wanted`]), since this is it being asked.
+    /// none, its node is to ask for them at its program's next turn ([`NodeGrants::wanted`]), since this is it being
+    /// asked. The place is marked first and the life after, so a turn that finds the life's mark finds the place's.
     fn need(&self) {
-        self.change(|place| {
+        let wanted = self.change(|place| {
             place.needed = true;
             place.wanted |= place.adopted.is_none();
+            place.wanted
         });
+        if wanted {
+            self.wanting.store(true, Ordering::Release);
+        }
     }
     fn needed(&self) -> bool {
         locked(&self.kept).get(&self.app).is_some_and(|place| place.needed)
@@ -153,6 +165,8 @@ pub struct NodeGrants {
     /// The apps it finds in its store as it runs, each with its following.
     found: Arc<Mutex<ScopedMap<Found>>>,
     finds: bool,
+    /// Some machine here has wanted its app's grants since [`NodeGrants::wanted`] last looked.
+    wanting: Arc<AtomicBool>,
 }
 
 impl Clone for NodeGrants {
@@ -163,6 +177,7 @@ impl Clone for NodeGrants {
             started: started.map(|(app, followed)| (app.clone(), followed.again())).collect(),
             found: Arc::clone(&self.found),
             finds: self.finds,
+            wanting: Arc::clone(&self.wanting),
         }
     }
 }
@@ -174,6 +189,7 @@ impl Default for NodeGrants {
             started: Vec::new(),
             found: Arc::new(Mutex::new(ScopedMap::new())),
             finds: false,
+            wanting: Arc::new(AtomicBool::new(false)),
         }
     }
 }
@@ -208,6 +224,7 @@ impl NodeGrants {
         GrantsHere {
             kept: Arc::clone(&self.kept),
             app: app.clone(),
+            wanting: Arc::clone(&self.wanting),
         }
     }
 
@@ -339,15 +356,24 @@ impl NodeGrants {
         })
     }
 
-    /// What to ask now because a machine of an app this life was started with was asked something it couldn't decide,
-    /// having adopted none of that app's grants: a start's ask that was lost, or one never answered, leaves a life so, and
-    /// only an ask brings it out. Each such app is asked once for each time a machine found it so, which is the node
-    /// asking as it is asked (S-WORK-04), never on a clock. A node's program looks at this at each turn of its pointers,
-    /// and the simulator at each node's grants turn (DST-FINDINGS 161).
+    /// What to ask now because a machine of an app here was asked something it couldn't decide, having adopted none of
+    /// that app's grants: a start's ask that was lost, or one never answered, leaves a life so, and only an ask brings it
+    /// out. Each such app is asked at most once for each time a machine found it so, which is the node asking as it is
+    /// asked (S-WORK-04), never on a clock. A node's program looks at this at each turn of its pointers, and the
+    /// simulator at each node's grants turn (DST-FINDINGS 161).
+    ///
+    /// An app this life found as it ran is looked for among `held`, the actors this node holds, each through the one door
+    /// from the name its runtime holds it under, which the program lists only once some machine here has wanted its
+    /// grants: the machine that wanted them is one of its actors', and its place is kept by its app, so only an actor of
+    /// it reaches it. A node may hold such an app's actors with no caller ever asking through its own door, as each other
+    /// node's door hands its callers' requests on to the holder, and nothing else here would ask for it there. The mark
+    /// is taken before the list is read, so a list that misses the actor, as serve's does when its runtime's look doesn't
+    /// answer in time or the actor was let go by then, leaves that app to its machine's next need, which a caller asking
+    /// again or a timer's move brings: a turn never looks again on its own.
     #[must_use]
-    pub fn wanted(&self) -> Vec<GrantsAsk> {
+    pub fn wanted(&self, held: impl FnOnce() -> Vec<RunningScope>) -> Vec<GrantsAsk> {
         let wanted = self.started.iter().filter(|(app, _)| self.place(app).wanted_now());
-        wanted
+        let mut asks: Vec<GrantsAsk> = wanted
             .filter_map(|(app, followed)| {
                 Some(GrantsAsk {
                     control: followed.control().to_owned(),
@@ -355,7 +381,31 @@ impl NodeGrants {
                     app: app.clone(),
                 })
             })
-            .collect()
+            .collect();
+        if !self.finds || !self.wanting.swap(false, Ordering::Acquire) {
+            return asks;
+        }
+        let mut looked = BTreeSet::new();
+        for actor in held() {
+            let Some(app) = app_of(&actor).filter(|app| !self.started_with(app)) else {
+                continue;
+            };
+            if !looked.insert(app.app_key_prefix()) {
+                continue;
+            }
+            // Only an app this life found has a following here, so no other app gets a place by being looked for.
+            let Some(body) = locked(&self.found).get(&app).and_then(|one| one.followed.ask()) else {
+                continue;
+            };
+            if self.place(&app).wanted_now() {
+                asks.push(GrantsAsk {
+                    control: control_of(&app),
+                    body,
+                    app,
+                });
+            }
+        }
+        asks
     }
 
     /// What came of this ask: no answer changes nothing, and what is no older than what this life holds is what it
