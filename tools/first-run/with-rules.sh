@@ -125,6 +125,10 @@ echo "\$ kill -9 $pid"; kill -9 "$pid"; wait "$pid" 2>/dev/null
 up --app "$prefix" "$hash" "$store/$hash"
 grep -h 'verdict' "$out/node.log" | tail -n 3
 show="/apps/$app/tdata/Show('gala')"
+# The platform gives ann the app's `owner` role, as UniKon's control plane gives each installer, through the platform's
+# grant route, which the library's built-in statements permit. On a node told of the app with --app, the version it
+# loaded decides who may propose, and lets an owner (decision 193 (c), B1 read as (b)).
+call platform POST "/tenants/$tenant/apps/$app/grants" "$(body "{\"issuer\":\"$site\",\"subject\":\"subject-ann\",\"role\":\"owner\"}")"
 call ann POST "/apps/$app/bundles" "$base/spec.qnt"
 call ann POST "$show/App.open" "$(body '{"capacity":3}')"
 call ann POST "$show/App.sell" "$(body '{"seats":2}')"
