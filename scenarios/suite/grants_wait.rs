@@ -15,8 +15,9 @@
 //! storm. Every try is judged, whatever it reached. Tries go on, a lease of the run's clock between, until one has had
 //! a request wait at a start, or `TRIES` have not, and the run says "nothing tested" and fails.
 //!
-//! After the try that reached one, the last try: the node holding the most of the run's guarded counters is restarted
-//! once more, under a cut of `LAST_CUT_MS`, and a request to each of its counters, up to `OUT`, is begun at another
+//! After the try that reached one, the last try: on fresh guarded counters, placed as a try places its own (an actor
+//! left idle between tries unloads), the node holding the most of them is restarted once more, under a cut of
+//! `LAST_CUT_MS`, and a request to each of its counters, up to `OUT`, is begun at another
 //! node's front and left in flight (`Run::begin`, the front carrying several at once). Once one of them is in flight
 //! at its counter's start on that node, in its hook, with the cut still on, the run is handed over to the suite's
 //! entry, which runs the quiet phase (quiet.rs): the faults stop, and the faults' own end waits the cut out as it waits
@@ -535,7 +536,7 @@ pub fn tries(run: &mut Run) -> Result<(), Failure> {
     let mut reached = false;
     for at in 0..TRIES {
         if reached {
-            match last_try(run, place, &started)? {
+            match last_try(run, (place, at), &mut started)? {
                 Ok(()) => {
                     let at = run.sim.world().transition();
                     if let Some(watch) = run.judge.watch.as_mut() {
@@ -577,38 +578,33 @@ pub fn run_of(seed: u64) -> Result<Run, Ending> {
     Run::start_holding(seed, vec![("guarded", guarded)])
 }
 
-/// The last try, under the seed's faults: the node up, but the control actor's, that holds the most of the run's guarded
-/// counters is restarted once more, under a cut of its connections to the control actor's node that ends `LAST_CUT_MS`
+/// The last try, under the seed's faults, on fresh counters placed as a try places its own (`placed`): the node holding
+/// the most of them is restarted once more, under a cut of its connections to the control actor's node that ends `LAST_CUT_MS`
 /// from now on the run's clock, and a request to each of its counters, up to `OUT`, is begun at another node's front
 /// and left in flight. The fronts go on until the node's status has one of those counters' starts in its hook while
 /// that request's ask of it is in flight, with the cut still on: then the run is handed over, with the requests in
 /// flight, for the quiet phase, whose own end of the faults waits out the cut (`Sim::quiet`), and the run's judge
 /// holds each ask in flight as the cut ends to S-CLUSTER-03 (`Watch::judged`). What did not come to that is drained,
 /// under the faults, and why is said.
-fn last_try(run: &mut Run, place: Place, started: &[(String, String)]) -> Result<Result<(), String>, Failure> {
-    let Some(control_on) = holder(run, &place.control()) else {
-        return Ok(Err("no node was seen to hold the control actor".to_owned()));
+fn last_try(
+    run: &mut Run,
+    (place, at): (Place, usize),
+    started: &mut Vec<(String, String)>,
+) -> Result<Result<(), String>, Failure> {
+    // Fresh counters, placed as a try places its own: an actor left idle between tries unloads, and the control actor
+    // with them, so the run's older counters may be held by no node.
+    let mut draw = Schedule::stream(run.swarm.seed, &format!("grants wait last {at}"));
+    let ((node, control_on), counters) = match placed(run, (place, &format!("l{at}")), &mut draw, started)? {
+        Ok(placed) => placed,
+        Err(why) => return Ok(Err(why)),
     };
-    let up = nodes(run);
-    let mut on: BTreeMap<u64, Vec<(String, String)>> = BTreeMap::new();
-    for counter in started {
-        let held = holder(run, &counter.1).filter(|node| *node != control_on && up.contains(node));
-        if let Some(node) = held {
-            on.entry(node).or_default().push(counter.clone());
-        }
-    }
-    let Some((node, counters)) = on.into_iter().max_by_key(|(_, counters)| counters.len()) else {
-        return Ok(Err(format!(
-            "no guarded counter the run started was held by a node up, {up:?}, but the control actor's, {control_on}"
-        )));
-    };
-    let doors: Vec<u64> = up.iter().copied().filter(|door| *door != node).collect();
+    let doors: Vec<u64> = nodes(run).into_iter().filter(|door| *door != node).collect();
     if doors.is_empty() {
         return Ok(Err(format!("no node but node {node} was up to be a door")));
     }
     let counters: Vec<(String, String)> = counters.into_iter().take(OUT).collect();
     let names: Vec<String> = counters.iter().map(|(_, actor)| actor.clone()).collect();
-    run.judge.watch = Some(Watch::held(node, names.clone()));
+    run.judge.watch = Some(Watch::held(node, names));
     let until = run.sim.world().elapsed_ms().saturating_add(LAST_CUT_MS);
     run.sim.cut_connections((node, control_on), until);
     run.apply(Step::Crash(node))?;
@@ -670,15 +666,20 @@ fn last_try(run: &mut Run, place: Place, started: &[(String, String)]) -> Result
     )))
 }
 
-/// One try at the race on fresh counters: what it reached if it was placed, and `Err` if something broke. Each counter
-/// it started is added to `started`.
-fn a_try(
+/// Where a try's race is: the node restarted and the node holding the control actor, and the restarted node's counters,
+/// each by its record and its actor.
+type Placed = ((u64, u64), Vec<(String, String)>);
+
+/// Fresh guarded counters, `COUNTERS` of them under this tag, started through doors that don't hold the app's control
+/// actor, from one the seed draws on, a counter a door, each added to `started`: the node up that holds the most of them
+/// of those that don't hold the control actor, the node that does, and its counters there; or why none was.
+fn placed(
     run: &mut Run,
-    (place, at): (Place, usize),
+    (place, tag): (Place, &str),
+    draw: &mut Schedule,
     started: &mut Vec<(String, String)>,
-) -> Result<Result<Reached, String>, Failure> {
+) -> Result<Result<Placed, String>, Failure> {
     let control = place.control();
-    let mut draw = Schedule::stream(run.swarm.seed, &format!("grants wait {at}"));
     // Counters started through doors that don't hold the app's control actor, from one the seed draws on, a counter a
     // door: the node that holds the most of them of those that don't is the one restarted.
     let holds_control = holder(run, &control);
@@ -687,16 +688,14 @@ fn a_try(
         .filter(|node| Some(*node) != holds_control)
         .collect();
     if through.is_empty() {
-        return Ok(Err(format!(
-            "no node was up but the control actor's, {holds_control:?}"
-        )));
+        return Ok(Err(format!("no node was up but the control actor's, {holds_control:?}")));
     }
     let first = draw.choose(through.len());
     let principal = apps::caller(place.tenant, CallerKind::Person);
     let (mut fresh, mut outcomes) = (vec![], vec![]);
     for one in 0..COUNTERS {
         let door = through[(first + one) % through.len()];
-        let record = format!("g{at}-{one}");
+        let record = format!("{tag}-{one}");
         let input = vec![("from_count".to_owned(), apps::int(0))];
         let key = format!("{record}-start");
         let start = apps::a_move(place, (COUNTER, &record), ("start", input), principal.clone(), &key)
@@ -738,6 +737,23 @@ fn a_try(
     let Some(control_on) = holds_control else {
         return Ok(Err("no node was seen to hold the control actor".to_owned()));
     };
+    Ok(Ok(((restarted, control_on), counters)))
+}
+
+/// One try at the race on fresh counters: what it reached if it was placed, and `Err` if something broke. Each counter
+/// it started is added to `started`.
+fn a_try(
+    run: &mut Run,
+    (place, at): (Place, usize),
+    started: &mut Vec<(String, String)>,
+) -> Result<Result<Reached, String>, Failure> {
+    let control = place.control();
+    let mut draw = Schedule::stream(run.swarm.seed, &format!("grants wait {at}"));
+    let ((restarted, control_on), counters) = match placed(run, (place, &format!("g{at}")), &mut draw, started)? {
+        Ok(placed) => placed,
+        Err(why) => return Ok(Err(why)),
+    };
+    let principal = apps::caller(place.tenant, CallerKind::Person);
     // From the restart on, everything is heard, the restarted node's status is looked at after every transition, and
     // no life of the restarted node opens a connection to the node holding the control actor until the cut's time on
     // the run's clock.
