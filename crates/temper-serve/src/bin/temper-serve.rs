@@ -668,7 +668,27 @@ impl Shell {
         }
         // This node blocks where its shell waits (`ShellsNode for Shell`), so the shell's future is ready when it is
         // polled, on this connection's own thread, as it always ran here.
-        run_here(Box::pin(shell::answer(&self.api, self, request)))
+        on_this_thread(shell::answer(&self.api, self, request))
+    }
+}
+
+/// A future run to its end on this thread, which parks between polls until its waker unparks it, as the runtime's
+/// `run_here` runs one, for a future that borrows what this thread holds.
+fn on_this_thread<T>(work: impl Future<Output = T>) -> T {
+    struct Unpark(std::thread::Thread);
+    impl std::task::Wake for Unpark {
+        fn wake(self: Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+    let mut work = core::pin::pin!(work);
+    let waker = core::task::Waker::from(Arc::new(Unpark(std::thread::current())));
+    let mut context = core::task::Context::from_waker(&waker);
+    loop {
+        if let core::task::Poll::Ready(done) = work.as_mut().poll(&mut context) {
+            return done;
+        }
+        std::thread::park();
     }
 }
 
