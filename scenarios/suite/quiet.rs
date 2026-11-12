@@ -14,7 +14,14 @@
 //!   failure, or an answer the kernel cannot read, is no decision;
 //! - every node's start of each actor it holds has ended, ready or failed for a reason it states (S-CLUSTER-03);
 //! - every module call that the log of an actor a node holds asked has its outcome journaled there, answered, failed or
-//!   refused (S-MODULE-11, S-WORK-09), read as an observer reads the logs (`inv_modules::every_call_has_an_outcome`).
+//!   refused (S-MODULE-11, S-WORK-09), read as an observer reads the logs (`inv_modules::every_call_has_an_outcome`);
+//! - last, every arming live in its holder's log that is due by then and the longest timer an app the storm loaded
+//!   declares (its widest skew past it) fires or is cancelled (S-WORK-02: since 7 November the runtime delivers a due
+//!   timer at least once, section 0), and the run's clock passes each such arming's due time, live or not, by a lease
+//!   and the widest skew, so an arming cancelled or replaced comes due before the run's end too, and a fire of it is
+//!   seen (fires_only_live_armings), within that timer and the bound. A timer whose length the loader did not leave as
+//!   a count of milliseconds, a cron's, has no such bound, and fails here. An arming in a log no node holds is not
+//!   seen, nor one compaction took.
 //!
 //! A storm that asked nothing has nothing to hold here, and fails. A node that is up and wedged fails here, by what it
 //! did not do.
@@ -25,13 +32,19 @@
 //! call's outcome, or a calling module's run's (S-MODULE-11), comes to a commit of its log in the end. That these come is
 //! seen only once the faults stop, within the bound this phase takes from temperd's DST, as temperd's DST heals its cluster
 //! first; and this runs only after a storm whose invariants ran, after every step, under its faults.
+use std::collections::BTreeMap;
+
+use temper_ir::kinds::expr::Expr;
+use temper_ir::kinds::timer::TimerWhen;
+use temper_ir::values::{Name, Time, Value};
 use temper_kernel::asks::Asks;
 use temper_kernel::commit::RefusedFor;
 use temper_kernel::outcome::{WriteOutcome, write_outcome};
 use temper_kernel::start::{Holding, StartStatus};
 use temper_sim::{ASK_HEAR_ITS_END_MS, ASK_WITHIN_MS, Event, Failure, NodeView, WIDEST_SKEW_MS};
+use temper_step::Planned;
 
-use super::invariant::Observed;
+use super::invariant::{Observed, ServedLog};
 use super::storm::Run;
 use crate::client::To;
 
@@ -52,6 +65,10 @@ pub fn settle(run: &mut Run) -> Result<(), Failure> {
     let bound = bound_ms(run);
     let stopping = run.sim.world().elapsed_ms();
     run.sim.quiet(&mut run.judge)?;
+    // What a written schedule left in flight at the nodes' fronts goes on to its end through them, the faults stopped,
+    // before anything here asks or waits: the steps above take none of the fronts' turns. A storm has drained its own
+    // (`Run::storm`), so it has none here. Its time counts in the faults' own end.
+    run.drain()?;
     if run.sim.world().elapsed_ms() > stopping.saturating_add(bound) {
         return Err(broke(run, format!("the faults' own end took longer than {bound} ms")));
     }
@@ -59,6 +76,16 @@ pub fn settle(run: &mut Run) -> Result<(), Failure> {
         return Err(broke(
             run,
             "the storm asked no actor, so its quiet phase has nothing to hold".to_owned(),
+        ));
+    }
+    // Every wait below passes the run's own time, which turns no front: nothing may be in flight at one.
+    if run.front.in_flight() > 0 {
+        return Err(broke(
+            run,
+            format!(
+                "{} requests were in flight at the fronts as the quiet phase's waits began",
+                run.front.in_flight()
+            ),
         ));
     }
     within(
@@ -135,7 +162,26 @@ pub fn settle(run: &mut Run) -> Result<(), Failure> {
             );
             super::inv_modules::every_call_has_an_outcome(&seen).map_err(|what| broke(run, what))
         },
-    )
+    )?;
+    // Last, so that no wait before it starts later for it: each wait here is measured from its own start.
+    let longest = longest_timer_ms(run).map_err(|why| broke(run, why))?;
+    let due_by = run
+        .sim
+        .world()
+        .wall_ms()
+        .saturating_add(longest)
+        .saturating_add(WIDEST_SKEW_MS);
+    // Each due time passed by a lease and the widest skew, on a clock with no skew: by then a holder whose clock is
+    // that far behind has had a lease to deliver what came due.
+    let past = WIDEST_SKEW_MS.saturating_add(run.sim.lease_ms());
+    let unended = format!(
+        "an arming in its holder's log, due by the longest timer an app declares ({longest} ms) from here, was still \
+         live, or its due time not passed by {past} ms"
+    );
+    within(run, longest.saturating_add(bound), &unended, |run| {
+        Ok(run.observed(|seen| every_due_passed(seen, due_by, past)))
+    })?;
+    Ok(())
 }
 
 /// What a write's actor decided, if it did: its log committed it, or its app's rules refused it. The kernel's own
@@ -155,6 +201,94 @@ fn decided(asks: Asks, ended: Option<&Event>) -> Option<WriteOutcome> {
         outcome @ (WriteOutcome::Committed { .. } | WriteOutcome::Refused { .. }) => Some(outcome),
         _ => None,
     }
+}
+
+/// The longest timer an app the storm loaded declares, in milliseconds: a wait's or a status's (S-WORK-01), whose
+/// length the loader leaves as a count of milliseconds. A cron's next time, or a length that is not such a count, is no
+/// bound, and says so.
+fn longest_timer_ms(run: &Run) -> Result<u64, String> {
+    let mut longest = 0;
+    for (bundle, app) in &run.judge.apps {
+        for timer in &app.timers {
+            let ms = match &timer.when {
+                TimerWhen::Wait { after } | TimerWhen::WhileIn { after, .. } => match after {
+                    Expr::Literal(Value::Milliseconds(ms)) => ms.small().and_then(|ms| u64::try_from(ms).ok()),
+                    _ => None,
+                },
+                TimerWhen::Cron { .. } => None,
+            };
+            let Some(ms) = ms else {
+                return Err(format!(
+                    "the app of bundle {bundle} declares {}, whose length is no count of milliseconds, so the quiet \
+                     phase has no bound to wait for its armings by",
+                    timer.name.as_str()
+                ));
+            };
+            longest = longest.max(ms);
+        }
+    }
+    Ok(longest)
+}
+
+/// Of each arming due by `due_by` in a log a node holds, on a clock with no skew, none is live and the clock has passed
+/// its due time by `past`, ended or not: an arming cancelled or replaced comes due too, so a fire of it that should not
+/// be, which fires_only_live_armings breaks on, comes before the run's end. Each node's log of each actor it holds is
+/// read as it serves it. A holder whose log does not read now, its read failed or no log of it shown (a handler has its
+/// database open), shows nothing ended, so it is read again; an arming due at a time that does not read as
+/// milliseconds is due at once (`armings_due`).
+fn every_due_passed(seen: &Observed<'_>, due_by: u64, past: u64) -> bool {
+    let now = seen.wall_ms();
+    seen.nodes().into_iter().all(|node| {
+        seen.holding(node)
+            .iter()
+            .all(|actor| match seen.served_log(node, actor) {
+                Ok(Some(log)) => {
+                    let (live, every) = armings_due(&log);
+                    live.into_iter().all(|due| due > due_by)
+                        && every
+                            .into_iter()
+                            .all(|due| due > due_by || now >= due.saturating_add(past))
+                }
+                Ok(None) | Err(_) => false,
+            })
+    })
+}
+
+/// When each arming this log holds live is due, and when each arming it holds is, live or not: an applied commit that
+/// arms a timer replaces its arming before, one that cancels it ends it, and a fire or a give-up that names an arming
+/// (`fired` and `caused_by`) ends that arming, refused or not. A due time that does not read as milliseconds is due at
+/// once.
+fn armings_due(log: &ServedLog) -> (Vec<u64>, Vec<u64>) {
+    let mut every = vec![];
+    let mut live: BTreeMap<&Name, (u64, u64)> = BTreeMap::new();
+    for (_, commit) in log {
+        if let (Some(timer), Some(armed)) = (&commit.fired, commit.caused_by)
+            && live.get(timer).is_some_and(|(at, _)| *at == armed)
+        {
+            live.remove(timer);
+        }
+        if commit.refused.is_some() {
+            continue;
+        }
+        for one in &commit.follow_ons {
+            match one {
+                Planned::ArmTimer { timer, at, .. } => {
+                    let due = match at {
+                        Value::Time(Time(ms)) => ms.small().and_then(|ms| u64::try_from(ms).ok()),
+                        _ => None,
+                    };
+                    let due = due.unwrap_or_default();
+                    every.push(due);
+                    live.insert(timer, (commit.position, due));
+                }
+                Planned::CancelTimer { timer } => {
+                    live.remove(timer);
+                }
+                _ => {}
+            }
+        }
+    }
+    (live.into_values().map(|(_, due)| due).collect(), every)
 }
 
 /// Each node up says of each actor it holds that its start has ended: ready, or failed for a reason it states, not

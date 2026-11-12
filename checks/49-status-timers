@@ -8,13 +8,14 @@
 # status applies the fire, and a second delivery of that arming applies nothing; a move out of the status holds the
 # cancel, and a late delivery of the old setting applies nothing; a move back into the status arms anew, and its fire
 # applies. The loader refuses a follow-on that arms or cancels a timer on a status, and a timer on a status whose move
-# can't start there.
+# can't start there. The storm's copy of the waits, scenarios/suite/apps/waits.qnt, is this fixture's authored text byte
+# for byte.
 #
 # Exit 1 means a rule is broken, and anything else that stops this is no finding, and exits 2.
 # covers = ["S-WORK-01"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["checks/status-timers", "checks/one-door/under_the_door.rs", "crate:temper-ir", "crate:temper-quint", "crate:temper-check", "crate:temper-step", "crate:temper-kernel", "crate:temper-policy", ".cargo"]
+# reads = ["checks/status-timers", "scenarios/suite/apps/waits.qnt", "checks/one-door/under_the_door.rs", "crate:temper-ir", "crate:temper-quint", "crate:temper-check", "crate:temper-step", "crate:temper-kernel", "crate:temper-policy", ".cargo"]
 set -uo pipefail
 built="$(mktemp -d)" || exit 2
 trap 'rm -rf "$built"' EXIT
