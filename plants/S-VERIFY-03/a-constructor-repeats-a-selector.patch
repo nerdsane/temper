@@ -1,4 +1,5 @@
 check: 43-small-checker
+line: a_constructor_repeats_a_selector_to_prove_false: the checker accepted a proof of a false claim
 why: S-VERIFY-03: a constructor may repeat a selector again, so one selector reads two fields, and the checker accepts a proof of false from no facts, and through a lemma a false rule whose own question has no bad signature.
 
 diff --git a/crates/temper-step/src/terms.rs b/crates/temper-step/src/terms.rs

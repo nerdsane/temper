@@ -149,15 +149,6 @@ pub fn values_of_the_move(
     values_handed(over_terms, tables, one, id, None)
 }
 
-pub fn values_of_the_message_move(
-    over_terms: &OverTerms,
-    tables: &Tables<Value>,
-    (one, sender): (&Move, &Value),
-    id: Value,
-) -> BTreeMap<TermId, Value> {
-    values_handed(over_terms, tables, one, id, Some(sender))
-}
-
 fn values_handed(
     over_terms: &OverTerms,
     tables: &Tables<Value>,

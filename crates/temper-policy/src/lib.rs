@@ -171,7 +171,19 @@ struct Asked<'a> {
     input: Option<&'a BTreeMap<Name, Value>>,
 }
 
-impl Asked<'_> {
+impl<'a> Asked<'a> {
+    /// What a request asks of who asks it, when and why, of no record and with no input.
+    const fn by(principal: &'a RequestPrincipal, acting_for: &'a ActingFor, cause: Cause, now: &'a Time) -> Self {
+        Asked {
+            principal,
+            acting_for,
+            cause,
+            now,
+            resource: None,
+            input: None,
+        }
+    }
+
     fn values(&self) -> Result<u64, LimitReached> {
         let identity = self.principal.groups.len().saturating_add(self.principal.roles.len());
         let identity = identity.saturating_add(self.principal.agent_kind.iter().count());
@@ -305,12 +317,9 @@ impl CedarDoor {
     fn reach_move(&self, request: &PolicyRequest) -> Result<Reached, Undecided> {
         let compiled = self.compiled.as_ref().map_err(Clone::clone)?;
         let asked = Asked {
-            principal: &request.principal,
-            acting_for: &request.acting_for,
-            cause: request.cause,
-            now: &request.now,
             resource: Some(&request.resource),
             input: Some(&request.input),
+            ..Asked::by(&request.principal, &request.acting_for, request.cause, &request.now)
         };
         let values = asked.values()?;
         let action = compiled.types.action(&request.set, &request.action.0);
@@ -322,14 +331,7 @@ impl CedarDoor {
 
     fn part_permitted(&self, request: &PartRequest) -> Result<bool, Undecided> {
         let compiled = self.compiled.as_ref().map_err(Clone::clone)?;
-        let asked = Asked {
-            principal: &request.principal,
-            acting_for: &request.acting_for,
-            cause: request.cause,
-            now: &request.now,
-            resource: None,
-            input: None,
-        };
+        let asked = Asked::by(&request.principal, &request.acting_for, request.cause, &request.now);
         let values = asked.values()?;
         let action = compiled.types.read_of_part(request.part);
         self.afford(compiled.work(&action, values))?;
@@ -340,14 +342,7 @@ impl CedarDoor {
 
     fn change_allowed(&self, request: &ChangeRequest) -> Result<bool, Undecided> {
         let compiled = self.compiled.as_ref().map_err(Clone::clone)?;
-        let asked = Asked {
-            principal: &request.principal,
-            acting_for: &request.acting_for,
-            cause: request.cause,
-            now: &request.now,
-            resource: None,
-            input: None,
-        };
+        let asked = Asked::by(&request.principal, &request.acting_for, request.cause, &request.now);
         let values = asked.values()?;
         let action = compiled.types.change_of_app(request.change);
         self.afford(compiled.work(&action, values))?;
@@ -372,12 +367,8 @@ impl CedarDoor {
     fn reach_each_field(&self, request: &ReadRequest) -> Result<Vec<(Name, Reached)>, Undecided> {
         let compiled = self.compiled.as_ref().map_err(Clone::clone)?;
         let asked = Asked {
-            principal: &request.principal,
-            acting_for: &request.acting_for,
-            cause: request.cause,
-            now: &request.now,
             resource: Some(&request.resource),
-            input: None,
+            ..Asked::by(&request.principal, &request.acting_for, request.cause, &request.now)
         };
         let values = asked.values()?;
         let record = &request.resource.record;

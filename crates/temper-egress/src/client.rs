@@ -217,29 +217,8 @@ mod target {
     }
 }
 
-/// What a request asks the far side to do.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Method {
-    Get,
-    Head,
-    Post,
-    Put,
-    Patch,
-    Delete,
-}
-
-impl Method {
-    fn word(self) -> &'static str {
-        match self {
-            Self::Get => "GET",
-            Self::Head => "HEAD",
-            Self::Post => "POST",
-            Self::Put => "PUT",
-            Self::Patch => "PATCH",
-            Self::Delete => "DELETE",
-        }
-    }
-}
+/// What a request asks the far side to do: the kernel's one list of the methods a door sends, with their words.
+pub use temper_kernel::module_call::DoorMethod as Method;
 
 /// One request. It does not print, since its headers and body can hold a secret.
 pub struct Request<'a> {
