@@ -92,9 +92,10 @@ const SENDS: usize = 8;
 /// How many tries a run makes before it says nothing was tested.
 const TRIES: usize = 20;
 /// How long the last try's cut lasts on the run's clock: long enough for a request begun at a front to reach a start
-/// on the restarted node, and well under a hook's limit (temperd's `hook_limit_ms`, 30 s, which the simulator doesn't
-/// vary), so that a start waiting as the cut ends, inside the quiet phase, has its time left once its node can hear.
-const LAST_CUT_MS: u64 = 5_000;
+/// on the restarted node through its shell's asks under the faults (5 s was not, at seed 1, f851fb4f9, with the plant
+/// in), and under a hook's limit (temperd's `hook_limit_ms`, 30 s, which the simulator doesn't vary), so that a start
+/// waiting as the cut ends, inside the quiet phase, has its time left once its node can hear.
+const LAST_CUT_MS: u64 = 15_000;
 /// How many requests the last try leaves in flight at once, each to a counter of its own on the restarted node.
 const OUT: usize = 2;
 
