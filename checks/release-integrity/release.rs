@@ -152,7 +152,7 @@ const SHIPPED: [(&str, &str); 3] = [
 const STAMP_MARK: &[u8] = b"TEMPER-V2-BUILT-FROM:";
 const STAMP_ROOM: usize = 146;
 /// What admission must have to judge a bundle, and the app `checks/44-admission-no-modes` tries it on.
-const ADMISSION_TOOLS: [&str; 4] = ["cvc5", "z3", "verus", "rustc"];
+const ADMISSION_TOOLS: [&str; 5] = ["cvc5", "z3", "module_compile", "verus", "rustc"];
 const VERUS: &str = "verus-0.2026.10.26/verus-x86-linux/verus";
 const AN_APP: &str = "checks/admission-binary/app.qnt";
 const WRITE_APP: &str = "checks/release-integrity/write_app.rs";
@@ -1186,7 +1186,9 @@ fn tools_for_admission(work: &Path) -> Result<PathBuf> {
     for tool in ADMISSION_TOOLS {
         let mut candidates = vec![];
         match tool {
-            "cvc5" | "z3" => candidates.push(solvers.join(tool)),
+            // module_compile is built by `tools/module-compile/pinned.sh` and put beside the solvers on each machine
+            // (decision 118), as checks/44-admission-no-modes finds it.
+            "cvc5" | "z3" | "module_compile" => candidates.push(solvers.join(tool)),
             "verus" => candidates.extend([home.join("opt").join(VERUS), home.join(".local/opt").join(VERUS)]),
             _ => {}
         }
