@@ -506,6 +506,9 @@ fn door_types(destinations: &[Name]) -> Vec<Declared> {
                     Shape::List(Box::new(Shape::Pair(Box::new(Shape::Text), Box::new(Shape::Text)))),
                 ),
                 ("body".to_string(), Shape::Text),
+                // The key it goes with, by its handle, or none (decision 173): the door attaches it only where the bundle
+                // binds that handle to the call's destination, and refuses the call otherwise (S-DOOR-10).
+                ("key".to_string(), Shape::Optional(Box::new(Shape::Text))),
             ],
         },
         Declared::Record {
@@ -1003,8 +1006,9 @@ pub fn door_call(request: DoorRequest) -> (reply: DoorReply) { DoorReply::Unknow
 "#;
 
 /// What every built calling module holds besides, outside module source: the door's one call function, as the canonical
-/// ABI lowers its request flat, eight values, and lifts its reply from where the host wrote it. A variant of no payload
-/// crosses as its case's byte, and a list as where its items are and how many.
+/// ABI lowers its request flat, eleven values, and lifts its reply from where the host wrote it. A variant of no payload
+/// crosses as its case's byte, a list as where its items are and how many, and an option of text as whether it holds one,
+/// then where that text is and how long, or nothing there.
 const CALLING_RUNTIME: &str = r#"#[link(wasm_import_module = "$root")]
 unsafe extern "C" {
     #[link_name = "door-call"]
@@ -1017,6 +1021,7 @@ unsafe extern "C" {
         headers_length: usize,
         body: *const u8,
         body_length: usize,
+        holds_key: i32, key: *const u8, key_length: usize,
         reply: *mut u8,
     );
 }
@@ -1025,13 +1030,15 @@ unsafe extern "C" {
 /// ends, and its reply as the run's journal holds it.
 pub fn door_call(request: DoorRequest) -> DoorReply {
     unsafe {
-        let DoorRequest { destination, method, path, headers, body } = request;
+        let DoorRequest { destination, method, path, headers, body, key } = request;
         let case = take_room(2, 1);
         destination.store(case);
         method.store(case.add(1));
         let items = take_room(8, 4);
         headers.store(items);
         let (path, body) = (core::mem::ManuallyDrop::new(path), core::mem::ManuallyDrop::new(body));
+        let key = core::mem::ManuallyDrop::new(key);
+        let (holds_key, key_at, key_length) = key.as_ref().map_or((0, core::ptr::null(), 0), |key| (1, key.as_ptr(), key.len()));
         let reply = take_room(<DoorReply as Crosses>::SIZE, <DoorReply as Crosses>::ALIGN);
         the_door_call(
             *case as i32,
@@ -1042,6 +1049,7 @@ pub fn door_call(request: DoorRequest) -> DoorReply {
             (items.add(4) as *const u32).read() as usize,
             body.as_ptr(),
             body.len(),
+            holds_key, key_at, key_length,
             reply,
         );
         <DoorReply as Crosses>::load(reply)

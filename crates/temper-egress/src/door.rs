@@ -105,6 +105,9 @@ pub enum RefusedFor {
     Header,
     /// The bundle binds this key to no such destination, so no call to it carries the key (S-DOOR-10).
     KeyNotBound,
+    /// The call asks to go with a key whose value its app's vault does not hold, so it goes out with none and sends
+    /// nothing (decision 173).
+    NoKey,
 }
 
 impl RefusedFor {
@@ -129,6 +132,7 @@ impl RefusedFor {
             Self::Connect(ConnectRefused::ReachedAnother { .. }) => "reached_another",
             Self::Header => "header",
             Self::KeyNotBound => "key_not_bound",
+            Self::NoKey => "no_key",
         }
     }
 }
@@ -279,7 +283,7 @@ impl EgressDoor {
     }
 }
 
-fn refused(hop: u32, cause: RefusedFor) -> Outcome {
+pub(crate) fn refused(hop: u32, cause: RefusedFor) -> Outcome {
     Outcome::Refused(Refused { hop, cause })
 }
 
