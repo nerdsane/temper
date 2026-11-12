@@ -236,7 +236,17 @@ fn write_record_part(program: &Program<'_>, module: &Indexed<'_>, out: &mut Stri
     }
     if apart {
         for ((_, input), label) in inputs.iter().zip(&labels) {
-            out.extend(["  pure def ", label, "(i: ", input, "): Do = ", table, "_", label, "(i)\n"]);
+            out.extend([
+                "  pure def ",
+                label,
+                "(i: ",
+                input,
+                "): Do = ",
+                table,
+                "_",
+                label,
+                "(i)\n",
+            ]);
         }
     }
     if !children.is_empty() {
