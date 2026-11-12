@@ -196,8 +196,8 @@ fn told_words(told: &Told) -> String {
 fn declares(seen: &dyn Sees, control: &str, grant: &GrantAsked) -> bool {
     let app = seen.app_served(control);
     match &grant.gives {
-        Grantable::Role(role) => app.is_some_and(|app| app.policy.roles.iter().any(|one| *one == role.0)),
-        Grantable::Group(group) => app.is_some_and(|app| app.policy.groups.iter().any(|one| *one == group.0)),
+        Grantable::Role(role) => app.is_some_and(|app| app.policy.roles.contains(&role.0)),
+        Grantable::Group(group) => app.is_some_and(|app| app.policy.groups.contains(&group.0)),
         Grantable::ConsequenceClass(_) | Grantable::KeyUse { .. } | Grantable::Ownership | Grantable::Approver => true,
     }
 }
