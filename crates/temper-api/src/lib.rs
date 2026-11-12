@@ -1949,9 +1949,9 @@ impl Api {
             At::PointerToServe { serving, actors } => {
                 self.heard_pointer_to_serve(control_reply(reply), &serving, &actors)
             }
-            At::AppToAuthorize { authorizing } => {
-                Self::ask_pointer_of_app(platform_reply(reply), |actors| At::PointerToAuthorize { authorizing, actors })
-            }
+            At::AppToAuthorize { authorizing } => Self::ask_pointer_of_app(platform_reply(reply), |actors| {
+                At::PointerToAuthorize { authorizing, actors }
+            }),
             At::PointerToAuthorize { authorizing, actors } => {
                 self.heard_pointer_to_authorize(control_reply(reply), authorizing, actors)
             }
@@ -2421,7 +2421,8 @@ impl Api {
             Ok((actors, _)) => actors,
             Err(turn) => return turn,
         };
-        Self::ask_control(&format!("{actors}{CONTROL_ACTOR}"), &ControlRequest::Pointer, at(actors))
+        let control = format!("{actors}{CONTROL_ACTOR}");
+        Self::ask_control(&control, &ControlRequest::Pointer, at(actors))
     }
 
     fn heard_app_to_ask(reply: Option<PlatformReply>, principal: Principal, asked: Asked, record: OpaqueId) -> Turn {
