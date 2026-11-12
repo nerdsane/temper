@@ -1020,7 +1020,7 @@ impl Run {
         let place = self
             .places
             .iter()
-            .flat_map(|tenant| [tenant.counter, tenant.relay, tenant.pager])
+            .flat_map(|tenant| [tenant.counter, tenant.relay, tenant.pager, tenant.keyed])
             .flatten()
             .find(|place| request.actor.starts_with(&place.actor("")));
         let Some((app, made)) = place.and_then(|place| self.front_of(place)) else {
@@ -1316,7 +1316,7 @@ impl Run {
     fn installed(&self) -> bool {
         self.places
             .iter()
-            .any(|tenant| tenant.counter.is_some() || tenant.relay.is_some() || tenant.pager.is_some())
+            .any(|tenant| tenant.counter.or(tenant.relay).or(tenant.pager).or(tenant.keyed).is_some())
     }
 
     /// Whether a counter is installed through the front.
