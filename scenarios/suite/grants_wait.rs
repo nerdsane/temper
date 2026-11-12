@@ -340,6 +340,10 @@ fn holder(run: &Run, actor: &str) -> Option<u64> {
 /// What a schedule heard (`Judge::listened`): each event, with the transition it came at and the run's clock then.
 type Listened = (usize, u64, Event);
 
+/// A look at the restarted node's status (`Watch`): the transition it changed at, and each counter whose start it had
+/// in its hook from then on.
+type Look = (usize, Vec<String>);
+
 /// This long passes on the run's clock, the seed's schedule and faults running as ever, with the timers of every node
 /// of the run, so that one that comes back meanwhile runs as soon as it is up.
 fn pass(run: &mut Run, ms: u64) -> Result<(), Failure> {
@@ -819,7 +823,7 @@ fn judged(
     run: &Run,
     ((restarted, held_on), control, from): ((u64, u64), &str, usize),
     sent: &[Sent],
-    (listened, steps, looks): (&[Listened], &[(usize, Step)], &[(usize, Vec<String>)]),
+    (listened, steps, looks): (&[Listened], &[(usize, Step)], &[Look]),
 ) -> Result<Reached, Failure> {
     // The first moment the restarted node could have heard its app's grants: its first connection to the node that
     // held the control actor, or the control actor's start or run anywhere else.
