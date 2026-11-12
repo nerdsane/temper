@@ -331,8 +331,8 @@ impl<'a> Observed<'a> {
 
     /// Each ask the one client has finished, and how its last try ended.
     #[must_use]
-    pub const fn heard(&self) -> &[Heard] {
-        self.heard
+    pub fn heard(&self) -> &[Heard] {
+        self.heard.as_slice()
     }
 
     /// Every request the one client has sent: those that ended, in the order their ends were heard, then those going on,
