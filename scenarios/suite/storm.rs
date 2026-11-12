@@ -14,6 +14,8 @@
 //! takes (front.rs), until as many are in flight as the seed drew, and what is still in flight at the storm's end goes
 //! on to its end before anything looks at what the storm left. Every invariant (`invariant::every`) is checked after
 //! every transition of the run, whatever took it.
+use std::collections::BTreeMap;
+
 use temper_ir::kinds::App;
 use temper_kernel::commit::MoveReply;
 use temper_kernel::platform::PlatformMachine;
@@ -165,6 +167,9 @@ pub struct Judge {
     ends: Vec<(u64, Event, usize)>,
     /// How many sends and ends the client has had, each its own moment.
     moments: usize,
+    /// The node each ask in `asking` was sent from, by its id: an end comes back to the node its ask was sent from, as
+    /// a connection's answer comes back on it.
+    sent_from: BTreeMap<u64, u64>,
     /// Each actor a caller has asked of.
     pub actors: Vec<String>,
     /// Each app the storm loaded, by the hash of the bundle it is served under.
@@ -188,9 +193,10 @@ impl Judge {
         self.moments
     }
 
-    /// The front sends this ask now.
-    pub fn sending(&mut self, mut heard: Heard) {
+    /// The front sends this ask now, from this node.
+    pub fn sending(&mut self, mut heard: Heard, from: u64) {
         heard.sent_at = self.a_moment();
+        self.sent_from.insert(heard.id, from);
         self.asking.push(heard);
     }
 
@@ -208,6 +214,7 @@ impl Judge {
                 continue;
             };
             let mut heard = self.asking.remove(place);
+            self.sent_from.remove(&id);
             book.ended(id, front::ask_ended(Some(&event)));
             heard.ended = Some(event);
             heard.ended_at = Some(at);
@@ -222,6 +229,7 @@ impl Judge {
             return;
         };
         let mut heard = self.asking.remove(place);
+        self.sent_from.remove(&id);
         heard.ended_at = Some(self.a_moment());
         self.by_a_shell.push(self.heard.len());
         self.heard.push(heard);
@@ -230,16 +238,19 @@ impl Judge {
 
 impl Scenario for Judge {
     /// An end of an ask the client is making, by its actor and what it was asked, as the one client hears one
-    /// (`client::ask_to`): the earliest sent of those still waiting, or, where every one has an end this transition,
-    /// the last of them, whose end this replaces.
+    /// (`client::ask_to`), at the node it came back to: of those still waiting, the earliest sent from that node, or
+    /// else the earliest sent, since a node lost meanwhile sends from another; or, where every one has an end this
+    /// transition, the last of them, whose end this replaces. Several shells can ask one actor the same bytes at once
+    /// (a control actor's grants, say), each from its own node, and each hears its own node's answer.
     fn heard(&mut self, event: &Event, _world: &World<'_>) -> Result<(), String> {
-        let (Event::Answered { actor, body, .. } | Event::NotAnswered { actor, body, .. }) = event else {
+        let (Event::Answered { node, actor, body, .. } | Event::NotAnswered { node, actor, body, .. }) = event else {
             return Ok(());
         };
         let alike = |heard: &&Heard| heard.actor == *actor && heard.body == *body;
         let ended = |id: u64| self.ends.iter().any(|(one, ..)| *one == id);
-        let waiting = self.asking.iter().filter(alike).find(|heard| !ended(heard.id));
-        let id = match waiting {
+        let from = |id: u64| self.sent_from.get(&id) == Some(node);
+        let waiting = || self.asking.iter().filter(alike).filter(|heard| !ended(heard.id));
+        let id = match waiting().find(|heard| from(heard.id)).or_else(|| waiting().next()) {
             Some(heard) => heard.id,
             None => match self.asking.iter().filter(alike).last() {
                 Some(heard) => heard.id,
@@ -421,6 +432,7 @@ impl Run {
             asking: vec![],
             ends: vec![],
             moments: 0,
+            sent_from: BTreeMap::new(),
             actors: vec![],
             apps: vec![
                 (counter.hash.clone(), counter.app.clone()),
