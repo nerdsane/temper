@@ -1,5 +1,5 @@
 check: a_storm_holds_every_invariant
-why: S-POLICY-09: a take of a grant no one holds is not refused as no such grant: the control actor commits it, so the platform is told 200 for a take of what it never gave, or of what it took already, and believes a grant was there.
+why: S-COMMIT-02: an operation answers a closed typed outcome that never claims more than the kernel knows, and the grants routes name a take of a grant no one holds `no_such_grant` (temper-api's GRANT_OUTCOMES): with refuses_taking refusing nothing, the control actor commits such a take and the platform is told 200, as if it took a grant that was there.
 
 diff --git a/crates/temper-kernel/src/control.rs b/crates/temper-kernel/src/control.rs
 index 3bec181aa..cd17e1a2a 100644

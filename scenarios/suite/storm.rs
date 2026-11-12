@@ -1352,16 +1352,17 @@ impl Run {
         Some(request)
     }
 
-    /// One of the storm's tenants, each as likely.
     /// The platform gives a grant on one of a tenant's installed apps to one of that tenant's people, or takes one, through
-    /// a node's front (`POST /tenants/<tenant>/apps/<app>/grants`, and its `/take`; S-POLICY-09, S-POLICY-10), its choices
-    /// on a stream of its own. It asks for an approver, which a bundle need not declare, or now and then for a role
-    /// neither app declares, which must be refused as no grant its bundle can give. What the front tells it is held to
-    /// what it told before: an approver given is held until it is taken, a take of one held goes through, a take of one
-    /// not held is refused as no such grant, and a give or take the front told nothing of leaves it unknown until the
-    /// next answer. No grant changes a decision of the storm's apps, whose policies let every person move: this holds
-    /// the grants themselves, written and answered under the seed's faults, and nothing of their effect until an app
-    /// that declares roles joins the storm.
+    /// a node's front (`POST /tenants/<tenant>/apps/<app>/grants`, and its `/take`; S-POLICY-03, S-POLICY-09,
+    /// S-POLICY-10), its choices on a stream of its own. It asks for an approver, which a bundle need not declare, or now
+    /// and then for a role no app of the storm's declares, which is refused as no grant its bundle can give, and its take
+    /// as no such grant. What the front tells it is held to what it told before: an approver given is held until it is
+    /// taken; a give of one already held changes nothing and is refused as no change (Sesh's reading, decision 157); a
+    /// take of one held goes through, and of one not held is refused as no such grant; and a give or take the front told
+    /// nothing of leaves a held one held after a give and one not held not held after a take, and is unknown otherwise,
+    /// until the next answer. No grant changes a decision of the storm's apps, whose policies let every person move: this
+    /// holds the grants themselves, written and answered under the seed's faults, and nothing of their effect until the
+    /// ledger's roles join the storm.
     fn a_grant(&mut self) -> Result<(), Failure> {
         let at = self.grants_draw.choose(self.places.len().max(1));
         let installed: Vec<Place> = self
@@ -1391,31 +1392,48 @@ impl Run {
         let path = format!("/tenants/{}/apps/{app}/grants{}", made.tenant, if take { "/take" } else { "" });
         let key = self.a_key();
         let platform = (self.platform.clone(), "platform".to_owned(), "operator".to_owned());
-        let refusals = ["bad_grant", "no_such_grant", "no_such"];
+        let refusals = ["bad_grant", "no_such_grant"];
         let heard = self.at_a_door_refused_only_as(&path, &key, &platform, &body, &refusals)?;
         let told = heard.as_ref().filter(|answer| !front::unavailable(answer));
         let code = told.and_then(|answer| front::said(answer, "code"));
         let at = (place, person);
-        let was = self.approvers.iter().find(|(of, _)| *of == at).map_or(Held::No, |(_, held)| *held);
+        let was = self
+            .approvers
+            .iter()
+            .find(|(of, _)| *of == at)
+            .map_or(Held::No, |(_, held)| *held);
         let wrong = |why: &str| format!("POST {path} {body} was told {heard:?}, where {why}");
         let now = match (role, take, told.map(front::done), code.as_deref(), was) {
-            // Nothing was told: whatever the platform asked may or may not have been done.
-            (_, _, None, _, _) if !role => Held::Unknown,
-            (_, _, None, _, held) => held,
-            // A role no bundle of these declares is never given, and so never there to take.
-            (true, false, Some(false), Some("bad_grant" | "no_such"), held)
-            | (true, true, Some(false), Some("bad_grant" | "no_such_grant" | "no_such"), held) => held,
+            // A role no bundle of these declares is never given, so a give of it is refused as no grant its bundle can
+            // give, and a take of it as no such grant; told nothing, it is still not held.
+            (true, _, None, _, held)
+            | (true, false, Some(false), Some("bad_grant"), held)
+            | (true, true, Some(false), Some("no_such_grant"), held) => held,
             (true, ..) => return Err(self.failed(wrong("no app of the storm's declares that role"))),
-            // An approver given is held.
-            (false, false, Some(true), _, _) => Held::Yes,
-            // A person no grant was ever told given for may be no one the tenant knows yet.
-            (false, false, Some(false), Some("no_such"), Held::No) => Held::No,
-            // A take of one held goes through, and of one not held is refused, and either may follow an unknown.
+            // Told nothing, a give may have gone through and a take may have: neither takes away what a give adds, nor
+            // adds what a take takes away.
+            (false, false, None, _, Held::Yes) => Held::Yes,
+            (false, true, None, _, Held::No) => Held::No,
+            (false, _, None, _, _) => Held::Unknown,
+            // An approver given is held. One its holder already holds changes nothing and is refused as no change
+            // (S-POLICY-03, Sesh's reading, decision 157), which production writes as a second row and answers 200
+            // (DST-FINDINGS 204).
+            (false, false, Some(true), _, Held::No | Held::Unknown) => Held::Yes,
+            (false, false, Some(true), _, Held::Yes) => {
+                return Err(self.failed(wrong(
+                    "its holder held that grant already, as the front had told the platform: a give of a grant its \
+                     holder holds changes nothing and is refused as no change (S-POLICY-03, decision 157; \
+                     DST-FINDINGS 204)",
+                )));
+            }
+            // A take of one held goes through, and of one not held is refused as no such grant; either may follow an
+            // unknown.
             (false, true, Some(true), _, Held::Yes | Held::Unknown) => Held::No,
             (false, true, Some(false), Some("no_such_grant"), Held::No | Held::Unknown) => Held::No,
-            (false, true, Some(false), Some("no_such"), Held::No) => Held::No,
             (false, ..) => {
-                return Err(self.failed(wrong(&format!("the front had told the platform that grant was {was:?}"))));
+                return Err(self.failed(wrong(&format!(
+                    "the front had told the platform that grant was {was:?}"
+                ))));
             }
         };
         self.approvers.retain(|(of, _)| *of != at);
@@ -1423,6 +1441,7 @@ impl Run {
         Ok(())
     }
 
+    /// One of the storm's tenants, each as likely.
     fn a_tenant(&mut self) -> Option<Tenant> {
         let at = self.draw.choose(self.places.len().max(1));
         self.places.get(at).copied()
