@@ -845,11 +845,11 @@ impl ProgramSeam for ServeSeam {
                 None | Some(StartWork::Done) => break,
                 Some(StartWork::Wait(ms)) => Node::<Hosted<PlatformMachine>>::wait_ms(ms),
                 Some(StartWork::List) => {
-                    starting.listed(mint_running(CLUSTER_LOG), self.0.has_files(CLUSTER_LOG), now_ms())
+                    starting.listed(mint_running(CLUSTER_LOG), self.0.has_files(CLUSTER_LOG));
                 }
                 Some(StartWork::Ask(ask)) => {
                     let reply = reply_of(self.0.ask(CLUSTER_LOG, &ask));
-                    starting.heard(reply.as_deref(), now_ms());
+                    starting.heard(reply.as_deref());
                 }
             }
             for said in starting.said() {

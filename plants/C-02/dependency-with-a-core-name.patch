@@ -1,4 +1,5 @@
 check: 40-core-build
+line: temper-step depends on temper-ir: not in the core
 why: a core crate depends on a crate elsewhere that only shares a core crate's name.
 
 diff --git a/crates/temper-step/Cargo.toml b/crates/temper-step/Cargo.toml

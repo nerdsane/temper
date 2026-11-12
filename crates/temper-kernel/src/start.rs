@@ -9,7 +9,6 @@ use alloc::vec::Vec;
 
 use temper_ir::encoding::write_u64;
 use temper_ir::kinds::principal::{CallerKind, Principal};
-use temper_ir::limits::BOOT_ASK_AGAIN;
 use temper_ir::values::{Name, OpaqueId, Value};
 
 use crate::log::Reader;
@@ -537,14 +536,27 @@ impl NodeStarts {
         self.reports.clone()
     }
 
-    /// What this life has to ask of the cluster's log now, if anything.
-    pub fn next_ask(&mut self, now_ms: u64) -> Option<Vec<u8>> {
-        self.first_start.next_ask(now_ms)
+    /// What this life has to ask of the cluster's log now, if anything: nothing while an ask is out, or while its last
+    /// came to nothing and no wait to ask again has passed since ([`Self::waited`]).
+    pub fn next_ask(&mut self) -> Option<Vec<u8>> {
+        self.first_start.next_ask()
+    }
+
+    /// Whether this life's first start still owes the cluster's log an ask: its configuration names an issuer, and it
+    /// has not yet read one the log holds. A start does not end while it does (S-CLUSTER-02).
+    #[must_use]
+    pub const fn owes_an_ask(&self) -> bool {
+        self.first_start.configured.is_some()
+    }
+
+    /// A wait to ask again has passed, on whatever clock the node waits by, since an ask came to nothing.
+    pub const fn waited(&mut self) {
+        self.first_start.again = false;
     }
 
     /// What came of an ask of the cluster's log, `None` when no reply came.
-    pub fn heard(&mut self, reply: Option<&[u8]>, now_ms: u64) {
-        if let Some(report) = self.first_start.heard(reply, now_ms) {
+    pub fn heard(&mut self, reply: Option<&[u8]>) {
+        if let Some(report) = self.first_start.heard(reply) {
             self.reports.push(report);
         }
     }
@@ -562,8 +574,10 @@ struct FirstStart {
     to_record: bool,
     /// Its last ask has not ended, and every ask ends: a node's ask returns, and takes its own wait with it.
     out: bool,
-    /// No ask goes before this.
-    ask_after_ms: u64,
+    /// Its last ask came to nothing, so no ask goes until a wait to ask again has passed. The node waits that on its
+    /// own clock, which is told here as passed, and no time is kept here: a wall clock can step back, and an ask
+    /// due by one would be put off for as long as it stepped back.
+    again: bool,
 }
 
 impl FirstStart {
@@ -572,13 +586,13 @@ impl FirstStart {
             configured: config.platform_issuer.clone(),
             to_record: false,
             out: false,
-            ask_after_ms: 0,
+            again: false,
         }
     }
 
-    fn next_ask(&mut self, now_ms: u64) -> Option<Vec<u8>> {
+    fn next_ask(&mut self) -> Option<Vec<u8>> {
         let configured = self.configured.as_ref()?;
-        if self.out || now_ms < self.ask_after_ms {
+        if self.out || self.again {
             return None;
         }
         let (action, input) = if self.to_record {
@@ -607,7 +621,7 @@ impl FirstStart {
 
     /// What came of an ask. A reply says for itself which ask it answers, so a late one still counts. A log that holds
     /// an issuer ends this, and that is when anything is said.
-    fn heard(&mut self, reply: Option<&[u8]>, now_ms: u64) -> Option<StartReport> {
+    fn heard(&mut self, reply: Option<&[u8]>) -> Option<StartReport> {
         self.out = false;
         let told = reply.and_then(|reply| PlatformReply::from_bytes(reply).ok());
         match (told, self.configured.clone()) {
@@ -641,7 +655,7 @@ impl FirstStart {
                 None
             }
             _ => {
-                self.ask_after_ms = now_ms.saturating_add(BOOT_ASK_AGAIN.value().0);
+                self.again = true;
                 None
             }
         }

@@ -1,4 +1,5 @@
 check: 41-crate-graph
+line: temper-unlisted is not listed in checks/crates.txt
 why: a crate under crates/ is missing from checks/crates.txt.
 
 diff --git a/crates/temper-unlisted/Cargo.toml b/crates/temper-unlisted/Cargo.toml
