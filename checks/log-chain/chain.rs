@@ -184,6 +184,7 @@ impl Txn for Store {
 
 fn a_move(called: &str, id: &str, key: &str) -> Result<Vec<u8>, MachineError> {
     MoveRequest {
+        set: name("Item"),
         action: name(called),
         record: opaque(id),
         input: vec![],

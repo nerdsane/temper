@@ -64,6 +64,7 @@ fn with_route_at(path: &str) -> App {
                 kind: VerifierKind::RequestSignature,
                 key: name("hook_key"),
             },
+            record: name("Note"),
             action: name("Write"),
         }),
     ];

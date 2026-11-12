@@ -540,6 +540,7 @@ impl<T: MoveTable> Script<T> {
         input: Vec<(&str, Value)>,
     ) -> MoveRequest {
         MoveRequest {
+            set: name(TICKET),
             action: name(action),
             record: id(ticket),
             input: input.into_iter().map(|(key, value)| (key.to_owned(), value)).collect(),

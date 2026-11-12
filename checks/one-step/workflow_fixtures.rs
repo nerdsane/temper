@@ -216,6 +216,7 @@ fn orders() -> App {
             ],
             vec![
                 FollowOn::Message {
+                    record: name("Shipment"),
                     action: name("Ship"),
                     to: shipment_id,
                     input: Default::default(),
@@ -338,8 +339,9 @@ impl Walk {
             commit_time: Time(Int::from_i128(NOW)),
             stored_bytes: None,
         };
-        let declared = self.table.app().action(&name(action)).expect("a fixture's action is declared");
+        let declared = self.table.app().action(&name("Order"), &name(action)).expect("a fixture's action is declared");
         let one = Move {
+            set: declared.record.clone(),
             action: declared.name.clone(),
             record: order_id(),
             input: declared.input.check_request(keys, &server).expect("a fixture's request fits"),
@@ -360,7 +362,7 @@ impl Walk {
                 return None;
             }
         };
-        let declared = self.table.app().action(&name(action)).expect("a fixture's action is declared");
+        let declared = self.table.app().action(&name("Order"), &name(action)).expect("a fixture's action is declared");
         if moved.follow_ons().len() != declared.follow_ons.len() {
             self.broken.push(format!(
                 "{action} declares {} follow-ons and left {}",

@@ -167,7 +167,7 @@ fn agent(called: &str, of: &str) -> Principal {
 fn asked(action: &str, who: &Principal, ends: Ends) -> Asked {
     Asked {
         actor: actor_of((DESK, RECORD)),
-        request: request_of(RECORD, action, who, vec![]),
+        request: request_of(RECORD, DESK, action, who, vec![]),
         ends,
     }
 }
