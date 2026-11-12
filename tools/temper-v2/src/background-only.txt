@@ -19,3 +19,6 @@
 *proof*
 49-lean-*
 43-small-checker
+# A release rehearsal of about 10 minutes (622 s and 930 s on ws-9, 12 November), past the five-minute pre-push, so the
+# background checks run it (decision 186). It has no reads line, so every diff touched it and every push ran it.
+84-release-integrity
