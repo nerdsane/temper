@@ -995,7 +995,13 @@ impl ProgramSeam for ServeSeam {
             status.tell(StatusMoved::Commit(commit.actor.clone()));
             hear_grants(commit);
         };
-        outside::start(&self.0, (apps, finding), clock, (jitter, &trusted, &api_names), hear_commit)
+        outside::start(
+            &self.0,
+            (apps, finding),
+            clock,
+            (jitter, &trusted, &api_names),
+            hear_commit,
+        )
     }
 }
 

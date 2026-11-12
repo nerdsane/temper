@@ -299,7 +299,11 @@ impl NodesWork {
                     node,
                     modules: Arc::new(HeldModules(ScopedMap::new())),
                     desk: Arc::clone(&desk),
-                    door: Arc::new(EgressDoor::new(Client::over(Box::new(reach.world.clone())), &[], &refused)),
+                    door: Arc::new(EgressDoor::new(
+                        Client::over(Box::new(reach.world.clone())),
+                        &[],
+                        &refused,
+                    )),
                     world: reach.world.clone(),
                     host: Some(Arc::clone(host)),
                     found: Some(found.clone()),
