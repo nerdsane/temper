@@ -1375,12 +1375,7 @@ mod outside {
             found: found.clone(),
         };
         let mut works = OutsideWork::new(asking.into_iter().map(|(prefix, doors)| {
-            let seam = OnThisHost::of(
-                node.clone(),
-                &doors,
-                modules.clone(),
-                (seed, keeps.clone()),
-            );
+            let seam = OnThisHost::of(node.clone(), &doors, modules.clone(), (seed, keeps.clone()));
             (prefix, seam)
         }));
         // An app this node finds in its store as it runs has its outside work here too, by the node's program's rule
