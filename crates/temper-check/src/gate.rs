@@ -612,7 +612,9 @@ fn named_by(item: &Added, new: &App) -> Vec<Added> {
                     FollowOn::ToOtherApp(_)
                     | FollowOn::OutsideCall { .. }
                     | FollowOn::ModuleCall { .. }
-                    | FollowOn::Grant(_) => {}
+                    | FollowOn::Grant(_)
+                    | FollowOn::WhenLeft { .. }
+                    | FollowOn::WhenHolds { .. } => {}
                 }
             }
         }
