@@ -14,6 +14,7 @@ mod compiled;
 use common::{Found, PassesAll, app_files, name, pure_contract};
 use compiled::{Compiler, Read};
 use temper_admission::modules::{BUILT_IN_MODULES, build_file, built_module_path, trusted_lines};
+use temper_admission::opaque_core::{CoreHome, asked_in};
 use temper_admission::opaque_std::{Home, every_one};
 use temper_check::checker::basis::TRUSTED_BASE;
 use temper_check::gate::{ModuleSteps, ModuleTools, PARSE, bundle_of_files, verdict_on, verdict_with_modules};
@@ -356,12 +357,14 @@ fn escapes_here(input: i64) -> Option<i64> {
 /// engine it answers what the same Rust gives here.
 fn core_and_alloc_are_opaque(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(), String> {
     let contract = pure_contract("escapes", ESCAPES, Type::Int, Type::Int);
-    if let Err(why) = found.builder("escapes").prove_and_build(&contract, ESCAPES) {
+    let mut builder = found.builder("escapes");
+    if let Err(why) = builder.prove_and_build(&contract, ESCAPES) {
         broken.push(format!("a module of char::from_u32 was refused: {why}"));
         return Ok(());
     }
-    let named = called_in(&trusted_lines(&contract, ESCAPES), "escapes");
-    if named != ["char::from_u32"] {
+    // What Verus was given for it is named, and nothing else; the source alone names no float, so 175's lines are none.
+    let named = called_in(&builder.trusted_calls(&contract, ESCAPES), "escapes");
+    if !trusted_lines(&contract, ESCAPES).is_empty() || named != ["char::from_u32"] {
         broken.push(format!("a module of char::from_u32 is said to trust {named:?}"));
     }
     let bytes = built_bytes("escapes", found, &contract)?;
@@ -391,6 +394,118 @@ fn core_and_alloc_are_opaque(found: &Found, compiler: &Compiler, broken: &mut Ve
         }
     }
     Ok(())
+}
+
+/// A module that reads one UTF-16 unit as a string by alloc's `String::from_utf16`: none past a unit, 0 for a lone
+/// surrogate, which is no string, and 1 otherwise.
+const UNITS: &str = r#"pub fn call(input: Input) -> Option<Answer> {
+    if input < 0 || input > 65535 {
+        return None;
+    }
+    let mut units: Vec<u16> = Vec::new();
+    units.push(input as u16);
+    match String::from_utf16(units.as_slice()) {
+        Ok(_) => Some(1),
+        Err(_) => Some(0),
+    }
+}
+"#;
+
+/// A function of alloc's, which returns a type of alloc's Verus reads nothing inside, is given as core's are: the module
+/// proves and builds, its trusted lines name `String::from_utf16` and the type it returns, each of alloc's, and on the
+/// real engine it answers what the same Rust gives here.
+fn of_alloc_too(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(), String> {
+    let contract = pure_contract("units", UNITS, Type::Int, Type::Int);
+    let mut builder = found.builder("units");
+    if let Err(why) = builder.prove_and_build(&contract, UNITS) {
+        broken.push(format!("a module of String::from_utf16 was refused: {why}"));
+        return Ok(());
+    }
+    let lines = builder.trusted_calls(&contract, UNITS);
+    let named = called_in(&lines, "units");
+    let alloc_says = lines.iter().all(|line| line.contains("alloc's own") || line.contains("core's own"));
+    let typed = lines.iter().any(|line| line.starts_with("module units uses the type std::string::FromUtf16Error,"));
+    if !named.iter().any(|one| one == "std::string::String::from_utf16") || !alloc_says || !typed {
+        broken.push(format!("a module of String::from_utf16 is said to trust {lines:?}"));
+    }
+    let host = ModuleHost::new().map_err(|why| format!("{why:?}"))?;
+    let ceilings = Ceilings {
+        destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
+    };
+    let source = "pub fn call(input: Input) -> Option<Answer> { None }\n";
+    let app = load(&app_files("true", "", "", "", source), &ceilings)
+        .map_err(|why| format!("the fixture app did not load: {why:?}"))?
+        .ir;
+    let compiled = compiler.compile(&built_bytes("units", found, &contract)?);
+    let module = host
+        .load(&app, &contract, &compiled.named, &compiled.bytes)
+        .map_err(|why| format!("a module of String::from_utf16 did not load: {why:?}"))?;
+    for input in [-1, 0, 65, 55295, 55296, 56320, 57343, 57344, 65535, 65536] {
+        let given: BTreeMap<Name, Given<'_>> = [(name("units"), Given::Built(int(i128::from(input))))].into();
+        let inputs = DeclaredInputs::gather(&contract, &given).map_err(|why| format!("{why:?}"))?;
+        let expected = u16::try_from(input).ok().map(|unit| int(i128::from(i64::from(String::from_utf16(&[unit]).is_ok()))));
+        let ended = module.call(&inputs).ended;
+        if !matches!(&ended, Ok(answer) if *answer == expected) {
+            broken.push(format!("String::from_utf16 of {input} came to {ended:?} in a module, and {expected:?} here"));
+        }
+    }
+    Ok(())
+}
+
+/// What is given no stand-in, through the real Verus: a trait's inherited method, here the count an iterator of
+/// `char::decode_utf16` takes from Iterator, which the pinned Verus takes no stand-in for, is refused, naming it and
+/// saying to call the type's own method.
+fn what_is_not_given(found: &Found, broken: &mut Vec<String>) {
+    let inherits = "pub fn call(input: Input) -> Option<Answer> {\n    let units: Vec<u16> = Vec::new();\n    let read = char::decode_utf16(units).count();\n    Some(read as i64)\n}\n";
+    let contract = pure_contract("inherits", inherits, Type::Int, Type::Int);
+    match found.builder("inherits").prove_and_build(&contract, inherits) {
+        Err(why) if why.to_string().contains("is a trait's inherited method the pinned Verus can't take a stand-in for (decision 197 (a)): call the type's own method") => {}
+        other => broken.push(format!(
+            "a module that calls a trait's inherited method should be refused, naming it, and it came to {other:?}"
+        )),
+    }
+}
+
+/// What admission takes of what Verus says, on texts of its form: the stand-in Verus declares for a function of core's,
+/// as source names it, and for a type of alloc's, made opaque under a name of its own; and none for one that promises
+/// something, one of core::arch, a trait's inherited method, one of the standard library's own, or one Verus declares no
+/// stand-in for.
+fn stand_ins_as_verus_declares(broken: &mut Vec<String>) {
+    let said = "error: `core::char::methods::impl&%0::from_u32` is not supported (note: ...)\n  --> module/proof.rs:14:11\n   |\n   = help: the following declaration may resolve this error:\n           pub assume_specification [std::char::methods::<impl char>::from_u32] (_0: u32) -> std::option::Option<char>;\n\nerror: `alloc::string::FromUtf16Error` is not supported (note: ...)\n  = help: the following declaration may resolve this error:\n          #[verifier::external_type_specification]\n          pub struct ExFromUtf16Error(alloc::string::FromUtf16Error);\nerror: aborting due to 2 previous errors\n";
+    let taken = asked_in(said).map(|asked| {
+        asked.iter().map(|one| (one.declaration().to_string(), one.path.clone(), one.home, one.is_type)).collect::<Vec<_>>()
+    });
+    let wanted = vec![
+        (
+            "pub assume_specification [<char>::from_u32] (_0: u32) -> std::option::Option<char>;".to_string(),
+            "char::from_u32".to_string(),
+            CoreHome::Core,
+            false,
+        ),
+        (
+            "#[verifier::external_type_specification]\n#[verifier::external_body]\npub struct TemperOpaque_std_string_FromUtf16Error(std::string::FromUtf16Error);".to_string(),
+            "std::string::FromUtf16Error".to_string(),
+            CoreHome::Alloc,
+            true,
+        ),
+    ];
+    if taken.as_ref() != Ok(&wanted) {
+        broken.push(format!("what Verus declares for from_u32 and FromUtf16Error came to {taken:?}"));
+    }
+    let refused = [
+        ("one that promises", "error: `core::char::methods::impl&%0::from_u32` is not supported\n   = help: the following declaration may resolve this error:\n           pub assume_specification [std::char::methods::<impl char>::from_u32] (_0: u32) -> (r: std::option::Option<char>)\n           ensures r.is_none();\n", "is not one that promises nothing"),
+        ("a body", "error: `core::char::methods::impl&%0::from_u32` is not supported\n   = help: the following declaration may resolve this error:\n           pub assume_specification [std::char::methods::<impl char>::from_u32] (_0: u32) -> std::option::Option<char> { None };\n", "is not one that promises nothing"),
+        ("core::arch's", "error: `core::arch::wasm32::memory_grow` is not supported\n", "is core::arch's"),
+        ("an inherited method", "error: `core::char::decode::impl&%0%default%count` is not supported (note: ...)\n", "count, which a type of core::char::decode inherits from its trait"),
+        ("the standard library's own", "error: `std::time::Instant::now` is not supported\n", "is neither core's nor alloc's"),
+        ("one with none declared", "error: `core::str::impl&%0::trim` is not supported\nerror: aborting due to 1 previous error\n", "declares no stand-in"),
+    ];
+    for (what, said, why) in refused {
+        match asked_in(said) {
+            Err(said) if said.contains(why) => {}
+            other => broken.push(format!("{what} should be given no stand-in, saying {why:?}, and came to {other:?}")),
+        }
+    }
 }
 
 /// What these trusted-base lines say a module calls, by its name.
@@ -670,6 +785,9 @@ fn run(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(
     floats_are_their_own(found, compiler, broken)?;
     clamp_stops_its_call(found, compiler, broken)?;
     core_and_alloc_are_opaque(found, compiler, broken)?;
+    of_alloc_too(found, compiler, broken)?;
+    what_is_not_given(found, broken);
+    stand_ins_as_verus_declares(broken);
     every_float_function_builds(found, compiler, broken)?;
     the_host_gives_nothing(found, compiler, broken)?;
     nothing_else_builds(found, broken);
