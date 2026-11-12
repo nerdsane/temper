@@ -244,7 +244,7 @@ impl Judge {
     /// The run is over: every invariant's last look, at what an observer saw of it once its quiet phase was over, with
     /// no handle to the run.
     pub fn at_the_end(&self, seen: Snapshot) -> Result<(), Failure> {
-        for invariant in &self.invariants {
+        let last_looks = self.invariants.iter().try_for_each(|invariant| {
             let covers = invariant.covers().join(", ");
             invariant.at_the_end(&seen).map_err(|broken| Failure {
                 seed: seen.seed,
@@ -254,8 +254,15 @@ impl Judge {
                     broken.invariant, broken.what
                 ),
                 trace: seen.trace.clone(),
-            })?;
+            })
+        });
+        // The seed's report of how much each invariant that counts judged, once each has had its last look, broken or
+        // not: one line on stderr, which `temper-v2 dst` reads past as a note, and which the trace holds nothing of.
+        let counted: Vec<String> = self.invariants.iter().filter_map(|invariant| invariant.counted()).collect();
+        if !counted.is_empty() {
+            eprintln!("note: seed {} judged: {}", seen.seed, counted.join("; "));
         }
+        last_looks?;
         // The audit looks again, by its same rules, at every answer the client heard, the quiet phase's among them.
         super::audit::after_the_quiet_phase(&seen).map_err(|message| Failure {
             seed: seen.seed,

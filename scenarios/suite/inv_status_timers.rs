@@ -16,7 +16,13 @@
 //! a fire applies only while its arming is live, not yet fired, cancelled or replaced). A move out of a timed
 //! status cancels its timer, so a wait settled and then fired on its first arming breaks this. What armed it may be
 //! gone from the log, which compaction takes, and then that end is not judged.
-use std::collections::BTreeMap;
+//!
+//! Each says how much it judged, for the seed's report (`counted`), each commit once however many logs and looks
+//! showed it, by its actor and position: the first, each commit that moved a record into a timed status, each that moved
+//! one out by a move of its own before the timer's fire, each fire of such a timer that applied, and each of those fires
+//! it judged; the second, each end of an arming it judged.
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Mutex;
 
 use super::invariant::{Broken, Invariant, Observed, Sees, Snapshot, SpecId};
 use super::unread::Unread;
@@ -29,6 +35,23 @@ use temper_step::Planned;
 #[derive(Debug, Default)]
 pub struct StatusTimersFollowTheirStatus {
     unread: Unread,
+    judged: Mutex<StatusTimesSeen>,
+}
+
+/// One commit, by its actor and position.
+type CommitAt = (String, u64);
+
+/// What `StatusTimersFollowTheirStatus` has judged, each commit once.
+#[derive(Debug, Default)]
+struct StatusTimesSeen {
+    /// A commit that moved a record into a timed status.
+    entered: BTreeSet<CommitAt>,
+    /// A commit that moved a record out of one by a move of its own, before the timer's fire.
+    left_by_a_move: BTreeSet<CommitAt>,
+    /// A fire of a timer on a status that applied, whether or not this log showed its record's status before it.
+    fired: BTreeSet<CommitAt>,
+    /// Of those, each fire judged: its record's status before it shown.
+    fires_judged: BTreeSet<CommitAt>,
 }
 
 impl Invariant for StatusTimersFollowTheirStatus {
@@ -45,11 +68,24 @@ impl Invariant for StatusTimersFollowTheirStatus {
         self.look(seen)?;
         self.unread.none_left().map_err(|what| broken(self.name(), what))
     }
+    fn counted(&self) -> Option<String> {
+        let judged = self.judged.lock().ok()?;
+        Some(format!(
+            "{}: {} moves into a timed status, {} out of it by a move before its timer, {} fires applied, {} of them judged",
+            self.name(),
+            judged.entered.len(),
+            judged.left_by_a_move.len(),
+            judged.fired.len(),
+            judged.fires_judged.len()
+        ))
+    }
 }
 
 #[derive(Debug, Default)]
 pub struct FiresOnlyLiveArmings {
     unread: Unread,
+    /// Each end of an arming judged: its arming was in the log.
+    ends_judged: Mutex<BTreeSet<CommitAt>>,
 }
 
 impl Invariant for FiresOnlyLiveArmings {
@@ -66,11 +102,16 @@ impl Invariant for FiresOnlyLiveArmings {
         self.look(seen)?;
         self.unread.none_left().map_err(|what| broken(self.name(), what))
     }
+    fn counted(&self) -> Option<String> {
+        let ends = self.ends_judged.lock().ok()?;
+        Some(format!("{}: {} ends of an arming judged", self.name(), ends.len()))
+    }
 }
 
 impl FiresOnlyLiveArmings {
     /// One look: each log that reads now, and each kept from an earlier look, judged.
     fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
+        let mut ends = self.ends_judged.lock().map_err(|_| broken(self.name(), poisoned()))?;
         for (node, actor, rows) in self
             .unread
             .look(seen, |_| None)
@@ -85,15 +126,18 @@ impl FiresOnlyLiveArmings {
                     )
                 })?);
             }
-            ends_only_live_armings(&log)
-                .map_err(|what| broken(self.name(), format!("{what}, in {actor}'s log on node {node}")))?;
+            ends_only_live_armings(&log, |end| {
+                ends.insert((actor.clone(), end));
+            })
+            .map_err(|what| broken(self.name(), format!("{what}, in {actor}'s log on node {node}")))?;
         }
         Ok(())
     }
 }
 
-/// An end of an arming that this log holds, whose arming a commit after it and before the end cancelled or replaced.
-fn ends_only_live_armings(log: &[CommitRecord]) -> Result<(), String> {
+/// An end of an arming that this log holds, whose arming a commit after it and before the end cancelled or replaced;
+/// each end judged is handed to `judged` by its position.
+fn ends_only_live_armings(log: &[CommitRecord], mut judged: impl FnMut(u64)) -> Result<(), String> {
     for end in log {
         let (Some(timer), Some(armed_at)) = (&end.fired, end.caused_by) else {
             continue;
@@ -102,6 +146,7 @@ fn ends_only_live_armings(log: &[CommitRecord]) -> Result<(), String> {
         if !log.iter().any(|one| one.position == armed_at) {
             continue;
         }
+        judged(end.position);
         let between = log
             .iter()
             .filter(|one| armed_at < one.position && one.position < end.position && one.refused.is_none());
@@ -128,6 +173,7 @@ impl StatusTimersFollowTheirStatus {
     /// One look: each log that reads now, and each kept from an earlier look, of an actor whose app declares a
     /// timer on a status, judged.
     fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
+        let mut judged = self.judged.lock().map_err(|_| broken(self.name(), poisoned()))?;
         for (node, actor, rows) in self
             .unread
             .look(seen, |_| None)
@@ -149,7 +195,7 @@ impl StatusTimersFollowTheirStatus {
                     )
                 })?);
             }
-            follows_its_status(app, &on_status, &log)
+            follows_its_status(app, &on_status, &log, (&actor, &mut judged))
                 .map_err(|what| broken(self.name(), format!("{what}, in {actor}'s log on node {node}")))?;
         }
         Ok(())
@@ -159,6 +205,11 @@ impl StatusTimersFollowTheirStatus {
 /// What broke, as this invariant names it.
 const fn broken(invariant: &'static str, what: String) -> Broken {
     Broken { invariant, what }
+}
+
+/// What a lock an earlier check's panic left poisoned says.
+fn poisoned() -> String {
+    "a check before this one panicked".to_owned()
 }
 
 /// Each timer the app declares on a status: its name, the record type and that status.
@@ -182,7 +233,12 @@ fn status_of<'a>(app: &App, record: &Name, fields: &'a BTreeMap<Name, Value>) ->
     }
 }
 
-fn follows_its_status(app: &App, on_status: &[(&Name, &Name, &Name)], log: &[CommitRecord]) -> Result<(), String> {
+fn follows_its_status(
+    app: &App,
+    on_status: &[(&Name, &Name, &Name)],
+    log: &[CommitRecord],
+    (actor, judged): (&str, &mut StatusTimesSeen),
+) -> Result<(), String> {
     // The status each record of this log was left in by the last commit here that wrote it.
     let mut left: BTreeMap<(Name, OpaqueId), Option<Name>> = BTreeMap::new();
     let starts_at_zero = log.first().is_none_or(|first| first.position == 0);
@@ -195,12 +251,25 @@ fn follows_its_status(app: &App, on_status: &[(&Name, &Name, &Name)], log: &[Com
                 None if starts_at_zero => Some(None),
                 None => None,
             };
+            let on_it = || on_status.iter().filter(|(_, record, _)| **record == written.record);
+            let one = (actor.to_owned(), commit.position);
+            if on_it().any(|(timer, _, _)| commit.fired.as_ref() == Some(*timer)) {
+                judged.fired.insert(one.clone());
+            }
             let Some(before) = before else {
                 continue;
             };
-            for (timer, record, status) in on_status.iter().filter(|(_, record, _)| **record == written.record) {
+            for (timer, record, status) in on_it() {
                 let (was, after) = (before.as_ref() == Some(*status), now.as_ref() == Some(*status));
                 judge(commit, (*timer, *record, *status), &written.id, (was, after))?;
+                let fires = commit.fired.as_ref() == Some(*timer);
+                let counts = match (was, after) {
+                    _ if fires => &mut judged.fires_judged,
+                    (false, true) => &mut judged.entered,
+                    (true, false) => &mut judged.left_by_a_move,
+                    _ => continue,
+                };
+                counts.insert(one.clone());
             }
         }
     }

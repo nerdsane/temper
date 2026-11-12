@@ -62,6 +62,11 @@ pub trait Invariant {
     fn at_the_end(&self, _seen: &Snapshot) -> Result<(), Broken> {
         Ok(())
     }
+    /// How much it has judged, as one clause of the run's report on stderr (`Judge::at_the_end`), if it counts that: a
+    /// pass of an invariant that judged nothing looks like one that judged much, and this tells them apart.
+    fn counted(&self) -> Option<String> {
+        None
+    }
 }
 
 /// The reads an invariant may make of a run: of the run as it is now (`Observed`), or as it was once its quiet phase
