@@ -52,7 +52,12 @@ module orders {
   import order_record as order_record
   import customer_record as customer_record
 
+  pure val roles: List[str] = ["owner"]
   pure val statements: List[Statement] = [
+    { decide: Permit, who: HasRole("owner"), what: ChangesOfApp(AppPropose), when: Always },
+    { decide: Permit, who: HasRole("owner"), what: ChangesOfApp(AppDeploy), when: Always },
+    { decide: Permit, who: HasRole("owner"), what: ChangesOfApp(AppGiveGrant), when: Always },
+    { decide: Permit, who: HasRole("owner"), what: ChangesOfApp(AppTakeGrant), when: Always },
     { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Order", moves: ["place", "adjust", "pay"] }), when: Always },
     { decide: Permit, who: CallerPerson, what: ReadsOf({ record: "Order", fields: AllFields }), when: Always },
     { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Customer", moves: ["sign_up"] }), when: Always },

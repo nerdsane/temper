@@ -53,7 +53,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
-use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId};
+use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId, plain_move};
 
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::Action;
@@ -245,10 +245,7 @@ impl DoorHolds {
         let asks = seen.sent();
         // Each ask the client made, in order, by the key it was sent under, if it commits under one.
         let keys: Vec<Option<String>> = asks.iter().map(|heard| key_of(&heard.body)).collect();
-        let sent: Vec<MoveRequest> = asks
-            .iter()
-            .filter_map(|heard| MoveRequest::from_bytes(&heard.body).ok())
-            .collect();
+        let sent: Vec<MoveRequest> = asks.iter().filter_map(|heard| heard.the_move()).collect();
         let poisoned = || "a check before this one panicked".to_owned();
         let mut judged = self.judged.lock().map_err(|_| poisoned())?;
         let mut unread = self.unread.lock().map_err(|_| poisoned())?;
@@ -328,7 +325,7 @@ fn receipt_of(heard: &Heard, key: &str, position: u64) -> bool {
 
 /// The key a client's ask was sent under, if it is a move or a control request that commits under one.
 fn key_of(body: &[u8]) -> Option<String> {
-    if let Ok(request) = MoveRequest::from_bytes(body) {
+    if let Some(request) = plain_move(body) {
         return Some(request.key);
     }
     match ControlRequest::from_bytes(body).ok()? {

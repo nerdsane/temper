@@ -14,7 +14,6 @@
 //! on sending it, a piece a turn, before it closes, and must hear the 413 whole and not be reset. A request within the
 //! limits is answered after it. Under the seed's faults notes are written, and once they are over the same refusal
 //! is heard again, and each note is read back through the listener.
-use std::sync::Arc;
 
 use super::world::{Claims, Issuer, SIGNS_PEOPLE, SampleNode, Stop, Work, World, goes, move_path, ran, sample_bundle};
 use crate::Ending;
@@ -131,7 +130,7 @@ fn script(world: &mut World<SampleNode>, seed: u64) -> Result<(), Stop> {
     let ann = site.signed(&Claims::of("records", ANN, world.now_ms()));
     world.shell.never_kept.extend([ann.clone(), ANN.to_owned()]);
     let app = world.installed(&ann, sample_bundle())?;
-    let mut door = Doorway::new(seed, busy(), Arc::new(reading));
+    let mut door = Doorway::new(seed, busy(), reading);
 
     let path = move_path(&app, NOTE, "big", "write");
     past_the_cap(world, &mut door, &path, &ann)?;

@@ -9,6 +9,7 @@ mod query;
 pub mod refusal;
 mod route;
 pub mod shell;
+pub mod source;
 mod status;
 
 use std::borrow::Cow;
@@ -68,6 +69,7 @@ use crate::refusal::{
 };
 use crate::route::{Describing, actor_of};
 pub use crate::route::{Route, route_of};
+use crate::source::{CLAIMED_BUNDLE_HEADER, CLAIMED_HASH_DIFFERS};
 pub use crate::status::{NodeAsk, NodeHeard};
 use crate::status::{StatusAsked, StatusAt};
 
@@ -702,6 +704,24 @@ fn budget_of(request: &ApiRequest) -> Result<Option<u64>, ApiAnswer> {
     }
 }
 
+fn claim_holds(request: &ApiRequest) -> Result<(), ApiAnswer> {
+    let Some(claimed) = one_header(request, CLAIMED_BUNDLE_HEADER)? else {
+        return Ok(());
+    };
+    let computed = bundle_hash(&request.body);
+    if claimed == computed {
+        return Ok(());
+    }
+    Err(answer(
+        Status::Refused,
+        &[
+            ("code", quoted(CLAIMED_HASH_DIFFERS)),
+            ("bundle", quoted(&computed)),
+            ("claimed", quoted(claimed)),
+        ],
+    ))
+}
+
 fn under_bundle(mut served: ApiAnswer, bundle: &str) -> ApiAnswer {
     served.headers.push((BUNDLE_HEADER.to_owned(), bundle.to_owned()));
     served
@@ -1121,6 +1141,7 @@ impl Api {
         match route {
             Route::ProposeBundle { app } => {
                 let wait_ms = budget_of(request)?;
+                claim_holds(request)?;
                 if !options.yes_or_no_alone(CHECK_ONLY)? {
                     return Ok(Read::Write(Route::ProposeBundle { app }));
                 }
@@ -2126,6 +2147,7 @@ impl Api {
         let control = proposing.control.clone();
         let asked = ControlRequest::MayPropose {
             principal: proposing.principal.clone(),
+            key: control_key(&proposing.key, "propose", 0),
         };
         Self::ask_control(
             &control,
