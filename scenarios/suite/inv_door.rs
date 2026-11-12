@@ -27,9 +27,10 @@
 //! until it reads, and what it holds is judged then, since what a log was judged at keeps only the commits judged. One still unread at the run's end,
 //! after the quiet phase, breaks it (`at_the_end`).
 //!
-//! It names no SPEC promise in `covers` yet. Its plant (run/logs/triage-t3/the-door-asked-as-a-person.patch: the kernel
-//! asks its door of an App's or a stranger's move as a person's) shows it failing on S-POLICY-01's default deny for a
-//! request's writes, and on nothing else: not on a commit under an old bundle's door after a deploy (it asks the door of
+//! It names no SPEC promise in `covers` yet. The same defect planted at the machine's own two asks, `policy_says_first`
+//! and `ask_policy` (the kernel asking its door of an App's or a stranger's move as a person's, as
+//! run/logs/suite-refusal/the-door-asked-as-a-person-at-the-machine.patch does), shows it failing on S-POLICY-01's
+//! default deny for a request's writes, and on nothing else: not on a commit under an old bundle's door after a deploy (it asks the door of
 //! the bundle the commit names), not on S-AUTH-04's other causes, and not on S-POLICY-04, since the storm's apps read
 //! no grant and the any-prefix rule above passes a revoked grant. What it covers is named once each is shown.
 //!
@@ -42,11 +43,13 @@
 //! refuse, and not a door that answers wrongly: that is the policy scenarios' to catch. It asks through production's
 //! `UnderPolicy`, as the machine does, so a wrong `UnderPolicy` is one more door that answers wrongly, and inv_policy
 //! (policy_holds), which judges from the fixture's policy text, catches it: run/logs/triage-t3/the-door-asked-as-a-
-//! person.patch, which turns a stranger into a person inside that `PolicySide`, passes here and breaks policy_holds.
+//! person.patch, which turns a stranger into a person inside that `PolicySide` and at the machine's first ask, passes
+//! here and breaks policy_holds. That holds while the fixtures' policies turn on no grant and no record's state: once
+//! one does, a defect in how `UnderPolicy` carries the grants is caught by neither, since policy_holds' table holds no
+//! grant yet.
 //!
 //! A move the client heard refused by the policy writes nothing, and this file judges none: inv_grants judges each
-//! against the grants and their window (S-POLICY-04), and inv_policy, once it is on main, is to judge them against the
-//! policy's text. inv_grants asks the door through this file's `Asked`, `heard_committed` and `WINDOW_MS`.
+//! against the grants and their window (S-POLICY-04), and inv_policy (policy_holds) against the policy's text. inv_grants asks the door through this file's `Asked`, `heard_committed` and `WINDOW_MS`.
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
