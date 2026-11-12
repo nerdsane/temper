@@ -580,6 +580,68 @@ impl Default for Options {
 }
 
 impl Options {
+    /// A seed's run of the suite's storm (decision 191 (a)): the defaults, with the faults this seed draws, as
+    /// temperd's own storm draws its mix (vendor/temperd/crates/dst/src/scenarios/swarm.rs, `Swarm::draw`). Each
+    /// family of faults is on in about three seeds of four, each family on its own, and an on family's weights are its
+    /// kinds' usual weights times 1, 2 or 4. A seed that drew no fault family on gets one (a roll is none), so no seed
+    /// runs without faults.
+    /// The kinds are `default`'s, and a family that is off has its kinds off and weighed nothing. Only the suite's
+    /// storm runs this: the frozen scenarios keep `default`'s faults at their usual weights and the seed's rate.
+    #[must_use]
+    pub fn weighted_for_a_storm(seed: u64) -> Self {
+        // Each kind's family, as temperd's storm groups its own kinds of step (crashes, power loss, pauses, handoffs,
+        // the network, the store's losses, damage, the disk, skew): a match, so every kind has one.
+        let family = |kind: FaultKind| -> usize {
+            match kind {
+                FaultKind::CrashRestart
+                | FaultKind::CrashInCommit
+                | FaultKind::CrashBetweenWrites
+                | FaultKind::NodeLost => 0,
+                FaultKind::TornWrite | FaultKind::LostFsync => 1,
+                FaultKind::StalledHolder | FaultKind::HandlerStalled => 2,
+                FaultKind::Takeover => 3,
+                FaultKind::Partition
+                | FaultKind::MessageLost
+                | FaultKind::MessageDelayed
+                | FaultKind::MessageDuplicated
+                | FaultKind::MessageReordered => 4,
+                FaultKind::StoreReplyLost | FaultKind::StoreRequestTimedOut | FaultKind::AskAnswerLost => 5,
+                FaultKind::UploadCorrupted => 6,
+                FaultKind::DiskError | FaultKind::DiskFull | FaultKind::DiskReadsFail | FaultKind::DiskCorrupted => 7,
+                FaultKind::ClockSkew => 8,
+                FaultKind::StoreConflict => 9,
+                FaultKind::SlowStore | FaultKind::SlowNetwork => 10,
+                FaultKind::RollingUpgrade => 11,
+            }
+        };
+        let families = 12;
+        let mut draw = Schedule::stream(seed, "suite storm faults");
+        let mut on = vec![false; families];
+        let mut times = vec![1; families];
+        for at in 0..families {
+            on[at] = draw.choose(4) != 0;
+            times[at] = [1, 2, 4][draw.choose(3)];
+        }
+        // A roll (the last family) is no fault, so a seed whose fault families are all off gets one of them.
+        let fault_families = families - 1;
+        if !on[..fault_families].contains(&true) {
+            on[draw.choose(fault_families)] = true;
+        }
+        let kinds = Self::default().faults;
+        let faults: Vec<FaultKind> = kinds.iter().copied().filter(|kind| on[family(*kind)]).collect();
+        let rates = kinds
+            .iter()
+            .map(|kind| {
+                let at = family(*kind);
+                (*kind, if on[at] { kind.weight() * times[at] } else { 0 })
+            })
+            .collect();
+        Self {
+            faults,
+            rates,
+            ..Self::default()
+        }
+    }
     /// A run as a node's program is configured, whatever that is now: DST holds what a node runs.
     #[must_use]
     pub fn as_a_node_runs() -> Self {
