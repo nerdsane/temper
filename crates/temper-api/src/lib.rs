@@ -1367,7 +1367,11 @@ impl Api {
             Route::AppStatus { app, after } => {
                 body_empty()?;
                 let request = request.clone();
-                Ok(Read::Job(Job::AppStatus(Box::new(StatusAsked { app: Some(app), after, request }))))
+                Ok(Read::Job(Job::AppStatus(Box::new(StatusAsked {
+                    app: Some(app),
+                    after,
+                    request,
+                }))))
             }
             Route::KernelRoutes => {
                 options.none()?;

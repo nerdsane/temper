@@ -135,7 +135,10 @@ pub enum Route {
         after: Option<String>,
     },
     /// The same of one app, for a caller of its tenant whom the app's policy lets read its status (S-CLUSTER-07).
-    AppStatus { app: AppId, after: Option<String> },
+    AppStatus {
+        app: AppId,
+        after: Option<String>,
+    },
     /// One record, read through its actor.
     Read {
         app: AppId,
@@ -391,7 +394,12 @@ fn status_route(path: &str) -> Option<Route> {
     let app = match segments.as_slice() {
         [STATUS] => None,
         [STATUS, id] => Some(app_named(id)?),
-        [APPS, id, STATUS] => return Some(Route::AppStatus { app: app_named(id)?, after }),
+        [APPS, id, STATUS] => {
+            return Some(Route::AppStatus {
+                app: app_named(id)?,
+                after,
+            });
+        }
         _ => return None,
     };
     Some(Route::Status { app, after })
