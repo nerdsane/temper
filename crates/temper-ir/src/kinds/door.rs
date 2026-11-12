@@ -91,6 +91,8 @@ pub struct Route {
     pub name: Name,
     pub path: Text,
     pub verifier: Verifier,
+    /// The record type whose action it runs (S-IR-05).
+    pub record: Name,
     pub action: Name,
 }
 

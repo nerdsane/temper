@@ -230,12 +230,13 @@ fn moves_of(lines: &[Line], table: &TransitionTable) -> Vec<(usize, Move)> {
         let action = name(&line.action);
         let schema = table
             .app()
-            .action(&action)
+            .action(&name("Counter"), &action)
             .map_or(&no_input, |declared| &declared.input);
         if let Ok(input) = schema.check_request(&line.input, &server) {
             moves.push((
                 index,
                 Move {
+                    set: name("Counter"),
                     action,
                     record: record.clone(),
                     input,

@@ -11,7 +11,7 @@
 //! door gives its actor.
 use super::parcels::{
     IDLE_MS, NODES, PAST_ANY_LEASE_MS, SOON_MS, WATCHED_MS, Watching, Work, actions_of, at_the_door, decisions_of,
-    faults_here, move_of, name, outcomes_of, receiver_of,
+    faults_here, move_of_type, name, outcomes_of, receiver_of, set_of,
 };
 use crate::Ending;
 use temper_ir::kinds::App;
@@ -101,6 +101,7 @@ fn from(statuses: &[&str]) -> Sources {
 
 fn tell(called: &str, sink: &str) -> FollowOn {
     FollowOn::Message {
+        record: name("Sink"),
         action: name(called),
         to: Expr::Literal(Value::Id {
             record: name("Sink"),
@@ -281,7 +282,7 @@ fn moved_at_the_door(
     called: &str,
 ) -> Result<u64, Failure> {
     let app = app();
-    let Some(declared) = app.action(&name(called)) else {
+    let Some(declared) = set_of(&app, called).and_then(|set| app.action(&set, &name(called))) else {
         return Err(stopped(sim, seed, format!("{called} is not this app's action")));
     };
     let actor = at_the_door(declared.record.as_str(), id);
@@ -298,7 +299,8 @@ fn moved_on(
     called: &str,
 ) -> Result<u64, Failure> {
     let key = checks.next_key();
-    sim.send(1, actor, &move_of(called, id, &key), checks)?;
+    let set = set_of(&app(), called).ok_or_else(|| stopped(sim, seed, format!("{called} is not this app's action")))?;
+    sim.send(1, actor, &move_of_type(set.as_str(), called, id, &key), checks)?;
     sim.drive(checks, |_| true, |_| false)?;
     let wanted = CommitKey::Caller(key);
     let position = |checks: &Watching| {

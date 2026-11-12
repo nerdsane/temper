@@ -239,6 +239,7 @@ fn tell_everything() -> Vec<FollowOn> {
     ]);
     vec![
         FollowOn::Message {
+            record: name("Audit"),
             action: name("Told"),
             to: Expr::Literal(Value::Id {
                 record: name("Audit"),
@@ -581,9 +582,19 @@ pub fn the_agent() -> Principal {
     )
 }
 
+/// The record type that declares this action: the one of this app's actions that does, or else an account, the one
+/// record type a scenario adds actions to.
+fn set_of(action: &str) -> Name {
+    every_action()
+        .into_iter()
+        .find(|one| one.name == name(action))
+        .map_or_else(|| name("Account"), |one| one.record)
+}
+
 /// A move of this action on this actor's record, under this key, with these keys of input.
 pub fn move_of(called: &str, account: &str, key: &str, keys: Vec<(&str, Value)>) -> MoveRequest {
     MoveRequest {
+        set: set_of(called),
         action: name(called),
         record: OpaqueId::new(account.to_owned()),
         input: keys.into_iter().map(|(key, value)| (key.to_owned(), value)).collect(),

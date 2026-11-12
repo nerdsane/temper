@@ -310,6 +310,7 @@ pub fn person(called: &str) -> Principal {
 
 fn a_move(action: &str, who: &str, key: String, input: Vec<(String, Value)>) -> Vec<u8> {
     let asked = MoveRequest {
+        set: name(ORDER),
         action: name(action),
         record: id(THE_ORDER),
         input,

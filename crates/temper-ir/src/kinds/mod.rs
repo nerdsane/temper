@@ -301,20 +301,24 @@ impl App {
     }
 
     /*~
-    /// This is the action this app declares under this name.
-    pub open spec fn declares(&self, name: Name, action: Action) -> bool {
+    /// This is the action this app declares for this record type under this name: an action is named by its record type
+    /// and its name, so two types may each declare one of a name (S-IR-05, decision 191 (o)).
+    pub open spec fn declares(&self, record: Name, name: Name, action: Action) -> bool {
         &&& self.actions@.contains(action)
+        &&& action.record@ == record@
         &&& action.name@ == name@
     }
     ~*/
 
-    pub fn action(&self, name: &Name) -> Option<&Action> /*~ named found ~*/
-    /*~ ensures found matches Some(action) ==> self.declares(*name, *action), ~*/ {
+    /// The action this record type declares under this name. An action is named by both, as the URL
+    /// `<Set>('<id>')/App.<Action>` carries them, so two types may each declare one of a name (S-IR-05).
+    pub fn action(&self, record: &Name, name: &Name) -> Option<&Action> /*~ named found ~*/
+    /*~ ensures found matches Some(action) ==> self.declares(*record, *name, *action), ~*/ {
         let mut found: Option<&Action> = None;
         for action in /*~ it: ~*/ self.actions.iter()
-        /*~ invariant found matches Some(action) ==> self.declares(*name, *action), ~*/
+        /*~ invariant found matches Some(action) ==> self.declares(*record, *name, *action), ~*/
         {
-            if found.is_none() && action.name.same(name) {
+            if found.is_none() && action.record.same(record) && action.name.same(name) {
                 found = Some(action);
                 /*~ proof { assert(self.actions@[it.index@ as int] == *action); } ~*/
             }
