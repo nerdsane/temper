@@ -634,7 +634,12 @@ fn judge(seen: &dyn Sees, decided: &Decided, held_now: &HeldAt, watched: &Watche
         Err((kind, why)) => return Ok(Verdict::NotYet(kind, why)),
     };
     let heard = seen.heard();
-    let least = heard_committed(heard, &control, (decided.first.1, sent_after, window), &watched.ended_by);
+    let least = heard_committed(
+        heard,
+        &control,
+        (decided.first.1, sent_after, window),
+        &watched.ended_by,
+    );
     // Every change the client heard committed before the move was sent, whatever the window: a log shorter than that is
     // behind, so a state the move was decided under may be missing from it.
     let committed = heard_committed(heard, &control, (decided.first.1, sent_after, None), &watched.ended_by);
