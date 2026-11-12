@@ -1016,6 +1016,11 @@ impl NodeView<'_> {
             .and_then(|e| e.execution().view(&runtime_name(actor)));
         view.is_some_and(|v| v.run_open)
     }
+    /// This node's own wall clock, as what runs on it reads time, skew and all: `None` for a node that never booted.
+    #[must_use]
+    pub fn wall_ms(&self) -> Option<u64> {
+        self.cluster.now_on(self.id).map(|now| now.wall_ms)
+    }
     /// This node's holder of the actor has finished its restore.
     #[must_use]
     pub fn ready(&self, actor: &str) -> bool {
