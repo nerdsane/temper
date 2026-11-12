@@ -479,7 +479,6 @@ impl Snapshot {
 
     /// This actor's rows as the bucket's files rebuilt them when this was taken: an error for an actor it read nothing
     /// of, so what it did not read can't pass as empty.
-    #[must_use]
     pub fn rebuilt(&self, actor: &str) -> BucketRows {
         self.rebuilt
             .get(actor)
