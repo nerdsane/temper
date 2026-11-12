@@ -55,7 +55,7 @@ pub fn vacuity_of(app: &App) -> Result<Vec<String>, SeedStepError> {
         let action = app.actions.get(never.at);
         // A move of a name another type declares too is named by its type as well, so the refusal names one (DST findings
         // 197).
-        let shared = action.is_some_and(|action| action_label(app, action) != action.name.as_str());
+        let shared = action.is_some_and(|action| app.shares_move_name(action));
         return Err(SeedStepError::NeverEnabled {
             action: action.map(|action| action.name.clone()),
             record: action.filter(|_| shared).map(|action| action.record.clone()),

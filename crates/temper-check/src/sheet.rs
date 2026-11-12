@@ -793,11 +793,7 @@ fn powers_shown(app: &App) -> Vec<PowerShown> {
         .collect();
     for action in &app.actions {
         // A move of a name another type declares too is named by its type as well (decision 191 (o); DST findings 197).
-        let shared = app
-            .actions
-            .iter()
-            .any(|other| other.name == action.name && other.record != action.record);
-        let named = if shared {
+        let named = if app.shares_move_name(action) {
             format!("{} of {}", action.name.as_str(), action.record.as_str())
         } else {
             action.name.as_str().to_string()

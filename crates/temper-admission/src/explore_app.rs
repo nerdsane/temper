@@ -1284,11 +1284,7 @@ fn caller_keys(input: &InputSchema) -> impl Iterator<Item = (&Name, &Type)> {
 /// where another record type declares a move of that name too, its name and its type, so that each names one action
 /// (decision 191 (o), S-IR-05; DST findings 197). An action is never matched by its name alone.
 pub fn action_label(app: &App, action: &Action) -> String {
-    let shared = app
-        .actions
-        .iter()
-        .any(|other| other.name == action.name && other.record != action.record);
-    if shared {
+    if app.shares_move_name(action) {
         format!("{} of {}", action.name.as_str(), action.record.as_str())
     } else {
         action.name.as_str().to_string()

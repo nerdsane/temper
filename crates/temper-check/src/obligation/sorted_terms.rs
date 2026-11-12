@@ -1547,12 +1547,7 @@ impl ValueSide for OnSortedTerms<'_> {
                 // A name another type declares a move of too is said with its type, under a prefix of its own, so no two
                 // moves' inputs share a constant and an app whose move names are its own asks what it asked (decision
                 // 191 (o); DST findings 197).
-                let shared = self
-                    .app
-                    .actions
-                    .iter()
-                    .any(|other| other.name == action.name && other.record != action.record);
-                let named = if shared {
+                let named = if self.app.shares_move_name(action) {
                     word_with(&word_with("iq_", &action.record), &action.name)
                 } else {
                     word_with("i_", &action.name)
