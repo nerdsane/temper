@@ -856,7 +856,12 @@ impl PolicyHolds {
         let bundles = bundles.as_deref().unwrap_or_default();
         // How far each ask's actor's log had come by the last look before any look saw the ask.
         // Each ask no look has seen finish, finished since or going on: what finished before was seen then.
-        let new_or_going = seen.heard().get(*looked..).unwrap_or_default().iter().chain(seen.asking());
+        let new_or_going = seen
+            .heard()
+            .get(*looked..)
+            .unwrap_or_default()
+            .iter()
+            .chain(seen.asking());
         for ask in new_or_going {
             floors
                 .entry(ask.id)
