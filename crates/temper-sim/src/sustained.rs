@@ -8,6 +8,15 @@
 //!
 //! A full disk is the simulated disk's: see `Step::FillDisk`. Here is only when it starts and ends.
 use super::{BTreeSet, CutShape, Plant, Process, Sim, Step, Window};
+
+/// When a written schedule's cut of one node's connections ends (`Sim::cut_connections_from`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CutEnds {
+    /// At this time on the run's clock.
+    At(u64),
+    /// This many ms after the faults' own end (`Sim::quiet`), which sets its time on the run's clock then.
+    PastTheFaults(u64),
+}
 use temper_kernel::MakesMachine;
 use temperd_dst::messaging::KEEPALIVE_MS;
 
@@ -116,18 +125,32 @@ impl<M: MakesMachine> Sim<M> {
         }
     }
 
-    /// A written schedule cuts this node off from opening any connection to another node, from now until it says `None`,
-    /// as a partition cuts a side off: what any life of the node would send another node waits on its open, and the
-    /// node's own timers give up on each, while its peers' connections to it stay open, so what they send it arrives and
-    /// its answers go back on them. A fault the schedule places, as a pause is: the seed's own faults go on all the while.
-    pub fn cut_connections_from(&mut self, node: Option<u64>) {
-        self.trace.absorb(&("connections cut from", node));
-        self.outbound_cut = node;
+    /// A written schedule cuts this node off from opening any connection to another node, from now until it `ends`, on
+    /// the run's clock, as a partition cuts a side off until its time is up: what any life of the node would send another
+    /// node waits on its open, and the node's own timers give up on each, while its peers' connections to it stay open,
+    /// so what they send it arrives and its answers go back on them. A fault the schedule places, as a pause is: the
+    /// seed's own faults go on all the while. One placed to end past the faults (`CutEnds::PastTheFaults`) is a
+    /// partition placed before the faults' end that heals inside the quiet phase: the faults' end (`Sim::quiet`) sets
+    /// its time then, and no fault is drawn after it.
+    pub fn cut_connections_from(&mut self, node: u64, ends: CutEnds) {
+        self.trace.absorb(&("connections cut from", node, ends));
+        self.outbound_cut = Some((node, ends));
+    }
+
+    /// The node a written schedule's cut keeps from opening connections now, if one is, and when on the run's clock it
+    /// ends: until that time, or, for one that ends past the faults, until the faults' end has set that time and it has
+    /// come.
+    pub(super) fn cut_now(&self) -> Option<(u64, Option<u64>)> {
+        match self.outbound_cut? {
+            (node, CutEnds::At(until)) if self.cluster.elapsed_ms() < until => Some((node, Some(until))),
+            (node, CutEnds::PastTheFaults(_)) => Some((node, None)),
+            _ => None,
+        }
     }
 
     /// This step would cross the partition in force, or open a connection from the node a written schedule has cut off.
     pub(super) fn crosses(&self, step: &Step) -> bool {
-        if let (Some(cut), Step::NetOpen(from, _) | Step::NetRefuseOpen(from, _)) = (self.outbound_cut, step)
+        if let (Some((cut, _)), Step::NetOpen(from, _) | Step::NetRefuseOpen(from, _)) = (self.cut_now(), step)
             && *from == cut
         {
             return true;
@@ -313,7 +336,16 @@ impl<M: MakesMachine> Sim<M> {
             let until = out.asked_at_ms.saturating_add(super::ASK_HEARD_WITHIN_MS);
             now_ms.saturating_add(until.saturating_sub(self.cluster.mono_ms(out.node)))
         });
-        cut.chain(self.full.values().copied()).chain(waits).max().unwrap_or(0)
+        // A written schedule's cut that ends on the run's clock lasts until then, as a partition does.
+        let placed = match self.outbound_cut {
+            Some((_, CutEnds::At(until))) => Some(until),
+            _ => None,
+        };
+        cut.chain(self.full.values().copied())
+            .chain(waits)
+            .chain(placed)
+            .max()
+            .unwrap_or(0)
     }
 
     pub(super) fn open_windows(&self) -> Vec<Window> {

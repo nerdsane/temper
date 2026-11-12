@@ -26,6 +26,7 @@ mod recording;
 mod roll;
 mod runs;
 mod sustained;
+pub use sustained::CutEnds;
 mod watch;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -46,7 +47,9 @@ pub use temper_host::Hosted;
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::grants::{GrantsAsk, NodeGrants};
 use temper_host::node_task;
-use temper_host::pointers::{BoardApp, FactsOf, NodeFacts, NodeWork, PointerTurns, barrier_key, waiting_key};
+use temper_host::pointers::{
+    BoardApp, FactsOf, NodeFacts, NodeWork, PointerTurns, barrier_key, unheard_key, waiting_key, waits_for_grants,
+};
 use temper_host::store_said;
 use temper_io::listen::{Held, Ready};
 use temper_ir::encoding::from_ir_bytes;
@@ -1013,6 +1016,11 @@ impl NodeView<'_> {
             .and_then(|e| e.execution().view(&runtime_name(actor)));
         view.is_some_and(|v| v.run_open)
     }
+    /// This node's own wall clock, as what runs on it reads time, skew and all: `None` for a node that never booted.
+    #[must_use]
+    pub fn wall_ms(&self) -> Option<u64> {
+        self.cluster.now_on(self.id).map(|now| now.wall_ms)
+    }
     /// This node's holder of the actor has finished its restore.
     #[must_use]
     pub fn ready(&self, actor: &str) -> bool {
@@ -1130,6 +1138,9 @@ pub struct World<'a> {
     panics: &'a [HandlerPanic],
     seam: bool,
     outside: Option<&'a outside::Outside>,
+    /// The node a written schedule's cut keeps from opening connections now, if one is, and when on the run's clock
+    /// the cut ends, once that is set.
+    connections_cut: Option<(u64, Option<u64>)>,
 }
 impl World<'_> {
     /// Every whole request the outside world's services have read so far, in order, as each service's own log would show
@@ -1209,6 +1220,13 @@ impl World<'_> {
     #[must_use]
     pub fn transition(&self) -> usize {
         self.cluster.transitions()
+    }
+    /// The node a written schedule's cut keeps from opening any connection to another node now, if one is
+    /// (`Sim::cut_connections_from`), as an observer of the network sees its opens go unanswered, and when on the run's
+    /// clock that cut ends: none yet for one that ends past the faults until their end has set its time.
+    #[must_use]
+    pub const fn connections_cut(&self) -> Option<(u64, Option<u64>)> {
+        self.connections_cut
     }
     /// Disk work of this kind that this node could run now.
     #[must_use]
@@ -1503,9 +1521,9 @@ pub struct Sim<M: MakesMachine> {
     kit: conformance::Kit,
     /// The partition in force, if one is.
     partition: Option<sustained::Partition>,
-    /// The node a written schedule has cut off from opening connections to the others, if one is
-    /// (`Sim::cut_connections_from`).
-    outbound_cut: Option<u64>,
+    /// The node a written schedule has cut off from opening connections to the others, if one is, and when that cut
+    /// ends (`Sim::cut_connections_from`).
+    outbound_cut: Option<(u64, CutEnds)>,
     /// How many more ordinary moves come before the next draw for a fault.
     moves_before_a_draw: usize,
     /// The kinds of partition this run has not had since it last had them all.
@@ -2839,6 +2857,11 @@ impl<M: MakesMachine> Sim<M> {
         if self.revive(scenario)? {
             self.pass(QUIET_LEASES * self.lease_ms(), &nodes, scenario)?;
         }
+        // A cut a written schedule placed to end past the faults ends that long from now, on the run's clock.
+        if let Some((node, CutEnds::PastTheFaults(ms))) = self.outbound_cut {
+            let until = self.cluster.elapsed_ms().saturating_add(ms);
+            self.cut_connections_from(node, CutEnds::At(until));
+        }
         Ok(())
     }
     /// A node that stopped is replaced, and then it is down like any other. Says whether any came back.
@@ -3111,6 +3134,7 @@ impl<M: MakesMachine> Sim<M> {
             panics: &self.cluster.panics,
             seam: self.options.seam,
             outside: self.options.outside.as_ref().map(|work| &work.world),
+            connections_cut: self.cut_now(),
         }
     }
 
@@ -3385,14 +3409,25 @@ impl<M: MakesMachine> Sim<M> {
         }
     }
     /// A node's executor steps. A start hook that waits for its app's pointer is not woken until its node has it, as a
-    /// real waker does not fire, so a wait does not read as work to do.
+    /// real waker does not fire, so a wait does not read as work to do. One that waits for its app's grants is not woken
+    /// while its own entry stands in its app's place (`NodeGrants::holds_a_start_of`). Each entry is kept by its start's
+    /// actor, so only an adoption takes it out, all of them as it wakes them in serve, but for a start's own end, which
+    /// takes out its own alone: so a start here goes on just when serve's would be woken.
     fn executor_steps(&self, node: u64) -> Vec<Step> {
         let mut steps = self.cluster.executor_steps(node);
         let now_ms = self.cluster.elapsed_ms();
         steps.retain(|step| match step {
             Step::Wake(on, work) => {
                 let actor = self.cluster.task_actor(*on, *work).unwrap_or_default();
+                let unwoken = || {
+                    let grants = self.grants.get(on);
+                    let running = mint_running(&actor).ok();
+                    grants
+                        .zip(running)
+                        .is_some_and(|(grants, running)| grants.holds_a_start_of(&running))
+                };
                 !self.cluster.board_has(*on, &waiting_key(&actor))
+                    && !(self.cluster.board_has(*on, &unheard_key(&actor)) && unwoken())
             }
             // A handler a fault holds keeps its thread until its time.
             Step::Unblock(on, work) => {
@@ -4640,12 +4675,9 @@ impl<M: MakesMachine> Sim<M> {
                 held.hold_stored(&actor.app(), stored, serving.clone());
             }
         }
-        let mut held = Given::from(held);
+        let mut held = Given::from(held).following_grants_by(grants.follower());
         if let Some(store) = self.options.store.clone() {
             held = held.finding_others_in(store);
-            if let Some(follower) = grants.follower() {
-                held = held.following_grants_by(follower);
-            }
         }
         self.grants.insert(node, grants);
         self.cluster.start_node_with(node, Arc::new(held));
@@ -4692,7 +4724,13 @@ impl<M: MakesMachine> Sim<M> {
                     let held = FactsOf(&facts).held_under("");
                     held.iter().filter_map(|actor| mint_running(actor).ok()).collect()
                 };
-                asks.extend(grants.wanted(held).into_iter().map(|ask| (*node, ask)));
+                let waiting = || {
+                    let rows = facts.cluster.board_rows(facts.node);
+                    waits_for_grants(&rows)
+                        .filter_map(|name| mint_running(name).ok())
+                        .collect()
+                };
+                asks.extend(grants.wanted(held, waiting).into_iter().map(|ask| (*node, ask)));
             }
         }
         for (node, ask) in asks {
@@ -4767,6 +4805,7 @@ impl<M: MakesMachine> Sim<M> {
             panics: &self.cluster.panics,
             seam: self.options.seam,
             outside: self.options.outside.as_ref().map(|work| &work.world),
+            connections_cut: self.cut_now(),
         };
         // The library judges every event of every run, a damaged disk's included: it reads no rows from a node
         // whose disk was damaged, and the rest of what that node and every other does is held to every property.

@@ -16,7 +16,7 @@
 # covers = ["S-EVOLVE-13", "S-VERIFY-01"]
 # route = "qa"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["crate:temper-serve", "crate:temper-admission", "crate:temper-sim", "crate:temper-check", "tools/first-run", "docs/first-run", "checks/authoring-pilot/fill.rs", "version:python3", ".cargo", "outside:/home/user/opt/solvers"]
+# reads = ["crate:temper-serve", "crate:temper-admission", "crate:temper-sim", "crate:temper-check", "tools/first-run", "docs/first-run", "checks/authoring-pilot/fill.rs", "version:python3", ".cargo", "outside:/home/user/opt/solvers", "scenarios/kernel/quint-apps/table_workload.rs", "scenarios/kernel/quint-apps/watching.rs"]
 set -uo pipefail
 if [ -n "${TEMPER_V2_SHARED_BUILD:-}" ]; then
     export CARGO_BUILD_BUILD_DIR="$TEMPER_V2_SHARED_BUILD" CARGO_TARGET_DIR="$TEMPER_V2_SHARED_BUILD/checks/${0##*/}"
@@ -157,7 +157,7 @@ grep -qxF "\$ the status after the version off a final status names ${second_has
 # Two concerns in one version: refused, "split it", naming each group.
 told=$(admission_of notes-split.input)
 case "$told" in
-"admission: refused "*"split it: [the action sign, policy statement 5] [policy statement 6]"*) ;;
+"admission: refused "*"split it: [the action sign, the permit for person callers on Note's sign] [the permit for the role owner to read Note]"*) ;;
 *) wrong "admission did not refuse two concerns with \"split it\", naming each: ${told:0:400}" ;;
 esac
 

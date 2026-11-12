@@ -16,7 +16,7 @@ use crate::kernel_commit_core::books::{
 use crate::kernel_commit_core::orders::{LogRule, LogView};
 use std::collections::{BTreeMap, BTreeSet};
 use temper_ir::kinds::App;
-use temper_ir::kinds::action::{FollowOn, GrantChange, OutcomePaths, Target};
+use temper_ir::kinds::action::{FollowOn, GrantChange, ModulePaths, OutcomePaths, Target};
 use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::message::AppMessage;
 use temper_ir::kinds::policy::{Grantable, GroupRef, RoleRef};
@@ -142,6 +142,17 @@ fn paths(tail: &str) -> OutcomePaths {
     }
 }
 
+/// A module call's paths: `paths`'s, each outcome's a list of its one move, or of none.
+fn module_paths(tail: &str) -> ModulePaths {
+    let one = paths(tail);
+    ModulePaths {
+        applied: one.applied.into_iter().collect(),
+        failed: one.failed.into_iter().collect(),
+        unknown: one.unknown.into_iter().collect(),
+        refused: one.refused.into_iter().collect(),
+    }
+}
+
 fn literal(value: &Value) -> Expr {
     Expr::Literal(value.clone())
 }
@@ -219,7 +230,7 @@ fn every_follow_on() -> (Vec<FollowOn>, Vec<Planned<Value>>) {
         FollowOn::ModuleCall {
             module: name("a_module"),
             input: literal(&input),
-            paths: paths("Five"),
+            paths: module_paths("Five"),
         },
     ];
     let mut planned = vec![
@@ -256,7 +267,7 @@ fn every_follow_on() -> (Vec<FollowOn>, Vec<Planned<Value>>) {
         Planned::ModuleCall {
             module: name("a_module"),
             input: input.clone(),
-            paths: paths("Five"),
+            paths: module_paths("Five"),
         },
     ];
     for (gives, what) in the_grants() {

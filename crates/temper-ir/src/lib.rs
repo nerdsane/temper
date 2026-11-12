@@ -5,6 +5,7 @@ extern crate alloc;
 /*~ use vstd::prelude::*; ~*/
 
 pub mod built_from;
+pub mod bundle;
 pub mod encoding;
 pub mod errors;
 pub mod hash;

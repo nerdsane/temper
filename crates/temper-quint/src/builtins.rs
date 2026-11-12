@@ -1,10 +1,3 @@
-//! Quint's builtin operators and their types, as Quint's own table says them (S-IR-02).
-//!
-//! The typechecker reads these from this text with the one parser, so a signature is Quint's syntax and
-//! nothing else. Forms of any arity, and those on records and tuples, are the typechecker's own. Typing an
-//! operator admits nothing: only those `temper_closed_operators` lists lower to the IR.
-
-/// A module of definitions with no body, as Quint's own `builtin.qnt` is written.
 pub const SIGNATURES: &str = r#"module temper_builtins {
   pure val Nat: Set[int]
   pure val Int: Set[int]
@@ -75,8 +68,6 @@ pub const SIGNATURES: &str = r#"module temper_builtins {
 }
 "#;
 
-/// The names Quint keeps for its operators, those of any arity included. No definition, parameter or
-/// constructor may take one.
 pub fn is_builtin_form(name: &str) -> bool {
     matches!(
         name,

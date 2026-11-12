@@ -1,32 +1,3 @@
-//! The one step over solver terms for a proof: what `temper_step::interpret` computes when it is handed text of the
-//! one proof language instead of values. `on_terms` is the same step for S-VERIFY-05's comparison with values, where
-//! a value is one sort and a term computes nothing. A proof needs sorts a solver and the small checker can reason
-//! over with no facts about what an operation means, so here a value has its own.
-//!
-//! A record is not a term here: it stays a map from each field to that field's term, so a move's next record
-//! is one term per field, as `termsAfter` in `proofs/lean/translation/Translation/Questions.lean` has it. A
-//! record type's stored rows are functions of an id: `f_` then its type's name and the field's for a field, and
-//! `p_<type>` for being there. So one question covers any number of records. Every name comes from the app with a
-//! prefix on it, which keeps it from what a solver holds as its own: a field called `mod` of `T` is `f_1T3mod` here.
-//!
-//! One word means one thing, or a proof could confuse two. An app's names hold letters, digits and underscores, so
-//! nothing a name holds can stand between two of them. Each is written as its count of letters and then its letters
-//! (`word_with`), as the IR's own encoding writes a name, and a name never starts with a digit, so a word reads back
-//! one way: `f_1a3b_c` and `f_3a_b1c` are two fields' functions, and `f_1t1a1b` is field `b` of field `a` where
-//! `f_1t3a_b` is field `a_b`. What goes by a hash, a literal's text and a type, is held beside its word, and a second
-//! thing under a word already taken is not written: it is left unknown, or the step stops.
-//!
-//! What the language has no form for is [`Term::Unknown`], which stands for some value of the right type and
-//! says nothing of which. A condition that is unknown is left out of what a question may assume, and that can
-//! only lose a proof. A rule that is unknown on the records after a move has no question at all, and is never
-//! proven: S-VERIFY-03's unsupported construct. Each step of a move that can stop on a value says what would
-//! stop it, as a condition of the move, so a question asks nothing of a move that stops, as `moveAllowed` does.
-//!
-//! `checks/49-core-proofs` proves what this writes for a literal truth or a number an `i128` holds, arithmetic, a
-//! comparison, a negation, a moment a wait later, two moments apart, a count left and a truth's `not`: a literal stands
-//! for its value (`stands_for`), and of texts that stand for values, what an operation writes stands for what the step
-//! over values gives of them, and for a count left, a condition that holds exactly when that step goes on.
-
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::format;
@@ -55,16 +26,12 @@ use super::truth_text::{
 
 /*@ data { @*/
 
-/// What a word of the proof language says of a term's values.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Sort {
     Bool,
     Int,
-    /// A moment, which is an integer to a solver.
     Time,
-    /// A count of milliseconds, which is an integer to a solver, and which a step stops on below zero.
     Count,
-    /// A sort or a datatype, by the name it is declared under.
     Named(String),
 }
 
@@ -89,7 +56,6 @@ impl Sort {
 
 /*@ data { @*/
 
-/// Text of the proof language, of one sort.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Written {
     pub text: String,
@@ -145,7 +111,6 @@ pub open spec fn worked_on_values(word: Seq<char>, one: Value, two: Value) -> in
 }
 @*/
 
-/// The sort two numbers share, or nothing if they aren't numbers of one sort.
 fn number_sort_of(one: &Sort, two: &Sort) -> Option<Sort> /*@ named shared @*/
 /*@
     ensures
@@ -161,7 +126,6 @@ fn number_sort_of(one: &Sort, two: &Sort) -> Option<Sort> /*@ named shared @*/
     }
 }
 
-/// The sort of a number, or nothing if it isn't one.
 fn number_sort(one: &Sort) -> Option<Sort> /*@ named sort @*/
 /*@
     ensures
@@ -177,7 +141,6 @@ fn number_sort(one: &Sort) -> Option<Sort> /*@ named sort @*/
     }
 }
 
-/// `+`, `-` or `*` on two numbers of one sort, in that sort, worked out when both are literals.
 fn numbers_written(word: &str, first: &Written, second: &Written) -> Option<Written> /*@ named made @*/
 /*@
     ensures
@@ -192,7 +155,6 @@ fn numbers_written(word: &str, first: &Written, second: &Written) -> Option<Writ
     })
 }
 
-/// Whether one number is below another, or at most it, settled when both are literals.
 fn comparison_written(less: bool, first: &Written, second: &Written) -> Option<Written> /*@ named made @*/
 /*@
     ensures
@@ -207,7 +169,6 @@ fn comparison_written(less: bool, first: &Written, second: &Written) -> Option<W
     })
 }
 
-/// A number taken from nothing, in its sort.
 fn negation_written(one: &Written) -> Option<Written> /*@ named made @*/
 /*@
     ensures
@@ -222,7 +183,6 @@ fn negation_written(one: &Written) -> Option<Written> /*@ named made @*/
     })
 }
 
-/// A moment a count of milliseconds after another.
 fn later_written(moment: &Written, wait: &Written) -> Option<Written> /*@ named made @*/
 /*@
     ensures
@@ -238,7 +198,6 @@ fn later_written(moment: &Written, wait: &Written) -> Option<Written> /*@ named 
     })
 }
 
-/// How far apart two moments are, as a count of milliseconds.
 fn between_written(first: &Written, second: &Written) -> Option<Written> /*@ named made @*/
 /*@
     ensures
@@ -254,14 +213,12 @@ fn between_written(first: &Written, second: &Written) -> Option<Written> /*@ nam
     })
 }
 
-/// `true` or `false`.
 fn truth_word(holds: bool) -> String /*@ named text @*/
 /*@ ensures text@ == (if holds { "true"@ } else { "false"@ }), @*/
 {
     if holds { "true".to_string() } else { "false".to_string() }
 }
 
-/// A number in its one form that an `i128` holds, as a solver's word or a minus over one.
 fn small_number_text(number: &Int) -> Option<String> /*@ named text @*/
 /*@ ensures text matches Some(written) ==> number.is_well() && written@ == number_written(number.number()), @*/
 {
@@ -272,8 +229,6 @@ fn small_number_text(number: &Int) -> Option<String> /*@ named text @*/
     Some(number_text(small))
 }
 
-/// A truth, or a number in its one form that an `i128` holds, as a literal: what it stands for is that value, in any
-/// model and under any binders.
 fn literal_written(value: &Value) -> Option<Written> /*@ named made @*/
 /*@
     ensures
@@ -527,38 +482,29 @@ pub proof fn not_written_means(
 
 /*@ } @*/
 
-/// The rows of a record type, as the rows before the move with these writes over them, the last one last.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Table {
     pub record: Name,
     pub writes: Vec<(Written, Term)>,
 }
 
-/// What the step computes with.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Term {
     Written(Written),
-    /// A record value, by field, its two stamps among them.
     Record(BTreeMap<Name, Term>),
     Table(Table),
-    /// The ids of a table's rows.
     Keys(Table),
-    /// A value of a sum, before anything has said which sum.
     Variant {
         name: Name,
         payload: Option<Box<Term>>,
     },
-    /// One of two values that have no one sort to write them in.
     Choice {
         condition: String,
         then: Box<Term>,
         otherwise: Box<Term>,
     },
-    /// A set or list whose items are known.
     Items(Vec<Term>),
-    /// What a match gives when no arm took its value, which the condition of the last arm rules out.
     NoArm,
-    /// Some value this language has no form for.
     Unknown,
 }
 
@@ -584,22 +530,17 @@ fn truth(value: bool) -> Term {
     boolean(if value { TRUE } else { FALSE })
 }
 
-/// The first of a hash's hex, which keeps two types' names apart and says nothing of an app.
 fn short_hash(text: &str) -> String {
     let hex = sha256(text.as_bytes()).hex();
     let short = hex.len().checked_div(size_of::<u32>()).unwrap_or(hex.len());
     hex.chars().take(short).collect()
 }
 
-/// A word, with one more name after it: the name's count of letters, then its letters, as the IR's own encoding writes
-/// a name. A name never starts with a digit, so each count ends where its name starts and two lists of names are two
-/// words: `f_1T3a_b` is field `a_b` of `T`, where `f_1T1a1b` is field `b` of field `a`.
 fn word_with(word: &str, part: &Name) -> String {
     let letters = part.as_str();
     format!("{word}{}{letters}", letters.len())
 }
 
-/// One type as text, each form its own.
 fn type_text(ty: &Type, depth: DepthLeft) -> Step<String> {
     let below = depth.deeper().map_err(StepError::Limit)?;
     Ok(match ty {
@@ -647,7 +588,6 @@ fn type_text(ty: &Type, depth: DepthLeft) -> Step<String> {
     })
 }
 
-/// One declaration a question may need: its text, and the sorts it names.
 #[derive(Clone, Debug)]
 struct Declared {
     text: String,
@@ -655,16 +595,11 @@ struct Declared {
     is_sort: bool,
 }
 
-/// What a question can say, each kept under every word that needs it declared.
 #[derive(Clone, Debug, Default)]
 pub struct Declarations {
-    /// Each declaration, by the name it declares.
     all: BTreeMap<String, Declared>,
-    /// What a word needs declared: a datatype for its constructors and selectors, or itself.
     word_of: BTreeMap<String, String>,
-    /// Every text literal's word, with the text it stands for. The values of different words differ.
     texts: BTreeMap<String, String>,
-    /// Each word a type goes by, with what that type is.
     types: BTreeMap<String, String>,
 }
 
@@ -678,9 +613,6 @@ impl Declarations {
         name
     }
 
-    /// The commands that declare what these facts name, sorts first and each after what it needs, and the
-    /// facts about literals they call for. A question holds nothing it doesn't name, so a change to an app that
-    /// doesn't touch a question leaves its hash as it was.
     pub fn for_facts(&self, facts: &str) -> String {
         let mut wanted: BTreeMap<String, ()> = BTreeMap::new();
         let mut literals: Vec<String> = Vec::new();
@@ -700,7 +632,6 @@ impl Declarations {
         }
         let mut pending: Vec<String> = wanted.keys().cloned().collect();
         let mut order: Vec<String> = Vec::new();
-        // Each name goes in after those it needs, and only so many rounds can be needed.
         for _ in 0..self.all.len().saturating_add(1) {
             let mut still = Vec::new();
             for name in pending {
@@ -744,26 +675,20 @@ impl Declarations {
     }
 }
 
-/// The step over solver terms, for an app's moves and its rules.
 pub struct OnSortedTerms<'a> {
     app: &'a App,
     action: Option<&'a Action>,
-    /// Does the move's own record exist? It is known once a move's case is, and is asked otherwise.
     own: Option<(Name, bool)>,
     declared: Declarations,
     sums: BTreeMap<String, SortedMap<Name, Option<Type>>>,
     records: BTreeMap<String, SortedMap<Name, Type>>,
-    /// Whether what is read now can stop the move, which a rule's reading can't.
     in_a_move: bool,
-    /// The conditions the path is under, innermost last. `None` is one this language can't write, or a binder's:
-    /// nothing under one can be said of the move as a whole.
     under: Vec<Option<String>>,
     conditions: Vec<String>,
     next_binder: u64,
     next_fresh: u64,
 }
 
-/// A record type's rows, as they are before any move.
 pub fn rows_before(app: &App) -> Tables<Term> {
     let mut tables = BTreeMap::new();
     for record in &app.records {
@@ -778,9 +703,7 @@ pub fn rows_before(app: &App) -> Tables<Term> {
     tables
 }
 
-/// The name of a declared id of any record type.
 const ID_SORT: &str = "s_id";
-/// The moved record's id.
 pub const MOVED: &str = "k_moved";
 
 impl<'a> OnSortedTerms<'a> {
@@ -804,14 +727,12 @@ impl<'a> OnSortedTerms<'a> {
         &self.declared
     }
 
-    /// The id a move's own record goes by.
     pub fn moved_id(&mut self) -> Term {
         let sort = self.id_sort();
         let text = self.constant(MOVED, &sort);
         Term::Written(Written { text, sort })
     }
 
-    /// Starts one move of this action: `own` says whether its record exists, if that is settled.
     pub fn begin_move(&mut self, action: &'a Action, own: Option<bool>) {
         self.action = Some(action);
         self.own = own.map(|exists| (action.record.clone(), exists));
@@ -820,20 +741,17 @@ impl<'a> OnSortedTerms<'a> {
         self.conditions.clear();
     }
 
-    /// Ends a move: all it must meet to go through.
     pub fn end_move(&mut self) -> Vec<String> {
         self.in_a_move = false;
         self.under.clear();
         core::mem::take(&mut self.conditions)
     }
 
-    /// What is read next is read of this move, whose own record's being there is settled.
     pub fn reading_of(&mut self, action: &'a Action, own: Option<bool>) {
         self.action = Some(action);
         self.own = own.map(|exists| (action.record.clone(), exists));
     }
 
-    /// That the moved record is or is not there, as a fact.
     pub fn own_record_fact(&mut self, record: &Name, exists: bool) -> String {
         let sort = self.id_sort();
         let moved = self.constant(MOVED, &sort);
@@ -843,13 +761,10 @@ impl<'a> OnSortedTerms<'a> {
         if exists { there } else { not_text(&there) }
     }
 
-    /// The bound variables of what is read next start again, so a rule read twice is one text if nothing it
-    /// reads changed.
     pub fn begin_reading(&mut self) {
         self.next_binder = 0;
     }
 
-    /// A term's truth as text, if it can be written.
     pub fn truth_text(&self, term: &Term) -> Option<String> {
         Self::truth_within(term, DepthLeft::of(RECURSION))
     }
@@ -878,8 +793,6 @@ impl<'a> OnSortedTerms<'a> {
         }
     }
 
-    // ---- declaring ----
-
     fn sort_named(&mut self, name: &str) -> Sort {
         let declared = self
             .declared
@@ -904,7 +817,6 @@ impl<'a> OnSortedTerms<'a> {
             Type::Principal => self.sort_named("s_principal"),
             Type::Id(_) => self.id_sort(),
             Type::ForeignId(_) => self.sort_named("s_foreign"),
-            // A collection's operations have no meaning to a solver here, so only equal ones can be seen equal.
             Type::List(_) | Type::Set(_) | Type::Map(..) => {
                 let hash = self.word_of_type("s_o", ty, below.child())?;
                 self.sort_named(&format!("s_o{hash}"))
@@ -969,8 +881,6 @@ impl<'a> OnSortedTerms<'a> {
         })
     }
 
-    /// The hash a type's words go by. Two types under one hash would be one sort to a solver, so the second stops the
-    /// step, and the rule has no question.
     fn word_of_type(&mut self, kind: &str, ty: &Type, depth: DepthLeft) -> Step<String> {
         let text = type_text(ty, depth)?;
         let hash = short_hash(&text);
@@ -990,14 +900,12 @@ impl<'a> OnSortedTerms<'a> {
         }
     }
 
-    /// A declared constant.
     fn constant(&mut self, name: &str, sort: &Sort) -> String {
         let needs = named(sort);
         self.declared
             .add(name, format!("(declare-const {name} {})", sort.word()), needs, false)
     }
 
-    /// A declared function, applied.
     fn applied(&mut self, name: &str, args: &[&Written], sort: &Sort) -> Written {
         let words: Vec<&str> = args.iter().map(|arg| arg.sort.word()).collect();
         let mut needs = named(sort);
@@ -1018,7 +926,6 @@ impl<'a> OnSortedTerms<'a> {
         }
     }
 
-    /// Whatever value of this type this function gives.
     fn given(&mut self, name: &str, args: &[&Written], ty: &Type, depth: DepthLeft) -> Step<Term> {
         let below = depth.deeper().map_err(StepError::Limit)?;
         if let Type::Record(fields) = ty {
@@ -1042,7 +949,6 @@ impl<'a> OnSortedTerms<'a> {
     fn text_literal(&mut self, text: &str) -> Term {
         let sort = self.sort_named("s_text");
         let name = format!("t_{}", short_hash(text));
-        // Two texts under one word would be one value to a solver and two to a move.
         if self.declared.texts.get(&name).is_some_and(|held| held != text) {
             return Term::Unknown;
         }
@@ -1051,9 +957,6 @@ impl<'a> OnSortedTerms<'a> {
         Term::Written(Written { text: declared, sort })
     }
 
-    // ---- what stops a move ----
-
-    /// Records that the move goes through only if this holds, on the path it is on.
     fn goes_through_only_if(&mut self, text: &str) {
         if !self.in_a_move || is_true(text) {
             return;
@@ -1071,8 +974,6 @@ impl<'a> OnSortedTerms<'a> {
             self.conditions.push(said);
         }
     }
-
-    // ---- a record's rows ----
 
     fn base_row(&mut self, record: &Record, id: &Written) -> Step<Term> {
         let mut made = BTreeMap::new();
@@ -1122,7 +1023,6 @@ impl<'a> OnSortedTerms<'a> {
         Ok(row)
     }
 
-    /// One of two terms, by a condition.
     fn merged(&mut self, condition: &str, then: Term, otherwise: Term, depth: DepthLeft) -> Step<Term> {
         let below = depth.deeper().map_err(StepError::Limit)?;
         if is_true(condition) {
@@ -1152,7 +1052,6 @@ impl<'a> OnSortedTerms<'a> {
                 }
                 Term::Record(made)
             }
-            // A sum's value and a named sum: the sum is known, so the value can be written.
             (Term::Variant { name, payload }, Term::Written(other))
                 if self.sums.contains_key(sort_name(&other.sort)) =>
             {
@@ -1183,7 +1082,6 @@ impl<'a> OnSortedTerms<'a> {
         })
     }
 
-    /// A sum's value as text of this sort, if that sum has it and its payload can be written.
     fn variant_in(
         &mut self,
         name: &Name,
@@ -1216,7 +1114,6 @@ impl<'a> OnSortedTerms<'a> {
         }))
     }
 
-    /// A term as text of this sort, if it can be.
     fn written_as(&mut self, term: &Term, sort: &Sort, depth: DepthLeft) -> Step<Option<Written>> {
         let below = depth.deeper().map_err(StepError::Limit)?;
         Ok(match term {
@@ -1271,7 +1168,6 @@ impl<'a> OnSortedTerms<'a> {
         format!("c_{hash}_{}", name.as_str())
     }
 
-    /// A literal of the app, as deep as it goes.
     fn literal_within(&mut self, value: &Value, depth: DepthLeft) -> Step<Term> {
         let below = depth.deeper().map_err(StepError::Limit)?;
         if let Some(written) = literal_written(value) {
@@ -1429,7 +1325,6 @@ impl<'a> OnSortedTerms<'a> {
         }
     }
 
-    /// An operation on two numbers of one kind, worked out here when both are literals.
     fn arithmetic(one: &Term, two: &Term, word: &str) -> Term {
         match (Self::number_of(one), Self::number_of(two)) {
             (Some(first), Some(second)) => numbers_written(word, first, second).map_or(Term::Unknown, Term::Written),
@@ -1437,7 +1332,6 @@ impl<'a> OnSortedTerms<'a> {
         }
     }
 
-    /// A comparison of two numbers of one kind, settled here when both are literals.
     fn comparison(one: &Term, two: &Term, less: bool) -> Term {
         match (Self::number_of(one), Self::number_of(two)) {
             (Some(first), Some(second)) => comparison_written(less, first, second).map_or(Term::Unknown, Term::Written),
@@ -1445,7 +1339,6 @@ impl<'a> OnSortedTerms<'a> {
         }
     }
 
-    /// One bind over a table's ids or over known items: `forall` or `exists`.
     fn bind<Body>(&mut self, over: &Term, body: &mut Body, every: bool) -> Step<Term>
     where
         Body: FnMut(&mut Self, &Term) -> Step<Term>,
@@ -1544,7 +1437,12 @@ impl ValueSide for OnSortedTerms<'_> {
             InputSource::Server(ServerSource::Principal) => self.principal(),
             InputSource::Server(ServerSource::ActingFor) => self.acting_for(),
             InputSource::Caller | InputSource::Server(ServerSource::StoredBytes) => {
-                let name = word_with(&word_with("i_", &action.name), key);
+                let named = if self.app.shares_move_name(action) {
+                    word_with(&word_with("iq_", &action.record), &action.name)
+                } else {
+                    word_with("i_", &action.name)
+                };
+                let name = word_with(&named, key);
                 self.given(&name, &[], &declared.ty, DepthLeft::of(RECURSION))
             }
         }
@@ -1564,7 +1462,6 @@ impl ValueSide for OnSortedTerms<'_> {
         Ok(Term::Written(self.applied("k_acting_for", &[], &sort)))
     }
 
-    /// The record whose message the move takes: an id, of whatever type sent it, as every id is one sort here.
     fn sender(&mut self) -> Step<Term> {
         let sort = self.id_sort();
         Ok(Term::Written(self.applied("k_sender", &[], &sort)))
@@ -1592,8 +1489,6 @@ impl ValueSide for OnSortedTerms<'_> {
         Ok(true)
     }
 
-    /// A question reads the records a move leaves and no follow-on of it, so each that happens only on a condition
-    /// is kept, and the condition is no path's.
     fn follows(&mut self, _condition: &Term) -> Step<bool> {
         Ok(true)
     }
@@ -1853,13 +1748,11 @@ impl ValueSide for OnSortedTerms<'_> {
     fn put(&mut self, map: Term, key: &Term, value: Term) -> Step<Term> {
         match (map, key) {
             (Term::Table(mut table), Term::Written(id)) => {
-                // What was written under this very id is gone, whatever came between.
                 table.writes.retain(|(written, _)| written != id);
                 table.writes.push((id.clone(), value));
                 Ok(Term::Table(table))
             }
             (Term::Table(table), _) => {
-                // A row under an id this language can't write is under some id: a fresh one says that.
                 let sort = self.id_sort();
                 let id = self.fresh(&sort);
                 let mut table = table;

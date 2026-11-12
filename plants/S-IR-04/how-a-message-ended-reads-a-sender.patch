@@ -2,16 +2,15 @@ check: 49-ir-vocabulary
 why: S-IR-04: the loader no longer sets aside an action that a follow-on names as a path, so how a message ended, which runs as a message that no record sent, may read a sender when a message names that action too (decision 191 (j)).
 
 diff --git a/crates/temper-check/src/loader_checks.rs b/crates/temper-check/src/loader_checks.rs
-index 905497bb5..79947222c 100644
+index d9f5a7312..2e3249d18 100644
 --- a/crates/temper-check/src/loader_checks.rs
 +++ b/crates/temper-check/src/loader_checks.rs
-@@ -998,11 +998,6 @@ fn link_saying_a_message_caused_it(app: &App, action: &Action) -> Option<usize>
+@@ -902,10 +902,6 @@ fn link_saying_a_message_caused_it(app: &App, action: &Action) -> Option<usize>
              | FollowOn::WhenLeft { .. }
              | FollowOn::WhenHolds { .. } => {}
          }
--        // A path is an action of its sender's own record type.
 -        let a_path = sender.record == action.record;
--        if a_path && paths_of(one).is_some_and(|paths| paths.named().any(|path| *path == action.name)) {
+-        if a_path && names_a_path(one, &action.name) {
 -            return None;
 -        }
      }

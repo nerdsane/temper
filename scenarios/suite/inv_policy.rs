@@ -69,7 +69,7 @@ use temper_ir::kinds::policy::Who;
 use temper_ir::kinds::principal::CallerKind;
 use temper_ir::values::Name;
 use temper_kernel::asks::Asks;
-use temper_kernel::commit::{CommitCause, CommitRecord, MoveReply, MoveRequest, RefusedFor};
+use temper_kernel::commit::{CommitCause, CommitRecord, MoveReply, RefusedFor};
 use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::outcome::{CallEnded, heard_refusal};
 use temper_kernel::refusal::{LetThrough, RefusedBy, WouldLetThrough};
@@ -697,10 +697,11 @@ fn judge_heard(seen: &dyn Sees, bundles: &[Bundle], heard: &Heard) -> Result<(),
         ));
     };
     let table = table_of(bundle)?;
-    // A read changes nothing and names no move. A write in a form this file doesn't read (a move with its claims, one
-    // under an If-Match, one asked of its set), or a move whose answer is no move's reply, would pass unjudged, so it
+    // A read changes nothing and names no move. A move asked of its record's set, as a node's shell asks one, is read
+    // as the move it asks (`Heard::the_move`). A write in a form this file doesn't read (a move with its claims, one
+    // under an If-Match or pinned to a bundle), or a move whose answer is no move's reply, would pass unjudged, so it
     // breaks it: a change of form can't slip past the table unseen.
-    let Ok(request) = MoveRequest::from_bytes(&heard.body) else {
+    let Some(request) = heard.the_move() else {
         if Asks::of(&heard.body) == Asks::Nothing {
             return Ok(());
         }

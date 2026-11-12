@@ -1,7 +1,3 @@
-//! The search, level by level, as C-12's Lean proof states it for any step function: check a level in
-//! order, stop at the first state that breaks the rule, and only then build the next level from it. So
-//! the first bad run is one of the shortest, and it is the same on every run.
-
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::{Debug, Write};
@@ -19,9 +15,6 @@ use super::replay::{replay_taking, run_that_breaks_the_rule};
 use super::report::{Bounds, BrokenRun, BudgetKind, Defect, Ending, RefusedSend, Report};
 use super::store::{Inserted, StateStore, copied, filled, place_of, same_bytes};
 
-/// Whether two states that differ only by renaming records of one type count as one. Admission's search
-/// has it on. The gate turns it off to cross-check it (S-VERIFY-04), and so does a liveness search,
-/// since fairness follows a row by name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shortcut {
     Renaming,
@@ -30,16 +23,11 @@ pub enum Shortcut {
 
 /*@ verus! { @*/
 
-/// How far one search may go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SearchLimits {
     pub max_depth: Levels,
-    /// Explored states: a search runs out past this many stored states or this many moves tried, and each
-    /// assignment of an action's inputs is one move. The first level is always checked.
     pub max_states: Count,
-    /// Which budget `max_states` stands for, to name when it runs out.
     pub states_budget: BudgetKind,
-    /// A search that reaches this per stored state has run out.
     pub bytes_per_state: Bytes,
 }
 
@@ -47,15 +35,12 @@ pub struct SearchLimits {
 
 /*@ data { @*/
 
-/// A report, and the states behind it. Only the first `report.states` of them are what it claims: the
-/// rest come from a level it did not finish.
 #[derive(Clone, Debug)]
 pub struct Searched<M> {
     pub report: Report<M>,
     pub store: StateStore,
 }
 
-/// What a search's report calls its bounds, printed before it starts.
 pub(super) struct BoundNames {
     pub(super) records: Vec<(String, usize)>,
     pub(super) inputs: Vec<(String, String)>,
@@ -63,12 +48,10 @@ pub(super) struct BoundNames {
     pub(super) not_renamed: Vec<String>,
 }
 
-/// What a search is given before it starts: the app, the renamings it tries, and what its report calls things.
 pub(super) struct Setting<V> {
     pub(super) facts: AppFacts<V>,
     pub(super) renamings: Renamings,
     pub(super) bound_names: BoundNames,
-    /// What each action is called, as a report names it. None if the step lists it under what no action can be called.
     pub(super) action_names: Vec<Option<Name>>,
 }
 
@@ -76,11 +59,9 @@ pub(super) struct Setting<V> {
 
 /*@ verus! { @*/
 
-/// One move that was stored as an edge of the graph, for a liveness search.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Edge {
     pub(super) target: u32,
-    /// Which offered move it is.
     pub(super) ordinal: u32,
 }
 
@@ -88,7 +69,6 @@ pub(super) struct Edge {
 
 /*@ data { @*/
 
-/// Every move between stored states, by the state each comes from, in store order.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Graph {
     edges: Vec<Edge>,
@@ -98,7 +78,6 @@ pub(super) struct Graph {
 /*@ } @*/
 
 impl Graph {
-    /// The moves out of one state.
     pub(super) fn out_of(&self, index: u32) -> &[Edge] {
         let index = place_of(index);
         let start = match index.checked_sub(1) {
@@ -526,7 +505,6 @@ impl Graph {
     }
     @*/
 
-    /// Where the moves out of this finished state are.
     pub(super) fn ways_from(&self, index: u32) -> (usize, usize) /*@ named ways @*/
     /*@
         requires
@@ -545,7 +523,6 @@ impl Graph {
         (start, self.ends.get(place).copied().unwrap_or(start))
     }
 
-    /// Where the move at this place goes.
     pub(super) fn target_at(&self, place: usize) -> u32 /*@ named target @*/
     /*@
         requires
@@ -559,7 +536,6 @@ impl Graph {
         }
     }
 
-    /// A graph with nothing in it.
     pub(super) fn empty() -> Self /*@ named graph @*/
     /*@ ensures graph.well(), graph.finished() == 0, @*/ {
         Self {
@@ -568,7 +544,6 @@ impl Graph {
         }
     }
 
-    /// Notes one more move out of the state it is on.
     fn note_edge(&mut self, target: u32, ordinal: u32)
     /*@
         ensures
@@ -585,7 +560,6 @@ impl Graph {
         @*/
     }
 
-    /// Ends the moves out of the state it is on.
     fn end_state(&mut self)
     /*@
         requires
@@ -606,12 +580,10 @@ impl Graph {
     }
 }
 
-/// Which of a state's offered moves this is. One past what a `u32` holds finds no move when it is read.
 fn ordinal_of(ordinal: usize) -> u32 {
     u32::try_from(ordinal).ok().unwrap_or(u32::MAX)
 }
 
-/// A size as the budget counts it. One past what a `u64` holds is past any budget.
 fn count_of(size: usize) -> u64 {
     u64::try_from(size).ok().unwrap_or(u64::MAX)
 }
@@ -620,22 +592,15 @@ fn count_of(size: usize) -> u64 {
 
 /*@ data { @*/
 
-/// How the levels ended, before anything is said about a rule.
 pub(super) enum LevelsEnd {
-    /// This state, the first of its level to do so, breaks the rule.
     Broken(u32),
     Exhausted,
     HitDepthBound,
     RanOutOfBudget(BudgetKind),
-    /// Nothing ran: this action has more assignments of its inputs than the budget holds.
-    AssignmentsPastBudget {
-        action: usize,
-        product: Option<u64>,
-    },
+    AssignmentsPastBudget { action: usize, product: Option<u64> },
     Defect(Defect),
 }
 
-/// One search in progress.
 pub(super) struct Walk<'a, S: ExploreStep> {
     pub(super) step: &'a S,
     pub(super) instance: &'a Instance<S::Value>,
@@ -650,21 +615,11 @@ pub(super) struct Walk<'a, S: ExploreStep> {
     pub(super) taken: Taken,
     pub(super) generated: u64,
     pub(super) tried: u64,
-    /// Whether a refused send's claim counts. A search for a state set alone reads none.
     pub(super) reads_claims: bool,
-    /// Where a send was refused, by stored state and offered move, with a journal-only send's sentence:
-    /// every run of a journal-only send, and the first run of each action whose send claims otherwise,
-    /// so that one refusal can't hide another.
     pub(super) refused_sends: Vec<(u32, u32, Option<String>)>,
-    /// What those hold, and what their runs will hold in the report. Those runs are built once the levels are
-    /// over, after the last read of the budget, so they count from when they are kept. The one run an ending
-    /// holds doesn't: it is one run, whatever else the search did.
     pub(super) refused_bytes: u64,
-    /// What each start state takes in a run, by which start state it is, as each of those runs holds its own.
     pub(super) start_bytes: Vec<usize>,
-    /// The actions whose claim has a refused run already.
     pub(super) claim_refused: Vec<bool>,
-    /// The range of the last level it finished.
     pub(super) level_start: u32,
     pub(super) level_end: u32,
     pub(super) depth: u64,
@@ -676,8 +631,6 @@ pub(super) struct Walk<'a, S: ExploreStep> {
 /*@ } @*/
 
 impl<V: Debug> Setting<V> {
-    /// What a search of this instance goes by, which only a person's reading says is so: what is printed of its
-    /// bounds, and the names of its actions.
     pub(super) fn of<S: ExploreStep<Value = V>>(step: &S, instance: &Instance<V>, shortcut: Shortcut) -> Self {
         let facts = step.facts();
         let all = match shortcut {
@@ -692,13 +645,17 @@ impl<V: Debug> Setting<V> {
             .iter()
             .map(|values| {
                 let mut printed = String::new();
-                // Writing to a String can't fail, and a value that printed in part is still a bound.
                 write!(printed, "{:?}", values.values).ok();
                 printed
             })
             .collect();
         let bound_names = names_of_bounds(&facts, instance, all.not_renamed.as_slice(), printed);
-        let action_names = facts.actions.iter().map(|text| Name::parse(text).ok()).collect();
+        let action_names = facts
+            .actions
+            .iter()
+            .enumerate()
+            .map(|(action, listed)| step.action_name(action).or_else(|| Name::parse(listed).ok()))
+            .collect();
         Self {
             facts,
             renamings: all,
@@ -817,7 +774,6 @@ fn is_left(left: &[usize], record_type: usize) -> bool /*@ named found @*/
     false
 }
 
-/// What a search's report calls its bounds, from what it runs over: `printed` holds each input's values as printed.
 fn names_of_bounds<V>(facts: &AppFacts<V>, instance: &Instance<V>, left: &[usize], printed: Vec<String>) -> BoundNames /*@ named names @*/
 /*@ ensures names_say(*facts, *instance, left@, printed@, names), @*/
 {
@@ -972,8 +928,6 @@ fn names_of_bounds<V>(facts: &AppFacts<V>, instance: &Instance<V>, left: &[usize
 
 /*@ } @*/
 
-/// S-VERIFY-04's search for one rule, or with no rule for the whole state set. Every path it reports has
-/// been replayed through the step.
 pub fn search<S: ExploreStep>(
     step: &S,
     instance: &Instance<S::Value>,
@@ -984,8 +938,6 @@ pub fn search<S: ExploreStep>(
     search_with(step, instance, rule, Setting::of(step, instance, shortcut), limits)
 }
 
-/// The search for sends no rule's search holds: the whole state set, read only for their claims
-/// (S-WORK-12). Every run it reports has been replayed through the step.
 pub fn search_sends<S: ExploreStep>(
     step: &S,
     instance: &Instance<S::Value>,
@@ -996,20 +948,13 @@ pub fn search_sends<S: ExploreStep>(
 
 /*@ data { @*/
 
-/// What the last run worked back went through, from a start state: each stored state, read, with what renames to it from
-/// the real state there, the real moves between them, and the real state each of those moves gave, replayed through the
-/// step. Neighbouring refused sends share most of their way, so the next reads what it shares from here and replays only
-/// the rest. That a run built on these moves is real rests on a copy of a move being the move, which is part of
-/// `renamings_are_lawful`, by Sesh's "3 yes" (decision 116).
 struct RunSoFar<S: ExploreStep> {
     start_place: usize,
     chain: Vec<u32>,
     read: Vec<S::State>,
     to_canonical: Vec<Renaming>,
     moves: Vec<S::Move>,
-    /// What each of `moves` gave, from the start state at `start_place`.
     replayed: Vec<S::State>,
-    /// What a run holds of that start state.
     start_bytes: Option<Vec<u8>>,
 }
 
@@ -1033,7 +978,6 @@ impl<S: ExploreStep> RunSoFar<S> {
 }
 
 impl<S: ExploreStep> RunSoFar<S> {
-    /// Forgets all of it, as after a run that went wrong, so the next starts from nothing.
     fn forget(&mut self)
     /*@ ensures final(self).moves@.len() == 0, final(self).replayed@.len() == 0, @*/
     {
@@ -1293,7 +1237,6 @@ pub open spec fn report_is_so<S: ExploreStep>(
 }
 @*/
 
-/// These, last first.
 fn reversed(these: &[u32]) -> Vec<u32> {
     let mut made = Vec::new();
     let mut left = these.len();
@@ -1365,9 +1308,6 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         }
     }
 
-    /// The report on the levels it finished. It has gone on from all but the last of them, so what it says it never
-    /// reached holds for those states, which the report counts and each of those lines names. Reading the last level's
-    /// moves as well would be work its budget never counted.
     pub(super) fn into_searched(self, rule: Option<usize>, ending: Ending<S::Move>) -> Searched<S::Move> /*@ named searched @*/
     /*@
         requires
@@ -1445,7 +1385,6 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                 Err(defect) => ending = Ending::CheckerDefect(defect),
             }
         }
-        // A run is what the search is for, and a search cut short that found one has found it.
         if let (Some(run), Ending::Exhausted | Ending::HitDepthBound | Ending::RanOutOfBudget(_)) =
             (claim_false, &ending)
         {
@@ -1532,8 +1471,6 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         Some(facts.name.clone())
     }
 
-    /// The stored states from a start state to this one, in the order a run goes through them. Each came from the
-    /// state before it, and no search stores more than it can go through.
     fn chain_to(&self, index: u32) -> Result<Vec<u32>, Defect> {
         let mut back = Vec::new();
         let mut at = index;
@@ -1551,11 +1488,6 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         Err(Defect::StateNotStored)
     }
 
-    /// The real run to a stored state. The search stepped through canonical states, each renamed from
-    /// what the step gave. So this works back to the moves that run without any renaming, from a start
-    /// state as `start` gives it, and past the stored state to the move offered there as `then`, if any. What it shares
-    /// with the last run `so_far` went through, it reads from there, and each move it adds it replays through the step
-    /// from the real start, so `so_far` stays a real run. The run it gives is a copy of that one, and the move `then`.
     fn real_run(
         &self,
         index: u32,
@@ -1576,15 +1508,12 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             },
     @*/ {
         let made = self.real_run_from(index, then, so_far, replay);
-        // What it went through no longer lines up with its moves once a run went wrong part way.
         if made.is_err() {
             so_far.forget();
         }
         made
     }
 
-    /// `real_run`, but for what it leaves of `so_far` when it goes wrong. With no `replay`, it replays nothing, and what
-    /// it gives goes to a replay of its own, as a run that breaks a rule does.
     fn real_run_from(
         &self,
         index: u32,
@@ -1702,7 +1631,6 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             so_far.to_canonical.push(next_to_canonical);
             place = place.wrapping_add(1);
         }
-        // The last move's error comes before any of the replay's, as when the whole run replayed after it was made.
         let mut last_move = None;
         if let Some(ordinal) = then {
             let (Some(state), Some(to_canonical)) = (so_far.read.last(), so_far.to_canonical.last()) else {
@@ -1760,7 +1688,6 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         Ok((so_far.start_place, moves))
     }
 
-    /// The renaming that gives the bytes stored at `index`.
     fn renaming_to(&self, state: &S::State, index: u32) -> Result<&Renaming, Defect> {
         let Some(stored) = self.store.state(index) else {
             return Err(Defect::StateNotStored);
@@ -1776,7 +1703,6 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         Err(Defect::NoRenamingFits)
     }
 
-    /// The real run to a state that breaks the rule, once it has replayed and shown that.
     fn broken_run(&self, rule: usize, index: u32) -> Result<BrokenRun<S::Move>, Defect> /*@ named run @*/
     /*@
         ensures
@@ -1798,10 +1724,6 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         Ok(run)
     }
 
-    /// The real run that ends in a refused send, once it has replayed and shown that. All but its last move are a copy
-    /// of `so_far`'s, which `real_run` replayed, so the run is real as a copy of a move is that move, which is what
-    /// `renamings_are_lawful` asks first, by Sesh's "3 yes" (decision 116): "the explorer shows a refused run as real by
-    /// `renamings_are_lawful`, so a shared prefix replays once, the same runs shown."
     fn refused_run(&self, index: u32, ordinal: u32, so_far: &mut RunSoFar<S>) -> Result<BrokenRun<S::Move>, Defect> /*@ named run @*/
     /*@
         requires
@@ -1880,7 +1802,6 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         Ok(run)
     }
 
-    /// The ending for what is said the same way of every rule.
     pub(super) fn ending_of(&self, end: LevelsEnd) -> Ending<S::Move> /*@ named ending @*/
     /*@
         ensures
@@ -1909,7 +1830,6 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
     }
 }
 
-/// S-VERIFY-04's search for one rule, or with no rule for the whole state set, from what it is given.
 pub(super) fn search_with<S: ExploreStep>(
     step: &S,
     instance: &Instance<S::Value>,
@@ -1960,7 +1880,6 @@ proof fn walk_ending_is_so<S: ExploreStep>(walk: Walk<'_, S>, rule: Option<usize
 }
 @*/
 
-/// The search for sends no rule's search holds, from what it is given.
 pub(super) fn sends_with<S: ExploreStep>(
     step: &S,
     instance: &Instance<S::Value>,
@@ -1988,7 +1907,6 @@ pub(super) fn sends_with<S: ExploreStep>(
 
 /*@ verus! { @*/
 
-/// Does this come before that, as a slice of bytes orders them?
 fn bytes_come_before(one: &[u8], other: &[u8]) -> bool /*@ named before @*/
 /*@ ensures before == comes_before(one@, other@), @*/
 {
@@ -2076,7 +1994,6 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
     }
     @*/
 
-    /// The stored state at an index, if there is one and it reads.
     pub(super) fn decode(&self, index: u32) -> Result<S::State, Defect> /*@ named state @*/
     /*@
         ensures
@@ -2094,7 +2011,6 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         }
     }
 
-    /// Leaves the state's canonical bytes in `best`: the smallest it has under any renaming.
     fn canonicalize(&mut self, state: &S::State)
     /*@
         ensures
@@ -2127,8 +2043,6 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         }
     }
 
-    /// The first action with more assignments of its inputs than the budget holds, and how many. A product
-    /// exactly at the budget runs.
     fn assignments_past_budget(&self) -> Option<LevelsEnd> /*@ named past @*/
     /*@ ensures past matches Some(end) ==> end is AssignmentsPastBudget, @*/ {
         for action in 0..self.facts.actions.len() {
@@ -2148,7 +2062,6 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                 Some(product) => product <= self.limits.max_states.0,
                 None => false,
             };
-            // An action this instance holds no record of has none of its assignments tried.
             if !fits && self.step.action_runs_in(action, self.instance) {
                 return Some(LevelsEnd::AssignmentsPastBudget { action, product });
             }
@@ -2156,8 +2069,6 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         None
     }
 
-    /// Runs the levels through to an ending. `rule` is what stops it, if anything does. Each ending says only what
-    /// it found: one that says nothing was left has gone on from every state it stored.
     pub(super) fn run_levels(&mut self, rule: Option<usize>) -> LevelsEnd /*@ named end @*/
     /*@
         requires
@@ -2322,8 +2233,6 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             if self.depth >= self.limits.max_depth.0 {
                 return LevelsEnd::HitDepthBound;
             }
-            // What a level it doesn't finish notes, the report doesn't say: a line names how many states it reads, and
-            // those are the states of the levels it finished going on from.
             let enabled_so_far = copied(self.enabled.as_slice());
             let taken_so_far = self.taken.copied();
             /*@ let ghost before = self.store; @*/
@@ -2350,7 +2259,6 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                 self.taken = taken_so_far;
                 return end;
             }
-            // Before the level counts: no rule has read it yet, so the report must not claim it.
             if self.past_bytes_budget() {
                 self.enabled = enabled_so_far;
                 self.taken = taken_so_far;
@@ -2377,8 +2285,6 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         }
     }
 
-    /// The name of each action no state it has gone on from enables, in the app's order: the report's "actions never
-    /// enabled", and no others.
     fn never_enabled(&self) -> Vec<String> /*@ named never @*/
     /*@
         ensures
@@ -2424,13 +2330,11 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         never
     }
 
-    /// Whether what it has stored has reached the budget per stored state.
     fn past_bytes_budget(&self) -> bool {
         let bytes_at_the_budget = u64::from(self.store.len()).saturating_mul(self.limits.bytes_per_state.0);
         self.stored_bytes() >= bytes_at_the_budget && !self.store.is_empty()
     }
 
-    /// Keeps a refused send's run for the report, if it is one the report lists, and says if it was.
     fn note_refused_send(&mut self, state: &S::State, index: u32, ordinal: u32, one_move: &S::Move) -> bool
 /*@ ensures Self::stores_the_same(*old(self), *final(self)), @*/ {
         let mut rows = Vec::new();
@@ -2457,9 +2361,6 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         true
     }
 
-    /// What a run to this stored state holds of its start state, as `refused_run` will build it. A state that
-    /// isn't stored has no run, and `refused_run` makes that a defect. A run back to its start is no longer than
-    /// what is stored.
     fn start_bytes_of(&self, index: u32) -> usize {
         let mut at = index;
         for _ in 0..self.store.len() {
@@ -2474,7 +2375,6 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         0
     }
 
-    /// The bytes of a state as it stands, with no renaming.
     pub(super) fn plain_bytes(&self, state: &S::State) -> Vec<u8> {
         let mut bytes = Vec::new();
         let identity = Renaming::identity(self.instance.slot_count());
@@ -2482,9 +2382,6 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         bytes
     }
 
-    /// Adds a refused send to the list, and to what the budget counts: the list's entry, the report's, a copy
-    /// of the sentence in each, the start state its run holds, and a move for each level down to here and one
-    /// more.
     fn keep_refused_send(&mut self, index: u32, ordinal: u32, sentence: Option<String>)
     /*@ ensures Self::stores_the_same(*old(self), *final(self)), @*/
     {
@@ -2504,7 +2401,6 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         self.refused_sends.push((index, ordinal, sentence));
     }
 
-    /// Everything one more move can do from the level just checked, or why it can't go on.
     fn next_level(&mut self) -> Option<LevelsEnd> /*@ named stopped @*/
     /*@
         requires
@@ -2630,7 +2526,6 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                     return Some(LevelsEnd::RanOutOfBudget(self.limits.states_budget));
                 }
                 self.tried = self.tried.saturating_add(1);
-                // What an earlier move left is no refusal of this one.
                 self.taken.take_refused_action();
                 let next = self.step.step(&state, one_move, &mut self.taken);
                 let refused_action = self.taken.take_refused_action();
@@ -2642,7 +2537,6 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                 }
                 @*/
                 /*@ let ghost goes_on = next is Some; @*/
-                // Read here too, as one level can keep any number of these, each holding a run of its whole depth.
                 if self.taken.take_refused_send()
                     && self.note_refused_send(&state, index, ordinal_of(ordinal), one_move)
                     && self.past_bytes_budget()
@@ -2651,7 +2545,6 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                 }
                 if let Some(next) = next {
                     self.generated = self.generated.saturating_add(1);
-                    // A move refused and journaled enabled nothing.
                     if !refused_action {
                         let action = self.step.action_of(one_move);
                         if let Some(enabled) = self.enabled.get_mut(action) {
@@ -2839,7 +2732,6 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         None
     }
 
-    /// What the budget counts as stored: the states, a liveness search's graph, and the refused sends kept.
     fn stored_bytes(&self) -> u64 {
         let graph = match &self.graph {
             Some(graph) => graph.stored_bytes(),

@@ -2,10 +2,10 @@ check: 43-small-checker
 why: S-VERIFY-03: one question may declare a name twice again, which cvc5 and Z3 refuse, so the reader reads a question neither solver does.
 
 diff --git a/crates/temper-check/src/checker/text.rs b/crates/temper-check/src/checker/text.rs
-index 3745b0f69..54f6a3688 100644
+index c9b38ddaa..571cf9d1a 100644
 --- a/crates/temper-check/src/checker/text.rs
 +++ b/crates/temper-check/src/checker/text.rs
-@@ -1872,11 +1872,8 @@ fn said_once<'t>(said: &mut BTreeSet<&'t str>, name: &'t str) -> Result<(), Why>
+@@ -1804,11 +1804,8 @@ fn said_once<'t>(said: &mut BTreeSet<&'t str>, name: &'t str) -> Result<(), Why>
          once matches Err(why) ==> why == Why::Term(TermError::DeclaredTwice),
          final(said)@ == old(said)@.insert(name),
  @*/ {
@@ -18,4 +18,4 @@ index 3745b0f69..54f6a3688 100644
 +    Ok(())
  }
  
- /// A word's value as an integer literal, if it is one. A number past what the checker's arithmetic holds is
+ fn read_number(word: &str) -> Result<Option<i128>, Why> /*@ named number @*/

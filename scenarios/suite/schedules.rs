@@ -75,9 +75,9 @@ type Tried = Result<(), Missed>;
 /// The record type a schedule moves: the counter fixture's one record.
 const COUNTER: &str = "Counter";
 
-/// Where the counters a schedule moves are: the storm's first tenant's counter app.
+/// Where the counters a schedule moves are: the first counter app the storm's setup installed through the front.
 fn place_of(run: &Run) -> Option<Place> {
-    run.swarm.tenants.first().map(|tenant| tenant.counter)
+    run.places.iter().find_map(|tenant| tenant.counter)
 }
 
 /// The runtime name of this counter's actor, as the door names it.
@@ -97,7 +97,7 @@ fn move_of(
         return Err(failed(
             run,
             seed,
-            "the storm drew no tenant to place a counter in".to_owned(),
+            "nothing tested: the storm's setup installed no counter through the front to place a race on".to_owned(),
         ));
     };
     let principal = apps::caller(place.tenant, CallerKind::Person);
@@ -271,6 +271,12 @@ fn bump(run: &Run, seed: u64, counter: &str, key: &str) -> Result<Request, Failu
 fn decided_on(run: &mut Run, seed: u64, node: u64, counter: &str, write: (&str, &Request)) -> Result<u64, Missed> {
     let (key, request) = write;
     run.send_now(node, request)?;
+    // The write goes in at the node's front, whose answer comes when the shell's own bound runs out, so its upload may
+    // have landed by then: with none of it still on its way there is no upload to hold, and no race was placed.
+    if upload_of(run, node, counter).is_empty() {
+        let said = format!("node {node}'s upload of the write under {key} had landed before it could be held");
+        return Err(not_placed(run, seed, counter, said));
+    }
     holding_the_upload(run, seed, node, counter)?;
     let logs = served(run, seed, counter)?;
     let log = logs.iter().find(|(serving, _)| *serving == node).map(|(_, log)| log);
@@ -423,6 +429,10 @@ fn scheduled(seed: u64, name: &str, schedule: fn(&mut Run, u64, &str) -> Tried) 
         Ok(run) => run,
         Err(ending) => return ending,
     };
+    // Its apps come in through the front, as the storm's do, under the same faults, until it has a counter to race on.
+    if let Err(failure) = run.set_up_a_counter() {
+        return run.ended(Some(failure));
+    }
     let mut missed = vec![];
     for at in 0..TRIES {
         match schedule(&mut run, seed, &format!("c-{name}-{at}")) {

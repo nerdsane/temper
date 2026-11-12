@@ -1,9 +1,3 @@
-//! The kernel's own API, as one list by route, each with its principal and its typed outcomes (S-READ-03). Between
-//! releases it changes only by adding. An app's own routes are not here: they are generated from its IR ([`described`]).
-//!
-//! [`described`]: crate::described
-
-/// What a route's request holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RouteBody {
     Nothing,
@@ -11,25 +5,20 @@ pub enum RouteBody {
     Bytes,
 }
 
-/// One of the kernel's own routes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KernelRoute {
     pub method: &'static str,
     pub path: &'static str,
     pub operation: &'static str,
-    /// Who may call it, in words a reader follows.
     pub principal: &'static str,
     pub takes_key: bool,
     pub body: RouteBody,
     pub options: &'static [&'static str],
-    /// What else it takes from a caller, as headers.
     pub headers: &'static [&'static str],
-    /// The typed outcomes it answers with, beside what any route's credential may be refused for.
     pub outcomes: &'static [&'static str],
 }
 
 impl KernelRoute {
-    /// The names in its path, each in braces.
     pub fn path_parameters(&self) -> impl Iterator<Item = &'static str> {
         let path: &'static str = self.path;
         path.split('/')
@@ -40,11 +29,11 @@ impl KernelRoute {
 use crate::described::ASKED_MS_HEADER;
 pub use crate::described::{VAULT_EXPECTED_HEADER, VAULT_USER_HEADER};
 use crate::query::CHECK_ONLY;
+use crate::source::{CLAIMED_BUNDLE_HEADER, CLAIMED_HASH_DIFFERS};
 
 const GET: &str = "GET";
 const POST: &str = "POST";
 
-/// What a change of a grant can come to.
 const GRANT_OUTCOMES: &[&str] = &[
     "position",
     "bad_grant",
@@ -58,7 +47,6 @@ const GRANT_OUTCOMES: &[&str] = &[
     "unavailable",
 ];
 
-/// Every route of the kernel's own, in the order they were added.
 pub const KERNEL_ROUTES: &[KernelRoute] = &[
     KernelRoute {
         method: POST,
@@ -109,7 +97,7 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         takes_key: true,
         body: RouteBody::Bytes,
         options: &[CHECK_ONLY],
-        headers: &[ASKED_MS_HEADER],
+        headers: &[ASKED_MS_HEADER, CLAIMED_BUNDLE_HEADER],
         outcomes: &[
             "bundle",
             "admission_running",
@@ -119,6 +107,7 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
             "not_admitted",
             "not_compiled",
             "not_a_bundle",
+            CLAIMED_HASH_DIFFERS,
             "conflict",
             "not_allowed",
             "no_such",
@@ -259,6 +248,28 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         path: "/apps/{app}/grants/take",
         operation: "take_grant",
         principal: "whom the policy of the version the app serves permits",
+        takes_key: true,
+        body: RouteBody::Json,
+        options: &[],
+        headers: &[],
+        outcomes: GRANT_OUTCOMES,
+    },
+    KernelRoute {
+        method: POST,
+        path: "/tenants/{tenant}/apps/{app}/grants",
+        operation: "platform_give_grant",
+        principal: "the platform, which the library's built-in statements permit",
+        takes_key: true,
+        body: RouteBody::Json,
+        options: &[],
+        headers: &[],
+        outcomes: GRANT_OUTCOMES,
+    },
+    KernelRoute {
+        method: POST,
+        path: "/tenants/{tenant}/apps/{app}/grants/take",
+        operation: "platform_take_grant",
+        principal: "the platform, which the library's built-in statements permit",
         takes_key: true,
         body: RouteBody::Json,
         options: &[],
