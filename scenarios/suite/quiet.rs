@@ -3,7 +3,7 @@
 //! Then, each within a bound from the run's lease, the stated skew and a node's promise to its caller:
 //! - every request of the install path the storm left with no answer goes through when its caller sends it again under
 //!   its key, as a real operator does: the platform's making a tenant and binding its issuer, a person's making an app
-//!   and proposing its bundle;
+//!   and proposing its bundle; and the platform's read of a deployed app's status says it is adopted through its deploy;
 //! - every keyed ask the storm left with no answer is answered when its caller asks again under its key, and asked once
 //!   more: a commit's repeat under its key gets its first receipt (S-COMMIT-03), a key conflict's or a missing key's
 //!   is refused again for that reason or the policy's, and any other refusal's is decided again, on the log it finds,
