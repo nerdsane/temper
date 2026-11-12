@@ -31,11 +31,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use temper_kernel::Row;
 use temper_kernel::control::{CONTROL_ACTOR, ControlReply};
 use temper_kernel::grants::{AdoptedGrants, FollowedGrants, HeldGrants};
-use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap, mint_running};
+use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap};
 use temper_kernel::served::HeldBundle;
 
 use crate::FollowsGrants;
-use crate::pointers::{waiting_for_grants, waits_for_grants};
+use crate::pointers::waiting_for_grants;
 use crate::program::{asks_before_a_request, asks_on_a_commit};
 
 /// What one life holds of one app's grants: what it has adopted, whether a machine here has needed them, and whether one
@@ -388,11 +388,13 @@ impl NodeGrants {
     /// answer in time or the actor was let go by then, leaves that app to its machine's next need, which a caller asking
     /// again or a timer's move brings: a turn never looks again on its own.
     ///
-    /// And each app one of whose actors' starts waits for its grants on `board` (`NodeRow::WaitsForGrants`) is asked, at
-    /// each turn while it waits, whatever its place says: that start is asked something it holds back until an answer
-    /// takes its row off, and the place may have been filled by an ask that takes no row off, as a life's start's does.
+    /// And the app of each actor in `waiting`, whose start waits for its grants on the node's board
+    /// ([`crate::pointers::waits_for_grants`] names them, and the program mints each through the one door as it does
+    /// `held`), is asked at each turn while it waits, whatever its place says: that start is asked something it holds
+    /// back until an answer takes its row off, and the place may have been filled by an ask that takes no row off, as a
+    /// life's start's does.
     #[must_use]
-    pub fn wanted(&self, held: impl FnOnce() -> Vec<RunningScope>, board: &[Row]) -> Vec<GrantsAsk> {
+    pub fn wanted(&self, held: impl FnOnce() -> Vec<RunningScope>, waiting: Vec<RunningScope>) -> Vec<GrantsAsk> {
         let wanted = self.started.iter().filter(|(app, _)| self.place(app).wanted_now());
         let mut asks: Vec<GrantsAsk> = wanted
             .filter_map(|(app, followed)| {
@@ -403,7 +405,7 @@ impl NodeGrants {
                 })
             })
             .collect();
-        for actor in waits_for_grants(board).filter_map(|name| mint_running(name).ok()) {
+        for actor in waiting {
             let Some(app) = app_of(&actor) else {
                 continue;
             };

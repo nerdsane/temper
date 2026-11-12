@@ -117,7 +117,7 @@ pub fn waiting_for_grants(app: &ScopeHandle<AppScope>, board: &[Row]) -> Vec<Vec
 }
 
 /// Each actor whose start waits for its app's grants, by the runtime's name for it.
-pub(crate) fn waits_for_grants(board: &[Row]) -> impl Iterator<Item = &str> {
+pub fn waits_for_grants(board: &[Row]) -> impl Iterator<Item = &str> {
     let kind = kind_of(NodeRow::WaitsForGrants).as_bytes();
     let names = board.iter().filter_map(move |(key, _)| key.strip_prefix(kind));
     names.filter_map(|name| core::str::from_utf8(name).ok())

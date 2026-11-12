@@ -46,7 +46,9 @@ pub use temper_host::Hosted;
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::grants::{GrantsAsk, NodeGrants};
 use temper_host::node_task;
-use temper_host::pointers::{BoardApp, FactsOf, NodeFacts, NodeWork, PointerTurns, barrier_key, waiting_key};
+use temper_host::pointers::{
+    BoardApp, FactsOf, NodeFacts, NodeWork, PointerTurns, barrier_key, waiting_key, waits_for_grants,
+};
 use temper_host::store_said;
 use temper_io::listen::{Held, Ready};
 use temper_ir::encoding::from_ir_bytes;
@@ -4686,8 +4688,9 @@ impl<M: MakesMachine> Sim<M> {
                     let held = FactsOf(&facts).held_under("");
                     held.iter().filter_map(|actor| mint_running(actor).ok()).collect()
                 };
-                let board = self.cluster.board_rows(*node);
-                asks.extend(grants.wanted(held, &board).into_iter().map(|ask| (*node, ask)));
+                let rows = self.cluster.board_rows(*node);
+                let waiting = waits_for_grants(&rows).filter_map(|name| mint_running(name).ok()).collect();
+                asks.extend(grants.wanted(held, waiting).into_iter().map(|ask| (*node, ask)));
             }
         }
         for (node, ask) in asks {

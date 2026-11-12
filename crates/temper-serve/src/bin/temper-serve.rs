@@ -28,7 +28,7 @@ use temper_egress::cluster_api::host_alone;
 use temper_egress::vault::{Draws, Vault};
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::grants::{GrantsAsk, NodeGrants};
-use temper_host::pointers::{FactsOf, NodeWork, PointerTurns};
+use temper_host::pointers::{FactsOf, NodeWork, PointerTurns, waits_for_grants};
 use temper_host::program::{ProgramSeam, node_program};
 use temper_host::start::{StartWork, Starting};
 use temper_host::status::{placed, served_on_board, start_ended};
@@ -844,7 +844,9 @@ fn keep_the_pointers(
             let held = node.held_under("");
             held.iter().filter_map(|actor| mint_running(actor).ok()).collect()
         };
-        for ask in grants.wanted(held, &node.board_rows()) {
+        let rows = node.board_rows();
+        let waiting = waits_for_grants(&rows).filter_map(|name| mint_running(name).ok()).collect();
+        for ask in grants.wanted(held, waiting) {
             adopt_grants(node, &grants, &ask);
         }
         if let Err(why) = turns.begin(&node.board_rows(), &FactsOf(node)) {
