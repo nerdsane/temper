@@ -1323,23 +1323,26 @@ impl World<'_> {
             up.retain(|n| self.cluster.up(*n));
             up.sort_by_key(|n| !self.cluster.can_serve(*n));
         }
-        up.into_iter()
-            .map(|id| NodeView {
-                cluster: self.cluster,
-                id,
-                starts: self.starts.get(&id),
-                reports: self
-                    .programs
-                    .get(&id)
-                    .and_then(|program| program.reports.as_deref())
-                    .unwrap_or_default(),
-                hears_its_commits: self
-                    .programs
-                    .get(&id)
-                    .is_some_and(node_work::ProgramOfALife::runs_off_handlers),
-                kernel_commit: self.kernel_commit,
-            })
-            .collect()
+        up.into_iter().filter_map(|id| self.node(id)).collect()
+    }
+    /// This node's view while it has a process, as `nodes` gives each node up: `None` for a node with none, which has no
+    /// clock, door or program to read.
+    fn node(&self, id: u64) -> Option<NodeView<'_>> {
+        self.cluster.booted(id).then(|| NodeView {
+            cluster: self.cluster,
+            id,
+            starts: self.starts.get(&id),
+            reports: self
+                .programs
+                .get(&id)
+                .and_then(|program| program.reports.as_deref())
+                .unwrap_or_default(),
+            hears_its_commits: self
+                .programs
+                .get(&id)
+                .is_some_and(node_work::ProgramOfALife::runs_off_handlers),
+            kernel_commit: self.kernel_commit,
+        })
     }
     /// The epoch the bucket's owner record names, which a claim moves.
     #[must_use]
@@ -1521,14 +1524,14 @@ impl PointersOfALife {
 struct OnThisNode<'a, A: SimActor> {
     cluster: &'a Cluster<A>,
     node: u64,
+    /// The node's wall clock as it is made (`Sim::wall_on`), which no step moves while its facts are read.
+    now_ms: u64,
 }
 
 impl<A: SimActor> NodeReads for OnThisNode<'_, A> {
     /// The node's own wall clock, skewed as its machine's is, as serve's turn reads `Node::now_ms`.
     fn now_ms(&self) -> u64 {
-        self.cluster
-            .now_on(self.node)
-            .map_or_else(|| self.cluster.elapsed_ms(), |now| now.wall_ms)
+        self.now_ms
     }
     fn view_of(&self, actor: &str) -> Option<View> {
         self.cluster
@@ -2452,7 +2455,10 @@ impl<M: MakesMachine> Sim<M> {
     /// through it: one that ended took the request and its connection with it.
     fn asks_before_a_request(&mut self, node: u64, actor: &str, scenario: &mut impl Scenario) -> Result<bool, Failure> {
         let life = self.cluster.boots(node);
-        let now_ms = self.wall_on(node);
+        // A node with no process by now has ended the life that took the request, and the request went with it.
+        let Some(now_ms) = self.wall_on(node) else {
+            return Ok(false);
+        };
         let asks = self.grants.get(&node).map_or_else(Vec::new, |grants| {
             let mut asks = grants.before_a_request(now_ms);
             if let Ok(running) = mint_running(&runtime_name(actor)) {
@@ -2607,16 +2613,24 @@ impl<M: MakesMachine> Sim<M> {
         }
         let name = runtime_name(actor);
         let has_files = self.door_lists(from, &name, scenario)?;
-        // The door reads its node's own clock, as a real node's reads `Node::now_ms` and a handler here reads its node's.
-        let now_ms = self.wall_on(from);
-        let on_board = |key: &[u8]| self.cluster.board_get(from, key);
-        // The door is the node's, so what it decides under is what that life of the node was started with.
-        let given = self.cluster.given_of(from);
-        let told = match at_the_door::<M>(given.as_ref(), mint_running(&name), (has_files, on_board), body, now_ms) {
-            AtTheDoor::ToTheActor => return self.handed_to_the_actor(from, actor, body, scenario).map(|()| from),
-            AtTheDoor::Answered(reply) => Ok(reply),
-            AtTheDoor::ListingFailed => Err(SendError::NeverRan(NeverRan::NoConnection)),
-            AtTheDoor::Unreadable(why) => Err(SendError::Handler(why.0)),
+        // The door reads its node's own clock, as a real node's reads `Node::now_ms` and a handler here reads its node's. A
+        // node whose process is gone by now decides nothing: its caller hears the connection go, as one whose node died
+        // with its listing out does.
+        let told = match self.wall_on(from) {
+            None => Err(SendError::NeverRan(NeverRan::NoConnection)),
+            Some(now_ms) => {
+                let on_board = |key: &[u8]| self.cluster.board_get(from, key);
+                // The door is the node's, so what it decides under is what that life of the node was started with.
+                let given = self.cluster.given_of(from);
+                match at_the_door::<M>(given.as_ref(), mint_running(&name), (has_files, on_board), body, now_ms) {
+                    AtTheDoor::ToTheActor => {
+                        return self.handed_to_the_actor(from, actor, body, scenario).map(|()| from);
+                    }
+                    AtTheDoor::Answered(reply) => Ok(reply),
+                    AtTheDoor::ListingFailed => Err(SendError::NeverRan(NeverRan::NoConnection)),
+                    AtTheDoor::Unreadable(why) => Err(SendError::Handler(why.0)),
+                }
+            }
         };
         self.next_call += 1;
         let (call, actor, body) = (self.next_call, actor.to_owned(), body.to_vec());
@@ -4467,11 +4481,16 @@ impl<M: MakesMachine> Sim<M> {
             if self.cluster.mono_ms(node) < life.next_turn_ms {
                 return Ok(false);
             }
+            // A node with no process takes no turn.
+            let Some(now_ms) = self.wall_on(node) else {
+                return Ok(false);
+            };
             life.turn_open = true;
             let board = self.cluster.board_rows(node);
             let facts = OnThisNode {
                 cluster: &self.cluster,
                 node,
+                now_ms,
             };
             let begun = life.turns.begin(&board, &FactsOf(&facts));
             begun.map_err(|why| self.failure(format!("a node's pointers: {why:?}")))?;
@@ -4758,7 +4777,11 @@ impl<M: MakesMachine> Sim<M> {
         for node in self.up() {
             let boots = self.cluster.boots(node);
             self.program_of_this_life(node);
-            let (wall_ms, mono_ms) = (self.wall_on(node), self.cluster.mono_ms(node));
+            // A node that lost its process in an earlier node's turn takes none.
+            let Some(wall_ms) = self.wall_on(node) else {
+                continue;
+            };
+            let mono_ms = self.cluster.mono_ms(node);
             let Some(asked) = self
                 .programs
                 .get_mut(&node)
@@ -4892,11 +4915,10 @@ impl<M: MakesMachine> Sim<M> {
         self.cluster.start_node_with(node, Arc::new(held));
     }
     /// This node's own wall clock, skewed as its machine's is, which what a real node runs reads as `Node::now_ms`: its
-    /// door, its start's asks and its following of grants. A node with no process has none, and the cluster's stands in.
-    fn wall_on(&self, node: u64) -> u64 {
-        self.cluster
-            .now_on(node)
-            .map_or_else(|| self.cluster.elapsed_ms(), |now| now.wall_ms)
+    /// door, its start's asks, its following of grants and its pointer turns. It is the node's view's
+    /// (`NodeView::wall_ms`), the one read of it. A node with no process has none, and nothing on it reads one.
+    fn wall_on(&self, node: u64) -> Option<u64> {
+        self.world().node(node).and_then(|view| view.wall_ms())
     }
 
     /// Each node's turn at following its apps' grants, as a real node's program does (`temper_host::grants::NodeGrants`):
@@ -4924,10 +4946,13 @@ impl<M: MakesMachine> Sim<M> {
         // each turn of its pointers (DST-FINDINGS 161): an app the node found as it ran among them, looked for among the
         // actors it holds, each by the runtime's own name, as serve's program lists them.
         for (node, grants) in &self.grants {
-            if self.cluster.booted(*node) && !self.cluster.paused(*node) {
+            if let Some(now_ms) = self.wall_on(*node)
+                && !self.cluster.paused(*node)
+            {
                 let facts = OnThisNode {
                     cluster: &self.cluster,
                     node: *node,
+                    now_ms,
                 };
                 let held = || {
                     let held = FactsOf(&facts).held_under("");

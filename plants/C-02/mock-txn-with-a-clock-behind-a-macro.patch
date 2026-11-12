@@ -76,7 +76,7 @@ index 000000000..691c39fe4
 +    fn list(&mut self, _: &[u8], _: &[u8], _: usize) -> Result<Vec<Row>, MachineError> {
 +        Ok(Vec::new())
 +    }
-+    fn send(&mut self, _: &str, _: u64, _: Vec<u8>) {}
++    fn send(&mut self, _: &str, _: u64, _: Vec<u8>) -> Result<(), MachineError> { Ok(()) }
 +    fn set_timer(&mut self, _: &str, _: u64, _: &[u8], _: u32) -> Result<(), MachineError> {
 +        Ok(())
 +    }
