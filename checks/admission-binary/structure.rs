@@ -116,8 +116,10 @@ const MACHINE_ALLOWED: [&str; 13] = [
 const READS_THE_PATH: &str = "find_on_path";
 const THE_PATH: &str = "\"PATH\"";
 /// What the admission program may be told. On an operator's own machine, a file outside every repo may also name the
-/// sources the stand-in reviewer passes, by their hashes (Sesh, decision 143, item 10: "all yes"), with no default.
-const FLAGS: [&str; 3] = ["--bundle", "--store", "--stand-in-passes"];
+/// sources the stand-in reviewer passes, by their hashes (Sesh, decision 143, item 10: "all yes"), with no default. A
+/// version over a deployed one is told the hash of the version it replaces, whose verdict it reads from the same store,
+/// which S-VERIFY-07 counts among what the evolution result depends on.
+const FLAGS: [&str; 4] = ["--bundle", "--store", "--parent", "--stand-in-passes"];
 /// Crates the serving binary must not link, beside the `no-serve` group in `checks/crates.txt`: admission
 /// itself, the verifier, and the skin only the verifier's loader calls.
 const NOT_IN_SERVE: [&str; 4] = [ADMISSION, "temper-check", "temper-quint", "temper-quint-parser"];

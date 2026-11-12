@@ -1,8 +1,8 @@
 //! The install gate's steps, in order (S-VERIFY-01), and the bundle's hash. Until a step's unit lands, the gate
-//! admits nothing it can't check: a new version over stored records is refused at its proposal, since this reads no
-//! host state (S-VERIFY-07), so the evolution check here is the one for a first version, which compares nothing and says
-//! so. A step that only adds refusals joins when it lands. Each step that lands takes its place here, and the verdict's
-//! basis names every step not run.
+//! admits nothing it can't check. The evolution check compares a version with the one it replaces, as admission's store
+//! holds that version's verdict, and a first version with nothing; it reads no host state but that (S-VERIFY-07), so
+//! what needs a count of stored records is refused whether or not any are stored. A step that only adds refusals joins
+//! when it lands. Each step that lands takes its place here, and the verdict's basis names every step not run.
 
 //!
 //! What a gate decides of a bundle with no tool is here, in the core, and what takes tools is `temper-admission`'s,
@@ -13,15 +13,18 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
 
-use temper_ir::encoding::value_to_ir_bytes;
+use temper_ir::encoding::{from_ir_bytes, value_to_ir_bytes};
 use temper_ir::errors::LimitReached;
-use temper_ir::hash::sha256;
+use temper_ir::hash::{Hash, sha256};
 use temper_ir::kinds::App;
+use temper_ir::kinds::action::Action;
 use temper_ir::kinds::module::ModuleContract;
+use temper_ir::kinds::policy::Decision;
 use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, DepthLeft, RECURSION};
+use temper_ir::values::Name;
 use temper_ir::verdict_record::{
-    Basis, ModuleReviews, PinnedTool, ReviewAnswer, ReviewRefusal, RuleVerdict, StoredReview, THIS_RELEASE, VerdictKey,
-    VerdictRecord,
+    Basis, COMPARED_WITH, ModuleReviews, PinnedTool, ReviewAnswer, ReviewRefusal, RuleVerdict, StoredReview,
+    THIS_RELEASE, VerdictKey, VerdictRecord,
 };
 
 use crate::checker::basis::{NOT_YET_PROVEN, TRUSTED_BASE};
@@ -33,7 +36,7 @@ use crate::sheet::{OffPathFindings, SheetFacts, policy_sheet};
 
 pub const PARSE: &str = "parse and type-check into canonical IR";
 pub const RULE_VERDICTS: &str = "a verdict for every rule";
-pub const STORED_RECORDS: &str = "the evolution check against stored records";
+pub const STORED_RECORDS: &str = temper_ir::verdict_record::STORED_RECORDS;
 pub const MODULES: &str = "the modules the spec names, each proved and built from its own source";
 pub const REVIEW: &str = "module review";
 pub const VACUITY: &str = "the vacuity and seed checks";
@@ -53,12 +56,10 @@ const THE_SPEC: &str = "spec.qnt";
 const NO_REVIEWER: &str = "no reviewer is configured, and a bundle with modules needs a pass on each";
 /// Why a bundle the loader took is refused all the same: nothing could serve it.
 const NO_STORED_FORM: &str = "its IR has no canonical bytes for a node to serve";
-/// What the evolution check compared for a first version, which is every bundle that reaches this gate today: a proposal
-/// over a deployed pointer is refused at its route, `new_version_not_checked_yet`, before it gets here; no move commits
-/// while the pointer names no bundle; and a deploy commits only from the parent its proposal named. So no record, timer
-/// or intent of the app is stored, nothing is compared and no log position is read (S-EVOLVE-02, S-VERIFY-07). A version
-/// over stored records keeps stopping at its route until the comparison lands.
-pub const FIRST_VERSION_COMPARED: &str = "the evolution check against stored records: a first version, its proposal's parent none: compared with no earlier version, since a move commits only under a deployed pointer and a proposal over one is refused at its route, so no record, timer or intent is stored; read at no log position";
+/// What the evolution check compared for a first version, whose proposal names no parent: no move commits while the
+/// pointer names no bundle, and a deploy commits only from the parent its proposal named. So no record, timer or intent
+/// of the app is stored, nothing is compared and no log position is read (S-EVOLVE-02, S-VERIFY-07).
+pub const FIRST_VERSION_COMPARED: &str = "the evolution check against stored records: a first version, its proposal's parent none: compared with no earlier version, since a move commits only under a deployed pointer, so no record, timer or intent is stored; read at no log position";
 
 /// A bundle that says it holds several files and doesn't.
 const NOT_A_BUNDLE: &str =
@@ -252,7 +253,7 @@ fn after_the_last(mut judged: Judged, last: LastStep) -> Judged {
 /// runs the last step. A bundle a step refused goes no further, so no module is built or sent to a reviewer for a bundle
 /// its rules refused, and the last step sees only what passed every step before it.
 fn judge_loaded(
-    app: &App,
+    (app, parent): (&App, Option<&Parent<'_>>),
     sources: &[BundleFile],
     rule_step: impl FnOnce(&App) -> Judged,
     (steps, last_step): (ModuleSteps<'_>, impl FnOnce(&App) -> LastStep),
@@ -264,6 +265,13 @@ fn judge_loaded(
         Judged::admitted_with_nothing_to_ask()
     } else {
         rule_step(app)
+    };
+    if judged.refused_at.is_some() {
+        return judged;
+    }
+    let judged = match parent {
+        None => judged,
+        Some(parent) => over_the_parent(app, parent, judged),
     };
     if judged.refused_at.is_some() {
         return judged;
@@ -315,10 +323,185 @@ pub fn compared_with(app: &App, parent: &Parent<'_>) -> Result<Vec<String>, Stri
     if !said.is_empty() {
         return Err(format!("{STORED_RECORDS}: {}", said.join("; ")));
     }
-    let parent_hash = parent.hash.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    let parent_hash = in_hex(parent.hash);
     Ok(alloc::vec![format!(
-        "{STORED_RECORDS}: compared with the version of hash {parent_hash}: every status, field, timer and action its records, timers and intents can hold is this version's, no type changes its group or gains a unique key, and its rules are the old version's, which every stored state already met; not checked: {NOT_CHECKED}"
+        "{COMPARED_WITH}{parent_hash}: every status, field, timer and action its records, timers and intents can hold is this version's, no type changes its group or gains a unique key, and its rules are the old version's, which every stored state already met; not checked: {NOT_CHECKED}"
     )])
+}
+
+/// These bytes in lower-case hex, as a bundle's hash is written.
+fn in_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// The version a proposal replaces, as admission's store holds it: the verdict that let it be served, whose IR is what
+/// a node decoded and served (S-EVOLVE-08), and its hash's own bytes.
+pub struct Replaced {
+    pub app: App,
+    pub hash: Vec<u8>,
+}
+
+impl Replaced {
+    /// The version this verdict let be served, or why it is none to compare with.
+    pub fn of_verdict(record: &VerdictRecord) -> Result<Self, String> {
+        if !record.is_admitting() {
+            return Err(format!("the verdict on {} does not admit it", record.key.bundle));
+        }
+        let Some(stored) = &record.stored else {
+            return Err(format!("the verdict on {} holds no IR", record.key.bundle));
+        };
+        let app = from_ir_bytes(stored, DepthLeft::of(RECURSION))
+            .map_err(|why| format!("the IR the verdict on {} holds does not read: {why:?}", record.key.bundle))?;
+        let hash = Hash::of_hex(&record.key.bundle)
+            .ok_or_else(|| format!("the verdict names {}, which is no bundle's hash", record.key.bundle))?;
+        Ok(Self {
+            app,
+            hash: hash.0.to_vec(),
+        })
+    }
+
+    pub fn parent(&self) -> Parent<'_> {
+        Parent {
+            app: &self.app,
+            hash: &self.hash,
+        }
+    }
+}
+
+/// Why a version is refused over one that declares converters: the kernel converts a record only by the served
+/// version's converter from the version that last wrote it, so a record the old version's converters had not yet taken
+/// would reach this one unconverted. It lifts when converters chain across versions.
+const OVER_CONVERTERS: &str = "the version this replaces declares converters, and the kernel converts a record only by the served version's converter from the version that last wrote it, so a record those converters had not yet taken would reach this version unconverted: converters chained across versions have not landed, so no version goes over one that declares a converter";
+
+/// Why a version that declares a converter is refused (DST-FINDINGS 196): the loader writes a converter's `from_version`
+/// as the hash's own bytes and the kernel compares it with the hash's text, so no converter a spec declares runs, and
+/// the records it would take strand. It lifts when the two take one form.
+const CONVERTERS_DO_NOT_RUN: &str = "this version declares a converter, and no converter a spec declares runs yet: the loader writes its from_version as the hash's bytes and the kernel compares it with the hash's text (DST-FINDINGS 196), so the records it would take strand: leave it out until the two agree";
+
+/// Why a version that is not additive is refused: it waits for the app's approver (S-EVOLVE-06), and no move gives an
+/// approver's answer on a change yet (S-POLICY-06). It lifts with that move.
+const NOT_ADDITIVE: &str = "a change that is not additive waits for the app's approver (S-EVOLVE-06), and no move gives an approver's answer on a change yet (S-POLICY-06), so only an additive version goes over a deployed one: keep what the old version has and add beside it";
+
+/// The evolution step for a version over this parent: the comparison (S-EVOLVE-02), and what this gate refuses beside it
+/// until what it needs lands, a version over converters, a version with one, and one that is not additive. A refusal
+/// names the version compared with, as its basis does when it passes, so neither is read as a verdict over another.
+fn over_the_parent(app: &App, parent: &Parent<'_>, judged: Judged) -> Judged {
+    let Judged { rules, mut bounds, .. } = judged;
+    bounds.retain(|bound| bound != FIRST_VERSION_COMPARED);
+    let compared = compared_with(app, parent);
+    let mut said = Vec::new();
+    if let Err(why) = &compared {
+        let opening = format!("{STORED_RECORDS}: ");
+        said.push(why.strip_prefix(&opening).unwrap_or(why).to_string());
+    }
+    if !parent.app.converters.is_empty() {
+        said.push(OVER_CONVERTERS.to_string());
+    }
+    for converter in &app.converters {
+        said.push(format!("{}: {CONVERTERS_DO_NOT_RUN}", converter.record.as_str()));
+    }
+    let taken = not_additive(parent.app, app);
+    if !taken.is_empty() {
+        said.push(format!("this version is not additive: {}: {NOT_ADDITIVE}", taken.join(", ")));
+    }
+    match compared {
+        Ok(lines) if said.is_empty() => {
+            bounds.extend(lines);
+            Judged {
+                rules,
+                bounds,
+                ..Judged::admitted_with_nothing_to_ask()
+            }
+        }
+        Ok(_) | Err(_) => Judged {
+            refused_at: Some(format!("{COMPARED_WITH}{}: {}", in_hex(parent.hash), said.join("; "))),
+            rules,
+            bounds,
+            steps_not_run: [MODULES, REVIEW, VACUITY].map(ToString::to_string).to_vec(),
+            ..Judged::admitted_with_nothing_to_ask()
+        },
+    }
+}
+
+/// What this version takes away or changes of the old one, beyond what the comparison judges, in words: a field, an
+/// action, a timer, a policy statement, group or role, a module, an import, a destination or a limit. A new policy
+/// statement may permit, which widens and is additive (S-EVOLVE-06, S-POLICY-07), and may not forbid.
+fn not_additive(old: &App, new: &App) -> Vec<String> {
+    let mut taken = Vec::new();
+    for was in &old.records {
+        let Some(now) = new.record(&was.name) else {
+            continue;
+        };
+        for field in &was.fields {
+            if now.field(&field.name).is_none() {
+                taken.push(format!("{}'s field {} is removed", was.name.as_str(), field.name.as_str()));
+            }
+        }
+        if was.superstates != now.superstates {
+            taken.push(format!("{}'s superstates change", was.name.as_str()));
+        }
+    }
+    for was in &old.actions {
+        match new.action(&was.name) {
+            None => taken.push(format!("the action {} is removed", was.name.as_str())),
+            Some(now) if !same_action(was, now) => taken.push(format!("the action {} changes", was.name.as_str())),
+            Some(_) => {}
+        }
+    }
+    for was in &old.timers {
+        if new.timer(&was.name) != Some(was) {
+            taken.push(format!("the timer {} changes or is removed", was.name.as_str()));
+        }
+    }
+    let (was, now) = (&old.policy, &new.policy);
+    if was.statements.iter().any(|statement| !now.statements.contains(statement)) {
+        taken.push("a policy statement of the old version is removed or changed".to_string());
+    }
+    if now.statements.iter().any(|statement| statement.decision == Decision::Forbid && !was.statements.contains(statement)) {
+        taken.push("a new policy statement forbids".to_string());
+    }
+    let gone = |names: &[Name], kept: &[Name]| names.iter().any(|name| !kept.contains(name));
+    if gone(&was.groups, &now.groups) || gone(&was.roles, &now.roles) {
+        taken.push("a group or a role of the old version is removed".to_string());
+    }
+    for was in &old.module_contracts {
+        if !new.module_contracts.contains(was) {
+            taken.push(format!("the module {} changes or is removed", was.name.as_str()));
+        }
+    }
+    if old.imports != new.imports {
+        taken.push("its imports change".to_string());
+    }
+    if old.doors != new.doors {
+        taken.push("its outside destinations change".to_string());
+    }
+    if old.limits != new.limits {
+        taken.push("its limits change".to_string());
+    }
+    taken
+}
+
+/// The same action in both versions, but for its one sentence, which no rule reads.
+fn same_action(was: &Action, now: &Action) -> bool {
+    let Action {
+        name,
+        record,
+        sources,
+        input,
+        guard,
+        effects,
+        follow_ons,
+        published,
+        sentence: _,
+    } = was;
+    *name == now.name
+        && *record == now.record
+        && *sources == now.sources
+        && *input == now.input
+        && *guard == now.guard
+        && *effects == now.effects
+        && *follow_ons == now.follow_ons
+        && *published == now.published
 }
 
 /// The source a contract names, which the loader held the bundle to.
@@ -484,12 +667,24 @@ impl ModuleTools for NoModuleTools {
     }
 }
 
-/// What the gate makes of these bytes, given its rule step, what judges its modules and its last step.
+/// What the gate makes of these bytes, given its rule step, what judges its modules and its last step, as a first
+/// version.
 pub fn judge_with_modules(
     bundle: &[u8],
     rule_step: impl FnOnce(&App) -> Judged,
     steps: ModuleSteps<'_>,
     last_step: impl FnOnce(&App) -> LastStep,
+) -> Judged {
+    judge_over(bundle, None, rule_step, (steps, last_step))
+}
+
+/// What the gate makes of these bytes as a version over this parent, or as a first version with none, given its rule
+/// step, what judges its modules and its last step.
+pub fn judge_over(
+    bundle: &[u8],
+    parent: Option<&Parent<'_>>,
+    rule_step: impl FnOnce(&App) -> Judged,
+    (steps, last_step): (ModuleSteps<'_>, impl FnOnce(&App) -> LastStep),
 ) -> Judged {
     let Ok(text) = core::str::from_utf8(bundle) else {
         return Judged::stopped_at(PARSE, NOT_TEXT.to_string());
@@ -504,7 +699,7 @@ pub fn judge_with_modules(
             Judged::stopped_at(PARSE, format!("{PARSE}: {refusal:?}{instead}"))
         }
         Ok((admitted, sources)) => {
-            let judged = judge_loaded(&admitted.ir, &sources, rule_step, (steps, last_step));
+            let judged = judge_loaded((&admitted.ir, parent), &sources, rule_step, (steps, last_step));
             Judged {
                 admitted: Some(admitted),
                 ..judged

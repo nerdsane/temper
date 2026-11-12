@@ -3,7 +3,7 @@
 
 pub use temper_check::gate::STEPS;
 use temper_check::gate::{
-    Judged, LastStep, ModuleSteps, ModuleTools, RULE_VERDICTS, STORED_RECORDS, judge, judge_with_modules,
+    Judged, LastStep, ModuleSteps, ModuleTools, Parent, RULE_VERDICTS, STORED_RECORDS, judge, judge_over,
     verdict_record_of,
 };
 use temper_ir::kinds::App;
@@ -176,6 +176,17 @@ pub fn verdict_of_a_proposal(
 pub fn verdict_under_the_stand_in(
     bundle: &[u8],
     (pinned_tools, tools): (Vec<PinnedTool>, &Tools),
+    judges: (&mut dyn ModuleTools, StandInReviewer, Option<&SeedTools>),
+) -> VerdictRecord {
+    verdict_over_under_the_stand_in(bundle, None, (pinned_tools, tools), judges)
+}
+
+/// The same for a version over this parent, the version its proposal replaces, or for a first version with none, whose
+/// evolution check compares it with that parent (S-EVOLVE-02).
+pub fn verdict_over_under_the_stand_in(
+    bundle: &[u8],
+    parent: Option<&Parent<'_>>,
+    (pinned_tools, tools): (Vec<PinnedTool>, &Tools),
     (module_tools, mut reviewer, seeds): (&mut dyn ModuleTools, StandInReviewer, Option<&SeedTools>),
 ) -> VerdictRecord {
     let steps = ModuleSteps {
@@ -183,11 +194,11 @@ pub fn verdict_under_the_stand_in(
         reviewer: Some(&mut reviewer),
         stored: &[],
     };
-    let judged = judge_with_modules(
+    let judged = judge_over(
         bundle,
+        parent,
         |app| judge_every_rule(app, tools),
-        steps,
-        |app| last_step(app, bundle, seeds),
+        (steps, |app: &App| last_step(app, bundle, seeds)),
     );
     verdict_record_of(bundle, judged, pinned_tools)
 }
