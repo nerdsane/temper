@@ -96,6 +96,11 @@ tries, none placed its race" (pre-push at bdfbd3d2b, at opt-level 0). On main th
 red line of these is here yet: the full run at the landed commit gives them. Stream a2-placement's branch fixes
 placement and merges this.
 
+two_writes_to_one_record_from_two_nodes_at_once (B's, with the concurrent front) fails the same way at f364c90c2's
+after-each-landing run, at its seeds 0-2: seed 0 installed nothing, and at seeds 1 and 2 none of its 3 tries placed its
+race, the last "c-two-2's start was told None", as both older schedules' seed 1 there. It says "nothing tested" when
+its race isn't placed, never a pass.
+
 ## Slow seeds
 
 At opt-level 0 a seed whose setup installs nothing is slow, since each install request runs the client's whole holds

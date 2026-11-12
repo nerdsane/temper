@@ -430,6 +430,8 @@ pub struct Run {
     /// Each of the storm's moves begun and left in flight at the fronts (`begin`), by its caller's number, with where its
     /// first try went.
     flying: Vec<(u64, Request, To)>,
+    /// Which of its tenant's people first asked each move under its key, as the front signs it in.
+    asked_as: BTreeMap<String, usize>,
     /// Each made tenant whose pager is to be made once the start's first pass at the install path is over.
     pagers_after_the_first_pass: Vec<usize>,
     /// Whether the start's first pass at the install path is over.
@@ -516,6 +518,7 @@ impl Run {
             installs_through: 0,
             last_install_heard: None,
             flying: vec![],
+            asked_as: BTreeMap::new(),
             pagers_after_the_first_pass: vec![],
             first_pass_over: false,
             swarm,
@@ -935,8 +938,14 @@ impl Run {
             return Err(self.failed(format!("{}'s move has an input no request's body holds", request.actor)));
         };
         // Who asks, as the door will verify them: a person by a credential its tenant's issuer signs, an agent for one by
-        // the same given to a program, and no one by none.
-        let subject = person_of(apps::person_in(&asked.principal), &made.tenant);
+        // the same given to a program, and no one by none. A move asked again under its key, as the quiet phase asks one
+        // from what the kernel heard (whose principal is the door's, not the storm's), is asked by whoever first asked
+        // it under that key, or it would be another request under the same key.
+        let person = *self
+            .asked_as
+            .entry(asked.key.clone())
+            .or_insert_with(|| apps::person_in(&asked.principal));
+        let subject = person_of(person, &made.tenant);
         let signer = Signer {
             issuer: made.issuer.clone(),
             audience: AUDIENCE.to_owned(),
