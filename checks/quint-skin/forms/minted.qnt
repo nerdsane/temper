@@ -3,8 +3,8 @@
 // plans by the type it makes and the sender's commit mints from that make's stored key (decisions 174 and 191 (p)). A
 // shelf under a desk's id makes a note under its own id and one under a minted id, at the steps the desk's are, so only its
 // type keeps its minted id apart from the desk's. A note may be written again once it is there. The desk's and the
-// shelf's Msg name both of the note's moves: Quint 0.33 types a one-variant Msg's constructor as the note's earlier Do of
-// two, which the skin's generator writes (finding 192).
+// shelf's Msg each name the note's write alone: a sum of one variant whose label the note's Do of two declares too, which
+// Quint 0.33 types as the note's Do unless the generator names that Do's variants apart (DST findings 192).
 module note_record {
   import temper.* from "./temper"
 
@@ -28,7 +28,7 @@ module desk_record {
   type DeskId = Id
   type DeskStatus = | Open
   type Row = { status: DeskStatus }
-  type Msg = DoWrite({ line: int }) | DoRewrite(NoInput)
+  type Msg = DoWrite({ line: int })
   type Ask = NoAsks
   pure val record: RecordDecl = { name: "Desk", status: "status" }
   pure val moves: List[MoveDecl[DeskStatus]] = [{ name: "open_desk", from: FirstMove }]
@@ -49,7 +49,7 @@ module shelf_record {
   type ShelfId = Id
   type ShelfStatus = | Stocked
   type Row = { status: ShelfStatus }
-  type Msg = DoWrite({ line: int }) | DoRewrite(NoInput)
+  type Msg = DoWrite({ line: int })
   type Ask = NoAsks
   pure val record: RecordDecl = { name: "Shelf", status: "status" }
   pure val moves: List[MoveDecl[ShelfStatus]] = [{ name: "stock", from: FirstMove }]

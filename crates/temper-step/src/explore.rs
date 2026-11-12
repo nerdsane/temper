@@ -1,5 +1,6 @@
 use alloc::string::String;
 use alloc::vec::Vec;
+use temper_ir::values::Name;
 
 /*@ data { @*/
 
@@ -928,6 +929,14 @@ pub trait ExploreStep: Sized {
 
     fn action_runs_in(&self, _action: usize, _instance: &Instance<Self::Value>) -> bool {
         true
+    }
+
+    /// The app's own name for this action, where its facts list it by more than its name: a step that lists two types'
+    /// moves of one name each by its type too says each one's name here, so a report that ends on one move names it by
+    /// what the app declares and nothing reads a listed name back (DST findings 197). None where its facts list each
+    /// action by its name alone.
+    fn action_name(&self, _action: usize) -> Option<Name> {
+        None
     }
 
     fn action_of(&self, one_move: &Self::Move) -> usize /*@ named action @*/

@@ -183,6 +183,7 @@ fn verdicts_name_the_hash(spec: &str, other_spec: &str, broken: &mut Vec<String>
         refused_at: None,
         rules: Vec::new(),
         log_positions: Vec::new(),
+        compared_with: None,
         basis: Basis::default(),
         sheet: Vec::new(),
         published: Vec::new(),

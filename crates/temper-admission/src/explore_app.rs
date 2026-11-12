@@ -312,8 +312,9 @@ pub struct QueuedRow {
     pub sent_by: Option<Name>,
     pub on_applied: Option<Name>,
     pub on_refused: Option<Name>,
-    /// A make if missing's path when its record is there already, which is its applied one (decision 146).
-    pub on_there: Option<Name>,
+    /// Is it a make if missing? One that finds its record there is told it is there, not refused, and goes back by its
+    /// applied path, if it names one (decision 146): its own mark, since whether it names any path says nothing of it.
+    pub if_missing: bool,
     /// Which of two armings it is, when a delivery leaves a copy of what it delivered.
     pub arming: bool,
 }
@@ -1280,6 +1281,17 @@ fn caller_keys(input: &InputSchema) -> impl Iterator<Item = (&Name, &Type)> {
     from_caller.map(|key| (&key.name, &key.ty))
 }
 
+/// What the search names an action by, in its facts and so in every report and in what vacuity matches: its name, or
+/// where another record type declares a move of that name too, its name and its type, so that each names one action
+/// (decision 191 (o), S-IR-05; DST findings 197). An action is never matched by its name alone.
+pub fn action_label(app: &App, action: &Action) -> String {
+    if app.shares_move_name(action) {
+        format!("{} of {}", action.name.as_str(), action.record.as_str())
+    } else {
+        action.name.as_str().to_string()
+    }
+}
+
 /// The search's reading of the app, worked out once.
 fn facts_of(
     app: &App,
@@ -1300,7 +1312,7 @@ fn facts_of(
             action_inputs.push((index, inputs.len()));
             inputs.push(InputFacts {
                 // Words for a report's reader: no code reads this back, so it is no identifier.
-                name: format!("{} of {}", key.as_str(), action.name.as_str()),
+                name: format!("{} of {}", key.as_str(), action_label(app, action)),
                 kind: match kind_of_key(app, &compared, action, key, ty, principal, widened) {
                     // An id picks a record, so it keeps every value an id may take.
                     kind @ InputKind::Id { .. } => kind,
@@ -1317,8 +1329,12 @@ fn facts_of(
                 },
             });
         }
-        branches.push(action.name.as_str().to_string());
-        branches.push(format!("{}_refused", action.name.as_str()));
+        let label = action_label(app, action);
+        branches.push(label.clone());
+        branches.push(match label.split_once(" of ") {
+            Some((name, record)) => format!("{name}_refused of {record}"),
+            None => format!("{label}_refused"),
+        });
     }
     // Inputs of no action, so they multiply nothing, and they print as bounds with the rest.
     let one = |name: &str, value: Value| InputFacts {
@@ -1336,11 +1352,7 @@ fn facts_of(
             .map(|record| record.name.as_str().to_string())
             .collect(),
         messages: messages_of(app),
-        actions: app
-            .actions
-            .iter()
-            .map(|action| action.name.as_str().to_string())
-            .collect(),
+        actions: app.actions.iter().map(|action| action_label(app, action)).collect(),
         action_inputs,
         branches,
         inputs,
@@ -1829,7 +1841,7 @@ impl AppOnTheStep {
                     }
                     Some(Ran::Refused) => {
                         let path = if self.finds_its_record(state, row) {
-                            row.on_there.as_ref()
+                            row.on_applied.as_ref()
                         } else {
                             row.on_refused.as_ref()
                         };
@@ -1906,7 +1918,7 @@ impl AppOnTheStep {
                     sent_by: None,
                     on_applied: None,
                     on_refused: None,
-                    on_there: None,
+                    if_missing: false,
                     arming: false,
                 };
                 let lane = Lane {
@@ -1942,7 +1954,7 @@ impl AppOnTheStep {
                     sent_by: Some(actor_type.clone()),
                     on_applied: paths.applied.clone(),
                     on_refused: paths.refused.clone(),
-                    on_there: None,
+                    if_missing: false,
                     arming: false,
                 };
                 push_queued(state, lane, row, delivered);
@@ -1992,7 +2004,7 @@ impl AppOnTheStep {
                     sent_by: Some(actor_type.clone()),
                     on_applied: paths.applied.clone(),
                     on_refused: paths.refused.clone(),
-                    on_there: if *if_missing { paths.applied.clone() } else { None },
+                    if_missing: *if_missing,
                     arming: false,
                 };
                 push_queued(state, lane, row, delivered);
@@ -2035,7 +2047,7 @@ impl AppOnTheStep {
     /// Whether this row is a make if missing that finds the record it names there, which the step refuses as it refuses
     /// any first move there, and which goes back by its applied path.
     fn finds_its_record(&self, state: &AppState, row: &QueuedRow) -> bool {
-        row.on_there.is_some()
+        row.if_missing
             && state
                 .records
                 .get(&row.set)
@@ -2058,7 +2070,7 @@ impl AppOnTheStep {
             sent_by: None,
             on_applied: None,
             on_refused: None,
-            on_there: None,
+            if_missing: false,
             arming: false,
         };
         let lane = Lane {
@@ -2286,6 +2298,12 @@ impl ExploreStep for AppOnTheStep {
                 rows.push(row_of(FollowOn::Answer, 0, delivers));
             }
         }
+    }
+
+    /// The action's name as the app declares it, from the list its facts' labels are made of (`action_label`), so that
+    /// a label is only ever printed.
+    fn action_name(&self, action: usize) -> Option<Name> {
+        self.app().actions.get(action).map(|one| one.name.clone())
     }
 
     fn action_runs_in(&self, action: usize, instance: &Instance<Pick>) -> bool {
@@ -2732,7 +2750,7 @@ fn put_queued(row: &QueuedRow, out: &mut Vec<u8>) {
     put_optional_name(row.sent_by.as_ref(), out);
     put_optional_name(row.on_applied.as_ref(), out);
     put_optional_name(row.on_refused.as_ref(), out);
-    put_optional_name(row.on_there.as_ref(), out);
+    out.push(u8::from(row.if_missing));
     out.push(u8::from(row.arming));
 }
 
@@ -2814,7 +2832,7 @@ fn put_queued_renamed(met: &Met, row: &QueuedRow, renaming: &Renaming, out: &mut
     put_optional_name(row.sent_by.as_ref(), out);
     put_optional_name(row.on_applied.as_ref(), out);
     put_optional_name(row.on_refused.as_ref(), out);
-    put_optional_name(row.on_there.as_ref(), out);
+    out.push(u8::from(row.if_missing));
     out.push(u8::from(row.arming));
 }
 
@@ -3231,7 +3249,7 @@ impl<'a> Reader<'a> {
             sent_by: self.optional_name()?,
             on_applied: self.optional_name()?,
             on_refused: self.optional_name()?,
-            on_there: self.optional_name()?,
+            if_missing: self.flag()?,
             arming: self.flag()?,
         })
     }
