@@ -97,9 +97,11 @@ fn renamed_id(id: &OpaqueId, renaming: &Renaming) -> OpaqueId {
         parts.push(part);
         top = parent;
     }
-    let mut renamed = match slot_of(top.as_str()) {
-        Some(slot) => slot_id(renaming.to(slot)),
-        None => top,
+    let mut renamed = match (slot_of(top.as_str()), stand_in_parts(top.as_str())) {
+        (Some(slot), _) => slot_id(renaming.to(slot)),
+        // A stand-in for a minted id is its sender's, so it goes where its sender goes.
+        (None, Some((count, sender_type, sender))) => stand_in(count, sender_type, &renamed_id(&sender, renaming)),
+        (None, None) => top,
     };
     for part in parts.iter().rev() {
         renamed = OpaqueId::of_child(&renamed, part);
@@ -779,18 +781,68 @@ fn renamed_answer(row: &AnswerRow, renaming: &Renaming) -> AnswerRow {
     }
 }
 
-/// An id of this record type that no record of the state and no message waiting on a lane names, as an id the kernel
-/// mints for a make is a digest of what keys that make, which nothing else names (decision 174).
-fn unnamed_id(state: &AppState, record: &Name) -> OpaqueId {
+/// What starts the explorer's stand-in for an id the kernel mints. The explorer's other ids are slots and their children.
+const STAND_IN_MARK: char = '~';
+
+/// The hex digits a stand-in writes its sender's id in.
+const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
+
+/// The explorer's stand-in for the id the kernel mints for a make. The kernel's is a digest of the sending actor by its
+/// type and id, the commit's key, its position and the make's step, so it names no record but that make's and no other
+/// actor's move changes it (decisions 174 and 191 (p)). This one is the sender's type and id, and the first count of that
+/// sender's stand-ins that no record of the made type and no message waiting on a lane names. So it is the sender's own
+/// as the kernel's is: a move of another actor in between gives it no other id, and the search may order the two either
+/// way. A renaming that renames the sender renames it too (`renamed_id`).
+fn minted_stand_in(state: &AppState, record: &Name, sender_type: &Name, sender: &OpaqueId) -> OpaqueId {
     let named = |id: &OpaqueId| {
         state.record(record, id).is_some() || state.lanes().values().flatten().any(|row| row.record == *id)
     };
     let rows = state.records.get(record).map_or(0, BTreeMap::len);
     let taken = state.lanes().values().map(Vec::len).fold(rows, usize::saturating_add);
     (0..=taken)
-        .map(|n| OpaqueId::new(format!("minted-{n}")))
+        .map(|count| stand_in(count, sender_type.as_str(), sender))
         .find(|id| !named(id))
-        .unwrap_or_else(|| OpaqueId::new(format!("minted-{taken}-more")))
+        .unwrap_or_else(|| stand_in(taken.saturating_add(1), sender_type.as_str(), sender))
+}
+
+/// A stand-in's text: its mark, its count, its sender's type, and its sender's id in hex, since an id's text may hold what
+/// stands between a child's parts and a stand-in, which names its own actor, may not.
+fn stand_in(count: usize, sender_type: &str, sender: &OpaqueId) -> OpaqueId {
+    let mut text = String::from(STAND_IN_MARK);
+    text.push_str(&count.to_string());
+    text.push('-');
+    text.push_str(sender_type);
+    text.push('-');
+    for byte in sender.as_bytes() {
+        for digit in [byte >> 4, byte & 0x0f] {
+            if let Some(written) = HEX_DIGITS.get(usize::from(digit)) {
+                text.push(char::from(*written));
+            }
+        }
+    }
+    OpaqueId::new(text)
+}
+
+/// A stand-in's count, its sender's type and its sender's id, as `stand_in` wrote them, or nothing for any other id.
+fn stand_in_parts(id: &str) -> Option<(usize, &str, OpaqueId)> {
+    let mut parts = id.strip_prefix(STAND_IN_MARK)?.splitn(3, '-');
+    let count = parts.next()?.parse().ok()?;
+    let sender_type = parts.next()?;
+    let hex = parts.next()?.as_bytes();
+    let bytes: Option<Vec<u8>> = hex
+        .chunks(2)
+        .map(|pair| match pair {
+            [high, low] => Some(hex_value(*high)?.checked_mul(16)?.checked_add(hex_value(*low)?)?),
+            _ => None,
+        })
+        .collect();
+    let sender = String::from_utf8(bytes?).ok()?;
+    Some((count, sender_type, OpaqueId::new(sender)))
+}
+
+fn hex_value(digit: u8) -> Option<u8> {
+    let at = HEX_DIGITS.iter().position(|one| *one == digit)?;
+    u8::try_from(at).ok()
 }
 
 /// By its full canonical bytes, as the search tells states apart.
@@ -1873,9 +1925,9 @@ impl AppOnTheStep {
                 push_queued(state, lane, row, delivered);
             }
             // A make is a message to the actor its type and id name, whoever sends it, as the kernel sends it. One whose
-            // id the kernel mints goes to the type it names, under an id no record or message of this state names, as a
-            // minted id is a digest of what keys that make, which nothing else names (decisions 174 and 191 (p); the
-            // made-records model's `a_minted_make_is_never_turned_back`).
+            // id the kernel mints goes to the type it names, under its sender's stand-in, which no record or message of
+            // this state names and no other actor's move changes, as a minted id is a digest of what keys that make
+            // (decisions 174 and 191 (p); the made-records model's `a_minted_make_is_never_turned_back`).
             Planned::Make {
                 action: target,
                 input,
@@ -1892,7 +1944,7 @@ impl AppOnTheStep {
             } => {
                 let made_by_target = self.record_of(target).unwrap_or(&actor.record);
                 let (receiver, to_id) = if let Planned::MakeMinted { record: made, .. } = follow_on {
-                    (made, unnamed_id(state, made))
+                    (made, minted_stand_in(state, made, actor_type, record))
                 } else if let Planned::Make {
                     to: Value::Id { id, .. },
                     ..
