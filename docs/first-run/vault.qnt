@@ -85,6 +85,7 @@ module notes {
     { decide: Permit, who: HasRole("closer"), what: MovesOf({ record: "Note", moves: ["write", "close"] }), when: Always },
     { decide: Permit, who: CallerPerson, what: ReadsOf({ record: "Note", fields: AllFields }), when: Always },
     { decide: Permit, who: CallerPerson, what: ChangesOfApp(AppWriteVaultKey), when: Always },
+    { decide: Permit, who: CallerAgent, what: ChangesOfApp(AppWriteVaultKey), when: Always },
   ]
   // temper:generated begin
   var now: Time
