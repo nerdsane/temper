@@ -154,7 +154,7 @@ fn forms_of(app: &App) -> (u64, u64, u64, u64) {
         match rule.form {
             RuleForm::SingleRecord { .. } => single += 1,
             RuleForm::CrossRecord { .. } => cross += 1,
-            RuleForm::Liveness { .. } => liveness += 1,
+            RuleForm::Liveness { .. } | RuleForm::RecordLiveness { .. } => liveness += 1,
             RuleForm::Step { .. } => step += 1,
             RuleForm::Policy { .. } => {}
         }

@@ -96,6 +96,8 @@ pub const FORMS: [&str; 10] = [
     "step_rule",
     "leads_to",
     "leads_to_by",
+    "each_leads_to",
+    "each_leads_to_by",
     "policy_rule",
 ];
 

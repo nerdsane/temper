@@ -12,7 +12,7 @@ use temper_ir::kinds::door::{
     Destination, Door, DoorMark, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, StatusQuery, StreamDecoder,
     Verifier, VerifierKind,
 };
-use temper_ir::kinds::expr::{BinaryOp, BindOp, MatchArm as IrArm, UnaryOp};
+use temper_ir::kinds::expr::{BinaryOp, BindOp, ManyOp, MatchArm as IrArm, UnaryOp};
 use temper_ir::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
 use temper_ir::kinds::module::{Constraint, ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{
@@ -2460,6 +2460,42 @@ impl<'p, 'a> Reading<'p, 'a> {
                     leads_to_outline,
                 })
             }
+            ("each_leads_to", [table, when, later, sentence]) => {
+                let (record, when) = self.read_of_each(index, table, when, below.child())?;
+                let (_, later) = self.read_of_each(index, table, later, below.child())?;
+                Ok(Rule {
+                    name,
+                    sentence: sentence_of(self, sentence)?,
+                    form: RuleForm::RecordLiveness {
+                        record,
+                        when,
+                        leads_to: later,
+                    },
+                    helper_facts: Vec::new(),
+                    proof_steps: Vec::new(),
+                    leads_to_outline: Vec::new(),
+                })
+            }
+            ("each_leads_to_by", [table, when, later, outline, sentence]) => {
+                let (record, when) = self.read_of_each(index, table, when, below.child())?;
+                let (_, later) = self.read_of_each(index, table, later, below.child())?;
+                let (_, points) = self.read_of_each(index, table, outline, below.child())?;
+                let Ir::Many(ManyOp::MakeList, leads_to_outline) = points else {
+                    return self.not_literal(index, outline.span, form);
+                };
+                Ok(Rule {
+                    name,
+                    sentence: sentence_of(self, sentence)?,
+                    form: RuleForm::RecordLiveness {
+                        record,
+                        when,
+                        leads_to: later,
+                    },
+                    helper_facts: Vec::new(),
+                    proof_steps: Vec::new(),
+                    leads_to_outline,
+                })
+            }
             ("policy_rule", [who, what, decide, sentence]) => {
                 let decides = match constructor_of(decide) {
                     Some(("Permit", None)) => Decision::Permit,
@@ -2482,6 +2518,43 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
             _ => self.lowering.refuse_named(index, span, Reason::NotARule, form),
         }
+    }
+
+    /// What a function of a table's record says of that record, read as `Expr::This`, with the table's record type: a
+    /// record's own liveness rule reads that one record alone, so a function that reads a table is refused (S-IR-04).
+    fn read_of_each(
+        &mut self,
+        index: usize,
+        table: &'a Expr<'a>,
+        function: &'a Expr<'a>,
+        depth: DepthLeft,
+    ) -> Result<(Name, Ir), Refusal> {
+        let below = depth
+            .deeper()
+            .map_err(|reached| self.lowering.limit_at(index, function.span, reached))?;
+        let env: Env<'a> = Vec::new();
+        let Held::Value(Lowered {
+            shape: Shape::Table(record),
+            ..
+        }) = self.lowering.lower(index, table, &env, below.child())?
+        else {
+            return self.lowering.refuse(index, table.span, Reason::NotATable);
+        };
+        let before = self.lowering.tables_read;
+        let this = Held::Value(Lowered {
+            expr: Ir::This,
+            shape: Shape::Record(record.clone()),
+            nodes: 1,
+        });
+        let Held::Function(held) = self.lowering.lower(index, function, &env, below.child())? else {
+            return self.lowering.refuse(index, function.span, Reason::FunctionNotLiteral);
+        };
+        let holds = self.lowering.apply(&held, vec![this], function.span, below.child())?;
+        let holds = self.lowering.value(index, function.span, holds)?;
+        if self.lowering.tables_read != before {
+            return self.lowering.refuse(index, function.span, Reason::ReadsATable);
+        }
+        Ok((record, holds.expr))
     }
 
     fn read_condition(&mut self, index: usize, condition: &'a Expr<'a>, depth: DepthLeft) -> Result<RuleForm, Refusal> {

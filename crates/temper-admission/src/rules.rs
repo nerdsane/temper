@@ -116,7 +116,7 @@ fn no_question_text(why: NoQuestion) -> &'static str {
 
 fn kind_of(rule: &Rule) -> RuleKind {
     match rule.form {
-        RuleForm::Liveness { .. } => RuleKind::Liveness,
+        RuleForm::Liveness { .. } | RuleForm::RecordLiveness { .. } => RuleKind::Liveness,
         RuleForm::SingleRecord { .. }
         | RuleForm::CrossRecord { .. }
         | RuleForm::Step { .. }

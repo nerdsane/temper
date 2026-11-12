@@ -496,7 +496,7 @@ fn rule_expressions(rule: &Rule) -> Vec<&Expr> {
         RuleForm::SingleRecord { holds, .. } | RuleForm::CrossRecord { holds } | RuleForm::Step { holds, .. } => {
             found.push(holds);
         }
-        RuleForm::Liveness { when, leads_to } => {
+        RuleForm::Liveness { when, leads_to } | RuleForm::RecordLiveness { when, leads_to, .. } => {
             found.push(when);
             found.push(leads_to);
         }
@@ -1467,7 +1467,7 @@ fn check_rules(app: &App) -> Result<(), LoaderRefusal> {
             ..Site::new(app, kind, &rule.name)
         };
         let site = match &rule.form {
-            RuleForm::SingleRecord { record, .. } => {
+            RuleForm::SingleRecord { record, .. } | RuleForm::RecordLiveness { record, .. } => {
                 must_declare(app.record(record).is_some(), kind, &rule.name, record)?;
                 Site {
                     this: Some(record),
@@ -1492,7 +1492,8 @@ fn check_rules(app: &App) -> Result<(), LoaderRefusal> {
             }
         };
         refuse_if(
-            !rule.leads_to_outline.is_empty() && !matches!(rule.form, RuleForm::Liveness { .. }),
+            !rule.leads_to_outline.is_empty()
+                && !matches!(rule.form, RuleForm::Liveness { .. } | RuleForm::RecordLiveness { .. }),
             kind,
             &rule.name,
             Problem::OutlineOutsideLiveness,

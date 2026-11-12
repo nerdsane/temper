@@ -1016,7 +1016,7 @@ fn rule_exprs(rule: &Rule) -> Vec<&Expr> {
         RuleForm::SingleRecord { holds, .. } | RuleForm::CrossRecord { holds } | RuleForm::Step { holds, .. } => {
             vec![holds]
         }
-        RuleForm::Liveness { when, leads_to } => vec![when, leads_to],
+        RuleForm::Liveness { when, leads_to } | RuleForm::RecordLiveness { when, leads_to, .. } => vec![when, leads_to],
         // It says who may do what in the policy's own terms, and reads no record.
         RuleForm::Policy { .. } => Vec::new(),
     }
@@ -1034,7 +1034,7 @@ fn rule_facts(app: &App, rule: &Rule) -> RuleFacts {
         | RuleForm::CrossRecord { .. }
         | RuleForm::Step { .. }
         | RuleForm::Policy { .. } => RuleKind::Safety,
-        RuleForm::Liveness { .. } => RuleKind::Liveness,
+        RuleForm::Liveness { .. } | RuleForm::RecordLiveness { .. } => RuleKind::Liveness,
     };
     let mut named = Vec::new();
     let mut about_one = None;
@@ -1044,6 +1044,10 @@ fn rule_facts(app: &App, rule: &Rule) -> RuleFacts {
             about_one = Some(record.clone());
         }
         RuleForm::Step { record, .. } => named.push(record.clone()),
+        RuleForm::RecordLiveness { record, .. } => {
+            named.push(record.clone());
+            about_one = Some(record.clone());
+        }
         RuleForm::CrossRecord { .. } | RuleForm::Liveness { .. } | RuleForm::Policy { .. } => {}
     }
     let mut compared = Vec::new();
@@ -2552,6 +2556,10 @@ impl AppOnTheStep {
                     RuleAt::Holds
                 }
             }
+            // What a state says of each record of it is no one state's: records may take turns waiting, so a cycle in
+            // which some record always waits is no run in which one record never gets what it waits for. Until the
+            // search binds one record, it claims no run of this form, and its proof alone decides it.
+            RuleForm::RecordLiveness { .. } => RuleAt::Holds,
         }
     }
 
