@@ -504,8 +504,9 @@ pub struct Options {
     pub work_between_faults: usize,
     /// The outside world this run's nodes reach. With it, every node up runs its outside work as a node does
     /// (S-WORK-07), and that work takes a turn on every transition, unless its node is stalled. Its node's death
-    /// takes it, and a node that boots starts it again. What a node hears of its actors' commits is the seam's node
-    /// part, so such a run has `seam` on.
+    /// takes it, and a node that boots starts it again. A node tells its work each commit it confirms as a node's program
+    /// is configured (`temperd_execution::Config::of_a_node`'s `tell_commits`), seam or none, so the world turns no seam
+    /// on: a run that wants the seam says so.
     pub outside: Option<OutsideWork>,
     /// What each node finds of each app's modules. A node's outside work runs them, so a run with these has `outside` too.
     pub modules: Vec<ModulesOfApp>,
@@ -1756,10 +1757,9 @@ fn open_store_ops<A: SimActor>(cluster: &Cluster<A>) -> impl Iterator<Item = (Io
 
 impl<M: MakesMachine> Sim<M> {
     /// Boot the nodes, and let them take their leases.
-    pub fn start(seed: u64, mut options: Options, scenario: &mut impl Scenario) -> Result<Self, Failure> {
+    pub fn start(seed: u64, options: Options, scenario: &mut impl Scenario) -> Result<Self, Failure> {
         // Nothing the simulator runs may read the machine's clock: what reads time does it on a node, under its clock.
         temperd_dst::forbid_clocks_outside_a_node();
-        options.seam |= options.outside.is_some();
         let mut sim = Self {
             cluster: Cluster::of_actor(),
             seed,
