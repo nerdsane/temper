@@ -903,8 +903,9 @@ struct Kept {
     /// How long each actor's log was at the last look, as the longest a node served it: what a move asked after that
     /// look found, at the least.
     lengths: BTreeMap<String, usize>,
-    /// For each ask the client sent, in order, how long its actor's log was at the last look before any look saw it.
-    floors: Vec<usize>,
+    /// For each ask the client sent, by its id, how long its actor's log was at the last look before any look saw it:
+    /// many go on at once, and they finish in the order their ends are heard, not the order sent.
+    floors: BTreeMap<u64, usize>,
     /// Each finished ask, by its place among the client's, whose judging needs a log that didn't read: judged at a
     /// later look, and at the run's end it must have been.
     pending: BTreeMap<usize, String>,
@@ -1002,9 +1003,17 @@ impl PolicyHolds {
         } = &mut *kept;
         let bundles = bundles.as_deref().unwrap_or_default();
         // How far each ask's actor's log had come by the last look before any look saw the ask.
-        let sent = seen.sent();
-        for ask in sent.get(floors.len()..).unwrap_or_default() {
-            floors.push(lengths.get(&ask.actor).copied().unwrap_or(0));
+        // Each ask no look has seen finish, finished since or going on: what finished before was seen then.
+        let new_or_going = seen
+            .heard()
+            .get(*looked..)
+            .unwrap_or_default()
+            .iter()
+            .chain(seen.asking());
+        for ask in new_or_going {
+            floors
+                .entry(ask.id)
+                .or_insert_with(|| lengths.get(&ask.actor).copied().unwrap_or(0));
         }
         let mut to_read: BTreeSet<(u64, String)> = unread.keys().cloned().collect();
         // Each actor each node owns now, by what its status reports.
@@ -1063,7 +1072,7 @@ impl PolicyHolds {
         let mut asked: Vec<usize> = std::mem::take(pending).into_keys().collect();
         asked.extend(*looked..heard.len());
         for at in asked {
-            let (Some(one), Some(&floor)) = (heard.get(at), floors.get(at)) else {
+            let (Some(one), Some(&floor)) = (heard.get(at), heard.get(at).and_then(|one| floors.get(&one.id))) else {
                 return Err(format!(
                     "the client's ask {at} is not among the {} it has finished",
                     heard.len()

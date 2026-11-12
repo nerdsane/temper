@@ -54,6 +54,18 @@ by the app's rules or for no such record (seed 9 asked 1 move, seed 61 4, three 
 such record, seed 22 9 and seed 0 13). Seeds 8, 14, 25 and 34 are not traced. The fix is the storm's: at least one
 committing request after its first install (B's, next).
 
+With requests in flight together (the concurrent front: FLYING 2, 4 or 8 of them at once), this class grows, and it
+is still the seed's faults, not a wrong answer (DST-FINDINGS 202). On seeds 0-63 of 619cd9364 on
+`work/dstp-B-concurrent-front` (a print over it, never pushed; run/logs/dstp-B/concurrent-green-619cd9364-print-storm-0-63.log
+in the records): 23 passed, 13 installed nothing, and 28 held no receipt after the storm, 25 of them among the 37
+seeds that had two or more requests in flight, and 3 (8, 20 and 43) among the 17 that drew one, which fail so on main
+too with the same traces. Traced at seeds 2 (FLYING 8) and 7 (FLYING 4): every move's shell asks the cluster log and
+its tenant's platform log before its record, those asks fail together under the faults for every request in flight,
+and the front answers nearly every move 503 before its record is asked (seed 7: 31 of 35, the other 4 401 for callers
+with no credential). Each caller tried again under its key for 60 s, by the one client's rule, and none got
+through. The quiet phase, which asks each again once the faults stop, does not run once the audit's floor has failed
+(mod.rs's `a_storm`), so whether these moves commit then is not shown.
+
 At ebffd6aee seeds 8, 14, 25 and 61 fail so; seeds 9, 22 and 34 now install nothing (above), and seed 0, traced here
 before, does too.
 
