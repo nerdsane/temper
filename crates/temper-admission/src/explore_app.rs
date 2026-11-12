@@ -312,8 +312,9 @@ pub struct QueuedRow {
     pub sent_by: Option<Name>,
     pub on_applied: Option<Name>,
     pub on_refused: Option<Name>,
-    /// A make if missing's path when its record is there already, which is its applied one (decision 146).
-    pub on_there: Option<Name>,
+    /// Is it a make if missing? One that finds its record there is told it is there, not refused, and goes back by its
+    /// applied path, if it names one (decision 146): its own mark, since whether it names any path says nothing of it.
+    pub if_missing: bool,
     /// Which of two armings it is, when a delivery leaves a copy of what it delivered.
     pub arming: bool,
 }
@@ -1844,7 +1845,7 @@ impl AppOnTheStep {
                     }
                     Some(Ran::Refused) => {
                         let path = if self.finds_its_record(state, row) {
-                            row.on_there.as_ref()
+                            row.on_applied.as_ref()
                         } else {
                             row.on_refused.as_ref()
                         };
@@ -1921,7 +1922,7 @@ impl AppOnTheStep {
                     sent_by: None,
                     on_applied: None,
                     on_refused: None,
-                    on_there: None,
+                    if_missing: false,
                     arming: false,
                 };
                 let lane = Lane {
@@ -1957,7 +1958,7 @@ impl AppOnTheStep {
                     sent_by: Some(actor_type.clone()),
                     on_applied: paths.applied.clone(),
                     on_refused: paths.refused.clone(),
-                    on_there: None,
+                    if_missing: false,
                     arming: false,
                 };
                 push_queued(state, lane, row, delivered);
@@ -2007,7 +2008,7 @@ impl AppOnTheStep {
                     sent_by: Some(actor_type.clone()),
                     on_applied: paths.applied.clone(),
                     on_refused: paths.refused.clone(),
-                    on_there: if *if_missing { paths.applied.clone() } else { None },
+                    if_missing: *if_missing,
                     arming: false,
                 };
                 push_queued(state, lane, row, delivered);
@@ -2050,7 +2051,7 @@ impl AppOnTheStep {
     /// Whether this row is a make if missing that finds the record it names there, which the step refuses as it refuses
     /// any first move there, and which goes back by its applied path.
     fn finds_its_record(&self, state: &AppState, row: &QueuedRow) -> bool {
-        row.on_there.is_some()
+        row.if_missing
             && state
                 .records
                 .get(&row.set)
@@ -2073,7 +2074,7 @@ impl AppOnTheStep {
             sent_by: None,
             on_applied: None,
             on_refused: None,
-            on_there: None,
+            if_missing: false,
             arming: false,
         };
         let lane = Lane {
@@ -2753,7 +2754,7 @@ fn put_queued(row: &QueuedRow, out: &mut Vec<u8>) {
     put_optional_name(row.sent_by.as_ref(), out);
     put_optional_name(row.on_applied.as_ref(), out);
     put_optional_name(row.on_refused.as_ref(), out);
-    put_optional_name(row.on_there.as_ref(), out);
+    out.push(u8::from(row.if_missing));
     out.push(u8::from(row.arming));
 }
 
@@ -2835,7 +2836,7 @@ fn put_queued_renamed(met: &Met, row: &QueuedRow, renaming: &Renaming, out: &mut
     put_optional_name(row.sent_by.as_ref(), out);
     put_optional_name(row.on_applied.as_ref(), out);
     put_optional_name(row.on_refused.as_ref(), out);
-    put_optional_name(row.on_there.as_ref(), out);
+    out.push(u8::from(row.if_missing));
     out.push(u8::from(row.arming));
 }
 
@@ -3252,7 +3253,7 @@ impl<'a> Reader<'a> {
             sent_by: self.optional_name()?,
             on_applied: self.optional_name()?,
             on_refused: self.optional_name()?,
-            on_there: self.optional_name()?,
+            if_missing: self.flag()?,
             arming: self.flag()?,
         })
     }
