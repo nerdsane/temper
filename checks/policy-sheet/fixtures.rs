@@ -648,6 +648,7 @@ fn the_tables_decide_what_the_door_does(path: &str, found: &mut Findings) -> Res
                 acting_for: ActingFor::NoPerson,
                 cause: Cause::Request,
                 now: at_noon.clone(),
+                set: action.record.clone(),
                 action: ActionRef(action.name.clone()),
                 resource: RequestResource {
                     record: action.record.clone(),

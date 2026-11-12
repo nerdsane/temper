@@ -23,7 +23,7 @@ fn twice(
     seed: u64,
     (action, input, key): (&str, Vec<(String, Value)>, &str),
 ) -> Result<(), Failure> {
-    let asked = scripted(PARCEL, action, input, key);
+    let asked = scripted(PARCEL, "Parcel", action, input, key);
     let first = ask(sim, run, seed, &asked)?;
     let position = committed(sim, seed, action, &first)?;
     let again = ask(sim, run, seed, &asked)?;

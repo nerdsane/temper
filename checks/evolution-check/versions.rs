@@ -108,6 +108,7 @@ fn parent() -> App {
         refused: Some(name("TellRefused")),
     };
     let tell = FollowOn::Message {
+        record: name("Depot"),
         action: name("Told"),
         to: Expr::Literal(Value::Id {
             record: name("Depot"),

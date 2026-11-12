@@ -418,6 +418,7 @@ impl Asked {
 
     fn request(&self, key: &str) -> MoveRequest {
         MoveRequest {
+            set: name("Note"),
             action: name(&self.action),
             record: opaque(&self.id),
             input: self.input.clone(),

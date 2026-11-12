@@ -1,12 +1,3 @@
-//! The promise ledger: one row per SPEC ID, computed from git and the check results on main.
-//!
-//! A row counts as met only under docs/VERIFICATION.md's rule. Nothing here reads an agent's
-//! report, and everything but the history of red and green is read at one commit alone, the last on
-//! main with a green gate. A check that names an ID but never ran counts for nothing,
-//! and so does a `RED.md` line that entered history after green, whose commit the simulator was never
-//! seen failing at, whose seed does not pass at the tip, or whose scenario changed or whose code did
-//! not between red and green.
-
 use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashMap};
 use std::env;
@@ -25,10 +16,7 @@ use crate::{
 };
 
 pub const ROUTES: [&str; 6] = ["proven", "runtime", "dst", "qa", "structure", "budget"];
-/// Where a check may declare what it covers: a script in its own text, a scenario in its own source.
 const DECLARED_IN: [&str; 2] = ["checks", "scenarios"];
-/// Everywhere but these, a covers line would claim a check it is not part of. These speak of covers
-/// lines without being one: the rules, the tool that reads them, and patches of plants that plant one.
 const MAY_MENTION_COVERS: [&str; 7] = [
     ".",
     ":(exclude)checks",
@@ -38,17 +26,12 @@ const MAY_MENTION_COVERS: [&str; 7] = [
     ":(exclude)AGENTS.md",
     ":(exclude)docs/VERIFICATION.md",
 ];
-/// The code behind a scenario is what lies here, apart from the scenarios crate itself.
 const CODE: [&str; 2] = ["crates", "vendor"];
 const SCENARIO_CRATE: &str = "crates/temper-scenarios/";
-/// Where the scenarios binary lists each unit's scenarios: a new unit only gains lines here.
 const SCENARIO_MAIN: &str = "crates/temper-scenarios/src/main.rs";
 const SCENARIO_BINARY: &str = "temper-scenarios";
 const COVERS_LINE: &str = r"(^|[^A-Za-z0-9_])covers[[:space:]]*=[[:space:]]*\[";
 
-// ---- reading a tree ----
-
-/// Where to read from: a commit, or the working tree with its uncommitted changes.
 pub enum Tree {
     At(String),
     Work,
@@ -73,7 +56,6 @@ impl Tree {
         listing.unwrap_or_default()
     }
 
-    /// The files under `paths` holding a line that matches `pattern`.
     fn grep(&self, root: &Path, pattern: &str, paths: &[&str]) -> Vec<String> {
         let mut args = vec!["grep", "-l", "-I", "-E", pattern];
         let prefix = match self {
@@ -96,27 +78,17 @@ impl Tree {
     }
 }
 
-// ---- covers lines ----
-
-/// One `covers = ["S-..."]` line, with the route beside it, and the name of the check it declares:
-/// a `check = "..."` beside it, or else the file's stem. Under `scenarios/suite/` it may also name the invariant that
-/// holds those IDs (`invariant = "..."`): one of the storm's invariants, by the name its failure gives it, which
-/// `temper-v2 dst all` holds to the invariant's `covers()`. Such an ID counts on a plant that invariant catches, never
-/// on a red, since an invariant written over code that already exists has no red to show.
 pub struct Decl {
     pub file: String,
     pub check: String,
     pub route: String,
     pub ids: Vec<String>,
     pub invariant: Option<String>,
-    /// Who owns the invariant, `owner = "<stream>"` beside it: no plant of its owner's counts for it.
     pub owner: Option<String>,
 }
 
-/// Where the suite's invariants are declared.
 pub const SUITE: &str = "scenarios/suite/";
 
-/// The names the suite's own registry gives its scenarios: each `name: "..."` in `scenarios/suite/mod.rs`.
 fn suite_scenarios(root: &Path, tree: &Tree) -> Vec<String> {
     let text = tree.read(root, &format!("{SUITE}mod.rs")).unwrap_or_default();
     let named = text.lines().filter_map(|line| line.trim().strip_prefix("name:"));
@@ -146,8 +118,6 @@ fn quoted(value: &str) -> Option<&str> {
     value.strip_prefix('"')?.split('"').next()
 }
 
-/// A declaration is its covers line and the lines around it, up to two away, with no blank line
-/// or other covers line between.
 pub fn parse_decls(file: &str, text: &str) -> Vec<Decl> {
     let lines: Vec<&str> = text.lines().collect();
     let ends_block = |line: &str| !line.chars().any(char::is_alphanumeric) || field(line, "covers").is_some();
@@ -187,10 +157,6 @@ pub fn decls(root: &Path, tree: &Tree) -> Vec<Decl> {
     read.flat_map(|(f, text)| parse_decls(f, &text)).collect()
 }
 
-// ---- RED.md ----
-
-/// A line `scenario=<name> seed=<n> commit=<sha> assertion=<text>` in a `RED.md`, as `temper-v2 dst`
-/// prints it.
 struct Red {
     scenario: String,
     seed: u64,
@@ -210,8 +176,6 @@ fn parse_red(line: &str) -> Option<Red> {
 }
 
 impl Red {
-    /// Results are kept under full commit ids. A commit git doesn't know stays as written and matches
-    /// nothing, so it can't count.
     fn with_full_commit(mut self, root: &Path) -> Red {
         let commit = format!("{}^{{commit}}", self.commit);
         if let Some(full) = git_opt(root, &["rev-parse", "--verify", "--quiet", &commit]) {
@@ -221,7 +185,6 @@ impl Red {
     }
 }
 
-/// The lines of every `RED.md` that say which scenario they are about.
 fn red_lines(root: &Path, tree: &Tree) -> Vec<String> {
     let files = tree.grep(root, "scenario=", &[":(glob)**/RED.md"]);
     let texts = files.iter().filter_map(|f| tree.read(root, f));
@@ -229,25 +192,18 @@ fn red_lines(root: &Path, tree: &Tree) -> Vec<String> {
     lines.filter(|l| l.contains("scenario=")).collect()
 }
 
-/// Every scenario and seed that a `RED.md` in the working tree names. Green must pass these too: a
-/// scenario that fails only on a seed no run tries has shown nothing.
 pub fn red_seeds(root: &Path) -> Vec<(String, u64)> {
     let lines = red_lines(root, &Tree::Work);
     let reds = lines.iter().filter_map(|line| parse_red(line));
     reds.map(|red| (red.scenario, red.seed)).collect()
 }
 
-// ---- the IDs ----
-
-/// SPEC lives outside this repo, at the path in `TEMPER_V2_SPEC`. A check that can't read it can't
-/// answer, so a missing path is an error.
 fn spec_path() -> Result<PathBuf> {
     env::var_os("TEMPER_V2_SPEC")
         .map(PathBuf::from)
         .ok_or_else(|| "TEMPER_V2_SPEC does not say where SPEC.md is".to_string())
 }
 
-/// Each `### <ID> <title>` heading in SPEC with its `- Route:` word, in SPEC's order.
 fn spec_entries(path: &Path) -> Result<Vec<(String, String)>> {
     let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let is_id = |word: &&str| {
@@ -287,8 +243,6 @@ fn list_lines(text: &str) -> Vec<String> {
     lines.map(str::to_string).collect()
 }
 
-/// `temper-v2 ids [--routes] [SPEC.md]`: prints the lists, to regenerate `promises/ids.txt` and
-/// `promises/routes.txt`.
 pub fn ids_cmd(args: &[String]) -> Result<bool> {
     let routes = args.iter().any(|a| a == "--routes");
     let path = args.iter().find(|a| *a != "--routes").map(PathBuf::from);
@@ -303,7 +257,6 @@ pub fn ids_cmd(args: &[String]) -> Result<bool> {
     Ok(true)
 }
 
-/// `ID route` lines as a map, for SPEC's rows and the rows beyond them.
 fn routes_in(root: &Path, tree: &Tree) -> HashMap<String, String> {
     let mut lines = list_lines(&tree.read(root, "promises/routes.txt").unwrap_or_default());
     lines.extend(list_lines(&tree.read(root, "promises/extra.txt").unwrap_or_default()));
@@ -311,22 +264,17 @@ fn routes_in(root: &Path, tree: &Tree) -> HashMap<String, String> {
     pairs.map(|(id, route)| (id.to_string(), route.to_string())).collect()
 }
 
-/// The rows that are promises but no SPEC entry yet: `promises/extra.txt`, `ID route` per line.
 fn extra_ids(root: &Path, tree: &Tree) -> Vec<String> {
     let lines = list_lines(&tree.read(root, "promises/extra.txt").unwrap_or_default());
     let ids = lines.iter().map(|l| l.split(' ').next().unwrap_or_default());
     ids.map(str::to_string).collect()
 }
 
-/// `promises/held.txt`: rows that can't count yet, `ID why` per line. The check of a held row may
-/// pass; it does not yet do what SPEC's entry says, so the number must not say so.
 fn held_rows(root: &Path, tree: &Tree) -> HashMap<String, String> {
     let lines = list_lines(&tree.read(root, "promises/held.txt").unwrap_or_default());
     let pairs = lines.iter().map(|l| l.split_once(' ').unwrap_or((l, "")));
     pairs.map(|(id, why)| (id.to_string(), why.to_string())).collect()
 }
-
-// ---- ledger-check: the tree's lists agree with each other and with SPEC ----
 
 pub fn check_cmd() -> Result<bool> {
     let root = repo_root()?;
@@ -382,7 +330,6 @@ pub fn check_cmd() -> Result<bool> {
             broken.push(format!("{at}: {id} is not a SPEC ID"));
         }
         if decl.file.starts_with("checks/") {
-            // A script speaks for itself and for nothing else.
             if decl.file != format!("checks/{}", decl.check) {
                 broken.push(format!("{at}: a script's covers line names the script itself"));
             }
@@ -514,7 +461,6 @@ pub fn check_cmd() -> Result<bool> {
             ));
         }
     }
-    // Whatever a macro builds, the compiler still lists it.
     for test in structure::compiled_unit_tests(&root)? {
         broken.push(format!("a unit test names no ID and does not land: {test}"));
     }
@@ -552,19 +498,9 @@ pub fn check_cmd() -> Result<bool> {
     Ok(broken.is_empty())
 }
 
-/// Whether a list lost and changed no line, and each run of lines it gained is whole declarations in their place, for
-/// push and the rules of red. In `main.rs` a unit's `#[path = "../../../scenarios/<area>[/<unit>]/mod.rs"]` over its
-/// `mod <name>;`, and its `.chain(<name>::SCENARIOS)` in the list, or a crate file's `mod <name>;` alone under a name
-/// new to it (the lead, about 6:40 pm). In another `mod.rs` a `mod` or `pub mod`, alone or
-/// under a `#[path]` in its folder, and its `Entry { name: "<name>", run: <name>::run }` in its `SCENARIOS`. A module
-/// line sits at the line's start beside the others and under no attribute, so none is split, re-aimed or put in a
-/// body. A judging list (push's `LISTS_THAT_JUDGE`) gains nothing. A new module's file is new code no one reviewed, as
-/// a new file always was: an `impl Drop` or a method that wins over a trait's can change what code already there does.
-/// A name listed twice is refused by `temper-v2 dst` (`listed_twice`).
 pub fn adds_only_declarations(root: &Path, path: &str, from: &str, to: &str) -> bool {
     let main = path == SCENARIO_MAIN;
     let list = path.ends_with("/mod.rs") && !push::LISTS_THAT_JUDGE.contains(&path);
-    // A file git reads as binary has no lines in a diff, and `only_adds_lines` refuses it.
     if !(main || list) || !only_adds_lines(root, path, from, to) {
         return false;
     }
@@ -588,8 +524,6 @@ pub fn adds_only_declarations(root: &Path, path: &str, from: &str, to: &str) -> 
     let Some(gained) = runs.iter().map(gained).collect::<Option<Vec<_>>>() else {
         return false;
     };
-    // In `main.rs` a lone `mod` brings in a crate file, code no one reviewed as any new file is, and is never a unit.
-    // Its name is new to `main.rs`, or the module would stand in for a crate or item `main.rs` already names.
     let exists = |path: String| git(root, &["cat-file", "-e", &format!("{to}:{path}")]).is_ok();
     let named = git_raw(root, &["show", &format!("{from}:{path}")]).map(|text| scan(&text).tokens);
     let new_name = |name: &str| {
@@ -609,12 +543,10 @@ pub fn adds_only_declarations(root: &Path, path: &str, from: &str, to: &str) -> 
     let units = units.filter(|&(_, at_a_path)| at_a_path || !main);
     let declared: Vec<&str> = units.map(|(name, _)| name).collect();
     runs.iter().zip(&gained).all(|(&(start, count), run)| {
-        // The lines above and below the run in the file as it now stands.
         let above = start.checked_sub(1).and_then(|i| lines.get(i)).copied();
         let below = lines.get(start.saturating_add(count)).copied();
         let among_modules = above.is_some_and(|line| module_named(line).is_some())
             || below.is_some_and(|line| module_named(line).is_some() || line.starts_with("#[path = \""));
-        // What comes before the run, read as the compiler reads it: an attribute ends in `]`, past any comment.
         let before = scan(&lines.get(..start).unwrap_or_default().join("\n"));
         let under_an_attribute = before.unterminated || before.tokens.last().is_some_and(|token| token == "]");
         let whole = modules_declared(main, run).is_some_and(|names| {
@@ -637,13 +569,10 @@ pub fn adds_only_declarations(root: &Path, path: &str, from: &str, to: &str) -> 
     })
 }
 
-/// The crate's `main.rs` and every `mod.rs`: what they gain is held by `adds_only_declarations`, and holding another
-/// scenario's covers line never frees one (the lead, about 6:33 pm).
 fn is_a_list(path: &str) -> bool {
     path == SCENARIO_MAIN || path.ends_with("/mod.rs")
 }
 
-/// A hunk's header, `-<a>,0 +<c>[,<d>] @@`: where its added lines start in the later file, from 0, and how many.
 fn added_run(header: &str) -> Option<(usize, usize)> {
     let later = header.split(' ').nth(1)?.strip_prefix('+')?;
     let (start, count) = later.split_once(',').unwrap_or((later, "1"));
@@ -651,7 +580,6 @@ fn added_run(header: &str) -> Option<(usize, usize)> {
     Some((start.checked_sub(1)?, count))
 }
 
-/// The module a line at the line's start declares from a file: `mod <name>;` or `pub mod <name>;`.
 fn module_named(line: &str) -> Option<&str> {
     let rest = line.strip_prefix("pub mod ").or_else(|| line.strip_prefix("mod "))?;
     let name = rest.strip_suffix(';')?;
@@ -659,9 +587,6 @@ fn module_named(line: &str) -> Option<&str> {
     plain.then_some(name)
 }
 
-/// The names a run of lines declares, and whether each is under a `#[path]`, if it is only whole module declarations:
-/// in `main.rs` a unit's `#[path]` over its `mod`, or a crate file's `mod <name>;` alone, and in any other list a `mod`
-/// alone or under a `#[path]` that stays in the list's folder.
 fn modules_declared<'a>(main: bool, run: &[&'a str]) -> Option<Vec<(&'a str, bool)>> {
     let mut names = Vec::new();
     let mut rest = run;
@@ -689,7 +614,6 @@ fn modules_declared<'a>(main: bool, run: &[&'a str]) -> Option<Vec<(&'a str, boo
     (!names.is_empty()).then_some(names)
 }
 
-/// `../../../scenarios/<area>[/<unit>]/mod.rs`, as `main.rs` names a unit.
 fn is_a_unit(path: &str) -> bool {
     let folder = path
         .strip_prefix("../../../scenarios/")
@@ -697,13 +621,11 @@ fn is_a_unit(path: &str) -> bool {
     folder.is_some_and(|folder| folder.split('/').count() <= 2 && folder.split('/').all(is_plain_name))
 }
 
-/// A Rust file at or under the list's own folder, by plain names.
 fn stays_in_its_folder(path: &str) -> bool {
     path.strip_suffix(".rs")
         .is_some_and(|path| path.split('/').all(is_plain_name))
 }
 
-/// A line of `main.rs`'s list of scenarios that joins one unit's: `.chain(<name>::SCENARIOS)`.
 fn chained(line: &str) -> Option<&str> {
     line.trim()
         .strip_prefix(".chain(")
@@ -714,8 +636,6 @@ fn chains_a_list(line: &str) -> bool {
     chained(line).is_some()
 }
 
-/// The scenarios a run of lines lists, if it is only whole entries of the one shape
-/// `Entry { name: "<name>", run: <name>::run }`, as rustfmt writes it.
 fn entries_named<'a>(run: &[&'a str]) -> Option<Vec<&'a str>> {
     if run.is_empty() || !run.len().is_multiple_of(4) {
         return None;
@@ -730,7 +650,6 @@ fn entries_named<'a>(run: &[&'a str]) -> Option<Vec<&'a str>> {
         .collect()
 }
 
-/// Whether lines added at `start` sit among the entries of the list's `SCENARIOS`, and not of another list.
 fn in_the_scenarios(lines: &[&str], start: usize, below: Option<&str>) -> bool {
     let opener = lines.get(..start).and_then(|before| {
         before
@@ -742,8 +661,6 @@ fn in_the_scenarios(lines: &[&str], start: usize, below: Option<&str>) -> bool {
     opens_the_scenarios && below.is_some_and(|line| matches!(line.trim(), "Entry {" | "];"))
 }
 
-// ---- the rules of red, on a history of their own ----
-
 const OWN_FILE: &str = "scenarios/area/unit/it.rs";
 const OWN_RED: &str = "scenarios/area/unit/RED.md";
 const OWN_LIST: &str = "scenarios/area/unit/mod.rs";
@@ -751,13 +668,10 @@ const OWN_README: &str = "scenarios/area/unit/README.md";
 const OWN_MANIFEST: &str = "scenarios/area/unit/Cargo.toml";
 const OWN_NEIGHBOUR: &str = "scenarios/area/unit/neighbour.rs";
 const SHARED: &str = "scenarios/area/unit/shared.rs";
-/// Its name ends as a `mod.rs` does, and it is not one.
 const NAMED_LIKE_A_LIST: &str = "scenarios/area/unit/listmod.rs";
-/// Its name ends the way the scenarios binary's `main.rs` does, and it is not that file.
 const NAMED_LIKE_MAIN: &str = "scenarios/area/unit/domain.rs";
 const CRATE_MANIFEST: &str = "crates/temper-scenarios/Cargo.toml";
 const CRATE_HELPER: &str = "crates/temper-scenarios/src/helper.rs";
-/// A crate file a case adds beside `main.rs`.
 const FRESH: &str = "crates/temper-scenarios/src/fresh.rs";
 const OTHER_README: &str = "scenarios/area/other/README.md";
 const OTHER_LIST: &str = "scenarios/area/other/mod.rs";
@@ -766,7 +680,6 @@ const OTHER_SCENARIO: &str = "scenarios/area/other/another.rs";
 const OTHER_RUST: &str = "scenarios/area/other/helper.rs";
 const USED_RUST: &str = "scenarios/area/used/helper.rs";
 const USED_LIST: &str = "scenarios/area/used/mod.rs";
-/// A list whose lines judge (push's `LISTS_THAT_JUDGE`).
 const JUDGING_LIST: &str = "scenarios/suite/mod.rs";
 const DEEPER_RUST: &str = "scenarios/area/deeper/helper.rs";
 const CODE_FILE: &str = "crates/code/src/lib.rs";
@@ -787,7 +700,6 @@ fn every_scenario() { area_unit::SCENARIOS; area_other::SCENARIOS; area_used::SC
 fn main() {}
 ";
 
-/// The tree each case starts from.
 const FIRST_TREE: [(&str, &str); 19] = [
     (OWN_FILE, "fn scenario() {}\n"),
     (OWN_LIST, RUST),
@@ -810,7 +722,6 @@ const FIRST_TREE: [(&str, &str); 19] = [
     (CODE_FILE, "pub fn code() {}\n"),
 ];
 
-/// What happens to the last line of a file.
 #[derive(Clone, Copy)]
 enum Edit {
     Gains,
@@ -837,7 +748,6 @@ impl Edit {
     }
 }
 
-/// One file edited between red and green, and whether the red must still count.
 const BETWEEN_RED_AND_GREEN: [(&str, &str, Edit, bool); 24] = [
     ("main.rs", SCENARIO_MAIN, Edit::Gains, false),
     ("main.rs", SCENARIO_MAIN, Edit::Loses, false),
@@ -885,8 +795,6 @@ const BETWEEN_RED_AND_GREEN: [(&str, &str, Edit, bool); 24] = [
     ("a Rust file in a unit it doesn't use", USED_RUST, Edit::Changes, true),
 ];
 
-/// With these files as they stand at red, a line of another unit's Rust changes before green. Does the red
-/// still count? Only if what the files say doesn't reach it.
 const ACROSS_FOLDERS: [(&str, &str, &str, &str, bool); 13] = [
     (
         "a use of its module names it",
@@ -981,14 +889,11 @@ const ACROSS_FOLDERS: [(&str, &str, &str, &str, bool); 13] = [
     ),
 ];
 
-/// A throwaway repository, and what the simulator is said to have done in it, held in memory. Nothing
-/// here reads or writes the results of any gate.
 struct RedCases {
     history: History,
     made: usize,
     ran: usize,
     broken: Vec<String>,
-    /// What the last case found.
     covering: Option<Covering>,
 }
 
@@ -1021,7 +926,6 @@ impl RedCases {
         })
     }
 
-    /// Each commit's message is its own, so that no two cases can make one commit between them.
     fn commit(&mut self, files: &[(&str, &str)]) -> Result<String> {
         let root = &self.history.root;
         for (path, text) in files {
@@ -1048,7 +952,6 @@ impl RedCases {
         git(&self.history.root, &["reset", "--quiet", "--hard", commit]).map(|_| ())
     }
 
-    /// The simulator ran seed 1 at this commit.
     fn ran_at(&mut self, commit: &str, failed: bool) {
         let assertion = if failed { "1" } else { "" };
         let line = format!("scenario=it first=1 seeds=1 also= twice=true assertion={assertion} crash= mismatch=");
@@ -1056,7 +959,6 @@ impl RedCases {
         lines.extend(DstLine::parse(&line));
     }
 
-    /// A line in `RED.md` naming this commit, in a commit of its own.
     fn says_red(&mut self, commit: &str) -> Result<()> {
         let path = self.history.root.join(OWN_RED);
         let before = fs::read_to_string(path).unwrap_or_default();
@@ -1064,7 +966,6 @@ impl RedCases {
         self.commit(&[(OWN_RED, &text)]).map(|_| ())
     }
 
-    /// A red the simulator saw, with these files as they now stand.
     fn red(&mut self, files: &[(&str, &str)]) -> Result<String> {
         let failed = self.commit(files)?;
         self.ran_at(&failed, true);
@@ -1072,7 +973,6 @@ impl RedCases {
         Ok(failed)
     }
 
-    /// The code changes by more than a comment, and the scenario passes.
     fn builds(&mut self) -> Result<String> {
         let text = format!("pub fn code() {{ built_at({}); }}\n", self.made);
         let green = self.commit(&[(CODE_FILE, &text)])?;
@@ -1080,14 +980,12 @@ impl RedCases {
         Ok(green)
     }
 
-    /// The scenario passes with these files as they now stand, and no code changed.
     fn passes(&mut self, files: &[(&str, &str)]) -> Result<String> {
         let green = self.commit(files)?;
         self.ran_at(&green, false);
         Ok(green)
     }
 
-    /// With a green gate here, does the scenario count?
     fn expect(&mut self, what: &str, counts: bool) -> Result<()> {
         let root = &self.history.root;
         let tip = git(root, &["rev-parse", "HEAD"])?;
@@ -1125,8 +1023,6 @@ impl RedCases {
     }
 }
 
-/// `checks/60-dst` asks for this sample, on 200 seeds, and this ran at green. Does the scenario count, and
-/// how many seeds must its row say were repeated, if that isn't all of them?
 type SampleAtGreen = (&'static str, Option<u64>, &'static str, bool, Option<u64>);
 const SAMPLE_AT_GREEN: [SampleAtGreen; 7] = [
     (
@@ -1180,8 +1076,6 @@ const SAMPLE_AT_GREEN: [SampleAtGreen; 7] = [
     ),
 ];
 
-/// What the rule of red allows, each beside what it still refuses, run through the same code as
-/// `status`. A case that can't be set up is an error, so it can't pass for a finding.
 fn red_cases() -> Result<RedCases> {
     let mut cases = RedCases::new()?;
     cases.red(&FIRST_TREE)?;
@@ -1203,7 +1097,6 @@ fn red_cases() -> Result<RedCases> {
         cases.expect(&format!("across folders, {what}"), counts)?;
     }
 
-    // `main.rs` may gain another unit, whole and in its place, and only that.
     let listed = format!(
         "{MAIN}fn listed() -> usize {{\n    area_unit::SCENARIOS\n        \
                           .chain(area_other::SCENARIOS)\n}} // l\n"
@@ -1289,7 +1182,6 @@ fn red_cases() -> Result<RedCases> {
         cases.expect(&format!("main.rs {what}"), counts)?;
     }
 
-    // A list it uses may gain a module, but not one whose lines judge, and a file only named like a list is none.
     let names_the_suite = format!("{MAIN}#[path = \"../../../scenarios/suite/mod.rs\"]\nmod suite;\n");
     let uses_both = "use crate::area_used::helper::thing;\nuse crate::suite::invariant;\n";
     let helper = "mod helper;\n";
@@ -1311,7 +1203,6 @@ fn red_cases() -> Result<RedCases> {
         cases.expect(&format!("{list}, which it uses, gains a module"), counts)?;
     }
 
-    // A unit's mod.rs may gain whole modules and their scenarios' entries in their place, and only that.
     let list = "//! A unit.\nmod it;\nmod neighbour;\n\nfn helper() {\n    one();\n}\n\npub const OTHERS: &[Entry] = &[\n];\n\n\
                 pub const SCENARIOS: &[Entry] = &[\n    Entry {\n        name: \"it\",\n        run: it::run,\n    },\n];\n// e\n";
     let entry =
@@ -1343,7 +1234,6 @@ fn red_cases() -> Result<RedCases> {
         cases.expect(&format!("a unit's mod.rs {what}"), counts)?;
     }
 
-    // A list, or a file of the crate, that holds another scenario's covers line is not freed by it.
     for (file, what) in [(OWN_LIST, "a mod.rs"), (CRATE_HELPER, "a Rust file of the crate")] {
         cases.back_to(&said_red)?;
         cases.red(&[(file, DECLARES)])?;
@@ -1355,7 +1245,6 @@ fn red_cases() -> Result<RedCases> {
         )?;
     }
 
-    // The chain is followed: this unit uses one that uses another.
     cases.back_to(&said_red)?;
     let first = "use crate::area_used::helper::thing;\n";
     let second = "use crate::area_deeper::helper::thing;\n";
@@ -1367,21 +1256,18 @@ fn red_cases() -> Result<RedCases> {
         false,
     )?;
 
-    // A line of `main.rs` that shares a unit reaches it from every scenario.
     cases.back_to(&said_red)?;
     cases.red(&[(SCENARIO_MAIN, &format!("{MAIN}pub use area_used::helper;\n"))])?;
     cases.edits(USED_RUST, Edit::Changes)?;
     cases.builds()?;
     cases.expect("main.rs shares a unit whose Rust changes", false)?;
 
-    // Only the later end uses it: a new file, which may arrive, names it.
     cases.back_to(&said_red)?;
     cases.commit(&[("scenarios/area/unit/new.rs", first)])?;
     cases.edits(USED_RUST, Edit::Changes)?;
     cases.builds()?;
     cases.expect("a new file starts to use Rust across folders, which changes", false)?;
 
-    // The compiler reads through a link, and git sees no change in it.
     cases.back_to(&said_red)?;
     let link = cases.history.root.join("scenarios/area/unit/linked.rs");
     std::os::unix::fs::symlink("../used/helper.rs", link).map_err(|e| e.to_string())?;
@@ -1390,13 +1276,11 @@ fn red_cases() -> Result<RedCases> {
     cases.builds()?;
     cases.expect("a symlink in its own folder points at Rust that changes", false)?;
 
-    // Edited to pass: the only red is of the file before the edit.
     cases.back_to(&said_red)?;
     cases.commit(&[(OWN_FILE, EDITED)])?;
     cases.builds()?;
     cases.expect("the scenario is edited between its red and its first pass", false)?;
 
-    // From here it has passed once, on the file as it first stood.
     cases.back_to(&said_red)?;
     let first_pass = cases.builds()?;
 
@@ -1439,7 +1323,6 @@ fn red_cases() -> Result<RedCases> {
     cases.builds()?;
     cases.expect("an edit's new red is no ancestor of its green", false)?;
 
-    // Only a run the script at this commit asks for answers, and its row says which it was.
     cases.history.seeds_needed = 200;
     for (what, asked, ran, counts, twice_only_on) in SAMPLE_AT_GREEN {
         cases.back_to(&said_red)?;
@@ -1462,9 +1345,6 @@ fn red_cases() -> Result<RedCases> {
     Ok(cases)
 }
 
-/// A scenario counts only as what the binary really runs, so a covers line must sit in a file the
-/// compiler read for it, and the binary's code must call the simulator: linking it is not running it.
-/// Whether each scenario's run goes through the simulator, no check here can say: that is the audit's.
 fn scenarios_not_compiled(root: &Path, decls: &[Decl], members: &[structure::Member]) -> Result<Vec<String>> {
     let scenarios: Vec<&Decl> = decls.iter().filter(|d| d.file.starts_with("scenarios/")).collect();
     let Some(binary) = members.iter().find(|m| m.name == SCENARIO_BINARY) else {
@@ -1496,21 +1376,17 @@ fn scenarios_not_compiled(root: &Path, decls: &[Decl], members: &[structure::Mem
     Ok(broken)
 }
 
-/// Any attribute that names `test`, by any path, and under any `cfg`.
 fn declares_unit_test(tokens: &[String]) -> bool {
     attributes(tokens)
         .iter()
         .any(|attribute| attribute.iter().any(|t| t == "test"))
 }
 
-// ---- status ----
-
 pub struct Ledger {
     rows: Vec<Row>,
     must_have: (usize, usize),
     apps: (usize, usize, usize),
     all: (usize, usize),
-    /// There is a green gate for these rows to stand on.
     green: bool,
 }
 
@@ -1530,30 +1406,23 @@ struct Row {
     id: String,
     route: String,
     must_have: bool,
-    /// Why this row can't count yet, from `promises/held.txt`.
     held: Option<String>,
     checks: Vec<Covering>,
     plants: Vec<PlantState>,
     met: bool,
 }
 
-/// One check that covers a row, and whether it counts.
 struct Covering {
     name: String,
-    /// The suite invariant it is, if it is one: it counts for an ID only on a plant of that ID it caught.
     invariant: Option<String>,
-    /// That invariant's owner, as its covers line names it.
     owner: Option<String>,
     route: String,
     ran: bool,
-    /// It ran at the tip, and failed: a scenario still red, as it may be until its machine exists.
     failing: bool,
     counts: bool,
     last_pass: Option<String>,
     seeds: Option<u64>,
-    /// When the run that answers repeated only some of its seeds, how many: the rest ran once.
     twice_only_on: Option<u64>,
-    /// The commit the scenario was seen failing at, when that came before `green`.
     red: Option<String>,
     green: Option<String>,
 }
@@ -1567,17 +1436,13 @@ struct PlantState {
     commit: Option<String>,
 }
 
-/// Everything recorded at a commit on main and its history, newest first.
 struct History {
     root: PathBuf,
     commits: Vec<String>,
-    /// Gates only: a `check` run proves nothing about how main got here.
     gates: HashMap<String, Record>,
     dst: HashMap<String, Vec<DstLine>>,
-    /// The plant verdicts at the tip. An older verdict says nothing about this tree.
     plants: Vec<PlantLine>,
     seeds_needed: u64,
-    /// The sample `checks/60-dst` asks for at this commit, if it asks for one.
     twice_first: Option<u64>,
 }
 
@@ -1586,8 +1451,6 @@ fn read_lines<T>(path: &Path, parse: impl Fn(&str) -> Option<T>) -> Vec<T> {
     text.lines().filter_map(parse).collect()
 }
 
-/// `scenarios/<area>/<unit>`, for a file in that folder. A file nearer the top stands for the folder it
-/// is in, so a scenario there shares all that lies under it.
 fn unit_folder(path: &str) -> String {
     let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
     dir.split('/').take(3).collect::<Vec<_>>().join("/")
@@ -1597,8 +1460,6 @@ fn in_folder(path: &str, folder: &str) -> bool {
     path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'))
 }
 
-/// What `main.rs` calls each unit, and the unit's folder: `#[path = ".../scenarios/<area>/<unit>/mod.rs"]`
-/// over `mod <name>;`.
 fn units_in(tokens: &[String]) -> Vec<(String, String)> {
     let mut units = Vec::new();
     for (i, words) in tokens.windows(3).enumerate() {
@@ -1612,8 +1473,6 @@ fn units_in(tokens: &[String]) -> Vec<(String, String)> {
     units
 }
 
-/// `main.rs` names every unit to declare it and to list its scenarios. A unit it names any other way, all
-/// of the crate can reach through it.
 fn main_shares(tokens: &[String], unit: &str) -> bool {
     let word = |i: usize| tokens.get(i).map_or("", String::as_str);
     (0..tokens.len()).any(|i| {
@@ -1624,8 +1483,6 @@ fn main_shares(tokens: &[String], unit: &str) -> bool {
     })
 }
 
-/// Does this literal stay in the folder of the file that wrote it? One that isn't plainly written can't
-/// be said to.
 fn climbs(written: Option<&String>) -> bool {
     written.is_none_or(|text| {
         let path = text.trim_start_matches(['r', '#', '"']);
@@ -1672,7 +1529,6 @@ impl History {
             gates,
             dst,
             plants: read_lines(&state.join("plants").join(main), PlantLine::parse),
-            // The count checks/60-dst runs, decision 115, and checks/dst-seeds where it names none.
             seeds_needed: at_main
                 .read(root, "checks/60-dst")
                 .as_deref()
@@ -1688,12 +1544,10 @@ impl History {
         })
     }
 
-    /// The gate of this commit, and only of this commit.
     fn tip_gate(&self) -> Option<&Record> {
         self.gates.get(self.commits.first()?)
     }
 
-    /// A script counts only if the gate of this commit shows it passed.
     fn script(&self, decl: &Decl) -> Covering {
         let passed = |record: &Record| record.checks.iter().any(|c| c.0 == decl.check && c.1);
         let ran = self.tip_gate().is_some_and(passed);
@@ -1714,26 +1568,18 @@ impl History {
         }
     }
 
-    /// What ran at this commit.
     fn passed_at(&self, name: &str, commit: &str) -> bool {
         let lines = self.dst.get(commit).into_iter().flatten();
         let mut lines = lines.filter(|l| l.scenario == name).peekable();
         lines.peek().is_some() && lines.all(DstLine::clean)
     }
 
-    /// A scenario counts if the results at this commit show it passing on the set number of seeds,
-    /// each run twice or as many of them as `checks/60-dst` at this commit asks, after a red that meets
-    /// `red_before` at a commit before its green one. Its green
-    /// is the oldest pass of its file as it stands at the tip: a pass of an older file says nothing
-    /// about this one, so a scenario edited after its first pass needs a new red, and may have one.
     fn scenario(&self, decl: &Decl) -> Covering {
         let name = decl.check.as_str();
-        // A commit with no green gate has no results that count, whatever was run at it.
         let tip = self.commits.first().filter(|_| self.tip_gate().is_some());
         let lines = tip.and_then(|tip| self.dst.get(tip)).into_iter().flatten();
         let at_tip: Vec<&DstLine> = lines.filter(|l| l.scenario == name).collect();
         let ran = !at_tip.is_empty() && at_tip.iter().all(|l| l.clean());
-        // The run on the most seeds answers, and at one count a run that repeated them all says more.
         let repeated = at_tip.iter().filter(|l| l.repeated_enough(self.twice_first));
         let answers = repeated.max_by_key(|l| (l.seeds, l.twice));
         let seeds = answers.map(|l| l.seeds);
@@ -1745,8 +1591,6 @@ impl History {
         let mut passes = self.commits.iter().rev().filter(|c| self.passed_at(name, c));
         let green = passes.find(|c| as_it_stands(c));
         let red = green.and_then(|green| self.red_before(name, &decl.file, green, &at_tip));
-        // A suite invariant has no red to show: it counts on its seeds here, and for each ID only on a plant of that ID
-        // it caught (`counts_for`).
         let shown = decl.invariant.is_some() || red.is_some();
         Covering {
             name: name.to_string(),
@@ -1764,12 +1608,6 @@ impl History {
         }
     }
 
-    /// The red that makes this green count. Its `RED.md` line must already be in history before
-    /// green, the simulator must have seen that seed fail, and that seed must now pass at the tip.
-    /// Between red and green the scenario and all it shares must be the same and the code behind it
-    /// must have changed, and its own file must still be the same at the tip: a scenario that passes
-    /// without its unit's code, that passes because it was edited, or that was widened after its
-    /// green, proves nothing.
     fn red_before(&self, name: &str, file: &str, green: &str, at_tip: &[&DstLine]) -> Option<String> {
         let tip = self.commits.first()?;
         let parent = git_opt(&self.root, &["rev-parse", "--verify", "--quiet", &format!("{green}^")])?;
@@ -1786,14 +1624,6 @@ impl History {
         })
     }
 
-    /// Is this the scenario that ran at `from`? Its own file must not have changed, and neither may
-    /// the Rust it shares: the scenarios crate, its own folder, and any folder its code reaches. Rust in
-    /// another unit's folder that it doesn't reach says nothing about it. New files may arrive, and
-    /// another scenario's file beside it may change. A `Cargo.toml` may gain lines, and may not lose or
-    /// change one. A `mod.rs` and the crate's `main.rs` may gain only whole declarations in their place
-    /// (`adds_only_declarations`), and a `mod.rs` whose lines decide what runs or how it is judged not even
-    /// those. Only a file in its own folder that is no list is freed by holding another scenario's covers line. Any
-    /// other file that isn't Rust may change: a `RED.md` grows, and a README is not the scenario.
     fn same_scenario(&self, name: &str, file: &str, from: &str, to: &str) -> bool {
         if !self.same_file(file, from, to) {
             return false;
@@ -1804,7 +1634,6 @@ impl History {
             return false;
         };
         let own = unit_folder(file);
-        // Asked only if something elsewhere changed, and then once. It reads every file it reaches.
         let reached = OnceCell::new();
         let reaches = |path: &str| {
             let folders = reached.get_or_init(|| self.reached_from(&own, from).zip(self.reached_from(&own, to)));
@@ -1826,12 +1655,6 @@ impl History {
         })
     }
 
-    /// The folders of `scenarios/` that code in `own` can use at `commit`, following what compiles and
-    /// not where it sits. Every unit builds into one binary, so one uses another by the name `main.rs`
-    /// gives its module, however the path to it is spelled, and so does the crate's shared code. What
-    /// can't be followed from the source answers `None`, which reaches everything: a macro that crosses
-    /// needs no module's name, a `#[path]` or an `include!` that climbs out may name any file, and the
-    /// compiler reads through a symlink.
     fn reached_from(&self, own: &str, commit: &str) -> Option<BTreeSet<String>> {
         let tree = Tree::At(commit.to_string());
         let crossing_macro = tree.grep(&self.root, "macro_export|macro_use", &["scenarios", SCENARIO_CRATE]);
@@ -1887,8 +1710,6 @@ impl History {
         !found.is_empty() && found.iter().all(|decl| decl.check != name)
     }
 
-    /// Did the code behind a scenario change? A comment is no change, and the scenarios crate is the
-    /// scenario. The simulator is code here: the DST audit, not this, reads each change to it.
     fn code_changed(&self, from: &str, to: &str) -> bool {
         let mut args = vec!["diff", "--name-only", "--no-renames", from, to, "--"];
         args.extend(CODE);
@@ -1901,7 +1722,6 @@ impl History {
         code.any(|path| !path.ends_with(".rs") || tokens(from, path) != tokens(to, path))
     }
 
-    /// A `RED.md` line alone is only text: the simulator must have failed this seed at this commit.
     fn seen_failing(&self, red: &Red) -> bool {
         let lines = self.dst.get(&red.commit).into_iter().flatten();
         lines
@@ -1909,7 +1729,6 @@ impl History {
             .any(|l| l.assertion.contains(&red.seed))
     }
 
-    /// The verdict for a plant at this commit, by the check its header names now. With no gate there is none.
     fn plant(&self, plant: &plant::Plant) -> PlantState {
         let key = format!("{}/{}", plant.id, plant.name);
         let verdicts = self.plants.iter().rev().filter(|_| self.tip_gate().is_some());
@@ -1925,8 +1744,6 @@ impl History {
     }
 }
 
-/// The rule for a suite invariant, on checks and plants made up for it: it counts for an ID on a plant of that ID it
-/// caught, and on nothing else.
 fn suite_cases() -> (usize, Vec<String>) {
     let check = |invariant: Option<&str>, counts: bool| Covering {
         name: "a_storm_holds_every_invariant".to_string(),
@@ -2024,9 +1841,6 @@ fn suite_cases() -> (usize, Vec<String>) {
     (cases.len(), broken)
 }
 
-/// Whether a check counts for the ID these plants are of. A suite invariant counts only when one of those plants was
-/// filed against it and it caught that plant: the plant runner calls a plant caught by an invariant only when that
-/// invariant is the one that broke (`plant::judged`). Any other check counts as its own rules say.
 fn counts_for(check: &Covering, plants: &[PlantState]) -> bool {
     let against = |p: &&PlantState| {
         p.check == check.name
@@ -2067,10 +1881,7 @@ pub fn compute(root: &Path, state: &Path, main: &str) -> Result<Ledger> {
             .collect();
         let of_id = plants.iter().filter(|p| p.id == id);
         let plants: Vec<PlantState> = of_id.map(|p| on_main.plant(p)).collect();
-        // Met: a check by the route SPEC gives this ID that counts, and every planted bug caught by
-        // one. Other checks may cover the ID too, but a route of one's own choosing proves nothing.
         let route = route_of.get(&id).cloned().unwrap_or_default();
-        // What a check's `counts` says, in the printout and the JSON, is whether it counts for this row.
         let counted: Vec<bool> = checks.iter().map(|c| counts_for(c, &plants)).collect();
         let mut checks = checks;
         for (check, counts) in checks.iter_mut().zip(counted) {
@@ -2278,7 +2089,6 @@ impl Ledger {
     }
 }
 
-/// Does this change to a file only add lines?
 pub fn only_adds_lines(root: &Path, path: &str, from: &str, to: &str) -> bool {
     let literal = format!(":(literal){path}");
     let numbers = git(root, &["diff", "--numstat", "--no-renames", from, to, "--", &literal]);

@@ -292,7 +292,7 @@ fn asking(log: &str, body: Option<Vec<u8>>, reading: Reading, stage: Stage) -> V
 /// Whether a served policy holds a permit for this kind of caller on this action. No kind holds one by being
 /// that kind, the platform included (S-AUTH-03), so a statement says so or nothing does. A statement by group,
 /// role or owner is read when the move is, from the grants of whoever this is. The platform holds no grant.
-fn holds_permit(served: &Policy, caller: &Principal, action: &Name) -> bool {
+fn holds_permit(served: &Policy, caller: &Principal, (set, action): (&Name, &Name)) -> bool {
     let kind = caller.kind();
     served.statements.iter().any(|statement| {
         let covers_kind = match &statement.who {
@@ -302,7 +302,7 @@ fn holds_permit(served: &Policy, caller: &Principal, action: &Name) -> bool {
             Who::Group(_) | Who::Role(_) | Who::Owners => !matches!(kind, CallerKind::Platform | CallerKind::App),
         };
         let covers_action = match &statement.what {
-            What::Moves { actions, .. } => actions.iter().any(|named| named.0 == *action),
+            What::Moves { record, actions } => record.0 == *set && actions.iter().any(|named| named.0 == *action),
             What::Reads { .. } | What::ReadsOfApp(_) | What::ChangesOfApp(_) => false,
         };
         statement.decision == Decision::Permit && covers_kind && covers_action
@@ -312,6 +312,8 @@ fn holds_permit(served: &Policy, caller: &Principal, action: &Name) -> bool {
 /// A move as the request gave it, before the door says who runs it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AskedMove {
+    /// The record type whose action it asks (S-IR-05).
+    pub set: Name,
     pub action: Name,
     pub record: OpaqueId,
     pub input: Vec<(String, Value)>,
@@ -736,10 +738,11 @@ impl CallerDoor {
         if TenantsNamed::of(arrival).name_another_than(caller.acts_in) {
             return Err(CallerRefusal::NamesAnotherTenant);
         }
-        if !holds_permit(served, &caller.principal, &asked.action) {
+        if !holds_permit(served, &caller.principal, (&asked.set, &asked.action)) {
             return Err(CallerRefusal::NoPermitForKind);
         }
         Ok(MoveRequest {
+            set: asked.set,
             action: asked.action,
             record: asked.record,
             input: asked.input,

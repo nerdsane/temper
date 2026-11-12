@@ -186,6 +186,7 @@ fn every_follow_on() -> (Vec<FollowOn>, Vec<Planned<Value>>) {
     let declares = || BTreeMap::from([(name("amount"), literal(&input))]);
     let mut declared = vec![
         FollowOn::Message {
+            record: name("Audit"),
             action: name("Told"),
             to: literal(&the_audit),
             input: declares().into(),

@@ -138,7 +138,7 @@ fn must_commit(
     keys: &mut Keys,
     action: &str,
 ) -> Result<u64, Failure> {
-    let request = scripted_on(&tally(), TALLY, action, vec![], &keys.next());
+    let request = scripted_on(&tally(), TALLY, "Tally", action, vec![], &keys.next());
     let reply = ask_until_answered(sim, run, seed, &request)?;
     moved(sim, seed, action, &reply)
 }
@@ -151,7 +151,7 @@ fn must_be_broken(
     action: &str,
     rule: &str,
 ) -> Result<(), Failure> {
-    let request = scripted_on(&tally(), TALLY, action, vec![], &keys.next());
+    let request = scripted_on(&tally(), TALLY, "Tally", action, vec![], &keys.next());
     match ask_until_answered(sim, run, seed, &request)? {
         MoveReply::Refused {
             reason: RefusedFor::RuleBroken { rule: broke, .. },
@@ -312,7 +312,7 @@ fn every_way_is_refused(
 
     let sent_before = refused_commits(sim, seed, "add", Cause::Message, STAYS_LOW)?;
     let heard_before = senders_heard_the_rule(sim, seed)?;
-    let request = scripted_on(&feeder(), FEEDER, "feed", vec![], &keys.next());
+    let request = scripted_on(&feeder(), FEEDER, "Feeder", "feed", vec![], &keys.next());
     let reply = ask_until_answered(sim, run, seed, &request)?;
     moved(sim, seed, "feed", &reply)?;
     let up = up_nodes(sim);
@@ -356,6 +356,7 @@ fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), 
     let start = scripted_on(
         &feeder(),
         FEEDER,
+        "Feeder",
         "start",
         vec![("tally".to_owned(), its_tally)],
         &keys.next(),
@@ -372,7 +373,7 @@ fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), 
     let at_the_edge: Vec<_> = (0..CLIENTS_AT_THE_EDGE)
         .map(|at| {
             let action = if at % 2 == 0 { "add" } else { "take_back" };
-            scripted_on(&tally(), TALLY, action, vec![], &keys.next())
+            scripted_on(&tally(), TALLY, "Tally", action, vec![], &keys.next())
         })
         .collect();
     run.ask_again(at_the_edge);

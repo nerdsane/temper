@@ -27,11 +27,11 @@ fn label(text: &str) -> Vec<(String, Value)> {
 fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), Failure> {
     let mut made = label("top");
     made.push(("slots".to_owned(), Value::Int(Int::from_i128(3))));
-    let put_up = scripted(SHELF, "put_up", made, "script-put-up");
+    let put_up = scripted(SHELF, "Shelf", "put_up", made, "script-put-up");
     let reply = ask(sim, run, seed, &put_up)?;
     committed(sim, seed, "put_up", &reply)?;
 
-    let same = scripted(SHELF, "relabel", label("top"), "script-same");
+    let same = scripted(SHELF, "Shelf", "relabel", label("top"), "script-same");
     match ask(sim, run, seed, &same)? {
         MoveReply::Refused {
             reason: RefusedFor::Guard { sentence },
@@ -46,13 +46,13 @@ fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), 
             ));
         }
     }
-    let another = scripted(SHELF, "relabel", label("bottom"), "script-another");
+    let another = scripted(SHELF, "Shelf", "relabel", label("bottom"), "script-another");
     let reply = ask(sim, run, seed, &another)?;
     committed(sim, seed, "a label that changes something", &reply)?;
 
     let up: Vec<u64> = sim.world().nodes().iter().map(NodeView::id).collect();
     sim.pass(A_WHILE_MS, &up, run)?;
-    let retire = scripted(SHELF, "retire", vec![], "script-retire");
+    let retire = scripted(SHELF, "Shelf", "retire", vec![], "script-retire");
     let reply = ask(sim, run, seed, &retire)?;
     committed(sim, seed, "retire, a while after the last commit", &reply)?;
     Ok(())

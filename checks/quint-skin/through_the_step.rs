@@ -51,8 +51,15 @@ fn the_move(table: &TransitionTable, action: &str, id: &str, note: Option<&str>,
     a_move(table, action, id, &keys, now)
 }
 
+/// The record type that declares the action of this name. The fixture loaded when an action was named by its name
+/// alone, so one type declares each name.
+fn type_declaring<'a>(table: &'a TransitionTable, action: &str) -> &'a Name {
+    let declared = table.app().actions.iter().find(|one| one.name.as_str() == action);
+    &declared.expect("a fixture's action is declared").record
+}
+
 fn a_move(table: &TransitionTable, action: &str, id: &str, keys: &[(&str, &str)], now: i128) -> Move {
-    let action = table.app().action(&name(action)).expect("a fixture's action is declared");
+    let action = table.app().action(type_declaring(table, action), &name(action)).expect("a fixture's action is declared");
     let request: Vec<(String, Value)> = keys.iter().map(|(key, text)| (key.to_string(), Value::Text(text.to_string().into()))).collect();
     let principal = Principal::verified(CallerKind::Person, OpaqueId::new("someone".to_string()), None);
     let server = ServerValues {
@@ -61,6 +68,7 @@ fn a_move(table: &TransitionTable, action: &str, id: &str, keys: &[(&str, &str)]
         stored_bytes: None,
     };
     Move {
+        set: action.record.clone(),
         action: action.name.clone(),
         record: OpaqueId::new(id.to_string()),
         input: action.input.check_request(&request, &server).expect("a fixture's request fits"),

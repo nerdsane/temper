@@ -275,6 +275,7 @@ fn id_held_by(actor: &str) -> OpaqueId {
 
 pub fn move_of(action: &str, actor: &str, key: &str) -> MoveRequest {
     MoveRequest {
+        set: name("Order"),
         action: name(action),
         record: id_held_by(actor),
         input: vec![],

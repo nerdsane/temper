@@ -626,6 +626,7 @@ type Node = MachineFrom<Served>;
 /// One ask, by who, under a key of its own, and how it must end.
 fn body_of(action: &str, who: &str, key: u64) -> Vec<u8> {
     let asked = MoveRequest {
+        set: name(CHECK),
         action: name(action),
         record: id(RECORD),
         input: vec![],

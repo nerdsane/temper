@@ -229,6 +229,7 @@ pub type Tickets = MachineFrom<TicketsApp>;
 /// This move on this ticket, under this key.
 pub fn move_of(called: &str, ticket: &str, key: &str) -> Vec<u8> {
     let request = MoveRequest {
+        set: name("Ticket"),
         action: name(called),
         record: OpaqueId::new(ticket.to_owned()),
         input: vec![],
