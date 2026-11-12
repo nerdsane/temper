@@ -34,7 +34,7 @@ use temper_host::program::{ProgramSeam, node_program};
 use temper_host::start::{StartWork, Starting};
 use temper_host::status::{placed, served_on_board, start_ended};
 use temper_host::{BundleStore, Given, Hosted};
-use temper_io::listen::{Reading, Ready, listen_from_now};
+use temper_io::listen::{Reading, Ready, listen_from_now, on_this_thread};
 use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
 use temper_ir::built_from;
 use temper_ir::encoding::from_ir_bytes;
@@ -560,25 +560,6 @@ impl Shell {
     }
 }
 
-/// A future run to its end on this thread, which parks between polls until its waker unparks it, as the runtime's
-/// `run_here` runs one, for a future that borrows what this thread holds.
-fn on_this_thread<T>(work: impl Future<Output = T>) -> T {
-    struct Unpark(std::thread::Thread);
-    impl std::task::Wake for Unpark {
-        fn wake(self: Arc<Self>) {
-            self.0.unpark();
-        }
-    }
-    let mut work = core::pin::pin!(work);
-    let waker = core::task::Waker::from(Arc::new(Unpark(std::thread::current())));
-    let mut context = core::task::Context::from_waker(&waker);
-    loop {
-        if let core::task::Poll::Ready(done) = work.as_mut().poll(&mut context) {
-            return done;
-        }
-        std::thread::park();
-    }
-}
 
 /// The vault's randomness on this node: a digest of the root key's file, this node, this boot and how many came before
 /// it, since a program of ours reads no other source, and only who holds the root can work it out.

@@ -81,7 +81,13 @@ impl Front {
     /// clock, as a caller signs each try then. `moves` names the actor of the caller's own move, if it asks one: the
     /// asks of it are its caller's, and go where its first try went. It is in flight from now, and over once `drive`
     /// says so, by the number this gives.
-    pub fn call(&mut self, to: To, moves: Option<&str>, request: Box<dyn Fn(u64) -> ApiRequest>, now_ms: u64) -> u64 {
+    pub fn begin_tries(
+        &mut self,
+        to: To,
+        moves: Option<&str>,
+        request: Box<dyn Fn(u64) -> ApiRequest>,
+        now_ms: u64,
+    ) -> u64 {
         self.begin(Calling {
             id: 0,
             tries: Some(Tries::new(to, now_ms)),
@@ -207,7 +213,7 @@ impl Front {
             }) else {
                 return Ok(());
             };
-            if !judge.actors.iter().any(|one| *one == ask.actor) {
+            if !judge.actors.contains(&ask.actor) {
                 judge.actors.push(ask.actor.clone());
             }
             let is = Asks::of(&ask.body);

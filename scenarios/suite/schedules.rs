@@ -430,13 +430,13 @@ fn two_writes_to_one_record_at_once(run: &mut Run, seed: u64, counter: &str) -> 
     let said = run.together(&bumps)?;
     // The race: an ask of the counter for each bump, both in flight at once.
     let actor = actor_of(run, counter);
-    let asked = |key: &str| -> Vec<(usize, usize)> {
+    let its_asks = |key: &str| -> Vec<(usize, usize)> {
         let of_it = run.judge.heard.iter().filter(|heard| {
             heard.actor == actor && heard.the_move().is_some_and(|asked| asked.key == key)
         });
         of_it.filter_map(|heard| Some((heard.sent_at, heard.ended_at?))).collect()
     };
-    let (first, second) = (asked(&keys[0]), asked(&keys[1]));
+    let (first, second) = (its_asks(&keys[0]), its_asks(&keys[1]));
     let together = first
         .iter()
         .any(|(sent, ended)| second.iter().any(|(other_sent, other_ended)| sent < other_ended && other_sent < ended));
