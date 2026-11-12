@@ -117,6 +117,30 @@ pub fn moves_of<'a>(module: &Indexed<'a>) -> Option<Vec<MoveForm<'a>>> {
     Some(found)
 }
 
+/// One timer a record module declares on a status: its name, the status as written, and the move it fires.
+#[derive(Clone, Copy, Debug)]
+pub struct StatusTimerForm<'a> {
+    pub name: &'a str,
+    pub while_in: &'a Expr<'a>,
+    pub fires: &'a str,
+}
+
+/// A record module's timers on its statuses (S-WORK-01).
+pub fn status_timers_of<'a>(module: &Indexed<'a>) -> Option<Vec<StatusTimerForm<'a>>> {
+    let Some(timers) = value_of(module, "status_timers") else {
+        return Some(Vec::new());
+    };
+    let mut found = Vec::new();
+    for item in list_items(timers)? {
+        found.push(StatusTimerForm {
+            name: text_of(field_of(item, "name")?)?,
+            while_in: field_of(item, "while_in")?,
+            fires: text_of(field_of(item, "fires")?)?,
+        });
+    }
+    Some(found)
+}
+
 /// The wire name of a record module: `record.name`, and the field that is its status.
 pub fn record_of<'a>(module: &Indexed<'a>) -> Option<(&'a str, &'a str)> {
     let record = value_of(module, "record")?;

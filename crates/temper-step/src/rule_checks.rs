@@ -1,15 +1,3 @@
-//! The generated runtime checks: every move, a kernel move included, checks each safety rule whose reads
-//! stay inside its own actor, on the exact next records the one step computed (S-VERIFY-06).
-//!
-//! A check comes only from `generate_checks`, which only reads the IR's list of rules and copies what
-//! each says, so none is written by hand and it can't read another field than its rule does. It takes no
-//! verdict, so a proven rule is checked like any other: this also catches the prover's mistakes.
-//! `Reads` is what a check reads, which the gate compares with what the rule reads in the IR.
-//!
-//! A rule on one record is checked on each record the move wrote, and those are what can have changed.
-//! A rule that reads the tables of another actor's types has no check: it can't be read in one actor's
-//! transaction, and S-VERIFY-03's proof is what holds it.
-
 use alloc::collections::BTreeSet;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -32,27 +20,20 @@ use crate::value_side::{Step, ValueSide};
 
 /*@ data { @*/
 
-/// What an expression reads of an actor's records.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Reads {
-    /// Each field read, by record type and name.
     pub fields: BTreeSet<(Name, Name)>,
-    /// Each table read as it stands: the records a rule is about.
     pub tables: BTreeSet<Name>,
-    /// Each table read after the move, by a step rule.
     pub next_tables: BTreeSet<Name>,
 }
 
 /*@ } @*/
 
 impl Reads {
-    /// What this expression reads, at every level it can be read at: the step stops past `RECURSION`, and the
-    /// loader refuses a deeper expression.
     pub fn of(holds: &Expr) -> Self {
         Self::within(holds, DepthLeft::of(RECURSION))
     }
 
-    /// Every record type these reads touch.
     pub fn record_types(&self) -> impl Iterator<Item = &Name> {
         self.each_type().into_iter()
     }
@@ -337,7 +318,6 @@ proof fn lemma_grew_keeps(before: Reads, after: Reads, current: Expr, seen: Set<
 @*/
 
 impl Reads {
-    /// Adds what reading this expression itself reads.
     fn note(&mut self, current: &Expr)
     /*@
         requires
@@ -369,6 +349,8 @@ impl Reads {
             Expr::Literal(_)
             | Expr::Bound(_)
             | Expr::This
+            | Expr::OwnId
+            | Expr::Sender
             | Expr::Input(_)
             | Expr::Context(_)
             | Expr::CausedBy(_)
@@ -394,7 +376,6 @@ impl Reads {
         }
     }
 
-    /// What this expression reads, level by level, so that the walk ends whatever it is given.
     fn within(holds: &Expr, depth: DepthLeft) -> Self /*@ named reads @*/
     /*@
         requires
@@ -530,7 +511,6 @@ impl Reads {
         reads
     }
 
-    /// Every record type these reads touch, once for each way it does.
     fn each_type(&self) -> Vec<&Name> /*@ named each @*/
     /*@
         requires
@@ -587,7 +567,6 @@ impl Reads {
     }
 }
 
-/// Adds each of these names.
 fn names_into<'a>(names: &'a BTreeSet<Name>, each: &mut Vec<&'a Name>)
 /*@
     requires
@@ -639,19 +618,13 @@ fn names_into<'a>(names: &'a BTreeSet<Name>, each: &mut Vec<&'a Name>)
 
 /*@ data { @*/
 
-/// Which moves a check runs on, and on what.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CheckOver {
-    /// Each record of this type the move wrote, as `Expr::This`.
     EachRecordWritten { record: Name },
-    /// The next records of the actor of this entity group, whose top type this names, as the tables. A
-    /// rule that reads no record names none, and it runs on every move.
     NextTables { group: Option<Name> },
-    /// The actor's records before the move and after it, on moves of this entity group.
     BeforeAndAfter { group: Name },
 }
 
-/// One rule's check on every move. Only `generate_checks` makes one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GeneratedCheck {
     rule: Name,
@@ -664,7 +637,6 @@ pub struct GeneratedCheck {
 /*@ } @*/
 
 impl GeneratedCheck {
-    /// What is wrong with these next records, if anything.
     pub fn run<S: ValueSide>(
         &self,
         side: &mut S,
@@ -819,7 +791,6 @@ impl GeneratedCheck {
         }
     }
 
-    /// What is wrong with these next records, if anything, with this many levels for the rule.
     pub(crate) fn run_within<S: ValueSide>(
         &self,
         side: &mut S,
@@ -939,8 +910,6 @@ impl GeneratedCheck {
 
 /*@ } @*/
 
-/// Each safety rule of an app whose reads stay inside one actor, as a check. This is the only way to one. What
-/// each check is and which rules get one is `plan_checks`', proved, and this copies out what each plan names.
 pub fn generate_checks(app: &App) -> Vec<GeneratedCheck> {
     let plans = plan_checks(app, &DepthLeft::whole(RECURSION));
     let checks = plans.into_iter().map(|plan| GeneratedCheck {
@@ -1053,7 +1022,6 @@ proof fn lemma_read_is_touched(holds: Expr, levels: nat, reads: Reads, record: S
 }
 @*/
 
-/// What one rule's check is: all of it but its copy of what the rule says.
 struct CheckPlan<'a> {
     rule: &'a Rule,
     over: CheckOver,
@@ -1061,7 +1029,6 @@ struct CheckPlan<'a> {
     reads: Reads,
 }
 
-/// The entity group these record types are all of, if they are, and which group that is, if there are any.
 fn inside_one_actor(app: &App, each: &[&Name]) -> Option<Option<Name>> /*@ named inside @*/
 /*@
     ensures
@@ -1108,8 +1075,6 @@ fn inside_one_actor(app: &App, each: &[&Name]) -> Option<Option<Name>> /*@ named
     }
 }
 
-/// What this rule's check is, if it gets one. What must eventually happen can't be checked on one move, and no
-/// move changes the policy.
 fn plan_of<'a>(app: &App, rule: &'a Rule, depth: &Below) -> Option<CheckPlan<'a>> /*@ named plan @*/
 /*@
     requires
@@ -1205,7 +1170,6 @@ fn plan_of<'a>(app: &App, rule: &'a Rule, depth: &Below) -> Option<CheckPlan<'a>
     }
 }
 
-/// The check of every rule that gets one, in the rules' order, and of no other.
 fn plan_checks<'a>(app: &'a App, depth: &Below) -> Vec<CheckPlan<'a>> /*@ named plans @*/
 /*@
     requires

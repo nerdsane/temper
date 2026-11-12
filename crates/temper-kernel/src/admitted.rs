@@ -290,3 +290,15 @@ pub fn verdicts_among(bundle: &str, files: &[(String, String)]) -> Vec<VerdictRe
     });
     read.collect()
 }
+
+/// The verdict among a bundle's records that lets a node at these versions load it and holds what it serves, if one does
+/// (C-15, S-EVOLVE-08): the record [`decide_load`] serves under, if it holds the bundle's stored IR. A node's program and
+/// the simulator's store both read a bundle by this, from the records they find.
+pub fn serving_verdict(bundle: &str, own: &Versions, records: Vec<VerdictRecord>) -> Option<VerdictRecord> {
+    let Load::Serve { under, .. } = decide_load(bundle, own, &records) else {
+        return None;
+    };
+    records
+        .into_iter()
+        .find(|record| record.key == under && record.stored.is_some())
+}

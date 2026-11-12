@@ -78,9 +78,13 @@ module notes {
   import temper.* from "./temper"
   import note_record as note_record
 
-  pure val roles: List[str] = ["closer"]
+  pure val roles: List[str] = ["owner", "closer"]
   pure val statements: List[Statement] = [
-    { decide: Permit, who: AppOwners, what: MovesOf({ record: "Note", moves: ["write"] }), when: Always },
+    { decide: Permit, who: HasRole("owner"), what: ChangesOfApp(AppPropose), when: Always },
+    { decide: Permit, who: HasRole("owner"), what: ChangesOfApp(AppDeploy), when: Always },
+    { decide: Permit, who: HasRole("owner"), what: ChangesOfApp(AppGiveGrant), when: Always },
+    { decide: Permit, who: HasRole("owner"), what: ChangesOfApp(AppTakeGrant), when: Always },
+    { decide: Permit, who: HasRole("owner"), what: MovesOf({ record: "Note", moves: ["write"] }), when: Always },
     { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Note", moves: ["amend"] }), when: Always },
     { decide: Permit, who: HasRole("closer"), what: MovesOf({ record: "Note", moves: ["write", "close"] }), when: Always },
     { decide: Permit, who: CallerPerson, what: ReadsOf({ record: "Note", fields: AllFields }), when: Always },

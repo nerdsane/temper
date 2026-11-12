@@ -1,10 +1,15 @@
 //! The suite's one phase with no faults, last, after a storm (decision 189), as temperd's own DST ends one
 //! (vendor/temperd/crates/dst/src/scenarios/quiet.rs). The faults stop and every paused node runs again (`Sim::quiet`).
 //! Then, each within a bound from the run's lease, the stated skew and a node's promise to its caller:
+//! - every request of the install path the storm left with no answer goes through when its caller sends it again under
+//!   its key, as a real operator does: the platform's making a tenant and binding its issuer, a person's making an app
+//!   and proposing its bundle;
 //! - every keyed ask the storm left with no answer is answered when its caller asks again under its key, and asked once
-//!   more it is answered alike: a repeat under its key gets its first receipt (S-COMMIT-03). That the key applied at
-//!   most once in its actor's log is the suite's at-most-once invariant's (T1's inv_once), which is not yet in
-//!   `invariant::every`, so it is not yet checked here or in the storm;
+//!   more: a commit's repeat under its key gets its first receipt (S-COMMIT-03), a key conflict's or a missing key's
+//!   is refused again for that reason or the policy's, and any other refusal's is decided again, on the log it finds,
+//!   since a refused attempt keeps no key (S-COMMIT-03's default). That the key applied at most once in its actor's
+//!   log is the suite's at-most-once invariant's (T1's inv_once), which is not yet in `invariant::every`, so it is not
+//!   yet checked here or in the storm;
 //! - every actor the storm asked of decides a write: its log commits it, or its app's own rules refuse it. A runtime
 //!   failure, or an answer the kernel cannot read, is no decision;
 //! - every node's start of each actor it holds has ended, ready or failed for a reason it states (S-CLUSTER-03).
@@ -17,6 +22,7 @@
 //! S-CLUSTER-03 that a held actor's start ends, ready or failed for a reason it states. That these come is seen only
 //! once the faults stop, within the bound this phase takes from temperd's DST, as temperd's DST heals its cluster
 //! first; and this runs only after a storm whose invariants ran, after every step, under its faults.
+use temper_kernel::asks::Asks;
 use temper_kernel::commit::RefusedFor;
 use temper_kernel::outcome::{WriteOutcome, write_outcome};
 use temper_kernel::start::{Holding, StartStatus};
@@ -51,6 +57,12 @@ pub fn settle(run: &mut Run) -> Result<(), Failure> {
             "the storm asked no actor, so its quiet phase has nothing to hold".to_owned(),
         ));
     }
+    within(
+        run,
+        bound,
+        "a request of the install path the storm left with no answer had not gone through",
+        Run::install_the_rest,
+    )?;
     for heard in run.open() {
         let request = heard.request();
         let said = format!(
@@ -59,11 +71,27 @@ pub fn settle(run: &mut Run) -> Result<(), Failure> {
         );
         let mut first = None;
         within(run, bound, &said, |run| {
-            first = decided(run.ask(heard.to, &request)?.ended.as_ref());
+            first = decided(heard.is, run.ask(heard.to, &request)?.ended.as_ref());
             Ok(first.is_some())
         })?;
-        let again = decided(run.ask(heard.to, &request)?.ended.as_ref());
-        if again != first {
+        let again = decided(heard.is, run.ask(heard.to, &request)?.ended.as_ref());
+        // A commit's repeat returns its receipt. A key another write's commit holds, or no key, refuses every repeat
+        // for that same reason, or for the policy's, which may be heard first (S-COMMIT-03: a typed conflict; a key
+        // commits at most once in its window; decision 99). Any other refusal stored nothing and keeps no key, so its
+        // repeat is decided again on the log it finds and may reflect a later position, or commit; it must still be
+        // decided.
+        let held = match &first {
+            Some(WriteOutcome::Committed { .. }) => again == first,
+            Some(WriteOutcome::Refused {
+                reason: why @ (RefusedFor::KeyConflict | RefusedFor::NoKey),
+                ..
+            }) => matches!(
+                &again,
+                Some(WriteOutcome::Refused { reason, .. }) if reason == why || *reason == RefusedFor::PolicyRefused
+            ),
+            _ => again.is_some(),
+        };
+        if !held {
             let says = format!(
                 "a repeat of {}'s keyed ask was answered {again:?}, and its first {first:?}",
                 heard.actor
@@ -76,7 +104,7 @@ pub fn settle(run: &mut Run) -> Result<(), Failure> {
             return Err(broke(run, format!("the storm has no write for {actor}")));
         };
         within(run, bound, &format!("{actor} decided no write"), |run| {
-            Ok(decided(run.ask(To::Any, &write)?.ended.as_ref()).is_some())
+            Ok(decided(Asks::of(&write.body), run.ask(To::Any, &write)?.ended.as_ref()).is_some())
         })?;
     }
     within(run, bound, "a node's start of an actor it holds had not ended", |run| {
@@ -93,9 +121,9 @@ pub fn settle(run: &mut Run) -> Result<(), Failure> {
 /// What a write's actor decided, if it did: its log committed it, or its app's rules refused it. The kernel's own
 /// answers that refused nothing (refusal.rs: an engine error, claims it needs, a dispatch to try again) and a move that
 /// could not run are no decision of the app's.
-fn decided(ended: Option<&Event>) -> Option<WriteOutcome> {
+fn decided(asks: Asks, ended: Option<&Event>) -> Option<WriteOutcome> {
     let (actor, ended) = ended?.call_ended()?;
-    match write_outcome(actor, ended) {
+    match write_outcome(actor, asks, ended) {
         WriteOutcome::Refused {
             reason:
                 RefusedFor::EngineError { .. }

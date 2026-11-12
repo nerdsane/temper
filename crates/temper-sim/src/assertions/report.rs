@@ -224,6 +224,7 @@ fn an_app_of_one_note() -> App {
 /// ([`the_notes_actor`]), and a move on any other note there is refused (S-COMMIT-04).
 fn a_move(id: &str, number: u64) -> Vec<u8> {
     let request = MoveRequest {
+        set: name("Note"),
         action: name("Write"),
         record: OpaqueId::new(id.to_owned()),
         input: Vec::new(),
@@ -469,7 +470,7 @@ fn checks_found_another_owner(event: &Event) -> Vec<Event> {
 }
 
 /// The write a caller's reply rests on: the name of a request's own row, or of the commit a move's reply
-/// names. A refused move has none.
+/// names. A refused move has none, nor one that stopped before its key was looked up.
 type OwnWrite = fn(&[u8], &[u8]) -> Option<String>;
 
 fn row_of_the_request(body: &[u8], _: &[u8]) -> Option<String> {
@@ -481,7 +482,7 @@ fn commit_of_the_reply(_: &[u8], reply: &[u8]) -> Option<String> {
         MoveReply::Applied { position } | MoveReply::Replayed { position } => {
             Some(String::from_utf8_lossy(&log_key(position)).into_owned())
         }
-        MoveReply::Refused { .. } => None,
+        MoveReply::Refused { .. } | MoveReply::BeforeItsKey { .. } => None,
     }
 }
 

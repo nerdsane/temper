@@ -280,7 +280,7 @@ impl MakesMachine for GaugeApp {
 fn asked(action: &str, value: i128, ends: Ends) -> Asked {
     Asked {
         actor: actor_of((GAUGE, RECORD)),
-        request: request_of(RECORD, action, &alice(), vec![(INPUT.to_owned(), number(value))]),
+        request: request_of(RECORD, GAUGE, action, &alice(), vec![(INPUT.to_owned(), number(value))]),
         ends,
     }
 }
@@ -289,7 +289,7 @@ pub fn run(seed: u64) -> Ending {
     let mut rng = Schedule::stream(seed, "a_condition_with_no_form_is_never_dropped");
     let opens = [Asked {
         actor: actor_of((GAUGE, RECORD)),
-        request: request_of(RECORD, OPEN, &alice(), vec![(LEVEL.to_owned(), number(1))]),
+        request: request_of(RECORD, GAUGE, OPEN, &alice(), vec![(LEVEL.to_owned(), number(1))]),
         ends: Ends::Applied,
     }];
     let mut moves = vec![

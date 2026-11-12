@@ -1,7 +1,3 @@
-//! Just enough TOML to read a manifest with std only: every key as `table.key`, every string without
-//! its quotes, so a comment or the inside of a string is never taken for a setting.
-
-/// Every key with its value, arrays as one entry per element and inline tables spread out.
 pub fn entries(text: &str) -> Result<Vec<(String, String)>, String> {
     let mut reader = Reader {
         chars: text.chars().collect(),
@@ -52,7 +48,6 @@ impl Reader {
         Err(format!("expected {c:?} at character {}", self.at))
     }
 
-    /// Past spaces and comments, and past line ends too when `lines`.
     fn blank(&mut self, lines: bool) {
         while let Some(c) = self.peek() {
             match c {
@@ -144,7 +139,6 @@ impl Reader {
         Ok(())
     }
 
-    /// Any of TOML's four string forms, at its opening quote.
     fn string(&mut self) -> Result<String, String> {
         let quote = self.peek().unwrap_or('"');
         let triple = self.chars.get(self.at + 1) == Some(&quote) && self.chars.get(self.at + 2) == Some(&quote);

@@ -295,6 +295,14 @@ pub enum Step {
 
 /// One row of an actor's database, as its key and its value.
 pub type Row = (Vec<u8>, Vec<u8>);
+/// A panic of a handler or a start hook, caught at its poll as the runtime catches it (`run::CatchPanic`), so its run
+/// failed and the node went on: on which node, in which actor, and what it said.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HandlerPanic {
+    pub node: u64,
+    pub actor: String,
+    pub said: String,
+}
 /// How a committed read of a node's database failed, as the storage has it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReadFailed {
@@ -675,6 +683,8 @@ pub struct Cluster<A: SimActor = TestActor> {
     pub stored: Vec<(u64, Notice)>,
     /// Protocol paths this run reached. Storm tests assert on the union.
     pub coverage: BTreeSet<&'static str>,
+    /// Each panic of a handler or a start hook that a poll caught, in order (v2's own patch, decision 188).
+    pub panics: Vec<HandlerPanic>,
     /// How many of its timer entries each node has yet to hear a 409 for.
     contending: BTreeMap<u64, u32>,
     /// How many timer entries have heard a 409.
@@ -792,6 +802,7 @@ impl<A: SimActor> Cluster<A> {
             notices: vec![],
             stored: vec![],
             coverage: BTreeSet::new(),
+            panics: vec![],
             contending: BTreeMap::new(),
             entries_contended: 0,
             landed: vec![],

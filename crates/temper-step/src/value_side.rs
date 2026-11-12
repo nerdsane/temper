@@ -1,20 +1,3 @@
-//! The value trait: what the one step asks of whatever it runs over (S-VERIFY-05, C-01).
-//!
-//! Each method is one operation on terms, and no method names an IR kind, so an implementor reads no
-//! kind and the step's one `match` on the IR stays the only one. Values give the runtime, the simulator
-//! and the explorer their answers. Solver terms give the prover the same step as a formula.
-//!
-//! The three methods that decide how a run goes on are what lets one step serve both:
-//!
-//! - `may_go_on` says whether the path may go on past a condition. Values answer with its truth. Solver
-//!   terms note it as a condition of the move and go on, so the formula they build is the move's
-//!   condition and what it leaves if that holds.
-//! - `choose` gives one of two terms. Values run only the branch the condition picks, so a branch that
-//!   would stop (a division by zero the condition rules out) never runs. Solver terms run both and
-//!   build their choice of the two.
-//! - `for_all`, `exists`, `filter`, `transform` and `fold` run a body for each item. Values loop.
-//!   Solver terms run it however they encode a collection.
-
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
@@ -26,59 +9,29 @@ use temper_ir::values::{Name, Text, Value};
 
 /*@ data { @*/
 
-/// Why evaluating part of a move could not go on. The move is refused for it, and a rule that could not
-/// be read counts as broken, never as passed. Nothing here holds text from a value (C-03).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StepError {
-    /// It went past a limit, the depth of an expression or the work of a move.
     Limit(LimitReached),
-    /// An operation met a value it has no meaning for.
-    WrongType {
-        operation: &'static str,
-    },
+    WrongType { operation: &'static str },
     DivideByZero,
-    /// A count of milliseconds would go below zero.
     NegativeMilliseconds,
-    /// The head or tail of an empty list.
     EmptyList,
-    /// A list has no item at this position.
     NoSuchPosition,
-    /// A map has no value at this key.
     NoSuchKey,
-    /// No binder holds this name.
     Unbound(Name),
-    /// A record value has no such field.
     NoSuchField(Name),
-    /// A move's input has no such key.
     NoSuchInput(Name),
-    /// `This` is read where there is no one record to read.
     NoRecordHere,
-    /// The actor was given no table of this record type.
     NoSuchTable(Name),
-    /// The IR names a record type or a timer it does not declare, which the loader refuses.
     NotDeclared(Name),
-    /// No arm of a match takes this variant.
     NoMatchingArm,
-    /// A variant holds no payload, or not this variant's.
     NoPayload(Name),
-    /// The move's principal acts for no person.
     NoPerson,
-    /// A format's template and its values don't fit each other.
+    NoSender,
     FormatArguments,
-    /// A parent's id and a part make no child's id: the part is empty or holds a `.`, or the whole is no id.
     NotAChildId,
-    /// A make names its record by text that is no id's (S-IR-05): empty, past the id bound, or holding a control
-    /// character.
-    NotAnId,
-    /// A cron's next time is S-WORK-10's, and that function has not landed. A cron timer's move is
-    /// refused until it does.
     NoCronFunction,
-    /// Something above stopped this declared effect, named by what it writes or where it goes. The move is
-    /// refused by that name (S-COMMIT-02), and what stopped it stays out of the answer.
-    EffectCannotApply {
-        effect: Name,
-    },
-    /// A time too far from the epoch to have a calendar date.
+    EffectCannotApply { effect: Name },
     TimeOffTheCalendar,
 }
 
@@ -96,6 +49,8 @@ pub enum Asked<T> {
     Now,
     Principal,
     ActingFor,
+    /// The record whose message this move takes, which the kernel hands it (decision 191 (j)).
+    Sender,
     CausedBy(Cause),
     CallerIs(CallerKind),
     AgentKindIs(Name),
@@ -144,8 +99,6 @@ pub enum Asked<T> {
     NoMatchingArm,
     ChildId(T, T),
     IdOf(Name, T),
-    /// A record of this type's id, from the text a make gives (decision 146).
-    MadeId(Name, T),
     PersonOf(T),
     Format(Seq<u8>, Seq<T>),
     CronNext(Seq<u8>, Seq<u8>, T),
@@ -186,7 +139,6 @@ pub open spec fn gave<T>(
 }
 @*/
 
-/// A copy of one term, which is that term if copies are.
 pub fn copy_of<T: Clone>(one: &T) -> T /*@ named copy @*/
 /*@ ensures copies_are_the_term::<T>() ==> copy == *one, @*/
 {
@@ -195,16 +147,13 @@ pub fn copy_of<T: Clone>(one: &T) -> T /*@ named copy @*/
     copy
 }
 
-/// Whether these terms compare as equal, which is whether they are one term if comparing says so.
 pub fn are_equal<T: PartialEq>(one: &T, two: &T) -> bool /*@ named same @*/
 /*@ ensures comparing_is_being_one::<T>() ==> same == (*one == *two), @*/
 {
     *one == *two
 }
 
-/// What the one step runs over.
 pub trait ValueSide: Sized {
-    /// A value, or a solver term.
     type Term: Clone + PartialEq;
 
     /*@
@@ -252,8 +201,6 @@ pub trait ValueSide: Sized {
     }
     @*/
 
-    // ---- what the kernel hands a move ----
-
     fn input(&mut self, key: &Name) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::Input(*key), made), @*/;
     fn now(&mut self) -> Step<Self::Term> /*@ named made @*/
@@ -262,6 +209,8 @@ pub trait ValueSide: Sized {
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::Principal, made), @*/;
     fn acting_for(&mut self) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::ActingFor, made), @*/;
+    fn sender(&mut self) -> Step<Self::Term> /*@ named made @*/
+    /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::Sender, made), @*/;
     fn caused_by(&mut self, cause: Cause) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::CausedBy(cause), made), @*/;
     fn caller_is(&mut self, kind: CallerKind) -> Step<Self::Term> /*@ named made @*/
@@ -269,17 +218,12 @@ pub trait ValueSide: Sized {
     fn agent_kind_is(&mut self, kind: &Name) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::AgentKindIs(*kind), made), @*/;
 
-    // ---- how a run goes on ----
-
     fn may_go_on(&mut self, condition: &Self::Term) -> Step<bool> /*@ named goes @*/
     /*@
         ensures
             final(self).answers() == old(self).answers(),
             goes matches Ok(goes) ==> goes == Self::goes_on(*condition),
     @*/;
-    /// Whether a follow-on that happens only on this condition is one the move leaves. Over values it is whether the
-    /// condition holds. Over solver terms, where a move is one path whatever the follow-ons, it is kept, and the side
-    /// keeps the condition beside it, so its follow-ons read on a move's values are what the step over values leaves.
     fn follows(&mut self, condition: &Self::Term) -> Step<bool> /*@ named kept @*/
     /*@
         ensures
@@ -389,8 +333,6 @@ pub trait ValueSide: Sized {
                     ==> Self::fold_gives(*over, start, each) == Some(value),
         @*/;
 
-    // ---- values ----
-
     fn literal(&mut self, value: &Value) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::Literal(*value), made), @*/;
     fn not(&mut self, one: &Self::Term) -> Step<Self::Term> /*@ named made @*/
@@ -398,7 +340,6 @@ pub trait ValueSide: Sized {
     fn equal(&mut self, one: &Self::Term, two: &Self::Term) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::Equal(*one, *two), made), @*/;
 
-    // Integers, and counts of milliseconds.
     fn negate(&mut self, one: &Self::Term) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::Negate(*one), made), @*/;
     fn add(&mut self, one: &Self::Term, two: &Self::Term) -> Step<Self::Term> /*@ named made @*/
@@ -416,13 +357,11 @@ pub trait ValueSide: Sized {
     fn less_or_equal(&mut self, one: &Self::Term, two: &Self::Term) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::LessOrEqual(*one, *two), made), @*/;
 
-    // Times.
     fn time_plus(&mut self, time: &Self::Term, count: &Self::Term) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::TimePlus(*time, *count), made), @*/;
     fn time_between(&mut self, one: &Self::Term, two: &Self::Term) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::TimeBetween(*one, *two), made), @*/;
 
-    // Sets.
     fn make_set(&mut self, items: Vec<Self::Term>) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::MakeSet(items@), made), @*/;
     fn size(&mut self, set: &Self::Term) -> Step<Self::Term> /*@ named made @*/
@@ -438,7 +377,6 @@ pub trait ValueSide: Sized {
     fn is_subset(&mut self, one: &Self::Term, two: &Self::Term) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::IsSubset(*one, *two), made), @*/;
 
-    // Lists.
     fn make_list(&mut self, items: Vec<Self::Term>) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::MakeList(items@), made), @*/;
     fn length(&mut self, list: &Self::Term) -> Step<Self::Term> /*@ named made @*/
@@ -454,7 +392,6 @@ pub trait ValueSide: Sized {
     fn at(&mut self, list: &Self::Term, position: &Self::Term) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::At(*list, *position), made), @*/;
 
-    // Maps, tables among them.
     fn make_map(&mut self, entries: Vec<(Self::Term, Self::Term)>) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::MakeMap(entries@), made), @*/;
     fn keys(&mut self, map: &Self::Term) -> Step<Self::Term> /*@ named made @*/
@@ -466,7 +403,6 @@ pub trait ValueSide: Sized {
     fn put(&mut self, map: Self::Term, key: &Self::Term, value: Self::Term) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::Put(map, *key, value), made), @*/;
 
-    // Records.
     fn make_record(&mut self, fields: BTreeMap<Name, Self::Term>) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::MakeRecord(fields@), made), @*/;
     fn field(&mut self, of: &Self::Term, record: &Name, field: &Name) -> Step<Self::Term> /*@ named made @*/
@@ -478,31 +414,22 @@ pub trait ValueSide: Sized {
     fn stamped(&mut self, of: &Self::Term, which: Stamp, time: &Self::Term) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::Stamped(*of, which, *time), made), @*/;
 
-    // Sums.
     fn variant(&mut self, name: &Name, payload: Option<&Self::Term>) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::Variant(*name, match payload { Some(payload) => Some(*payload), None => None }), made), @*/;
     fn is_variant(&mut self, on: &Self::Term, name: &Name) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::IsVariant(*on, *name), made), @*/;
     fn payload(&mut self, on: &Self::Term, name: &Name) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::Payload(*on, *name), made), @*/;
-    /// What a match gives when no arm took its value: a stop over values, and over solver terms a term
-    /// the condition of the last arm rules out.
     fn no_matching_arm(&mut self) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::NoMatchingArm, made), @*/;
 
-    // Ids and principals.
     fn child_id(&mut self, parent: &Self::Term, part: &Self::Term) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::ChildId(*parent, *part), made), @*/;
-    /// The same id, as an id of this record type: where a table is keyed by it.
     fn id_of(&mut self, record: &Name, id: &Self::Term) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::IdOf(*record, *id), made), @*/;
-    /// The id of a record of this type a make names by this text, or an error if the text is no id's (S-IR-05).
-    fn made_id(&mut self, record: &Name, text: &Self::Term) -> Step<Self::Term> /*@ named made @*/
-    /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::MadeId(*record, *text), made), @*/;
     fn person_of(&mut self, principal: &Self::Term) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::PersonOf(*principal), made), @*/;
 
-    // The library's opaque functions, which the checker reads as opaque.
     fn format(&mut self, template: &Text, values: Vec<Self::Term>) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::Format(template@, values@), made), @*/;
     fn cron_next(&mut self, schedule: &Text, zone: &Text, after: &Self::Term) -> Step<Self::Term> /*@ named made @*/

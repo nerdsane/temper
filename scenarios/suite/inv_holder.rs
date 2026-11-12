@@ -69,7 +69,7 @@ fn named(actor: &str, body: &[u8], reply: &[u8]) -> Option<(u64, Vec<u8>)> {
     } else {
         match MoveReply::from_bytes(reply).ok()? {
             MoveReply::Applied { position } | MoveReply::Replayed { position } => position,
-            MoveReply::Refused { .. } => return None,
+            MoveReply::Refused { .. } | MoveReply::BeforeItsKey { .. } => return None,
         }
     };
     Some((position, head))

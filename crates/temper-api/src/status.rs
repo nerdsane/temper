@@ -44,6 +44,9 @@ pub enum NodeHeard<'a> {
     Start(&'a str),
     /// A commit of this actor is confirmed.
     Commit(&'a str),
+    /// This node's program now serves the app whose actors' names start with this under another position of its control
+    /// log: it adopted a deploy, or the pointer it read of one (S-EVOLVE-03).
+    Adopted(&'a str),
     /// A node stopped or was lost, whatever it held going with it.
     NodeWent,
 }
@@ -86,6 +89,13 @@ pub struct Reading {
     logs: Vec<String>,
 }
 
+impl Reading {
+    /// What each app it read starts the names of its actors with.
+    pub(crate) fn app_prefixes(&self) -> Vec<String> {
+        self.apps.iter().map(|app| app.actors.clone()).collect()
+    }
+}
+
 /// A tenant whose log has been asked, with how far the status has read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TenantAsked {
@@ -113,6 +123,11 @@ impl Waiting {
     /// A commit moves the next due time of an actor of one of its apps, or says which apps there are.
     pub fn moved_by_commit_of(&self, actor: &str) -> bool {
         self.moved_by_start_of(actor) || self.logs.iter().any(|log| log == actor)
+    }
+
+    /// A node's adoption of one of its apps' pointers moves the bundle it serves and what every node has adopted.
+    pub fn moved_by_adoption_of(&self, actors: &str) -> bool {
+        self.apps.iter().any(|prefix| prefix == actors)
     }
 }
 
@@ -191,17 +206,28 @@ fn next_ask(mut reading: Box<Reading>) -> Turn {
     }
 }
 
-fn heard_tenants(asked: StatusAsked, reply: Option<PlatformReply>) -> Turn {
-    let Some(PlatformReply::Found { fact, .. }) = reply else {
-        return done(unavailable());
-    };
-    let tenants = listed(&fact, field::TENANTS, |fields| {
+/// The log of this tenant, as the cluster's log lists its tenants.
+pub(crate) fn log_of_tenant(fact: &BTreeMap<Name, Value>, tenant: TenantId) -> Option<String> {
+    tenants_of(fact)?
+        .into_iter()
+        .find(|listed| listed.tenant == tenant)
+        .map(|listed| listed.log)
+}
+
+fn tenants_of(fact: &BTreeMap<Name, Value>) -> Option<Vec<ListedTenant>> {
+    listed(fact, field::TENANTS, |fields| {
         Some(ListedTenant {
             tenant: tenant_in(value_of(fields, field::TENANT)?)?,
             log: text_in(fields, field::LOG)?,
         })
-    });
-    let Some(mut left) = tenants else {
+    })
+}
+
+fn heard_tenants(asked: StatusAsked, reply: Option<PlatformReply>) -> Turn {
+    let Some(PlatformReply::Found { fact, .. }) = reply else {
+        return done(unavailable());
+    };
+    let Some(mut left) = tenants_of(&fact) else {
         return done(unavailable());
     };
     left.reverse();
@@ -286,6 +312,10 @@ fn app_fields(app: &ListedApp, reading: &AppReading) -> Vec<(&'static str, Strin
         .map(|one| written(&[("actor", quoted(&one.actor)), ("reason", quoted(one.why.word()))]));
     fields.push(("failed_actors", list_of(failed)));
     fields.push(("bundle", or_null(reading.bundle.as_deref(), quoted)));
+    fields.push((
+        "adopted_through",
+        or_null(reading.adopted_through, |position| position.to_string()),
+    ));
     fields.push(("next_due_ms", or_null(reading.next_due_ms, |ms| ms.to_string())));
     fields.push(("nodes", list_of(reading.holders.iter().map(node_written))));
     fields

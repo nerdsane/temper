@@ -282,6 +282,8 @@ fn sent(r: &Request) -> MoveRequest {
         Act::Undeclared => "Undeclared",
     };
     MoveRequest {
+        // Every move of the tie's app is its one record type's (S-IR-05).
+        set: name(RECORD),
         action: name(action),
         record: id(ID),
         input: input.into_iter().map(|(key, value)| (key.to_owned(), value)).collect(),
@@ -356,7 +358,7 @@ fn hears(s: &State, r: &Request, answer: Answer, (reply, told): (MoveReply, Opti
 /// itself keeps the position for what checks a node, and a caller the policy stopped hears none of it.
 fn heard(reply: &[u8]) -> Result<(MoveReply, Option<u64>), String> {
     let (did, _) = MoveReply::reflecting(reply).map_err(|why| format!("{why:?}"))?;
-    let told = match write_outcome("", CallEnded::Replied(reply)) {
+    let told = match write_outcome("", temper_kernel::asks::Asks::UnderItsKey, CallEnded::Replied(reply)) {
         WriteOutcome::Committed { receipt } => Some(receipt.position),
         WriteOutcome::Refused { reflects, .. } | WriteOutcome::Failed { reflects, .. } | WriteOutcome::Unknown { reflects } => reflects.position,
     };

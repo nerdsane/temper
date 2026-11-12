@@ -106,6 +106,9 @@ pub struct Lowering<'p, 'a> {
     pub tables_read: u64,
     /// The definitions some form or expression read.
     pub used: BTreeSet<(usize, &'a str)>,
+    /// Whether what is lowered now is a make's id, the only place a move reads its own id (S-IR-02, S-WORK-05, decision
+    /// 164 (s)). Every other place refuses it, `OwnIdRead`, a message's input included (decision 191 (j)).
+    pub own_id_readable: bool,
 }
 
 impl<'p, 'a> Lowering<'p, 'a> {
@@ -121,6 +124,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
             fresh: 0,
             tables_read: 0,
             used: BTreeSet::new(),
+            own_id_readable: false,
         }
     }
 
@@ -206,6 +210,58 @@ impl<'p, 'a> Lowering<'p, 'a> {
             Held::OwnId => self.refuse(module, span, Reason::OwnIdRead),
             Held::Function(_) => self.refuse(module, span, Reason::FunctionNotLiteral),
         }
+    }
+
+    /// Whether a make's `id` is the library's `minted_id` of the move's context, which leaves that id to the kernel to
+    /// mint at the sender's commit (decisions 174 and 191 (p)). Anything else is lowered as the id the sender gives.
+    pub fn says_minted_id(
+        &mut self,
+        module: usize,
+        expr: &'a Expr<'a>,
+        env: &Env<'a>,
+        depth: DepthLeft,
+    ) -> Result<bool, Refusal> {
+        let below = depth
+            .deeper()
+            .map_err(|reached| self.limit_at(module, expr.span, reached))?;
+        let (operator, arguments): (&QualifiedName<'a>, Vec<&'a Expr<'a>>) =
+            if let ExprKind::Call { operator, arguments } = &expr.kind {
+                (operator, arguments.iter().collect())
+            } else if let ExprKind::MethodCall {
+                receiver,
+                operator,
+                arguments,
+            } = &expr.kind
+            {
+                let mut all: Vec<&'a Expr<'a>> = vec![&**receiver];
+                all.extend(arguments.iter());
+                (operator, all)
+            } else {
+                return Ok(false);
+            };
+        let named = operator.last().text;
+        if named != "minted_id"
+            || operator
+                .as_plain()
+                .is_some_and(|plain| env.iter().any(|(bound, _)| *bound == plain.text))
+        {
+            return Ok(false);
+        }
+        let Some(Found::Definition { module: behind, .. }) = self.program.find_value(module, operator) else {
+            return Ok(false);
+        };
+        if !self.program.is_from_library(behind) {
+            return Ok(false);
+        }
+        self.used.insert((behind, named));
+        let [of] = arguments.as_slice() else {
+            return self.refuse_named(module, expr.span, Reason::WrongArgumentCount, named);
+        };
+        let of = self.lower(module, of, env, below.child())?;
+        if !matches!(of, Held::Context) {
+            return self.refuse_named(module, expr.span, Reason::WholeContextRead, named);
+        }
+        Ok(true)
     }
 
     /// Lowers an expression to a value.
@@ -1270,6 +1326,45 @@ impl<'p, 'a> Lowering<'p, 'a> {
             }
             return Ok(Some(Held::Value(self.node(module, span, made, Shape::Plain, &[])?)));
         }
+        if named == "own_id" {
+            let [of] = arguments else {
+                return self.refuse_named(module, span, Reason::WrongArgumentCount, named);
+            };
+            let of = self.lower(module, of, env, below.child())?;
+            if !matches!(of, Held::Context) {
+                return self.refuse_named(module, span, Reason::WholeContextRead, named);
+            }
+            if !self.own_id_readable {
+                return self.refuse_named(module, span, Reason::OwnIdRead, named);
+            }
+            // The move's own record's id, typed as an id of its own type, as the kernel hands it. A make's id is text
+            // until it is typed, so a make takes its text by `format`.
+            return Ok(Some(Held::Value(self.node(
+                module,
+                span,
+                Ir::OwnId,
+                Shape::Plain,
+                &[],
+            )?)));
+        }
+        if named == "sender" {
+            let [of] = arguments else {
+                return self.refuse_named(module, span, Reason::WrongArgumentCount, named);
+            };
+            let of = self.lower(module, of, env, below.child())?;
+            if !matches!(of, Held::Context) {
+                return self.refuse_named(module, span, Reason::WholeContextRead, named);
+            }
+            // The record whose message the move takes, as an id the move can answer to, which the kernel hands it. The
+            // loader says where a move may read it: only where a message caused the move (decision 191 (j)).
+            return Ok(Some(Held::Value(self.node(
+                module,
+                span,
+                Ir::Sender,
+                Shape::Plain,
+                &[],
+            )?)));
+        }
         if named == "agent_kind_is" {
             let [of, kind] = arguments else {
                 return self.refuse_named(module, span, Reason::WrongArgumentCount, named);
@@ -1413,6 +1508,8 @@ impl<'p, 'a> Lowering<'p, 'a> {
             "as_text" | "require" | "rule" | "rule_proved" | "step_rule" | "leads_to" | "leads_to_by" => {
                 self.refuse_named(module, span, Reason::NotLiteral, named)
             }
+            // A make reads it as its whole `id`, before anything lowers that id, so here it stands for no value.
+            "minted_id" => self.refuse_named(module, span, Reason::MintedIdOutsideAMake, named),
             _ => Ok(None),
         }
     }

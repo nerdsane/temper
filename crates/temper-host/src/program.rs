@@ -8,11 +8,11 @@
 
 use core::future::Future;
 
-use temper_kernel::grants::FollowedGrants;
 use temper_kernel::platform::CLUSTER_LOG;
 use temper_kernel::scope::{InputError, RunningScope};
 use temper_kernel::start::{OperatorConfig, StartReport};
 
+use crate::grants::FollowedGrants;
 use crate::start::{StartWork, Starting};
 
 /// What a node's program needs of the node it runs on, as it starts. What each listing, ask and wait is while under way

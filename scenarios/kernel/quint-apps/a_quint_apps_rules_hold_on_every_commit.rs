@@ -39,19 +39,19 @@ fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), 
         ("note".to_owned(), Value::Text("fragile".into())),
         ("insured".to_owned(), Value::Bool(false)),
     ];
-    let book = scripted(PARCEL, "book", booked, "script-book");
+    let book = scripted(PARCEL, "Parcel", "book", booked, "script-book");
     let reply = ask(sim, run, seed, &book)?;
     committed(sim, seed, "book", &reply)?;
 
-    let weigh = scripted(PARCEL, "reweigh", number("weight", -1), "script-weigh");
+    let weigh = scripted(PARCEL, "Parcel", "reweigh", number("weight", -1), "script-weigh");
     let reply = ask(sim, run, seed, &weigh)?;
     must_be_broken(sim, seed, &reply, "weight_is_positive")?;
 
-    let raise = scripted(PARCEL, "revise", number("attempts", 3), "script-raise");
+    let raise = scripted(PARCEL, "Parcel", "revise", number("attempts", 3), "script-raise");
     let reply = ask(sim, run, seed, &raise)?;
     committed(sim, seed, "a higher count of attempts", &reply)?;
 
-    let lower = scripted(PARCEL, "revise", number("attempts", 1), "script-lower");
+    let lower = scripted(PARCEL, "Parcel", "revise", number("attempts", 1), "script-lower");
     let reply = ask(sim, run, seed, &lower)?;
     must_be_broken(sim, seed, &reply, "attempts_never_fall")?;
     Ok(())

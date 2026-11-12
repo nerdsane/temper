@@ -15,13 +15,13 @@ use std::task::{Context, Poll, Waker};
 use temper_egress::client::Client;
 use temper_egress::door::EgressDoor;
 use temper_egress::effects::{DoorCall, DoorCalling};
+use temper_host::grants::FollowedGrants;
 use temper_host::node_task::{AskFailed, Asking, NodeSeam, OutsideWork, Running, Waiting};
 use temper_host::program::{self, ProgramSeam};
 use temper_io::listen::Ready;
 use temper_ir::kinds::door::Door;
 use temper_ir::limits::Milliseconds;
 use temper_ir::values::{Name, Value};
-use temper_kernel::grants::FollowedGrants;
 use temper_kernel::module_call::ModuleEnded;
 use temper_kernel::platform::CLUSTER_LOG;
 use temper_kernel::scope::{InputError, RunningScope, ScopedMap, mint_running};
@@ -159,6 +159,8 @@ pub(crate) struct Reach<'a> {
     pub(crate) world: &'a crate::outside::Outside,
     pub(crate) apps: &'a [(String, Vec<Door>)],
     pub(crate) modules: &'a Arc<HeldModules>,
+    /// The names this cluster's API answers under, as the node's operator gave them, which its doors refuse.
+    pub(crate) api_names: &'a [String],
 }
 
 /// Every node's outside work in a run.
@@ -207,14 +209,15 @@ impl NodesWork {
                 runs: vec![],
             }));
             // Each app's seam reaches that app's doors alone, as a real node's does. Its calls share one door, where serve
-            // builds one for each call.
+            // builds one for each call. Each refuses the cluster's own API, by the names its operator gave (S-DOOR-07).
+            let refused: Vec<&str> = reach.api_names.iter().map(String::as_str).collect();
             let seams = reach.apps.iter().map(|(prefix, doors)| {
                 let client = Client::over(Box::new(reach.world.clone()));
                 let seam = Seam {
                     node,
                     modules: Arc::clone(reach.modules),
                     desk: Arc::clone(&desk),
-                    door: Arc::new(EgressDoor::new(client, doors, &[])),
+                    door: Arc::new(EgressDoor::new(client, doors, &refused)),
                 };
                 (prefix.clone(), seam)
             });

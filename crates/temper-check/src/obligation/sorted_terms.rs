@@ -1544,7 +1544,15 @@ impl ValueSide for OnSortedTerms<'_> {
             InputSource::Server(ServerSource::Principal) => self.principal(),
             InputSource::Server(ServerSource::ActingFor) => self.acting_for(),
             InputSource::Caller | InputSource::Server(ServerSource::StoredBytes) => {
-                let name = word_with(&word_with("i_", &action.name), key);
+                // A name another type declares a move of too is said with its type, under a prefix of its own, so no two
+                // moves' inputs share a constant and an app whose move names are its own asks what it asked (decision
+                // 191 (o); DST findings 197).
+                let named = if self.app.shares_move_name(action) {
+                    word_with(&word_with("iq_", &action.record), &action.name)
+                } else {
+                    word_with("i_", &action.name)
+                };
+                let name = word_with(&named, key);
                 self.given(&name, &[], &declared.ty, DepthLeft::of(RECURSION))
             }
         }
@@ -1562,6 +1570,12 @@ impl ValueSide for OnSortedTerms<'_> {
     fn acting_for(&mut self) -> Step<Term> {
         let sort = self.sort_of(&Type::User, DepthLeft::of(RECURSION))?;
         Ok(Term::Written(self.applied("k_acting_for", &[], &sort)))
+    }
+
+    /// The record whose message the move takes: an id, of whatever type sent it, as every id is one sort here.
+    fn sender(&mut self) -> Step<Term> {
+        let sort = self.id_sort();
+        Ok(Term::Written(self.applied("k_sender", &[], &sort)))
     }
 
     fn caused_by(&mut self, cause: Cause) -> Step<Term> {
@@ -1916,11 +1930,6 @@ impl ValueSide for OnSortedTerms<'_> {
 
     fn id_of(&mut self, _record: &Name, id: &Term) -> Step<Term> {
         Ok(id.clone())
-    }
-
-    /// A made record's id goes only into a follow-on, which no question reads.
-    fn made_id(&mut self, _record: &Name, _text: &Term) -> Step<Term> {
-        Ok(Term::Unknown)
     }
 
     fn person_of(&mut self, principal: &Term) -> Step<Term> {

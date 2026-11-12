@@ -1,11 +1,3 @@
-//! What the checks of C-03 and C-04 share: the workspace's crates, and what `scan` drops or does not
-//! say about a file's tokens.
-//!
-//! `structure/app_input.rs` and `structure/limits.rs` are each a program of its own, which its script
-//! builds alone, so neither is a module of `temper-v2`. They share the tool's own scanner and JSON
-//! reader through this file. Exit 1 means a rule is broken; exit 2 means the check could not run. Both
-//! fail the gate, but only exit 1 catches a plant.
-
 use std::fs;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -21,12 +13,9 @@ pub mod toml;
 use json::Json;
 use source::{Scan, source_files};
 
-/// A file's tokens with no literal among them: these rules read the code around a literal, and
-/// `string_literals` reads the literal.
 pub fn scan(text: &str) -> Scan {
     let is_literal = |token: &String| {
         let unprefixed = token.trim_start_matches(['b', 'c', 'r']);
-        // A `#` after a prefix opens a raw string. On its own, it opens an attribute.
         let is_raw = unprefixed.starts_with('#') && unprefixed.len() < token.len();
         unprefixed.starts_with(['"', '\'']) || is_raw
     };
@@ -37,18 +26,15 @@ pub fn scan(text: &str) -> Scan {
 
 pub type Result<T> = std::result::Result<T, String>;
 
-/// A workspace crate, as `checks/crates.txt` classes it.
 pub struct Crate {
     pub name: String,
     pub dir: PathBuf,
-    /// The packages it links, past those only its tests or its build use.
     pub dependencies: Vec<String>,
     class: Option<String>,
     may: Vec<String>,
 }
 
 impl Crate {
-    /// A crate that file does not list counts as the kernel, so a new one is not a way past the rules.
     pub fn is_kernel(&self) -> bool {
         !matches!(self.class.as_deref(), Some("harness" | "tool"))
     }
@@ -127,8 +113,6 @@ fn run(command: &mut Command, what: &str) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
-/// The files of a directory as path and tokens. Every file counts, whatever its name, since a macro's
-/// input or `include!` can bring it in.
 pub fn scans(root: &Path, dir: &Path) -> Vec<(String, Scan)> {
     let mut found = Vec::new();
     for path in source_files(dir, root) {
@@ -140,7 +124,6 @@ pub fn scans(root: &Path, dir: &Path) -> Vec<(String, Scan)> {
     found
 }
 
-/// Reports each broken rule, and ends with the exit code that says what happened.
 pub fn finish(check: &str, outcome: Result<Vec<String>>) -> ExitCode {
     match outcome {
         Ok(broken) if broken.is_empty() => {
@@ -160,18 +143,13 @@ pub fn finish(check: &str, outcome: Result<Vec<String>>) -> ExitCode {
     }
 }
 
-// ---- constant items ----
-
-/// One `const` or `static` item with a value.
 pub struct Item {
     pub keyword: usize,
     pub name_at: usize,
     pub name: String,
     pub ty: Range<usize>,
     pub init: Range<usize>,
-    /// Past its closing `;`.
     pub end: usize,
-    /// How many braces it sits inside.
     pub depth: usize,
 }
 
@@ -189,8 +167,6 @@ pub fn constant_items(tokens: &[String]) -> Vec<Item> {
     items
 }
 
-/// Which tokens sit in a `const _` item. What one asserts holds when the build runs, and no input ever
-/// reaches it, so it is how a relation SPEC states between two limits fails the build.
 pub fn build_time_checks(tokens: &[String]) -> Vec<bool> {
     let mut marked = vec![false; tokens.len()];
     for item in constant_items(tokens).iter().filter(|item| item.name == "_") {
@@ -234,7 +210,6 @@ fn constant_item(tokens: &[String], keyword: usize, depth: usize) -> Option<Item
     })
 }
 
-/// The `=` that ends a constant's type. A const generic, or a constant with no value, has none.
 fn end_of_type(tokens: &[String], start: usize) -> Option<usize> {
     let mut inner = 0;
     for i in start..tokens.len() {
@@ -250,7 +225,6 @@ fn end_of_type(tokens: &[String], start: usize) -> Option<usize> {
     None
 }
 
-/// The bracket that closes the one at `open`.
 pub fn closer(tokens: &[String], open: usize) -> Option<usize> {
     let mut depth = 0;
     for (i, token) in tokens.iter().enumerate().skip(open) {
@@ -268,9 +242,6 @@ pub fn closer(tokens: &[String], open: usize) -> Option<usize> {
     None
 }
 
-// ---- numbers ----
-
-/// A number's value. A number too big to read, or a float's exponent, counts as big.
 pub fn number(token: &str) -> Option<u128> {
     if !token.starts_with(|c: char| c.is_ascii_digit()) {
         return None;
@@ -289,18 +260,12 @@ pub fn number(token: &str) -> Option<u128> {
     Some(u128::from_str_radix(&digits[..end], radix).unwrap_or(u128::MAX))
 }
 
-// ---- string literals ----
-
-/// A string in the source, which `scan` drops so that it can't fake a token. Some rules need to read
-/// what one says.
 pub struct Literal {
-    /// Where its opening quote is, as a count of chars.
     at: usize,
     pub text: String,
 }
 
 impl Literal {
-    /// How many tokens `scan` gives before this literal, which is the index of what follows it.
     pub fn tokens_before(&self, source: &str) -> usize {
         let before: String = source.chars().take(self.at).collect();
         scan(&before).tokens.len()
@@ -380,7 +345,6 @@ fn closing_quote(chars: &[char], start: usize) -> usize {
     i.min(chars.len())
 }
 
-/// Past a char literal, or past just the quote of a lifetime.
 fn past_quote(chars: &[char], start: usize) -> usize {
     if chars.get(start + 1) == Some(&'\\') {
         let close = (start + 2..chars.len()).find(|&j| chars[j] == '\'');
