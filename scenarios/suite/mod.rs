@@ -4,6 +4,7 @@ use crate::{Ending, Entry};
 
 pub mod apps;
 mod audit;
+mod grants_wait;
 mod inv_door;
 mod inv_durable;
 mod inv_grants;
@@ -40,6 +41,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_stale_permit_after_a_commit_moves_the_log_on",
         run: schedules::a_stale_permit_after_a_commit_moves_the_log_on,
+    },
+    Entry {
+        name: "a_start_waits_for_its_apps_grants",
+        run: grants_wait::a_start_waits_for_its_apps_grants,
     },
 ];
 
