@@ -4108,9 +4108,9 @@ pub fn declared_wait(timer: &Timer) -> Option<&Value> {
         TimerWhen::Wait { after } | TimerWhen::WhileIn { after, .. } => match after {
             Expr::Literal(value) => Some(value),
             Expr::Bound { .. }
-            | Expr::This { .. }
-            | Expr::OwnId { .. }
-            | Expr::Sender { .. }
+            | Expr::This
+            | Expr::OwnId
+            | Expr::Sender
             | Expr::Table { .. }
             | Expr::NextTable { .. }
             | Expr::Input { .. }
