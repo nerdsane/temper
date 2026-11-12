@@ -1,5 +1,5 @@
 check: 40-core-build
-line: building for x86_64-unknown-none: can't find crate for `std`
+line: could not compile `links-std`
 why: a core crate gains a dependency that links std.
 
 diff --git a/crates/links-std/Cargo.toml b/crates/links-std/Cargo.toml

@@ -1,5 +1,5 @@
 check: 41-crate-graph
-line: io-shim is a path crate at
+line: models/io-shim, neither in the workspace nor the pinned runtime
 why: a kernel crate links a path crate under models/, which no check classifies or scans.
 
 diff --git a/crates/temper-bundle/Cargo.toml b/crates/temper-bundle/Cargo.toml

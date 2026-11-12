@@ -1,5 +1,5 @@
 check: 41-crate-graph
-line: anything is a path crate at
+line: vendor/anything, neither in the workspace nor the pinned runtime
 why: a kernel crate links a crate under vendor/ that is not the pinned runtime.
 
 diff --git a/crates/temper-bundle/Cargo.toml b/crates/temper-bundle/Cargo.toml
