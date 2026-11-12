@@ -1,4 +1,3 @@
-
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -686,7 +685,6 @@ fn string_as_name(text: &[char]) -> String {
     format!(" {kind}{} ", words(&text).join("_"))
 }
 
-
 struct Package {
     name: String,
     dir: PathBuf,
@@ -801,7 +799,6 @@ fn linked_from<'a>(packages: &'a HashMap<String, Package>, start: &'a str) -> Ve
 fn is_an_issuer(crate_name: &str) -> bool {
     words(crate_name).iter().any(|word| ISSUERS.contains(&word.as_str()))
 }
-
 
 fn words(name: &str) -> Vec<String> {
     let chars: Vec<char> = name.chars().collect();

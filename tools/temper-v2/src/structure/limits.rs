@@ -1,4 +1,3 @@
-
 use std::collections::BTreeSet;
 use std::fs;
 use std::ops::Range;
@@ -256,7 +255,6 @@ fn code_of(language: &str, comment: &str, text: &str) -> String {
     code
 }
 
-
 struct Entry {
     name: String,
     unit: String,
@@ -429,7 +427,6 @@ fn resource_words(resource: &str) -> BTreeSet<String> {
 fn one_thing(one: &BTreeSet<String>, other: &BTreeSet<String>) -> bool {
     !one.is_empty() && !other.is_empty() && (one.is_subset(other) || other.is_subset(one))
 }
-
 
 fn bare_constants(tokens: &[String], names: &BTreeSet<&str>) -> Vec<String> {
     let mut found = Vec::new();

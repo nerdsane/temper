@@ -1,4 +1,3 @@
-
 #[path = "json.rs"]
 mod json;
 #[path = "source.rs"]
@@ -73,7 +72,6 @@ fn main() -> ExitCode {
         }
     }
 }
-
 
 fn largest_future() -> Result<bool> {
     let crates = crates_in_the_build()?;
@@ -275,7 +273,6 @@ fn crate_of(path: &str) -> &str {
         word
     }
 }
-
 
 fn lines_and_packages() -> Result<bool> {
     let root = env::current_dir().map_err(|e| e.to_string())?;

@@ -1,4 +1,3 @@
-
 use std::fs;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -144,7 +143,6 @@ pub fn finish(check: &str, outcome: Result<Vec<String>>) -> ExitCode {
     }
 }
 
-
 pub struct Item {
     pub keyword: usize,
     pub name_at: usize,
@@ -244,7 +242,6 @@ pub fn closer(tokens: &[String], open: usize) -> Option<usize> {
     None
 }
 
-
 pub fn number(token: &str) -> Option<u128> {
     if !token.starts_with(|c: char| c.is_ascii_digit()) {
         return None;
@@ -262,7 +259,6 @@ pub fn number(token: &str) -> Option<u128> {
     }
     Some(u128::from_str_radix(&digits[..end], radix).unwrap_or(u128::MAX))
 }
-
 
 pub struct Literal {
     at: usize,

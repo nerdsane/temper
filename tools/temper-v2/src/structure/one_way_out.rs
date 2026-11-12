@@ -1,4 +1,3 @@
-
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::Path;
@@ -239,7 +238,6 @@ fn no_unchecked_tls(tokens: &[String]) -> Vec<String> {
     }
 }
 
-
 fn names_no_other_client(tokens: &[String], clients: &[String]) -> Vec<String> {
     let named = clients
         .iter()
@@ -314,7 +312,6 @@ fn no_client_below_the_door(graph: &Json, clients: &[String]) -> Vec<String> {
         })
         .collect()
 }
-
 
 fn no_way_to_a_socket(file: &str, tokens: &[String]) -> Vec<String> {
     let mut found = BTreeSet::new();
@@ -498,7 +495,6 @@ fn one_target_type(file: &str, tokens: &[String]) -> Vec<String> {
     Vec::new()
 }
 
-
 fn words_of(name: &str) -> Vec<String> {
     let mut words: Vec<String> = Vec::new();
     let mut previous_was_lower = false;
@@ -605,7 +601,6 @@ fn no_network_program(source: &str) -> Vec<String> {
         })
         .collect()
 }
-
 
 fn tokens_of(root: &Path, file: &str, broken: &mut Vec<String>) -> Vec<String> {
     match fs::read(root.join(file)) {
@@ -951,7 +946,6 @@ fn held_word_for_word(client: &[String], held: &[String]) -> Vec<String> {
     }
     broken
 }
-
 
 fn the_bucket_client(root: &Path) -> Vec<String> {
     let mut broken = Vec::new();

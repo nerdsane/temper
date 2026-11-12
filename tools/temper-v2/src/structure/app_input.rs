@@ -1,4 +1,3 @@
-
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -258,7 +257,6 @@ fn read_sources<'a>(root: &Path, kernel: &[&'a Crate]) -> Result<Vec<(&'a Crate,
     Ok(sources)
 }
 
-
 fn manifest_rules(root: &Path) -> Result<Vec<String>> {
     let path = root.join("Cargo.toml");
     let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -324,7 +322,6 @@ fn clippy_refusals(root: &Path, kernel: &[&Crate]) -> Result<Vec<String>> {
     }
     Ok(found.into_iter().collect())
 }
-
 
 fn crashes(scanned: &Scan) -> Vec<String> {
     let tokens = &scanned.tokens;
@@ -635,7 +632,6 @@ fn reads_as_query(text: &str) -> bool {
         || is_policy
         || POLICY_AND_ODATA_TEXT.iter().any(|piece| lower.contains(piece))
 }
-
 
 fn compile_to_mir(root: &Path, kernel: &[&Crate]) -> Result<Vec<(String, PathBuf)>> {
     let mut build = Command::new("cargo");
