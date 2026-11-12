@@ -158,22 +158,23 @@ fn names_a_record(text: &str) -> bool {
     })
 }
 
-/// Whether this line's code names one of the fields with lines left free: the pinned tools by their field's name
-/// anywhere, a basis's bounds by a field access, or, in a file that names a record, any `bounds`; or reads a sheet by a
-/// field access (`.sheet`, not `.sheet_for`).
+/// Whether this line's code names one of the two fields with lines left free: the pinned tools by their field's name
+/// anywhere, a basis's bounds by a field access, or, in a file that names a record, any `bounds`.
 fn names_a_free_field(line: &str, in_a_record_file: bool) -> bool {
     let code = code_of(line);
     let squeezed: String = code.chars().filter(|c| !c.is_whitespace()).collect();
-    let reads_a_sheet = squeezed.match_indices(".sheet").any(|(at, word)| {
+    names(code, "pinned_tools") || squeezed.contains("basis.bounds") || (in_a_record_file && names(code, "bounds"))
+}
+
+/// Whether this line's code reads a record's sheet by a field access (`.sheet`, not `.sheet_for`).
+fn reads_a_sheet(line: &str) -> bool {
+    let squeezed: String = code_of(line).chars().filter(|c| !c.is_whitespace()).collect();
+    squeezed.match_indices(".sheet").any(|(at, word)| {
         squeezed[at + word.len()..]
             .chars()
             .next()
             .is_none_or(|c| !(c.is_alphanumeric() || c == '_'))
-    });
-    names(code, "pinned_tools")
-        || squeezed.contains("basis.bounds")
-        || (in_a_record_file && names(code, "bounds"))
-        || reads_a_sheet
+    })
 }
 
 /// Each place a production crate names a field left free, but in the record's own declaration, reader and writer.
@@ -193,18 +194,23 @@ fn reads_of_free_fields(root: &Path) -> std::io::Result<Vec<String>> {
             let relative = file.strip_prefix(root).unwrap_or(&file).to_string_lossy().into_owned();
             let allowed: Vec<(usize, usize)> = if relative == RECORD_FILE {
                 RECORD_FNS.iter().filter_map(|opening| span_of(&text, opening)).collect()
-            } else if relative == SHEET_READER.0 {
-                span_of(&text, SHEET_READER.1).into_iter().collect()
             } else {
                 Vec::new()
+            };
+            // The one function that hands a sheet over whole may read it, and nothing else free here.
+            let sheet_allowed: Vec<(usize, usize)> = if relative == SHEET_READER.0 {
+                span_of(&text, SHEET_READER.1).into_iter().chain(allowed.iter().copied()).collect()
+            } else {
+                allowed.clone()
             };
             let in_a_record_file = names_a_record(&text);
             let mut at = 0;
             for line in text.split_inclusive('\n') {
                 let declared = relative == RECORD_FILE
                     && ["pub pinned_tools:", "pub bounds:"].iter().any(|field| line.trim_start().starts_with(field));
-                let in_its_own = allowed.iter().any(|(start, end)| *start <= at && at <= *end);
-                if names_a_free_field(line, in_a_record_file) && !declared && !in_its_own {
+                let within = |spans: &[(usize, usize)]| spans.iter().any(|(start, end)| *start <= at && at <= *end);
+                let named = names_a_free_field(line, in_a_record_file) && !declared && !within(&allowed);
+                if named || (reads_a_sheet(line) && !within(&sheet_allowed)) {
                     found.push(format!("{relative}: {}", line.trim()));
                 }
                 at += line.len();
