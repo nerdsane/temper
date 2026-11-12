@@ -112,3 +112,11 @@ scenario=a_status_stays_typed_under_faults seed=16 commit=1c1127e28ec5a294b084f2
 scenario=a_status_stays_typed_under_faults seed=17 commit=1c1127e28ec5a294b084f2284192f63ec63f3cc5 assertion=the app notes should have gone through, and was answered 503 {"code":"unavailable"}
 scenario=a_status_stays_typed_under_faults seed=18 commit=1c1127e28ec5a294b084f2284192f63ec63f3cc5 assertion=the app beside should have gone through, and was answered 503 {"code":"unavailable"}
 scenario=a_status_stays_typed_under_faults seed=19 commit=1c1127e28ec5a294b084f2284192f63ec63f3cc5 assertion=a binding, under the platform's credential should have gone through, and was answered 503 {"code":"unavailable"}
+
+## Frozen reds of owners out, step 3b and C1 (decision 191 (l), (p) B1, C1 and D; owners-kernel, about 10:21 pm, 11 Nov)
+
+Run by `temper-v2 dst all --seeds 1` on ws-8 at work/kernel-owners-door 8adef4fcd and at main's code 41ae3bb30 (main 6f1cf1040 with only checks/44-vault-runs and docs/first-run/vault.qnt taken from the joint branch). Under decision 191 (p) D they are recorded as frozen reds and their files are not edited. Owner: none to fix (frozen); D deletes them once the suite covers S-POLICY-09, S-LOG-11 and S-EVOLVE-01.
+
+Red on main already and red another way at the tip, main's words then the tip's, each cut at 120 characters:
+
+- `a_status_says_what_each_app_stands_as` seeds 5,8,9,12,14: main "elsewhere, just made, whose control actor took its first owner should read ready, and reads {"version":"a5f42031904deac3"; tip "ann taking her own ownership of notes, which she made should be refused 422 last_owner, and was answered 403 {"code":"no". Why: an ownership grant, an owner the control actor names, or the last-owner rule: step 3b takes owners out of the kernel (decision 191 (l)), so no app gives an ownership grant (Grantable::Ownership stays only as dead vocabulary, the lead's (b)) and no owner is named or kept.

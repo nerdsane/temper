@@ -802,3 +802,11 @@ Each turns red on its body's nested "slot":"None", which the one form refuses. R
 - `a_wrong_value_moves_nothing` seed 1: "a write with every key of its type should have gone through, and got 400 {"code":"bad_input","why":"InputRefusal { key: \"place\", reason: WrongType }"". Seeds 0,2 are red on main the same way.
 
 Owner: none to fix (frozen). D deletes them once the suite covers S-IR-06. checks/49-ir-vocabulary holds the one form in their place (its rows from c884870ac).
+
+## Frozen reds of owners out, step 3b and C1 (decision 191 (l), (p) B1, C1 and D; owners-kernel, about 10:21 pm, 11 Nov)
+
+Run by `temper-v2 dst all --seeds 1` on ws-8 at work/kernel-owners-door 8adef4fcd and at main's code 41ae3bb30 (main 6f1cf1040 with only checks/44-vault-runs and docs/first-run/vault.qnt taken from the joint branch). Under decision 191 (p) D they are recorded as frozen reds and their files are not edited. Owner: none to fix (frozen); D deletes them once the suite covers S-POLICY-09, S-LOG-11 and S-EVOLVE-01.
+
+Red at the tip and green at main's code, in the tip's words, cut at 200 characters:
+
+- `a_repeat_is_read_as_it_was_sent` seeds 9,11: "the app's control actor names no owner". Why: an ownership grant, an owner the control actor names, or the last-owner rule: step 3b takes owners out of the kernel (decision 191 (l)), so no app gives an ownership grant (Grantable::Ownership stays only as dead vocabulary, the lead's (b)) and no owner is named or kept.

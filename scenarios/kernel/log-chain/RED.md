@@ -26,3 +26,12 @@ scenario=a_head_in_an_answer_is_the_logs seed=0 commit=fdeb9747fe303298b95750387
 scenario=a_head_in_an_answer_is_the_logs seed=1 commit=fdeb9747fe303298b95750387729f672255a247c assertion=transition 225: node 2: one's log came to BrokenAt(0)
 scenario=a_head_in_an_answer_is_the_logs seed=2 commit=fdeb9747fe303298b95750387729f672255a247c assertion=transition 243: node 3: two's log came to BrokenAt(0)
 scenario=a_head_in_an_answer_is_the_logs seed=3 commit=fdeb9747fe303298b95750387729f672255a247c assertion=transition 410: node 3: two's log came to BrokenAt(0)
+
+## Frozen reds of owners out, step 3b and C1 (decision 191 (l), (p) B1, C1 and D; owners-kernel, about 10:21 pm, 11 Nov)
+
+Run by `temper-v2 dst all --seeds 1` on ws-8 at work/kernel-owners-door 8adef4fcd and at main's code 41ae3bb30 (main 6f1cf1040 with only checks/44-vault-runs and docs/first-run/vault.qnt taken from the joint branch). Under decision 191 (p) D they are recorded as frozen reds and their files are not edited. Owner: none to fix (frozen); D deletes them once the suite covers S-POLICY-09, S-LOG-11 and S-EVOLVE-01.
+
+Red on main already and red another way at the tip, main's words then the tip's, each cut at 120 characters:
+
+- `a_head_in_an_answer_is_the_logs` seeds 0,1,2,3: main "transition 4428: too little was answered to say anything: Reached { receipts: 0, repeats: 0, reads: 0, ranges: 21, walks"; tip "transition 815: a range of three refused its owner". Why: a range of an actor's commits is the part AppCommits, which since step 3b only whom the app's policy names may read (S-LOG-07); an owner is no one the kernel knows.
+- `the_chain_stays_whole_across_restarts` seeds 0,1,2,3,36: main "transition 17390: no holder came up on a log a caller had a head of: Reached { receipts: 0, repeats: 0, reads: 0, ranges"; tip "transition 815: a range of three refused its owner". Why: a range of an actor's commits is the part AppCommits, which since step 3b only whom the app's policy names may read (S-LOG-07); an owner is no one the kernel knows.

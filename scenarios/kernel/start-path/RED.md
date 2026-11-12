@@ -408,3 +408,11 @@ Each line says what it said and why, as far as that is known:
 - `a_stored_bundle_that_reads_serves_beside_one_that_does_not` seeds 1,2: "app 63 stands as Starting, and should stand as Failed { why:". Cause: under faults in waits (F: reproduce and triage).
 - `no_later_start_adds_a_move` seeds 1,2: "node paused". Cause: a script step on a node a fault in a wait took down or stalled (A1/D: send now refuses; apply still steps) (seeds 1); under faults in waits (F: reproduce and triage) (seeds 2).
 - `the_door_answers_under_the_apps_own_bundle` seeds 2: "Hold is a first move of t00000000000000000000000000000003-a0". Cause: under faults in waits (F: reproduce and triage).
+
+## Frozen reds of owners out, step 3b and C1 (decision 191 (l), (p) B1, C1 and D; owners-kernel, about 10:21 pm, 11 Nov)
+
+Run by `temper-v2 dst all --seeds 1` on ws-8 at work/kernel-owners-door 8adef4fcd and at main's code 41ae3bb30 (main 6f1cf1040 with only checks/44-vault-runs and docs/first-run/vault.qnt taken from the joint branch). Under decision 191 (p) D they are recorded as frozen reds and their files are not edited. Owner: none to fix (frozen); D deletes them once the suite covers S-POLICY-09, S-LOG-11 and S-EVOLVE-01.
+
+Red on main already and red another way at the tip, main's words then the tip's, each cut at 120 characters:
+
+- `a_read_of_no_control_actor_claims_nothing` seeds 0,1: main "transition 167: t00000000000000000000000000000003-a00000000000000000000000000000029-control was asked through the door a"; tip "transition 162: a first move of t00000000000000000000000000000003-a00000000000000000000000000000029-control was told Ref". Why: the app has no maker (the world proposes on an app no create-app made), so B1 gives no one its first bundle, and the policy of the bundle the node was started with, which permits no one to propose, decides (decision 191 (p) B1, S-POLICY-09).
