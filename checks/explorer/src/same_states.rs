@@ -101,12 +101,12 @@ fn one_app<A: SmallApp>(small: A, name: &str, log: &mut Log, tally: &mut (u64, u
             let mut moves = Vec::new();
             offered_moves(&on, instance, &state, &mut moves);
             for one_move in &moves {
-                let AppMove::Request { action, record, input } = one_move else {
+                let AppMove::Request { set, action, record, input } = one_move else {
                     continue;
                 };
-                if on.step.refused_at_its_source(&state, action, record) {
+                if on.step.refused_at_its_source(&state, (set, action), record) {
                     tally.0 += 1;
-                    wrong_refusals += u64::from(!on.step.step_refuses(&state, action, record, input));
+                    wrong_refusals += u64::from(!on.step.step_refuses(&state, (set, action), record, input));
                 } else {
                     tally.1 += 1;
                 }

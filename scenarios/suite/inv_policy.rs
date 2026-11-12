@@ -946,9 +946,13 @@ fn is_an_app_actor(actor: &str) -> bool {
     matches!(mint_running(actor), Ok(RunningScope::Actor(handle)) if handle.scope().actor().as_str() != CONTROL_ACTOR)
 }
 
-/// The record type this action moves, as the app declares it.
+/// The record type a commit's action moves, as the app declares it. An action is named by its record type and its name,
+/// and a commit row names its action alone (S-IR-05, S-COMMIT-03's readings of decision 191 (o)), so this is the one type
+/// that declares a move of that name; a name no type declares, or two do, names none here.
 fn record_of(app: &App, action: &Name) -> Option<String> {
-    app.action(action).map(|declared| declared.record.as_str().to_owned())
+    let mut declaring = app.actions.iter().filter(|declared| declared.name == *action);
+    let first = declaring.next()?;
+    declaring.next().is_none().then(|| first.record.as_str().to_owned())
 }
 
 /// Each record of an actor, by its type and id, with its fields as its log last wrote them.
@@ -1291,8 +1295,13 @@ fn judge_heard(seen: &dyn Sees, bundles: &[Bundle], heard: &Heard, floor: usize)
     };
     let who = request.principal.kind();
     let action = request.action.as_str();
-    // A move of no action the app declares is refused before any policy (UndeclaredAction), and names none.
-    let Some(record) = record_of(&bundle.app, &request.action) else {
+    // A move of no action the app declares is refused before any policy (UndeclaredAction), and names none. A request
+    // names its action by its set and its name (S-IR-05).
+    let Some(record) = bundle
+        .app
+        .action(&request.set, &request.action)
+        .map(|declared| declared.record.as_str().to_owned())
+    else {
         return Ok(());
     };
     // Each roles its caller may have held and each state its record may have stood in as it was decided, read only

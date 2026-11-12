@@ -116,6 +116,19 @@ fn read_follow_on(reader: &mut Evaluator<'_>, planned: &Planned<TermId>) -> Resu
             paths: paths.clone(),
             if_missing: *if_missing,
         },
+        Planned::MakeMinted {
+            record,
+            action,
+            input,
+            paths,
+            if_missing,
+        } => Planned::MakeMinted {
+            record: record.clone(),
+            action: action.clone(),
+            input: read_all(reader, input)?,
+            paths: paths.clone(),
+            if_missing: *if_missing,
+        },
         Planned::Grant {
             gives,
             holder,
@@ -181,7 +194,8 @@ fn values_handed(
 
 /// Reads the formula on a move's values: its conditions in order, then what it leaves. A run over terms keeps every
 /// follow-on that happens only on a condition, with that condition beside it, so each whose condition is false on
-/// these values is left out, as the step over values leaves it out.
+/// these values is left out, as the step over values leaves it out; each arming and cancel the step works out for a
+/// timer on a status is on a condition of its own, after those of the declared follow-ons.
 fn read_on_values(
     over_terms: &OverTerms,
     action: &Action,
@@ -224,6 +238,13 @@ fn read_on_values(
             follow_ons.push(read_follow_on(&mut reader, planned)?);
         }
     }
+    // What the step leaves of a timer on a status follows what the action declares, each plan on its own condition.
+    for planned in &moved.status_timers {
+        let condition = conditions.next().ok_or(NotRead::NoAnswer)?;
+        if reader.holds(*condition)? {
+            follow_ons.push(read_follow_on(&mut reader, planned)?);
+        }
+    }
     if conditions.next().is_some() {
         return Err(NotRead::NoAnswer);
     }
@@ -258,7 +279,7 @@ fn compare_handed(
     over_values: &StepOutcome,
 ) -> Result<(), Disagreement> {
     let app = table.app();
-    let read = match app.action(&one.action) {
+    let read = match app.action(&one.set, &one.action) {
         // No action, no step to run: both readings refuse it.
         None => None,
         Some(action) => {
@@ -284,7 +305,7 @@ fn compare_handed(
             applied_over_values: false,
         }),
         (Some((next, follow_ons)), StepOutcome::Applied(moved)) => {
-            let action = app.action(&one.action).ok_or(Disagreement::NoAnswer)?;
+            let action = app.action(&one.set, &one.action).ok_or(Disagreement::NoAnswer)?;
             let over_values = moved.next_records().tables_for_group(app, &action.record);
             for (record, table) in &next {
                 if over_values.get(record) != Some(table) {
@@ -326,7 +347,7 @@ pub fn replay_moves(table: &TransitionTable, moves: &[Move]) -> Result<Vec<Repla
             StepOutcome::Applied(moved) => {
                 let fields = table
                     .app()
-                    .action(&one.action)
+                    .action(&one.set, &one.action)
                     .and_then(|action| moved.next_records().record(&action.record, &one.record));
                 let fields = fields.ok_or(Defect::DoesNotReplay {
                     move_number: u64::try_from(replayed.len()).unwrap_or(u64::MAX),

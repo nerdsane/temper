@@ -267,8 +267,14 @@ enum Stage {
 
 /// What asks a platform log for what the door reads, as the platform, under no key since a read commits nothing.
 pub fn platform_read(action: PlatformAction, input: Vec<(String, Value)>) -> Option<Vec<u8>> {
+    platform_asks(0, action, input)
+}
+
+/// What the platform asks of a platform log under this key: a read, or a change of an app its control actor decided,
+/// which the platform carries there (C1).
+pub fn platform_asks(key: u64, action: PlatformAction, input: Vec<(String, Value)>) -> Option<Vec<u8>> {
     let asked = PlatformRequest {
-        key: 0,
+        key,
         action,
         input,
         principal: platform_principal().ok()?,
@@ -292,7 +298,7 @@ fn asking(log: &str, body: Option<Vec<u8>>, reading: Reading, stage: Stage) -> V
 /// Whether a served policy holds a permit for this kind of caller on this action. No kind holds one by being
 /// that kind, the platform included (S-AUTH-03), so a statement says so or nothing does. A statement by group,
 /// role or owner is read when the move is, from the grants of whoever this is. The platform holds no grant.
-fn holds_permit(served: &Policy, caller: &Principal, action: &Name) -> bool {
+fn holds_permit(served: &Policy, caller: &Principal, (set, action): (&Name, &Name)) -> bool {
     let kind = caller.kind();
     served.statements.iter().any(|statement| {
         let covers_kind = match &statement.who {
@@ -302,7 +308,7 @@ fn holds_permit(served: &Policy, caller: &Principal, action: &Name) -> bool {
             Who::Group(_) | Who::Role(_) | Who::Owners => !matches!(kind, CallerKind::Platform | CallerKind::App),
         };
         let covers_action = match &statement.what {
-            What::Moves { actions, .. } => actions.iter().any(|named| named.0 == *action),
+            What::Moves { record, actions } => record.0 == *set && actions.iter().any(|named| named.0 == *action),
             What::Reads { .. } | What::ReadsOfApp(_) | What::ChangesOfApp(_) => false,
         };
         statement.decision == Decision::Permit && covers_kind && covers_action
@@ -312,6 +318,8 @@ fn holds_permit(served: &Policy, caller: &Principal, action: &Name) -> bool {
 /// A move as the request gave it, before the door says who runs it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AskedMove {
+    /// The record type whose action it asks (S-IR-05).
+    pub set: Name,
     pub action: Name,
     pub record: OpaqueId,
     pub input: Vec<(String, Value)>,
@@ -705,7 +713,13 @@ impl CallerDoor {
     #[must_use]
     pub fn ask_of_subject(&self, caller: &VerifiedCaller, subject: &str) -> Option<Vec<u8>> {
         let person = caller.identity.as_ref()?;
-        let first = self.id_of_person(person.tenant, (&person.issuer, subject.as_bytes()), 0)?;
+        self.ask_of_subject_in(person.tenant, &person.issuer, subject)
+    }
+
+    /// The same, for the platform, of a person this tenant's issuer knows by this subject.
+    #[must_use]
+    pub fn ask_of_subject_in(&self, tenant: TenantId, issuer: &str, subject: &str) -> Option<Vec<u8>> {
+        let first = self.id_of_person(tenant, (issuer, subject.as_bytes()), 0)?;
         platform_read(
             PlatformAction::ReadStanding,
             alloc::vec![(String::from(field::USER), Value::User(first))],
@@ -715,13 +729,24 @@ impl CallerDoor {
     /// The id that subject goes by now, from what the tenant's log said to [`Self::ask_of_subject`].
     #[must_use]
     pub fn id_of_subject(&self, caller: &VerifiedCaller, subject: &str, reply: &PlatformReply) -> Option<OpaqueId> {
+        let person = caller.identity.as_ref()?;
+        self.id_of_subject_in(person.tenant, &person.issuer, subject, reply)
+    }
+
+    /// The same, from what the tenant's log said to [`Self::ask_of_subject_in`].
+    #[must_use]
+    pub fn id_of_subject_in(
+        &self,
+        tenant: TenantId,
+        issuer: &str,
+        subject: &str,
+        reply: &PlatformReply,
+    ) -> Option<OpaqueId> {
         let PlatformReply::Found { fact, .. } = reply else {
             return None;
         };
-        let person = caller.identity.as_ref()?;
         let erasures = field_in(fact, field::ERASURES).and_then(|count| a_position(count).ok());
-        let at = (&*person.issuer, subject.as_bytes());
-        self.id_of_person(person.tenant, at, erasures.unwrap_or(0))
+        self.id_of_person(tenant, (issuer, subject.as_bytes()), erasures.unwrap_or(0))
     }
 
     /// The move a verified caller's request makes: who it runs as comes from the verification alone, never from
@@ -736,10 +761,11 @@ impl CallerDoor {
         if TenantsNamed::of(arrival).name_another_than(caller.acts_in) {
             return Err(CallerRefusal::NamesAnotherTenant);
         }
-        if !holds_permit(served, &caller.principal, &asked.action) {
+        if !holds_permit(served, &caller.principal, (&asked.set, &asked.action)) {
             return Err(CallerRefusal::NoPermitForKind);
         }
         Ok(MoveRequest {
+            set: asked.set,
             action: asked.action,
             record: asked.record,
             input: asked.input,

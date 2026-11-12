@@ -2,10 +2,10 @@ check: 44-serve-runs
 why: C-15: the serving program answers a move wrongly: what the policy door or a caller's tenant refused comes out as 200, so a caller is told a move stood that never did.
 
 diff --git a/crates/temper-api/src/shell.rs b/crates/temper-api/src/shell.rs
-index 0b30322e2..f2b118163 100644
+index 1febb5e56..1b4ec9d68 100644
 --- a/crates/temper-api/src/shell.rs
 +++ b/crates/temper-api/src/shell.rs
-@@ -76,7 +76,12 @@ pub fn answer(api: &Api, node: &impl ShellsNode, request: &ApiRequest) -> ApiAns
+@@ -89,7 +89,12 @@ pub fn answer(api: &Api, node: &impl ShellsNode, request: &ApiRequest) -> ApiAns
      let mut turn = api.begin(request, node.now_ms(), &node.nonce());
      loop {
          match turn {
@@ -16,6 +16,6 @@ index 0b30322e2..f2b118163 100644
 +                }
 +                return answer;
 +            }
-             Turn::Ask(asking) => {
-                 if asking.wait_ms > 0 {
-                     node.wait_ms(asking.wait_ms);
+             Turn::Ask(asking) if asking.of_the_node() == Some(NodeAsk::Reports) => {
+                 turn = match node.reports(&asking.status_apps()) {
+                     Some(reports) => api.reported(asking, &reports, node.now_ms()),

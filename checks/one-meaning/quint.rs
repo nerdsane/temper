@@ -378,8 +378,14 @@ fn rows_in_quint(
 /// The action a wrapper's move names: its own name, or for a first move on an absent id, that with `_first` after it.
 fn action_taken<'a>(app: &'a App, taken: &str) -> Option<&'a Action> {
     let named = taken.strip_prefix("do_")?;
-    app.action(&name(named))
-        .or_else(|| app.action(&name(named.strip_suffix("_first")?)))
+    let declared = |called: Name| app.action(type_declaring(app, &called)?, &called);
+    declared(name(named)).or_else(|| declared(name(named.strip_suffix("_first")?)))
+}
+
+/// The record type that declares an action of this name. A wrapper's move names no type, and each app here loaded
+/// when an action was named by its name alone, so one type declares each name.
+fn type_declaring<'a>(app: &'a App, called: &Name) -> Option<&'a Name> {
+    app.actions.iter().find(|action| action.name == *called).map(|action| &action.record)
 }
 
 /// Does this action compute what Quint's stubs can't, the library's format or a cron's next time? What those give stays
@@ -472,6 +478,7 @@ pub fn replay_trace(
             return Some(());
         };
         let one = Move {
+            set: action.record.clone(),
             action: action.name.clone(),
             record: id.clone(),
             input,

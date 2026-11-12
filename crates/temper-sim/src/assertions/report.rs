@@ -224,6 +224,7 @@ fn an_app_of_one_note() -> App {
 /// ([`the_notes_actor`]), and a move on any other note there is refused (S-COMMIT-04).
 fn a_move(id: &str, number: u64) -> Vec<u8> {
     let request = MoveRequest {
+        set: name("Note"),
         action: name("Write"),
         record: OpaqueId::new(id.to_owned()),
         input: Vec::new(),

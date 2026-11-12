@@ -1,10 +1,3 @@
-//! Compiles a module for an engine no node runs, so `checks/49-module-load` can show what a node does with one. No
-//! admission runs this.
-//!
-//! ```text
-//! compile-for-another-engine pin|no-fuel <module> <artefact>
-//! ```
-
 use std::process::ExitCode;
 use std::{env, fs};
 

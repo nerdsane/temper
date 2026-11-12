@@ -76,7 +76,7 @@ pub enum Step {
     Arm(Who),
     Fire,
     Revoke,
-    /// Another owner removes this owner, as `../grants` lets a current owner do.
+    /// Another holder of the role takes this one's, as a version's statements may let a holder do (S-POLICY-09).
     RevokeOwner,
     /// A grant taken back is given again.
     GiveBack(Who),

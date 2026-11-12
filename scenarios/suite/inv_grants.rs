@@ -6,47 +6,77 @@
 //! [`WINDOW_MS`]: `GRANTS_ASK_AGAIN` and twice `ALLOWED_CLOCK_SKEW`, inv_door's window, pinned in
 //! checks/dst-guards/numbers.txt. So here: a change the client heard committed reaches every move sent more than
 //! `WINDOW_MS` after that, on any node, and every move sent after it on the holder; and no move answered before a
-//! change was asked for is decided under it.
+//! change was asked for is decided under it. This file is the one owner of that promise, the refused moves' half among
+//! it (inv_door's refusal side, which judged those, is retired).
 //!
 //! What an observer sees of it: each move the one client heard decided by the policy (`Applied`, its first receipt
-//! `Replayed`, or `Refused` with `PolicyRefused`) and each app's control log as nodes serve it. A move is judged at the
-//! first look that sees it answered, against the states of its app's control log its deciding node may have decided it
-//! under:
+//! `Replayed`, or `Refused` with `PolicyRefused`) and each app's control log as nodes serve it. A move is taken up at
+//! the first look that sees it answered, and judged against the states of its app's control log its deciding node may
+//! have decided it under:
 //! - from the shortest prefix holding every change of that log the client heard committed before the move was sent, by
 //!   more than [`WINDOW_MS`] off the holder: a change answered then was committed no later, and the move was decided no
 //!   earlier. Decided on the holder means: the answering node held both the move's actor and the app's control actor at
 //!   every look from the first that saw the ask to the one that saw it answered, so it decided the move and held the
 //!   control log all the while. Anything else, a repeat's receipt among them, is judged as decided off the holder;
-//! - to the log's end as served at that look, by the holder then on the holder, or else by the node holding the control
-//!   actor now. The one client asks one thing at a time, so a move answered before a change was asked for was decided
-//!   before it was committed, and that change is not in the log yet when the move's answer is first seen.
+//! - to the last state before the first commit of that log made under a key the client first asked after the move
+//!   ended, which came after the move was decided, as the log is served when the move is judged: by the holder on the
+//!   holder, or else by the node holding the control actor then. A key asked again from before the move, as the quiet
+//!   phase asks, proves nothing either way; a change under such a key that landed late, or one the kernel made under no
+//!   caller's key, may still count, since no observer can order it.
 //!
 //! The move holds if the real door, asked as its machine asks it, says what the client heard under some state in that
-//! range: lets it through for an applied move or its receipt, refuses it for a refused one. It is asked by production's
+//! range: lets it through for an applied move, its receipt, or a move refused only after the policy let it through (by
+//! its step, or by a child or key another record holds, or claims it needs, which production's `decide` reaches only
+//! once its first ask of the policy permits), and refuses it for one the policy refused. It is asked by production's
 //! own code through inv_door's `Asked`: `move_of` of the request the client sent, `asked_first` before its step on the
 //! record as its actor's log stood at the position the reply names, and where that lets it through, the step and each
-//! write's `PolicyRequest::for_write` through `through_the_door`, under `grants_in` of the prefix. A repeat's receipt
-//! (`Replayed`) is judged as its first commit is: that commit came of some ask under the same key, sent no earlier than
-//! the client's first ask under it (quiet.rs asks the storm's unanswered asks again under their own keys), and decided
-//! before this answer, on a node no observer can name, so off the holder. The refused half judges again what inv_door's
-//! refusal side judges; the applied half is this file's own, a grant taken away that stops letting moves through within
-//! the window, and one given that lets nothing through before it was committed.
+//! write's `PolicyRequest::for_write` through `through_the_door`, under `grants_in` of the prefix, at the clock with no
+//! skew at the look that first saw its answer. A repeat's receipt (`Replayed`) is judged as its first commit is: that
+//! commit came of some ask under the same key, sent no earlier than the client's first ask under it (quiet.rs asks the
+//! storm's unanswered asks again under their own keys), and decided before this answer, on a node no observer can name,
+//! so off the holder.
 //!
-//! What it takes up and can't judge, it counts (`Reached::unjudged`) rather than passes over: a move whose app or reply
-//! doesn't read, one whose actor's log holds a record other than the move's own (a guard's read of it is the kernel's
-//! own, as for inv_door), one whose logs as served lack what its reply names, one whose control log as served is
-//! shorter than the changes the client heard committed before it was sent (that log is behind, and a state the move was
-//! decided under may be missing from it), and one whose log the node that should serve it doesn't, or serves through a
-//! read that failed for the storm's own disk fault there (`Observed::log`). A log no node holds at the look is read
-//! from no node's copy: unjudged if the bucket holds any of its changes, since the copies up may be short of what the
-//! holder that went had, and empty if it holds none, as an app's whose control actor never committed. It takes up no
-//! ask whose body is no move (a read), no other refusal, and no ask with no answer: none of them is a decision of the
-//! policy's that an observer sees. Nothing yet asks a floor of what it judged at a run's end, which the storm's phases
-//! have no hook for.
+//! A log a look can't read is put off, never skipped (decision 191 (n)). A move is kept, and judged again at every
+//! later look, while a log it needs: doesn't read, whatever failed, or lies on a disk a fault changed where it lay; is
+//! shown and short of what the move needs (a control log shorter than the changes the client heard committed before it,
+//! or the holder's copy of its actor's log short of the position its reply names); or is shown by no node (none holds
+//! the actor while the bucket holds some of its log, or the one that holds it shows no log of it now, as while a
+//! handler has its database open). Its actor's log is read from the node that decided it, where that is known, or else
+//! the one holding it now, and from no other node's copy, which a replaced holder's never-confirmed commit can make
+//! differ at the same position. The run's end (`at_the_end`) judges once more, and a move still kept then breaks this,
+//! but for the one class below. A read that fails on a lock a handler's panic poisoned breaks it at once. A control log
+//! no node holds and the bucket holds none of is empty, as an app's whose control actor never committed.
+//!
+//! It fails closed (the lead's ruling, 11 November): a move it takes up and can never judge breaks it. Each of these
+//! signals something wrong: a reply that doesn't read as a move's, an actor in no scope, an actor of no app the storm
+//! loaded, no look having seen when it was sent, a request of which production's `move_of` makes no move, a write in a
+//! form this file doesn't judge (a conditional move, or one with claims granted), or a control actor's request sent to
+//! an actor that is no app's control actor. One more breaks though it can be right: an actor's log holding a record
+//! other than the move's own, as an entity group's children share their parent's actor (a guard's read of another
+//! record is the kernel's own, as for inv_door); the storm's apps make none, and an app with child records joins the
+//! storm only with a way to judge them here. The classes it leaves out, and why:
+//! - an ask with no answer: nothing was heard of a decision, so there is nothing to hold to the door;
+//! - a move that stopped before its key was looked up (`BeforeItsKey`: its node hadn't heard its app's grants, held no
+//!   bundle, or couldn't read the log; DST-FINDINGS 185): it decided nothing;
+//! - a read, a page of a record's history, or an ask about a move (`Asks::of` reads it as changing nothing): this file
+//!   judges moves, and a read's decision under the grants is the read door's; no invariant judges that yet, a gap;
+//! - a request a control actor was asked: a give or a take is decided under the grants at that log's own position
+//!   (S-POLICY-09), which the holder's rule here could judge, and doesn't yet, a gap; the storm asks none;
+//! - a move to a platform actor, outside any app (the cluster's own log): no app's control log holds grants over it;
+//! - a move refused for any other reason (an undeclared action, an invalid id, bad input, a record not there, a
+//!   dispatch's transient failure, an engine error, no key, a key in conflict, a record moved): each may come before
+//!   the policy decides (`policy_first`), or of no decision of it, and the reply doesn't say which, so what the policy
+//!   said is not known. Every reason production has is placed, as refused by the policy, let through by it, or this,
+//!   with no catch-all (`by_the_policy`), so a reason production adds doesn't compile until it is placed;
+//! - at the run's end, a move first taken up at the end look or the one before it, whose logs no node shows then, and
+//!   which no look found failed to read or shown short: a log no node shows is no failed read, and no later look comes
+//!   to read it (the schedules end right after their last ask, with no quiet phase).
+//!
+//! Nothing yet asks a floor of what it judged.
 //!
 //! It names no SPEC promise in `covers` yet: the storm's apps read no grant and give or take none, so every state of a
 //! control log answers alike and nothing here can fail on the window (run/unit-notes/dst-pathologies.md, rows FR-1 and
-//! FR-2 for the storm). Its plant, a grants change not followed (`FollowedGrants::heard` adopting only a life's first
+//! FR-2 for the storm). Its plant, a grants change not followed (`AdoptedGrants::heard` adopting only a life's first
 //! answer, run/logs/feat-rework/a-grants-change-not-followed.patch), waits outside plants/ until the storm gives and
 //! takes grants. Once it does, expect reds from open cases of DST-FINDINGS 181 and 179 too, true ones against SPEC's
 //! words: a move decided by its actor's holder, whose grants only requests that come in at its own door refresh; an ask
@@ -55,19 +85,20 @@
 //! has confirmed no commit of it in this life, which asks only on 181's 10 s (179's case 6).
 //!
 //! Known gaps, beside inv_door's own (its fold of a log, `now` taken at the look): a change whose ask was never
-//! answered, committed and adopted by the deciding node, and not yet in the log its holder at the look serves (a holder
-//! that took it over and has not restored it yet, or lost it with its disk), is judged as if it never was; and a log a
-//! node serves is read as it stands at the look, so a change written again otherwise after such a loss is judged by
-//! what was written later.
+//! answered, committed and adopted by the deciding node, and not yet in the log its holder serves when the move is
+//! judged (a holder that took it over and has not restored it yet, or lost it with its disk), is judged as if it never
+//! was; and a change written again otherwise after such a loss is judged by what was written later.
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
 use super::inv_door::{Asked, WINDOW_MS, heard_committed};
-use super::invariant::{Broken, Heard, Invariant, Observed, SpecId};
+use super::invariant::{Broken, Heard, Invariant, LogUnread, Observed, Sees, Snapshot, SpecId};
 
-use temper_kernel::commit::{CommitRecord, MoveReply, MoveRequest, RefusedFor};
-use temper_kernel::control::{CONTROL_ACTOR, grants_in};
+use temper_kernel::asks::Asks;
+use temper_kernel::commit::{CommitKey, CommitRecord, MoveReply, MoveRequest, RefusedFor};
+use temper_kernel::control::{CONTROL_ACTOR, ControlRequest, grants_in};
 use temper_kernel::grants::AdoptedGrants;
+use temper_kernel::platform::CLUSTER_LOG;
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_sim::Event;
 
@@ -79,12 +110,11 @@ pub const fn covers() -> &'static [SpecId] {
 /// The actors each node held at one look, by their runtime names.
 type HeldAt = BTreeMap<u64, BTreeSet<String>>;
 
-/// How many moves a look judged, by what the client heard of each, and how many it took up and could not judge.
+/// How many moves were judged, by what the client heard of each.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Reached {
-    pub applied: u64,
+    pub permitted: u64,
     pub refused: u64,
-    pub unjudged: u64,
 }
 
 /// What this keeps between looks, each by the clock with no skew.
@@ -102,6 +132,12 @@ struct Watched {
     steady: Vec<Option<Steady>>,
     /// The time of the last look.
     last: Option<u64>,
+    /// How many looks there have been.
+    looks: u64,
+    /// Each move taken up and not yet judged: why not, at the last look that tried, and whether any look found a read
+    /// it needs failed (a failed read is put off, never skipped: it breaks this at the run's end, however the log
+    /// shows).
+    pending: Vec<(Decided, Wait)>,
     judged: Reached,
 }
 
@@ -160,10 +196,50 @@ impl Invariant for GrantsReachInTime {
         covers()
     }
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
-        let broken = |what: String| Broken {
+        self.look(seen).map_err(|what| self.broken(what))
+    }
+    fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
+        self.look(seen).map_err(|what| self.broken(what))?;
+        let watched = self
+            .watched
+            .lock()
+            .map_err(|_| self.broken("a check before this one panicked".to_owned()))?;
+        // What no node shows at the run's end, of a move first taken up at the end look or the one before, which no
+        // look found failed to read or shown short, is the one class left unjudged here: no later look comes for it.
+        let kept: Vec<&(Decided, Wait)> = watched
+            .pending
+            .iter()
+            .filter(|(decided, wait)| {
+                let late = decided.taken_at.saturating_add(1) >= watched.looks;
+                wait.stuck || wait.kind != Unread::NotShown || !late
+            })
+            .collect();
+        match kept.first() {
+            Some((decided, wait)) => Err(self.broken(format!(
+                "{} answered by node {} ({} by {:?}) was never judged before the run's end: {} ({} move(s) unjudged \
+                 in all)",
+                decided.actor,
+                decided.node,
+                decided.request.action.as_str(),
+                decided.request.principal,
+                wait.why,
+                kept.len(),
+            ))),
+            None => Ok(()),
+        }
+    }
+}
+
+impl GrantsReachInTime {
+    fn broken(&self, what: String) -> Broken {
+        Broken {
             invariant: self.name(),
             what,
-        };
+        }
+    }
+
+    /// One look: each move the client heard since the last, and each one kept, judged where it can be.
+    fn look(&self, seen: &dyn Sees) -> Result<(), String> {
         let now = seen.wall_ms();
         let holding: HeldAt = seen
             .nodes()
@@ -173,7 +249,8 @@ impl Invariant for GrantsReachInTime {
         let mut watched = self
             .watched
             .lock()
-            .map_err(|_| broken("a check before this one panicked".to_owned()))?;
+            .map_err(|_| "a check before this one panicked".to_owned())?;
+        watched.looks = watched.looks.saturating_add(1);
         // Before the first look nothing is known of when anything was sent.
         let before = watched.last.unwrap_or_default();
         let heard = seen.heard();
@@ -183,6 +260,10 @@ impl Invariant for GrantsReachInTime {
         while watched.steady.len() < heard.len() {
             watched.steady.push(None);
         }
+        let mut asked: Vec<(Decided, bool)> = std::mem::take(&mut watched.pending)
+            .into_iter()
+            .map(|(decided, wait)| (decided, wait.stuck))
+            .collect();
         for at in watched.looked..heard.len() {
             watched.ended_by.push(now);
             // It was answered before this look, and decided before that.
@@ -190,21 +271,32 @@ impl Invariant for GrantsReachInTime {
                 let steady = Steady::now(&holding, &one.actor, Some(so_far));
                 watched.steady[at] = Some(steady);
             }
-            let judged = match heard.get(at).map(|one| taken_up(at, one)) {
-                None | Some(TakenUp::No) => continue,
-                Some(TakenUp::Unread) => None,
-                Some(TakenUp::Yes(decided)) => judge(seen, &decided, &holding, &watched)
-                    .map_err(broken)?
-                    .then_some(decided.applied),
-            };
-            let count = match judged {
-                Some(true) => &mut watched.judged.applied,
-                Some(false) => &mut watched.judged.refused,
-                None => &mut watched.judged.unjudged,
-            };
-            *count = count.saturating_add(1);
+            let steady = watched.steady.get(at).cloned().flatten().unwrap_or_default();
+            if let Some(one) = heard.get(at)
+                && let TakenUp::Yes(decided) = taken_up((at, now), one, heard, &steady)?
+            {
+                let mut decided = *decided;
+                decided.taken_at = watched.looks;
+                asked.push((decided, false));
+            }
         }
         watched.looked = heard.len();
+        for (decided, stuck_before) in asked {
+            match judge(seen, &decided, &holding, &watched)? {
+                Verdict::Holds => {
+                    let count = if decided.permitted {
+                        &mut watched.judged.permitted
+                    } else {
+                        &mut watched.judged.refused
+                    };
+                    *count = count.saturating_add(1);
+                }
+                Verdict::NotYet(kind, why) => {
+                    let stuck = stuck_before || kind != Unread::NotShown;
+                    watched.pending.push((decided, Wait { why, kind, stuck }));
+                }
+            }
+        }
         // The ask going on now, if one is, was sent after the last look, and who holds what is kept for it.
         if let Some(going) = seen.sent().get(heard.len()) {
             if watched.sent_after.len() == heard.len() {
@@ -222,176 +314,403 @@ impl Invariant for GrantsReachInTime {
     }
 }
 
-/// A move its client heard decided by the policy, as it heard it.
-struct Decided<'a> {
+/// Which states of the control log a move is judged under.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Rule {
+    /// Decided on the control actor's holder: under every change heard committed before it was sent.
+    OnTheHolder,
+    /// Decided anywhere else: under every change heard committed more than [`WINDOW_MS`] before it was sent.
+    Elsewhere,
+}
+
+/// A move its client heard decided by the policy, as it heard it, kept as plain data until it is judged.
+#[derive(Clone, Debug)]
+struct Decided {
     /// Its place among the client's asks.
     at: usize,
+    /// The place of the client's first ask under its key: its own, but for a receipt.
+    first: usize,
     /// The node that answered it.
     node: u64,
-    actor: &'a str,
+    actor: String,
     request: MoveRequest,
     /// The last position of the actor's log it was decided on, if the log held any.
     decided_on: Option<u64>,
-    /// Let through and committed (applied, or a repeat's first receipt), or refused by the policy.
-    applied: bool,
-    /// A repeat's first receipt, whose commit came of some ask under the same key.
-    replayed: bool,
+    /// Let through by the policy (applied, a repeat's first receipt, or refused after the policy let it through, by its
+    /// step or what came after it), or refused by the policy.
+    permitted: bool,
+    /// The answering node held the move's actor at every look of its ask, so its log there is the one the move was
+    /// decided on.
+    decided_here: bool,
+    rule: Rule,
+    /// The clock with no skew at the look that first saw its answer, which its move is asked at.
+    now_ms: u64,
+    /// The look that took it up, counted from the run's first.
+    taken_at: u64,
 }
 
-/// What this file makes of one finished ask.
-enum TakenUp<'a> {
+/// What a look makes of one finished ask.
+enum TakenUp {
     /// A move the policy decided, to judge.
-    Yes(Box<Decided<'a>>),
-    /// Answered as a move, but its reply doesn't read.
-    Unread,
-    /// No decision of the policy's an observer sees: an ask with no answer, a read, or a refusal for another cause.
+    Yes(Box<Decided>),
+    /// One of the classes the doc above leaves out.
     No,
 }
 
-/// This ask, if it is a move its client heard committed, or refused by the policy.
-fn taken_up(at: usize, heard: &Heard) -> TakenUp<'_> {
+/// This ask, if it is a move its client heard committed, or refused by the policy, with the rule its ask's looks put it
+/// under; `Err` where it is a move this can never judge.
+fn taken_up((at, now_ms): (usize, u64), heard: &Heard, all: &[Heard], steady: &Steady) -> Result<TakenUp, String> {
     let Some(Event::Answered { node, reply, .. }) = &heard.ended else {
-        return TakenUp::No;
+        return Ok(TakenUp::No);
     };
+    let never = |why: &str| {
+        format!(
+            "{} answered by node {node}: {why}, so it can never be judged",
+            heard.actor
+        )
+    };
+    if Asks::of(&heard.body) == Asks::Nothing {
+        return Ok(TakenUp::No);
+    }
+    if ControlRequest::from_bytes(&heard.body).is_ok() {
+        if control_of(&heard.actor).as_deref() == Some(heard.actor.as_str()) {
+            return Ok(TakenUp::No);
+        }
+        return Err(never(
+            "it is a control actor's request, sent to an actor that is no app's control actor",
+        ));
+    }
+    match mint_running(&heard.actor) {
+        Ok(RunningScope::Actor(_)) => {}
+        Ok(RunningScope::PlatformLog(_)) => return Ok(TakenUp::No),
+        // The cluster's own log, a platform actor outside any app, which the doc above leaves out by name: its name
+        // names no tenant, so `mint_running` reads no scope in it.
+        Err(_) if heard.actor == CLUSTER_LOG => return Ok(TakenUp::No),
+        Err(_) => return Err(never("its actor is in no scope")),
+    }
     let Ok(request) = MoveRequest::from_bytes(&heard.body) else {
-        return TakenUp::No;
+        return Err(never("it is a write in a form this file doesn't judge"));
     };
     let Ok(said) = MoveReply::reflecting(reply) else {
-        return TakenUp::Unread;
+        return Err(never("its reply doesn't read as a move's"));
     };
-    let (applied, replayed, decided_on) = match said {
+    let (permitted, replayed, decided_on) = match said {
         (MoveReply::Applied { position }, _) => (true, false, position.checked_sub(1)),
         (MoveReply::Replayed { position }, _) => (true, true, position.checked_sub(1)),
-        (
-            MoveReply::Refused {
-                reason: RefusedFor::PolicyRefused,
-            },
-            decided_on,
-        ) => (false, false, decided_on),
-        // A move that stopped before its key was looked up decided nothing.
-        (MoveReply::Refused { .. } | MoveReply::BeforeItsKey { .. }, _) => return TakenUp::No,
+        (MoveReply::Refused { reason }, decided_on) => match by_the_policy(&reason) {
+            ByThePolicy::Refused => (false, false, decided_on),
+            ByThePolicy::LetThrough => (true, false, decided_on),
+            ByThePolicy::NotKnown => return Ok(TakenUp::No),
+        },
+        // A move that stopped before its key was looked up decided nothing (DST-FINDINGS 185).
+        (MoveReply::BeforeItsKey { .. }, _) => return Ok(TakenUp::No),
     };
-    TakenUp::Yes(Box::new(Decided {
+    // A receipt's commit came of some ask under its key, sent no earlier than the client's first under it.
+    let first = if replayed {
+        let under_it = |one: &Heard| {
+            one.actor == heard.actor && MoveRequest::from_bytes(&one.body).is_ok_and(|asked| asked.key == request.key)
+        };
+        let earliest = all.iter().position(under_it);
+        earliest.unwrap_or(at).min(at)
+    } else {
+        at
+    };
+    let decided_here = !replayed && steady.actor.contains(node);
+    let rule = if decided_here && steady.both.contains(node) {
+        Rule::OnTheHolder
+    } else {
+        Rule::Elsewhere
+    };
+    Ok(TakenUp::Yes(Box::new(Decided {
         at,
+        first,
         node: *node,
-        actor: &heard.actor,
+        actor: heard.actor.clone(),
         request,
         decided_on,
-        applied,
-        replayed,
-    }))
+        permitted,
+        decided_here,
+        rule,
+        now_ms,
+        taken_at: 0,
+    })))
 }
 
-/// This node's log of this actor as it serves it, its commits only: `None` if it holds none, or its read failed for the
-/// storm's own disk fault there (`Observed::log`).
-fn served(seen: &Observed<'_>, node: u64, actor: &str) -> Result<Option<Vec<CommitRecord>>, String> {
-    let log = seen.log(node, actor)?;
-    Ok(log.map(|log| log.into_iter().map(|(_, commit)| commit).collect()))
+/// What a refusal for this reason says of the policy's decision. Every reason is named, with no catch-all, so one
+/// production adds can't pass unjudged: it doesn't compile until it is placed here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ByThePolicy {
+    /// The policy refused it.
+    Refused,
+    /// Refused only after the policy let it through: production's `decide` asks the policy first (`policy_first`), and
+    /// these come only of the step after it (the record's status, a guard, a record that exists or doesn't, a child, a
+    /// rule, an effect, a step that could not run) or of what follows a step the door let through (a child held by
+    /// another actor, a key another record holds, claims the move needs).
+    LetThrough,
+    /// Not known: it may come before the policy decides, or of no decision of it.
+    NotKnown,
 }
 
-/// This actor's log as the node holding it now serves it, or with none holding it, empty if the bucket holds none of its
-/// changes: `None` if the holder's read gives none, or no node holds a log the bucket does, since a copy another node
-/// serves may be short of it.
-fn held_log(seen: &Observed<'_>, held_now: &HeldAt, actor: &str) -> Result<Option<Vec<CommitRecord>>, String> {
+fn by_the_policy(reason: &RefusedFor) -> ByThePolicy {
+    match reason {
+        RefusedFor::PolicyRefused => ByThePolicy::Refused,
+        RefusedFor::RecordExists
+        | RefusedFor::WrongStatus
+        | RefusedFor::Guard { .. }
+        | RefusedFor::NoSuchChild { .. }
+        | RefusedFor::ChildExists { .. }
+        | RefusedFor::RuleBroken { .. }
+        | RefusedFor::RuleUnreadable { .. }
+        | RefusedFor::EffectCannotApply { .. }
+        | RefusedFor::CouldNotRun { .. }
+        | RefusedFor::ChildOfAnother { .. }
+        | RefusedFor::KeyHeld { .. }
+        | RefusedFor::NeedsClaims { .. } => ByThePolicy::LetThrough,
+        RefusedFor::UndeclaredAction
+        | RefusedFor::InvalidId
+        | RefusedFor::BadInput { .. }
+        | RefusedFor::NoSuchRecord
+        | RefusedFor::DispatchTransient
+        | RefusedFor::EngineError { .. }
+        | RefusedFor::NoKey
+        | RefusedFor::KeyConflict
+        | RefusedFor::RecordMoved => ByThePolicy::NotKnown,
+    }
+}
+
+/// Why a move waits for a later look.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Unread {
+    /// A read it needs failed, or lies on a disk a fault changed where it lay.
+    Failed,
+    /// A log it needs is shown, and short of what the move needs: behind what the client heard committed, or of the
+    /// position the reply names.
+    Behind,
+    /// No node shows a log it needs: none holds the actor, or the one that does shows no log of it now, as while a
+    /// handler has its database open.
+    NotShown,
+}
+
+/// What a kept move waits on.
+#[derive(Clone, Debug)]
+struct Wait {
+    why: String,
+    kind: Unread,
+    /// A look found a read it needs failed, or a log it needs shown and short.
+    stuck: bool,
+}
+
+/// What one look can say of one move.
+enum Verdict {
+    /// The door says what the client heard under one of the states it may have been decided under.
+    Holds,
+    /// What it needs can't be read now, or isn't served as far as it needs: a later look judges it again.
+    NotYet(Unread, String),
+}
+
+/// A log as a look reads it: its commits, or why a later look must read it again; `Err` where the read breaks this.
+type Read = Result<Result<Vec<CommitRecord>, (Unread, String)>, String>;
+
+/// This node's log of this actor as it serves it, its commits only, or why not now: the read failed or the log lies on
+/// a disk a fault changed, or the node shows none; `Err` where the read failed on a lock a handler's panic poisoned, or
+/// a row doesn't decode.
+fn served(seen: &dyn Sees, node: u64, actor: &str) -> Read {
+    if seen.disk_damaged(node) {
+        let why = format!("{actor} on node {node}: a fault changed that node's disk where it lay");
+        return Ok(Err((Unread::Failed, why)));
+    }
+    let rows = match seen.log_rows(node, actor) {
+        Ok(Some(rows)) => rows,
+        Ok(None) => {
+            let why = format!("{actor} on node {node}: that node shows no log of it now");
+            return Ok(Err((Unread::NotShown, why)));
+        }
+        Err(LogUnread::Poisoned(why)) => return Err(why),
+        Err(LogUnread::Failed(why)) => return Ok(Err((Unread::Failed, why))),
+    };
+    let mut log = vec![];
+    for (_, row) in rows {
+        let commit = CommitRecord::from_row(&row)
+            .map_err(|why| format!("{actor} on node {node}: a row of its log does not read: {why:?}"))?;
+        log.push(commit);
+    }
+    Ok(Ok(log))
+}
+
+/// This actor's log as the node holding it now serves it, or with none holding it, empty if the bucket holds none of
+/// its changes, or why not now: the node holding it shows none, or the bucket holds some of a log no node holds, since
+/// a copy another node serves may be short of it.
+fn held_log(seen: &dyn Sees, held_now: &HeldAt, actor: &str) -> Read {
     if let Some((&node, _)) = held_now.iter().find(|(_, actors)| actors.contains(actor)) {
         return served(seen, node, actor);
     }
-    Ok(seen.bucket_files(actor).is_empty().then(Vec::new))
+    if seen.stored(actor) {
+        let why = format!("{actor}: no node holds it, and the bucket holds some of its log");
+        return Ok(Err((Unread::NotShown, why)));
+    }
+    Ok(Ok(vec![]))
 }
 
-/// Whether the move was judged, `false` if it couldn't be; `Err` says what broke.
-fn judge(seen: &Observed<'_>, decided: &Decided<'_>, held_now: &HeldAt, watched: &Watched) -> Result<bool, String> {
-    let Ok(RunningScope::Actor(actor)) = mint_running(decided.actor) else {
-        return Ok(false);
-    };
-    let (Some(app), Some(control)) = (seen.app_served(decided.actor), control_of(decided.actor)) else {
-        return Ok(false);
-    };
-    // A receipt's commit came of some ask under its key, sent no earlier than the client's first under it.
-    let first = if decided.replayed {
-        let key = decided.request.key.as_str();
-        let under_it = |one: &Heard| {
-            one.actor == decided.actor && MoveRequest::from_bytes(&one.body).is_ok_and(|asked| asked.key == key)
+/// The move's actor's log through the last position it was decided on, from the node that decided it, where that is
+/// known, or else the one holding it now: no other node's copy, which a replaced holder's never-confirmed commit can
+/// make differ at that position. Why not now, where neither serves it that far.
+fn record_log(seen: &dyn Sees, decided: &Decided, held_now: &HeldAt, last: u64) -> Read {
+    let mut nodes: Vec<u64> = vec![];
+    if decided.decided_here {
+        nodes.push(decided.node);
+    }
+    nodes.extend(holders(held_now, &decided.actor));
+    let mut looked = BTreeSet::new();
+    let mut unread: Option<(Unread, String)> = None;
+    for node in nodes.into_iter().filter(|node| looked.insert(*node)) {
+        let unread_here = match served(seen, node, &decided.actor)? {
+            Ok(log) if log.iter().any(|commit| commit.position == last) => {
+                return Ok(Ok(log.into_iter().filter(|commit| commit.position <= last).collect()));
+            }
+            Ok(_) => {
+                let why = format!(
+                    "{}'s log on node {node} doesn't reach position {last}, which its reply names",
+                    decided.actor
+                );
+                (Unread::Behind, why)
+            }
+            Err(why) => why,
         };
-        let earliest = seen.heard().iter().position(under_it);
-        earliest.unwrap_or(decided.at).min(decided.at)
-    } else {
-        decided.at
+        // A failed read outranks a short log, which outranks a log not shown, in what the move is kept for.
+        let rank = |kind: Unread| match kind {
+            Unread::Failed => 2,
+            Unread::Behind => 1,
+            Unread::NotShown => 0,
+        };
+        if unread
+            .as_ref()
+            .is_none_or(|(kind, _)| rank(unread_here.0) > rank(*kind))
+        {
+            unread = Some(unread_here);
+        }
+    }
+    let why = format!(
+        "no node that decided or holds {} shows its log as far as position {last}, which its reply names",
+        decided.actor
+    );
+    Ok(Err(unread.unwrap_or((Unread::NotShown, why))))
+}
+
+/// The key a client's ask was sent under, if it is a move or a control request that commits under one.
+fn key_of(body: &[u8]) -> Option<String> {
+    if let Ok(request) = MoveRequest::from_bytes(body) {
+        return Some(request.key);
+    }
+    let asked = ControlRequest::from_bytes(body).ok()?;
+    asked.callers_key().map(str::to_owned)
+}
+
+/// The move judged at this look, or why it can't be yet; `Err` says what broke, or why it never can be judged.
+fn judge(seen: &dyn Sees, decided: &Decided, held_now: &HeldAt, watched: &Watched) -> Result<Verdict, String> {
+    let never = |why: &str| {
+        format!(
+            "{} answered by node {} ({} by {:?}): {why}, so it can never be judged",
+            decided.actor,
+            decided.node,
+            decided.request.action.as_str(),
+            decided.request.principal,
+        )
     };
-    let Some(&sent_after) = watched.sent_after.get(first) else {
-        return Ok(false);
+    let Ok(RunningScope::Actor(actor)) = mint_running(&decided.actor) else {
+        return Err(never("its actor is in no app's scope"));
     };
-    let steady = watched.steady.get(decided.at).cloned().flatten().unwrap_or_default();
-    let decided_here = !decided.replayed && steady.actor.contains(&decided.node);
-    let on_the_holder = decided_here && steady.both.contains(&decided.node);
-    let (control_log, window) = if on_the_holder {
-        (served(seen, decided.node, &control)?, None)
-    } else {
-        (held_log(seen, held_now, &control)?, Some(WINDOW_MS))
+    let (Some(app), Some(control)) = (seen.app_served(&decided.actor), control_of(&decided.actor)) else {
+        return Err(never("the storm loaded no app at its place"));
     };
-    let Some(control_log) = control_log else {
-        return Ok(false);
+    let Some(&sent_after) = watched.sent_after.get(decided.first) else {
+        return Err(never("no look saw when it was sent"));
+    };
+    // On the holder, the holder's own log; where that shows none now, the log of the node holding the control actor
+    // now, the same as far as the move's states go (one holder at a position).
+    let (control_log, window) = match decided.rule {
+        Rule::OnTheHolder => match served(seen, decided.node, &control)? {
+            Err((Unread::NotShown, _)) => (held_log(seen, held_now, &control)?, None),
+            shown => (shown, None),
+        },
+        Rule::Elsewhere => (held_log(seen, held_now, &control)?, Some(WINDOW_MS)),
+    };
+    let control_log = match control_log {
+        Ok(log) => log,
+        Err((kind, why)) => return Ok(Verdict::NotYet(kind, why)),
     };
     let heard = seen.heard();
-    let least = heard_committed(heard, &control, (first, sent_after, window), &watched.ended_by);
+    let least = heard_committed(heard, &control, (decided.first, sent_after, window), &watched.ended_by);
     // Every change the client heard committed before the move was sent, whatever the window: a log shorter than that is
     // behind, so a state the move was decided under may be missing from it.
-    let committed = heard_committed(heard, &control, (first, sent_after, None), &watched.ended_by);
+    let committed = heard_committed(heard, &control, (decided.first, sent_after, None), &watched.ended_by);
     if control_log.len() < committed {
-        return Ok(false);
+        let why = format!(
+            "the log of {control} as served holds {} commit(s), short of the {committed} its client heard committed",
+            control_log.len()
+        );
+        return Ok(Verdict::NotYet(Unread::Behind, why));
     }
     let record_log = match decided.decided_on {
         None => vec![],
-        Some(last) => {
-            let log = if decided_here {
-                served(seen, decided.node, decided.actor)?
-            } else {
-                held_log(seen, held_now, decided.actor)?
-            };
-            match log {
-                Some(log) if log.iter().any(|commit| commit.position == last) => {
-                    log.into_iter().filter(|commit| commit.position <= last).collect()
-                }
-                _ => return Ok(false),
-            }
-        }
+        Some(last) => match record_log(seen, decided, held_now, last)? {
+            Ok(log) => log,
+            Err((kind, why)) => return Ok(Verdict::NotYet(kind, why)),
+        },
     };
     let asked = (&decided.request, decided.decided_on);
-    let Some(asked) = Asked::of(app, &actor, asked, &record_log, seen.wall_ms()) else {
-        return Ok(false);
+    let Some(asked) = Asked::of(app, &actor, asked, &record_log, decided.now_ms) else {
+        return Err(never(
+            "production's move_of makes no move of what was asked, or its actor's log holds another record than the \
+             move's own",
+        ));
     };
-    let as_heard = (least..=control_log.len()).any(|end| {
+    // A control commit under a key first asked after this move ended came after it was decided, and so does every one
+    // after that commit; a key asked again from before it, as the quiet phase asks, proves nothing either way.
+    let sent = seen.sent();
+    let (before, after) = sent.split_at(decided.at.saturating_add(1).min(sent.len()));
+    let asked_before: BTreeSet<String> = before.iter().filter_map(|one| key_of(&one.body)).collect();
+    let asked_after: BTreeSet<String> = after
+        .iter()
+        .filter_map(|one| key_of(&one.body))
+        .filter(|key| !asked_before.contains(key))
+        .collect();
+    let latest = control_log
+        .iter()
+        .position(|commit| matches!(&commit.key, CommitKey::Caller(key) if asked_after.contains(key)))
+        .unwrap_or(control_log.len())
+        .max(least);
+    let as_heard = (least..=latest).any(|end| {
         let grants = AdoptedGrants {
             position: u64::try_from(end).unwrap_or(u64::MAX),
             grants: grants_in(control_log.get(..end).unwrap_or_default()),
         };
-        asked.refused_under(grants.authority_at(&asked.one.now)) != decided.applied
+        asked.refused_under(grants.authority_at(&asked.one.now)) != decided.permitted
     });
     if as_heard {
-        return Ok(true);
+        return Ok(Verdict::Holds);
     }
-    let what = if decided.applied {
-        "committed, and the real door refuses it"
+    let what = if decided.permitted {
+        "let through by the policy, and the real door refuses it"
     } else {
         "refused by the policy, and the real door lets it through"
     };
-    let from = match window {
-        None => "decided on the control actor's holder, so under every change the client heard committed before it \
-                 was sent"
+    let from = match decided.rule {
+        Rule::OnTheHolder => "decided on the control actor's holder, so under every change the client heard committed \
+                              before it was sent"
             .to_owned(),
-        Some(window) => format!(
+        Rule::Elsewhere => format!(
             "decided off the control actor's holder, so under every change the client heard committed more than \
-             {window} ms before it was sent"
+             {WINDOW_MS} ms before it was sent"
         ),
     };
     Err(format!(
         "{} answered by node {} was {what} ({} by {:?}) under each of the {} states of {control}'s log it may have \
-         been decided under: {from}, from position {least} to the end of the {} as served when its answer was first seen",
+         been decided under: {from}, from position {least} to {latest} of the {} as served",
         decided.actor,
         decided.node,
         decided.request.action.as_str(),
         decided.request.principal,
-        control_log.len().saturating_sub(least).saturating_add(1),
+        latest.saturating_sub(least).saturating_add(1),
         control_log.len(),
     ))
 }

@@ -2,28 +2,28 @@ check: a_repeat_comes_before_if_match_and_a_pin
 why: S-COMMIT-03: If-Match is read before the repeat check, so a retry of a write whose first attempt committed gets a conflict and not its first receipt.
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
-index a648fa2f..0fd4b98d 100644
+index f38a07901..b2135c386 100644
 --- a/crates/temper-kernel/src/commit.rs
 +++ b/crates/temper-kernel/src/commit.rs
-@@ -2346,6 +2346,13 @@ impl MoveMachine {
+@@ -2607,6 +2607,13 @@ impl MoveMachine {
              let reason = RefusedFor::NoKey;
              return Ok((MoveReply::Refused { reason }, told));
          }
-+        if let (Some(seen_at), Some(declared)) = (if_match, self.table.app().action(&request.action)) {
++        if let (Some(seen_at), Some(declared)) = (if_match, self.table.app().action(&request.set, &request.action)) {
 +            let record = (declared.record.clone(), request.record.clone());
 +            if log.wrote.get(&record).is_some_and(|wrote_at| *wrote_at > seen_at) {
 +                let first = self.refused_first(request, &now, &log);
 +                return refused_first(first.unwrap_or(RefusedFor::RecordMoved));
 +            }
 +        }
-         if let Some(reply) = Self::repeat_of(&log, request, &now)? {
-             if matches!(reply, MoveReply::Refused { .. })
-                 && let Some(first) = self.refused_first(request, &now, &log)
-@@ -2354,13 +2361,6 @@ impl MoveMachine {
+         let repeat = match Self::repeat_of(&log, request, &now) {
+             Ok(repeat) => repeat,
+             // The lookup itself failed, so this try can say nothing of an earlier one under its key (DST findings 185).
+@@ -2620,13 +2627,6 @@ impl MoveMachine {
              }
              return Ok((reply, decided_on));
          }
--        if let (Some(seen_at), Some(declared)) = (if_match, self.table.app().action(&request.action)) {
+-        if let (Some(seen_at), Some(declared)) = (if_match, self.table.app().action(&request.set, &request.action)) {
 -            let record = (declared.record.clone(), request.record.clone());
 -            if log.wrote.get(&record).is_some_and(|wrote_at| *wrote_at > seen_at) {
 -                let first = self.refused_first(request, &now, &log);

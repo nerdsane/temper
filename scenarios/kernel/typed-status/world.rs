@@ -612,6 +612,7 @@ impl World {
     ) -> Result<Request, Stop> {
         let key = self.key();
         let asked = MoveRequest {
+            set: Name::parse(NOTE_SET).map_err(|_| "a set in this app has a name")?,
             action: Name::parse(action).map_err(|_| "a move in this app has a name")?,
             record: OpaqueId::new(note.to_owned()),
             input,

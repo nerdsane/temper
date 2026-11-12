@@ -28,7 +28,7 @@ use temper_egress::cluster_api::host_alone;
 use temper_egress::vault::{Draws, Vault};
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::grants::{GrantsAsk, NodeGrants};
-use temper_host::pointers::{NodeFacts, NodeWork, OpenWork, PointerTurns, Standing};
+use temper_host::pointers::{FactsOf, NodeWork, PointerTurns, waits_for_grants};
 use temper_host::program::{ProgramSeam, node_program};
 use temper_host::start::{StartWork, Starting};
 use temper_host::status::{placed, served_on_board, start_ended};
@@ -42,7 +42,7 @@ use temper_ir::kinds::App;
 use temper_ir::limits::{Count, DepthLeft, Milliseconds, RECURSION, STATUS_WAIT_HELD, WAKE_SCAN_EVERY};
 use temper_ir::values::{Name, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
-use temper_kernel::admitted::{Load, decide_load, verdicts_among};
+use temper_kernel::admitted::{Load, decide_load, serving_verdict, verdicts_among};
 use temper_kernel::commit::{MoveReply, Serving};
 use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::keys::{KeyTable, RootKey};
@@ -59,8 +59,7 @@ use temper_kernel::start::{ConfiguredIssuer, OperatorConfig, StartEnded, StartRe
 use temper_kernel::status::{ActorReport, AppServed, Durability, KernelCommit, NodeReport, Placed};
 use temper_wasm::{AppModules, DeadlineClock, ModuleHost, NamedArtefact};
 use temperd_runtime::node::{
-    Asked, Confirmed, FailedAs, Node, NodeMessaging, NodeSettings, Standing as NodeStanding, StartHeard, file_under,
-    run_here,
+    Asked, Confirmed, FailedAs, Node, NodeMessaging, NodeSettings, StartHeard, file_under, on_a_thread, run_here,
 };
 use temperd_s3::PlainSettings;
 
@@ -351,12 +350,7 @@ fn verdicts_of(stores: &str, prefix: &str, bundle: &str) -> String {
 /// The verdict that lets this node load this bundle of this app and holds what it serves, if one does (C-15, S-EVOLVE-08).
 fn verdict_in(stores: &str, prefix: &str, bundle: &str) -> Option<VerdictRecord> {
     let records = verdicts_on(bundle, &verdicts_of(stores, prefix, bundle)).ok()?;
-    let Load::Serve { under, .. } = decide_load(bundle, &THIS_RELEASE, &records) else {
-        return None;
-    };
-    records
-        .into_iter()
-        .find(|record| record.key == under && record.stored.is_some())
+    serving_verdict(bundle, &THIS_RELEASE, records)
 }
 
 /// What a node's bundle store reads, for a bundle this node was not started with.
@@ -438,6 +432,38 @@ fn bundles_of(
 /// Asks a control actor what its log holds of its app's grants, and adopts the answer.
 fn adopt_grants(node: &Node<Hosted<PlatformMachine>>, grants: &NodeGrants, ask: &GrantsAsk) {
     grants.heard(ask, ended_of(&node.ask(&ask.control, &ask.body)).reply());
+}
+
+/// What a machine left wanting of its app's grants, asked something with none adopted (DST-FINDINGS 161), looked at a
+/// turn at a time on a loop of its own: an app this node found as it ran among them, looked for among the actors it
+/// holds and the starts its board says wait for their grants, each by the runtime's own name. Each is asked once for
+/// each time it was found so, never on a clock alone, and at most one ask a mark sends is out for an app at a time, the
+/// door's own asks apart. Each ask goes on
+/// a thread of its own, so an app whose control actor doesn't answer holds back no other app's ask, start or pointer
+/// work (S-TENANT-05).
+fn keep_asking_what_is_wanted(node: &Node<Hosted<PlatformMachine>>, grants: &NodeGrants) -> Result<(), WillNotServe> {
+    let grants = grants.clone();
+    node.keep_running(PointerTurns::every_ms(), move |node| {
+        let held = || {
+            let held = node.held_under("");
+            held.iter().filter_map(|actor| mint_running(actor).ok()).collect()
+        };
+        let waiting = || {
+            let rows = node.board_rows();
+            waits_for_grants(&rows)
+                .filter_map(|name| mint_running(name).ok())
+                .collect()
+        };
+        for ask in grants.wanted(held, waiting) {
+            let (asking, following) = (node.clone(), grants.clone());
+            // Its first look starts its thread, and what is dropped then runs on to its end (`on_a_thread`).
+            let mut on_its_own = Box::pin(on_a_thread(move || adopt_grants(&asking, &following, &ask)));
+            let _started = on_its_own
+                .as_mut()
+                .poll(&mut core::task::Context::from_waker(core::task::Waker::noop()));
+        }
+    })
+    .map_err(node_failed("asking its apps' grants"))
 }
 
 /// A node decides under what each app's control actor's log holds (S-POLICY-03, S-POLICY-04), so its program hears it
@@ -821,59 +847,15 @@ const fn ended_of(asked: &Asked) -> CallEnded<'_> {
     }
 }
 
-/// What a node's turn at its apps' pointers reads of this node and its bucket.
-struct OnThisNode<'a>(&'a Node<Hosted<PlatformMachine>>);
-
-impl NodeFacts for OnThisNode<'_> {
-    fn now_ms(&self) -> u64 {
-        Node::<Hosted<PlatformMachine>>::now_ms()
-    }
-    fn open_work(&self, actor: &str) -> OpenWork {
-        let open = self.0.open_work(actor);
-        OpenWork {
-            messages: open.messages.into_iter().collect(),
-            no_caller: open.no_caller,
-        }
-    }
-    fn held_under(&self, prefix: &str) -> Vec<String> {
-        self.0.held_under(prefix)
-    }
-    fn stored_under(&self, prefix: &str) -> Vec<String> {
-        self.0.stored_under(prefix)
-    }
-    fn standing(&self, actor: &str) -> Standing {
-        match self.0.standing(actor) {
-            NodeStanding::Clean => Standing::Clean,
-            NodeStanding::Stored => Standing::Stored,
-            NodeStanding::Claimed => Standing::Claimed,
-            NodeStanding::Older => Standing::Older,
-        }
-    }
-}
-
 /// This node's work for its apps' pointers: what a handler left on its board, a turn at a time, for as long as it runs, as
 /// `temper_host::pointers::PointerTurns` takes them. A deploy reaches this node here, with no restart.
-fn keep_the_pointers(
-    node: &Node<Hosted<PlatformMachine>>,
-    grants: &NodeGrants,
-    status: &Arc<StatusHearing>,
-) -> Result<(), WillNotServe> {
+fn keep_the_pointers(node: &Node<Hosted<PlatformMachine>>, status: &Arc<StatusHearing>) -> Result<(), WillNotServe> {
     let mut turns = PointerTurns::default();
-    let grants = grants.clone();
     let status = status.clone();
     // What each app was served under at the end of the last turn, so a turn that moves it is heard by a status's wait.
     let mut served: Vec<AppServed> = Vec::new();
     node.keep_running(PointerTurns::every_ms(), move |node| {
-        // What a machine left wanting of its app's grants, asked something with none adopted (DST-FINDINGS 161): an app
-        // this node found as it ran among them, looked for among the actors it holds, each by the runtime's own name.
-        let held = || {
-            let held = node.held_under("");
-            held.iter().filter_map(|actor| mint_running(actor).ok()).collect()
-        };
-        for ask in grants.wanted(held) {
-            adopt_grants(node, &grants, &ask);
-        }
-        if let Err(why) = turns.begin(&node.board_rows(), &OnThisNode(node)) {
+        if let Err(why) = turns.begin(&node.board_rows(), &FactsOf(node)) {
             say(&format!("serve: a turn at this node's pointers said {}", why.0));
             return;
         }
@@ -988,7 +970,8 @@ impl ProgramSeam for ServeSeam {
         Done(Some(starting.starts().reports()))
     }
     fn keep_the_pointers(&self) -> Result<(), WillNotServe> {
-        keep_the_pointers(&self.0, &self.1, &self.2)
+        keep_asking_what_is_wanted(&self.0, &self.1)?;
+        keep_the_pointers(&self.0, &self.2)
     }
     fn run_off_handlers(&self, begins: OutsideBegins) -> Result<(), WillNotServe> {
         let OutsideBegins {
@@ -1033,15 +1016,12 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         NodeGrants::new()
     };
     let (bundles, outside_work) = bundles_of(&settings.apps, &settings.overdue_fires, &mut api, (&host, &mut grants))?;
-    let mut given = Given::from(bundles);
+    let mut given = Given::from(bundles).following_grants_by(grants.follower());
     if let Some(stores) = &settings.stores {
         given = given.finding_others_in(BundleStore {
             at: stores.clone(),
             read: stored_in,
         });
-        if let Some(follower) = grants.follower() {
-            given = given.following_grants_by(follower);
-        }
         api.find_others_in(Box::new(AdmissionStores(stores.clone())));
     }
     // How each start here ends and each unload, for a status (S-CLUSTER-07): told from the node's first start on.

@@ -618,6 +618,7 @@ impl<M: MakesMachine> Script<M> {
 
     pub fn move_request(&mut self, who: &Principal, action: &str, case: &str, given: &[(&str, Value)]) -> MoveRequest {
         MoveRequest {
+            set: name(CASE),
             action: name(action),
             record: id(case),
             input: given

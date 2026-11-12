@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePaths, Require, Sources, Target};
+use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, ModulePaths, OutcomePaths, Require, Sources, Target};
 use temper_ir::kinds::expr::{BinaryOp, BindOp, Context, Expr, ManyOp, MatchArm, UnaryOp};
 use temper_ir::kinds::message::AppMessage;
 use temper_ir::kinds::policy::{Grantable, Policy};
@@ -91,6 +91,16 @@ fn set_status(variant: &str) -> Effect {
     set("status", status(variant))
 }
 
+/// A module call's paths, each outcome's one move as a list of it, or of none.
+fn one_each(paths: OutcomePaths) -> ModulePaths {
+    ModulePaths {
+        applied: paths.applied.into_iter().collect(),
+        failed: paths.failed.into_iter().collect(),
+        unknown: paths.unknown.into_iter().collect(),
+        refused: paths.refused.into_iter().collect(),
+    }
+}
+
 fn truth(held: bool) -> Expr {
     Expr::Literal(Value::Bool(held))
 }
@@ -145,8 +155,9 @@ fn intent(target: &str) -> FollowOn {
     }
 }
 
-fn message(target: &str, to: Expr, refused: Option<&str>) -> FollowOn {
+fn message(target: &str, of: &str, to: Expr, refused: Option<&str>) -> FollowOn {
     FollowOn::Message {
+        record: name(of),
         action: name(target),
         to,
         input: BTreeMap::new().into(),
@@ -238,7 +249,7 @@ pub fn shop() -> App {
         effects: vec![set_status("Paid")],
         follow_ons: vec![
             intent("ship"),
-            message("bill", Expr::Input(name("invoice")), Some("note_refusal")),
+            message("bill", "Invoice", Expr::Input(name("invoice")), Some("note_refusal")),
         ],
         ..action("pay", "Order", Sources::Absent)
     };
@@ -408,19 +419,19 @@ pub fn sends(noted: bool) -> App {
     let call = Action {
         input: seat_key(),
         effects: vec![set_status("Calling")],
-        follow_ons: vec![message("ring", to_seat(), refused)],
+        follow_ons: vec![message("ring", "Seat", to_seat(), refused)],
         ..action("call", "Caller", Sources::Absent)
     };
     let sow = Action {
         input: seat_key(),
         effects: vec![set_status("Calling")],
-        follow_ons: vec![message("sprout", to_seat(), refused)],
+        follow_ons: vec![message("sprout", "Seat", to_seat(), refused)],
         ..action("sow", "Caller", Sources::Absent)
     };
     let dial = Action {
         input: seat_key(),
         effects: vec![set_status("Calling")],
-        follow_ons: vec![message("dead_end", to_seat(), refused)],
+        follow_ons: vec![message("dead_end", "Seat", to_seat(), refused)],
         ..action("dial", "Caller", Sources::Absent)
     };
     let note_refusal = Action {
@@ -592,7 +603,7 @@ pub fn calls_out(all_paths: bool) -> App {
                 FollowOn::ModuleCall {
                     module: name("scorer"),
                     input: truth(true),
-                    paths: paths(),
+                    paths: one_each(paths()),
                 },
             ),
             asks(
@@ -886,6 +897,7 @@ pub fn heard() -> App {
         },
         effects: vec![set_status("Sent")],
         follow_ons: vec![FollowOn::Message {
+            record: name("Receiver"),
             action: name("take"),
             to: Expr::Input(name("to")),
             input: hands_on_its_flag().into(),
@@ -990,7 +1002,7 @@ pub fn answers_by_cause() -> App {
                 FollowOn::ModuleCall {
                     module: name("scorer"),
                     input: truth(true),
-                    paths: on_answer("settle_module"),
+                    paths: one_each(on_answer("settle_module")),
                 },
             ),
             asks(
@@ -1038,10 +1050,10 @@ pub fn answer_bound() -> App {
         follow_ons: vec![FollowOn::ModuleCall {
             module: name("scorer"),
             input: truth(true),
-            paths: OutcomePaths {
-                applied: Some(name("settle")),
-                failed: Some(name("pair_up")),
-                ..OutcomePaths::default()
+            paths: ModulePaths {
+                applied: vec![name("settle")],
+                failed: vec![name("pair_up")],
+                ..ModulePaths::default()
             },
         }],
         ..action("begin", "Job", Sources::Absent)
@@ -1343,13 +1355,13 @@ pub fn asked() -> App {
         effects: vec![set_status("Open")],
         ..action("open_stamp", "Stamp", Sources::Absent)
     };
-    let settles = || Some(name("settle"));
+    let settles = || vec![name("settle")];
     let begin = Action {
         effects: vec![set_status("Waiting")],
         follow_ons: vec![FollowOn::ModuleCall {
             module: name("scorer"),
             input: truth(true),
-            paths: OutcomePaths {
+            paths: ModulePaths {
                 applied: settles(),
                 failed: settles(),
                 unknown: settles(),

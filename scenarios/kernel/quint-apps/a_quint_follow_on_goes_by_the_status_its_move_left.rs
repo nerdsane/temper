@@ -38,7 +38,7 @@ const TIMER_LOOKS: usize = 10;
 
 /// A move a script asks of a pager the door names.
 fn on(pager: &str, action: &str, key: &str) -> Request {
-    scripted_on(&format!("Pager-{pager}"), pager, action, vec![], key)
+    scripted_on(&format!("Pager-{pager}"), pager, "Pager", action, vec![], key)
 }
 
 /// The actor of a pager a commit has shown: the door's name for the two the script made, and the id for the workload's.
@@ -226,6 +226,7 @@ fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), 
         let wake = scripted_on(
             &actor_of(pager),
             pager,
+            "Pager",
             "set_up",
             vec![],
             &format!("script-wake-{pager}"),

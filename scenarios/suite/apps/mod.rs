@@ -1,52 +1,74 @@
-//! The apps a storm loads, each through production's one loader as an author's file is: the suite's own fixtures, the
-//! counter checks/admission-binary runs through admission (a keyed write on one record, `bump`, among its moves) and a
-//! relay (relay.qnt: a message to the record its input names). Each tenant of a storm holds one of each, under its own
-//! app's scope, as a node is started with an app's bundles.
+//! The apps a storm loads, each through production's one loader as an author's file is: the counter
+//! checks/admission-binary runs through admission (a keyed write on one record, `bump`, among its moves, and a rule) and
+//! the suite's own relay (relay.qnt: a message to the record its input names). Each of a storm's tenants installs one of
+//! each through the front, under the verdict the real admission program journals on it, which is held beside it
+//! (`counter.verdict`, `relay.verdict`) and which checks/85-suite-verdicts-are-admissions holds to what admission
+//! journals now, as production reads it, so no solver runs in a storm. A node reads a bundle it was not started with from what
+//! admission journaled for that app, as temper-serve's program reads its store.
+use std::cell::RefCell;
+
+use temper_check::gate::bundle_hash;
 use temper_check::loader::{BundleFile, generate_marked_part, load};
 use temper_check::loader_checks::Ceilings;
-use temper_ir::hash::sha256;
+use temper_ir::encoding::value_to_ir_bytes;
 use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Principal};
-use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
+use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, DepthLeft, RECURSION};
 use temper_ir::values::{Int, Name, OpaqueId, Value};
+use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
+use temper_kernel::admitted::{serving_verdict, verdicts_among};
 use temper_kernel::claims::name_at_the_door;
 use temper_kernel::commit::{MoveRequest, Serving};
 use temper_kernel::control::CONTROL_ACTOR;
+use temper_kernel::scope::{AppScope, ScopeHandle};
 use temper_kernel::served::HeldBundle;
 use temper_sim::Request;
 
 /// The counter's text, as its author's file has it, its marked part left for the generator.
 const COUNTER: &str = include_str!("../../../checks/admission-binary/app.qnt");
+/// What the real admission program journals on the counter's bundle.
+const COUNTER_VERDICT: &str = include_str!("counter.verdict");
 /// The relay's text.
 const RELAY: &str = include_str!("relay.qnt");
+/// What the real admission program journals on the relay's bundle.
+const RELAY_VERDICT: &str = include_str!("relay.verdict");
 /// The ledger's text.
 const LEDGER: &str = include_str!("ledger.qnt");
+/// What the real admission program journals on the ledger's bundle.
+const LEDGER_VERDICT: &str = include_str!("ledger.verdict");
 
-/// An app a storm can load, as the one loader made it and as a node holds it.
+/// An app a storm can load, as the one loader made it and as a node holds it, with what admission journals on it.
 pub struct Loaded {
     pub app: App,
     pub bundle: HeldBundle,
-    /// The hash of the bundle it is served under.
+    /// The hash of the bundle it is served under, as production hashes a bundle's bytes.
     pub hash: String,
+    /// The bundle's bytes as its author proposes them: its text, its marked part written.
+    pub written: String,
+    /// The file admission journals on this bundle: its name, as the record's key names it, and its text.
+    pub journaled: (String, String),
 }
 
 /// The counter, through the real generator and the one loader.
 pub fn counter() -> Result<Loaded, String> {
-    loaded("counter.qnt", COUNTER)
+    loaded("counter.qnt", COUNTER, COUNTER_VERDICT)
 }
 
 /// The relay, through the real generator and the one loader.
 pub fn relay() -> Result<Loaded, String> {
-    loaded("relay.qnt", RELAY)
+    loaded("relay.qnt", RELAY, RELAY_VERDICT)
 }
 
 /// The ledger, through the real generator and the one loader.
 pub fn ledger() -> Result<Loaded, String> {
-    loaded("ledger.qnt", LEDGER)
+    loaded("ledger.qnt", LEDGER, LEDGER_VERDICT)
 }
 
-/// An app's text, through the real generator and the one loader, held as a node holds it before any deploy.
-fn loaded(path: &str, text: &str) -> Result<Loaded, String> {
+/// An app's text, through the real generator and the one loader, held as a node holds it before any deploy, with the
+/// verdict admission journals on it. A verdict on another bundle, one that does not admit it, or one whose IR is not the
+/// one loader's on its text (which the storm's invariants judge by) is refused here, so a fixture changed without
+/// admission run again on it stops the storm before it starts.
+fn loaded(path: &str, text: &str, verdict: &str) -> Result<Loaded, String> {
     let written = generate_marked_part(text).map_err(|why| format!("the generator refused {path}: {why:?}"))?;
     let files = [BundleFile {
         path: path.to_owned(),
@@ -56,11 +78,26 @@ fn loaded(path: &str, text: &str) -> Result<Loaded, String> {
         destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
     };
     let admitted = load(&files, &ceilings).map_err(|why| format!("the one loader refused {path}: {why:?}"))?;
-    let hash: String = sha256(text.as_bytes())
-        .0
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let hash = bundle_hash(files[0].text.as_bytes());
+    let Some(record) = VerdictRecord::read(verdict) else {
+        return Err(format!("the verdict held beside {path} is no record"));
+    };
+    if record.key.bundle != hash || !record.is_admitting() {
+        return Err(format!(
+            "the verdict held beside {path} is on bundle {} where the fixture is {hash}, or admits nothing: run \
+             checks/85-suite-verdicts-are-admissions, which says what admission journals on it now",
+            record.key.bundle
+        ));
+    }
+    let depth = || DepthLeft::of(RECURSION);
+    let ir = value_to_ir_bytes(&admitted.ir, depth(), depth())
+        .map_err(|why| format!("{path}'s IR has no bytes: {why:?}"))?;
+    if record.stored.as_deref() != Some(ir.as_slice()) {
+        return Err(format!(
+            "the verdict held beside {path} stores other IR than the one loader makes of its text, which the storm's \
+             invariants judge by"
+        ));
+    }
     let serving = Serving {
         bundle: hash.clone(),
         control_position: 0,
@@ -69,7 +106,70 @@ fn loaded(path: &str, text: &str) -> Result<Loaded, String> {
         bundle: HeldBundle::of(admitted.ir.clone(), serving),
         app: admitted.ir,
         hash,
+        written: files[0].text.clone(),
+        journaled: (record.key.file_name(), verdict.to_owned()),
     })
+}
+
+/// One file admission journaled: under the store it went to, the app's place in it and the bundle it is on, its own name
+/// and its text, as temper-admission's `store::journal` leaves it at `<store>/<app's place>/<bundle>/<name>`.
+struct Journal {
+    at: String,
+    place: String,
+    bundle: String,
+    name: String,
+    text: String,
+}
+
+thread_local! {
+    /// What admission has journaled in the stores of the runs on this thread, as an operator's runs of it leave them. A
+    /// storm's store is its own, under a name of its own, and it holds only what that storm's operator admitted.
+    static JOURNALED: RefCell<Vec<Journal>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A store under this name that holds nothing yet.
+pub fn a_new_store(at: &str) {
+    JOURNALED.with_borrow_mut(|journaled| journaled.retain(|file| file.at != at));
+}
+
+/// What an operator's run of admission on this bundle for this app leaves in the store at `at`, before the app's people
+/// propose it: the file it journals, in that app's place (its control actor's name less `control`), as the API names an
+/// app's store.
+pub fn admit(at: &str, place: &str, loaded: &Loaded) {
+    let (name, text) = &loaded.journaled;
+    JOURNALED.with_borrow_mut(|journaled| {
+        let held = journaled
+            .iter()
+            .any(|file| file.at == at && file.place == place && file.bundle == loaded.hash && file.name == *name);
+        if !held {
+            journaled.push(Journal {
+                at: at.to_owned(),
+                place: place.to_owned(),
+                bundle: loaded.hash.clone(),
+                name: name.clone(),
+                text: text.clone(),
+            });
+        }
+    });
+}
+
+/// Every file admission journaled on this bundle in this app's place in the store at `at`, each its name and its text.
+#[must_use]
+pub fn journaled(at: &str, place: &str, bundle: &str) -> Vec<(String, String)> {
+    JOURNALED.with_borrow(|journaled| {
+        let here = journaled
+            .iter()
+            .filter(|file| file.at == at && file.place == place && file.bundle == bundle);
+        here.map(|file| (file.name.clone(), file.text.clone())).collect()
+    })
+}
+
+/// What a node's program finds in admission's store at `at` for a bundle of an app it was not started with, as
+/// temper-serve's `stored_in` finds it: the IR the verdict that lets it load the bundle holds, among the records
+/// admission journaled on it in that app's place, or nothing.
+pub fn stored(at: &str, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Vec<u8>> {
+    let records = verdicts_among(bundle, &journaled(at, &app.app_key_prefix(), bundle));
+    serving_verdict(bundle, &THIS_RELEASE, records)?.stored
 }
 
 /// An app's place: the tenant and the app it is, as a node's runtime names scope its actors.
@@ -128,6 +228,7 @@ pub fn a_move(
     key: &str,
 ) -> Result<Request, String> {
     let request = MoveRequest {
+        set: Name::parse(set).map_err(|why| format!("no set {set}: {why:?}"))?,
         action: Name::parse(action).map_err(|why| format!("no action {action}: {why:?}"))?,
         record: OpaqueId::new(record.to_owned()),
         input,

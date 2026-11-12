@@ -237,7 +237,7 @@ fn must_apply(
     (actor, action, input): (&str, &str, Vec<(String, Value)>),
 ) -> Result<(), Failure> {
     let key = asking.key();
-    let reply = ask(sim, run, seed, &scripted(actor, action, input, &key))?;
+    let reply = ask(sim, run, seed, &scripted(actor, "Dial", action, input, &key))?;
     committed(sim, seed, &format!("{action} on {actor}"), &reply).map(|_| ())
 }
 
@@ -249,7 +249,7 @@ fn must_refuse(
     wanted: fn(&RefusedFor) -> bool,
 ) -> Result<(), Failure> {
     let key = asking.key();
-    let reply = ask(sim, run, seed, &scripted(actor, action, input, &key))?;
+    let reply = ask(sim, run, seed, &scripted(actor, "Dial", action, input, &key))?;
     match &reply {
         MoveReply::Refused { reason } if wanted(reason) => Ok(()),
         other => Err(stopped(sim, seed, format!("{action} on {actor} answered {other:?}"))),

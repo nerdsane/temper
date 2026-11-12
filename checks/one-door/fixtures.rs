@@ -146,6 +146,7 @@ fn one_move(called: &str, who: &Principal) -> Result<Move, String> {
         .check_request(&[], &server)
         .map_err(|why| format!("{why:?}"))?;
     Ok(Move {
+        set: name(ORDER),
         action: name(called),
         record: opaque(THE_ORDER),
         input,

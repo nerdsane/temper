@@ -150,6 +150,7 @@ pub fn app() -> App {
         input: Default::default(),
     };
     let tell = FollowOn::Message {
+        record: name(ORDER),
         action: name("OrderTold"),
         to: Expr::Literal(Value::Id {
             record: name(ORDER),
@@ -164,6 +165,7 @@ pub fn app() -> App {
         input: Default::default(),
     };
     let told = FollowOn::Message {
+        record: name(ORDER),
         action: name("OrderToldAllowed"),
         to: Expr::Literal(Value::Id {
             record: name(ORDER),
@@ -380,6 +382,7 @@ pub fn caller(kind: CallerKind) -> Principal {
 /// A move of this action on this order, under this key.
 pub fn move_request((called, order, kind): (&str, &str, CallerKind), input: &[(&str, &str)], key: &str) -> MoveRequest {
     MoveRequest {
+        set: name(ORDER),
         action: name(called),
         record: OpaqueId::new(order.to_owned()),
         input: input
@@ -440,7 +443,9 @@ impl Heard {
         }
         let at = commit.position;
         // No one a run asks as is the platform, so no move of the app's runs as it.
-        if commit.principal.kind() == CallerKind::Platform && table().app().action(&commit.action).is_some() {
+        if commit.principal.kind() == CallerKind::Platform
+            && table().app().action(&name(ORDER), &commit.action).is_some()
+        {
             return Err(format!(
                 "{actor} on node {} at position {at}: {} ran as the platform, and no one asked as the platform",
                 node.id(),

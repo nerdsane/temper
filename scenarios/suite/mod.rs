@@ -4,10 +4,14 @@ use crate::{Ending, Entry};
 
 pub mod apps;
 mod audit;
+pub mod caller;
+pub mod front;
 mod inv_door;
+mod inv_durable;
 mod inv_grants;
 mod inv_holder;
 mod inv_no_gap;
+mod inv_no_panic;
 mod inv_policy;
 mod inv_tenant;
 mod inv_timers_messages;
@@ -16,6 +20,7 @@ mod mbt;
 mod quiet;
 mod schedules;
 pub mod storm;
+mod unread;
 
 /// The storm's invariants, as `temper-scenarios --invariants` lists them: a registry, as `SCENARIOS` is, so naming it
 /// shares no folder's code with every scenario (the ledger's `main_shares`).

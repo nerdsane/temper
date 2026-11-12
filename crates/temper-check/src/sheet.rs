@@ -126,6 +126,8 @@ pub struct ImportShown {
 /// its moves are refused to everyone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MoveCell {
+    /// The record type whose action it is: an action is named by its record type and its name (S-IR-05).
+    pub record: Name,
     pub action: Name,
     pub who: Option<Who>,
     pub from: FromState,
@@ -158,6 +160,8 @@ pub struct ReadCell {
 /// One action's guard, link by link, by the sentence the spec writes for each.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GuardShown {
+    /// The record type whose action it is (S-IR-05).
+    pub record: Name,
     pub action: Name,
     pub says: Option<String>,
     pub sentences: Vec<String>,
@@ -459,13 +463,16 @@ fn move_cells(app: &App) -> Vec<MoveCell> {
             .statements
             .iter()
             .filter(|statement| match &statement.what {
-                What::Moves { actions, .. } => actions.iter().any(|named| named.0 == action.name),
+                What::Moves { record, actions } => {
+                    record.0 == action.record && actions.iter().any(|named| named.0 == action.name)
+                }
                 What::Reads { .. } | What::ReadsOfApp(_) | What::ChangesOfApp(_) => false,
             })
             .collect();
         for from in from_states(&action.sources) {
             for statement in &naming {
                 cells.push(MoveCell {
+                    record: action.record.clone(),
                     action: action.name.clone(),
                     who: Some(statement.who.clone()),
                     from: from.clone(),
@@ -475,6 +482,7 @@ fn move_cells(app: &App) -> Vec<MoveCell> {
             }
             if naming.is_empty() {
                 cells.push(MoveCell {
+                    record: action.record.clone(),
                     action: action.name.clone(),
                     who: None,
                     from,
@@ -784,15 +792,16 @@ fn powers_shown(app: &App) -> Vec<PowerShown> {
         })
         .collect();
     for action in &app.actions {
+        // A move of a name another type declares too is named by its type as well (decision 191 (o); DST findings 197).
+        let named = if app.shares_move_name(action) {
+            format!("{} of {}", action.name.as_str(), action.record.as_str())
+        } else {
+            action.name.as_str().to_string()
+        };
         for change in grant_changes(action) {
             let verb = if change.gives { "gives" } else { "takes" };
             powers.push(PowerShown {
-                what: format!(
-                    "the move {} {} {}",
-                    action.name.as_str(),
-                    verb,
-                    grantable_words(&change.what)
-                ),
+                what: format!("the move {named} {verb} {}", grantable_words(&change.what)),
                 decision: Decision::Permit,
                 when: None,
             });
@@ -840,6 +849,7 @@ pub fn policy_sheet(facts: &SheetFacts<'_>) -> PolicySheet {
             .actions
             .iter()
             .map(|action| GuardShown {
+                record: action.record.clone(),
                 action: action.name.clone(),
                 says: action.sentence.as_ref().map(sentence_text),
                 sentences: action.guard.iter().map(|link| sentence_text(&link.sentence)).collect(),
