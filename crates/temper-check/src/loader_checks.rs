@@ -639,7 +639,9 @@ fn rule_expressions(rule: &Rule) -> Vec<&Expr> {
 #[derive(Default)]
 struct FormatText<'a> {
     fields: BTreeSet<(&'a Name, &'a Name)>,
-    inputs: BTreeSet<(&'a Name, &'a Name)>,
+    /// Each input that may hold such text, by its action's record type, the action's name and its key: one name may name
+    /// a move of each type (decision 191 (o); DST findings 197).
+    inputs: BTreeSet<(&'a Name, &'a Name, &'a Name)>,
 }
 
 impl<'a> FormatText<'a> {
@@ -664,13 +666,13 @@ impl<'a> FormatText<'a> {
         for effect in &action.effects {
             match effect {
                 Effect::Set { on, field, value } => {
-                    if self.holds_text(&action.name, value) {
+                    if self.holds_text(Some((&action.record, &action.name)), value) {
                         self.fields.insert((target_record(action, on), field));
                     }
                 }
                 Effect::Spawn { record, fields, .. } => {
                     for (field, value) in fields {
-                        if self.holds_text(&action.name, value) {
+                        if self.holds_text(Some((&action.record, &action.name)), value) {
                             self.fields.insert((record, field));
                         }
                     }
@@ -679,10 +681,20 @@ impl<'a> FormatText<'a> {
         }
         for follow_on in &action.follow_ons {
             let reached = match follow_on {
-                FollowOn::Intent { action, input, .. }
-                | FollowOn::Message { action, input, .. }
-                | FollowOn::Make { action, input, .. } => Some((action, input)),
-                FollowOn::ArmTimer { timer, input } => app.timer(timer).map(|timer| (&timer.fires, input)),
+                FollowOn::Intent {
+                    action: target,
+                    on,
+                    input,
+                } => Some(((target_record(action, on), target), input)),
+                FollowOn::Message {
+                    record, action, input, ..
+                }
+                | FollowOn::Make {
+                    record, action, input, ..
+                } => Some(((record, action), input)),
+                FollowOn::ArmTimer { timer, input } => {
+                    app.timer(timer).map(|timer| ((&timer.record, &timer.fires), input))
+                }
                 // What leaves the app, and what comes back from outside it, is not this app's format text.
                 FollowOn::ToOtherApp(_)
                 | FollowOn::CancelTimer { .. }
@@ -692,10 +704,12 @@ impl<'a> FormatText<'a> {
                 | FollowOn::WhenLeft { .. }
                 | FollowOn::WhenHolds { .. } => None,
             };
-            let Some((target, input)) = reached else { continue };
+            let Some(((target_type, target), input)) = reached else {
+                continue;
+            };
             for (key, value) in input {
-                if self.holds_text(&action.name, value) {
-                    self.inputs.insert((target, key));
+                if self.holds_text(Some((&action.record, &action.name)), value) {
+                    self.inputs.insert((target_type, target, key));
                 }
             }
         }
@@ -705,13 +719,15 @@ impl<'a> FormatText<'a> {
     /// fields, which go by name, so a name that held such text there counts here too, and it has no input.
     fn follow_converter(&mut self, converter: &'a Converter) {
         for (field, value) in &converter.fields {
-            if self.holds_text(&converter.record, value) {
+            if self.holds_text(None, value) {
                 self.fields.insert((&converter.record, field));
             }
         }
     }
 
-    fn holds_text(&self, action: &Name, expr: &Expr) -> bool {
+    /// Whether this expression may hold such text, read in this action's move, by its type and name: none for a converter,
+    /// which takes no input.
+    fn holds_text(&self, action: Option<(&Name, &Name)>, expr: &Expr) -> bool {
         let mut pending = alloc::vec![expr];
         while let Some(current) = pending.pop() {
             if matches!(current, Expr::Format { .. } | Expr::Digest(_) | Expr::Calendar { .. }) {
@@ -723,7 +739,8 @@ impl<'a> FormatText<'a> {
                 return true;
             }
             if let Expr::Input(key) = current
-                && self.inputs.contains(&(action, key))
+                && let Some((record, name)) = action
+                && self.inputs.contains(&(record, name, key))
             {
                 return true;
             }
@@ -1912,7 +1929,11 @@ fn check_door_mark(app: &App, mark: &DoorMark) -> Result<(), LoaderRefusal> {
             let is_module = app.module_contracts.iter().any(|contract| contract.name == *of);
             must_declare(is_destination || is_module, kind, of, of)?;
             if let Some(action) = &mark.destroyed_by {
-                must_declare(app.actions.iter().any(|one| one.name == *action), kind, of, action)?;
+                // A door's mark names the move by its name alone, so a name two record types declare names no one move,
+                // and it fails closed (decision 191 (o); DST findings 197).
+                let named = app.actions.iter().filter(|one| one.name == *action).count();
+                must_declare(named > 0, kind, of, action)?;
+                refuse_if(named > 1, kind, of, Problem::Repeated(action.clone()))?;
             }
             refuse_if(
                 mark.destroyed_by.is_none() && mark.expires_after.is_none(),

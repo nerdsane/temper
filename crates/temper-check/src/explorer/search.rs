@@ -698,7 +698,13 @@ impl<V: Debug> Setting<V> {
             })
             .collect();
         let bound_names = names_of_bounds(&facts, instance, all.not_renamed.as_slice(), printed);
-        let action_names = facts.actions.iter().map(|text| Name::parse(text).ok()).collect();
+        // A step names a move by its name, or where another record type declares a move of that name too, by
+        // "<name> of <type>" (DST findings 197): what a report names it by is the name either way.
+        let action_names = facts
+            .actions
+            .iter()
+            .map(|listed| Name::parse(listed.split_once(" of ").map_or(listed.as_str(), |(name, _)| name)).ok())
+            .collect();
         Self {
             facts,
             renamings: all,
