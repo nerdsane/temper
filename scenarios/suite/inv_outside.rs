@@ -1,0 +1,1068 @@
+//! Outside effects, as an observer reads them (S-WORK-07, S-DOOR-12): what the run's one outside world's own log says
+//! it received, what each node's log journals of each effect (its asking commit's stored effects and its effect
+//! journal), and, at the step the outside world hears a new attempt, what the bucket's files rebuild the asking actor's
+//! log to then, by temperd's own reader (`Observed::bucket_rows`), never as a node serves it. What production says of
+//! an effect is read only from the commits it journaled; no label, key or bound is taken from production's code, and
+//! each destination's marks are read from the bundle the storm loaded (`Sees::app_served`).
+//!
+//! The storm reaches plain effects through the teller (apps/teller.qnt): each tell asks one CallOutside of a
+//! destination with a status query, one at most once, one that honours no keys, or one whose target keeps keys for
+//! ten seconds, and its own target follows a script the tell drew (storm.rs, `tell_turns`); the seed's faults come on
+//! top. A calling module's door calls are inv_modules.rs's: their resend and status query are not built
+//! (docs/NOT-WIRED.md), and the outside world's requests at a destination no plain effect names are not read here,
+//! but one that carries a plain effect's key is.
+//!
+//! [`EffectsRunAfterTheCommit`] holds S-WORK-07's sentences:
+//! - "performed only after its move's commit is confirmed ... each attempt is journaled when it starts ... takes the
+//!   gated reply to the start as its go-ahead ... only the node that journaled a start sends that attempt, once": when
+//!   the outside world hears the m-th attempt under an effect's key, the bucket holds the commit that asks it and m
+//!   starts of it, at that very step.
+//! - "through the egress door, with ... a key that is ... stored in the commit and kept on every attempt": every request
+//!   at a plain effect's destination carries one key, the one a commit stored, and goes to its destination's host, as
+//!   that effect's attempt (its method, under the destination's prefix) or its status query (a GET of the declared
+//!   path, under the prefix). Each key is one effect's, at one position and step of one actor's log, and each effect a
+//!   commit's follow-ons ask is stored there, of a destination its bundle declares.
+//! - "each attempt is journaled when it starts and when it ends": in each log, attempts start in order, each after the
+//!   last one ended, and each end ends the open attempt.
+//! - "unless the destination also declares at most once ... where a transient failure ends the effect failed": at most
+//!   one attempt starts there, the outside world hears at most one, and a transient end there is the outcome failed.
+//! - "up to a stated bound that ends inside the dedup window ... and inside the time the destination declares its
+//!   target keeps keys": no attempt starts later after its asking commit than the shorter of the two, by the commits'
+//!   own times.
+//! - "at most one effect per record is in flight ... a second effect waiting as a durable intent in log order": no
+//!   attempt of an effect starts while an effect its record asked before it has no outcome.
+//! - "the final outcome ... is journaled with the declared move it feeds, so replay folds it and never performs the
+//!   call again": one outcome per effect, after every attempt it started ended, in the commit of the move its path
+//!   declares for that outcome, caused by the effect's answer, and nothing of that effect journaled after it.
+//!
+//! [`EffectsThatMayRepeatSaySo`] holds S-DOOR-12's:
+//! - "every effect to a destination that does not honour the key is labelled 'may repeat'": each stored effect's label
+//!   is its destination's mark read from the bundle, and an effect the outside world heard attempted twice at a
+//!   destination that honours no keys carries it.
+//! - "a status query, which the kernel calls with the effect's key to settle an unknown outcome before any resend": an
+//!   attempt after one that ended unknown, at a destination with a status query and not at most once, starts only after
+//!   that attempt's query is journaled, and as not done; a query is journaled only after its attempt ended unknown.
+//! - "once the kernel has journaled the destination's done answer as the effect's outcome it begins no further attempt
+//!   of it": no attempt starts after a done answer, and the outcome that follows one is answered (or failed, if its
+//!   body does not decode).
+//! - "a destination may instead declare at most once, which wins where it also declares a status query ... the query
+//!   is not asked": no query is journaled for, nor heard of, an effect there, and its unknown is its final outcome.
+//! - "a query ... settle[s] an unknown outcome": a status query the outside world hears follows an attempt that some
+//!   log shows ended unknown; one whose attempt's end no log shows yet is judged at a later look, and at the run's end.
+//!
+//! What neither judges: that every effect reaches the door at least once, and ends (liveness: the quiet phase has no
+//! bound for an effect's resends, which may last days); that an answer is typed as transient, unknown or failed by its
+//! status (the outside world's log holds what it read, not what it answered); a calling module's run counting as one
+//! effect of its record; the policy sheet's label; the backoff and its jitter; the deadline each destination declares.
+//!
+//! A log a look can't read is kept and read again, never skipped (unread.rs), and every log still kept at the run's end
+//! breaks the invariant that kept it. A request whose key no log a look read shows is held until one does, and at the
+//! run's end breaks the invariant. A row that does not decode, or a bucket that does not rebuild at a step that needs
+//! it, breaks the run. Neither names a SPEC promise in `covers` until another hand's plant is caught by its name
+//! (run/unit-notes/suite-coverage.md).
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Mutex, PoisonError};
+
+use temper_egress::effects::KEY_HEADER;
+use temper_ir::kinds::App;
+use temper_ir::kinds::action::{FollowOn, OutcomePaths};
+use temper_ir::kinds::door::{Destination, Door, Reach};
+use temper_ir::kinds::principal::Cause;
+use temper_ir::values::{Name, Time, Value};
+use temper_kernel::commit::{CommitCause, CommitRecord};
+use temper_kernel::effects::{AttemptEnd, EffectEntry, EffectOutcome};
+use temper_sim::outside::Heard as Request;
+use temper_step::Planned;
+
+use super::invariant::{Broken, Invariant, Observed, Sees, Snapshot, SpecId};
+use super::unread::Unread;
+
+/// S-COMMIT-03's dedup window, thirty days, inside which every attempt of an effect starts (S-WORK-07): the spec's
+/// number, not the kernel's.
+const DEDUP_WINDOW_MS: u64 = 30 * 24 * 60 * 60 * 1_000;
+
+/// S-WORK-07, judged after every step: see the file's doc.
+#[derive(Debug, Default)]
+pub struct EffectsRunAfterTheCommit {
+    unread: Unread,
+    heard: Mutex<HeardSoFar>,
+}
+
+/// S-DOOR-12, judged after every step: see the file's doc.
+#[derive(Debug, Default)]
+pub struct EffectsThatMayRepeatSaySo {
+    unread: Unread,
+    heard: Mutex<HeardSoFar>,
+}
+
+/// What a look carries to the next of the outside world's log: how many of its requests it judged, the effects every
+/// log it read asked, by key, and what it could not judge yet.
+#[derive(Debug, Default)]
+struct HeardSoFar {
+    judged: usize,
+    effects: BTreeMap<String, Effect>,
+    /// How many attempts and queries the outside world heard under each key.
+    attempts: BTreeMap<String, u32>,
+    queries: BTreeMap<String, u32>,
+    /// Requests whose key no log read so far shows, with what they need judged once one does.
+    waiting: Vec<Waiting>,
+    /// Status queries heard after an attempt whose end no log showed then: the key, and that attempt.
+    queries_waiting: Vec<(String, u32)>,
+    counts: Counts,
+}
+
+/// How much was judged, for the run's report.
+#[derive(Clone, Copy, Debug, Default)]
+struct Counts {
+    effects: usize,
+    attempts: usize,
+    queries: usize,
+    outcomes: usize,
+    rebuilds: usize,
+}
+
+/// A request heard under a key no log read so far shows: its key and whether it was a repeat of the effect's attempt
+/// (S-DOOR-12's label), as far as its shape could say before the effect was known.
+#[derive(Clone, Debug)]
+struct Waiting {
+    key: String,
+    request: Request,
+}
+
+/// One plain outside effect, as the commit that asks it stores it.
+#[derive(Clone, Debug)]
+struct Effect {
+    key: String,
+    actor: String,
+    position: u64,
+    /// Its place among that commit's stored effects.
+    step: usize,
+    /// That commit's own time.
+    asked_at: u64,
+    destination: Destination,
+    host: Option<String>,
+    prefix: String,
+    /// The "may repeat" label the commit stores.
+    labelled: bool,
+    record: String,
+    method: String,
+    path: String,
+    paths: OutcomePaths,
+}
+
+impl Effect {
+    /// What its attempts are, as the outside world reads them: their method and target.
+    fn attempt(&self) -> (String, String) {
+        (self.method.to_ascii_uppercase(), under(&self.prefix, &self.path))
+    }
+
+    /// What its status query is, if its destination declares one.
+    fn query(&self) -> Option<(String, String)> {
+        let query = self.destination.status_query.as_ref()?;
+        Some(("GET".to_owned(), under(&self.prefix, query.path.as_str())))
+    }
+}
+
+/// A path supplied below a destination's prefix, joined with one slash between, as S-DOOR-07's door joins it.
+fn under(prefix: &str, path: &str) -> String {
+    if path.is_empty() || path.starts_with('?') {
+        return format!("{prefix}{path}");
+    }
+    format!("{}/{}", prefix.trim_end_matches('/'), path.trim_start_matches('/'))
+}
+
+/// A request's path and query as the far side read it.
+fn target_of(request: &Request) -> String {
+    request.target.clone()
+}
+
+/// What broke, as this invariant names it.
+const fn broken(invariant: &'static str, what: String) -> Broken {
+    Broken { invariant, what }
+}
+
+/// The milliseconds a commit's time names.
+fn ms_of(time: &Time) -> Option<u64> {
+    time.0.small().and_then(|ms| u64::try_from(ms).ok())
+}
+
+/// A text field of a request's value.
+fn text_field<'a>(value: &'a Value, name: &str) -> Option<&'a str> {
+    let Value::Record(fields) = value else {
+        return None;
+    };
+    fields.iter().find_map(|(held, value)| match value {
+        Value::Text(text) if held.as_str() == name => Some(text.as_str()),
+        _ => None,
+    })
+}
+
+/// The destination its bundle declares by this name, and its endpoint's host and prefix.
+fn declared<'a>(app: &'a App, name: &Name) -> Option<(&'a Destination, Option<String>, String)> {
+    app.doors.iter().find_map(|door| match door {
+        Door::Destination(destination) if destination.name == *name => {
+            let (host, prefix) = match &destination.reach {
+                Reach::Endpoint(endpoint) => (
+                    Some(endpoint.host.as_str().to_owned()),
+                    endpoint.path_prefix.as_str().to_owned(),
+                ),
+                Reach::ConnectionService { .. } => (None, String::new()),
+            };
+            Some((destination, host, prefix))
+        }
+        _ => None,
+    })
+}
+
+/// The hosts of the destinations an app's plain effects name.
+fn effect_hosts(app: &App) -> Vec<String> {
+    let named: BTreeSet<&Name> = app
+        .actions
+        .iter()
+        .flat_map(|action| &action.follow_ons)
+        .filter_map(|follow_on| match follow_on {
+            FollowOn::OutsideCall { destination, .. } => Some(destination),
+            _ => None,
+        })
+        .collect();
+    named
+        .into_iter()
+        .filter_map(|name| declared(app, name).and_then(|(_, host, _)| host))
+        .collect()
+}
+
+/// The effects one commit of this actor's log asks, each as it stores it, paired with the outside call at its turn
+/// among the commit's follow-ons, which keep the order the commit stores them in; or why they don't pair.
+fn asked_in(actor: &str, app: &App, commit: &CommitRecord) -> Result<Vec<Effect>, String> {
+    let calls: Vec<(&Name, &Value, &OutcomePaths)> = commit
+        .follow_ons
+        .iter()
+        .filter_map(|follow_on| match follow_on {
+            Planned::OutsideCall {
+                destination,
+                request,
+                paths,
+            } => Some((destination, request, paths)),
+            _ => None,
+        })
+        .collect();
+    let stored = commit.effects_asked();
+    if stored.len() != calls.len() {
+        return Err(format!(
+            "{actor} at position {}: its follow-ons ask {} outside call(s) and it stores {} effect(s)",
+            commit.position,
+            calls.len(),
+            stored.len()
+        ));
+    }
+    let asked_at = ms_of(&commit.commit_time)
+        .ok_or_else(|| format!("{actor} at position {}: its commit's time is no time", commit.position))?;
+    let mut effects = vec![];
+    for (step, (one, (destination, request, paths))) in stored.iter().zip(calls).enumerate() {
+        if one.destination != *destination {
+            return Err(format!(
+                "{actor} at position {}: its effect {} names {} where its outside call at that turn names {destination}",
+                commit.position, one.key, one.destination
+            ));
+        }
+        let Some((declared, host, prefix)) = declared(app, destination) else {
+            return Err(format!(
+                "{actor} at position {}: its effect {} goes to {destination}, which its bundle declares no destination",
+                commit.position, one.key
+            ));
+        };
+        let (Some(method), Some(path)) = (text_field(request, "method"), text_field(request, "path")) else {
+            return Err(format!(
+                "{actor} at position {}: its effect {}'s request names no method and path",
+                commit.position, one.key
+            ));
+        };
+        effects.push(Effect {
+            key: one.key.clone(),
+            actor: actor.to_owned(),
+            position: commit.position,
+            step,
+            asked_at,
+            destination: declared.clone(),
+            host,
+            prefix,
+            labelled: one.may_repeat,
+            record: one.record.as_str().to_owned(),
+            method: method.to_owned(),
+            path: path.to_owned(),
+            paths: paths.clone(),
+        });
+    }
+    Ok(effects)
+}
+
+/// One log's commits, decoded, with the actor and node it is of.
+struct Log {
+    node: Option<u64>,
+    actor: String,
+    commits: Vec<CommitRecord>,
+}
+
+impl Log {
+    fn named(&self) -> String {
+        self.node
+            .map_or_else(|| format!("{} in the bucket", self.actor), |node| format!("{} on node {node}", self.actor))
+    }
+}
+
+/// Each node's log of each actor whose app asks plain effects, as that node serves it, and each one an earlier look
+/// could not read, decoded: a read that fails is kept for a later look, and a row that does not decode is broken.
+fn served(seen: &dyn Sees, unread: &Unread) -> Result<Vec<(Log, App)>, String> {
+    let mut logs = vec![];
+    for (node, actor, rows) in unread.look(seen, |_| None)? {
+        let Some(app) = seen.app_served(&actor) else {
+            continue;
+        };
+        if effect_hosts(app).is_empty() {
+            continue;
+        }
+        logs.push((decode(Some(node), &actor, &rows)?, app.clone()));
+    }
+    Ok(logs)
+}
+
+/// These rows of this actor's log, decoded.
+fn decode(node: Option<u64>, actor: &str, rows: &[temper_kernel::Row]) -> Result<Log, String> {
+    let mut commits = Vec::with_capacity(rows.len());
+    for (at, (_, row)) in rows.iter().enumerate() {
+        let commit = CommitRecord::from_row(row).map_err(|why| {
+            let on = node.map_or_else(|| "in the bucket".to_owned(), |node| format!("on node {node}"));
+            format!("{actor} {on}: row {at} does not decode: {why:?}")
+        })?;
+        commits.push(commit);
+    }
+    Ok(Log {
+        node,
+        actor: actor.to_owned(),
+        commits,
+    })
+}
+
+/// Where one effect stands in a log read so far.
+#[derive(Clone, Debug, Default)]
+struct Journaled {
+    started: u32,
+    /// How each attempt ended, by its number.
+    ended: BTreeMap<u32, AttemptEnd>,
+    /// Each attempt whose status query is journaled, and whether it said done.
+    queried: BTreeMap<u32, bool>,
+    outcome: Option<EffectOutcome>,
+}
+
+/// What a log says of every effect it asks: each effect by its key, and where each stands.
+#[derive(Default)]
+struct Folded {
+    effects: Vec<(String, Effect)>,
+    journaled: BTreeMap<String, Journaled>,
+}
+
+impl Folded {
+    fn effect(&self, key: &str) -> Option<&Effect> {
+        self.effects.iter().find(|(own, _)| own == key).map(|(_, effect)| effect)
+    }
+}
+
+/// Which promise a rule of a log is S-WORK-07's or S-DOOR-12's.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Clause {
+    Work07,
+    Door12,
+}
+
+/// One log, folded in order and held to each rule of the clause asked; the first a commit breaks, named.
+fn fold(log: &Log, app: &App, clause: Clause) -> Result<Folded, String> {
+    let mut folded = Folded::default();
+    let named = log.named();
+    for commit in &log.commits {
+        let at = commit.position;
+        let asked = asked_in(&log.actor, app, commit);
+        let asked = match (asked, clause) {
+            (Ok(asked), _) => asked,
+            (Err(why), Clause::Work07) => return Err(why),
+            (Err(_), Clause::Door12) => vec![],
+        };
+        for effect in asked {
+            // The label is the destination's mark, read from the bundle: one that does not honour the key may repeat.
+            if clause == Clause::Door12 && effect.labelled == effect.destination.honours_keys {
+                return Err(format!(
+                    "{named} at position {at}: effect {} to {} is labelled may repeat {}, where its destination {} \
+                     keys",
+                    effect.key,
+                    effect.destination.name,
+                    effect.labelled,
+                    if effect.destination.honours_keys { "honours" } else { "honours no" }
+                ));
+            }
+            if clause == Clause::Work07 && folded.effect(&effect.key).is_some() {
+                return Err(format!("{named} at position {at}: effect {} is asked a second time", effect.key));
+            }
+            folded.journaled.entry(effect.key.clone()).or_default();
+            folded.effects.push((effect.key.clone(), effect));
+        }
+        for entry in &commit.effect_journal {
+            journal(&mut folded, (&named, commit), entry, clause)?;
+        }
+    }
+    Ok(folded)
+}
+
+/// One entry of a commit's effect journal, held to the clause's rules, and folded in.
+fn journal(
+    folded: &mut Folded,
+    (named, commit): (&str, &CommitRecord),
+    entry: &EffectEntry,
+    clause: Clause,
+) -> Result<(), String> {
+    let at = commit.position;
+    let key = match entry {
+        EffectEntry::Started { key, .. }
+        | EffectEntry::Ended { key, .. }
+        | EffectEntry::Queried { key, .. }
+        | EffectEntry::Outcome { key, .. } => key.clone(),
+    };
+    let Some(effect) = folded.effect(&key).cloned() else {
+        return match clause {
+            Clause::Work07 => Err(format!(
+                "{named} at position {at}: journals effect {key}, which no commit at or before it asks"
+            )),
+            Clause::Door12 => Ok(()),
+        };
+    };
+    let ahead: Vec<String> = folded
+        .effects
+        .iter()
+        .take_while(|(own, _)| *own != key)
+        .filter(|(_, other)| other.record == effect.record)
+        .map(|(own, _)| own.clone())
+        .collect();
+    let at_most_once = effect.destination.at_most_once;
+    let queries = effect.destination.status_query.is_some() && !at_most_once;
+    let Some(journaled) = folded.journaled.get_mut(&key) else {
+        return Ok(());
+    };
+    if journaled.outcome.is_some() {
+        return match clause {
+            Clause::Work07 => Err(format!(
+                "{named} at position {at}: journals {entry:?} of effect {key} after its final outcome"
+            )),
+            Clause::Door12 => Ok(()),
+        };
+    }
+    match (entry, clause) {
+        (EffectEntry::Started { attempt, .. }, Clause::Work07) => {
+            if *attempt != journaled.started.saturating_add(1) {
+                return Err(format!(
+                    "{named} at position {at}: effect {key} starts attempt {attempt} after {} started",
+                    journaled.started
+                ));
+            }
+            if journaled.started > 0 && !journaled.ended.contains_key(&journaled.started) {
+                return Err(format!(
+                    "{named} at position {at}: effect {key} starts attempt {attempt} while attempt {} has no end",
+                    journaled.started
+                ));
+            }
+            if at_most_once && *attempt > 1 {
+                return Err(format!(
+                    "{named} at position {at}: effect {key} to {}, which declares at most once, starts attempt {attempt}",
+                    effect.destination.name
+                ));
+            }
+            let started_at =
+                ms_of(&commit.commit_time).ok_or_else(|| format!("{named} at position {at}: its time is no time"))?;
+            let kept = effect.destination.keeps_keys_for.map_or(DEDUP_WINDOW_MS, |kept| kept.0.min(DEDUP_WINDOW_MS));
+            if started_at.saturating_sub(effect.asked_at) > kept {
+                return Err(format!(
+                    "{named} at position {at}: effect {key} starts attempt {attempt} {} ms after its asking commit at \
+                     {}, past the {kept} ms its destination {}'s target keeps keys and the dedup window allow",
+                    started_at.saturating_sub(effect.asked_at),
+                    effect.position,
+                    effect.destination.name
+                ));
+            }
+            for earlier in &ahead {
+                let open = folded.journaled.get(earlier).is_none_or(|one| one.outcome.is_none());
+                if open {
+                    return Err(format!(
+                        "{named} at position {at}: effect {key} of record {} starts attempt {attempt} while effect \
+                         {earlier}, which its record asked before it, has no outcome",
+                        effect.record
+                    ));
+                }
+            }
+        }
+        (EffectEntry::Started { attempt, .. }, Clause::Door12) => {
+            let last = attempt.saturating_sub(1);
+            if journaled.queried.get(&last) == Some(&true) {
+                return Err(format!(
+                    "{named} at position {at}: effect {key} starts attempt {attempt} after the status query of attempt \
+                     {last} was journaled done"
+                ));
+            }
+            if queries
+                && last > 0
+                && journaled.ended.get(&last) == Some(&AttemptEnd::Unknown)
+                && !journaled.queried.contains_key(&last)
+            {
+                return Err(format!(
+                    "{named} at position {at}: effect {key} to {} starts attempt {attempt} after attempt {last} \
+                     ended unknown, and no status query of it is journaled before",
+                    effect.destination.name
+                ));
+            }
+        }
+        (EffectEntry::Ended { attempt, end, .. }, Clause::Work07) => {
+            if *attempt != journaled.started || journaled.ended.contains_key(attempt) {
+                return Err(format!(
+                    "{named} at position {at}: effect {key} journals attempt {attempt} ended {end:?}, where attempt {} \
+                     is the one started and {} ended",
+                    journaled.started,
+                    journaled.ended.len()
+                ));
+            }
+        }
+        (EffectEntry::Queried { attempt, .. }, Clause::Door12) => {
+            if !queries {
+                return Err(format!(
+                    "{named} at position {at}: journals a status query of effect {key}, whose destination {} {}",
+                    effect.destination.name,
+                    if at_most_once { "declares at most once, which wins" } else { "declares no status query" }
+                ));
+            }
+            if journaled.ended.get(attempt) != Some(&AttemptEnd::Unknown) || journaled.queried.contains_key(attempt) {
+                return Err(format!(
+                    "{named} at position {at}: journals a status query of effect {key}'s attempt {attempt}, which \
+                     ended {:?}, with {} query of it before",
+                    journaled.ended.get(attempt),
+                    if journaled.queried.contains_key(attempt) { "a" } else { "no" }
+                ));
+            }
+        }
+        (EffectEntry::Outcome { outcome, .. }, Clause::Work07) => {
+            if journaled.started > 0 && !journaled.ended.contains_key(&journaled.started) {
+                return Err(format!(
+                    "{named} at position {at}: effect {key} comes to {outcome:?} while attempt {} has no end",
+                    journaled.started
+                ));
+            }
+            if at_most_once
+                && journaled.ended.get(&journaled.started) == Some(&AttemptEnd::Transient)
+                && *outcome != EffectOutcome::Failed
+            {
+                return Err(format!(
+                    "{named} at position {at}: effect {key} to {}, at most once, ended transient and comes to \
+                     {outcome:?}, not failed",
+                    effect.destination.name
+                ));
+            }
+            let path = match outcome {
+                EffectOutcome::Answered => &effect.paths.applied,
+                EffectOutcome::Failed => &effect.paths.failed,
+                EffectOutcome::Refused => &effect.paths.refused,
+                EffectOutcome::Unknown => &effect.paths.unknown,
+            };
+            let fed = commit.cause.of_move() == Some(Cause::EffectAnswer);
+            if !fed || path.as_ref().is_some_and(|path| *path != commit.action) {
+                return Err(format!(
+                    "{named} at position {at}: effect {key}'s outcome {outcome:?} is journaled with {} ({:?}), not the \
+                     move its path declares, {path:?}, by the effect's answer",
+                    commit.action, commit.cause
+                ));
+            }
+        }
+        (EffectEntry::Outcome { outcome, .. }, Clause::Door12) => {
+            let done = journaled.queried.values().any(|done| *done);
+            if done && !matches!(outcome, EffectOutcome::Answered | EffectOutcome::Failed) {
+                return Err(format!(
+                    "{named} at position {at}: effect {key} comes to {outcome:?} after its status query was journaled \
+                     done"
+                ));
+            }
+            if at_most_once
+                && journaled.ended.get(&journaled.started) == Some(&AttemptEnd::Unknown)
+                && *outcome != EffectOutcome::Unknown
+            {
+                return Err(format!(
+                    "{named} at position {at}: effect {key} to {}, at most once, ended unknown and comes to \
+                     {outcome:?}, not its final unknown",
+                    effect.destination.name
+                ));
+            }
+        }
+        (EffectEntry::Ended { .. } | EffectEntry::Queried { .. }, _) => {}
+    }
+    match entry {
+        EffectEntry::Started { attempt, .. } => journaled.started = journaled.started.max(*attempt),
+        EffectEntry::Ended { attempt, end, .. } => {
+            journaled.ended.insert(*attempt, *end);
+        }
+        EffectEntry::Queried { attempt, done, .. } => {
+            journaled.queried.insert(*attempt, *done);
+        }
+        EffectEntry::Outcome { outcome, .. } => journaled.outcome = Some(*outcome),
+    }
+    Ok(())
+}
+
+/// Each key's effect among these logs, the same at every log that asks it: one key is one effect's, at one position and
+/// step of one actor's log (S-WORK-07: a digest of the actor, the move's key, the position and the step).
+fn keep_effects(
+    known: &mut BTreeMap<String, Effect>,
+    folded: &Folded,
+    clause: Clause,
+) -> Result<(), String> {
+    for (key, effect) in &folded.effects {
+        match known.get(key) {
+            Some(held)
+                if clause == Clause::Work07
+                    && (held.actor != effect.actor || held.position != effect.position || held.step != effect.step) =>
+            {
+                return Err(format!(
+                    "effect key {key} is asked by {} at position {} (effect {}) and by {} at position {} (effect {})",
+                    held.actor, held.position, held.step, effect.actor, effect.position, effect.step
+                ));
+            }
+            Some(_) => {}
+            None => {
+                known.insert(key.clone(), effect.clone());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The one key a request carries, or why it carries none.
+fn key_of(request: &Request) -> Result<&str, String> {
+    match request.header(KEY_HEADER).as_slice() {
+        [one] => Ok(one),
+        many => Err(format!(
+            "{} {} to {:?} carries {} {KEY_HEADER} header(s), where every attempt and query carries its effect's one \
+             stored key",
+            request.method,
+            target_of(request),
+            request.tls_name,
+            many.len()
+        )),
+    }
+}
+
+/// Whether this request is its effect's attempt (`Some(true)`), its status query (`Some(false)`), or neither.
+fn shape_of(effect: &Effect, request: &Request) -> Result<bool, String> {
+    let heard = (request.method.to_ascii_uppercase(), target_of(request));
+    let (attempt, query) = (effect.attempt(), effect.query());
+    if query.as_ref() == Some(&attempt) {
+        return Err(format!(
+            "effect at {} position {}: its attempt and its status query are one request, {attempt:?}, so the outside \
+             world's log can't tell them apart",
+            effect.actor, effect.position
+        ));
+    }
+    if request.tls_name != effect.host {
+        return Err(format!(
+            "{} {} under an effect's key went to {:?}, not its destination {}'s {:?}",
+            request.method,
+            heard.1,
+            request.tls_name,
+            effect.destination.name,
+            effect.host
+        ));
+    }
+    if heard == attempt {
+        return Ok(true);
+    }
+    if query.as_ref() == Some(&heard) {
+        return Ok(false);
+    }
+    Err(format!(
+        "{} {} to {:?} carries effect {}'s key at position {} and is neither its attempt {attempt:?} nor its status \
+         query {query:?}",
+        request.method, heard.1, request.tls_name, effect.actor, effect.position
+    ))
+}
+
+impl Invariant for EffectsRunAfterTheCommit {
+    fn name(&self) -> &'static str {
+        "effects_run_after_the_commit"
+    }
+    fn covers(&self) -> &'static [SpecId] {
+        &[]
+    }
+    fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
+        let name = self.name();
+        let logs = served(seen, &self.unread).map_err(|what| broken(name, what))?;
+        let mut so_far = self.heard.lock().unwrap_or_else(PoisonError::into_inner);
+        for (log, app) in &logs {
+            let folded = fold(log, app, Clause::Work07).map_err(|what| broken(name, what))?;
+            keep_effects(&mut so_far.effects, &folded, Clause::Work07).map_err(|what| broken(name, what))?;
+        }
+        so_far.counts.effects = so_far.effects.len();
+        let heard = seen.outside_heard();
+        let new = heard.get(so_far.judged..).unwrap_or_default().to_vec();
+        if new.is_empty() {
+            return Ok(());
+        }
+        let hosts = hosts_of(seen);
+        // Each actor's log as the bucket rebuilds it at this step, read once, and only for a request that needs it.
+        let mut bucket: BTreeMap<String, Folded> = BTreeMap::new();
+        for request in &new {
+            so_far.judged = so_far.judged.saturating_add(1);
+            let at_an_effects_host = request.tls_name.as_ref().is_some_and(|host| hosts.contains(host));
+            let key = match key_of(request) {
+                Ok(key) => key.to_owned(),
+                Err(_) if !at_an_effects_host => continue,
+                Err(why) => return Err(broken(name, why)),
+            };
+            if !at_an_effects_host && !so_far.effects.contains_key(&key) {
+                continue;
+            }
+            let actor = match so_far.effects.get(&key) {
+                Some(effect) => Some(effect.actor.clone()),
+                None => self.found_in_the_bucket(seen, &key, &mut bucket, &mut so_far)?,
+            };
+            let Some(actor) = actor else {
+                return Err(broken(
+                    name,
+                    format!(
+                        "the outside world heard {} {} to {:?} under key {key}, which no commit the bucket holds asks: \
+                         an effect performed before its move's commit was confirmed",
+                        request.method,
+                        target_of(request),
+                        request.tls_name
+                    ),
+                ));
+            };
+            let in_bucket = self.rebuilt(seen, &actor, &mut bucket, &mut so_far)?;
+            let Some(effect) = in_bucket.effect(&key).cloned() else {
+                return Err(broken(
+                    name,
+                    format!(
+                        "the outside world heard {} {} under key {key} of {actor}'s effect, and the bucket holds no \
+                         commit that asks it yet: an effect performed before its move's commit was confirmed",
+                        request.method,
+                        target_of(request)
+                    ),
+                ));
+            };
+            if !shape_of(&effect, request).map_err(|what| broken(name, what))? {
+                so_far.counts.queries = so_far.counts.queries.saturating_add(1);
+                continue;
+            }
+            let attempts = so_far.attempts.entry(key.clone()).or_default();
+            *attempts = attempts.saturating_add(1);
+            let heard_attempts = *attempts;
+            so_far.counts.attempts = so_far.counts.attempts.saturating_add(1);
+            let started = in_bucket.journaled.get(&key).map_or(0, |one| one.started);
+            if heard_attempts > started {
+                return Err(broken(
+                    name,
+                    format!(
+                        "the outside world heard attempt {heard_attempts} of {actor}'s effect {key} to {} while the \
+                         bucket holds {started} start(s) of it: an attempt sent before its start was confirmed, or \
+                         sent twice",
+                        effect.destination.name
+                    ),
+                ));
+            }
+            if effect.destination.at_most_once && heard_attempts > 1 {
+                return Err(broken(
+                    name,
+                    format!(
+                        "the outside world heard {heard_attempts} attempts of {actor}'s effect {key} to {}, which \
+                         declares at most once",
+                        effect.destination.name
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+    fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
+        let name = self.name();
+        let logs = served(seen, &self.unread).map_err(|what| broken(name, what))?;
+        let mut so_far = self.heard.lock().unwrap_or_else(PoisonError::into_inner);
+        for (log, app) in &logs {
+            let folded = fold(log, app, Clause::Work07).map_err(|what| broken(name, what))?;
+            keep_effects(&mut so_far.effects, &folded, Clause::Work07).map_err(|what| broken(name, what))?;
+            so_far.counts.outcomes = so_far
+                .counts
+                .outcomes
+                .max(folded.journaled.values().filter(|one| one.outcome.is_some()).count());
+        }
+        self.unread.none_left().map_err(|what| broken(name, what))
+    }
+    fn counted(&self) -> Option<String> {
+        let so_far = self.heard.lock().unwrap_or_else(PoisonError::into_inner);
+        let Counts {
+            effects,
+            attempts,
+            queries,
+            rebuilds,
+            ..
+        } = so_far.counts;
+        Some(format!(
+            "effects_run_after_the_commit judged {effects} effect(s) and {attempts} attempt(s) and {queries} query(ies) \
+             the outside world heard, each against the bucket ({rebuilds} rebuild(s))"
+        ))
+    }
+}
+
+impl EffectsRunAfterTheCommit {
+    /// This actor's log as the bucket rebuilds it at this step, folded, read once a step.
+    fn rebuilt<'a>(
+        &self,
+        seen: &Observed<'_>,
+        actor: &str,
+        bucket: &'a mut BTreeMap<String, Folded>,
+        so_far: &mut HeardSoFar,
+    ) -> Result<&'a Folded, Broken> {
+        let name = self.name();
+        if !bucket.contains_key(actor) {
+            let rows = seen
+                .bucket_rows(actor)
+                .map_err(|why| broken(name, format!("{actor}: the bucket's files do not rebuild: {why}")))?
+                .unwrap_or_default();
+            so_far.counts.rebuilds = so_far.counts.rebuilds.saturating_add(1);
+            let log = decode(None, actor, &rows).map_err(|what| broken(name, what))?;
+            let app = seen
+                .app_served(actor)
+                .ok_or_else(|| broken(name, format!("{actor}: no app the storm loaded serves it")))?;
+            let folded = fold(&log, app, Clause::Work07).map_err(|what| broken(name, what))?;
+            keep_effects(&mut so_far.effects, &folded, Clause::Work07).map_err(|what| broken(name, what))?;
+            bucket.insert(actor.to_owned(), folded);
+        }
+        bucket
+            .get(actor)
+            .ok_or_else(|| broken(name, format!("{actor}: its rebuilt log was not kept")))
+    }
+
+    /// The actor whose log in the bucket asks this key, among every actor a caller asked of whose app asks plain
+    /// effects, if any does at this step.
+    fn found_in_the_bucket(
+        &self,
+        seen: &Observed<'_>,
+        key: &str,
+        bucket: &mut BTreeMap<String, Folded>,
+        so_far: &mut HeardSoFar,
+    ) -> Result<Option<String>, Broken> {
+        let candidates: BTreeSet<String> = seen
+            .actors()
+            .iter()
+            .filter(|actor| seen.app_served(actor).is_some_and(|app| !effect_hosts(app).is_empty()))
+            .cloned()
+            .collect();
+        for actor in candidates {
+            if self.rebuilt(seen, &actor, bucket, so_far)?.effect(key).is_some() {
+                return Ok(Some(actor));
+            }
+        }
+        Ok(None)
+    }
+}
+
+/// The hosts of the destinations the plain effects of every app a caller asked of name.
+fn hosts_of(seen: &dyn Sees) -> BTreeSet<String> {
+    let mut hosts = BTreeSet::new();
+    let mut apps_read: BTreeSet<*const App> = BTreeSet::new();
+    for actor in seen.actors() {
+        if let Some(app) = seen.app_served(actor)
+            && apps_read.insert(core::ptr::from_ref(app))
+        {
+            hosts.extend(effect_hosts(app));
+        }
+    }
+    hosts
+}
+
+impl Invariant for EffectsThatMayRepeatSaySo {
+    fn name(&self) -> &'static str {
+        "effects_that_may_repeat_say_so"
+    }
+    fn covers(&self) -> &'static [SpecId] {
+        &[]
+    }
+    fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
+        let name = self.name();
+        let logs = served(seen, &self.unread).map_err(|what| broken(name, what))?;
+        let mut so_far = self.heard.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut folds = vec![];
+        for (log, app) in &logs {
+            let folded = fold(log, app, Clause::Door12).map_err(|what| broken(name, what))?;
+            keep_effects(&mut so_far.effects, &folded, Clause::Door12).map_err(|what| broken(name, what))?;
+            folds.push(folded);
+        }
+        so_far.counts.effects = so_far.effects.len();
+        // A status query heard after an attempt whose end no log showed then: judged once one does.
+        let mut still = vec![];
+        for (key, attempt) in std::mem::take(&mut so_far.queries_waiting) {
+            match ended_as(&folds, &key, attempt) {
+                Some(AttemptEnd::Unknown) => {}
+                Some(end) => return Err(broken(name, queried_after(&key, attempt, end))),
+                None => still.push((key, attempt)),
+            }
+        }
+        so_far.queries_waiting = still;
+        let heard = seen.outside_heard();
+        let mut new: Vec<Waiting> = std::mem::take(&mut so_far.waiting);
+        let hosts = hosts_of(seen);
+        for request in heard.get(so_far.judged..).unwrap_or_default() {
+            so_far.judged = so_far.judged.saturating_add(1);
+            let Ok(key) = key_of(request) else {
+                continue;
+            };
+            let at_an_effects_host = request.tls_name.as_ref().is_some_and(|host| hosts.contains(host));
+            if at_an_effects_host || so_far.effects.contains_key(key) {
+                new.push(Waiting {
+                    key: key.to_owned(),
+                    request: request.clone(),
+                });
+            }
+        }
+        for waiting in new {
+            let Some(effect) = so_far.effects.get(&waiting.key).cloned() else {
+                so_far.waiting.push(waiting);
+                continue;
+            };
+            let Ok(attempt) = shape_of(&effect, &waiting.request) else {
+                // A request that is neither its attempt nor its query is S-WORK-07's to name.
+                continue;
+            };
+            if attempt {
+                let attempts = so_far.attempts.entry(waiting.key.clone()).or_default();
+                *attempts = attempts.saturating_add(1);
+                so_far.counts.attempts = so_far.counts.attempts.saturating_add(1);
+                if *attempts > 1 && !effect.destination.honours_keys && !effect.labelled {
+                    return Err(broken(
+                        name,
+                        format!(
+                            "the outside world heard {attempts} attempts of {}'s effect {} to {}, which honours no keys, \
+                             and its commit at position {} stores no \"may repeat\" label on it",
+                            effect.actor, waiting.key, effect.destination.name, effect.position
+                        ),
+                    ));
+                }
+                continue;
+            }
+            let queries = so_far.queries.entry(waiting.key.clone()).or_default();
+            *queries = queries.saturating_add(1);
+            so_far.counts.queries = so_far.counts.queries.saturating_add(1);
+            if effect.destination.at_most_once {
+                return Err(broken(
+                    name,
+                    format!(
+                        "the outside world heard a status query of {}'s effect {} to {}, which declares at most once, \
+                         so its query is not asked",
+                        effect.actor, waiting.key, effect.destination.name
+                    ),
+                ));
+            }
+            let attempt = started_in(&folds, &waiting.key);
+            match ended_as(&folds, &waiting.key, attempt) {
+                Some(AttemptEnd::Unknown) => {}
+                Some(end) => return Err(broken(name, queried_after(&waiting.key, attempt, end))),
+                None => so_far.queries_waiting.push((waiting.key.clone(), attempt)),
+            }
+        }
+        Ok(())
+    }
+    fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
+        let name = self.name();
+        let logs = served(seen, &self.unread).map_err(|what| broken(name, what))?;
+        let mut folds = vec![];
+        for (log, app) in &logs {
+            folds.push(fold(log, app, Clause::Door12).map_err(|what| broken(name, what))?);
+        }
+        let so_far = self.heard.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(waiting) = so_far.waiting.first() {
+            return Err(broken(
+                name,
+                format!(
+                    "the outside world heard {} {} to {:?} under key {}, which no log read by the run's end asks ({} \
+                     such request(s))",
+                    waiting.request.method,
+                    target_of(&waiting.request),
+                    waiting.request.tls_name,
+                    waiting.key,
+                    so_far.waiting.len()
+                ),
+            ));
+        }
+        for (key, attempt) in &so_far.queries_waiting {
+            match ended_as(&folds, key, *attempt) {
+                Some(AttemptEnd::Unknown) => {}
+                Some(end) => return Err(broken(name, queried_after(key, *attempt, end))),
+                None => {
+                    return Err(broken(
+                        name,
+                        format!(
+                            "the outside world heard a status query of effect {key} after attempt {attempt}, whose end \
+                             no log read by the run's end shows, so nothing shows it settled an unknown"
+                        ),
+                    ));
+                }
+            }
+        }
+        for folded in &folds {
+            for (key, journaled) in &folded.journaled {
+                let done = journaled.queried.values().any(|done| *done);
+                if done && journaled.outcome.is_none() && folded.effect(key).is_some() {
+                    return Err(broken(
+                        name,
+                        format!(
+                            "effect {key}'s status query was journaled done, and by the run's end no outcome of it is"
+                        ),
+                    ));
+                }
+            }
+        }
+        self.unread.none_left().map_err(|what| broken(name, what))
+    }
+    fn counted(&self) -> Option<String> {
+        let so_far = self.heard.lock().unwrap_or_else(PoisonError::into_inner);
+        let Counts {
+            effects,
+            attempts,
+            queries,
+            ..
+        } = so_far.counts;
+        Some(format!(
+            "effects_that_may_repeat_say_so judged {effects} effect(s)' labels and journals, and {attempts} attempt(s) \
+             and {queries} status query(ies) the outside world heard"
+        ))
+    }
+}
+
+/// The last attempt of this effect any of these logs shows started.
+fn started_in(folds: &[Folded], key: &str) -> u32 {
+    folds
+        .iter()
+        .filter_map(|folded| folded.journaled.get(key))
+        .map(|one| one.started)
+        .max()
+        .unwrap_or(0)
+}
+
+/// How this attempt of this effect ended, as some log shows it: an end other than unknown wins, as one log showing
+/// one is enough to break the rule.
+fn ended_as(folds: &[Folded], key: &str, attempt: u32) -> Option<AttemptEnd> {
+    let ends: Vec<AttemptEnd> = folds
+        .iter()
+        .filter_map(|folded| folded.journaled.get(key)?.ended.get(&attempt).copied())
+        .collect();
+    ends.iter()
+        .copied()
+        .find(|end| *end != AttemptEnd::Unknown)
+        .or_else(|| ends.first().copied())
+}
+
+/// What a status query after an attempt that did not end unknown breaks.
+fn queried_after(key: &str, attempt: u32, end: AttemptEnd) -> String {
+    format!(
+        "the outside world heard a status query of effect {key} after its attempt {attempt}, which a log shows ended \
+         {end:?}, not unknown: a query settles an unknown outcome"
+    )
+}

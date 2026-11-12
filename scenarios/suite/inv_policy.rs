@@ -617,6 +617,88 @@ const KEYED: Table = Table {
     ],
 };
 
+/// The teller's tell's moves.
+const TELL_MOVES: &[&str] = &[
+    "tell_queried",
+    "tell_once",
+    "tell_bare",
+    "tell_brief",
+    "tell_again",
+    "told",
+    "tell_failed",
+    "tell_unknown",
+    "tell_refused",
+];
+/// The teller's one statement of moves, in `scenarios/suite/apps/teller.qnt`'s module `teller` (its other is of reads).
+const TELLER_STATEMENT: &str = "teller's first statement: Permit CallerPerson MovesOf Tell [tell_queried, tell_once, tell_bare, \
+                                tell_brief, tell_again, told, tell_failed, tell_unknown, tell_refused] when Always";
+/// What each of the teller's outcome moves' guards says: only an outside call's answer makes it.
+const ONLY_THE_EFFECTS_ANSWER: &str = "Only an outside call's answer ends it.";
+
+/// The teller (`scenarios/suite/apps/teller.qnt`).
+const TELLER: Table = Table {
+    name: "teller",
+    loaded: apps::teller,
+    rows: &[
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Any,
+            actions: TELL_MOVES,
+            record: "Tell",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: TELLER_STATEMENT,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Any,
+            actions: TELL_MOVES,
+            record: "Tell",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_AGENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Any,
+            actions: TELL_MOVES,
+            record: "Tell",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_APP,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Any,
+            actions: TELL_MOVES,
+            record: "Tell",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_PLATFORM,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Any,
+            actions: TELL_MOVES,
+            record: "Tell",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_ONE,
+        },
+    ],
+    passes: &[Passes {
+        actions: TELL_MOVES,
+        by: PassBy::Kind(CallerKind::Person),
+        on_condition: false,
+    }],
+    guards: &[
+        ("told", ONLY_THE_EFFECTS_ANSWER),
+        ("tell_failed", ONLY_THE_EFFECTS_ANSWER),
+        ("tell_unknown", ONLY_THE_EFFECTS_ANSWER),
+        ("tell_refused", ONLY_THE_EFFECTS_ANSWER),
+    ],
+};
+
 /// The ledger's moves.
 const OPEN_ENTRY: &[&str] = &["open_entry"];
 const AMEND: &[&str] = &["amend"];
@@ -917,7 +999,7 @@ const WAITS: Table = Table {
 };
 
 /// Every fixture bundle's table.
-const TABLES: [&Table; 7] = [&COUNTER, &RELAY, &PAGER, &LEDGER, &GUARDED, &WAITS, &KEYED];
+const TABLES: [&Table; 8] = [&COUNTER, &RELAY, &PAGER, &LEDGER, &GUARDED, &WAITS, &KEYED, &TELLER];
 
 /// A table, with the bundle the storm loads it as.
 struct Bundle {

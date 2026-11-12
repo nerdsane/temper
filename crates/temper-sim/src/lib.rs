@@ -1001,6 +1001,8 @@ trait Peek {
     fn job_waiting(&self, node: u64, kind: JobKind) -> Option<u64>;
     fn ready(&self, node: u64, actor: &str) -> bool;
     fn stored_keys(&self, actor: &str) -> Vec<String>;
+    /// What a restore of this actor would hold, as temperd's own replay rebuilds it from the bucket now (`Sim::rebuilt_rows`).
+    fn rebuilt_rows(&self, actor: &str) -> Rows;
     fn board_rows(&self, node: u64) -> Vec<Row>;
 }
 impl<A: SimActor> Peek for Cluster<A> {
@@ -1071,6 +1073,10 @@ impl<A: SimActor> Peek for Cluster<A> {
     }
     fn stored_keys(&self, actor: &str) -> Vec<String> {
         Self::stored_keys(self, &runtime_name(actor))
+    }
+    fn rebuilt_rows(&self, actor: &str) -> Rows {
+        let prefix = Sim::<A>::bucket_prefix(actor);
+        temperd_dst::replay::restorable_rows(prefix.trim_end_matches('/'), self.stored_objects(&prefix))
     }
 }
 
@@ -1402,6 +1408,16 @@ impl World<'_> {
     #[must_use]
     pub fn entries_contended(&self) -> u64 {
         self.cluster.entries_contended()
+    }
+    /// What a restore of this actor would hold now, as temperd's own replay rebuilds it from the bucket as it stands, an
+    /// independent reader, as [`Sim::rebuilt_rows`] reads it: what a judge reads of what the bucket holds at this step, not
+    /// anything a node or a caller can see. A read mid-run may move SQLite's random generator, as the audit's own reads do,
+    /// so a judge reads it only when it must.
+    ///
+    /// # Errors
+    /// What the replay says of files it can't rebuild or an image it can't read.
+    pub fn rebuilt_rows(&self, actor: &str) -> Rows {
+        self.cluster.rebuilt_rows(actor)
     }
     /// The change files the bucket holds for this actor, in key order.
     #[must_use]
@@ -3298,8 +3314,7 @@ impl<M: MakesMachine> Sim<M> {
     /// # Errors
     /// What the replay says of files it can't rebuild or an image it can't read.
     pub fn rebuilt_rows(&self, actor: &str) -> Rows {
-        let prefix = Self::bucket_prefix(actor);
-        temperd_dst::replay::restorable_rows(prefix.trim_end_matches('/'), self.cluster.stored_objects(&prefix))
+        Peek::rebuilt_rows(&self.cluster, actor)
     }
     /// The name this actor's files sit under in the bucket.
     #[must_use]

@@ -17,6 +17,7 @@ mod inv_keys;
 mod inv_modules;
 mod inv_no_gap;
 mod inv_no_panic;
+mod inv_outside;
 mod inv_policy;
 mod inv_status_timers;
 mod inv_tenant;

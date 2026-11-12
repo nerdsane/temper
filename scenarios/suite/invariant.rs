@@ -139,6 +139,8 @@ pub fn every() -> Vec<Box<dyn Invariant>> {
         Box::new(super::inv_status_timers::FiresOnlyLiveArmings::default()),
         Box::new(super::inv_keys::KeyGoesWhereBound),
         Box::new(super::inv_keys::KeyStaysInside),
+        Box::new(super::inv_outside::EffectsRunAfterTheCommit::default()),
+        Box::new(super::inv_outside::EffectsThatMayRepeatSaySo::default()),
     ]
 }
 
@@ -497,6 +499,14 @@ impl<'a> Observed<'a> {
     #[must_use]
     pub fn outside_heard(&self) -> Vec<temper_sim::outside::Heard> {
         self.world.outside_heard()
+    }
+
+    /// This actor's rows as the bucket's files rebuild them at this step, by temperd's own reader (`World::rebuilt_rows`):
+    /// what the bucket holds now, which no node serves, `None` while its files rebuild to no database. A read may move
+    /// SQLite's random generator, as the audit's own reads do, so an invariant reads it only at a step that needs it
+    /// (inv_outside.rs: one where the outside world has just heard a new request of an effect).
+    pub fn bucket_rows(&self, actor: &str) -> temper_sim::Rows {
+        self.world.rebuilt_rows(actor)
     }
 
     /// The key a log keeps the commit at this position under.
