@@ -2,10 +2,10 @@ check: 49-module-proofs
 why: S-MODULE-08: a Verus run that proves nothing is taken as a warning, so a module whose source breaks its contract, or proves only through assume(false), passes the proof step and is built and admitted.
 
 diff --git a/crates/temper-admission/src/modules.rs b/crates/temper-admission/src/modules.rs
-index 3c395e66d..023efa95a 100644
+index 27a59ac..1f86d14 100644
 --- a/crates/temper-admission/src/modules.rs
 +++ b/crates/temper-admission/src/modules.rs
-@@ -1186,15 +1186,11 @@ fn verus_over(
+@@ -1206,15 +1206,11 @@ fn verus_over(
      // those two settings"), each from the lock's paths.
      let finished = run_verus_driver(&tools.rust_verify, &args, (&tools.toolchain_libraries, &tools.verus_z3))
          .map_err(|failure| could_not_run("verus", &failure))?;
@@ -24,4 +24,4 @@ index 3c395e66d..023efa95a 100644
 +    Ok(None)
  }
  
- /// The most times Verus runs over one module: each run past the first gives it at least one more stand-in of core's or
+ /// Verus over a module's generated file, again with each stand-in of core's and alloc's it declares for a call of the
