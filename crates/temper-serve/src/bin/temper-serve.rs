@@ -32,6 +32,7 @@ use temper_host::grants::{GrantsAsk, NodeGrants};
 use temper_host::pointers::{FactsOf, NodeWork, PointerTurns, waits_for_grants};
 use temper_host::program::{ProgramSeam, node_program};
 use temper_host::start::{StartWork, Starting};
+use temper_host::status::kernel_commit;
 use temper_host::status::{placed, served_on_board, start_ended};
 use temper_host::{BundleStore, Given, Hosted};
 use temper_io::listen::{Reading, Ready, listen_from_now};
@@ -963,17 +964,8 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     )
     .map_err(node_failed("starting the node"))?;
     let boot = Node::<Hosted<PlatformMachine>>::now_ms();
-    // What a status says of this node's kernel: the commit a release stamped, or else the one its operator names.
-    let commit = built_from::stamped()
-        .map(|from| from.commit.to_owned())
-        .or_else(|| settings.kernel_commit.clone());
-    let kernel_commit = match commit {
-        Some(commit) => Some(
-            KernelCommit::parse(&commit)
-                .ok_or(WillNotServe::Usage("--kernel-commit takes a commit in lower-case hex"))?,
-        ),
-        None => None,
-    };
+    let kernel_commit = kernel_commit(settings.kernel_commit.as_deref())
+        .map_err(|_| WillNotServe::Usage("--kernel-commit takes a commit in lower-case hex"))?;
     // The authorities every https call of this node trusts, read once (decision 143, item 12).
     let trusted = match &settings.egress_authorities {
         Some(file) => Authorities::from_pem(&read("the egress authorities", file)?).map_err(|_| {
