@@ -5,7 +5,9 @@
 # allowlist, reaches the standard library's I/O, which no stand-in gives, or Verus did not prove leaves no binary. A module
 # is built with the standard library for wasm32-unknown-unknown (Sesh, decision 191 (o)): one of f64's floor, ceil, abs
 # and sqrt reads as taking its one import alone and answers what the same Rust gives here, bit for bit, its trusted lines
-# and its verdict naming exactly what it calls (decision 175), and for each float, one module of every function of the
+# and its verdict naming exactly what it calls (decision 175), a module of f64's and f32's clamp is built and answers as
+# the same Rust does while its bounds are in order, its call ending failed where they are crossed, as any trap does
+# (decision 192 (e)), and for each float, one module of every function of the
 # standard library's is read by Verus, built with nothing imported for it, and runs. What keeps a module from the host is
 # that nothing is given: a source that reads the clock is refused by Verus, and built past Verus, modules that read either
 # clock, a file or a map's order each read as taking their one import alone, the clocks stop the call, the file is

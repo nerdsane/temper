@@ -252,6 +252,67 @@ fn floats_are_their_own(found: &Found, compiler: &Compiler, broken: &mut Vec<Str
     Ok(())
 }
 
+/// A module that calls f64's and f32's `clamp`, its bounds crossed when its input is past 1000.
+const CLAMPS: &str = r#"pub fn call(input: Input) -> Option<Answer> {
+    if input < -1000000 || input > 1000000 {
+        return None;
+    }
+    let x = input as f64 / 4.0;
+    let (low, high) = if input > 1000 { (1.0, -1.0) } else { (-1.0, 1.0) };
+    let wide = x.clamp(low, high);
+    let narrow = (x as f32).clamp(low as f32, high as f32);
+    Some((wide * 1000.0) as i64 + (narrow * 1000.0) as i64)
+}
+"#;
+
+/// A module may call `clamp` as it calls any of f64's and f32's own functions (Sesh, decision 192 (e)): it proves and
+/// builds, its trusted lines name `f64::clamp` and `f32::clamp`, and on the real engine it answers what the same Rust
+/// gives here while its bounds are in order, and where they are crossed, where `clamp` stops, its call ends failed as any
+/// trap does (S-MODULE-08, S-MODULE-09), with nothing answered.
+fn clamp_stops_its_call(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(), String> {
+    let contract = pure_contract("clamps", CLAMPS, Type::Int, Type::Int);
+    if let Err(why) = found.builder("clamps").prove_and_build(&contract, CLAMPS) {
+        broken.push(format!("a module of f64's and f32's clamp was refused: {why}"));
+        return Ok(());
+    }
+    let named = called_in(&trusted_lines(&contract, CLAMPS), "clamps");
+    if named != ["f64::clamp", "f32::clamp"] {
+        broken.push(format!("a module of f64's and f32's clamp is said to trust {named:?}"));
+    }
+    let bytes = built_bytes("clamps", found, &contract)?;
+    let host = ModuleHost::new().map_err(|why| format!("{why:?}"))?;
+    let ceilings = Ceilings {
+        destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
+    };
+    let source = "pub fn call(input: Input) -> Option<Answer> { None }\n";
+    let app = load(&app_files("true", "", "", "", source), &ceilings)
+        .map_err(|why| format!("the fixture app did not load: {why:?}"))?
+        .ir;
+    let compiled = compiler.compile(&bytes);
+    let module = host
+        .load(&app, &contract, &compiled.named, &compiled.bytes)
+        .map_err(|why| format!("a module of f64's and f32's clamp did not load: {why:?}"))?;
+    for input in [-1000001, -9, -3, 0, 3, 9, 1000, 1001, 4000, 1000001] {
+        let given: BTreeMap<Name, Given<'_>> = [(name("clamps"), Given::Built(int(i128::from(input))))].into();
+        let inputs = DeclaredInputs::gather(&contract, &given).map_err(|why| format!("{why:?}"))?;
+        let ended = module.call(&inputs).ended;
+        let expected = if !(-1000000..=1000000).contains(&input) {
+            Ok(None)
+        } else if input > 1000 {
+            Err(FailedCall::Trapped)
+        } else {
+            let x = input as f64 / 4.0;
+            let wide = x.clamp(-1.0, 1.0);
+            let narrow = (x as f32).clamp(-1.0, 1.0);
+            Ok(Some(int(i128::from((wide * 1000.0) as i64 + (narrow * 1000.0) as i64))))
+        };
+        if ended != expected {
+            broken.push(format!("f64's and f32's clamp of {input} came to {ended:?} in a module, and should be {expected:?}"));
+        }
+    }
+    Ok(())
+}
+
 /// What these trusted-base lines say a module calls, by its name.
 fn called_in(lines: &[String], module: &str) -> Vec<String> {
     let prefix = format!("module {module} calls ");
@@ -527,6 +588,7 @@ fn none_in_the_tree(broken: &mut Vec<String>) -> Result<(), String> {
 fn run(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(), String> {
     runs_as_it_says(found, compiler, broken)?;
     floats_are_their_own(found, compiler, broken)?;
+    clamp_stops_its_call(found, compiler, broken)?;
     every_float_function_builds(found, compiler, broken)?;
     the_host_gives_nothing(found, compiler, broken)?;
     nothing_else_builds(found, broken);
