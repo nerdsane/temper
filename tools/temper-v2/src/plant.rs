@@ -318,7 +318,11 @@ pub fn before_the_plant(plant: &Plant, scenario: bool, base_code: i32, base_said
             ));
         }
         1 => {}
-        code => return Some(format!("{check} fails without the plant, and not on an assertion: exit {code}")),
+        code => {
+            return Some(format!(
+                "{check} fails without the plant, and not on an assertion: exit {code}"
+            ));
+        }
     }
     unfit_line(plant, base_said, patch)
 }
@@ -525,17 +529,68 @@ type BaseCase<'a> = (&'a str, Option<&'a str>, bool, i32, &'a str, bool);
 
 fn base_cases() -> (usize, Vec<String>) {
     let line = "Arc keyed by a bare app name";
-    let base_red = "scope: crates/temper-io/src/listen.rs: Arc shares a trait object, and nothing can read what one holds";
-    let patch = "diff --git a/x.rs b/x.rs\n--- a/x.rs\n+++ b/x.rs\n@@ -1 +1,2 @@\n fn f() {}\n+static CATALOG: u8 = 0;\n";
+    let base_red =
+        "scope: crates/temper-io/src/listen.rs: Arc shares a trait object, and nothing can read what one holds";
+    let patch =
+        "diff --git a/x.rs b/x.rs\n--- a/x.rs\n+++ b/x.rs\n@@ -1 +1,2 @@\n fn f() {}\n+static CATALOG: u8 = 0;\n";
     let cases: [BaseCase<'_>; 8] = [
-        ("its check passes without it and it names no line", None, false, 0, "", false),
-        ("its check passes without it and it names a line", Some(line), false, 0, "", false),
-        ("its check fails without it on an assertion, and it names a line the base does not say", Some(line), false, 1, base_red, false),
-        ("its check fails without it, and it names no line", None, false, 1, base_red, true),
-        ("its check fails without it, and it names a line the base already says", Some("Arc shares a trait object"), false, 1, base_red, true),
-        ("its check fails without it, not on an assertion", Some(line), false, 2, base_red, true),
+        (
+            "its check passes without it and it names no line",
+            None,
+            false,
+            0,
+            "",
+            false,
+        ),
+        (
+            "its check passes without it and it names a line",
+            Some(line),
+            false,
+            0,
+            "",
+            false,
+        ),
+        (
+            "its check fails without it on an assertion, and it names a line the base does not say",
+            Some(line),
+            false,
+            1,
+            base_red,
+            false,
+        ),
+        (
+            "its check fails without it, and it names no line",
+            None,
+            false,
+            1,
+            base_red,
+            true,
+        ),
+        (
+            "its check fails without it, and it names a line the base already says",
+            Some("Arc shares a trait object"),
+            false,
+            1,
+            base_red,
+            true,
+        ),
+        (
+            "its check fails without it, not on an assertion",
+            Some(line),
+            false,
+            2,
+            base_red,
+            true,
+        ),
         ("its scenario fails without it", Some(line), true, 1, "", true),
-        ("its scenario passes without it and it names a line", Some(line), true, 0, "", false),
+        (
+            "its scenario passes without it and it names a line",
+            Some(line),
+            true,
+            0,
+            "",
+            false,
+        ),
     ];
     let mut broken = vec![];
     for (what, line, scenario, base_code, base_said, refused) in cases {
@@ -550,8 +605,14 @@ fn base_cases() -> (usize, Vec<String>) {
         };
         let got = before_the_plant(&plant, scenario, base_code, base_said, patch).is_some();
         if got != refused {
-            let (want, was) = if refused { ("refused", "run") } else { ("run", "refused") };
-            broken.push(format!("the plant runner's rules: when {what}, a plant must be {want}, and was {was}"));
+            let (want, was) = if refused {
+                ("refused", "run")
+            } else {
+                ("run", "refused")
+            };
+            broken.push(format!(
+                "the plant runner's rules: when {what}, a plant must be {want}, and was {was}"
+            ));
         }
     }
     (cases.len(), broken)
