@@ -3,16 +3,12 @@
 //! caller's request through the one client (crates/temper-scenarios/src/client.rs) at a node's real door, or a step of
 //! the seed's own schedule, which draws the faults of the simulator's fault model by its weights. Every invariant
 //! (`invariant::every`) is checked after every transition of the run, whatever took it.
-#![expect(
-    dead_code,
-    reason = "the storm's calls for quiet.rs and schedules.rs, which come next (run/unit-notes/new-dst-design.md)"
-)]
 use temper_ir::kinds::App;
 use temper_kernel::served::ServedMachine;
 use temper_sim::{Failure, Options, Request, Scenario, Schedule, Sim, Step, World};
 
 use super::apps::{self, Place};
-use super::invariant::{self, Heard, Invariant, Observed};
+use super::invariant::{self, Heard, Invariant, Observed, Snapshot};
 use crate::Ending;
 use crate::client::{self, Ask, Asked, Asks, To, Way};
 use temper_ir::kinds::principal::CallerKind;
@@ -163,6 +159,26 @@ impl Scenario for Judge {
             invariant
                 .check(&seen)
                 .map_err(|broken| format!("{} ({covers}) broke: {}", broken.invariant, broken.what))?;
+        }
+        Ok(())
+    }
+}
+
+impl Judge {
+    /// The run is over: every invariant's last look, at what an observer saw of it once its quiet phase was over, with
+    /// no handle to the run.
+    pub fn at_the_end(&self, seen: Snapshot) -> Result<(), Failure> {
+        for invariant in &self.invariants {
+            let covers = invariant.covers().join(", ");
+            invariant.at_the_end(&seen).map_err(|broken| Failure {
+                seed: seen.seed,
+                transition: seen.transition,
+                message: format!(
+                    "{} ({covers}) broke at the run's end: {}",
+                    broken.invariant, broken.what
+                ),
+                trace: seen.trace.clone(),
+            })?;
         }
         Ok(())
     }
@@ -425,9 +441,26 @@ impl Run {
         self.swarm.tenants.get(at).copied()
     }
 
-    /// How the run ended: what broke, if anything did.
+    /// What an observer sees of the run now, read once into plain data, for its invariants' look at its end.
+    #[must_use]
+    pub fn snapshot(&self) -> Snapshot {
+        let world = self.sim.world();
+        let judge = &self.judge;
+        let seen = Observed::of(
+            &world,
+            (&judge.heard, judge.asking.as_ref()),
+            &judge.actors,
+            (&judge.apps, &judge.served),
+        );
+        Snapshot::of(&seen, (self.sim.seed(), world.transition(), self.sim.trace_hash()))
+    }
+
+    /// How the run ended: what broke, if anything did, its invariants' look at its end among it. A run that ends with
+    /// nothing broken has that look here, as the storm's entry has it after its quiet phase, so what an invariant put
+    /// off till a later look is judged before any run that holds them passes.
     #[must_use]
     pub fn ended(&self, failure: Option<Failure>) -> Ending {
+        let failure = failure.or_else(|| self.judge.at_the_end(self.snapshot()).err());
         match failure {
             Some(failure) => Ending::failed(
                 failure.trace,
