@@ -29,6 +29,11 @@ const NODES: [u64; 3] = [3, 4, 5];
 /// How many steps a storm draws, each as likely, and how many requests of the install path its setup may make before
 /// them: a storm draw.
 const STEPS: [usize; 3] = [40, 80, 160];
+/// How many tries the storm's setup makes at the install path, each of up to its drawn number of requests (STEPS), before
+/// it says nothing was installed: a client refused for now or told nothing under faults installs again, as a real one
+/// would. Measured: with up to six tries, the storm seeds 0-31 that installed needed at most two (seeds 4 and 29, at
+/// c91706561 on ws-8: run/logs/dstp-B/setup-tries-measure-0-31-c91706561.log in the records); this is that, and one more.
+const SETUP_TRIES: usize = 3;
 /// How many records of each app a storm's callers ask of, each as likely: a storm draw.
 const RECORDS: [usize; 3] = [2, 4, 8];
 /// One seed in this many also holds a counter in the simulator's own run scope (tenant 1's app 1), the scope whose actors
@@ -263,6 +268,10 @@ pub struct Run {
     callers: Vec<String>,
     /// How many requests of the install path the run has made, each with its tries.
     install_requests: usize,
+    /// How many of them went through.
+    installs_through: usize,
+    /// The status the last of them was answered with, or `None` for no answer.
+    last_install_heard: Option<u16>,
 }
 
 impl Run {
@@ -335,6 +344,8 @@ impl Run {
             pending: vec![],
             callers: vec![],
             install_requests: 0,
+            installs_through: 0,
+            last_install_heard: None,
             swarm,
         };
         if run.swarm.run_scope {
@@ -439,12 +450,15 @@ impl Run {
             }
             _ => return Ok(false),
         };
-        let Some(answer) = self.at_a_door(&path, &key, &signer, &body)? else {
+        let heard = self.at_a_door(&path, &key, &signer, &body)?;
+        self.last_install_heard = heard.as_ref().map(|answer| answer.status);
+        let Some(answer) = heard else {
             return Ok(false);
         };
         if !front::done(&answer) {
             return Ok(false);
         }
+        self.installs_through = self.installs_through.saturating_add(1);
         self.pending.remove(at);
         self.made_by(is, &answer)?;
         Ok(true)
@@ -725,9 +739,9 @@ impl Run {
     }
 
     /// The storm itself: its setup, the storm's own mix of steps until an app is installed through the front, and then
-    /// each of the seed's steps, one draw at a time, under the seed's faults throughout. A setup that has made its
-    /// requests of the install path with no app installed fails the seed, never passes it: nothing was installed under
-    /// its faults, so nothing was tested.
+    /// each of the seed's steps, one draw at a time, under the seed's faults throughout. A setup whose tries at the
+    /// install path all made their requests with no app installed fails the seed, never passes it: nothing was installed
+    /// under its faults, so nothing was tested.
     pub fn storm(&mut self) -> Result<(), Failure> {
         self.set_up()?;
         for _ in 0..self.swarm.steps {
@@ -736,18 +750,54 @@ impl Run {
         Ok(())
     }
 
-    /// The storm's setup: its own mix of steps, under its faults, until an app is installed through the front, or it has
-    /// made its requests of the install path, when it fails: nothing was installed, so nothing could be tested.
+    /// The storm's setup: its own mix of steps, under its faults, until an app is installed through the front.
     pub fn set_up(&mut self) -> Result<(), Failure> {
-        while !self.installed() {
-            if self.install_requests >= self.swarm.setup || self.pending.is_empty() {
+        self.set_up_until(Self::installed, "app")
+    }
+
+    /// The setup a written schedule takes, which places its race on a counter: the same, until a counter is installed
+    /// through the front.
+    pub fn set_up_a_counter(&mut self) -> Result<(), Failure> {
+        self.set_up_until(Self::counter_installed, "counter")
+    }
+
+    /// The setup's steps until `done`. Each try makes up to the seed's drawn number of requests of the install path, and
+    /// the next goes on from where it left off, the faults still on. When `SETUP_TRIES` of them have not installed the
+    /// `what` it waits for, it fails, naming each: nothing was installed, so nothing could be tested.
+    fn set_up_until(&mut self, done: fn(&Self) -> bool, what: &str) -> Result<(), Failure> {
+        let mut tries = Vec::new();
+        while !done(self) {
+            let (made, through) = (self.install_requests, self.installs_through);
+            while !done(self)
+                && !self.pending.is_empty()
+                && self.install_requests.saturating_sub(made) < self.swarm.setup
+            {
+                self.a_step()?;
+            }
+            if done(self) {
+                break;
+            }
+            let next = self.pending.first().map(|pending| pending.is);
+            tries.push(format!(
+                "try {}: {} requests, {} through, {} still to go (next {next:?}), the last answered {}",
+                tries.len().saturating_add(1),
+                self.install_requests.saturating_sub(made),
+                self.installs_through.saturating_sub(through),
+                self.pending.len(),
+                self.last_install_heard
+                    .map_or_else(|| "nothing".to_owned(), |status| status.to_string()),
+            ));
+            if tries.len() >= SETUP_TRIES || self.pending.is_empty() {
                 return Err(self.failed(format!(
-                    "nothing tested: nothing installed under its faults: seed {}'s setup made {} requests of the \
-                     install path, of its {}, and installed no app through the front, so no caller asked anything",
-                    self.swarm.seed, self.install_requests, self.swarm.setup
+                    "nothing tested: nothing installed under its faults: seed {}'s setup made {} tries at the install \
+                     path, each of up to {} requests, and installed no {what} through the front, so no caller asked \
+                     anything of one: {}",
+                    self.swarm.seed,
+                    tries.len(),
+                    self.swarm.setup,
+                    tries.join("; ")
                 )));
             }
-            self.a_step()?;
         }
         Ok(())
     }
@@ -755,10 +805,14 @@ impl Run {
     /// Whether an app is installed through the front for a caller to ask of (the run scope's counter is held, not
     /// installed).
     fn installed(&self) -> bool {
-        let through_the_front = |place: &Option<Place>| place.is_some_and(|place| place != RUN_SCOPE);
         self.places
             .iter()
-            .any(|tenant| through_the_front(&tenant.counter) || through_the_front(&tenant.relay))
+            .any(|tenant| through_the_front(tenant.counter) || through_the_front(tenant.relay))
+    }
+
+    /// Whether a counter is installed through the front.
+    fn counter_installed(&self) -> bool {
+        self.places.iter().any(|tenant| through_the_front(tenant.counter))
     }
 
     /// One step of the storm, of the kind its mix draws.
@@ -889,6 +943,11 @@ impl Run {
             None => Ending::passed(self.sim.trace_hash()),
         }
     }
+}
+
+/// A place an app came to through the front: the run scope's counter is held, not installed.
+fn through_the_front(place: Option<Place>) -> bool {
+    place.is_some_and(|place| place != RUN_SCOPE)
 }
 
 /// An answer that says its try stopped before its key was looked up, which settles nothing of the ask (DST findings 185).

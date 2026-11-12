@@ -423,8 +423,8 @@ fn scheduled(seed: u64, name: &str, schedule: fn(&mut Run, u64, &str) -> Tried) 
         Ok(run) => run,
         Err(ending) => return ending,
     };
-    // Its apps come in through the front, as the storm's do, under the same faults.
-    if let Err(failure) = run.set_up() {
+    // Its apps come in through the front, as the storm's do, under the same faults, until a counter to race on has.
+    if let Err(failure) = run.set_up_a_counter() {
         return run.ended(Some(failure));
     }
     let mut missed = vec![];
