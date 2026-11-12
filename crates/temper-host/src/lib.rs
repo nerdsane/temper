@@ -232,6 +232,31 @@ impl<M: ActorMachine> Future for UntilItCanServe<'_, '_, M> {
     }
 }
 
+/// What a start hook waits on next, once it follows the pointer: its machine has what it decides under of its app's
+/// grants, or the node frees it once an answer comes (S-POLICY-04, S-CLUSTER-03), so a request handed on to this holder
+/// from another node's door waits for them as one that came in here does. A machine that waits looks once more after it
+/// asks to be woken, so an answer adopted between its look and that ask still frees it.
+struct UntilItHearsItsGrants<'w, 'c, M: ActorMachine> {
+    machine: &'w mut M,
+    txn: &'w mut HandlerTxn<'c>,
+}
+
+impl<M: ActorMachine> Future for UntilItHearsItsGrants<'_, '_, M> {
+    type Output = ();
+
+    fn poll(self: Pin<&mut Self>, waiting: &mut Context<'_>) -> Poll<()> {
+        let this = self.get_mut();
+        if this.machine.hears_its_grants(this.txn) {
+            return Poll::Ready(());
+        }
+        board_of(this.txn).wake_me(waiting.waker());
+        if this.machine.hears_its_grants(this.txn) {
+            return Poll::Ready(());
+        }
+        Poll::Pending
+    }
+}
+
 /// What this life of the node keeps, reached through a move's transaction.
 fn board_of<'a>(txn: &'a HandlerTxn<'_>) -> &'a NodeBoard {
     txn.ctx.board()
@@ -343,6 +368,11 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
         }
         .await;
         following_the_pointer(&mut machine, given, &txn).map_err(|e| e.0)?;
+        UntilItHearsItsGrants {
+            machine: &mut machine,
+            txn: &mut txn,
+        }
+        .await;
         if let Ok(running) = &txn.scope {
             machine.answers_through(&temper_policy::CedarDoors, running);
         }

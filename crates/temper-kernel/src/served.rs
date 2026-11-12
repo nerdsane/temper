@@ -363,6 +363,25 @@ impl ActorMachine for ServedMachine {
         false
     }
 
+    /// A machine that decides under its app's grants serves nothing on a node that has adopted none, wherever the request
+    /// came in: its start waits, with its row on the board for the node to free once an answer comes, and its node is to
+    /// ask (DST-FINDINGS 161's mark). The row goes first and the look after, so an answer adopted in between frees it. A
+    /// control actor decides under none, and its own start is what an ask for them waits on.
+    fn hears_its_grants(&mut self, txn: &mut impl OnNode) -> bool {
+        let Some(grants) = self.grants.as_ref().filter(|_| !is_control_actor(txn.running())) else {
+            return true;
+        };
+        if grants.adopted().is_some() {
+            return true;
+        }
+        txn.tell_node(NodeRow::WaitsForGrants, &[]);
+        if grants.adopted().is_some() {
+            return true;
+        }
+        grants.need();
+        false
+    }
+
     /// From here on this runs under what its node has adopted, before it decides anything. A bundle its node can't find,
     /// or that reads as no bundle, fails this app's actors alone, typed (S-TENANT-05), and never goes on under the last.
     fn follow_the_pointer(

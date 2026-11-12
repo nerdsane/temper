@@ -100,6 +100,8 @@ pub enum NodeRow {
     Pass,
     /// This actor's start hook waits for its app's pointer.
     Waiting,
+    /// This actor's start hook waits for its app's grants, which an answer of that app's control actor frees.
+    WaitsForGrants,
 }
 
 /// A run as a host gives it: its transaction, and the node part of the seam beside it, which is outside that
@@ -155,6 +157,12 @@ pub trait ActorMachine {
     /// Whether this holder knows what it serves under. Until it does its start hook waits, and it serves nothing. A
     /// machine that says no has told its node what it waits for.
     fn can_serve(&mut self, _txn: &mut impl OnNode) -> bool {
+        true
+    }
+    /// Whether this holder has what it decides under of its app's grants, once it follows the pointer. Until it has, its
+    /// start hook waits and it serves nothing (S-POLICY-04, S-CLUSTER-03). A machine that says no has told its node what
+    /// it waits for. Most machines decide under no grants.
+    fn hears_its_grants(&mut self, _txn: &mut impl OnNode) -> bool {
         true
     }
     /// From here on this runs under what its node has adopted of its app's pointer, given as that row of the node's

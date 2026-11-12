@@ -422,7 +422,10 @@ impl Real {
                 NodeRow::Counts | NodeRow::Waiting | NodeRow::Pass => {
                     self.board.insert(key, value);
                 }
-                NodeRow::Pointer | NodeRow::Barrier => return Err(format!("a run wrote its node's {row:?} row")),
+                // The model's machines decide under no grants, so none waits for them.
+                NodeRow::Pointer | NodeRow::Barrier | NodeRow::WaitsForGrants => {
+                    return Err(format!("a run wrote its node's {row:?} row"));
+                }
             }
         }
         if tells && !heard {

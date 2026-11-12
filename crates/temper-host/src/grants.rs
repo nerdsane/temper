@@ -30,10 +30,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use temper_kernel::control::{CONTROL_ACTOR, ControlReply};
 use temper_kernel::grants::{AdoptedGrants, FollowedGrants, HeldGrants};
-use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap};
+use temper_kernel::Row;
+use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap, mint_running};
 use temper_kernel::served::HeldBundle;
 
 use crate::FollowsGrants;
+use crate::pointers::{waiting_for_grants, waits_for_grants};
 use crate::program::{asks_before_a_request, asks_on_a_commit};
 
 /// What one life holds of one app's grants: what it has adopted, whether a machine here has needed them, and whether one
@@ -135,6 +137,16 @@ pub struct GrantsAsk {
     pub control: String,
     pub body: Vec<u8>,
     app: ScopeHandle<AppScope>,
+}
+
+impl GrantsAsk {
+    /// The rows of this node's board whose starts an answer to this ask frees: each actor of its app that waits for its
+    /// grants (`NodeRow::WaitsForGrants`). Whatever runs the node takes them off once that answer is adopted, which
+    /// wakes each start to look again.
+    #[must_use]
+    pub fn frees(&self, board: &[Row]) -> Vec<Vec<u8>> {
+        waiting_for_grants(&self.app, board)
+    }
 }
 
 /// The name the runtime holds this app's control actor under.
@@ -374,9 +386,10 @@ impl NodeGrants {
     /// node's door hands its callers' requests on to the holder, and nothing else here would ask for it there. The mark
     /// is taken before the list is read, so a list that misses the actor, as serve's does when its runtime's look doesn't
     /// answer in time or the actor was let go by then, leaves that app to its machine's next need, which a caller asking
-    /// again or a timer's move brings: a turn never looks again on its own.
+    /// again or a timer's move brings: a turn never looks again on its own. An actor whose start waits for its app's
+    /// grants is looked for on `board` too, since a start that waits may be one the runtime doesn't list as held yet.
     #[must_use]
-    pub fn wanted(&self, held: impl FnOnce() -> Vec<RunningScope>) -> Vec<GrantsAsk> {
+    pub fn wanted(&self, held: impl FnOnce() -> Vec<RunningScope>, board: &[Row]) -> Vec<GrantsAsk> {
         let wanted = self.started.iter().filter(|(app, _)| self.place(app).wanted_now());
         let mut asks: Vec<GrantsAsk> = wanted
             .filter_map(|(app, followed)| {
@@ -391,7 +404,8 @@ impl NodeGrants {
             return asks;
         }
         let mut looked = BTreeSet::new();
-        for actor in held() {
+        let waiting = waits_for_grants(board).filter_map(|name| mint_running(name).ok());
+        for actor in held().into_iter().chain(waiting) {
             let Some(app) = app_of(&actor).filter(|app| !self.started_with(app)) else {
                 continue;
             };

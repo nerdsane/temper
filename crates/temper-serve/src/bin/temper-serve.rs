@@ -435,9 +435,14 @@ fn bundles_of(
     Ok((bundles, outside_work))
 }
 
-/// Asks a control actor what its log holds of its app's grants, and adopts the answer.
+/// Asks a control actor what its log holds of its app's grants, adopts the answer, and frees each start that waited for it.
 fn adopt_grants(node: &Node<Hosted<PlatformMachine>>, grants: &NodeGrants, ask: &GrantsAsk) {
-    grants.heard(ask, ended_of(&node.ask(&ask.control, &ask.body)).reply());
+    if grants.heard(ask, ended_of(&node.ask(&ask.control, &ask.body)).reply()) {
+        // Each start of the app's actors that waits for its grants goes on (`temper_host`'s `UntilItHearsItsGrants`).
+        for key in ask.frees(&node.board_rows()) {
+            node.board_remove(&key);
+        }
+    }
 }
 
 /// A node decides under what each app's control actor's log holds (S-POLICY-03, S-POLICY-04), so its program hears it
@@ -870,7 +875,7 @@ fn keep_the_pointers(
             let held = node.held_under("");
             held.iter().filter_map(|actor| mint_running(actor).ok()).collect()
         };
-        for ask in grants.wanted(held) {
+        for ask in grants.wanted(held, &node.board_rows()) {
             adopt_grants(node, &grants, &ask);
         }
         if let Err(why) = turns.begin(&node.board_rows(), &OnThisNode(node)) {

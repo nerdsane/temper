@@ -42,6 +42,7 @@ const fn kind_of(row: NodeRow) -> &'static str {
         NodeRow::Counts => "counts:",
         NodeRow::Pass => "pass:",
         NodeRow::Waiting => "waiting:",
+        NodeRow::WaitsForGrants => "unheard:",
     }
 }
 
@@ -58,7 +59,7 @@ pub fn board_key(running: &RunningScope, row: NodeRow) -> Option<Vec<u8>> {
         return None;
     };
     Some(match row {
-        NodeRow::Waiting => key_of(row, &actor.runtime_name()),
+        NodeRow::Waiting | NodeRow::WaitsForGrants => key_of(row, &actor.runtime_name()),
         NodeRow::Pointer | NodeRow::Barrier | NodeRow::Wants | NodeRow::Counts | NodeRow::Pass => {
             key_of(row, &actor.app().app_key_prefix())
         }
@@ -104,6 +105,21 @@ pub fn barrier_key(app: &BoardApp) -> Vec<u8> {
 #[must_use]
 pub fn waiting_key(actor: &str) -> Vec<u8> {
     key_of(NodeRow::Waiting, actor)
+}
+
+/// The rows of this app's actors whose starts wait for its grants: what an answer of its control actor frees.
+#[must_use]
+pub fn waiting_for_grants(app: &ScopeHandle<AppScope>, board: &[Row]) -> Vec<Vec<u8>> {
+    let under = key_of(NodeRow::WaitsForGrants, &app.app_key_prefix());
+    let rows = board.iter().filter(|(key, _)| key.starts_with(&under));
+    rows.map(|(key, _)| key.clone()).collect()
+}
+
+/// Each actor whose start waits for its app's grants, by the runtime's name for it.
+pub(crate) fn waits_for_grants(board: &[Row]) -> impl Iterator<Item = &str> {
+    let kind = kind_of(NodeRow::WaitsForGrants).as_bytes();
+    let names = board.iter().filter_map(move |(key, _)| key.strip_prefix(kind));
+    names.filter_map(|name| core::str::from_utf8(name).ok())
 }
 
 /// What a row of a node's board asks of the node, which it takes off the board once it has read it.
