@@ -234,9 +234,9 @@ scenario=another_move_under_a_key_is_no_second_delivery seed=1 commit=de3e914507
 scenario=another_move_under_a_key_is_no_second_delivery seed=2 commit=de3e91450729d9249261f0067eb2901bc75d7c7a assertion=transition 184: bind_issuer on tdc88c0cdb296e7d50b720b13e951a41c-platform was never answered
 scenario=one_request_delivered_twice_is_one_move seed=0 commit=de3e91450729d9249261f0067eb2901bc75d7c7a assertion=transition 672: bind_issuer on t426371e4cac07f99924b22cdc9e9858d-platform was never answered
 
-## Frozen reds of owners out, step 3b and C1 (decision 191 (l), (p) B1, C1 and D; owners-kernel, about 10:21 pm, 11 Nov)
+## Frozen reds of owners out, step 3b and C1 (decision 191 (l), (p) B1, C1 and D; owners-kernel, about 10:47 pm, 11 Nov)
 
-Run by `temper-v2 dst all --seeds 1` on ws-8 at work/kernel-owners-door 8adef4fcd and at main's code 41ae3bb30 (main 6f1cf1040 with only checks/44-vault-runs and docs/first-run/vault.qnt taken from the joint branch). Under decision 191 (p) D they are recorded as frozen reds and their files are not edited. Owner: none to fix (frozen); D deletes them once the suite covers S-POLICY-09, S-LOG-11 and S-EVOLVE-01.
+Run by `temper-v2 dst all --seeds 1` on ws-8 at work/kernel-owners-door d3a6351e5 and at main's code 41ae3bb30 (main 6f1cf1040 with only checks/44-vault-runs and docs/first-run/vault.qnt taken from the joint branch). Under decision 191 (p) D they are recorded as frozen reds and their files are not edited. Owner: none to fix (frozen); D deletes them once the suite covers S-POLICY-09, S-LOG-11 and S-EVOLVE-01.
 
 Red at the tip and green at main's code, in the tip's words, cut at 200 characters:
 

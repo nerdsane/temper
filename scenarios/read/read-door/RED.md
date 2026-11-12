@@ -45,9 +45,9 @@ scenario=a_node_asks_its_grants_on_each_commit_it_confirms seed=0 commit=8cc14cf
 scenario=a_node_asks_its_grants_on_each_commit_it_confirms seed=1 commit=8cc14cfd98468e5095d7cd7a5630663bad316fe1 assertion=transition 1626: node 1 confirmed a give of the app's control actor at transition 417, while its program heard its commits, and sent that actor no grants ask before step 434 (the clock moved or a life began or ended at Some(434), or 64 steps passed), and none after: a node's program asks it again on each commit of it that its node confirms
 scenario=a_node_asks_its_grants_on_each_commit_it_confirms seed=2 commit=8cc14cfd98468e5095d7cd7a5630663bad316fe1 assertion=transition 1133: node 1 confirmed a give of the app's control actor at transition 293, while its program heard its commits, and sent that actor no grants ask before step 293 (the clock moved or a life began or ended at Some(293), or 64 steps passed), and none after: a node's program asks it again on each commit of it that its node confirms
 
-## Frozen reds of owners out, step 3b and C1 (decision 191 (l), (p) B1, C1 and D; owners-kernel, about 10:21 pm, 11 Nov)
+## Frozen reds of owners out, step 3b and C1 (decision 191 (l), (p) B1, C1 and D; owners-kernel, about 10:47 pm, 11 Nov)
 
-Run by `temper-v2 dst all --seeds 1` on ws-8 at work/kernel-owners-door 8adef4fcd and at main's code 41ae3bb30 (main 6f1cf1040 with only checks/44-vault-runs and docs/first-run/vault.qnt taken from the joint branch). Under decision 191 (p) D they are recorded as frozen reds and their files are not edited. Owner: none to fix (frozen); D deletes them once the suite covers S-POLICY-09, S-LOG-11 and S-EVOLVE-01.
+Run by `temper-v2 dst all --seeds 1` on ws-8 at work/kernel-owners-door d3a6351e5 and at main's code 41ae3bb30 (main 6f1cf1040 with only checks/44-vault-runs and docs/first-run/vault.qnt taken from the joint branch). Under decision 191 (p) D they are recorded as frozen reds and their files are not edited. Owner: none to fix (frozen); D deletes them once the suite covers S-POLICY-09, S-LOG-11 and S-EVOLVE-01.
 
 Red at the tip and green at main's code, in the tip's words, cut at 200 characters:
 

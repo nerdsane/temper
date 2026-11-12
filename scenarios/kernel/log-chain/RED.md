@@ -27,9 +27,9 @@ scenario=a_head_in_an_answer_is_the_logs seed=1 commit=fdeb9747fe303298b95750387
 scenario=a_head_in_an_answer_is_the_logs seed=2 commit=fdeb9747fe303298b95750387729f672255a247c assertion=transition 243: node 3: two's log came to BrokenAt(0)
 scenario=a_head_in_an_answer_is_the_logs seed=3 commit=fdeb9747fe303298b95750387729f672255a247c assertion=transition 410: node 3: two's log came to BrokenAt(0)
 
-## Frozen reds of owners out, step 3b and C1 (decision 191 (l), (p) B1, C1 and D; owners-kernel, about 10:21 pm, 11 Nov)
+## Frozen reds of owners out, step 3b and C1 (decision 191 (l), (p) B1, C1 and D; owners-kernel, about 10:47 pm, 11 Nov)
 
-Run by `temper-v2 dst all --seeds 1` on ws-8 at work/kernel-owners-door 8adef4fcd and at main's code 41ae3bb30 (main 6f1cf1040 with only checks/44-vault-runs and docs/first-run/vault.qnt taken from the joint branch). Under decision 191 (p) D they are recorded as frozen reds and their files are not edited. Owner: none to fix (frozen); D deletes them once the suite covers S-POLICY-09, S-LOG-11 and S-EVOLVE-01.
+Run by `temper-v2 dst all --seeds 1` on ws-8 at work/kernel-owners-door d3a6351e5 and at main's code 41ae3bb30 (main 6f1cf1040 with only checks/44-vault-runs and docs/first-run/vault.qnt taken from the joint branch). Under decision 191 (p) D they are recorded as frozen reds and their files are not edited. Owner: none to fix (frozen); D deletes them once the suite covers S-POLICY-09, S-LOG-11 and S-EVOLVE-01.
 
 Red on main already and red another way at the tip, main's words then the tip's, each cut at 120 characters:
 
