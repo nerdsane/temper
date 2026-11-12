@@ -1073,7 +1073,11 @@ pub fn proof_file(contract: &ModuleContract, source: &str) -> Result<String, Mod
 
 /// What Verus reads of this module with these stand-ins of core's and alloc's besides, each one Verus declared for a call
 /// of the source's (decision 197 (a), [`crate::opaque_core`]).
-pub fn proof_file_given(contract: &ModuleContract, source: &str, given: &[StandIn]) -> Result<String, ModuleStepFailed> {
+pub fn proof_file_given(
+    contract: &ModuleContract,
+    source: &str,
+    given: &[StandIn],
+) -> Result<String, ModuleStepFailed> {
     let named = opaque_named(source)?;
     let interface = Interface::of(contract)?;
     let door = if interface.calls { DOOR_PRELUDE } else { "" };
@@ -1360,8 +1364,16 @@ impl ModuleTools for ModuleBuilder {
         let module = contract.name.as_str();
         let given = self.given.get(&built_module_path(&self.store, contract));
         for one in given.into_iter().flatten() {
-            let (does, what) = if one.is_type { ("uses", "the type ") } else { ("calls", "") };
-            lines.push(format!("module {module} {does} {what}{}, opaque and not proved: {}", one.path, one.why()));
+            let (does, what) = if one.is_type {
+                ("uses", "the type ")
+            } else {
+                ("calls", "")
+            };
+            lines.push(format!(
+                "module {module} {does} {what}{}, opaque and not proved: {}",
+                one.path,
+                one.why()
+            ));
         }
         lines
     }

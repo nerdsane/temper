@@ -110,11 +110,17 @@ pub fn asked_in(said: &str) -> Result<Vec<StandIn>, String> {
     // declares one: Verus names one item at each place it is used, and declares a stand-in at no more than one.
     let mut named: Vec<(&str, Option<String>, bool)> = Vec::new();
     for (at, line) in lines.iter().enumerate() {
-        let Some((item, note)) = line.strip_prefix("error: `").and_then(|rest| rest.split_once(NOT_SUPPORTED)) else {
+        let Some((item, note)) = line
+            .strip_prefix("error: `")
+            .and_then(|rest| rest.split_once(NOT_SUPPORTED))
+        else {
             continue;
         };
         let rest = lines.get(at..).unwrap_or_default().get(1..).unwrap_or_default();
-        let until = rest.iter().position(|line| line.starts_with("error")).unwrap_or(rest.len());
+        let until = rest
+            .iter()
+            .position(|line| line.starts_with("error"))
+            .unwrap_or(rest.len());
         let declared = rest.get(..until).and_then(declared_in);
         let is_type = note.contains(A_TYPE);
         match named.iter_mut().find(|(seen, ..)| *seen == item) {
@@ -236,9 +242,12 @@ fn type_stand_in(declared: &str) -> Option<(String, String, bool)> {
             struct_line = Some(line);
             break;
         }
-        let recursive = ["#[verifier::reject_recursive_types(", "#[verifier::accept_recursive_types("]
-            .iter()
-            .find_map(|start| line.strip_prefix(start).map(|rest| (*start, rest)));
+        let recursive = [
+            "#[verifier::reject_recursive_types(",
+            "#[verifier::accept_recursive_types(",
+        ]
+        .iter()
+        .find_map(|start| line.strip_prefix(start).map(|rest| (*start, rest)));
         match recursive {
             Some((start, rest)) => {
                 let parameter = rest.strip_suffix(")]")?;
@@ -252,7 +261,10 @@ fn type_stand_in(declared: &str) -> Option<(String, String, bool)> {
         }
     }
     let rest: Vec<&str> = lines.collect();
-    let struct_text = std::iter::once(struct_line?).chain(rest).collect::<Vec<&str>>().join(" ");
+    let struct_text = std::iter::once(struct_line?)
+        .chain(rest)
+        .collect::<Vec<&str>>()
+        .join(" ");
     let after_name = struct_text.strip_prefix("pub struct Ex")?;
     let (named, from_open) = after_name.split_at(after_name.find('(')?);
     let (wrapped, tail) = enclosed(from_open, '(', ')')?;
@@ -319,7 +331,10 @@ fn from_alloc(text: &str) -> String {
     while let Some(at) = rest.find("alloc::") {
         let (before, after) = rest.split_at(at);
         named.push_str(before);
-        let follows_a_word = before.chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_');
+        let follows_a_word = before
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_alphanumeric() || c == '_');
         named.push_str(if follows_a_word { "alloc::" } else { "std::" });
         rest = after.get("alloc::".len()..).unwrap_or_default();
     }
@@ -346,4 +361,3 @@ pub fn stand_ins_text(given: &[StandIn]) -> String {
     }
     text
 }
-
