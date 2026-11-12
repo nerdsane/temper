@@ -961,18 +961,24 @@ pub(crate) fn a_position(value: &Value) -> Result<u64, PlatformRefusal> {
     Ok(number.magnitude().iter().fold(0, shifted))
 }
 
-/// What a node asks a log it just heard a move's commit from, to carry out what that commit changed outside every
-/// actor: only the platform may read it.
-pub fn commit_ask(position: u64) -> Result<Vec<u8>, MachineError> {
+/// A read of a log that only the platform may make, as a node asks it.
+fn platform_ask(action: PlatformAction, input: Vec<(String, Value)>) -> Result<Vec<u8>, MachineError> {
     let platform = OpaqueId::parse("platform").map_err(|_| MachineError(String::from("the platform's own id")))?;
     PlatformRequest {
         key: 0,
-        action: PlatformAction::ReadCommit,
-        input: alloc::vec![(String::from(field::POSITION), position_value(position))],
+        action,
+        input,
         principal: Principal::verified(CallerKind::Platform, platform, None),
         verified_under: None,
     }
     .to_bytes()
+}
+
+/// What a node asks a log it just heard a move's commit from, to carry out what that commit changed outside every
+/// actor: only the platform may read it.
+pub fn commit_ask(position: u64) -> Result<Vec<u8>, MachineError> {
+    let input = alloc::vec![(String::from(field::POSITION), position_value(position))];
+    platform_ask(PlatformAction::ReadCommit, input)
 }
 
 /// What the answer to [`commit_ask`] says that commit changed outside every actor.
@@ -987,6 +993,25 @@ pub fn changes_in_commit(reply: &[u8]) -> Option<Vec<Journaled>> {
         .ok()?
         .outside_changes()
         .ok()
+}
+
+/// What a node asks an app's tenant's log for the version of the app's own vault key under this handle, which a call
+/// names to go out with (S-DOOR-03, S-DOOR-10, decision 173): only the platform may read it, and it names no user, so it
+/// finds only a key scoped to the app.
+pub fn vault_entry_ask(app: AppId, handle: &Name) -> Result<Vec<u8>, MachineError> {
+    let handle = (String::from(field::HANDLE), Value::Text(handle.as_str().into()));
+    let input = alloc::vec![(String::from(field::APP), app_value(app)), handle];
+    platform_ask(PlatformAction::ReadVaultEntry, input)
+}
+
+/// What the answer to [`vault_entry_ask`] says: the version the key's value was sealed at, or that the log holds no value
+/// under it, which a refusal of any kind says. `None` is an answer that says neither.
+pub fn vault_entry_version(reply: &[u8]) -> Option<Option<u64>> {
+    match PlatformReply::from_bytes(reply).ok()? {
+        PlatformReply::Found { fact, .. } => a_position(field_in(&fact, field::VERSION)?).ok().map(Some),
+        PlatformReply::Refused { .. } => Some(None),
+        PlatformReply::Applied { .. } => None,
+    }
 }
 
 /// A log's position as a fact holds it.
