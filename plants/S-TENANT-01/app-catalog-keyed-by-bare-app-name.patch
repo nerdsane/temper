@@ -1,4 +1,5 @@
 check: 48-scope
+line: crates/temper-host/src/catalog.rs: static CATALOG holds LazyLock: a static keyed by less than its full scope fails the build
 why: the app catalog is keyed by bare app name in one process-wide static (L2-186).
 
 diff --git a/crates/temper-host/src/catalog.rs b/crates/temper-host/src/catalog.rs
