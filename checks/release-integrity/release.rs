@@ -224,19 +224,47 @@ fn scratch(root: &Path) -> Result<PathBuf> {
 // ---- the tree ----
 
 fn whole_tree(root: &Path) -> Result<Vec<String>> {
-    let mut broken = Vec::new();
-    let mut unknown = None;
     let parts: [fn(&Path) -> Result<Vec<String>>; 4] = [licences, built_things, pins, ways_to_publish];
-    for part in parts {
-        match part(root) {
+    let mut broken = gathered(parts.iter().map(|part| part(root)).collect())?;
+    broken.extend(gathered_refuses());
+    Ok(broken)
+}
+
+/// What the parts found, together. A part that could not run is a finding of its own, "could not run: ...", beside
+/// what the others found, so that no finding hides it; with nothing else found, this could not tell.
+fn gathered(answers: Vec<Result<Vec<String>>>) -> Result<Vec<String>> {
+    let mut broken = Vec::new();
+    let mut unknown = Vec::new();
+    for answer in answers {
+        match answer {
             Ok(found) => broken.extend(found),
-            Err(message) => unknown = unknown.or(Some(message)),
+            Err(message) => unknown.push(message),
         }
     }
-    match unknown {
-        Some(message) if broken.is_empty() => Err(message),
-        _ => Ok(broken),
+    if broken.is_empty() && !unknown.is_empty() {
+        return Err(unknown.join("; "));
     }
+    broken.extend(unknown.iter().map(|message| format!("could not run: {message}")));
+    Ok(broken)
+}
+
+/// `gathered` on a part that could not run, beside one that found something and beside one that found nothing.
+fn gathered_refuses() -> Vec<String> {
+    let found = || Ok(vec!["found".to_string()]);
+    let failed = || Err("no history".to_string());
+    let cases: [(Vec<Result<Vec<String>>>, Result<Vec<String>>); 3] = [
+        (vec![found(), failed()], Ok(vec!["found".to_string(), "could not run: no history".to_string()])),
+        (vec![Ok(Vec::new()), failed()], Err("no history".to_string())),
+        (vec![found(), Ok(Vec::new())], Ok(vec!["found".to_string()])),
+    ];
+    let mut broken = Vec::new();
+    for (answers, wanted) in cases {
+        let said = gathered(answers);
+        if said != wanted {
+            broken.push(format!("the tree's parts, gathered, say {said:?}, not {wanted:?}"));
+        }
+    }
+    broken
 }
 
 // ---- licences ----

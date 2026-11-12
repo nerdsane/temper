@@ -4,7 +4,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::{git, structure};
+use crate::{git, git_paths, structure};
 
 const BUILD: [&str; 3] = [".cargo", "Cargo.toml", "rust-toolchain.toml"];
 const RUNS_THE_TOOL: [&str; 3] = ["-p temper-v2", "temper-v2 --", "target/debug/temper-v2"];
@@ -178,11 +178,18 @@ fn held(
         if let Some(krate) = read.strip_prefix("crate:") {
             linked(tree, &members, &root, krate, &mut paths)?;
         } else if let Some(spec) = read.strip_prefix("tracked:") {
-            let mut listed: Vec<String> = git(tree, &["ls-files", "-s", "--", spec])
-                .ok()?
-                .lines()
-                .map(str::to_string)
-                .collect();
+            let mut listed: Vec<String> = if from_commit {
+                let empty = git(tree, &["hash-object", "-t", "tree", "/dev/null"]).ok()?;
+                let args = ["diff", "--name-only", empty.as_str(), commit, "--", spec];
+                let named = git_paths(tree, &args).ok()?;
+                named.iter().map(|path| format!("{commit}\t{path}")).collect()
+            } else {
+                git(tree, &["ls-files", "-s", "--", spec])
+                    .ok()?
+                    .lines()
+                    .map(str::to_string)
+                    .collect()
+            };
             listed.sort();
             text.push_str(&format!(
                 "tracked {spec} {}\n",

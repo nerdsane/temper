@@ -958,7 +958,7 @@ impl RedCases {
 
     fn ran_at(&mut self, commit: &str, failed: bool) {
         let assertion = if failed { "1" } else { "" };
-        let line = format!("scenario=it first=1 seeds=1 also= twice=true assertion={assertion} crash= mismatch=");
+        let line = format!("scenario=it first=1 seeds=1 also= twice=true assertion={assertion} fresh=true");
         let lines = self.history.dst.entry(commit.to_string()).or_default();
         lines.extend(DstLine::parse(&line));
     }
@@ -1041,7 +1041,7 @@ impl RedCases {
     }
 
     fn seeds_ran(&mut self, commit: &str, seeds: &str) {
-        let line = format!("scenario=it first=1 {seeds} crash= mismatch=");
+        let line = format!("scenario=it first=1 {seeds}");
         let lines = self.history.dst.entry(commit.to_string()).or_default();
         lines.extend(DstLine::parse(&line));
     }
@@ -1258,13 +1258,43 @@ fn answer_cases() -> Result<(usize, Vec<String>)> {
 
     cases.back_to(&base)?;
     let further = cases.commit(&[(UNREAD, "further\n")])?;
-    cases.seeds_ran(&further, "seeds=200 also= twice=true assertion=150");
+    cases.seeds_ran(&further, "seeds=200 also= twice=true assertion=150 fresh=true");
     let few = cases.commit(&[(UNREAD, "few\n")])?;
-    cases.seeds_ran(&few, "seeds=3 also= twice=true assertion=");
+    cases.seeds_ran(&few, "seeds=3 also= twice=true fresh=true");
     cases.expect_scenario("a 3-seed pass ran none of an older red's seeds", false, false)?;
     let again = cases.commit(&[(UNREAD, "again\n")])?;
-    cases.seeds_ran(&again, "seeds=3 also=150 twice=true assertion=");
+    cases.seeds_ran(&again, "seeds=3 also=150 twice=true fresh=true");
     cases.expect_scenario("that further seed passes at a newer commit", true, false)?;
+
+    cases.history.twice_first = Some(1);
+    cases.back_to(&base)?;
+    let mismatched = cases.commit(&[(UNREAD, "mismatched\n")])?;
+    cases.seeds_ran(&mismatched, "seeds=200 twice=true mismatch=2 fresh=true");
+    let once = cases.commit(&[(UNREAD, "once\n")])?;
+    cases.seeds_ran(&once, "seeds=3 twice=false repeated=1 twice_on=1 fresh=true");
+    cases.expect_scenario("a newer line ran a mismatched seed once", false, false)?;
+    let compared = cases.commit(&[(UNREAD, "compared\n")])?;
+    cases.seeds_ran(&compared, "seeds=3 twice=false repeated=2 twice_on=1,2 fresh=true");
+    cases.expect_scenario("a newer line ran it twice and compared", true, false)?;
+    cases.history.twice_first = None;
+    for (what, marked) in [("kept from before", " fresh=false"), ("not marked fresh", "")] {
+        cases.back_to(&base)?;
+        let red = cases.commit(&[(UNREAD, "red\n")])?;
+        cases.seeds_ran(&red, "seeds=3 twice=true assertion=2 fresh=true");
+        let after = cases.commit(&[(UNREAD, "after\n")])?;
+        cases.seeds_ran(&after, &format!("seeds=3 twice=true{marked}"));
+        cases.expect_scenario(&format!("a red seed's newer pass is {what}"), false, false)?;
+    }
+
+    cases.back_to(&base)?;
+    let tracked = "#!/bin/sh\n# reads = [\"tracked:*.qnt\"]\ntrue\n";
+    let with_one = cases.commit(&[("checks/49-tracked", tracked), ("models/a.qnt", WORDS)])?;
+    cases.answered(&with_one, "49-tracked", true);
+    cases.commit(&[("models/b.qnt", WORDS)])?;
+    git(&cases.history.root, &["rm", "--cached", "--quiet", "models/b.qnt"])?;
+    cases.expect_check("a file the tip's tracked: read adds", "49-tracked", false, true)?;
+    let added = cases.history.root.join("models/b.qnt");
+    fs::remove_file(added).map_err(|e| e.to_string())?;
 
     cases.back_to(&base)?;
     let parted = cases.commit(&[(UNREAD, "parted\n")])?;
@@ -1540,7 +1570,7 @@ fn red_cases() -> Result<RedCases> {
     for (what, asked, ran, counts, twice_only_on) in SAMPLE_AT_GREEN {
         cases.back_to(&said_red)?;
         let green = cases.commit(&[(CODE_FILE, &format!("pub fn code() {{ sampled({}); }}\n", cases.made))])?;
-        let line = format!("scenario=it first=1 {ran} assertion= crash= mismatch=");
+        let line = format!("scenario=it first=1 {ran} fresh=true");
         cases
             .history
             .dst
@@ -1871,13 +1901,25 @@ impl History {
                 (!lines.is_empty()).then_some((commit, lines))
             })
             .collect();
-        // A seed's answer is its own newest: the newest commit where a line ran it, red if a line there failed it.
+        // A seed's answer is its own newest. A red one stays until a newer line clears it: one whose seeds ran for it,
+        // not kept from an older pass, and for a mismatch one that ran that seed twice and compared.
         let seed_answer = |seed: u64| {
-            along.iter().find_map(|(at, lines)| {
+            let (mut passed, mut fresh, mut compared) = (None, false, false);
+            for (at, lines) in &along {
                 let ran: Vec<&&DstLine> = lines.iter().filter(|l| l.ran(seed) || failed(l, seed)).collect();
-                let red = ran.iter().any(|l| failed(l, seed));
-                (!ran.is_empty()).then_some((*at, !red))
-            })
+                if ran.iter().any(|l| failed(l, seed)) {
+                    let mismatch = ran.iter().any(|l| l.mismatch.contains(&seed));
+                    let other = ran.iter().any(|l| l.assertion.contains(&seed) || l.crash.contains(&seed));
+                    if (mismatch && !compared) || (other && !fresh) {
+                        return Some((*at, false));
+                    }
+                } else if !ran.is_empty() {
+                    passed = passed.or(Some(*at));
+                    fresh |= ran.iter().any(|l| l.fresh);
+                    compared |= ran.iter().any(|l| l.fresh && l.compared(seed));
+                }
+            }
+            passed.map(|at| (at, true))
         };
         let lines_along = along.iter().flat_map(|(_, lines)| lines.iter());
         let mut failed_seeds = lines_along.flat_map(|l| l.assertion.iter().chain(&l.crash).chain(&l.mismatch));
