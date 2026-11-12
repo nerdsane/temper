@@ -33,8 +33,8 @@
 //! on a disk a fault changed where it lay, which no look reads while that disk is so. If a kept log goes from its node
 //! at a look that can read that node, its actor waits for a look that reads its log on the node that owns it
 //! (`Sees::holding`). A log still unread, or an actor still waiting, at the run's end, after the quiet phase,
-//! breaks it (`at_the_end`). An answer to a move that is no move's reply says nothing a table names, and is passed
-//! over.
+//! breaks it (`at_the_end`). A write the client heard answered, of a tabled app, in a form this file doesn't read, or a
+//! move answered by what is no move's reply, breaks it too, so a change of form can't pass unjudged.
 //!
 //! What it covers, each ID on another hand's plant it catches (run/unit-notes/suite-coverage.md): S-AUTH-07, a
 //! follow-on acts with the principal its cause's commit stored, never as the platform. Its plant, the plant writer's
@@ -68,6 +68,7 @@ use temper_ir::kinds::App;
 use temper_ir::kinds::policy::Who;
 use temper_ir::kinds::principal::CallerKind;
 use temper_ir::values::Name;
+use temper_kernel::asks::Asks;
 use temper_kernel::commit::{CommitCause, CommitRecord, MoveReply, MoveRequest, RefusedFor};
 use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::outcome::{CallEnded, heard_refusal};
@@ -614,14 +615,10 @@ fn judge_heard(seen: &dyn Sees, bundles: &[Bundle], heard: &Heard) -> Result<(),
     let Some(Event::Answered { node, reply, .. }) = &heard.ended else {
         return Ok(());
     };
-    // An ask that is no move of an app's records (a read, a control actor's request, a platform's) is no move a
-    // table names.
-    let (Ok(request), true) = (MoveRequest::from_bytes(&heard.body), is_an_app_actor(&heard.actor)) else {
+    // A control actor's request and a platform log's are no move of an app's records, which a table names.
+    if !is_an_app_actor(&heard.actor) {
         return Ok(());
-    };
-    let Ok((answer, _)) = MoveReply::reflecting(reply) else {
-        return Ok(());
-    };
+    }
     let at = || format!("{} answered by node {node}", heard.actor);
     // At a place the storm serves no app, no bundle's policy decides; anything that committed there is judged by its
     // log, by the bundle its commit names.
@@ -635,6 +632,26 @@ fn judge_heard(seen: &dyn Sees, bundles: &[Bundle], heard: &Heard) -> Result<(),
         ));
     };
     let table = table_of(bundle)?;
+    // A read changes nothing and names no move. A write in a form this file doesn't read (a move with its claims, one
+    // under an If-Match, one asked of its set), or a move whose answer is no move's reply, would pass unjudged, so it
+    // breaks it: a change of form can't slip past the table unseen.
+    let Ok(request) = MoveRequest::from_bytes(&heard.body) else {
+        if Asks::of(&heard.body) == Asks::Nothing {
+            return Ok(());
+        }
+        return Err(format!(
+            "{}: the client's write of a {} app is in a form this invariant does not read, so it would pass unjudged",
+            at(),
+            table.name
+        ));
+    };
+    let Ok((answer, _)) = MoveReply::reflecting(reply) else {
+        return Err(format!(
+            "{}: the answer to a move of the {} app is no move's reply, so it would pass unjudged",
+            at(),
+            table.name
+        ));
+    };
     let who = request.principal.kind();
     let action = request.action.as_str();
     // A move of no action the app declares is refused before any policy (UndeclaredAction), and names none.
