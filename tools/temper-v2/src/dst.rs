@@ -12,7 +12,8 @@ use std::thread;
 use crate::ledger::{Decl, Tree, decls, red_seeds};
 use crate::source::is_plain_name;
 use crate::{
-    IN_PLANT, Result, STOP_AT_RED, cargo, git, now, plant, repo_root, run_in_box, state_dir, structure, tree_is_commit,
+    IN_PLANT, Result, SHARED_BUILD, STOP_AT_RED, cargo, git, now, plant, repo_root, run_in_box, state_dir, structure,
+    tree_is_commit,
 };
 
 const BINARY: &str = "temper-scenarios";
@@ -182,8 +183,16 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
     if let Some(why) = structure::scenarios_miss_the_simulator(&root, BINARY)? {
         return Err(format!("{why}, so what it runs is not a simulation"));
     }
-    let own_target = target_dir.join("dst-opt2");
-    build(&root, &own_target)?;
+    let below_one = env::var("CARGO_PROFILE_DEV_OPT_LEVEL").is_ok_and(|level| level.trim() == "0");
+    let named = env::var_os("CARGO_TARGET_DIR").is_some() || env::var_os(SHARED_BUILD).is_some();
+    let own_target = if below_one {
+        target_dir.join("dst-opt2")
+    } else if named {
+        target_dir.clone()
+    } else {
+        target_dir.join("dst")
+    };
+    build(&root, &own_target, below_one)?;
     let state = state_dir(&root)?;
     let own = Nowhere::make_named(&state, "dst-binary")?;
     let binary = own.0.join(BINARY);
@@ -354,14 +363,19 @@ fn in_shard(listed: Vec<String>, (index, shards): (usize, usize)) -> Vec<String>
         .collect()
 }
 
-fn build(root: &Path, target: &Path) -> Result<()> {
-    let out = cargo()
+fn build(root: &Path, target: &Path, raised: bool) -> Result<()> {
+    let mut command = cargo();
+    command
         .args(["build", "-q", "--locked", "--workspace", "--bin", BINARY])
         .arg("--target-dir")
-        .arg(target)
-        .env("CARGO_PROFILE_DEV_OPT_LEVEL", "2")
-        .env("CARGO_PROFILE_DEV_DEBUG_ASSERTIONS", "true")
-        .env("CARGO_PROFILE_DEV_OVERFLOW_CHECKS", "true")
+        .arg(target);
+    if raised {
+        command
+            .env("CARGO_PROFILE_DEV_OPT_LEVEL", "2")
+            .env("CARGO_PROFILE_DEV_DEBUG_ASSERTIONS", "true")
+            .env("CARGO_PROFILE_DEV_OVERFLOW_CHECKS", "true");
+    }
+    let out = command
         .current_dir(root)
         .stdin(Stdio::null())
         .output()
