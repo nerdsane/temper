@@ -1346,12 +1346,18 @@ fn reach_of_tables(app: &App, tables: &[Name], over: &[&Expr]) -> Reach {
         return Reach::OneActor;
     };
     let root = app.group_root(first);
-    if rest.iter().any(|table| app.group_root(table) != root) {
+    // A childless root's records are each one actor's, but a rule bound once over its keys may still reach another
+    // through a field that holds its id, which counting keys does not see (DST findings 206), so it stays across.
+    let has_children = app
+        .records
+        .iter()
+        .any(|record| record.parent.is_some() && app.group_root(&record.name) == root);
+    if !has_children || rest.iter().any(|table| app.group_root(table) != root) {
         return Reach::AcrossActorsUncovered;
     }
     // One actor holds one record of the root and its group's children of it, so a rule is one actor's when it ranges
     // over the root's keys by one binder and reads no table's keys otherwise: a count, a sum, or a binder over a child's
-    // keys alone, reads every actor's records (DST findings 205), whether or not the root has children.
+    // keys alone, reads every actor's records (DST findings 205).
     let mut counts = (0_u64, 0_u64);
     for expr in over {
         count_binders_over(root, expr, &mut counts);

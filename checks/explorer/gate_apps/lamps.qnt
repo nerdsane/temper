@@ -76,8 +76,8 @@ module lamps {
     lamp => lamp.mod == 1,
     "A lit lamp comes to have mod one.",
   )
-  /// Not at once: a broken lamp is mended only if someone mends it, which nobody owes it. With no fair step asked of
-  /// yet, it is not yet proven, and the search claims no run of this form.
+  /// False, of one lamp, on a run that stops: a broken lamp is mended only if someone mends it, which nobody owes it.
+  /// The search follows one lamp and finds that run.
   val each_broken_is_mended: bool = each_leads_to(
     lamp_record::lamp_record_rows,
     lamp => lamp.status == lamp_record::Broken,

@@ -108,7 +108,7 @@ fn each_rule_ends_as_written(tools: &Tools, log: &mut Log) -> Result<(), String>
         ("only_one_lit", RuleOutcome::RejectedFalse),
         ("broken_is_mended", RuleOutcome::RejectedFalse),
         ("lit_has_its_mod", RuleOutcome::Proven),
-        ("each_broken_is_mended", RuleOutcome::RejectedNotYetProven),
+        ("each_broken_is_mended", RuleOutcome::RejectedFalse),
     ];
     for (rule, outcome) in expected {
         let found = outcome_of(&judged, rule);
@@ -270,7 +270,7 @@ fn a_search_past_its_budget_says_so(tools: &Tools, log: &mut Log) -> Result<(), 
         .map(|rule| rule.verdict.rule.as_str())
         .collect();
     log.check(
-        false_rules.len() == 3
+        false_rules.len() == 4
             && false_rules
                 .iter()
                 .all(|rule| outcome_of(&cut_short, rule).is_some_and(|one| one != RuleOutcome::Proven)),

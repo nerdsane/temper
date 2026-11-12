@@ -2556,10 +2556,27 @@ impl AppOnTheStep {
                     RuleAt::Holds
                 }
             }
-            // What a state says of each record of it is no one state's: records may take turns waiting, so a cycle in
-            // which some record always waits is no run in which one record never gets what it waits for. Until the
-            // search binds one record, it claims no run of this form, and its proof alone decides it.
-            RuleForm::RecordLiveness { .. } => RuleAt::Holds,
+            // Read on the one record of its type a state holds. No record is ever removed, so the states of a run that
+            // each hold one hold the same one, and a run the search reports is one in which that record waits for good.
+            // A state that holds two is read as answered, so no run passes through it: the search follows one record.
+            RuleForm::RecordLiveness { record, when, leads_to } => {
+                let mut rows = state.records.get(record).into_iter().flatten();
+                let (Some((id, fields)), None) = (rows.next(), rows.next()) else {
+                    return RuleAt::Answered;
+                };
+                let this = Value::Record(fields.fields.clone().into());
+                let id = Value::Id {
+                    record: record.clone(),
+                    id: id.clone(),
+                };
+                if self.reads_true(leads_to, &tables, Some((&this, &id))) {
+                    RuleAt::Answered
+                } else if self.reads_true(when, &tables, Some((&this, &id))) {
+                    RuleAt::Waiting
+                } else {
+                    RuleAt::Holds
+                }
+            }
         }
     }
 

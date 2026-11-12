@@ -8,7 +8,7 @@
 
 use std::string::ToString;
 
-use temper_check::checker::basis::{Basis, issue};
+use temper_check::checker::basis::{Basis, Bound, issue};
 use temper_check::checker::table::this_checker;
 use temper_check::checker::verdict::{Assumes, Exploration, Facts, ProofOutcome, RefusedAs, RuleKind, Verdict};
 use temper_check::explorer::report::{Ending, Report};
@@ -244,7 +244,12 @@ pub fn judge_rules_under(
             proof: outcome,
             assumes: Assumes::OnlyWhatTheKernelDoes,
         };
-        let basis = Basis::today(solver.clone(), this_checker(), Vec::new(), Vec::new());
+        let mut bounds = Vec::new();
+        if let RuleForm::RecordLiveness { record, .. } = &rule.form {
+            let record = record.as_str();
+            bounds.push(Bound::Printed(format!("the search follows one {record}: a state that holds two is read as answered")));
+        }
+        let basis = Basis::today(solver.clone(), this_checker(), Vec::new(), bounds);
         let run = matches!(facts.exploration, Exploration::FoundARun).then(|| said_by(searched));
         let refusal = refused.as_ref().map(|refused| refused.refusal);
         let issued = issue(facts, basis, run, refusal).map_err(|_| StepFailed::EvidenceDoesNotFit)?;

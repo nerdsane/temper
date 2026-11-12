@@ -346,8 +346,8 @@ fn main() -> ExitCode {
         }
     }
     // A rule is one actor's when it ranges over its group's root by one binder and reads no table's keys otherwise: a
-    // count, a sum or a binder over a child's keys alone reads every actor's records, whether the root has children
-    // or not (DST findings 205), and a childless root bound once is its one record's.
+    // count, a sum or a binder over a child's keys alone reads every actor's records (DST findings 205). A childless
+    // root bound once stays across actors, as a field holding another record's id could reach it (DST findings 206).
     let mut reaches = app.clone();
     let childless = app
         .records
@@ -389,7 +389,7 @@ fn main() -> ExitCode {
         ("item_total", Reach::AcrossActorsUncovered),
         ("total_not_below_zero", Reach::OneActor),
         ("totals_and_customers", Reach::AcrossActorsUncovered),
-        ("childless_bound_once", Reach::OneActor),
+        ("childless_bound_once", Reach::AcrossActorsUncovered),
         ("childless_counted", Reach::AcrossActorsUncovered),
         ("orders_bound_once", Reach::OneActor),
         ("items_bound_alone", Reach::AcrossActorsUncovered),
