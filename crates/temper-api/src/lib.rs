@@ -45,7 +45,7 @@ use temper_ir::kinds::App;
 use temper_ir::kinds::policy::{AppChange, AppPart, Grantable, GroupRef, RoleRef};
 use temper_ir::kinds::principal::Principal;
 use temper_ir::limits::{
-    Bytes, Count, DEPLOY_ANSWER_ASK_AGAIN, DEPLOY_ANSWER_ASKS, DepthLeft, IDEMPOTENCY_KEY, Limit,
+    Bytes, Count, DepthLeft, IDEMPOTENCY_KEY, Limit,
     MOVES_ONE_AUTHORIZE_ASKS, PROPOSALS_OF_ONE_REQUEST, RECURSION, REQUEST_BODY,
 };
 use temper_ir::scope::{ActorId, AppId, TenantId};
@@ -406,8 +406,6 @@ struct Proposing {
     /// It runs the gate, journals nothing and moves no pointer (S-VERIFY-01).
     check_only: bool,
     wait_ms: Option<u64>,
-    /// How many more times it asks whether the node has its deploy.
-    answer_asks: Attempts,
     /// What the gate said it refused at, which this request's caller hears, and which no commit holds.
     refused_at: Option<String>,
 }
@@ -2308,7 +2306,6 @@ impl Api {
             parent: String::new(),
             position: 0,
             tries: Attempts::of(PROPOSALS_OF_ONE_REQUEST),
-            answer_asks: Attempts::of(DEPLOY_ANSWER_ASKS),
             ended_unknown: 0,
             check_only,
             wait_ms,
@@ -2346,7 +2343,7 @@ impl Api {
             return done(unavailable());
         };
         if position > 0 && bundle == proposing.hash && !proposing.check_only {
-            return Self::ask_the_answer(position, proposing, 0);
+            return Self::ask_the_answer(position, proposing);
         }
         proposing.parent = bundle;
         if proposing.check_only {
@@ -2501,45 +2498,38 @@ impl Api {
 
     fn heard_deploy(reply: Option<ControlReply>, proposing: Box<Proposing>) -> Turn {
         match reply {
-            Some(ControlReply::Committed { position }) => Self::ask_the_answer(position, proposing, 0),
+            Some(ControlReply::Committed { position }) => Self::ask_the_answer(position, proposing),
             Some(ControlReply::Conflict { .. }) => done(refused(Status::Conflict, "conflict")),
             Some(ControlReply::Refused { reason }) => done(of_control(&reason)),
             Some(_) | None => done(unavailable()),
         }
     }
 
-    /// Asks whether the node has this deploy, once this long has passed.
-    fn ask_the_answer(deploy: u64, proposing: Box<Proposing>, after_ms: u64) -> Turn {
+    /// Asks once, at once, whether the barrier has answered this deploy.
+    fn ask_the_answer(deploy: u64, proposing: Box<Proposing>) -> Turn {
         let Ok(body) = (ControlRequest::AnswerOf { deploy }).to_bytes() else {
             return done(unavailable());
         };
         Turn::Ask(Asking {
             actor: proposing.control.clone(),
             body,
-            wait_ms: after_ms,
+            wait_ms: 0,
             at: Box::new(At::DeployAnswer { proposing }),
         })
     }
 
-    /// The pointer has moved. A deploy is answered once its barrier has answered it, which on a node that follows the
-    /// pointer takes moments, so `Waiting` asks again. A caller who has waited the longest it may hears that the deploy
-    /// stands and no node has confirmed it yet.
-    fn heard_deploy_answer(
-        reply: Option<ControlReply>,
-        head: Option<&HeadNamed>,
-        mut proposing: Box<Proposing>,
-    ) -> Turn {
+    /// The pointer has moved, and the deploy stands whatever comes next. Its request answers at once, as a claim does
+    /// (decision 182), with whether the barrier has answered it yet, which it asked once and asks no more (Sesh, decision
+    /// 191 (o), "you can go with recommended claim style answer"). A caller who wants to know when every node has it
+    /// waits on the app's status (S-CLUSTER-07), or sends the deploy again under its key, which asks once more.
+    fn heard_deploy_answer(reply: Option<ControlReply>, head: Option<&HeadNamed>, proposing: Box<Proposing>) -> Turn {
         match reply {
             Some(ControlReply::Answered { position, bundle }) => {
                 done(Self::bundle_answer(&bundle, position, CONFIRMED, head))
             }
-            Some(ControlReply::Waiting { position }) => match proposing.answer_asks.spend() {
-                Some(left) => {
-                    proposing.answer_asks = left;
-                    Self::ask_the_answer(position, proposing, DEPLOY_ANSWER_ASK_AGAIN.value().0)
-                }
-                None => done(Self::bundle_answer(&proposing.hash, position, NOT_YET_CONFIRMED, head)),
-            },
+            Some(ControlReply::Waiting { position }) => {
+                done(Self::bundle_answer(&proposing.hash, position, NOT_YET_CONFIRMED, head))
+            }
             Some(ControlReply::Refused { reason }) => done(of_control(&reason)),
             Some(_) | None => done(unavailable()),
         }
