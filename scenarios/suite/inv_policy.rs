@@ -967,19 +967,33 @@ fn judge_log(
     log: &[CommitRecord],
     judged_at: &mut BTreeMap<u64, CommitRecord>,
 ) -> Result<(), Unjudged> {
-    let mut stood: Stood = BTreeMap::new();
+    // The records as the commits before the first one not judged before left them, folded only once one is found, and
+    // then kept up past each commit: a look that finds nothing new folds nothing.
+    let mut stood: Option<Stood> = None;
     // The app's control log, read once, and only where a row turns on the caller's roles.
     let mut control: Option<Vec<CommitRecord>> = None;
-    for commit in log {
+    for (at, commit) in log.iter().enumerate() {
         if judged_at.get(&commit.position) != Some(commit) {
-            judge_commit(seen, bundles, (node, actor), (commit, log), (&stood, &mut control))?;
+            let before = stood.get_or_insert_with(|| fold(log.get(..at).unwrap_or_default()));
+            judge_commit(seen, bundles, (node, actor), (commit, log), (before, &mut control))?;
             judged_at.insert(commit.position, commit.clone());
         }
-        for written in &commit.written {
-            stood.insert((written.record.clone(), written.id.clone()), written.fields.clone());
+        if let Some(stood) = stood.as_mut() {
+            for written in &commit.written {
+                stood.insert((written.record.clone(), written.id.clone()), written.fields.clone());
+            }
         }
     }
     Ok(())
+}
+
+/// Each record these commits wrote, as the last of them to write it left it.
+fn fold(log: &[CommitRecord]) -> Stood {
+    let mut stood = Stood::new();
+    for written in log.iter().flat_map(|commit| &commit.written) {
+        stood.insert((written.record.clone(), written.id.clone()), written.fields.clone());
+    }
+    stood
 }
 
 /// One commit of a node's log of an app actor, held to its bundle's table, under each roles its caller may have held
