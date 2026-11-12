@@ -1,9 +1,3 @@
-//! Applies a schema row of the rule table: matches its premises and arguments against what a step
-//! gives, then builds its conclusion through the sorted constructors. What a row says is all it does.
-//!
-//! `checks/49-core-proofs` proves `apply_row`, which is what `apply_schema` does once it has read a row's text:
-//! what it gives is what `row_apply` in `lean.rs`, which is Lean's `Row.apply`, gives on the row that text says.
-
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
@@ -19,20 +13,14 @@ use super::{Arg, Why};
 
 /*@ verus! { @*/
 
-/// What a row's variable may hold.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Bool,
     Int,
-    /// Any sort that fits how the row uses it. `Element` is this too, and says what the row reads it as, for a
-    /// reader and for `instances_of_row`.
     Any,
-    /// Any sort that is a map.
     Array,
-    /// Any sort that keys a map.
     Index,
     Element,
-    /// A list of Booleans, given as the operator's own list or its identity.
     List,
 }
 
@@ -178,7 +166,6 @@ proof fn lemma_match_end<'r>(shape_sexps: Seq<Sexp<'r>>, vs: Seq<(&'r str, RowKi
 }
 @*/
 
-/// Reads a row's variables.
 fn read_vars<'r>(var_sexps: &[Sexp<'r>]) -> Result<Vec<(&'r str, Kind)>, Why> /*@ named read @*/
 /*@
     ensures
@@ -235,7 +222,6 @@ spec fn row_vars<'r>(vars: Seq<(&'r str, Kind)>) -> Seq<(&'r str, RowKind)> {
 }
 @*/
 
-/// Whether this term may fill a variable of this kind.
 fn fits(terms: &Terms, kind: Kind, term: TermId) -> Result<bool, Why> /*@ named fit @*/
 /*@
     requires
@@ -253,7 +239,6 @@ fn fits(terms: &Terms, kind: Kind, term: TermId) -> Result<bool, Why> /*@ named 
     })
 }
 
-/// Binds the row's variables so that `shape` is `term`, or says it can't be.
 fn match_shape<'r>(
     terms: &Terms,
     shape: &Sexp<'r>,
@@ -422,7 +407,6 @@ fn match_shape<'r>(
     }
 }
 
-/// What a list of no items of this operator is: `and`'s and `or`'s identity, and no other has one.
 fn identity_of(op: Op) -> Option<TermId> /*@ named found @*/
 /*@
     ensures
@@ -437,8 +421,6 @@ fn identity_of(op: Op) -> Option<TermId> /*@ named found @*/
     }
 }
 
-/// A list variable's items: the operator's identity holds none, its own list holds its items, and
-/// anything else is no list of this operator.
 fn spread(terms: &Terms, op: Op, list: TermId, args: &mut Vec<TermId>) -> Result<(), Why> /*@ named done @*/
 /*@
     requires
@@ -480,7 +462,6 @@ fn spread(terms: &Terms, op: Op, list: TermId, args: &mut Vec<TermId>) -> Result
     Ok(())
 }
 
-/// Builds what a row says, from what its variables hold.
 fn build<'r>(
     terms: &mut Terms,
     shape: &Sexp<'r>,
@@ -686,7 +667,6 @@ fn build<'r>(
     }
 }
 
-/// `build`, where what it builds is no more than a term.
 fn build_any<'r>(terms: &mut Terms, shape: &Sexp<'r>, vars: &Vars<'r>) -> Result<TermId, Why> /*@ named made @*/
 /*@
     requires
@@ -711,7 +691,6 @@ fn build_any<'r>(terms: &mut Terms, shape: &Sexp<'r>, vars: &Vars<'r>) -> Result
     build(terms, shape, vars, /*@ Ghost(vs), @*/ depth)
 }
 
-/// The one item of this operator, if it holds one.
 fn single_item(terms: &Terms, term: TermId, op: Op) -> Result<Option<TermId>, Why> /*@ named found @*/
 /*@
     requires
@@ -870,7 +849,6 @@ proof fn lemma_build_start<'r>(
 }
 @*/
 
-/// Matches a list of shapes against a list of terms, one by one.
 fn match_list<'r>(
     terms: &Terms,
     shapes: &[Sexp<'r>],
@@ -974,7 +952,6 @@ fn match_list<'r>(
     Ok(())
 }
 
-/// What a row's text says, on these premises and arguments: Lean's `Row.apply`.
 pub fn apply_row<'r>(
     terms: &mut Terms,
     var_sexps: &[Sexp<'r>],
@@ -1200,7 +1177,6 @@ pub fn apply_row<'r>(
 
 /*@ } @*/
 
-/// The conclusion of a schema row on these premises and arguments.
 pub fn apply_schema(
     terms: &mut Terms,
     vars: &str,
@@ -1225,15 +1201,11 @@ pub fn apply_schema(
     )
 }
 
-/// One use of a schema row on variables of its own: what its premises are, and what it concluded.
 pub struct RowInstance {
     pub premises: Vec<TermId>,
     pub conclusion: TermId,
 }
 
-/// Uses a schema row on fresh variables, through the same code as a proof's step, once for each size of
-/// list its list variables can stand for. If a conclusion does not follow from its premises here, the row
-/// is wrong, whichever proof reaches it, and a gate can ask a solver that with no trust in this code.
 pub fn instances_of_row(
     terms: &mut Terms,
     vars: &str,
@@ -1284,8 +1256,6 @@ pub fn instances_of_row(
     Ok(instances)
 }
 
-/// A list variable's value at a size: the identity of the operator the row spreads it into, or that
-/// operator over this many fresh variables.
 fn list_of_size(terms: &mut Terms, name: &str, shapes: &[Sexp<'_>], size: usize) -> Result<TermId, Why> {
     let op = shapes
         .iter()
@@ -1301,7 +1271,6 @@ fn list_of_size(terms: &mut Terms, name: &str, shapes: &[Sexp<'_>], size: usize)
     Ok(terms.op(op, items)?)
 }
 
-/// The operator that a variable is written directly under in a shape.
 fn spread_into(shape: &Sexp<'_>, name: &str, depth: DepthLeft) -> Option<Op> {
     let [Sexp::Word(head), rest @ ..] = shape.list()? else {
         return None;

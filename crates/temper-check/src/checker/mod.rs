@@ -1,29 +1,3 @@
-//! The small proof checker, the only judge of a proof (S-VERIFY-03).
-//!
-//! A question states facts, and a proof shows they can't all hold, so whatever was negated into them is
-//! proved. A solver's proof, translated by untrusted code, and an agent's proof are the same thing here:
-//! text in the one proof language, worth nothing until `check` accepts it. A proof's lines are in the
-//! comment under this one.
-//!
-//! A step's rule is a row of `table.rs`, or the step is refused. Its conclusion is what the rule computes,
-//! and if the step states one too they must be the same term. A scope's steps can't be named after it
-//! closes. A proof counts when it ends on `false` with no scope open, and it names the question it proves
-//! by hash, so it can't be taken for another's or restate what it proves: the statement comes from the
-//! question, and nothing in a proof can add a fact to it.
-//!
-//! An argument is a term, a `(list ...)` of terms, or `(hash <hex>)` naming a lemma: a question a proof
-//! of which this checker has accepted in this run. A stored proof goes through `check` again when it is
-//! loaded, and so becomes one of these.
-
-// A proof's lines:
-//
-// (proves <the question's hash>)
-// (let @t1 <term>)                     ; a name for a term, for this proof
-// (assume @p1 <term>)                  ; must be one of the question's facts, as it stands
-// (suppose @p2 <term>)                 ; opens a scope: the term holds until it closes
-// (step @p3 <rule> (<premises>) (<arguments>) [<conclusion>])
-// (discharge @p4 @p3)                  ; closes the scope: (=> supposed concluded)
-
 mod apply;
 mod arith;
 pub mod basis;
@@ -56,48 +30,27 @@ use verdict::ProofAccepted;
 
 /*@ verus! { @*/
 
-/// Why a proof was refused. These hold no text from what was read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Why {
-    /// The text is not in the language.
     Malformed,
-    /// A sort, an operator or a command the language does not have, or a name no declaration gave.
     Unsupported,
-    /// A question tried to declare a word the language reserves.
     ReservedName,
-    /// A term that can't exist.
     Term(TermError),
-    /// The proof names another question.
     ObligationDiffers,
-    /// An `assume` of what is not one of the question's facts.
     AssumptionNotInQuestion,
-    /// A rule the table does not have.
     UnknownRule,
-    /// A premise that names no step visible here.
     UnknownStep,
-    /// One name given twice among what is visible.
     RepeatedName,
-    /// Premises of the wrong number or shape for the rule.
     PremisesDoNotFit,
-    /// Arguments of the wrong number or shape for the rule.
     ArgumentsDoNotFit,
-    /// What the rule requires does not hold.
     SideConditionFails,
-    /// The step states a conclusion the rule does not give.
     ConclusionDiffers,
-    /// A lemma not accepted in this run, or not by this checker.
     LemmaNotHeld,
-    /// A `discharge` with no scope open.
     NoScopeOpen,
-    /// A number past what the checker's arithmetic holds.
     NumberTooLarge,
-    /// The proof ended without reaching `false` at the top, or with a scope open.
     NoRefutation,
-    /// A shape that a row's matching did not find. A rule says which of its parts this means.
     DoesNotMatch,
-    /// Went past a limit, a depth limit included.
     Limit(LimitReached),
-    /// The proof has more commands than its budget holds, so the rest were not run (B-04).
     StepsPastBudget,
 }
 
@@ -129,7 +82,6 @@ impl vstd::std_specs::convert::FromSpecImpl<LimitReached> for Why {
 
 /*@ verus! { @*/
 
-/// A refused proof: the command that failed, counted from the first, and why.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Refusal {
     pub command: usize,
@@ -140,12 +92,10 @@ pub struct Refusal {
 
 /*@ data { @*/
 
-/// What a rule's argument is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Arg {
     Term(TermId),
     List(Vec<TermId>),
-    /// A lemma's question, by the text of its hash.
     Named(String),
 }
 
@@ -153,8 +103,6 @@ pub enum Arg {
 
 /*@ data { @*/
 
-/// A proof `check` accepted: the only way to hold the token `verdict` asks for. It names what it proves
-/// and which checker said so.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Acceptance {
     token: ProofAccepted,
@@ -162,7 +110,6 @@ pub struct Acceptance {
     checker: CheckerId,
 }
 
-/// A lemma a proof may cite: a question, with what the checker said of a proof of it.
 pub struct Lemma<'a> {
     pub question: &'a str,
     pub accepted: &'a Acceptance,
@@ -171,19 +118,14 @@ pub struct Lemma<'a> {
 /*@ } @*/
 
 impl Acceptance {
-    /// The hash of the question this proves.
     pub fn obligation(&self) -> Hash {
         self.obligation
     }
 
-    /// The token a verdict asks for, if this is a proof of this obligation and by this checker. Any
-    /// other proof is no proof of it, whatever the checker said of that one.
     pub fn token_for(self, obligation: Hash) -> Option<ProofAccepted> {
         (self.obligation == obligation && self.checker == this_checker()).then_some(self.token)
     }
 
-    /// This acceptance as another checker would hold it, for a gate to show it then counts for nothing:
-    /// no token and no lemma. It can only take an acceptance away, so it forges nothing.
     pub fn as_another_checkers(self) -> Acceptance {
         Acceptance {
             checker: CheckerId {
@@ -197,7 +139,6 @@ impl Acceptance {
 
 /*@ verus! { @*/
 
-/// One rule applied in a proof.
 pub struct TracedStep {
     pub rule: &'static str,
     pub premises: Vec<TermId>,
@@ -206,22 +147,17 @@ pub struct TracedStep {
 
 /*@ } @*/
 
-/// What a proof's run did, for a gate that re-judges its steps with no trust in this code: the rules it
-/// applied, and the arena its terms are in.
 #[derive(Default)]
 pub struct Trace {
     pub terms: Terms,
     pub steps: Vec<TracedStep>,
-    /// The proof's commands it ran, which is what B-04 counts as proof-checker steps.
     pub commands_run: u64,
 }
 
-/// Checks a proof of a question, in a fresh arena. This is the only judge.
 pub fn check(question: &str, proof: &str, lemmas: &[Lemma<'_>]) -> Result<Acceptance, Refusal> {
     check_traced(question, proof, lemmas, &mut Trace::default())
 }
 
-/// `check`, also saying what it did. What is in `trace` when it refuses is what it had got to.
 pub fn check_traced(
     question: &str,
     proof: &str,
@@ -231,8 +167,6 @@ pub fn check_traced(
     check_within(question, proof, lemmas, trace, Count(u64::MAX))
 }
 
-/// `check_traced`, stopping before the command past `most_steps` (B-04). This runs in the caller's process
-/// and starts nothing, and what it spent is `trace.commands_run`.
 pub fn check_within(
     question: &str,
     proof: &str,
@@ -243,8 +177,6 @@ pub fn check_within(
     check_by(ThisChecker::worked_out(), question, proof, lemmas, trace, most_steps)
 }
 
-/// Which checker this is, worked out once, for whoever checks many proofs: `this_checker` hashes the whole table, which
-/// costs more than checking a small proof does. Only this file can make one, so it is always the truth.
 #[derive(Clone, Copy)]
 pub struct ThisChecker(CheckerId);
 
@@ -253,13 +185,11 @@ impl ThisChecker {
         Self(this_checker())
     }
 
-    /// Which checker that is.
     pub fn id(&self) -> CheckerId {
         self.0
     }
 }
 
-/// `check_within`, as a checker that knows which it is.
 pub fn check_by(
     checker: ThisChecker,
     question: &str,
@@ -284,8 +214,6 @@ pub fn check_by(
         top: RECURSION,
     };
     let earned = run_proof(world, terms, steps, commands_run, question, proof, most_steps)?;
-    // This is the hex of the hash `run_proof` asked for. Hex that reads as no hash can't come of it, and if it ever
-    // did, what it would cost is this proof.
     let Some(obligation) = Hash::of_hex(earned.named_by.as_str()) else {
         return Err(Refusal {
             command: 0,
@@ -299,7 +227,6 @@ pub fn check_by(
     })
 }
 
-/// What the proof of `GivenLemmas` doesn't read: SHA-256 and which checker this is.
 struct BySha256 {
     checker: CheckerId,
 }
@@ -329,8 +256,6 @@ impl Hashing for BySha256 {
 
 /*@ verus! { @*/
 
-/// What a run asks of what is outside the proof it is checking: a text's hash, and what a stored lemma is. Whatever
-/// these answer, what `run_proof` promises holds: an answer can only say which question a lemma is and whether it counts.
 trait Outside {
     /*@
     /// The hash in hex that names a question read as this.
@@ -340,18 +265,13 @@ trait Outside {
     spec fn counts(&self, hash: Seq<char>, canonical: Seq<char>) -> bool;
     @*/
 
-    /// The hash of a question as it was read, in hex.
     fn obligation(&self, canonical: &str) -> String /*@ named hash @*/
     /*@ ensures hash@ == self.named_by(canonical@), @*/;
-    /// The text of the question this hash names.
     fn question_named(&self, hash: &str) -> Option<&str>;
-    /// Whether a proof of a question with this hash was accepted by this checker, the question being read as this.
     fn accepted(&self, hash: &str, canonical: &str) -> bool /*@ named counted @*/
     /*@ ensures counted ==> self.counts(hash@, canonical@), @*/;
 }
 
-/// What Verus can't read of a stored lemma: what a text's hash is, how it is written and which checker this is. The
-/// proof takes each to be a function of what it reads, and nothing else of it, as `docs/TRUSTED-BASE.md` says.
 trait Hashing {
     /*@
     closed spec fn hash_of(&self, text: Seq<char>) -> Hash {
@@ -375,7 +295,6 @@ trait Hashing {
     /*@ ensures made == self.this_checker(), @*/;
 }
 
-/// A run's lemmas, as the stored proofs a caller gives it. `Acceptance` can be made nowhere else.
 struct GivenLemmas<'l, 'a, H> {
     lemmas: &'l [Lemma<'a>],
     hashing: &'l H,
@@ -426,7 +345,6 @@ fn is_this_checker<H: Hashing>(hashing: &H, checker: &CheckerId) -> bool /*@ nam
 }
 
 impl<'a, H: Hashing> GivenLemmas<'_, 'a, H> {
-    /// The first lemma this hash names.
     fn lemma_named(&self, hash: &str) -> Option<&Lemma<'a>> /*@ named found @*/
     /*@
         ensures
@@ -478,35 +396,26 @@ impl<H: Hashing> Outside for GivenLemmas<'_, '_, H> {
     }
 }
 
-/// What a run works with that isn't the text it reads: what is outside, the table, and how deep to read.
 struct World<'l, O> {
     outside: &'l O,
     rows: &'l [Row],
     top: Limit<Levels>,
 }
 
-/// What a run earned: the token, and what it proved.
 struct Earned {
     token: ProofAccepted,
-    // The question as it was read, which its hash is of.
     /*@ canonical: Ghost<Seq<char>>, @*/
     /*@ ledger: Ghost<Ledger>, @*/
-    // The question's facts, in the arena as it stood when it had read them.
     /*@ facts: Ghost<Seq<TermId>>, @*/
     /*@ read_into: Ghost<Terms>, @*/
-    // The hash the world gave for the question as it was read, which the proof's first line must name.
     /*@ hash: Ghost<String>, @*/
-    /// That hash, for what the run gives back.
     named_by: String,
-    // The arena the run ended with, whose signature Lean's `accepts` is held to, and what it knew of lemmas.
     /*@ ended_in: Ghost<Terms>, @*/
     /*@ known: Ghost<Map<String, Seq<Tm>>>, @*/
 }
 
-/// One proof being checked.
 struct Run<'t, 'l, O> {
     judge: Judge<'t, 'l>,
-    /// What `let` named.
     names: BTreeMap<String, TermId>,
     lemma_facts: BTreeMap<String, Vec<TermId>>,
     steps: &'l mut Vec<TracedStep>,
@@ -725,7 +634,6 @@ impl<'t, 'l, O: Outside> Run<'t, 'l, O> {
 @*/
 
 impl<'t, 'l, O: Outside> Run<'t, 'l, O> {
-    /// Reads one term of a proof, which this arena holds.
     fn term(&mut self, sexp: &Sexp<'t>) -> Result<TermId, Why> /*@ named read @*/
     /*@
         requires
@@ -749,9 +657,6 @@ impl<'t, 'l, O: Outside> Run<'t, 'l, O> {
         Ok(read)
     }
 
-    /// Reads a cited lemma's question into this arena. It counts only if the world says a proof of exactly this
-    /// question was accepted, and a declaration it can't share with this question refuses it, so it can't be read as
-    /// being about something else.
     fn hold_lemma(&mut self, hash: &str) -> Result<(), Why> /*@ named done @*/
     /*@
         requires
@@ -825,7 +730,6 @@ impl<'t, 'l, O: Outside> Run<'t, 'l, O> {
         Ok(())
     }
 
-    /// One term as a step's argument.
     fn term_argument(&mut self, arg: &Sexp<'t>) -> Result<Arg, Why> /*@ named read @*/
     /*@
         requires
@@ -839,7 +743,6 @@ impl<'t, 'l, O: Outside> Run<'t, 'l, O> {
         Ok(Arg::Term(term))
     }
 
-    /// What a step's argument is, in this arena.
     fn argument(&mut self, arg: &Sexp<'t>) -> Result<Arg, Why> /*@ named read @*/
     /*@
         requires
@@ -902,7 +805,6 @@ impl<'t, 'l, O: Outside> Run<'t, 'l, O> {
         }
     }
 
-    /// A step's arguments, in this arena.
     fn arguments(&mut self, args: &[Sexp<'t>]) -> Result<Vec<Arg>, Why> /*@ named read @*/
     /*@
         requires
@@ -951,7 +853,6 @@ impl<'t, 'l, O: Outside> Run<'t, 'l, O> {
         Ok(given)
     }
 
-    /// What a step concludes, by the row of that name, of the premises and arguments it gives.
     fn rule_conclusion(&mut self, rule: &str, premises: &[Sexp<'t>], args: &[Sexp<'t>]) -> Result<TermId, Why> /*@ named made @*/
     /*@
         requires
@@ -1049,7 +950,6 @@ impl<'t, 'l, O: Outside> Run<'t, 'l, O> {
         Ok(concluded)
     }
 
-    /// Adds what a step did to what has run, and concludes it.
     fn conclude_step(
         &mut self,
         name: &'t str,
@@ -1081,7 +981,6 @@ impl<'t, 'l, O: Outside> Run<'t, 'l, O> {
         done
     }
 
-    /// `assume`, added to what has run.
     fn fact_command(&mut self, name: &'t str, fact: TermId) -> Result<(), Why> /*@ named done @*/
     /*@
         requires
@@ -1104,7 +1003,6 @@ impl<'t, 'l, O: Outside> Run<'t, 'l, O> {
         done
     }
 
-    /// `suppose`, added to what has run.
     fn suppose_command(&mut self, name: &'t str, supposed: TermId) -> Result<(), Why> /*@ named done @*/
     /*@
         requires
@@ -1127,7 +1025,6 @@ impl<'t, 'l, O: Outside> Run<'t, 'l, O> {
         done
     }
 
-    /// `discharge`, added to what has run. Making the implication makes a term, and declares nothing.
     fn discharge_command(&mut self, name: &'t str, premise: &'t str) -> Result<(), Why> /*@ named done @*/
     /*@
         requires
@@ -1163,7 +1060,6 @@ impl<'t, 'l, O: Outside> Run<'t, 'l, O> {
         done
     }
 
-    /// A command that is a word, a name and one more thing.
     fn three_words(&mut self, head: &str, name: &'t str, third: &Sexp<'t>) -> Result<(), Why> /*@ named done @*/
     /*@
         requires
@@ -1204,7 +1100,6 @@ impl<'t, 'l, O: Outside> Run<'t, 'l, O> {
         }
     }
 
-    /// A step that states nothing.
     fn step(&mut self, name: &'t str, rule: &str, premises: &[Sexp<'t>], args: &[Sexp<'t>]) -> Result<(), Why> /*@ named done @*/
     /*@
         requires
@@ -1216,7 +1111,6 @@ impl<'t, 'l, O: Outside> Run<'t, 'l, O> {
         self.conclude_step(name, /*@ Ghost(None), @*/ concluded)
     }
 
-    /// A step that states what it concludes, which must be what its rule gives.
     fn step_stating(
         &mut self,
         name: &'t str,
@@ -1247,7 +1141,6 @@ impl<'t, 'l, O: Outside> Run<'t, 'l, O> {
         self.conclude_step(name, /*@ Ghost(Some(self.judge.tree_of(said))), @*/ concluded)
     }
 
-    /// One command of a proof.
     fn command(&mut self, command: &Sexp<'t>) -> Result<(), Why> /*@ named done @*/
     /*@
         requires
@@ -1290,7 +1183,6 @@ impl<'t, 'l, O: Outside> Run<'t, 'l, O> {
     }
 }
 
-/// The names a step's premises give.
 fn premise_names<'t>(premises: &[Sexp<'t>]) -> Result<Vec<&'t str>, Why> {
     let mut names: Vec<&'t str> = Vec::new();
     let mut at: usize = 0;
@@ -1313,7 +1205,6 @@ fn premise_names<'t>(premises: &[Sexp<'t>]) -> Result<Vec<&'t str>, Why> {
     Ok(names)
 }
 
-/// The word a list starts with, if it starts with one.
 fn head_word<'w>(items: &[Sexp<'w>]) -> Option<&'w str> {
     match items.first() {
         Some(first) => first.word(),
@@ -1321,7 +1212,6 @@ fn head_word<'w>(items: &[Sexp<'w>]) -> Option<&'w str> {
     }
 }
 
-/// A list as a set.
 fn set_of(ids: &[TermId]) -> BTreeSet<TermId> /*@ named set @*/
 /*@
     ensures
@@ -1360,8 +1250,6 @@ fn set_of(ids: &[TermId]) -> BTreeSet<TermId> /*@ named set @*/
     set
 }
 
-/// Checks a proof of a question: every command does what Lean's `checkCommand` does, and it ends as `accepts` asks.
-/// What the world says of a lemma is the one thing this takes on its word.
 fn run_proof<'l, O: Outside>(
     world: World<'l, O>,
     terms: &'l mut Terms,
