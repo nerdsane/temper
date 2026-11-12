@@ -475,13 +475,17 @@ impl Judge {
             eprintln!("note: seed {} judged: {}", seen.seed, counted.join("; "));
         }
         last_looks?;
-        // The audit looks again, by its same rules, at every answer the client heard, the quiet phase's among them.
-        super::audit::after_the_quiet_phase(&seen).map_err(|message| Failure {
+        // The audit looks again, by its same rules, at every answer the client heard, the quiet phase's among them, and
+        // says how much it judged by each rule, as the invariants that count do: a line on stderr the trace holds
+        // nothing of.
+        let judged = super::audit::after_the_quiet_phase(&seen).map_err(|message| Failure {
             seed: seen.seed,
             transition: seen.transition,
             message,
             trace: seen.trace.clone(),
-        })
+        })?;
+        eprintln!("note: seed {} audit judged: {judged:?}", seen.seed);
+        Ok(())
     }
 }
 
