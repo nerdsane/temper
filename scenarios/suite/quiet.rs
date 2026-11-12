@@ -89,8 +89,9 @@ pub fn settle(run: &mut Run) -> Result<(), Failure> {
     }
     // Each request of the install path the storm left goes through within its own bound, one at a time in its order, as
     // its caller sends it again under its key. One that goes through may bring the next (an app's deploy after its make),
-    // which has its own bound in turn. The whole of it is held to one bound for each request it waited on, so it can
-    // take no longer than its requests' bounds together.
+    // which has its own bound in turn; the install path is finite, each request bringing only its app's next steps, so
+    // the loop ends. The whole is held to one bound for each request it waited on: that fails closed only if a `within`
+    // came back past its own bound.
     let began = run.sim.world().elapsed_ms();
     let mut waited_on: u64 = 0;
     while run.installs_pending() > 0 {
