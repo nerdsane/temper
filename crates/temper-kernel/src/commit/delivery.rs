@@ -44,7 +44,7 @@ use super::{
     MoveReply, MoveRequest, RefusedFor, Slot, Stored, kernel_request, seam_ms, set_wake,
 };
 use crate::claims::{ClaimFact, name_to_send_to};
-use crate::dedup::{Settled, outcome_key};
+use crate::dedup::{Settled, minted_id, outcome_key};
 use crate::log::{Reader, put_bytes, put_text, read_value, write_value};
 use crate::{MachineError, Txn};
 
@@ -61,7 +61,11 @@ pub(super) fn leaves_work(follow_ons: &[Planned<Value>]) -> bool {
 const fn is_work(follow_on: &Planned<Value>) -> bool {
     matches!(
         follow_on,
-        Planned::Intent { .. } | Planned::Message { .. } | Planned::GiveUp { .. } | Planned::Make { .. }
+        Planned::Intent { .. }
+            | Planned::Message { .. }
+            | Planned::GiveUp { .. }
+            | Planned::Make { .. }
+            | Planned::MakeMinted { .. }
     )
 }
 
@@ -143,13 +147,15 @@ impl Pending {
                 Asks::Move(Box::new(self.move_of(action.clone(), to.clone(), input)))
             }
             Planned::GiveUp { slot, .. } => Asks::GiveUp(Slot(slot.clone())),
+            // Pending work holds a minted make as the make to its minted id (`as_it_goes`), so none goes as this.
             Planned::Intent { .. }
             | Planned::ToOtherApp { .. }
             | Planned::ArmTimer { .. }
             | Planned::CancelTimer { .. }
             | Planned::OutsideCall { .. }
             | Planned::ModuleCall { .. }
-            | Planned::Grant { .. } => return Ok(None),
+            | Planned::Grant { .. }
+            | Planned::MakeMinted { .. } => return Ok(None),
         };
         if now_ms >= ms_of(&self.at)?.saturating_add(MESSAGE_RESEND_BOUND.value().0) {
             return Ok(None);
@@ -298,6 +304,34 @@ impl Answer {
     }
 }
 
+/// A follow-on as it goes: as its commit holds it, but a make that left its id to the kernel, which goes to the id its
+/// stored key mints, of the type its commit stored (decisions 174 and 191 (p)). That key and that type are facts the commit
+/// stores, so every holder that reads the commit sends the make to one record, whatever bundle it serves, and a replay or a
+/// retry of its move to that one (S-COMMIT-05).
+fn as_it_goes(follow_on: &Planned<Value>, key: &CommitKey) -> Result<Planned<Value>, MachineError> {
+    let Planned::MakeMinted {
+        record,
+        action,
+        input,
+        paths,
+        if_missing,
+    } = follow_on
+    else {
+        return Ok(follow_on.clone());
+    };
+    let id = minted_id(key).map_err(|why| MachineError(format!("a make's id did not mint: {why:?}")))?;
+    Ok(Planned::Make {
+        action: action.clone(),
+        to: Value::Id {
+            record: record.clone(),
+            id,
+        },
+        input: input.clone(),
+        paths: paths.clone(),
+        if_missing: *if_missing,
+    })
+}
+
 impl LogSoFar {
     /// What one commit does to the work pending: an outcome ends a message, a move under an intent's key ends that
     /// intent, and what it leaves is pending from here.
@@ -328,7 +362,7 @@ impl LogSoFar {
                     position: commit.position,
                     step,
                     key: key.clone(),
-                    follow_on: follow_on.clone(),
+                    follow_on: as_it_goes(follow_on, key)?,
                     record: own.id.clone(),
                     of_type: own.record.clone(),
                     at: commit.commit_time.clone(),
@@ -512,7 +546,9 @@ impl MoveMachine {
         let no_paths = OutcomePaths::default();
         let (paths, if_missing) = match &message.follow_on {
             Planned::Message { paths, .. } => (paths, false),
-            Planned::Make { paths, if_missing, .. } => (paths, *if_missing),
+            Planned::Make { paths, if_missing, .. } | Planned::MakeMinted { paths, if_missing, .. } => {
+                (paths, *if_missing)
+            }
             Planned::GiveUp { .. } => (&no_paths, false),
             Planned::Intent { .. }
             | Planned::ToOtherApp { .. }

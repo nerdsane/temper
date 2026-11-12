@@ -28,7 +28,7 @@ use temper_egress::cluster_api::host_alone;
 use temper_egress::vault::{Draws, Vault};
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::grants::{GrantsAsk, NodeGrants};
-use temper_host::pointers::{NodeFacts, NodeWork, OpenWork, PointerTurns, Standing};
+use temper_host::pointers::{FactsOf, NodeWork, PointerTurns};
 use temper_host::program::{ProgramSeam, node_program};
 use temper_host::start::{StartWork, Starting};
 use temper_host::status::{placed, served_on_board, start_ended};
@@ -59,8 +59,7 @@ use temper_kernel::start::{ConfiguredIssuer, OperatorConfig, StartEnded, StartRe
 use temper_kernel::status::{ActorReport, AppServed, Durability, KernelCommit, NodeReport, Placed};
 use temper_wasm::{AppModules, DeadlineClock, ModuleHost, NamedArtefact};
 use temperd_runtime::node::{
-    Asked, Confirmed, FailedAs, Node, NodeMessaging, NodeSettings, Standing as NodeStanding, StartHeard, file_under,
-    run_here,
+    Asked, Confirmed, FailedAs, Node, NodeMessaging, NodeSettings, StartHeard, file_under, run_here,
 };
 use temperd_s3::PlainSettings;
 
@@ -826,36 +825,6 @@ const fn ended_of(asked: &Asked) -> CallEnded<'_> {
     }
 }
 
-/// What a node's turn at its apps' pointers reads of this node and its bucket.
-struct OnThisNode<'a>(&'a Node<Hosted<PlatformMachine>>);
-
-impl NodeFacts for OnThisNode<'_> {
-    fn now_ms(&self) -> u64 {
-        Node::<Hosted<PlatformMachine>>::now_ms()
-    }
-    fn open_work(&self, actor: &str) -> OpenWork {
-        let open = self.0.open_work(actor);
-        OpenWork {
-            messages: open.messages.into_iter().collect(),
-            no_caller: open.no_caller,
-        }
-    }
-    fn held_under(&self, prefix: &str) -> Vec<String> {
-        self.0.held_under(prefix)
-    }
-    fn stored_under(&self, prefix: &str) -> Vec<String> {
-        self.0.stored_under(prefix)
-    }
-    fn standing(&self, actor: &str) -> Standing {
-        match self.0.standing(actor) {
-            NodeStanding::Clean => Standing::Clean,
-            NodeStanding::Stored => Standing::Stored,
-            NodeStanding::Claimed => Standing::Claimed,
-            NodeStanding::Older => Standing::Older,
-        }
-    }
-}
-
 /// This node's work for its apps' pointers: what a handler left on its board, a turn at a time, for as long as it runs, as
 /// `temper_host::pointers::PointerTurns` takes them. A deploy reaches this node here, with no restart.
 fn keep_the_pointers(
@@ -878,7 +847,7 @@ fn keep_the_pointers(
         for ask in grants.wanted(held, &node.board_rows()) {
             adopt_grants(node, &grants, &ask);
         }
-        if let Err(why) = turns.begin(&node.board_rows(), &OnThisNode(node)) {
+        if let Err(why) = turns.begin(&node.board_rows(), &FactsOf(node)) {
             say(&format!("serve: a turn at this node's pointers said {}", why.0));
             return;
         }

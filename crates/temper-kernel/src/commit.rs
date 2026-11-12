@@ -84,7 +84,9 @@ use crate::claims::{
     GrantedMove, KeyChanges, WhoClaimed, WhoHolds, actor_at_the_door, actor_of_record, claim_commit_key, claim_id,
     give_up_message, is_actor_of, key_changes, names_a_registry,
 };
-use crate::dedup::{DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, kernel_move_key, params_digest};
+use crate::dedup::{
+    DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, is_minted_form, kernel_move_key, params_digest,
+};
 use crate::effects::{
     AskedEffect, AttemptEnd, AttemptHeard, EffectAsk, EffectEntry, EffectOutcome, EffectWork, EffectsSoFar, GoAhead,
     WAKE_TIMER, WaitingEffect, Working, deadline_of, decode_answer, destination_named, effect_key_text,
@@ -2351,6 +2353,16 @@ impl MoveMachine {
         if !self.may_hold(declared, request, log) {
             return Err(RefusedFor::NoSuchRecord);
         }
+        // An id of the form the kernel mints is the kernel's: a caller's first move under one is refused as an id no record
+        // of a caller's can have, so a minted id names no record but its make's (decisions 174 and 191 (p)).
+        let first_move = matches!(declared.sources, Sources::Absent | Sources::Opening(_));
+        if cause == Cause::Request
+            && first_move
+            && is_minted_form(&request.record)
+            && records.record(&declared.record, &request.record).is_none()
+        {
+            return Err(RefusedFor::InvalidId);
+        }
         self.guard_reads(declared, &one, log)?;
         // A move a message caused reads the record that sent it, as the delivery handed it (decision 191 (j)).
         let outcome = match sender {
@@ -3740,13 +3752,12 @@ fn naming_its_head(reply: &MoveReply, mut answer: Vec<u8>, txn: &mut impl Txn) -
 }
 
 /// Sets the actor's one wake-up behind pending work (S-WORK-01) to this time, in the transaction of the work it is
-/// behind, if any work waits. Nothing is due of it but what the log says, so it carries nothing.
+/// behind, and takes it off once none waits, so an ended effect's wake loads no actor (DST findings 187).
 fn set_wake(at: Option<u64>, txn: &mut impl Txn) -> Result<(), MachineError> {
-    let Some(deadline_ms) = at.as_ref() else {
-        return Ok(());
-    };
-    txn.set_timer(WAKE_TIMER, *deadline_ms, &[], fire_retries())?;
-    Ok(())
+    match at {
+        Some(deadline_ms) => txn.set_timer(WAKE_TIMER, deadline_ms, &[], fire_retries()),
+        None => txn.cancel_timer(WAKE_TIMER),
+    }
 }
 
 /// Whether a start's read that ended in this failure ended for a row of its log that does not read. If so that row fails

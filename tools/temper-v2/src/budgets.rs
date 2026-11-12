@@ -55,6 +55,28 @@ const LINE_BUDGETS: [(&str, u64); 0] = [];
 /// said on a line of their own. Raised by Sesh, decision 192 (a), 11 November ("raise"), from 197,800, with main at
 /// 197,847: measured plus 5%, under decision 108's rule.
 const TOTAL_LINES_BELOW: u64 = 207_700;
+/// What B-13 counts from decision 192 (j) on: implementation code alone, the lines that hold code outside comments and
+/// outside the Verus proof blocks (`/*@ ... @*/`), in the crates a node runs and in admission's. Its budget is set once
+/// decision 192 (i)'s cut of comments lands, measured plus 5%; until then TOTAL_LINES_BELOW holds every newline.
+const NODE_CRATES: [&str; 12] = [
+    "temper-serve",
+    "temper-api",
+    "temper-host",
+    "temper-egress",
+    "temper-policy",
+    "temper-io",
+    "temper-wasm",
+    "temper-module-engine",
+    "temper-module-load",
+    "temper-kernel",
+    "temper-step",
+    "temper-ir",
+];
+const ADMISSION_CRATES: [&str; 5] = ["temper-check", "temper-quint", "temper-quint-parser", "temper-admission", "temper-bundle"];
+/// Said on a line of their own and not counted (decision 192 (j)): the simulator, the scenarios, the tool, the models
+/// and the checks.
+const REPORTED_CRATES: [&str; 3] = ["temper-sim", "temper-scenarios", "temper-v2"];
+const REPORTED_FOLDERS: [&str; 3] = ["models", "checks", "scenarios"];
 /// B-13's first number for the outside packages: they stay below upstream's.
 const OUTSIDE_PACKAGES_BELOW: usize = 664;
 /// B-13's list of the outside packages, one `name version source` a line, with no source for one from
@@ -352,7 +374,25 @@ fn lines_and_packages() -> Result<bool> {
     for (name, count) in &lines {
         println!("lines: {name}: {count}");
     }
-    println!("lines: kernel crates {total}, budget below {TOTAL_LINES_BELOW}");
+    println!("lines: v2's crates, every newline {total}, budget below {TOTAL_LINES_BELOW}");
+    let code_of = |names: &[&str]| -> Result<u64> {
+        let dirs = names.iter().filter_map(|name| crates.own.get(*name));
+        dirs.map(|dir| code_under(dir, &root, false)).sum()
+    };
+    let (node, admission) = (code_of(&NODE_CRATES)?, code_of(&ADMISSION_CRATES)?);
+    println!(
+        "lines: implementation {}, what a node runs {node} and admission {admission}, its budget set once decision 192 \
+         (i)'s cut lands",
+        node + admission
+    );
+    let mut reported = Vec::new();
+    for name in REPORTED_CRATES {
+        reported.push(format!("{name} {}", code_of(&[name])?));
+    }
+    for folder in REPORTED_FOLDERS {
+        reported.push(format!("{folder}/ {}", code_under(&root.join(folder), &root, true)?));
+    }
+    println!("lines: reported, not counted: {}", reported.join(", "));
     println!("lines: pinned runtime {runtime}, in {PINNED_RUNTIME}, no part of the total");
     println!(
         "outside packages: {}, budget below {OUTSIDE_PACKAGES_BELOW}",
@@ -360,6 +400,11 @@ fn lines_and_packages() -> Result<bool> {
     );
 
     let mut within = true;
+    let grouped = |name: &&str| [&NODE_CRATES[..], &ADMISSION_CRATES, &REPORTED_CRATES].iter().any(|group| group.contains(name));
+    for name in own.iter().filter(|name| !grouped(name)) {
+        println!("lines: {name} is in no group of decision 192 (j): a node's, admission's, or one only reported");
+        within = false;
+    }
     for (name, budget) in LINE_BUDGETS {
         let Some(count) = lines.get(name) else {
             return Err(format!("{name} has a line budget and is not in {CRATE_LIST}"));
@@ -413,6 +458,135 @@ fn lines_under(dir: &Path, root: &Path) -> Result<u64> {
         }
     }
     Ok(lines)
+}
+
+/// The lines that hold code under a directory (decision 192 (j)): in each `.rs` file `counts_as_lines` keeps, a line
+/// with anything but whitespace outside comments and outside Verus proof blocks (`/*@ ... @*/`); a literal is code.
+/// In any other file of a folder only reported, as a model's or a script's, a line that isn't blank.
+fn code_under(dir: &Path, root: &Path, other_files: bool) -> Result<u64> {
+    let mut lines = 0;
+    for file in source::all_files(dir, root) {
+        let inside = file.strip_prefix(dir).unwrap_or(&file);
+        let rust = inside.extension().is_some_and(|ext| ext == "rs");
+        // A crate counts its Rust alone: a manifest is no implementation.
+        if (rust && !counts_as_lines(inside)) || (!rust && !other_files) {
+            continue;
+        }
+        let bytes = fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let text = String::from_utf8_lossy(&bytes);
+        lines += if rust {
+            code_lines(&text)
+        } else {
+            text.lines().filter(|line| !line.trim().is_empty()).count() as u64
+        };
+    }
+    Ok(lines)
+}
+
+/// The lines of Rust source that hold code: not blank, not only a comment, not inside a Verus proof block.
+fn code_lines(text: &str) -> u64 {
+    #[derive(PartialEq)]
+    enum In {
+        Code,
+        Line,
+        Block(u32),
+        Proof,
+        Text,
+        Raw(usize),
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let at = |i: usize| chars.get(i).copied().unwrap_or('\0');
+    let (mut i, mut state, mut holds, mut lines) = (0, In::Code, false, 0u64);
+    while i < chars.len() {
+        let (c, next) = (chars[i], at(i + 1));
+        if c == '\n' {
+            lines += u64::from(holds);
+            holds = false;
+            if state == In::Line {
+                state = In::Code;
+            }
+            i += 1;
+            continue;
+        }
+        let step = match state {
+            In::Code if c == '/' && next == '/' => {
+                state = In::Line;
+                2
+            }
+            In::Code if c == '/' && next == '*' && at(i + 2) == '@' => {
+                state = In::Proof;
+                3
+            }
+            In::Code if c == '/' && next == '*' => {
+                state = In::Block(1);
+                2
+            }
+            In::Code if c == '"' => {
+                (state, holds) = (In::Text, true);
+                1
+            }
+            In::Code if c == 'r' && matches!(next, '"' | '#') && !(i > 0 && (chars[i - 1].is_alphanumeric() || chars[i - 1] == '_')) => {
+                let hashes = chars[i + 1..].iter().take_while(|c| **c == '#').count();
+                holds = true;
+                if at(i + 1 + hashes) == '"' {
+                    state = In::Raw(hashes);
+                    hashes + 2
+                } else {
+                    1
+                }
+            }
+            In::Code if c == '\'' && at(i + 2) == '\'' => {
+                holds = true;
+                3
+            }
+            In::Code if c == '\'' && next == '\\' => {
+                holds = true;
+                chars[i + 2..].iter().take(10).position(|c| *c == '\'').map_or(1, |end| end + 3)
+            }
+            In::Code => {
+                holds |= !c.is_whitespace();
+                1
+            }
+            In::Line => 1,
+            In::Block(depth) if c == '/' && next == '*' => {
+                state = In::Block(depth + 1);
+                2
+            }
+            In::Block(depth) if c == '*' && next == '/' => {
+                state = if depth == 1 { In::Code } else { In::Block(depth - 1) };
+                2
+            }
+            In::Block(_) => 1,
+            In::Proof if c == '@' && next == '*' && at(i + 2) == '/' => {
+                state = In::Code;
+                3
+            }
+            In::Proof => 1,
+            // An escape is two characters, but a line's end after `\` still ends the line.
+            In::Text if c == '\\' && next != '\n' => {
+                holds = true;
+                2
+            }
+            In::Text => {
+                holds = true;
+                if c == '"' {
+                    state = In::Code;
+                }
+                1
+            }
+            In::Raw(hashes) => {
+                holds = true;
+                if c == '"' && chars[i + 1..].iter().take(hashes).filter(|c| **c == '#').count() == hashes {
+                    state = In::Code;
+                    hashes + 1
+                } else {
+                    1
+                }
+            }
+        };
+        i += step;
+    }
+    lines + u64::from(holds)
 }
 
 /// Does this file count, by its path inside the directory being counted? Blank lines, comments and
