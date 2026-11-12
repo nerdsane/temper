@@ -1434,8 +1434,9 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
 
     /// Whether this caller may make this change of the app, decided at this time (S-POLICY-09): what the policy of the
     /// version the pointer names, with the library's built-in statements under it, permits it under this log's grants.
-    /// While the app serves no bundle it has no policy, and only its maker, or an agent acting for its maker (whose
-    /// grants it holds, decision 134), proposes and deploys its first bundle (B1); no one else changes anything.
+    /// Until this log holds a deploy, its maker, or an agent acting for its maker (whose grants it holds, decision 134),
+    /// proposes and deploys its first bundle (B1), whatever a bundle its node was started with says; while the app serves
+    /// no bundle it has no policy, and no one else changes anything.
     fn may_change(&self, change: AppChange, principal: &Principal, now: &Time) -> Result<(), ControlRefusal> {
         self.may_change_as(change, principal, now, false)
     }
@@ -1449,15 +1450,14 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
         now: &Time,
         own_key: bool,
     ) -> Result<(), ControlRefusal> {
+        let first_bundle =
+            matches!(change, AppChange::Propose | AppChange::Deploy) && pointer_moves(&self.log.commits).is_empty();
+        let maker = self.maker().filter(|maker| !self.is_erased(maker));
+        if first_bundle && maker.is_some_and(|maker| holds_the_grants_of(principal) == Some(&maker)) {
+            return Ok(());
+        }
         let Some((table, serving_in)) = self.served()? else {
-            let first_bundle = matches!(change, AppChange::Propose | AppChange::Deploy);
-            let maker = self.maker().filter(|maker| !self.is_erased(maker));
-            let by_maker = maker.is_some_and(|maker| holds_the_grants_of(principal) == Some(&maker));
-            return if first_bundle && by_maker {
-                Ok(())
-            } else {
-                Err(ControlRefusal::PolicyRefused)
-            };
+            return Err(ControlRefusal::PolicyRefused);
         };
         let request = ChangeRequest::for_change(principal, Cause::Request, now.clone(), change, &self.authority(now));
         let request = if own_key { request.of_own_key() } else { request };
