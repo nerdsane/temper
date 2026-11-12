@@ -7,9 +7,13 @@
 //! operator does, for as long as a node promises its caller of an ask. What a fault kept from going through at the
 //! start is drawn again later. The storm's own steps count from its first app installed through the front, after a
 //! setup that draws the storm's own mix of steps under the same faults for as many requests of the install path as the
-//! seed draws, as it draws the storm's length; a setup that installs nothing in that many fails the seed. Every
-//! invariant (`invariant::every`) is checked after every transition of the run,
-//! whatever took it.
+//! seed draws, as it draws the storm's length; a setup that installs nothing in that many fails the seed. A seed also
+//! draws how many of its callers' requests are in flight at once at most (`FLYING`): with one, a request step's request
+//! is answered before the next step, as a caller who waits for each answer asks; with more, a request step begins its
+//! request and the storm goes on, every request in flight at the nodes' fronts going on with each transition the run
+//! takes (front.rs), until as many are in flight as the seed drew, and what is still in flight at the storm's end goes
+//! on to its end before anything looks at what the storm left. Every invariant (`invariant::every`) is checked after
+//! every transition of the run, whatever took it.
 use temper_ir::kinds::App;
 use temper_kernel::commit::MoveReply;
 use temper_kernel::platform::PlatformMachine;
