@@ -18,5 +18,5 @@ if [ ! -x "$lean/lean" ]; then
     echo "lean-translation: no Lean at $lean" >&2
     exit 2
 fi
-# The gate has already put this check in a memory-limited box.
+# The checks have already put this check in a memory-limited box.
 TRANSLATION_CHECK_BOXED=1 LEAN_BIN="$lean" exec proofs/lean/translation/check.sh

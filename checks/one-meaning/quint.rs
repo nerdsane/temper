@@ -1,5 +1,5 @@
 //! The official Quint simulator against the step (S-VERIFY-05). Quint reads a spec as Quint does, on its TypeScript
-//! backend, whose integers are unbounded as the IR's are, and it never decides anything: a difference fails the gate.
+//! backend, whose integers are unbounded as the IR's are, and it never decides anything: a difference fails the checks.
 //!
 //! - The fixture's fixed list as Quint tests, each line one `run`, against the key written by hand.
 //! - Random traces of each Quint file an app can be loaded from, each move replayed through the one step: the next

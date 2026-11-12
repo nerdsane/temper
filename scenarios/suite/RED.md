@@ -1,6 +1,6 @@
 # The suite's reds
 
-Decision 189: a red the suite finds is a finding, and it stays in the gate with its cause. Nothing in the storm, its
+Decision 189: a red the suite finds is a finding, and it stays in the checks with its cause. Nothing in the storm, its
 invariants or its bounds was changed to step around any of them.
 
 The red lines below are the storm's red seeds at main ebffd6aee, as the background checks' after-each-landing `60-dst` printed them (seeds
@@ -88,14 +88,6 @@ A gap this shows: no invariant judges the front's answer to a keyed request agai
 rule B (a refused or failed write committed nothing, S-COMMIT-02) reads the client's asks of records, and the front's
 HTTP answers to control and platform writes are not among them. That is the storm's next step (front-moves: the front's
 answers as the client's), after which rule B can judge them.
-
-## A give of a grant its holder holds was written again (DST-FINDINGS 204)
-
-The grant step holds each give and take to what the front told the platform before. A give of an approver its holder
-already holds is answered 200 and written as a second row, where SPEC's reading of S-POLICY-03 (decision 157) says it
-changes nothing and is refused as no change. Seed 40 at 27b9e2383 on `work/dstp-B-suite-grants-2` fails so at
-transition 13084 (run/logs/dstp-B/grants-green-40-63.log in the records); the full run at the landed commit gives the
-rest.
 
 ## The written schedules' placement (a2-placement's)
 

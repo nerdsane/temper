@@ -79,7 +79,7 @@ fn main() -> ExitCode {
         }
         Ok(()) if log.failures.is_empty() => ExitCode::SUCCESS,
         Ok(()) => {
-            // The gate shows only the end of what a check prints.
+            // The checks show only the end of what a check prints.
             println!("{} failed:", log.failures.len());
             for failure in &log.failures {
                 println!("FAILED: {failure}");

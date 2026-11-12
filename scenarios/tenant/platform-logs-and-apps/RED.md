@@ -198,8 +198,8 @@ scenario=every_row_of_the_table_is_held seed=0 commit=e9e63ebacd723c5df233dd3016
 
 Since a5a8b009a, a scenario's own `Sim::drive` draws the seed's faults between its steps, and every tick of a pass draws
 with its Advance and its Timer, both only while the run's faults are on. Before that, a drive drew none, and a pass drew
-one only after a work step. At the gate's seeds these scenarios fail at a5a8b009a, and they did not fail on main just
-before it (ba3c1e147). They stay in the gate, red where they fail; no scenario, assertion or bound here changed for it.
+one only after a work step. At the checks' seeds these scenarios fail at a5a8b009a, and they did not fail on main just
+before it (ba3c1e147). They stay in the checks, red where they fail; no scenario, assertion or bound here changed for it.
 Each line says what it said and why, as far as that is known:
 
 - `another_move_under_a_key_is_no_second_delivery` seeds 0,1,2: "create_tenant on cluster-platform was never answered". Cause: under faults in waits (F: reproduce and triage).
@@ -251,3 +251,11 @@ Red at the tip and green at main's code, in the tip's words, cut at 200 characte
 - `platform_facts_live_in_their_logs` seeds 0,1: "rename_app by Principal { kind: Person, id: OpaqueId(ann, 3), acting_for: None, agent_kind: None } on tf3599d8fca3e7ae5df18367b81649965-platform should have committed, and got Refused { reason: NotAll". Why: a rename, a delete or a vault key's write asked straight of the tenant's platform log, which since C1 takes them only from the platform, carrying the position of the app's control actor that decided them (decision 191 (p) C1, S-LOG-11).
 - `readable_names_are_per_owner` seeds 0,1: "rename_app by Principal { kind: Person, id: OpaqueId(ann, 3), acting_for: None, agent_kind: None } on tdc88c0cdb296e7d50b720b13e951a41c-platform should have committed, and got Refused { reason: NotAll". Why: a rename, a delete or a vault key's write asked straight of the tenant's platform log, which since C1 takes them only from the platform, carrying the position of the app's control actor that decided them (decision 191 (p) C1, S-LOG-11).
 - `the_key_table_does_what_a_commit_names` seeds 0: "delete_app by Principal { kind: Person, id: OpaqueId(bob, 3), acting_for: None, agent_kind: None } on tdc88c0cdb296e7d50b720b13e951a41c-platform should have committed, and got Refused { reason: NotAll". Why: a rename, a delete or a vault key's write asked straight of the tenant's platform log, which since C1 takes them only from the platform, carrying the position of the app's control actor that decided them (decision 191 (p) C1, S-LOG-11).
+
+## Frozen reds of RecordVaultEntry taken by no log (owners-kernel, about 3:15 pm, 12 Nov; decision 189)
+
+work/owners-kernel-record-vault-entry fcfdfdc94 makes no platform log take `PlatformAction::RecordVaultEntry`: it sealed a vault value on the tenant's log with no control actor's decision, and nothing in production sends it (the review of 9f9984c6d's notes). Each scenario below needs that move applied on the tenant's log as the platform, so each is refused NotAllowed there and goes red. Read from the code, not run before the landing (LANDING.md rule 13); the background checks' run after the push names each red's words. Their files are not edited. Owner: none to fix (frozen); D deletes them, with the action's name, once the suite covers S-DOOR-03's vault writes.
+- `platform_facts_live_in_their_logs`: its line 151, `script.applied(&tenant.log, &the_platform(), PlatformAction::RecordVaultEntry, key)`.
+- `caller_text_moves_no_key`: its line 127, the user-scoped key applied.
+- `a_deleted_app_is_gone_for_good`: its lines 69 to 74, the key applied before the app's delete.
+- `a_deleted_tenant_is_gone_for_good`: its lines 62 to 67, the key applied before the tenant's delete.

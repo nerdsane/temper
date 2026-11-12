@@ -4,7 +4,9 @@
 # as a literal, is in the tree as it stands or in any commit behind it. rustc, cargo and the linker are the bytes the
 # one tool lock pins, the toolchain is one release, each outside package has a checksum and each image a digest. No
 # hosted workflow or command can publish, no package in the repo can go to a registry, and `release` itself takes only
-# a commit the gate landed. Then the real thing: each kernel binary built twice, at two paths, comes out byte for byte
+# a commit main stood at, on its first-parent line, where every check at that commit has an answer, whole runs' and
+# every part run's together, and each passed.
+# Then the real thing: each kernel binary built twice, at two paths, comes out byte for byte
 # the same; stamped, it says that commit, tree and build hash, and admission judges a real bundle with nothing else
 # around it. `release.rs` beside this is also the one way a binary ships.
 # Exit 1 means a promise is broken, and exit 2 means this could not run.

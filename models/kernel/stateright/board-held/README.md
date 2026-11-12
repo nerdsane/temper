@@ -16,7 +16,7 @@ In the same code `Restart` set `control.late` to the dying life's tail, so a res
 
 Two witnesses show B-1's cases are reached at two restarts: `a_late_write_waits_behind_a_later_lifes_snapshot` (an older life's write still on the wire, a later life's snapshot stored, this life's not yet: `../board` lands it there) and `a_late_control_entry_outlives_the_next_restart`. At one restart neither can be.
 
-No gate check runs this model yet. Its rows for `checks/79-models-of-the-rest` are on branch `work/models-held-a-board-pins` and wait on Sesh's words, as any change to `checks/` does (`run/held-for-sesh.md`).
+No check runs this model yet. Its rows for `checks/79-models-of-the-rest` are on branch `work/models-held-a-board-pins` and wait on Sesh's words, as any change to `checks/` does (`run/held-for-sesh.md`).
 
 ## From the third plant round
 

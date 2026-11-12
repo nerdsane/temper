@@ -5,17 +5,17 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Instant;
 
-use crate::gate::{Red, passes};
 use crate::ledger::{Tree, adds_only_declarations, decls, only_adds_lines};
 use crate::{
     IN_BOX, PROTECTED_IF_CHANGED, Result, cargo, check_scripts, determinism, dst, git, git_opt, git_paths, is_ancestor,
-    is_build_setting, is_protected, plant, repo_root, run_boxed, run_in_box, state_dir, structure, systemd_scopes_work,
+    is_build_setting, is_protected, plant, repo_root, run_boxed, run_in_box, structure, systemd_scopes_work,
     tree_is_commit,
 };
 
 const TRIES: usize = 5;
 const FEW_SEEDS: &str = "3";
-const AT_THE_GATE: [&str; 7] = [
+/// The checks a push leaves to the background checks; it runs the rest of `checks/` itself.
+const IN_THE_BACKGROUND: [&str; 7] = [
     "10-build",
     "20-lint",
     "47-determinism",
@@ -175,7 +175,7 @@ fn touched_scenarios(root: &Path, changed: &[String], crates: &BTreeSet<String>)
     Ok(names.into_iter().collect())
 }
 
-fn fast_check(root: &Path, changed: &[String], red: Option<&Red>) -> Result<bool> {
+fn fast_check(root: &Path, changed: &[String]) -> Result<bool> {
     let found = structure::build_time_code(root)?;
     if !found.is_empty() {
         println!("{}", found.join("\n"));
@@ -197,7 +197,7 @@ fn fast_check(root: &Path, changed: &[String], red: Option<&Red>) -> Result<bool
     let boxed = systemd_scopes_work();
     for script in check_scripts(root)? {
         let name = script.file_name().unwrap_or_default().to_string_lossy().to_string();
-        if !AT_THE_GATE.contains(&name.as_str()) {
+        if !IN_THE_BACKGROUND.contains(&name.as_str()) {
             let start = Instant::now();
             let out = run_boxed(root, &script, boxed).map_err(|e| format!("{name}: {e}"))?;
             println!("  {name} ({:.1}s)", start.elapsed().as_secs_f64());
@@ -253,7 +253,7 @@ fn fast_check(root: &Path, changed: &[String], red: Option<&Red>) -> Result<bool
     {
         ok &= plant::plant_cmd(&[format!("{}/{}", touched.id, touched.name)])?;
     }
-    Ok(ok && red.map_or(Ok(true), |red| passes(&red.item, root))?)
+    Ok(ok)
 }
 
 const DECISIONS: &str = "TEMPER_V2_DECISIONS";
@@ -392,7 +392,6 @@ pub fn push_cmd(args: &[String]) -> Result<bool> {
     run_in_box()?;
     let start = Instant::now();
     let root = repo_root()?;
-    let state = state_dir(&root)?;
     if !tree_is_commit(&root)? {
         return Err("this checkout has changes that are not committed".to_string());
     }
@@ -432,20 +431,8 @@ pub fn push_cmd(args: &[String]) -> Result<bool> {
                 println!("  {}", protected.join("\n  "));
                 return Ok(false);
             }
-            let red = Red::read(&state);
-            if let Some(red) = red
-                .as_ref()
-                .filter(|red| !changed.iter().any(|path| red.area.contains(path)))
-            {
-                println!(
-                    "the line is stopped, and this push touches nothing of what stopped it:\n  {}",
-                    red.line()
-                );
-                println!("  a fix touches a file the breaking push changed or what failed, and makes it pass");
-                return Ok(false);
-            }
             println!("push {} on {}", &head[..12], &main[..12]);
-            if !fast_check(&root, &changed, red.as_ref())? {
+            if !fast_check(&root, &changed)? {
                 println!("not pushed");
                 return Ok(false);
             }

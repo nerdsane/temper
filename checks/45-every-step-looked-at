@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The assertion library looks at the whole world, and every core checks its own rules, on every transition of every
-# scenario and so of every gate run. Two settings can make those looks rarer, for a budget that measures many thousands
+# scenario and so of every run of the checks. Two settings can make those looks rarer, for a budget that measures many thousands
 # of actors, where each look reads every one of them: the simulator's `Options::steps_between_whole_looks` and the
 # vendored harness's `Cluster::validate_cores_every`. Both start at one, every step, and only
 # checks/overdue-timers/measure.rs, the overdue timers' budget, may name either outside the two files that define

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # C-11's tie between the program and the design: "the protocol is checked against the simulator's traces
 # of the production program ... so a protocol step the program takes and the protocol forbids fails the
-# gate." It runs the two halves of that. The trace check's copy of the protocol is compiled with the log
+# checks." It runs the two halves of that. The trace check's copy of the protocol is compiled with the log
 # model's own source and walked against it, so the two cannot drift. Then the real program runs under it.
 # A log QA leaves goes through the same copy. C-11's row is not met by this: promises/held.txt keeps it
 # open until the models' own checks, which are the rest of its route, have landed.

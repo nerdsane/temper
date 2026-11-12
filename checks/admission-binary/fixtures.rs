@@ -17,7 +17,7 @@ use temper_check::checker::basis::{NOT_YET_PROVEN, TRUSTED_BASE};
 use temper_check::checker::hash::sha256;
 use temper_check::checker::table::this_checker;
 use temper_check::loader::generate_marked_part;
-use temper_io::{files_in, read_text, run_verus_driver, run_with_input};
+use temper_io::{files_in, find_on_path, read_text, run_verus_driver, run_with_input};
 use temper_ir::encoding::{IR_VERSION, to_ir_bytes};
 use temper_ir::limits::{
     BYTES_PER_EXPLORED_STATE, CHECKER_STEPS_PER_RULE, CHECKER_STEPS_WHOLE_APP, CVC5_UNITS_PER_RULE, CVC5_UNITS_PER_START,
@@ -214,10 +214,40 @@ fn no_modes(built: &Path, findings: &mut Vec<String>) {
         other => findings.push(format!("another build of cvc5 was not refused by name: {other:?}")),
     }
 
+    a_link_on_the_path_is_followed(built, findings);
     hash_holds_the_ir_version(findings);
     library_is_the_ir_versions(findings);
     checker_is_the_releases(findings);
     budget_is_the_releases(findings);
+}
+
+/// The search path's link to a tool is followed to the file it names, so what sits beside a tool is what sits beside
+/// that build of it (decision 164 (y)): a tool linked into a directory of links is found at its real file, in its real
+/// directory, and a tool that is no link is found where it is.
+fn a_link_on_the_path_is_followed(built: &Path, findings: &mut Vec<String>) {
+    let (real, links) = (built.join("real-tools"), built.join("linked-tools"));
+    let made = fs::create_dir_all(&real)
+        .and_then(|()| fs::create_dir_all(&links))
+        .and_then(|()| fs::write(real.join("a-tool"), "a tool\n"))
+        .and_then(|()| std::os::unix::fs::symlink(real.join("a-tool"), links.join("a-tool")))
+        .and_then(|()| fs::write(links.join("a-plain-tool"), "a plain tool\n"));
+    let (Ok(()), Ok(real), Ok(links)) = (made, fs::canonicalize(&real), fs::canonicalize(&links)) else {
+        eprintln!("could not make the tools for the search path's case");
+        exit(2);
+    };
+    let path = env::var_os("PATH").unwrap_or_default();
+    // SAFETY: this program has one thread.
+    unsafe { env::set_var("PATH", &links) };
+    let shown = |dir: &Path, file: &str| Some((dir.display().to_string(), dir.join(file).display().to_string()));
+    let (linked, plain) = (find_on_path("a-tool"), find_on_path("a-plain-tool"));
+    // SAFETY: this program has one thread.
+    unsafe { env::set_var("PATH", path) };
+    if linked != shown(&real, "a-tool") {
+        findings.push(format!("the search path's link to a tool was not followed to its file: {linked:?}"));
+    }
+    if plain != shown(&links, "a-plain-tool") {
+        findings.push(format!("a tool that is no link was not found where it is: {plain:?}"));
+    }
 }
 
 /// A bundle's hash is taken over its canonical form, which starts with the encoding's version, so a new
