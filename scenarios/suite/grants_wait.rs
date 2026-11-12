@@ -626,7 +626,15 @@ fn last_try(run: &mut Run, place: Place, started: &[(String, String)]) -> Result
         run.begin(To::Prefer(door), &request)?;
         keys.push(key);
     }
+    let mut seen: Vec<String> = vec![];
+    let mut in_flight = run.front.in_flight();
     loop {
+        for ask in &run.judge.asking {
+            let said = format!("{} {:?}", ask.actor, ask.to);
+            if seen.len() < 16 && !seen.contains(&said) {
+                seen.push(said);
+            }
+        }
         let cut_on = run
             .sim
             .world()
@@ -647,15 +655,17 @@ fn last_try(run: &mut Run, place: Place, started: &[(String, String)]) -> Result
         if waiting {
             return Ok(Ok(()));
         }
-        if run.a_turn()? == 0 {
+        in_flight = run.a_turn()?;
+        if in_flight == 0 {
             break;
         }
     }
+    let ended_ms = run.sim.world().elapsed_ms();
     let looks = run.judge.watch.take().map(|watch| watch.looks).unwrap_or_default();
     run.drain()?;
     Ok(Err(format!(
         "node {node}'s cut ended, or its requests did, before one waited at its counter's start there in flight (its \
-         looks {looks:?})"
+         looks {looks:?}; {in_flight} in flight at the end, at {ended_ms} ms of the cut's {until}; asks seen {seen:?})"
     )))
 }
 
