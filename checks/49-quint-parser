@@ -5,7 +5,7 @@
 # its length. The deepest inputs also run on the parser built at opt-level 0, where its frames are largest. A missing corpus or Quint fails this, and so does a corpus that shrank: a corpus that shrank
 # would be a promise kept by testing less of it.
 # The gate gives it the Quint files in this repo: the kernel's models, the pinned runtime's, and
-# checks/quint-parser/samples. Private apps stay off the gate's machines, so the private corpus is held on
+# checks/quint-parser/samples. Private apps stay off the background checks' machines, so the private corpus is held on
 # the laptop, by an hourly `checks/49-quint-parser <corpus>` that writes its result to run/corpus-latest.
 # covers = ["S-IR-01"]
 # route = "structure"
