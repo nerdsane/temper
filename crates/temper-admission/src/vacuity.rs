@@ -21,7 +21,7 @@ use temper_ir::kinds::App;
 use temper_ir::seed_answer::SeedInput;
 use temper_step::interpret::reads_and_writes::calls_out;
 
-use crate::explore_app::AppOnTheStep;
+use crate::explore_app::{AppOnTheStep, action_label};
 
 /// Where the seed program is: the path the lock compared, in the field its row names.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,12 +52,21 @@ pub fn vacuity_of(app: &App) -> Result<Vec<String>, SeedStepError> {
     let one_value = inputs_nothing_reads(app);
     let enabling = actions_never_enabled(&step, &Budget::CALIBRATED, &moves);
     if let Some(never) = enabling.never_enabled.first() {
+        let action = app.actions.get(never.at);
+        // A move of a name another type declares too is named by its type as well, so the refusal names one (DST findings
+        // 197).
+        let shared = action.is_some_and(|action| action_label(app, action) != action.name.as_str());
         return Err(SeedStepError::NeverEnabled {
-            action: app.actions.get(never.at).map(|action| action.name.clone()),
+            action: action.map(|action| action.name.clone()),
+            record: action.filter(|_| shared).map(|action| action.record.clone()),
             search: never.search.clone(),
         });
     }
-    let action_of = |at: usize| app.actions.get(at).map_or("", |action| action.name.as_str());
+    let action_of = |at: usize| {
+        app.actions
+            .get(at)
+            .map_or(String::new(), |action| action_label(app, action))
+    };
     let mut lines = if enabling.not_shown.is_empty() {
         vec![format!(
             "vacuity: each of {} rules reads what some move writes, and each of {} actions is enabled",
@@ -75,7 +84,12 @@ pub fn vacuity_of(app: &App) -> Result<Vec<String>, SeedStepError> {
     if !one_value.is_empty() {
         let named: Vec<String> = one_value
             .iter()
-            .map(|(_, action, key)| format!("{} of {}", key.as_str(), action.as_str()))
+            .map(|(record, action, key)| {
+                let named = app
+                    .action(record, action)
+                    .map_or_else(|| action.as_str().to_string(), |one| action_label(app, one));
+                format!("{} of {named}", key.as_str())
+            })
             .collect();
         lines.push(format!(
             "vacuity: one value tried of each input nothing reads but to copy it where nothing reads it: {}",
