@@ -1,8 +1,9 @@
 //! The door holds: nothing commits that the real door would refuse.
 //!
 //! After every step, each write of each commit in every node's log of an actor, as that node serves it, is asked again of
-//! the app's real door, made as a host makes it (`temper_policy::CedarDoors`), about that write at the commit's position.
-//! The request asked is production's own, `PolicyRequest::for_write`, over:
+//! the app's real door, made as a host makes a machine's (`UnderPolicy::of_the_host` over `temper_policy::CedarDoors`),
+//! about that write at the commit's position. It is asked through production's own `UnderPolicy`, the one `PolicySide`
+//! a machine's writes pass through, which asks production's request for a write, `PolicyRequest::for_write`, over:
 //! - the move the machine builds from the request the client sent, by production's own `move_of`, found by the commit's
 //!   caller key among what the client sent, with the principal the commit's row names;
 //! - the record as the move found it: its fields as the log last wrote them, or, for a record the move made, as it wrote
@@ -26,9 +27,10 @@
 //! until it reads, and what it holds is judged then, since what a log was judged at keeps only the commits judged. One still unread at the run's end,
 //! after the quiet phase, breaks it (`at_the_end`).
 //!
-//! It names no SPEC promise in `covers` yet. Its plant (run/logs/triage-t3/the-door-asked-as-a-person.patch: the kernel
-//! asks its door of an App's or a stranger's move as a person's) shows it failing on S-POLICY-01's default deny for a
-//! request's writes, and on nothing else: not on a commit under an old bundle's door after a deploy (it asks the door of
+//! It names no SPEC promise in `covers` yet. The same defect planted at the machine's own two asks, `policy_says_first`
+//! and `ask_policy` (the kernel asking its door of an App's or a stranger's move as a person's, as
+//! run/logs/suite-refusal/the-door-asked-as-a-person-at-the-machine.patch does), shows it failing on S-POLICY-01's
+//! default deny for a request's writes, and on nothing else: not on a commit under an old bundle's door after a deploy (it asks the door of
 //! the bundle the commit names), not on S-AUTH-04's other causes, and not on S-POLICY-04, since the storm's apps read
 //! no grant and the any-prefix rule above passes a revoked grant. What it covers is named once each is shown.
 //!
@@ -38,11 +40,16 @@
 //! actor's answer and filters at its own clock, which differ only for a grant that expires.
 //!
 //! This asks the door itself again, so it catches a machine, a host or a kernel path that writes what its door would
-//! refuse, and not a door that answers wrongly: that is the policy scenarios' to catch.
+//! refuse, and not a door that answers wrongly: that is the policy scenarios' to catch. It asks through production's
+//! `UnderPolicy`, as the machine does, so a wrong `UnderPolicy` is one more door that answers wrongly, and inv_policy
+//! (policy_holds), which judges from the fixture's policy text, catches it: run/logs/triage-t3/the-door-asked-as-a-
+//! person.patch, which turns a stranger into a person inside that `PolicySide` and at the machine's first ask, passes
+//! here and breaks policy_holds. That holds while the fixtures' policies turn on no grant and no record's state: once
+//! one does, a defect in how `UnderPolicy` carries the grants is caught by neither, since policy_holds' table holds no
+//! grant yet.
 //!
 //! A move the client heard refused by the policy writes nothing, and this file judges none: inv_grants judges each
-//! against the grants and their window (S-POLICY-04), and inv_policy, once it is on main, is to judge them against the
-//! policy's text. inv_grants asks the door through this file's `Asked`, `heard_committed` and `WINDOW_MS`.
+//! against the grants and their window (S-POLICY-04), and inv_policy (policy_holds) against the policy's text. inv_grants asks the door through this file's `Asked`, `heard_committed` and `WINDOW_MS`.
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
@@ -56,12 +63,12 @@ use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_kernel::commit::{CommitKey, CommitRecord, MoveReply, MoveRequest, asked_first, move_of};
 use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest, grants_in};
 use temper_kernel::grants::AdoptedGrants;
-use temper_kernel::policy::{Authority, MakesDoors, PolicyAnswer, PolicyDoor, PolicyRequest};
+use temper_kernel::policy::{Authority, PolicyAnswer};
 use temper_kernel::read::UnderPolicy;
 use temper_kernel::scope::{ActorScope, AppScope, RunningScope, ScopeHandle, mint_running};
-use temper_policy::{CedarDoor, CedarDoors};
+use temper_policy::CedarDoors;
 use temper_sim::Event;
-use temper_step::authorized::{NotAuthorized, WriteAsked, through_the_door};
+use temper_step::authorized::{NotAuthorized, PolicySide, WriteAsked, through_the_door};
 use temper_step::{ActorRecords, Move, StepOutcome, TransitionTable, step};
 
 /// The SPEC IDs this invariant covers: none until a plant shows each (the doc above).
@@ -112,7 +119,7 @@ pub fn door_holds<'a>(
     // Each record of the actor as the log has written it so far: what a later move of it finds.
     let mut stood: BTreeMap<(Name, OpaqueId), BTreeMap<Name, Value>> = BTreeMap::new();
     // The door of each bundle the log's commits ran under, made once.
-    let mut doors: BTreeMap<String, CedarDoor> = BTreeMap::new();
+    let mut doors: BTreeMap<String, Door> = BTreeMap::new();
     let mut judged = Judged::default();
     for commit in served.log {
         let mut judge = None;
@@ -146,7 +153,7 @@ pub fn door_holds<'a>(
             };
             let door = doors
                 .entry(commit.bundle.clone())
-                .or_insert_with(|| CedarDoors.door_of(its.app, &serving_in));
+                .or_insert_with(|| Door::of(its.app, &serving_in));
             let found = stood.get(&place).unwrap_or(&written.fields);
             let asked = WriteAsked {
                 one,
@@ -161,8 +168,8 @@ pub fn door_holds<'a>(
                 grants: grants_in(its.control_log.get(..end).unwrap_or_default()),
             });
             let holds = prefixes.any(|held| {
-                let request = PolicyRequest::for_write(&asked, &held.authority_at(&commit.commit_time));
-                door.authorize(&request, commit.position).is_ok()
+                let under = door.under(held.authority_at(&commit.commit_time));
+                under.is_some_and(|under| under.authorize(&asked).is_ok())
             });
             if !holds {
                 return Err(format!(
@@ -337,6 +344,23 @@ fn key_of(body: &[u8]) -> Option<String> {
         | ControlRequest::Grants
         | ControlRequest::MayRead { .. }
         | ControlRequest::AskDecision { .. } => None,
+    }
+}
+
+/// An app's door, as a host makes a machine's: production's own `UnderPolicy`, made once and asked under one state of
+/// grants after another, as a machine is once its node adopts each.
+#[derive(Debug)]
+struct Door(Option<UnderPolicy>);
+
+impl Door {
+    fn of(app: &App, serving_in: &ScopeHandle<AppScope>) -> Self {
+        Self(Some(UnderPolicy::of_the_host(&CedarDoors, app, serving_in)))
+    }
+
+    /// The door, deciding under these grants.
+    fn under(&mut self, authority: Authority) -> Option<&UnderPolicy> {
+        let under = self.0.take()?.under(authority);
+        Some(self.0.insert(under))
     }
 }
 

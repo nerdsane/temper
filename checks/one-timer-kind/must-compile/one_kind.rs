@@ -4,7 +4,9 @@ use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::values::{Name, Value};
 use temper_step::Planned;
 
-/// A timer is a declared name on a record type, when, and the action its fire runs: no more.
+/// A timer is a declared name on a record type, when, and the action its fire runs: no more. When is a delay, a
+/// schedule, or a delay while its record is in a status, which the step arms and cancels in the commits that move the
+/// record into and out of that status (S-WORK-01, decision 191 (p) item 4): one kind, armed only in a commit.
 pub fn of_a_timer(timer: Timer) -> (Name, Name, Name) {
     let Timer {
         name,
@@ -15,6 +17,7 @@ pub fn of_a_timer(timer: Timer) -> (Name, Name, Name) {
     match when {
         TimerWhen::Wait { after } => drop(after),
         TimerWhen::Cron { schedule, zone } => drop((schedule, zone)),
+        TimerWhen::WhileIn { status, after } => drop((status, after)),
     }
     (name, record, fires)
 }
