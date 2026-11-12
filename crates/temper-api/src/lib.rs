@@ -52,6 +52,7 @@ use temper_ir::scope::{ActorId, AppId, TenantId};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
 use temper_ir::verdict_record::VerdictRecord;
 use temper_kernel::asked::{AskedAnswer, AskedMove};
+use temper_kernel::asks::Asks;
 use temper_kernel::caller::{
     ActsIn, Arrival, CallerDoor, CallerRefusal, Verification, VerifiedCaller, Verifying, VerifyingAsk, platform_read,
 };
@@ -3172,7 +3173,8 @@ impl Api {
     fn heard_move(ended: CallEnded<'_>, actor: &str, served: &MoveServed) -> Turn {
         let bundle = served.bundle.as_str();
         done(under_bundle(
-            match write_outcome(actor, ended) {
+            // Every move through the API carries its caller's key (S-COMMIT-03), so one that never ran is unknown.
+            match write_outcome(actor, Asks::UnderItsKey, ended) {
                 WriteOutcome::Committed { receipt } => {
                     let replayed = ended.reply().and_then(|bytes| MoveReply::from_bytes(bytes).ok());
                     let mark = if matches!(replayed, Some(MoveReply::Replayed { .. })) {

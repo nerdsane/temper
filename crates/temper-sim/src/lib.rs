@@ -39,6 +39,7 @@ use std::task::{Context, Poll, Waker};
 use protocol::{EpochRecord, Protocol, ProtocolStep, ReadId};
 use recording::Recording;
 use runs::Runs;
+use temper_egress::cluster_api::host_alone;
 pub use temper_host::BundleStore;
 use temper_host::Given;
 pub use temper_host::Hosted;
@@ -54,6 +55,7 @@ use temper_ir::encoding::from_ir_bytes;
 use temper_ir::kinds::App;
 use temper_ir::kinds::door::Door;
 use temper_ir::limits::{DepthLeft, RECURSION, WAKE_SCAN_EVERY};
+use temper_kernel::asks::Asks;
 use temper_kernel::commit::{MoveRequest, Serving};
 use temper_kernel::control::position_on_board;
 use temper_kernel::history::{HistoryOutcome, history_outcome};
@@ -466,6 +468,10 @@ pub struct Options {
     pub store: Option<BundleStore>,
     /// What the operator's configuration names, as each node reads it when it boots.
     pub operator: OperatorConfig,
+    /// The names this cluster's own API answers under, as its operator gives each node them (serve's `--api-name`), each
+    /// held to a host alone as serve holds it (`temper_egress::cluster_api::host_alone`). Each node's egress door refuses
+    /// an app's call to any of them, on every hop, as serve's does (S-DOOR-07). None by default, as serve given none.
+    pub api_names: Vec<String>,
     /// What the operator states for the overdue timers of each app named here by one of its actors (B-10).
     pub overdue_fires: Vec<(String, StatedOverdue)>,
     /// How many steps go by between two looks at the whole world, by every core's own rules and by the assertion library,
@@ -556,6 +562,7 @@ impl Default for Options {
             stored_apps: vec![],
             store: None,
             operator: OperatorConfig::default(),
+            api_names: vec![],
             overdue_fires: vec![],
             steps_between_whole_looks: 1,
             listings_fail: false,
@@ -838,11 +845,15 @@ impl Event {
         )
     }
 
-    /// What a caller hears of this call if it was a write (S-COMMIT-02).
+    /// What a caller hears of this call if it was a write (S-COMMIT-02), the write asking what its bytes ask (DST
+    /// findings 185: a keyed write that never ran is unknown).
     #[must_use]
     pub fn write_outcome(&self) -> Option<WriteOutcome> {
         let (actor, ended) = self.call_ended()?;
-        Some(write_outcome(actor, ended))
+        let (Self::Answered { body, .. } | Self::NotAnswered { body, .. }) = self else {
+            return None;
+        };
+        Some(write_outcome(actor, Asks::of(body), ended))
     }
     /// What a caller hears of this call if it was a read (S-COMMIT-02).
     #[must_use]
@@ -1656,6 +1667,8 @@ pub struct Sim<M: MakesMachine> {
     /// Each app of the run with outside work on a node, by its key prefix, and the doors it declares: as a node's program
     /// starts it, an app it is started with that declares a destination or has modules (`node_task::asks_outside`).
     outside_apps: Vec<(String, Vec<Door>)>,
+    /// The names this cluster's API answers under, each a host alone, as each node's operator gave them.
+    api_hosts: Vec<String>,
     /// The commits each node has heard are confirmed and has yet to tell its work of.
     confirmed_heard: Vec<(u64, String, u64)>,
     taking_outside_turns: bool,
@@ -1822,6 +1835,7 @@ impl<M: MakesMachine> Sim<M> {
             log: vec![],
             outside_work: node_work::NodesWork::default(),
             outside_apps: vec![],
+            api_hosts: vec![],
             confirmed_heard: vec![],
             taking_outside_turns: false,
             bundles: Arc::new(Given::default()),
@@ -1914,6 +1928,15 @@ impl<M: MakesMachine> Sim<M> {
             }
         }
         sim.outside_apps = sim.apps_with_outside_work(&modules);
+        // Each name of the cluster's API as serve takes `--api-name`: a host alone, or no node starts.
+        for name in &sim.options.api_names {
+            let Some(host) = host_alone(name) else {
+                return Err(sim.failure(format!(
+                    "no node would start: --api-name takes a host's name or address alone, with no scheme, port or path, and {name:?} is not one"
+                )));
+            };
+            sim.api_hosts.push(host);
+        }
         sim.modules = Arc::new(node_work::HeldModules(modules));
         let mut held = Given::from(held);
         if let Some(store) = sim.options.store.clone() {
@@ -4312,6 +4335,7 @@ impl<M: MakesMachine> Sim<M> {
                         world: &outside.world,
                         apps: &self.outside_apps,
                         modules: &self.modules,
+                        api_names: &self.api_hosts,
                     };
                     self.outside_work.heard((node, self.seed), &reach, &actor, epoch);
                 }

@@ -247,7 +247,8 @@ impl<R> Promises<R> {
                     asked.key
                 ));
             }
-            (MoveReply::Refused { .. }, _) => return Ok(()),
+            // A move that stopped before its key was looked up decided on no log, so is held as a refusal on none is.
+            (MoveReply::Refused { .. } | MoveReply::BeforeItsKey { .. }, _) => return Ok(()),
             (MoveReply::Applied { position } | MoveReply::Replayed { position }, _) => position,
         };
         if let Some(first) = self.first.get(&at)
