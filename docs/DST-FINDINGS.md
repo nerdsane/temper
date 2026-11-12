@@ -905,7 +905,7 @@ This record starts from what was written down by 9 November, so some details are
   - `NodeGrants::before_asking` and `FollowsGrants::of_app` in `crates/temper-host/src/grants.rs`, which `Shell::ask` in `crates/temper-serve/src/bin/temper-serve.rs` and the simulator's shell (`crates/temper-sim/src/lib.rs`, `asks_before_a_request`) call;
   - `decide_under_the_grants` in `crates/temper-kernel/src/served.rs`;
   - `HandlerFailed => FailureCode::Store` in `crates/temper-kernel/src/history.rs`.
-- **Fixed:** open. The red is `checks/44-serve-runs` on `work/restart-503-red`. Part (b) shows in it only while part (a) stands. Finding 181's last open case, an app found as the node runs and asked before a request no more once heard, is the same following's.
+- **Fixed:** part (a), this push: `NodeGrants::before_asking` gives a found app its place on the first ask of any of its actors but its control actor (`found_place`, as `on_commit` gives one on its control actor's commit), so it says to ask that control actor, and both shells wait for the answer before handing on the request. The red, `checks/44-serve-runs` from `work/restart-503-red`, passes with it, on ws-10. Part (b) is not fixed: it stays as finding 125 leaves it, Sesh's open question of what code a handler's failure is told, since the runtime says only that a handler failed. With (a) a request no longer meets a machine that has heard nothing of its grants unless the ask for them itself fails. The red shows (b) only while (a) stands, since it compares status codes. Finding 181's last open case, an app found as the node runs and asked before a request no more once heard, is the same following's.
 
 # Part 2: bugs in the DST harness itself
 
