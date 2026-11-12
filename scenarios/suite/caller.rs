@@ -117,6 +117,8 @@ pub struct Claims {
     subject: String,
     /// Seconds, on the clock a door reads in milliseconds.
     expires: u64,
+    /// The program it was given to, which makes its holder an agent acting for its subject.
+    client_id: Option<String>,
 }
 
 impl Claims {
@@ -127,12 +129,24 @@ impl Claims {
             audience: audience.to_owned(),
             subject: subject.to_owned(),
             expires: (now_ms / 1_000).saturating_add(CREDENTIAL_LIFE_S),
+            client_id: None,
         }
     }
 
+    /// The same, given to this program, which acts for its subject: an agent for a person (S-AUTH-01).
+    #[must_use]
+    pub fn by_program(mut self, client_id: &str) -> Self {
+        self.client_id = Some(client_id.to_owned());
+        self
+    }
+
     fn json(&self, issuer: &str) -> String {
+        let program = self
+            .client_id
+            .as_ref()
+            .map_or_else(String::new, |client_id| format!(r#","client_id":"{client_id}""#));
         format!(
-            r#"{{"iss":"{issuer}","aud":"{}","sub":"{}","exp":{}}}"#,
+            r#"{{"iss":"{issuer}","aud":"{}","sub":"{}","exp":{}{program}}}"#,
             self.audience, self.subject, self.expires
         )
     }
