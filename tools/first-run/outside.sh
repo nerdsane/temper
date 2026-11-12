@@ -113,14 +113,35 @@ call ann POST "$inner/App.tell_inside" "$(body '{}')"
 phase_of "$inner" TellRefused || failed=1
 
 if [ -n "${OUTSIDE_ON_THIS_MACHINE:-}" ]; then
-    # What needs no far side: a node that dies with a call asked, and comes back to the same refusal.
-    after="/apps/$app/tdata/Note('after')"
-    call ann POST "$after/App.write" "$(body '{"says":"outlives its node"}')"
-    call ann POST "$after/App.tell_inside" "$(body '{}')"
-    echo "\$ kill -9 $pid"; kill -9 "$pid"; wait "$pid" 2>/dev/null
-    start_node --app "$prefix" "$hash" "$store/$hash"
-    wait_for_life 3
-    phase_of "$after" TellRefused || failed=1
+    # What needs no far side: a node that dies with a call asked, and comes back to the same refusal. The door refuses a
+    # loopback name inside the node, so no far side can be held back: the race is placed by reading the call still open
+    # just before the kill, and shown placed by when the refusal comes. By S-WORK-01 a lost node's pending effect waits
+    # EFFECT_WAKE_AFTER (30 s) before the next life tries it, so a refusal under 20 s after the kill was journaled before
+    # it, and that try placed nothing. Three tries, then the step fails rather than pass without the recovery it names.
+    lives=2 placed=
+    for try in 1 2 3; do
+        after="/apps/$app/tdata/Note('after$try')"
+        call ann POST "$after/App.write" "$(body '{"says":"outlives its node"}')"
+        call ann POST "$after/App.tell_inside" "$(body '{}')"
+        call ann GET "$after"
+        if grep -q TellRefused "$base/out/said"; then
+            echo "try $try: refused before the kill, so this try placed nothing"
+            continue
+        fi
+        echo "\$ kill -9 $pid"; kill -9 "$pid"; wait "$pid" 2>/dev/null
+        killed=$SECONDS lives=$((lives + 1))
+        start_node --app "$prefix" "$hash" "$store/$hash"
+        wait_for_life "$lives"
+        phase_of "$after" TellRefused || { failed=1; placed=yes; break; }
+        took=$((SECONDS - killed))
+        if [ "$took" -ge 20 ]; then
+            echo "the refusal came from the next life, $took s after the kill"
+            placed=yes
+            break
+        fi
+        echo "try $try: refused $took s after the kill, sooner than a lost node's pending effect waits, so this try placed nothing"
+    done
+    [ -n "$placed" ] || { echo "the race was not placed in 3 tries: the call was refused before each kill"; failed=1; }
     echo "\$ kill -9 $pid"; kill -9 "$pid"; wait "$pid" 2>/dev/null
     rm -f "$keys/curl.conf"
     exit $failed
