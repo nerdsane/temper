@@ -21,7 +21,8 @@ ownership grant, no last owner and no platform recording one. In their place:
   - Content 0 is no bundle.
   - Content 1 is as UniKon's ports say it: the role owner may make every change.
   - Content 2 says much: the role editor may make every change, anyone may deploy, and anyone may answer an approval it
-    may make. The role owner may do nothing, and a forbid keeps anyone from taking the editor role.
+    may make. The role owner may do nothing, and a forbid keeps the platform from taking any role, overriding the
+    built-ins.
   - So the door is searched under a sheet that permits little and one that permits too much, and the kernel's own rules
     must hold under both. The `second` size starts at content 2, so a holder of the role an app calls owner is searched where
     its version gives it nothing.

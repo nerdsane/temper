@@ -206,12 +206,13 @@ fn gives_what_is_held(held: &Authority, entry: Entry) -> bool {
 }
 
 /// The app's one version, the model's content `first`. At content 1, as UniKon's ports say it, the role owner may give and
-/// take any role and read the grants. At content 2 the role editor may, and the role owner may nothing. At both the platform,
-/// as UniKon's control plane calls, may give and take roles. These are the app's own statements; the library's built-ins,
-/// under them, give no grant (S-POLICY-09). Content 2's forbid on taking the editor role names a grant's role, which no
-/// statement of a change can say, so its takes of that role aren't walked (`not_walked`).
+/// take any role and read the grants. At content 2 the role editor may, the role owner may nothing, and the platform may
+/// take no role. At both the platform, as UniKon's control plane calls, may give and take roles: here by the app's own
+/// statements, which the library's built-ins now say too (S-POLICY-09, decision 192 (d)), and content 2's forbid overrides
+/// both.
 fn held(first: u8) -> HeldBundle {
     let statement = |who, what| Statement { decision: Decision::Permit, who, what, condition: None };
+    let forbid = |who, what| Statement { decision: Decision::Forbid, who, what, condition: None };
     let changes = if first == 1 { Role::Owner } else { Role::Editor };
     let role = || temper_ir::kinds::policy::Who::Role(RoleRef(name(role_name(changes))));
     let platform = || temper_ir::kinds::policy::Who::Caller(CallerKind::Platform);
@@ -222,6 +223,11 @@ fn held(first: u8) -> HeldBundle {
         statement(platform(), What::ChangesOfApp(AppChange::GiveGrant)),
         statement(platform(), What::ChangesOfApp(AppChange::TakeGrant)),
     ];
+    let statements = if first == 2 {
+        statements.into_iter().chain([forbid(platform(), What::ChangesOfApp(AppChange::TakeGrant))]).collect()
+    } else {
+        statements
+    };
     let app = App {
         records: vec![],
         actions: vec![],
@@ -237,10 +243,6 @@ fn held(first: u8) -> HeldBundle {
     HeldBundle::of(app, Serving { bundle: format!("{:064x}", first), control_position: 0 })
 }
 
-/// A move the walk leaves out: content 2's take of the editor role, which its forbid refuses and no code statement can say.
-fn not_walked(held: &Authority, entry: Entry) -> bool {
-    held.content == 2 && matches!(entry, Entry::TakeRole { role: Role::Editor, .. })
-}
 
 fn control_name() -> String {
     format!("t{TENANT:032x}-a{APP:032x}-{CONTROL_ACTOR}")
@@ -601,7 +603,7 @@ fn walk(size: &str, seed: u64, without: Option<&'static str>, reached: &mut Reac
         if s.tail.is_none() && s.log.len() < most {
             let tried = if m.size.plain_changes { plain.to_vec() } else { entries(&m.size, &s) };
             let held = fold(&s.log);
-            let asked = |entry: &Entry| request(*entry, 0).is_some() && !gives_what_is_held(&held, *entry) && !not_walked(&held, *entry);
+            let asked = |entry: &Entry| request(*entry, 0).is_some() && !gives_what_is_held(&held, *entry);
             steps.extend(tried.into_iter().filter(asked).map(Step::Do));
         }
         if steps.is_empty() {

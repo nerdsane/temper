@@ -53,7 +53,7 @@ another, 8,004 roles the platform gave, 8,647 refusals of what the version doesn
 role called owner where the version gives it nothing, 304 tails lost, 269 older answers heard and 12,412 answers decided
 under. Each floor is about half of that.
 
-Before decision 191 (l) this walked `../kernel/stateright/grants`, an owner model since deleted (decision 192 (d)), and held the code to six rules. Four of them
+Before decision 191 (l) this walked `../kernel/stateright/grants`, an owner model since deleted (decision 192 (d)), and held the code to six rules. Three of them
 were owner rules that went with owners: `only_an_owner_changes_the_owners`, `the_last_owner_is_never_taken` and
 `the_platform_records_an_owner_only_then`. `a_role_is_given_only_by_who_may_give_it` is now part of
 `the_door_asks_the_served_policy`. `no_kernel_rule_keys_on_a_role_called_owner` is walked again, at `second`, and the
@@ -66,8 +66,8 @@ The rest of grants-held stands on code that isn't on `main`, or on more than one
 - **A second version.** A deploy is three commits on the machine (propose, end of admission, deploy) and one entry in the
   model, so `two-versions` isn't walked, and neither is the first bundle at `install`. `second` serves content 2 from the
   start. So the rules that need a deploy, or no bundle, aren't walked:
-  - `a_forbid_overrides_a_permit`: content 2's forbid is on taking the editor role, and no statement of a change can name a
-    grant's role, so at `second` no take of that role is walked (`not_walked`);
+  - `a_forbid_overrides_a_permit`, at `two-versions`. At `second` the forbid is walked as a refusal both sides make (the
+    platform takes no role there), but the rule's own race needs content 2 reached by a deploy;
   - `only_a_person_or_their_agent_deploys`;
   - `the_maker_brings_the_first_bundle`;
   - `a_grant_names_a_declared_role`.

@@ -269,8 +269,9 @@ fn apply(held: &mut Authority, log: &[Entry], entry: Entry) {
 // What each version's bundle says, one statement to an arm, to be read against SPEC. Content 0 is no bundle, so no statement.
 // Content 1 is as UniKon's ports say it: the role owner may make every change (`HasRole("owner")`). Content 2 says much: the
 // role editor may make every change, anyone may deploy and anyone may answer an approval it may make; the role owner may do
-// nothing, and no one may take the editor role. Under both, the built-ins let the platform give and take roles, as UniKon's
-// control plane calls, which is how the maker comes to hold owner at the install (decision 192 (d)).
+// nothing, and the platform may take no role. Under both, the built-ins let the platform give and take roles, as UniKon's
+// control plane calls, which is how the maker comes to hold owner at the install (decision 192 (d)); content 2's forbid
+// overrides the taking half.
 
 pub fn a_role_may(content: u8, role: Role, _change: Change) -> bool {
     matches!((content, role), (1, Role::Owner) | (2, Role::Editor))
@@ -286,8 +287,8 @@ pub fn anyone_may_answer(content: u8) -> bool {
 }
 
 
-pub fn forbids(content: u8, _who: Who, change: Change) -> bool {
-    content == 2 && change == Change::Take(Role::Editor)
+pub fn forbids(content: u8, who: Who, change: Change) -> bool {
+    content == 2 && who == Who::Platform && matches!(change, Change::Take(_))
 }
 
 /// The library's built-in statements, under every app's own (S-POLICY-09). They name no role an app declares (decision 191
@@ -337,7 +338,7 @@ pub const SHEET: &[(u8, bool, Names, &[Change])] = &[
     (1, true, Names::Holder(Role::Owner), &[Change::Deploy, Change::Give(Role::Owner), Change::Give(Role::Editor), Change::Take(Role::Owner), Change::Take(Role::Editor), Change::Link]),
     (2, true, Names::Holder(Role::Editor), &[Change::Deploy, Change::Give(Role::Owner), Change::Give(Role::Editor), Change::Take(Role::Owner), Change::Take(Role::Editor), Change::Link]),
     (2, true, Names::Anyone, &[Change::Deploy]),
-    (2, false, Names::Anyone, &[Change::Take(Role::Editor)]),
+    (2, false, Names::ThePlatform, &[Change::Take(Role::Owner), Change::Take(Role::Editor)]),
 ];
 
 pub const CHANGES: [Change; 6] =
