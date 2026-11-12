@@ -2,11 +2,12 @@
 # Two real nodes on one bucket: tools/first-run/two-nodes.sh <run directory> <bucket endpoint> <bucket name> <file of the bucket's keys>
 # From a checkout with temper-serve, temper-admission and temper-seeds built, as tools/first-run/run.sh runs one. Each node
 # has its own disk, listener and Messaging port, and both read one --stores and start with no --app, so each finds the app
-# in its store as it runs: the path an app installed through the front takes. Through node 1 alone: a tenant, an issuer,
-# an app, admission, its deploy, a role given, and a dozen notes, each its own actor, so some are held by node 2 and node 1
-# hands their requests on. Then both nodes die by kill -9 and come back, with no --app, and node 1 is asked to read every
-# note, so its first ask of each actor node 2 holds reaches a node that has heard nothing of the app this life (DST finding
-# 189's other-node case). Every key is made here, for this run, and nothing prints one; both lives end by kill -9.
+# in its store as it runs: the path an app installed through the front takes. Through node 1: a tenant, an issuer, an app,
+# admission, its deploy and a role given. Through node 2: a dozen notes, each its own actor, which node 2 takes as it is
+# first asked; node 1 reads each, handing the read on to node 2. Then both nodes die by kill -9 and come back, with no
+# --app, and node 1 is asked to read every note again, so its first asks are handed on to a node that has heard nothing of
+# the app this life (DST finding 189's other-node case). Every key is made here, for this run, and nothing prints one; both
+# lives end by kill -9.
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 base=$1 endpoint=$2 bucket=$3 bucket_keys=$4
@@ -101,8 +102,14 @@ echo "admission: ${hash:+admitted $hash}${hash:-refused}"
 call 1 ann POST "/apps/$app/bundles" "$spec"
 call 1 ann POST "/apps/$app/grants" "$(body '{"subject":"subject-cara","role":"closer"}')"
 sleep 1
+# Each note is written through node 2, which takes its actor as it is first asked, so node 2 holds them all; node 1 then
+# reads each, handing the read on to node 2.
 for i in $(seq 1 "$notes"); do
-    call 1 ann POST "/apps/$app/tdata/Note('n$i')/App.write" "$(body "{\"says\":\"note $i\"}")"
+    call 2 ann POST "/apps/$app/tdata/Note('n$i')/App.write" "$(body "{\"says\":\"note $i\"}")"
+done
+echo "---- node 1 reads every note, which node 2 holds"
+for i in $(seq 1 "$notes"); do
+    call 1 ann GET "/apps/$app/tdata/Note('n$i')"
 done
 
 # ---- both nodes die, and come back on their own disks and the bucket, with no --app ----
