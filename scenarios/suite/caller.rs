@@ -65,16 +65,16 @@ impl Issuer {
     #[must_use]
     pub fn keys_value(&self) -> Value {
         let (x, y) = self.point();
-        let field = |called: &str, value: &str| {
+        let member = |called: &str, value: &str| {
             Name::parse(called)
                 .ok()
                 .map(|called| (called, Value::Text(value.into())))
         };
         let fields = [
-            field("kid", &self.kid),
-            field("crv", "P-256"),
-            field("x", &x),
-            field("y", &y),
+            member("kid", &self.kid),
+            member("crv", "P-256"),
+            member("x", &x),
+            member("y", &y),
         ];
         Value::List(vec![Value::Record(
             fields.into_iter().flatten().collect::<BTreeMap<_, _>>().into(),

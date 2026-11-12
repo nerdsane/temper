@@ -180,14 +180,14 @@ pub fn http(
 
 /// A POST under a key of its own, under this credential if it presents one.
 #[must_use]
-pub fn post(path: &str, key: &str, credential: Option<&str>, body: &str) -> ApiRequest {
+pub fn post(route: &str, key: &str, credential: Option<&str>, body: &str) -> ApiRequest {
     let mut headers = vec![("Idempotency-Key".to_owned(), key.to_owned())];
     if let Some(credential) = credential {
         headers.push(("Authorization".to_owned(), format!("Bearer {credential}")));
     }
     ApiRequest {
         method: "POST".to_owned(),
-        path: path.to_owned(),
+        path: route.to_owned(),
         headers,
         body: body.as_bytes().to_vec(),
     }
