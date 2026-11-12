@@ -7,11 +7,14 @@
 
 use std::collections::BTreeMap;
 use std::fmt::{self, Debug};
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use temper_egress::client::Client;
 use temper_egress::vault::{Draws, Vault};
 use temper_kernel::keys::{KeyTable, RootKey};
+use temper_kernel::outside::Journaled;
 use temper_kernel::seal::{KeyBytes, KeyMaterial};
 use temperd_dst::Schedule;
 
@@ -70,11 +73,27 @@ pub(crate) type NodesVault = Vault<RootKey, VaultDraws>;
 #[derive(Clone)]
 pub struct NodeVault(pub(crate) Arc<NodesVault>);
 
+impl Debug for NodeVault {
+    /// That it is one, as what it holds is a client and keys.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("NodeVault")
+    }
+}
+
 impl NodeVault {
     /// Whether this is that one, and not another life's.
     #[must_use]
     pub fn is(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// This vault carrying out what one commit changed outside every actor, with the value a request presented, as
+    /// serve's shell runs `Vault::carry_out`: whether it was, once its steps on the store have ended. Its steps go over
+    /// the run's outside world, so it goes on as the run's caller polls it while the run moves.
+    #[must_use]
+    pub fn carrying(&self, change: Journaled, value: Vec<u8>) -> Pin<Box<dyn Future<Output = bool>>> {
+        let vault = Arc::clone(&self.0);
+        Box::pin(async move { vault.carry_out(&change, &value).await.is_ok() })
     }
 }
 
@@ -95,15 +114,14 @@ pub(crate) fn can_be_made(at: &VaultAt, root: KeyBytes) -> Result<(), &'static s
 /// The vault each node keeps for its life now, made the first time that life asks for it.
 #[derive(Default)]
 pub(crate) struct Vaults {
-    of: BTreeMap<u64, (u64, NodeVault)>,
+    of: Mutex<BTreeMap<u64, (u64, NodeVault)>>,
 }
 
 impl Debug for Vaults {
     /// Which life of which node keeps one, as what each holds is a client and keys.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_map()
-            .entries(self.of.iter().map(|(node, (life, _))| (node, life)))
-            .finish()
+        let of = self.of.lock().unwrap_or_else(PoisonError::into_inner);
+        f.debug_map().entries(of.iter().map(|(node, (life, _))| (*node, *life))).finish()
     }
 }
 
@@ -111,18 +129,19 @@ impl Vaults {
     /// The vault of this life of this node, in the run of this seed: the one it already keeps, or a new one, since a
     /// life before it took its own with it.
     pub(crate) fn of_a_life(
-        &mut self,
+        &self,
         (seed, node, life): (u64, u64, u64),
         at: &VaultAt,
         root: KeyBytes,
     ) -> Option<NodeVault> {
-        if let Some((kept, vault)) = self.of.get(&node)
+        let mut of = self.of.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((kept, vault)) = of.get(&node)
             && *kept == life
         {
             return Some(vault.clone());
         }
         let vault = NodeVault(Arc::new(made(at, root, VaultDraws::of(seed, node, life)).ok()?));
-        self.of.insert(node, (life, vault.clone()));
+        of.insert(node, (life, vault.clone()));
         Some(vault)
     }
 }

@@ -10,6 +10,7 @@ mod inv_door;
 mod inv_durable;
 mod inv_grants;
 mod inv_holder;
+mod inv_modules;
 mod inv_no_gap;
 mod inv_no_panic;
 mod inv_policy;
@@ -43,6 +44,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_stale_permit_after_a_commit_moves_the_log_on",
         run: schedules::a_stale_permit_after_a_commit_moves_the_log_on,
+    },
+    Entry {
+        name: "two_writes_to_one_record_from_two_nodes_at_once",
+        run: schedules::two_writes_to_one_record_from_two_nodes_at_once,
     },
 ];
 

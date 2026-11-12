@@ -125,7 +125,8 @@ PHASE_KINDS = {"quiet", "faults-end", "end-seeded-faults", "no-faults", "kinds-p
 # The run options that can thin a run's faults or turn them off. Under the suite any touch of one is a phase site: a field
 # written by name or by shorthand, read, set, set by `op=`, or called on (`.rates.push(..)`), and any call that names one
 # (`mem::take(&mut o.faults)`). A storm that keeps the simulator's own faults writes none (`..Options::default()`).
-FAULT_FIELDS = {"faults", "rates", "plant", "plant_illegal_steps", "work_between_faults", "cut_shapes"}
+FAULT_FIELDS = {"faults", "rates", "plant", "plant_illegal_steps", "work_between_faults", "cut_shapes",
+                "bucket_cuts_take_a_minority"}
 
 
 def fail(message):
@@ -775,6 +776,11 @@ SIM_HANDLES = {"World", "Sim", "NodeView", "Observed"}
 # Words the suite may not write at all, whatever shape it is put in: each names a way to reach code past the rules here
 # (another crate name, a second name for a file, code pulled in, macros, code that runs unasked).
 SUITE_REFUSED_WORDS = {"extern", "cfg_attr", "macro_use", "macro_rules", "include", "Drop"}
+# Where a suite run's options may come from: the simulator's defaults, a run as a node is configured, or a storm seed's
+# drawn faults (decision 191 (a)), each a constructor whose body `numbers` pins (RUN_DEFAULTS, and `weight` names).
+SUITE_OPTIONS_FROM = {"default", "as_a_node_runs", "weighted_for_a_storm"}
+# The storm seed's drawn faults are the storm's alone: only storm.rs names that constructor, by any path.
+STORM_DRAW, SUITE_STORM = "weighted_for_a_storm", f"{SUITE}/storm.rs"
 # The suite's one way past production's shell: front.rs, where the shell meets its node and asks through that node's
 # door (`ShellsNode`). Every caller's request goes in at a node's front, so no other suite file asks the kernel itself
 # (the lead, 11 November, after claims-land's finding that a move sent straight to the door skipped the shell's claims).
@@ -842,6 +848,16 @@ def suite_rules(tree, counts):
                             and i + 1 < len(toks) and toks[i + 1][1] == "(")
             if t == "Step" and kind == "id" and i > 0 and (toks[i - 1][1] in ("as", "mod", "struct", "enum", "trait", "type", "fn", "union", "const", "static")):
                 broken.append(f"{path} takes the name Step, which is the harness's, at token {i}")
+            if t == STORM_DRAW and kind == "id" and path != SUITE_STORM:
+                broken.append(f"{path} names {STORM_DRAW}, the storm's own draw of a seed's faults, which only {SUITE_STORM} may, at token {i}")
+            # A run's options come only from the constructors whose bodies are pinned, under the one name `Options`.
+            if t == "Options" and kind == "id":
+                if i + 2 < len(toks) and toks[i + 1][1] == "::" and toks[i + 2][1] not in SUITE_OPTIONS_FROM:
+                    broken.append(f"{path} makes a run's options by Options::{toks[i + 2][1]}, not one of {sorted(SUITE_OPTIONS_FROM)}, at token {i}")
+                if i + 1 < len(toks) and toks[i + 1][1] == "as":
+                    broken.append(f"{path} gives Options a second name, at token {i}")
+                if i > 0 and toks[i - 1][1] == "=" and any(toks[k][1] == "type" for k in range(max(0, i - 6), i)):
+                    broken.append(f"{path} gives Options a second name by a type alias, at token {i}")
             # A raw identifier is the name it spells (`r#Drop` is `Drop`), and would pass every rule here that reads names:
             # the suite writes none.
             if kind == "id" and t.startswith("r#"):

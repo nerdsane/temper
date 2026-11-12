@@ -413,6 +413,21 @@ impl Wake for Unpark {
     }
 }
 
+/// A future run to its end on this thread, which parks between polls until its waker unparks it, as `run_here` runs
+/// one, for a future that borrows what this thread holds: a connection's shell, whose node's waits block this thread, so
+/// it is ready when polled.
+pub fn on_this_thread<T>(work: impl Future<Output = T>) -> T {
+    let mut work = core::pin::pin!(work);
+    let waker = Waker::from(Arc::new(Unpark(thread::current())));
+    let mut context = Context::from_waker(&waker);
+    loop {
+        if let Poll::Ready(done) = work.as_mut().poll(&mut context) {
+            return done;
+        }
+        thread::park();
+    }
+}
+
 fn run_here<T>(mut work: Pin<Box<dyn Future<Output = T> + Send + '_>>) -> T {
     let waker = Waker::from(Arc::new(Unpark(thread::current())));
     let mut context = Context::from_waker(&waker);

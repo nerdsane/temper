@@ -440,6 +440,14 @@ pub const MODULE_RUN_CALLS_CEILING: Limit<Count> = Limit::new(
     Reason::Attack("a calling module that pages for ever, each call journaled, until its actor's log fills"),
 );
 
+/// The most bytes of one door call's reply a calling module's journal holds, and hands the module. A longer reply is a typed
+/// failure, and none of it is journaled (S-MODULE-11).
+pub const MODULE_REPLY_JOURNALED: Limit<Bytes> = Limit::new(
+    "bytes of one door call's reply a calling module's journal holds",
+    Bytes(1_048_576),
+    Reason::Resource("an actor's log, which holds each reply of a run until its final outcome commits"),
+);
+
 /// The most table elements one module call may hold, which its memory limit does not count (S-MODULE-09).
 pub const MODULE_CALL_TABLE_CEILING: Limit<Count> = Limit::new(
     "table elements one module call holds",
