@@ -260,6 +260,8 @@ pub struct Judged {
     /// What those modules trust and do not prove, a line for each function of f64's and f32's each one calls as opaque,
     /// once every module passed: what the verdict's trusted base names beside the kernel's (Sesh, decision 175).
     pub trusted: Vec<String>,
+    /// The version the evolution check compared these bytes with, by its hash in hex, if it compared them with one.
+    pub compared_with: Option<String>,
 }
 
 impl Judged {
@@ -278,6 +280,7 @@ impl Judged {
             review: ModuleReviews::default(),
             modules: Vec::new(),
             trusted: Vec::new(),
+            compared_with: None,
         }
     }
 
@@ -294,6 +297,7 @@ impl Judged {
             review: ModuleReviews::default(),
             modules: Vec::new(),
             trusted: Vec::new(),
+            compared_with: None,
         }
     }
 
@@ -310,6 +314,7 @@ impl Judged {
             review: ModuleReviews::default(),
             modules: Vec::new(),
             trusted: Vec::new(),
+            compared_with: None,
         }
     }
 }
@@ -383,11 +388,17 @@ fn judge_loaded(
     let judged = if app.module_contracts.is_empty() {
         judged
     } else {
-        let Judged { rules, bounds, .. } = judged;
+        let Judged {
+            rules,
+            bounds,
+            compared_with,
+            ..
+        } = judged;
         let module_step = judge_modules(app, sources, steps);
         Judged {
             rules,
             bounds,
+            compared_with,
             ..module_step
         }
     };
@@ -765,6 +776,7 @@ fn over_the_parent(app: &App, parent: &Parent<'_>, judged: Judged) -> Judged {
             Judged {
                 rules,
                 bounds,
+                compared_with: Some(hex_of(parent.hash)),
                 ..Judged::admitted_with_nothing_to_ask()
             }
         }
@@ -772,6 +784,7 @@ fn over_the_parent(app: &App, parent: &Parent<'_>, judged: Judged) -> Judged {
             refused_at: Some(format!("{COMPARED_WITH}{}: {}", hex_of(parent.hash), said.join("; "))),
             rules,
             bounds,
+            compared_with: Some(hex_of(parent.hash)),
             steps_not_run: [MODULES, REVIEW, VACUITY].map(ToString::to_string).to_vec(),
             ..Judged::admitted_with_nothing_to_ask()
         },
@@ -1069,6 +1082,7 @@ fn judge_modules(app: &App, sources: &[BundleFile], steps: ModuleSteps<'_>) -> J
         review,
         modules,
         trusted,
+        compared_with: None,
     }
 }
 
@@ -1171,6 +1185,7 @@ pub fn verdict_record_of(bundle: &[u8], judged: Judged, pinned_tools: Vec<Pinned
         refused_at: judged.refused_at,
         rules: judged.rules,
         log_positions: Vec::new(),
+        compared_with: judged.compared_with,
         basis: Basis {
             pinned_tools,
             trusted_base,
