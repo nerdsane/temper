@@ -2299,16 +2299,16 @@ impl ExploreStep for AppOnTheStep {
         }
     }
 
-    fn action_runs_in(&self, action: usize, instance: &Instance<Pick>) -> bool {
-        let record = self.app().actions.get(action).map(|action| &action.record);
-        let record_type = record.and_then(|record| type_index(self.app(), record));
-        record_type.is_some_and(|record_type| !instance.slots_of(record_type).is_empty())
-    }
-
     /// The action's name as the app declares it, from the list its facts' labels are made of (`action_label`), so that
     /// a label is only ever printed.
     fn action_name(&self, action: usize) -> Option<Name> {
         self.app().actions.get(action).map(|one| one.name.clone())
+    }
+
+    fn action_runs_in(&self, action: usize, instance: &Instance<Pick>) -> bool {
+        let record = self.app().actions.get(action).map(|action| &action.record);
+        let record_type = record.and_then(|record| type_index(self.app(), record));
+        record_type.is_some_and(|record_type| !instance.slots_of(record_type).is_empty())
     }
 
     fn step(&self, state: &AppState, one_move: &AppMove, taken: &mut Taken) -> Option<AppState> {
