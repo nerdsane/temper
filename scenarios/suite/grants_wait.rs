@@ -36,7 +36,8 @@
 //!   others, so one dropped while others wait leaves them deciding nothing until the grants can have been heard;
 //! - once the faults have stopped and its node can hear its app's grants, a request that waits at a start for them is
 //!   decided: S-CLUSTER-03's "requests that arrive before then wait for the ready actor's answer", read as the lead
-//!   reads it (12 November): each request still waiting at a start as the quiet phase begins is answered applied,
+//!   reads it (12 November): each request still waiting at a start as the quiet phase begins, and still out when its
+//!   node could first hear its app's grants (its first connection out after the cut), is answered applied,
 //!   replayed or refused by its first end, within the quiet phase's own bound from the faults' end
 //!   (`quiet::bound_ms`). Told it never ran, or nothing at all, is no ready actor's answer, since what the faults did
 //!   is over and grants once heard are no failure of its start's; told unknown is allowed only where S-COMMIT-02 puts
@@ -78,8 +79,10 @@ const COUNTERS: usize = 4;
 /// (`FaultKind::weight_in_recovery`), so a long wait mostly ends in its death.
 const CUTS_MS: [u64; 2] = [2_000, 5_000];
 /// How much longer than that the cut may last, at most, for a request to be seen waiting at a start and one seen
-/// dropped while another waited.
-const CUT_MORE_MS: u64 = 60_000;
+/// dropped while another waited. The whole cut stays well under a hook's limit (temperd's `hook_limit_ms`, 30 s, which
+/// the simulator doesn't vary), so that a start still waiting as the faults stop has its time left once its node can
+/// hear its app's grants.
+const CUT_MORE_MS: u64 = 15_000;
 /// How long into the cut the node of a caller whose request is out dies, each as likely: a schedule draw, long enough
 /// for the first requests to reach the restarted node and its starts.
 const BEFORE_A_DEATH_MS: [u64; 2] = [1_000, 3_000];
@@ -588,8 +591,9 @@ fn a_try(
 }
 
 /// S-CLUSTER-03's "requests that arrive before then wait for the ready actor's answer": once the faults have stopped
-/// and its node can hear its app's grants, each request that waited at a start for them as the cut ended is answered
-/// decided (applied, replayed or refused) by its first end, within the quiet phase's own bound from the faults' end
+/// and its node can hear its app's grants, each request that waited at a start for them as the cut ended, and was
+/// still out when its node could first hear them (its first connection out after the cut), is answered decided
+/// (applied, replayed or refused) by its first end, within the quiet phase's own bound from the faults' end
 /// (`quiet::bound_ms`). Told it never ran, or nothing at all, is no ready actor's answer: what the faults did is over,
 /// and grants once heard are no failure of its start's. Told unknown is that answer's place only where S-COMMIT-02
 /// puts it, a reply the runtime blocked because "its holder lost the actor": its node's life ended, or a later start of
@@ -602,7 +606,29 @@ fn decided_once_quiet(
     (from_ms, bound): (u64, u64),
 ) -> Result<(), Failure> {
     let ended = ends(listened, sent);
-    for one in waiting {
+    // The first moment, once the cut was lifted, that the restarted node could hear its app's grants: its first
+    // connection out. A request that ended before then ended before the grants could be heard, as the faults left it.
+    let can_hear = steps
+        .iter()
+        .find(|(at, step)| *at > released && matches!(step, Step::NetOpen(opener, _) if *opener == restarted))
+        .map_or(usize::MAX, |(at, _)| *at);
+    let held_to_it: Vec<usize> = waiting
+        .iter()
+        .copied()
+        .filter(|one| ended.get(one).is_none_or(|(at, _)| *at > can_hear))
+        .collect();
+    if held_to_it.is_empty() {
+        return Err(failed(
+            run,
+            seed,
+            format!(
+                "the quiet phase came, and none of the requests {waiting:?} that waited at a start as the cut ended \
+                 was still out when node {restarted} could first hear its app's grants (at {can_hear}): its liveness \
+                 clause tested nothing"
+            ),
+        ));
+    }
+    for one in &held_to_it {
         let Some(request) = sent.get(*one) else {
             continue;
         };

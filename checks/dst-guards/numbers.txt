@@ -1172,7 +1172,7 @@ scenarios/sim/trace_check/rare_steps_are_judged.rs run.faults vec![] | base
 scenarios/suite/grants_wait.rs BEFORE_A_DEATH_MS [1_000,3_000] | new: schedule draw: how long into the cut the node of a caller whose request is out dies, long enough for the first requests to reach the restarted node and its starts
 scenarios/suite/grants_wait.rs COUNTERS 4 | new: schedule: how many guarded counters a try starts, of which the node holding the most is restarted
 scenarios/suite/grants_wait.rs CUTS_MS [2_000,5_000] | new: schedule draw: the least a cut of the restarted node's connections lasts, kept short since the simulator counts a node whose starts wait in its own recovery, which the seed's faults go for the more (FaultKind::weight_in_recovery)
-scenarios/suite/grants_wait.rs CUT_MORE_MS 60_000 | new: schedule: how much longer than its least a cut may last for a request to be seen waiting at a start and one dropped while another waited
+scenarios/suite/grants_wait.rs CUT_MORE_MS 15_000 | new: schedule: how much longer than its least a cut may last for a request to be seen waiting at a start and one dropped while another waited, the whole cut well under temperd's hook_limit_ms of 30 s so a start still waiting as the faults stop has its time left
 scenarios/suite/grants_wait.rs LOOK_EVERY_MS 500 | new: schedule: how often on the run's clock a try looks at the restarted node's status while the cut lasts
 scenarios/suite/grants_wait.rs OUT_EACH 2 | new: schedule: how many requests to each counter a try keeps out at once, from as many callers, so two wait at one start
 scenarios/suite/grants_wait.rs SENDS_EACH 24 | new: schedule: how many requests a try sends each counter at most, each that ends followed by another caller's
