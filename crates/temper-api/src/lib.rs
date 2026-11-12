@@ -128,6 +128,24 @@ enum HolderNamed {
     Subject(String),
 }
 
+/// The platform's give or take of a grant on an app of this tenant, whose holder a subject names under this issuer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PlatformGrant {
+    tenant: TenantId,
+    issuer: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PlatformGranting {
+    principal: Principal,
+    platform: PlatformGrant,
+    app: AppId,
+    gives: bool,
+    holder: HolderNamed,
+    grant: (Grantable, Option<Value>),
+    key: String,
+}
+
 /// What is left of a bounded retry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Attempts {
@@ -271,6 +289,7 @@ enum Job {
         holder: HolderNamed,
         grant: (Grantable, Option<Value>),
         key: String,
+        platform: Option<PlatformGrant>,
     },
     Move {
         app: AppId,
@@ -486,6 +505,13 @@ enum At {
     },
     AppToChangeGrant {
         change: Box<GrantChanging>,
+    },
+    TenantOfGrant {
+        asked: Box<PlatformGranting>,
+    },
+    HolderInTenant {
+        asked: Box<PlatformGranting>,
+        log: String,
     },
     GrantChanged,
     AppToRead {
@@ -959,13 +985,17 @@ fn ask_of(body: &[u8]) -> Option<(Asked, OpaqueId)> {
 /// What a grant's route says: who holds it, as an id or a subject, and the one thing it gives, in the words its row holds
 /// them by, and when it ends, if it does. How far it reaches short of the app, and its budget, are not read yet
 /// (`docs/NOT-WIRED.md`).
-fn grant_of(body: &[u8]) -> Option<(HolderNamed, (Grantable, Option<Value>))> {
-    let (mut holder, mut gives, mut expiry) = (None, None, None);
+/// What a grant gives, and when it ends, if it does.
+type GrantOf = (Grantable, Option<Value>);
+
+fn grant_of(body: &[u8]) -> Option<(HolderNamed, Option<String>, GrantOf)> {
+    let (mut holder, mut gives, mut expiry, mut issuer) = (None, None, None, None);
     let (mut module, mut destination) = (None, None);
     for (key, value) in fields_of(body)? {
         match (key.as_str(), value) {
             ("holder", value) if holder.is_none() => holder = Some(HolderNamed::Id(OpaqueId::new(some_text(value)?))),
             ("subject", value) if holder.is_none() => holder = Some(HolderNamed::Subject(some_text(value)?)),
+            ("issuer", value) if issuer.is_none() => issuer = Some(some_text(value)?),
             ("expiry", value) if expiry.is_none() => {
                 let Value::Int(ends) = as_value(value)? else {
                     return None;
@@ -1000,7 +1030,7 @@ fn grant_of(body: &[u8]) -> Option<(HolderNamed, (Grantable, Option<Value>))> {
         (None, Some(key_use)) => key_use,
         _ => return None,
     };
-    Some((holder?, (gives, expiry)))
+    Some((holder?, issuer, (gives, expiry)))
 }
 
 fn text_of(fact: &std::collections::BTreeMap<Name, Value>, word: &str) -> Option<String> {
@@ -1473,14 +1503,21 @@ impl Api {
                 let (asked, record) = ask_of(body)?;
                 Job::AskDecision { app, asked, record }
             }
-            Route::ChangeGrant { app, gives } => {
-                let (holder, grant) = grant_of(body)?;
+            Route::ChangeGrant { app, gives, tenant } => {
+                let (holder, issuer, grant) = grant_of(body)?;
+                let platform = match (tenant, &holder) {
+                    (Some(_), HolderNamed::Subject(_)) if issuer.is_none() => return None,
+                    (Some(tenant), _) => Some(PlatformGrant { tenant, issuer }),
+                    (None, _) if issuer.is_some() => return None,
+                    (None, _) => None,
+                };
                 Job::ChangeGrant {
                     app,
                     gives,
                     holder,
                     grant,
                     key,
+                    platform,
                 }
             }
             Route::Move {
@@ -1817,6 +1854,32 @@ impl Api {
                 holder,
                 grant,
                 key,
+                platform: Some(platform),
+            } => {
+                if caller.acts_in != ActsIn::Platform {
+                    return not_allowed();
+                }
+                let Some(body) = platform_read(PlatformAction::ReadTenants, Vec::new()) else {
+                    return done(unavailable());
+                };
+                let asked = Box::new(PlatformGranting {
+                    principal: caller.principal.clone(),
+                    platform,
+                    app,
+                    gives,
+                    holder,
+                    grant,
+                    key,
+                });
+                asking(CLUSTER_LOG.to_owned(), body, At::TenantOfGrant { asked })
+            }
+            Job::ChangeGrant {
+                app,
+                gives,
+                holder,
+                grant,
+                key,
+                platform: None,
             } => {
                 let Some(log) = caller.tenant_log().map(str::to_owned) else {
                     return not_allowed();
@@ -1897,6 +1960,10 @@ impl Api {
         let Some(log) = caller.tenant_log().map(str::to_owned) else {
             return not_allowed();
         };
+        Self::ask_log_of_app(log, app, at)
+    }
+
+    fn ask_log_of_app(log: String, app: AppId, at: At) -> Turn {
         let read = platform_read(PlatformAction::ReadApp, vec![(field::APP.to_owned(), app_value(app))]);
         let Some(body) = read else {
             return done(unavailable());
@@ -1986,6 +2053,8 @@ impl Api {
                 },
             },
             At::AppToChangeGrant { change } => Self::heard_app_to_change_grant(platform_reply(reply), change),
+            At::TenantOfGrant { asked } => self.heard_tenant_of_grant(platform_reply(reply), asked),
+            At::HolderInTenant { asked, log } => self.heard_holder_in_tenant(platform_reply(reply), asked, log),
             At::GrantChanged => Self::heard_grant_change(control_reply(reply), control_head(reply).as_ref()),
             At::UnlessARepeat { actor, served, code } => Self::heard_if_repeat(ended, &actor, &served, code),
             At::AppToRead { reading } => Self::heard_app_to_read(platform_reply(reply), reading),
@@ -2544,6 +2613,83 @@ impl Api {
             principal: caller.principal.clone(),
         });
         Self::ask_its_log(caller, app, At::AppToChangeGrant { change })
+    }
+
+    /// Which log is the tenant's the platform names, as the cluster's log lists it. A subject is turned into its id
+    /// there, as a person's own grant does it under its issuer.
+    fn heard_tenant_of_grant(&self, reply: Option<PlatformReply>, asked: Box<PlatformGranting>) -> Turn {
+        let fact = match reply {
+            Some(PlatformReply::Found { fact, .. }) => fact,
+            Some(PlatformReply::Refused { reason, .. }) => return done(of_platform(&reason)),
+            Some(PlatformReply::Applied { .. }) | None => return done(unavailable()),
+        };
+        let Some(log) = status::log_of_tenant(&fact, asked.platform.tenant) else {
+            return done(of_platform(&PlatformRefusal::NoSuch));
+        };
+        let HolderNamed::Subject(subject) = &asked.holder else {
+            return Self::platform_grant(asked, log);
+        };
+        let Some(issuer) = &asked.platform.issuer else {
+            return done(refused(Status::Malformed, "malformed_body"));
+        };
+        match self.door.ask_of_subject_in(asked.platform.tenant, issuer, subject) {
+            Some(body) => asking(log.clone(), body, At::HolderInTenant { asked, log }),
+            None => done(unavailable()),
+        }
+    }
+
+    fn heard_holder_in_tenant(
+        &self,
+        reply: Option<PlatformReply>,
+        mut asked: Box<PlatformGranting>,
+        log: String,
+    ) -> Turn {
+        let told = match reply {
+            Some(PlatformReply::Refused { reason, .. }) => return done(of_platform(&reason)),
+            Some(told) => told,
+            None => return done(unavailable()),
+        };
+        let (HolderNamed::Subject(subject), Some(issuer)) = (&asked.holder, &asked.platform.issuer) else {
+            return done(unavailable());
+        };
+        match self
+            .door
+            .id_of_subject_in(asked.platform.tenant, issuer, subject, &told)
+        {
+            Some(holder) => {
+                asked.holder = HolderNamed::Id(holder);
+                Self::platform_grant(asked, log)
+            }
+            None => done(unavailable()),
+        }
+    }
+
+    /// The platform's grant goes the way a person's does, from the app the tenant's log holds to its control actor,
+    /// whose door decides it by the built-in statements under the app's own (S-POLICY-09).
+    fn platform_grant(asked: Box<PlatformGranting>, log: String) -> Turn {
+        let PlatformGranting {
+            principal,
+            app,
+            gives,
+            holder: HolderNamed::Id(holder),
+            grant: (what, expiry),
+            key,
+            ..
+        } = *asked
+        else {
+            return done(unavailable());
+        };
+        let grant = GrantAsked {
+            expiry,
+            ..GrantAsked::of(holder, what)
+        };
+        let change = Box::new(GrantChanging {
+            gives,
+            grant,
+            key,
+            principal,
+        });
+        Self::ask_log_of_app(log, app, At::AppToChangeGrant { change })
     }
 
     /// The caller's tenant holds this app. Its control actor decides the move, by the policy of the version its pointer

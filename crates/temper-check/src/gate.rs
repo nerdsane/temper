@@ -15,7 +15,7 @@ use core::fmt;
 
 use temper_ir::encoding::value_to_ir_bytes;
 use temper_ir::errors::LimitReached;
-use temper_ir::hash::{Hash, sha256};
+use temper_ir::hash::{Hash, hex_of, sha256};
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Effect, FollowOn, Sources, Target};
 use temper_ir::kinds::expr::Expr;
@@ -427,15 +427,10 @@ pub fn compared_with(app: &App, parent: &Parent<'_>) -> Result<Vec<String>, Stri
     if !said.is_empty() {
         return Err(format!("{STORED_RECORDS}: {}", said.join("; ")));
     }
-    let parent_hash = in_hex(parent.hash);
+    let parent_hash = hex_of(parent.hash);
     Ok(alloc::vec![format!(
         "{COMPARED_WITH}{parent_hash}: every status, field, timer and action its records, timers and intents can hold is this version's, no type changes its group or gains a unique key, and its rules are the old version's, which every stored state already met; not checked: {NOT_CHECKED}"
     )])
-}
-
-/// These bytes in lower-case hex, as a bundle's hash is written.
-fn in_hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// Why a version is refused over one that declares converters: the kernel converts a record only by the served
@@ -766,7 +761,7 @@ fn over_the_parent(app: &App, parent: &Parent<'_>, judged: Judged) -> Judged {
     }
     match compared {
         Ok(_) if said.is_empty() => {
-            bounds.push(format!("{COMPARED_WITH}{}: {KEPT_AND_REACHED}", in_hex(parent.hash)));
+            bounds.push(format!("{COMPARED_WITH}{}: {KEPT_AND_REACHED}", hex_of(parent.hash)));
             Judged {
                 rules,
                 bounds,
@@ -774,7 +769,7 @@ fn over_the_parent(app: &App, parent: &Parent<'_>, judged: Judged) -> Judged {
             }
         }
         Ok(_) | Err(_) => Judged {
-            refused_at: Some(format!("{COMPARED_WITH}{}: {}", in_hex(parent.hash), said.join("; "))),
+            refused_at: Some(format!("{COMPARED_WITH}{}: {}", hex_of(parent.hash), said.join("; "))),
             rules,
             bounds,
             steps_not_run: [MODULES, REVIEW, VACUITY].map(ToString::to_string).to_vec(),

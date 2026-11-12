@@ -10,7 +10,7 @@
 # covers = ["S-DOOR-03"]
 # route = "runtime"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["crate:temper-serve", "tools/first-run", "version:python3", ".cargo"]
+# reads = ["crate:temper-serve", "crate:temper-admission", "crate:temper-sim", "tools/first-run", "docs/first-run", "version:python3", ".cargo", "outside:/home/user/opt/solvers"]
 set -u
 # Beside other checks, what it builds goes to a target directory of its own, compiled in the tree's shared build
 # directory when the runner names one.
@@ -24,8 +24,11 @@ for tool in docker curl openssl python3; do
 done
 docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null ||
     { echo "serve-calls-https: the store's image can't be had, so this can't run"; exit 2; }
-cargo build -q --locked -p temper-serve || exit 2
-serve=${CARGO_TARGET_DIR:-target}/debug/temper-serve
+# temper-sim builds the seed program, temper-seeds, which admission runs as one of its tools (S-VERIFY-10).
+cargo build -q --locked -p temper-serve -p temper-admission -p temper-sim || exit 2
+built=$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)
+serve=$built/temper-serve
+tools=$HOME/opt/solvers:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$built:$PATH
 work=$(mktemp -d) || exit 2
 bucket=temper-https-bucket-$$; store=temper-https-store-$$
 pid=
@@ -37,7 +40,7 @@ finish() {
 trap finish EXIT
 token="python3 -I $root/tools/first-run/token.py"
 keys=$work/keys
-mkdir -p "$keys" "$work/data" "$work/store" "$work/out" "$work/secrets" "$work/node"
+mkdir -p "$keys" "$work/data" "$work/store" "$work/out" "$work/secrets" "$work/node" "$work/stores"
 (umask 077
     { openssl rand -hex 12; openssl rand -hex 24; } >"$work/secrets/keys"
     { read -r access; read -r secret; } <"$work/secrets/keys"
@@ -122,7 +125,8 @@ node() { # <data> <port> [flag]...
     "$serve" --listen ":$at" --bucket-endpoint "http://127.0.0.1:$port" --bucket run --bucket-keys "$work/secrets/keys" \
         --node 1 --data "$data" --root-key "$keys/root" --platform-issuer "$keys/operator-issuer" \
         --messaging ":$((at + 1))" --node-authority "$keys/node-authority.pem" --node-certificate "$keys/node.pem" \
-        --node-key "$keys/node-key.pem" --vault-store "$store_url/vault/" "$@" >>"$work/out/node-$at.log" 2>&1 &
+        --node-key "$keys/node-key.pem" --vault-store "$store_url/vault/" --stores "$work/stores" "$@" \
+        >>"$work/out/node-$at.log" 2>&1 &
     pid=$!
     for _ in $(seq 1 900); do
         grep -q 'listening on' "$work/out/node-$at.log" && return 0
@@ -156,7 +160,6 @@ codes=
 an_app() { # <port> <readable name>
     call "$1" platform /tenants "$(body '{}')"
     codes="$code"
-    local tenant
     tenant=$(said tenant)
     call "$1" platform "/tenants/$tenant/issuers" "$(body "{\"issuer\":\"$site\",\"audience\":\"records\",\"keys\":[{\"kid\":\"k1\",\"crv\":\"P-256\",\"x\":\"$sx\",\"y\":\"$sy\"}],\"signs_people_in\":true,\"manages_apps\":true}")"
     codes="$codes $code"
@@ -181,6 +184,27 @@ an_app "$other_port" notes
 [ "$codes" = "200 200 200" ] || wrong "a tenant, a binding and an app answered $codes, and should answer 200 each"
 app=$(said app)
 listed | grep -q '/keys/.*/app$' || wrong "a new app's data key did not reach the https store"
+# An app that serves no bundle has no policy, so its maker first brings one whose policy lets a person write its keys
+# (decision 191 (p) C1, S-DOOR-03), as checks/44-vault-runs does: admitted into the app's own store, proposed and
+# deployed over HTTP, and waited for until the node serves it.
+width() { printf '%32s' "$1" | tr ' ' 0; }
+PATH=$tools "$built/temper-admission" --bundle "$root/docs/first-run/vault.qnt" \
+    --store "$work/stores/t$(width "$tenant")-a$(width "$app")-" >"$work/out/admission" 2>&1
+grep -q '^admission: admitted ' "$work/out/admission" ||
+    { echo "serve-calls-https: admission did not admit the bundle, so this can't run"; tail -n 20 "$work/out/admission"; exit 2; }
+call "$other_port" ann "/apps/$app/bundles" "$root/docs/first-run/vault.qnt"
+expect 200 "the maker's first bundle"
+deployed=$(sed -n 's/.*"position":\([0-9]*\).*/\1/p' "$work/out/said")
+status=/status/$app
+for _ in $(seq 1 20); do
+    printf 'header = "Authorization: Bearer %s"\n' "$(cat "$keys/platform.token")" >"$keys/curl.conf"
+    curl -sS --max-time 120 --config "$keys/curl.conf" -o "$work/out/status" "http://127.0.0.1:$other_port$status" || break
+    adopted=$(sed -n 's/.*"adopted_through":\([0-9]*\).*/\1/p' "$work/out/status")
+    [ "${adopted:-0}" -ge "${deployed:-1}" ] && break
+    after=$(sed -n 's/.*"version":"\([^"]*\)".*/\1/p' "$work/out/status")
+    [ -n "$after" ] || break
+    status="/status/$app?after=$after"
+done
 printf 'serve-calls-https-%s' "$(openssl rand -hex 8)" >"$work/out/value"
 call "$other_port" ann "/apps/$app/vault/api_token" "$work/out/value" "x-temper-vault-version: 0"
 expect 200 "a person's first write of a vault key"
