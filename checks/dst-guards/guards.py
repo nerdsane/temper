@@ -873,17 +873,24 @@ def suite_rules(tree, counts):
                 if [t for _, t, _ in toks[at : end + 1]] != tail:
                     broken.append(f"{path}: the entry's tail from its quiet call is not the one shape it may take (ENTRY_TAIL)")
         if path not in SUITE_PAST_THE_SHELL:
+            # Each `use` statement, whole, to its `;`: one that names the one client and any of its asks, or all of it.
+            uses_at = [i for i, (kind, t, _) in enumerate(toks) if kind == "id" and t == "use"]
+            for start in uses_at:
+                stop = next((k for k in range(start, len(toks)) if toks[k][1] == ";"), len(toks) - 1)
+                names = [toks[k][1] for k in range(start, stop)]
+                if "client" in names and (PAST_THE_SHELL_CALLS & set(names) or "*" in names):
+                    broken.append(f"{path} brings in the one client's asks ({' '.join(names)}), which reach the kernel past "
+                                  f"production's shell and which only {', '.join(sorted(SUITE_PAST_THE_SHELL))} may name")
             for i in range(len(toks) - 1):
                 kind, t, _ = toks[i]
-                # A call of the one client's ask by its path (`client::ask_to(..)`), or of any function of that name
-                # brought in by a `use` (`ask_to(..)`), and a method `.call(..)` or `.send(..)`, as the simulator has.
-                named_call = (kind == "id" and t in PAST_THE_SHELL_CALLS and toks[i + 1][1] in ("(", "::", ",", "}")
-                              and i > 1 and toks[i - 1][1] == "::" and toks[i - 2][1] == "client")
-                imported = (kind == "id" and t in PAST_THE_SHELL_CALLS - {"ask"} and toks[i + 1][1] in (",", "}", ";")
-                            and any(toks[k][1] == "use" for k in range(max(0, i - 24), i)))
-                method = (kind == "id" and t in PAST_THE_SHELL_METHODS and i > 0 and toks[i - 1][1] == "."
-                          and toks[i + 1][1] == "(")
-                if named_call or imported or method:
+                if kind != "id":
+                    continue
+                before = toks[i - 1][1] if i > 0 else ""
+                # The one client's asks by their path (`client::ask_to`), called or taken as a value.
+                by_its_path = t in PAST_THE_SHELL_CALLS and before == "::" and i > 1 and toks[i - 2][1] == "client"
+                # The simulator's own sends, as a method (`sim.call(..)`) or by a path (`Sim::send`, called or a value).
+                a_send = t in PAST_THE_SHELL_METHODS and (before == "." or (before == "::" and i > 1 and toks[i - 2][0] == "id"))
+                if by_its_path or a_send:
                     broken.append(f"{path} asks the kernel past production's shell ({t}), which only "
                                   f"{', '.join(sorted(SUITE_PAST_THE_SHELL))} may, at token {i}: a caller's request goes in at a "
                                   "node's front (front.rs)")
