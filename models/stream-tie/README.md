@@ -33,7 +33,7 @@ The walks are the same on every run, so these numbers move only when the model o
 
 From the model, each rule `walks.txt` names, taken out, parts the walks: the two lines above. `an_item_is_decided_at_delivery` does too, through the page's door, and `a_change_waits_for_what_delivers` doesn't, which is why neither is named (below).
 
-From the code, on scratch commits off `28f1cb083`, never pushed, on `workspace-temper-v2-4`, 9 November 2026. Main's later merge changed none of the functions below. Each was taken out alone, but for the third row, and the walk run with the two rules named:
+From the code, on scratch commits off `28f1cb083`, never pushed, on `workspace-temper-v2-4`, 9 November 2026, but for the last two rows. Main's later merges changed none of the first four rows' functions. The fifth row's rule moved out of the kernel's `FollowedGrants::heard`, where it was taken out at `28f1cb083`, into `AdoptedGrants::heard` (grants-out, decision 157 (13)), so it was taken out again there, and the sixth row's ask is new there too: each as a patch applied to `ece18b29d`'s tree on `workspace-temper-v2-4`, 12 November 2026, never committed, with the walk built outside the tree. Each was taken out alone, but for the third row, and the walk run with the two rules named:
 
 | Taken out | Where | What the walk printed | Exit |
 |---|---|---|---|
@@ -41,7 +41,8 @@ From the code, on scratch commits off `28f1cb083`, never pushed, on `workspace-t
 | The page's cut at its decision: `if commit.position > self.position { return None; }` | `AuthorizedRead::as_left_by`, `crates/temper-kernel/src/read.rs` | the walk's own line, `the model and the machine at one on each`, and both rules parted from the model | 0 |
 | The same cut, with the decision made one position before the page's last row | `as_left_by`, and `run_history` minting with `position - 1` | `pages seed 1: a page reflecting Some(0) holds the move at 1` | 1 |
 | The decision one position early, with the cut in place | `run_history` | `pages seed 1: the model's page holds the move at 1, decided at Some(1), and the machine's holds [], decided at Some(0)` | 1 |
-| The node adopts a later answer of the control actor's: it keeps what it first heard | `AdoptedGrants::heard`, `crates/temper-kernel/src/grants.rs` | `pages seed 1: the model's node has adopted the taking, and the real node still holds the grant` | 1 |
+| The node adopts a later answer of the control actor's: it keeps what it first heard (`if held.is_some() { return false; }` for the position test) | `AdoptedGrants::heard`, `crates/temper-kernel/src/grants.rs`, at `ece18b29d` (at `28f1cb083` the same change in `FollowedGrants::heard` printed the same line) | `pages seed 1: the model's node has adopted the taking, and the real node still holds the grant` | 1 |
+| The node asks the control actor for its pointer, not its grants (`ControlRequest::Pointer` for `ControlRequest::Grants`) | `AdoptedGrants::ask`, `crates/temper-kernel/src/grants.rs`, at `ece18b29d` | `pages seed 1: the model's node has not adopted the taking, and the real node doesn't hold the grant` | 1 |
 
 The second row is no hole in the walk: `run_history` reads a page's decision and its rows from one transaction, so no commit the page lists is past the position its decision was made at, and the cut in `as_left_by` never fires on any transaction. What holds `a_page_stops_at_its_decision` in the code is that one read, and the third row shows the walk catches a page that runs past a decision made on less than it read. The cut stays: it is what keeps a page at its decision if the two reads ever part.
 
