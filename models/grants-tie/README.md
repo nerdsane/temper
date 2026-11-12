@@ -3,8 +3,8 @@
 `src/main.rs` compiles the grants-held model's own `model.rs` and `props.rs` with `temper-kernel` and `temper-policy`. It
 takes seeded walks of the model's steps at `default`, `long`, `second`, `lost-tail` and `adoption`, and asks each step of the real code
 too: the control actor on the machine a host makes, `ServedMachine`, over rows in memory at the seam (`Txn`), deciding by
-Cedar's door (`CedarDoors`) of the version its pointer names, and each of the model's nodes as a `FollowedGrants`, keeping
-what it adopts as a node's program does. The door is asked each move a caller of that size could try that the code has a
+Cedar's door (`CedarDoors`) of the version its pointer names, and each of the model's nodes adopting what that actor answers
+by the kernel's rule, `AdoptedGrants::heard`, and keeping what it adopts as a node's program does (`temper_host::grants`). The door is asked each move a caller of that size could try that the code has a
 request for, not only the ones the model lets through, so each refusal is asked too, except two that the last section names.
 
 Since decision 191 (l) the app has no owners. It serves one version from the start.
