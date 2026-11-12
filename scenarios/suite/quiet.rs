@@ -12,12 +12,12 @@
 //!   yet checked here or in the storm;
 //! - every actor the storm asked of decides a write: its log commits it, or its app's own rules refuse it. A runtime
 //!   failure, or an answer the kernel cannot read, is no decision;
-//! - every arming live in its holder's log that is due by then and the longest timer an app the storm loaded declares
-//!   (its widest skew past it) fires or is cancelled (S-WORK-02: since 7 November the runtime delivers a due timer at
-//!   least once, section 0), so the run's clock passes each arming's due time, within that timer and the bound. A
-//!   timer whose length the loader did not leave as a count of milliseconds, a cron's, has no such bound, and fails
-//!   here. An arming live in a log no node holds is not seen, nor one compaction took;
-//! - every node's start of each actor it holds has ended, ready or failed for a reason it states (S-CLUSTER-03).
+//! - every node's start of each actor it holds has ended, ready or failed for a reason it states (S-CLUSTER-03);
+//! - last, every arming live in its holder's log that is due by then and the longest timer an app the storm loaded
+//!   declares (its widest skew past it) fires or is cancelled (S-WORK-02: since 7 November the runtime delivers a due
+//!   timer at least once, section 0), so the run's clock passes each arming's due time, within that timer and the
+//!   bound. A timer whose length the loader did not leave as a count of milliseconds, a cron's, has no such bound, and
+//!   fails here. An arming live in a log no node holds is not seen, nor one compaction took.
 //!
 //! A storm that asked nothing has nothing to hold here, and fails. A node that is up and wedged fails here, by what it
 //! did not do.
@@ -119,6 +119,16 @@ pub fn settle(run: &mut Run) -> Result<(), Failure> {
             Ok(decided(Asks::of(&write.body), run.ask(To::Any, &write)?.ended.as_ref()).is_some())
         })?;
     }
+    within(run, bound, "a node's start of an actor it holds had not ended", |run| {
+        if every_start_has_ended(&run.sim.world().nodes()) {
+            return Ok(true);
+        }
+        let up: Vec<u64> = run.sim.world().nodes().iter().map(NodeView::id).collect();
+        let lease_ms = run.sim.lease_ms();
+        run.sim.pass(lease_ms, &up, &mut run.judge)?;
+        Ok(false)
+    })?;
+    // Last, so that no wait before it starts later for it: each wait here is measured from its own start.
     let longest = longest_timer_ms(run).map_err(|why| broke(run, why))?;
     let due_by = run
         .sim
@@ -133,15 +143,7 @@ pub fn settle(run: &mut Run) -> Result<(), Failure> {
     within(run, longest.saturating_add(bound), &unended, |run| {
         Ok(run.observed(|seen| none_due_by(seen, due_by)))
     })?;
-    within(run, bound, "a node's start of an actor it holds had not ended", |run| {
-        if every_start_has_ended(&run.sim.world().nodes()) {
-            return Ok(true);
-        }
-        let up: Vec<u64> = run.sim.world().nodes().iter().map(NodeView::id).collect();
-        let lease_ms = run.sim.lease_ms();
-        run.sim.pass(lease_ms, &up, &mut run.judge)?;
-        Ok(false)
-    })
+    Ok(())
 }
 
 /// What a write's actor decided, if it did: its log committed it, or its app's rules refused it. The kernel's own
