@@ -387,6 +387,38 @@ enum Install {
     PersonsKey(usize),
 }
 
+impl Install {
+    /// One request of each kind: a kind of its own is added here.
+    fn every_kind() -> Vec<Self> {
+        vec![
+            Self::Tenant,
+            Self::Issuer(0),
+            Self::App(0, 0),
+            Self::Deploy(0, 0),
+            Self::Whom(0, 0),
+            Self::OwnKey(0, 0),
+            Self::TheAppsKey(0, 0),
+            Self::AnothersKey(0, 0),
+            Self::AppKey(0, 0),
+            Self::PersonsKey(0),
+        ]
+    }
+
+    /// Whether a tenant's install path holds one of this kind for each of its apps, or one in all.
+    const fn of_an_app(self) -> bool {
+        match self {
+            Self::Tenant | Self::Issuer(_) | Self::PersonsKey(_) => false,
+            Self::App(..)
+            | Self::Deploy(..)
+            | Self::Whom(..)
+            | Self::OwnKey(..)
+            | Self::TheAppsKey(..)
+            | Self::AnothersKey(..)
+            | Self::AppKey(..) => true,
+        }
+    }
+}
+
 /// Who signs a request at the front: the issuer bound to a tenant, the audience its credentials are for and its subject,
 /// and the program it was given to, for an agent acting for that subject.
 #[derive(Clone, Debug)]
@@ -1460,6 +1492,18 @@ impl Run {
     #[must_use]
     pub const fn installs_pending(&self) -> usize {
         self.pending.len()
+    }
+
+    /// How many requests the install path can hold in all, each going through once: for each of the run's tenants, one
+    /// of each kind of its own, and one of each app's kind for each app it can make. A run that waits on more has a
+    /// request that came back after it went through.
+    #[must_use]
+    pub fn install_tree_holds(&self) -> usize {
+        let (of_apps, of_its_own): (Vec<Install>, Vec<Install>) =
+            Install::every_kind().into_iter().partition(|kind| kind.of_an_app());
+        let apps = APP_NAMES.len().saturating_add(self.more_names.len());
+        let of_a_tenant = of_its_own.len().saturating_add(apps.saturating_mul(of_apps.len()));
+        self.swarm.tenants.saturating_mul(of_a_tenant)
     }
 
     /// A keyed write this actor's app takes, under a key of its own: its own rules may refuse it, which is an answer.
