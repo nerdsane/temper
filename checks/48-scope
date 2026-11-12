@@ -661,6 +661,35 @@ fn type_definitions(tokens: &[String]) -> Vec<Definition> {
     found
 }
 
+/// An enum's body with each variant's own name taken out, and all it holds kept. A variant's name is no type: an enum
+/// with a variant `Node(IoFailure)` holds an `IoFailure`, and not whatever type elsewhere is called `Node`. A variant's
+/// name is a name at the body's top level that opens it, or follows a `,` or an attribute's `]`, and is followed by
+/// what holds its fields, `=`, `,` or the body's end.
+fn without_variant_names(body: &[String]) -> Vec<String> {
+    let Some(open) = body.iter().position(|token| token == "{") else {
+        return body.to_vec();
+    };
+    let mut kept = body[..=open].to_vec();
+    let mut depth = 1_usize;
+    for (at, token) in body.iter().enumerate().skip(open + 1) {
+        let before = body[at - 1].as_str();
+        let after = word(body, at + 1);
+        let names_a_variant = depth == 1
+            && is_name(token)
+            && matches!(before, "{" | "," | "]")
+            && matches!(after, "(" | "{" | "=" | "," | "}");
+        match token.as_str() {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        if !names_a_variant {
+            kept.push(token.clone());
+        }
+    }
+    kept
+}
+
 /// What each `type` alias and each `use .. as ..` stands for.
 fn aliases(tokens: &[String]) -> Vec<(String, Vec<String>)> {
     let mut found = Vec::new();
@@ -741,7 +770,11 @@ impl Types {
             let tokens = &source.tokens;
             let bodies = types.bodies.entry(source.krate.clone()).or_default();
             for definition in type_definitions(tokens) {
-                let body = tokens[definition.body].to_vec();
+                let body = &tokens[definition.body];
+                let body = match tokens[definition.keyword].as_str() {
+                    "enum" => without_variant_names(body),
+                    _ => body.to_vec(),
+                };
                 bodies.entry(definition.name).or_default().push(body);
             }
             for (name, stands_for) in aliases(tokens) {
