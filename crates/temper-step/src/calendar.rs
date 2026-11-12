@@ -1,20 +1,9 @@
-//! A time's parts in UTC, on the Gregorian calendar carried back: what the library's `utc_` operators read, in the
-//! kernel's own code and opaque to the checker like format (S-IR-02).
-//!
-//! A time first moves on by whole 400-year eras, which change no month, day or weekday, to a count from a 1 March
-//! that starts an era. So every count below is above zero and division needs no rounding of its own, and a year from
-//! March ends on any leap day it has.
-
 use temper_ir::kinds::expr::CalendarPart;
 use temper_ir::values::Int;
 
 use crate::value_side::StepError;
 
-/// The eras a time moves on by, the days from the 1 March that starts an era to the epoch (1 March 1600 to 1 January
-/// 1970), and the year that era starts in.
 const ANCHOR: [i64; 3] = [0x2000, 0x20FA8, 0x640];
-/// For each month of a year from March: the day of that year it starts on, its number, and how many calendar years
-/// after the year's start it falls.
 const MONTHS: [[i64; 3]; 12] = [
     [0x0, 0x3, 0x0],
     [0x1F, 0x4, 0x0],
@@ -29,10 +18,8 @@ const MONTHS: [[i64; 3]; 12] = [
     [0x132, 0x1, 0x1],
     [0x151, 0x2, 0x1],
 ];
-/// The weekday of each day of a week counted from an era's first day, a Wednesday, with Monday as 1.
 const WEEKDAYS: [i64; 7] = [0x3, 0x4, 0x5, 0x6, 0x7, 0x1, 0x2];
 
-/// This part of this moment, which a moment too far off to count in milliseconds from its anchor doesn't have.
 pub fn part_of(part: CalendarPart, moment: &Int) -> Result<i64, StepError> {
     counted_part(part, moment).ok_or(StepError::TimeOffTheCalendar)
 }

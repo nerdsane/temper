@@ -71,10 +71,12 @@ pub enum Route {
         app: AppId,
         handle: String,
     },
-    /// A current owner gives a grant, or takes one away (S-POLICY-03, S-POLICY-09).
+    /// A caller the policy permits gives a grant, or takes one away (S-POLICY-03, S-POLICY-09); under a tenant's path,
+    /// the platform, by the library's built-in statements.
     ChangeGrant {
         app: AppId,
         gives: bool,
+        tenant: Option<TenantId>,
     },
     /// Where a proposal's admission stands.
     ProposalOf {
@@ -367,10 +369,22 @@ fn post_route(segments: &[&str]) -> Option<Route> {
         [APPS, id, GRANTS] => Some(Route::ChangeGrant {
             app: app_named(id)?,
             gives: true,
+            tenant: None,
         }),
         [APPS, id, GRANTS, TAKE] => Some(Route::ChangeGrant {
             app: app_named(id)?,
             gives: false,
+            tenant: None,
+        }),
+        [TENANTS, tenant, APPS, id, GRANTS] => Some(Route::ChangeGrant {
+            app: app_named(id)?,
+            gives: true,
+            tenant: Some(tenant_named(tenant)?),
+        }),
+        [TENANTS, tenant, APPS, id, GRANTS, TAKE] => Some(Route::ChangeGrant {
+            app: app_named(id)?,
+            gives: false,
+            tenant: Some(tenant_named(tenant)?),
         }),
         [APPS, id, RECORDS, record_segment, action_segment] => move_route(id, record_segment, action_segment),
         [KERNEL, AUTHORIZE] => Some(Route::Authorize),

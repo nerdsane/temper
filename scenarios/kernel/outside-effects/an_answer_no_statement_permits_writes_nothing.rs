@@ -66,6 +66,7 @@ type Node = MachineFrom<OnlyPaying>;
 
 fn paying(record: &str, key: &str) -> Result<Vec<u8>, String> {
     let request = MoveRequest {
+        set: name("Payment"),
         action: name(PAYS),
         record: OpaqueId::new(record.to_owned()),
         input: vec![],

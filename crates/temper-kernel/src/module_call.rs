@@ -280,6 +280,8 @@ pub(crate) fn read_modules(reader: &mut Reader<'_>) -> Result<(Vec<AskedModule>,
 #[derive(Clone, Debug)]
 pub(crate) struct WaitingCall {
     pub(crate) asked: AskedModule,
+    /// The record type of the record the asking move moved, whose action each path is (S-IR-05).
+    pub(crate) set: Name,
     pub(crate) module: Name,
     pub(crate) input: Value,
     pub(crate) paths: OutcomePaths,
@@ -316,13 +318,16 @@ impl CallsSoFar {
 
     /// Folds in what one commit, at this time, asks and journals.
     pub(crate) fn fold(&mut self, commit: &CommitRecord, time: u64) {
-        let asker = (&commit.principal, commit.trace_context.as_slice());
-        self.asked_now(
-            &commit.asked_modules,
-            &commit.follow_ons,
-            asker,
-            (commit.position, time),
-        );
+        // A move writes its own record first, so what asks a call wrote one.
+        if let Some(own) = commit.written.first() {
+            let asker = (&commit.principal, commit.trace_context.as_slice(), &own.record);
+            self.asked_now(
+                &commit.asked_modules,
+                &commit.follow_ons,
+                asker,
+                (commit.position, time),
+            );
+        }
         self.journal(&commit.module_journal, time);
     }
 
@@ -341,7 +346,7 @@ impl CallsSoFar {
         &mut self,
         asked: &[AskedModule],
         follow_ons: &[Planned<Value>],
-        (principal, trace_context): (&Principal, &[u8]),
+        (principal, trace_context, set): (&Principal, &[u8], &Name),
         (position, time): (u64, u64),
     ) {
         let calls = follow_ons.iter().filter_map(|one| match one {
@@ -354,11 +359,13 @@ impl CallsSoFar {
             | Planned::OutsideCall { .. }
             | Planned::Grant { .. }
             | Planned::GiveUp { .. }
-            | Planned::Make { .. } => None,
+            | Planned::Make { .. }
+            | Planned::MakeMinted { .. } => None,
         });
         for (asked, (module, input, paths)) in asked.iter().zip(calls) {
             self.waiting.push(WaitingCall {
                 asked: asked.clone(),
+                set: set.clone(),
                 module: module.clone(),
                 input: input.clone(),
                 paths: paths.clone(),

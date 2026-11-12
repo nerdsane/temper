@@ -5,7 +5,7 @@ diff --git a/crates/temper-quint-parser/src/parser.rs b/crates/temper-quint-pars
 index 66440364a..b7537ee8f 100644
 --- a/crates/temper-quint-parser/src/parser.rs
 +++ b/crates/temper-quint-parser/src/parser.rs
-@@ -1156,8 +1156,9 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
+@@ -1156,7 +1156,8 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
          if !self.accept(TokenKind::From) {
              return Ok(None);
          }
@@ -16,4 +16,3 @@ index 66440364a..b7537ee8f 100644
 +        Ok(None)
      }
  
-     /// `.x`, `.*` or `as n`, if any.

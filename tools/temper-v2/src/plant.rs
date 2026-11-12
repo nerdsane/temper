@@ -1,15 +1,3 @@
-//! `temper-v2 plant <ID|all>`: would the checks notice?
-//!
-//! `plants/<ID>/<name>.patch` is a bug, with a header line `check: <name>` above the diff naming the
-//! check that must catch it: a script in `checks/`, or else a dst scenario. Each patch goes into a
-//! worktree kept for plants, reset first. A plant is caught only when the check passes on the clean
-//! tree, and with the patch in the whole workspace compiles and the check exits 1, which means an
-//! assertion failed. A patch that does not compile, that no compiler reads, or that edits the harness,
-//! the check itself or how the tree is built, catches nothing.
-//!
-//! Plants run side by side in slots, each with a worktree and a build directory of its own, kept
-//! between runs at one path so that a plant rebuilds only what it and the last one touched.
-
 use std::collections::{BTreeSet, HashMap};
 use std::env;
 use std::ffi::OsStr;
@@ -30,12 +18,9 @@ use crate::{
     run_in_box, state_dir, structure, toml, tree_hash,
 };
 
-/// A plant is a bug in the code, never a change to what judges it.
 const NOT_A_PLANT: [&str; 6] = ["checks/", "tools/", "plants/", "promises/", ".claude/", "AGENTS.md"];
-/// A scenario can't be planted either: that would change the check, not the code it runs.
 const SCENARIO_ITSELF: [&str; 2] = ["scenarios/", "crates/temper-scenarios/"];
 
-/// How many plants run at once: a build here takes about two cores and a scenario's first seeds four.
 pub fn slots() -> usize {
     thread::available_parallelism().map_or(1, |n| (n.get() / 4).max(1))
 }
@@ -45,15 +30,10 @@ pub struct Plant {
     pub name: String,
     pub file: String,
     pub check: String,
-    /// The suite invariant that must catch it, from a header line `invariant: <name>`: it is caught only when that
-    /// invariant is the one that broke.
     pub invariant: Option<String>,
-    /// Who wrote it, from a header line `by: <stream>`, which a plant against a suite invariant must have: the
-    /// ledger refuses one whose author is that invariant's owner.
     pub by: Option<String>,
 }
 
-/// `plants/<ID>/<name>.patch` as its ID and name, for any other file under `plants/`, nothing.
 fn plant_path(file: &str) -> Option<(&str, &str)> {
     let parts: Vec<&str> = file.split('/').collect();
     let ["plants", id, patch] = parts[..] else { return None };
@@ -61,13 +41,11 @@ fn plant_path(file: &str) -> Option<(&str, &str)> {
     (is_plain_name(id) && is_plain_name(name)).then_some((id, name))
 }
 
-/// What sits under `plants/` and would never run. C-07: a check that is skipped counts as failed.
 pub fn strays(root: &Path, tree: &Tree) -> Vec<String> {
     let files = tree.files(root, "plants").into_iter();
     files.filter(|file| plant_path(file).is_none()).collect()
 }
 
-/// The plants in a tree. A patch with no header has an empty check, which the ledger refuses.
 pub fn load(root: &Path, tree: &Tree) -> Vec<Plant> {
     let mut plants = Vec::new();
     for file in tree.files(root, "plants") {
@@ -90,7 +68,6 @@ pub fn load(root: &Path, tree: &Tree) -> Vec<Plant> {
     plants
 }
 
-/// The last verdict of one plant at one commit.
 pub struct PlantLine {
     pub key: String,
     pub check: String,
@@ -108,23 +85,15 @@ impl PlantLine {
     }
 }
 
-/// A worktree and the build directory its plants share.
 struct Bench {
     worktree: PathBuf,
     target: PathBuf,
     seeds: String,
-    /// How many seeds a run must have repeated to answer for a scenario here: the sample `checks/60-dst` asks
-    /// for at this commit, or the seeds it runs twice.
     twice_first: Option<u64>,
 }
 
 impl Bench {
-    /// The slot's worktree at this commit, in this tree's own git directory, so it goes when the tree
-    /// does. It stays at one path between runs, since a crate's build is keyed by where it lies, and
-    /// a new path would rebuild every crate of ours.
     fn new(root: &Path, slot: usize, head: &str) -> Result<Bench> {
-        // Beside the tree's own build output, never in it: cargo would take a plant's build as fresh.
-        // One directory per tree, or every agent's plants wait on every other's.
         let (_, build_output) = structure::members(root)?;
         let git_dir = git(root, &["rev-parse", "--absolute-git-dir"])?;
         let worktree = Path::new(&git_dir).join(format!("plant-worktree-{slot}"));
@@ -142,13 +111,10 @@ impl Bench {
             worktree,
             target: build_output.join("plants").join(slot.to_string()),
             seeds: seeds.trim().to_string(),
-            // What a commit's 60-dst repeats, its sample or its seed count (decision 115). The continuous machine's
-            // run of every seed at this commit repeats as many, and is what answers for a scenario here.
             twice_first: twice_first_in(&script).or_else(|| seeds_in(&script)),
         })
     }
 
-    /// A program in the worktree, with a clean environment, building into the plants' directory.
     fn command(&self, program: impl AsRef<OsStr>) -> Command {
         let mut command = Command::new(program);
         clean_env(&mut command)
@@ -164,7 +130,6 @@ impl Bench {
         self.worktree.join("checks").join(check).is_file()
     }
 
-    /// Runs a check in the worktree as it stands, and returns its exit code and output.
     fn run_check(&self, check: &str, stop_at_red: bool) -> Result<(i32, String)> {
         let mut command = if self.is_script(check) {
             self.command(self.worktree.join("checks").join(check))
@@ -174,10 +139,6 @@ impl Bench {
                 .args(["--seeds", &self.seeds, "--twice"]);
             dst
         };
-        // A plant is caught by the first seed that fails, and the rest would say nothing more. Those few
-        // seeds take two or three times as long at opt-level 0, and with a plant in, the scenarios build in
-        // a tenth of the CPU, since so little there depends on what changed. Dependencies stay at their own
-        // level, and debug assertions and overflow checks stay on.
         if stop_at_red {
             command.env(STOP_AT_RED, "1");
             if !self.is_script(check) {
@@ -199,9 +160,6 @@ impl Bench {
         Ok(())
     }
 
-    /// The check must pass without the plant, or failing with it proves nothing. What `dst` found at
-    /// this commit, on all its seeds, each repeated or as many as `checks/60-dst` asks, answers for a
-    /// scenario, so no scenario need run clean twice.
     fn passes_clean(&self, check: &str, results: &[DstLine]) -> Result<bool> {
         let seeds_needed = self.seeds.parse().unwrap_or(u64::MAX);
         let repeated = |l: &DstLine| l.repeated_enough(self.twice_first);
@@ -215,7 +173,6 @@ impl Bench {
         Ok(code == 0)
     }
 
-    /// What the patch as applied really changed.
     fn changed(&self) -> Result<Vec<String>> {
         git(&self.worktree, &["add", "--all"])?;
         git_paths(
@@ -224,7 +181,6 @@ impl Bench {
         )
     }
 
-    /// Why the patch as applied can't be a plant, judged by what it really changed.
     fn refused(&self, check: &str, changed: &[String]) -> Result<Option<String>> {
         if changed.is_empty() {
             return Ok(Some("the patch changes nothing".to_string()));
@@ -249,8 +205,6 @@ impl Bench {
         Ok(None)
     }
 
-    /// In the root manifest a plant may lower a lint, and that is all: anything else there can swap
-    /// the program that judges it, or drop a crate from what is checked.
     fn root_manifest_refused(&self) -> Result<Option<String>> {
         let entries = |text: &str| -> Result<Vec<(String, String)>> {
             let found = toml::entries(text).map_err(|e| format!("Cargo.toml: {e}"))?;
@@ -268,8 +222,6 @@ impl Bench {
         Ok(None)
     }
 
-    /// With the lock settled, the whole workspace must compile. A bug nothing compiles is no bug, so
-    /// every file the patch changes under `crates/`, its manifests aside, must be one the compiler read.
     fn compiles(&self, changed: &[String]) -> Result<Option<String>> {
         let tree = self.worktree.canonicalize().map_err(|e| e.to_string())?;
         let reads = match structure::compiler_reads(self.command("cargo"), &tree) {
@@ -285,8 +237,6 @@ impl Bench {
         Ok(unread.map(|path| format!("no compiler reads {path}, so it catches nothing")))
     }
 
-    /// A patch names no versions, since every push that changes the lock would break it: cargo
-    /// settles the lock here, from what is already fetched.
     fn settles(&self) -> Result<Option<String>> {
         let settled = self
             .command("cargo")
@@ -299,7 +249,6 @@ impl Bench {
         Ok(None)
     }
 
-    /// Returns the verdict word and a line saying why. `clean` says which checks pass without a plant.
     fn try_plant(&self, plant: &Plant, clean: &HashMap<String, bool>) -> Result<(&'static str, String)> {
         if !is_plain_name(&plant.check) {
             return Ok((
@@ -342,10 +291,6 @@ impl Bench {
     }
 }
 
-/// The verdict of a run with a plant in: caught when an assertion failed (exit 1), and, for a plant filed against a
-/// suite invariant, only when that invariant is the one that broke, as the storm names a failure:
-/// `<invariant> (<covers>) broke: <what>`. Another invariant's break, or a judge of the simulator's own, is a miss of
-/// the one the plant names.
 pub fn judged(check: &str, invariant: Option<&str>, code: i32, text: &str) -> (&'static str, String) {
     let lines: Vec<&str> = text.lines().filter(|l| !l.ends_with(": ok")).collect();
     let detail = lines.join(" | ");
@@ -361,10 +306,6 @@ pub fn judged(check: &str, invariant: Option<&str>, code: i32, text: &str) -> (&
     }
 }
 
-/// This line is the check's own failed seed, as `temper-v2 dst` prints it (`<check> seed <n> trace <hash> FAILED:
-/// <what failed>`), and what failed begins with this invariant's break, after the storm's `transition <n>: ` if it has
-/// one: its name, ` (`, its covers, and `) broke: `. A break named later on the line, in another's words, or on a seed
-/// that crashed, is not one.
 fn broke(line: &str, check: &str, invariant: &str) -> bool {
     let Some(rest) = line.strip_prefix(&format!("{check} seed ")) else {
         return false;
@@ -390,11 +331,8 @@ fn broke(line: &str, check: &str, invariant: &str) -> bool {
     covers.find(") broke: ").is_some_and(|end| !covers[..end].contains('('))
 }
 
-/// One case of the plant runner's rules: what it is, the plant's check and invariant, the run's exit code and output, and
-/// the verdict it must get.
 type Case<'a> = (&'a str, &'a str, Option<&'a str>, i32, &'a str, &'a str);
 
-/// The plant runner's own rules, on lines a run could print: what `plant all` counts as caught and what it refuses.
 pub fn judged_cases() -> (usize, Vec<String>) {
     let failed = "a_storm_holds_every_invariant seed 3 trace h FAILED: transition 41: one_holder_at_a_position (S-LOG-01) broke: two";
     let storm = "a_storm_holds_every_invariant";
@@ -541,7 +479,6 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
         return Ok(target == "all" && strays.is_empty());
     }
 
-    // One run of plants at a time in a tree: its slots are kept at fixed paths.
     let (_, build_output) = structure::members(&root)?;
     fs::create_dir_all(build_output.join("plants")).map_err(|e| e.to_string())?;
     let lock = fs::File::create(build_output.join("plants").join("lock")).map_err(|e| e.to_string())?;
@@ -556,8 +493,6 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
         .lines()
         .filter_map(DstLine::parse)
         .collect();
-    // Each check once, before any patch goes in, and every plant with that check reads the one answer.
-    // What already passed at this commit, in this very gate, needs no second run.
     let passed = passed_at(&state, &head);
     let mut clean = HashMap::new();
     let checks: BTreeSet<&str> = chosen

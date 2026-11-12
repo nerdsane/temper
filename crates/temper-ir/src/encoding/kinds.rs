@@ -959,43 +959,40 @@ impl Canonical for Verifier {
     }
 }
 
-impl Parts4 for Route {
-    type A = Name;
-    type B = Text;
-    type C = Verifier;
-    type D = Name;
-    //@ open spec fn a(&self) -> Name { self.name }
-    //@ open spec fn b(&self) -> Text { self.path }
-    //@ open spec fn c(&self) -> Verifier { self.verifier }
-    //@ open spec fn d(&self) -> Name { self.action }
-
-    fn parts(&self) -> (&Name, &Text, &Verifier, &Name) {
-        (&self.name, &self.path, &self.verifier, &self.action)
-    }
-
-    fn of(a: Name, b: Text, c: Verifier, d: Name) -> Self {
-        Self {
-            name: a,
-            path: b,
-            verifier: c,
-            action: d,
-        }
-    }
-}
-
 impl Canonical for Route {
-    //@ open spec fn encoded(&self) -> Seq<u8> { fields4(self.name, self.path, self.verifier, self.action) }
+    //@ open spec fn encoded(&self) -> Seq<u8> { fields5(self.name, self.path, self.verifier, self.record, self.action) }
     //@ open spec fn is_value(&self, levels: nat) -> bool {
-    //@     levels > 1 && self.name.is_value((levels - 2) as nat) && self.path.is_value((levels - 2) as nat) && self.verifier.is_value((levels - 2) as nat) && self.action.is_value((levels - 2) as nat)
+    //@     levels > 1 && self.name.is_value((levels - 2) as nat) && self.path.is_value((levels - 2) as nat) && self.verifier.is_value((levels - 2) as nat) && self.record.is_value((levels - 2) as nat) && self.action.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) && self.path.same_as(&other.path) && self.verifier.same_as(&other.verifier) && self.action.same_as(&other.action) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) && self.path.same_as(&other.path) && self.verifier.same_as(&other.verifier) && self.record.same_as(&other.record) && self.action.same_as(&other.action) }
 
-    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
-        write_parts4(self, out, spent(depth.deeper())?.child())
+    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
+        let below = spent(depth.deeper())?;
+        write5(
+            &self.name,
+            &self.path,
+            &self.verifier,
+            &self.record,
+            &self.action,
+            out,
+            below.child(),
+        )
     }
 
-    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
-        read_parts4(input, at, spent(depth.deeper())?.child())
+    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
+        let below = spent(depth.deeper())?;
+        let ((got_name, got_path, got_verifier, got_record, got_action), next) =
+            read5::<Name, Text, Verifier, Name, Name>(input, at, below.child())?;
+        Ok((
+            Route {
+                name: got_name,
+                path: got_path,
+                verifier: got_verifier,
+                record: got_record,
+                action: got_action,
+            },
+            next,
+        ))
     }
 }
 
@@ -1990,7 +1987,7 @@ impl Canonical for FollowOn {
     //@ open spec fn encoded(&self) -> Seq<u8> {
     //@     match *self {
     //@         FollowOn::Intent { action, on, input } => seq![0u8] + fields3(action, on, input),
-    //@         FollowOn::Message { action, to, input, paths } => seq![1u8] + fields4(action, to, input, paths),
+    //@         FollowOn::Message { record, action, to, input, paths } => seq![1u8] + fields5(record, action, to, input, paths),
     //@         FollowOn::ToOtherApp(p0) => seq![2u8] + fields1(p0),
     //@         FollowOn::ArmTimer { timer, input } => seq![3u8] + fields2(timer, input),
     //@         FollowOn::CancelTimer { timer } => seq![4u8] + fields1(timer),
@@ -2005,7 +2002,7 @@ impl Canonical for FollowOn {
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 0 && match *self {
     //@         FollowOn::Intent { action, on, input } => levels > 1 && action.is_value((levels - 2) as nat) && on.is_value((levels - 2) as nat) && input.is_value((levels - 2) as nat),
-    //@         FollowOn::Message { action, to, input, paths } => levels > 1 && action.is_value((levels - 2) as nat) && to.is_value((levels - 2) as nat) && input.is_value((levels - 2) as nat) && paths.is_value((levels - 2) as nat),
+    //@         FollowOn::Message { record, action, to, input, paths } => levels > 1 && record.is_value((levels - 2) as nat) && action.is_value((levels - 2) as nat) && to.is_value((levels - 2) as nat) && input.is_value((levels - 2) as nat) && paths.is_value((levels - 2) as nat),
     //@         FollowOn::ToOtherApp(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
     //@         FollowOn::ArmTimer { timer, input } => levels > 1 && timer.is_value((levels - 2) as nat) && input.is_value((levels - 2) as nat),
     //@         FollowOn::CancelTimer { timer } => levels > 0 && timer.is_value((levels - 1) as nat),
@@ -2020,7 +2017,7 @@ impl Canonical for FollowOn {
     //@ open spec fn same_as(&self, other: &Self) -> bool {
     //@     match (*self, *other) {
     //@         (FollowOn::Intent { action, on, input }, FollowOn::Intent { action: action_b, on: on_b, input: input_b }) => action.same_as(&action_b) && on.same_as(&on_b) && input.same_as(&input_b),
-    //@         (FollowOn::Message { action, to, input, paths }, FollowOn::Message { action: action_b, to: to_b, input: input_b, paths: paths_b }) => action.same_as(&action_b) && to.same_as(&to_b) && input.same_as(&input_b) && paths.same_as(&paths_b),
+    //@         (FollowOn::Message { record, action, to, input, paths }, FollowOn::Message { record: record_b, action: action_b, to: to_b, input: input_b, paths: paths_b }) => record.same_as(&record_b) && action.same_as(&action_b) && to.same_as(&to_b) && input.same_as(&input_b) && paths.same_as(&paths_b),
     //@         (FollowOn::ToOtherApp(p0), FollowOn::ToOtherApp(p0_b)) => p0.same_as(&p0_b),
     //@         (FollowOn::ArmTimer { timer, input }, FollowOn::ArmTimer { timer: timer_b, input: input_b }) => timer.same_as(&timer_b) && input.same_as(&input_b),
     //@         (FollowOn::CancelTimer { timer }, FollowOn::CancelTimer { timer: timer_b }) => timer.same_as(&timer_b),
@@ -2042,13 +2039,14 @@ impl Canonical for FollowOn {
                 write3(action, on, input, out, below.child())?;
             }
             FollowOn::Message {
+                record,
                 action,
                 to,
                 input,
                 paths,
             } => {
                 out.push(b'\x01');
-                write4(action, to, input, paths, out, below.child())?;
+                write5(record, action, to, input, paths, out, below.child())?;
             }
             FollowOn::ToOtherApp(p0) => {
                 out.push(b'\x02');
@@ -2127,11 +2125,12 @@ impl Canonical for FollowOn {
                 ))
             }
             b'\x01' => {
-                let ((got_action, got_to, got_input, got_paths), next) =
-                    read4::<Name, Expr, SortedMap<Name, Expr>, OutcomePaths>(input, n0, below.child())?;
+                let ((got_record, got_action, got_to, got_input, got_paths), next) =
+                    read5::<Name, Name, Expr, SortedMap<Name, Expr>, OutcomePaths>(input, n0, below.child())?;
                 //@ proof { lemma_subrange_join(input@, at as int, n0 as int, next as int); }
                 Ok((
                     FollowOn::Message {
+                        record: got_record,
                         action: got_action,
                         to: got_to,
                         input: got_input,
@@ -2214,7 +2213,8 @@ impl Canonical for FollowOn {
                 Ok((FollowOn::Grant(got_p0), next))
             }
             b'\x08' => {
-                let ((got_record, got_id, got_action), n1) = read3::<Name, Expr, Name>(input, n0, below.child())?;
+                let ((got_record, got_id, got_action), n1) =
+                    read3::<Name, Option<Expr>, Name>(input, n0, below.child())?;
                 let ((got_input, got_paths, got_if_missing), next) =
                     read3::<SortedMap<Name, Expr>, OutcomePaths, bool>(input, n1, below.child())?;
                 //@ proof {
@@ -3429,9 +3429,9 @@ impl Tag for Context {
 
     fn tag(self) -> u8 {
         match self {
-            Self::Now => 0,
-            Self::Principal => 1,
-            Self::ActingFor => 2,
+            Self::Now => b'\x00',
+            Self::Principal => b'\x01',
+            Self::ActingFor => b'\x02',
         }
     }
 }
@@ -3451,13 +3451,13 @@ impl Tag for CalendarPart {
 
     fn tag(self) -> u8 {
         match self {
-            Self::Year => 0,
-            Self::Month => 1,
-            Self::Day => 2,
-            Self::Hour => 3,
-            Self::Minute => 4,
-            Self::Second => 5,
-            Self::Weekday => 6,
+            Self::Year => b'\x00',
+            Self::Month => b'\x01',
+            Self::Day => b'\x02',
+            Self::Hour => b'\x03',
+            Self::Minute => b'\x04',
+            Self::Second => b'\x05',
+            Self::Weekday => b'\x06',
         }
     }
 }
@@ -3485,12 +3485,12 @@ impl Tag for AppPart {
 
     fn tag(self) -> u8 {
         match self {
-            Self::Grants => 0,
-            Self::EventStream => 1,
-            Self::PendingWork => 2,
-            Self::VaultKeys => 3,
-            Self::Status => 4,
-            Self::Commits => 5,
+            Self::Grants => b'\x00',
+            Self::EventStream => b'\x01',
+            Self::PendingWork => b'\x02',
+            Self::VaultKeys => b'\x03',
+            Self::Status => b'\x04',
+            Self::Commits => b'\x05',
         }
     }
 }
@@ -3517,18 +3517,18 @@ impl Tag for AppChange {
 
     fn tag(self) -> u8 {
         match self {
-            Self::Propose => 0,
-            Self::Deploy => 1,
-            Self::GiveGrant => 2,
-            Self::TakeGrant => 3,
-            Self::ReadProposals => 4,
-            Self::SetApprover => 5,
-            Self::SetEnvelope => 6,
-            Self::SetStandingPolicy => 7,
-            Self::Hold => 8,
-            Self::Rename => 9,
-            Self::Delete => 10,
-            Self::WriteVaultKey => 11,
+            Self::Propose => b'\x00',
+            Self::Deploy => b'\x01',
+            Self::GiveGrant => b'\x02',
+            Self::TakeGrant => b'\x03',
+            Self::ReadProposals => b'\x04',
+            Self::SetApprover => b'\x05',
+            Self::SetEnvelope => b'\x06',
+            Self::SetStandingPolicy => b'\x07',
+            Self::Hold => b'\x08',
+            Self::Rename => b'\x09',
+            Self::Delete => b'\x0a',
+            Self::WriteVaultKey => b'\x0b',
         }
     }
 }
@@ -3561,14 +3561,14 @@ impl Tag for UnaryOp {
 
     fn tag(self) -> u8 {
         match self {
-            Self::Not => 0,
-            Self::Negate => 1,
-            Self::Size => 2,
-            Self::Length => 3,
-            Self::Head => 4,
-            Self::Tail => 5,
-            Self::Keys => 6,
-            Self::PersonOf => 7,
+            Self::Not => b'\x00',
+            Self::Negate => b'\x01',
+            Self::Size => b'\x02',
+            Self::Length => b'\x03',
+            Self::Head => b'\x04',
+            Self::Tail => b'\x05',
+            Self::Keys => b'\x06',
+            Self::PersonOf => b'\x07',
         }
     }
 }
@@ -3597,31 +3597,31 @@ impl Tag for BinaryOp {
 
     fn tag(self) -> u8 {
         match self {
-            Self::Implies => 0,
-            Self::Iff => 1,
-            Self::Equal => 2,
-            Self::NotEqual => 3,
-            Self::Add => 4,
-            Self::Subtract => 5,
-            Self::Multiply => 6,
-            Self::Divide => 7,
-            Self::Remainder => 8,
-            Self::Less => 9,
-            Self::LessOrEqual => 10,
-            Self::Greater => 11,
-            Self::GreaterOrEqual => 12,
-            Self::TimePlus => 13,
-            Self::TimeBetween => 14,
-            Self::Contains => 15,
-            Self::Union => 16,
-            Self::Intersection => 17,
-            Self::Difference => 18,
-            Self::IsSubset => 19,
-            Self::Append => 20,
-            Self::Concat => 21,
-            Self::At => 22,
-            Self::Get => 23,
-            Self::ChildId => 24,
+            Self::Implies => b'\x00',
+            Self::Iff => b'\x01',
+            Self::Equal => b'\x02',
+            Self::NotEqual => b'\x03',
+            Self::Add => b'\x04',
+            Self::Subtract => b'\x05',
+            Self::Multiply => b'\x06',
+            Self::Divide => b'\x07',
+            Self::Remainder => b'\x08',
+            Self::Less => b'\x09',
+            Self::LessOrEqual => b'\x0a',
+            Self::Greater => b'\x0b',
+            Self::GreaterOrEqual => b'\x0c',
+            Self::TimePlus => b'\x0d',
+            Self::TimeBetween => b'\x0e',
+            Self::Contains => b'\x0f',
+            Self::Union => b'\x10',
+            Self::Intersection => b'\x11',
+            Self::Difference => b'\x12',
+            Self::IsSubset => b'\x13',
+            Self::Append => b'\x14',
+            Self::Concat => b'\x15',
+            Self::At => b'\x16',
+            Self::Get => b'\x17',
+            Self::ChildId => b'\x18',
         }
     }
 }
@@ -3667,10 +3667,10 @@ impl Tag for ManyOp {
 
     fn tag(self) -> u8 {
         match self {
-            Self::And => 0,
-            Self::Or => 1,
-            Self::MakeSet => 2,
-            Self::MakeList => 3,
+            Self::And => b'\x00',
+            Self::Or => b'\x01',
+            Self::MakeSet => b'\x02',
+            Self::MakeList => b'\x03',
         }
     }
 }
@@ -3690,10 +3690,10 @@ impl Tag for BindOp {
 
     fn tag(self) -> u8 {
         match self {
-            Self::ForAll => 0,
-            Self::Exists => 1,
-            Self::Filter => 2,
-            Self::Transform => 3,
+            Self::ForAll => b'\x00',
+            Self::Exists => b'\x01',
+            Self::Filter => b'\x02',
+            Self::Transform => b'\x03',
         }
     }
 }
@@ -3713,8 +3713,8 @@ impl Tag for Stamp {
 
     fn tag(self) -> u8 {
         match self {
-            Self::Created => 0,
-            Self::Updated => 1,
+            Self::Created => b'\x00',
+            Self::Updated => b'\x01',
         }
     }
 }
@@ -3734,11 +3734,11 @@ impl Tag for CallerKind {
 
     fn tag(self) -> u8 {
         match self {
-            Self::Person => 0,
-            Self::AgentForPerson => 1,
-            Self::App => 2,
-            Self::Platform => 3,
-            Self::Anonymous => 4,
+            Self::Person => b'\x00',
+            Self::AgentForPerson => b'\x01',
+            Self::App => b'\x02',
+            Self::Platform => b'\x03',
+            Self::Anonymous => b'\x04',
         }
     }
 }
@@ -3764,12 +3764,12 @@ impl Tag for Cause {
 
     fn tag(self) -> u8 {
         match self {
-            Self::Request => 0,
-            Self::TimerFire => 1,
-            Self::IntentDelivery => 2,
-            Self::Message => 3,
-            Self::ModuleAnswer => 4,
-            Self::EffectAnswer => 5,
+            Self::Request => b'\x00',
+            Self::TimerFire => b'\x01',
+            Self::IntentDelivery => b'\x02',
+            Self::Message => b'\x03',
+            Self::ModuleAnswer => b'\x04',
+            Self::EffectAnswer => b'\x05',
         }
     }
 }
@@ -3796,8 +3796,8 @@ impl Tag for Decision {
 
     fn tag(self) -> u8 {
         match self {
-            Self::Permit => 0,
-            Self::Forbid => 1,
+            Self::Permit => b'\x00',
+            Self::Forbid => b'\x01',
         }
     }
 }
@@ -3817,8 +3817,8 @@ impl Tag for Scheme {
 
     fn tag(self) -> u8 {
         match self {
-            Self::Http => 0,
-            Self::Https => 1,
+            Self::Http => b'\x00',
+            Self::Https => b'\x01',
         }
     }
 }
@@ -3838,7 +3838,7 @@ impl Tag for VerifierKind {
 
     fn tag(self) -> u8 {
         match self {
-            Self::RequestSignature => 0,
+            Self::RequestSignature => b'\x00',
         }
     }
 }
@@ -3858,8 +3858,8 @@ impl Tag for StreamDecoder {
 
     fn tag(self) -> u8 {
         match self {
-            Self::TextDeltasInServerSentEvents => 0,
-            Self::TextDeltasInNewlineDelimitedJson => 1,
+            Self::TextDeltasInServerSentEvents => b'\x00',
+            Self::TextDeltasInNewlineDelimitedJson => b'\x01',
         }
     }
 }

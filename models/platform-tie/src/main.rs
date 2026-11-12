@@ -112,7 +112,7 @@ fn platform() -> Principal {
     Principal::verified(CallerKind::Platform, OpaqueId::new("platform".to_owned()), None)
 }
 
-/// A person, as the door verifies one under a tenant's binding that signs people in: who makes an app and writes a vault.
+/// A person, as the door verifies one under a tenant's binding that signs people in: who makes an app.
 fn a_person() -> Principal {
     Principal::verified(CallerKind::Person, OpaqueId::new("person-1".to_owned()), None)
 }
@@ -436,7 +436,8 @@ fn step_both(m: &Platform, s: &State, step: Step, real: &mut Real, reached: &mut
             reached.first_records += usize::from(wrote);
             reached.later_boots += usize::from(s.first_start_records > 0);
         }
-        // A person writes the tenant's vault key against the version the model's write read.
+        // A person's write of the tenant's vault key against the version the model's write read. Its app's control actor
+        // decides it, and the platform carries it here (C1, decision 191 (p)), so the tenant's log takes it from the platform.
         Step::VaultWrite { tenant, read }
             if read <= s.tenants[tenant as usize].vault_version && s.tenants[tenant as usize].vault_writes < m.size.vault_writes =>
         {
@@ -447,7 +448,7 @@ fn step_both(m: &Platform, s: &State, step: Step, real: &mut Real, reached: &mut
                 (field::HANDLE.to_owned(), text(HANDLE)),
                 (field::EXPECTED.to_owned(), number(t.versions[read as usize])),
             ];
-            let request = asked(&mut real.key, PlatformAction::WriteVaultKey, input, a_person(), Some(&t.site));
+            let request = asked(&mut real.key, PlatformAction::WriteVaultKey, input, platform(), None);
             let (reply, wrote) = t.log.ask(&request).map_err(failed)?;
             sides(wrote_model, wrote)?;
             let now_at = t.versions[s.tenants[tenant as usize].vault_version as usize];

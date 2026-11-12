@@ -1,58 +1,3 @@
-//! `checks/43-one-way-out` (S-DOOR-01): inside the kernel only the egress crate holds an HTTP client,
-//! and every outbound connection the kernel makes goes through it.
-//!
-//! The script first runs the crate-graph check, which reads who links an HTTP client from the resolved
-//! graph, walks stopping at the pinned runtime, whose own bucket client and node transport the entry
-//! leaves out. A client written by hand links nothing, so this reads the rest from every file of every
-//! kernel crate, as tokens and string literals, comments left out:
-//!
-//! - `checks/crates.txt` lets one crate hold an HTTP client, the egress crate, and its client and the
-//!   network boundary it stands on are in the workspace;
-//! - that client is the only one: nothing the door links is in the file's `http-client` group, at any
-//!   depth, whatever a `uses` line lets it have, and no kernel file names one of them;
-//! - no kernel file but the boundary names a socket, and no kernel file but the boundary and the client
-//!   names a `net` path or the real network, the pinned runtime's `net` included, so nothing else can
-//!   open a connection, and no kernel file hands a connection to a program that opens one for it;
-//! - the way in is one file of the I/O crate, since the crate graph keeps `std::net` there and this entry
-//!   speaks only of connections out. It may say `std::net` and `TcpStream`, what a listener hands over,
-//!   and no other socket; a crate that serves calls it, and needs no `net` path to;
-//! - the real network does what it is asked: `open` hands the address and the deadline to `open_socket`, word
-//!   for word, and that dials once. It puts nothing on a connection: TLS is the client's, which every `https`
-//!   target gets on the connection that reached the address checked, through `guarded` and `guard_of`, held word
-//!   for word with `connect`, so the simulator runs it too (decision 143, item 12). No kernel file says
-//!   `dangerous`, the one word rustls has for replacing its check of a certificate;
-//! - the egress crate hands the boundary to no one, and hands the client on under no other path, so no
-//!   other crate can get the one from there and the rule for modules can follow the other;
-//! - the client has one parse, one connect check and one place that dials. A request needs a target,
-//!   and a target's fields are private to its own module, so the compiler holds the rest of the kernel
-//!   to that module. That module, `connect`, `check_address` and `is_same_place` are held word for word in
-//!   `checks/one-way-out/held.rs`, so no guard or refusal in them can come to run only sometimes, for an
-//!   operator's endpoint say, or refuse less, without that file changing too. Sending goes through `connect`;
-//! - the client offers `on_this_host`, `over` and `send` and nothing else, so no caller gets a connection
-//!   to write its own HTTP on;
-//! - the module host names none of the client and none of what gives a guest the network, and no crate it
-//!   links but the door and what lies below the door names the client, so no wrapper hides it there;
-//! - no name or string in a kernel crate, its manifest included, says adapter or names a service, a
-//!   host or a URL with a host in it, since an endpoint comes from a bundle or from the operator.
-//!
-//! A name can't say which `execute` a call reaches, so three rules are the compiler's. Clippy resolves each
-//! call, whatever it is imported as, under the settings in `checks/one-way-out/`: no kernel crate calls
-//! the runtime's bucket client, since the bytes it keeps in a bucket are door traffic; no kernel file but
-//! the boundary dials a `TcpStream`, however the way in hands that on, and finding the boundary's own dial
-//! shows the rule still resolves to something; and the module host never calls the client. This reads the
-//! bucket client's source too, so a new way to call it can't go unnamed. A node's start must build a
-//! `Bucket`, and `Bucket::new` takes the SDK's own config, whose name no kernel crate may say and whose
-//! crate no kernel crate may link, so no real start can do that yet: settling that is not this file's to do.
-//!
-//! What this can't see: a service missing from the list below, code for a service under a name that
-//! says nothing of it, a URL built from pieces, and a program's name not spaced off from the words around
-//! it, as in `$(curl`. It holds the parse and the connect check as words, so
-//! it can't say those words are right, and nothing here has run them: that waits for a scenario of the
-//! door's, which needs a simulated network no scenario has yet. Rules about a crate not built yet start to
-//! bite when it joins the workspace.
-//!
-//! The script builds this file alone, as a program (see `reading.rs`).
-
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::Path;
@@ -70,15 +15,10 @@ const IO: &str = "temper-io";
 const MODULE_HOST: &str = "temper-wasm";
 const DOOR_ROOT: &str = "crates/temper-egress/src/lib.rs";
 const IO_ROOT: &str = "crates/temper-io/src/lib.rs";
-/// The kernel's one HTTP client.
 const CLIENT: &str = "crates/temper-egress/src/client.rs";
-/// The kernel's one opening onto the network.
 const BOUNDARY: &str = "crates/temper-io/src/net.rs";
-/// The one file that takes connections.
 const WAY_IN: &str = "crates/temper-io/src/listen.rs";
-/// What a listener hands over, the one socket the way in may name.
 const ACCEPTED: &str = "TcpStream";
-/// What opens a connection, whichever library it comes from.
 const SOCKETS: [&str; 9] = [
     "TcpSocket",
     "TcpStream",
@@ -90,29 +30,17 @@ const SOCKETS: [&str; 9] = [
     "socket2",
     "to_socket_addrs",
 ];
-/// What the boundary keeps to itself and the client: the real network.
 const REAL_NETWORK: &str = "OsNetwork";
-/// All the real network's `open` says: it dials the address it was given, within the deadline it was given.
 const REAL_OPEN: &str = "{ Box :: pin ( ready ( open_socket ( address , within ) ) ) }";
-/// How rustls names what replaces its check of a server's certificate, which no kernel file may say.
 const UNCHECKED: &str = "dangerous";
-/// The client's TLS stream, the one type in the file besides Client with a `send`, and all that `send` may say.
 const TLS_STREAM: &str = "Guarded";
 const TLS_SEND: &str = "{ Box :: pin ( self . sealed ( bytes , within ) ) }";
-/// The names a `TcpStream` dials by. The boundary says one of them, once, and in `open_socket`.
 const DIALS: [&str; 2] = ["connect", "connect_timeout"];
-/// How the compiler names those, which it refuses everywhere but the boundary.
 const DIAL_CALL: &str = "TcpStream::connect";
-/// What is the client under any path, which the module host may not name.
 const CLIENT_ITSELF: [&str; 2] = ["Client", "on_this_host"];
-/// What gives a guest the network, around the door, by the words the module host would say it in.
 const NETWORK_FOR_GUESTS: [&str; 3] = ["WasiCtxBuilder", "inherit_network", "wasmtime_wasi"];
-/// The package those words come from.
 const NETWORK_FOR_GUESTS_PACKAGE: &str = "wasmtime-wasi";
-/// All the client offers, in this order once sorted. Anything else public could hand a caller what
-/// `connect` keeps to itself, as `connect` being public would.
 const CLIENT_FUNCTIONS: [&str; 3] = ["on_this_host", "over", "send"];
-/// The boundary's own names, which the egress crate may not hand on.
 const BOUNDARY_NAMES: [&str; 7] = [
     "CertificateRefused",
     "NetError",
@@ -122,33 +50,17 @@ const BOUNDARY_NAMES: [&str; 7] = [
     "Stream",
     "temper_io",
 ];
-/// The pinned runtime's bucket client.
 const BUCKET_CLIENT: &str = "vendor/temperd/crates/s3/src/lib.rs";
-/// Its public functions: one builds it, which a node's start needs, and one calls it, which the settings
-/// below refuse. Another would be a way to call it that they don't name.
 const BUCKET_FUNCTIONS: [&str; 2] = ["new", "execute"];
-/// Clippy's settings for every kernel crate, and for the module host.
 const KERNEL_SETTINGS: &str = "checks/one-way-out/kernel";
 const MODULE_SETTINGS: &str = "checks/one-way-out/modules";
-/// The one lint those settings turn on. It names a call as the compiler resolved it.
 const REFUSED_CALL: &str = "clippy::disallowed_methods";
-/// Programs that open a connection for whoever runs them.
 const NETWORK_PROGRAMS: [&str; 9] = ["curl", "ftp", "nc", "ncat", "scp", "socat", "ssh", "telnet", "wget"];
-/// The one parse and the one connect check, as they must read. Who changes them changes this too.
 const HELD: &str = "checks/one-way-out/held.rs";
-/// The module of the one parse, held whole.
 const HELD_MODULE: &str = "target";
-/// The one connect check and the TLS it puts on `https`, each function held whole. What each is made of says
-/// what it is only as a whole: a word found anywhere in one can't tell whether it always runs.
 const HELD_FUNCTIONS: [&str; 5] = ["connect", "check_address", "is_same_place", "guarded", "guard_of"];
-/// A request's fields. A path of its own would reach the wire past the parse.
 const REQUEST_FIELDS: [&str; 4] = ["method", "target", "headers", "body"];
-/// A word that says what the kernel has none of.
 const ADAPTERS: [&str; 2] = ["adapter", "adapters"];
-/// Services the kernel has no code for. Words differ and services are many, so this can only catch the
-/// ones it lists. A name in two words, such as `GitHub`, is read both ways. `executor` alone says something
-/// else too, so here it stands only in two words that say the service: its plugin, client and API, and the
-/// apps, tools, workflows and connections it keeps, in the plural too since that is how its paths say them.
 const SERVICES: [&str; 43] = [
     "anthropic",
     "atlassian",
@@ -194,14 +106,8 @@ const SERVICES: [&str; 43] = [
     "twilio",
     "zendesk",
 ];
-/// Services whose name alone says something else too, as `executor` does of what runs code, so of the name
-/// alone only a module says the service.
 const SERVICE_MODULES: [&str; 1] = ["executor"];
-/// How a host a string names ends.
 const TOP_LEVEL_DOMAINS: [&str; 9] = ["ai", "app", "cloud", "co", "com", "dev", "io", "net", "org"];
-/// The one file that writes OData's CSDL document, and the two names that document is written under. A reader compares
-/// them as text and no client dials them, so they are no endpoint (Sesh, decision 104). No other string, and no other
-/// file, may say that host.
 const ODATA_FILE: &str = "crates/temper-api/src/described.rs";
 const ODATA_NAMES: [&str; 2] = [
     "xmlns:edmx=\"http://docs.oasis-open.org/odata/ns/edmx\"",
@@ -242,7 +148,6 @@ fn check() -> Result<Vec<String>> {
             broken.extend(no_client_below_the_door(&graph, &clients));
             broken.extend(what_the_module_host_links(root, &kernel, &graph));
         }
-        // What is already broken may be why it did not resolve, and that is what to say.
         Err(error) if broken.is_empty() => return Err(error),
         Err(_) => {}
     }
@@ -261,7 +166,6 @@ fn check() -> Result<Vec<String>> {
     for (crates, settings, kept) in lints {
         match refused_calls(root, &crates, settings) {
             Ok(found) => broken.extend(kept(found)),
-            // What is already broken may be why it did not build, and that is what to say.
             Err(error) if broken.is_empty() => return Err(error),
             Err(_) => {}
         }
@@ -269,7 +173,6 @@ fn check() -> Result<Vec<String>> {
     Ok(broken)
 }
 
-/// One crate may hold an HTTP client, and it is the egress crate.
 fn one_holder(listed: &str) -> Vec<String> {
     let lines = listed.lines().map(|line| line.split_whitespace().collect::<Vec<_>>());
     let holders: Vec<String> = lines
@@ -284,7 +187,6 @@ fn one_holder(listed: &str) -> Vec<String> {
     )]
 }
 
-/// The outside crates that file calls an HTTP client.
 fn http_clients(listed: &str) -> Vec<String> {
     let lines = listed.lines().map(|line| line.split_whitespace().collect::<Vec<_>>());
     lines
@@ -293,7 +195,6 @@ fn http_clients(listed: &str) -> Vec<String> {
         .collect()
 }
 
-/// The rules that read each kernel file, and each kernel manifest.
 fn every_file_of(root: &Path, member: &Crate, clients: &[String]) -> Vec<String> {
     let mut broken = Vec::new();
     let manifest = member.dir.join("Cargo.toml");
@@ -324,8 +225,6 @@ fn every_file_of(root: &Path, member: &Crate, clients: &[String]) -> Vec<String>
     broken
 }
 
-/// rustls replaces its check of a server's certificate only through `dangerous`, so a kernel file that says it
-/// could turn TLS's check off for some call.
 fn no_unchecked_tls(tokens: &[String]) -> Vec<String> {
     let says = tokens
         .iter()
@@ -339,10 +238,6 @@ fn no_unchecked_tls(tokens: &[String]) -> Vec<String> {
     }
 }
 
-// ---- no second client ----
-
-/// `http` lets the door hold the kernel's one client, and that is the one in its own file. A crate from
-/// outside would skip the one parse and the one connect check, whichever file called it.
 fn names_no_other_client(tokens: &[String], clients: &[String]) -> Vec<String> {
     let named = clients
         .iter()
@@ -352,7 +247,6 @@ fn names_no_other_client(tokens: &[String], clients: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// The whole graph as cargo resolved it.
 fn resolved_graph(root: &Path) -> Result<Json> {
     let out = Command::new("cargo")
         .args(["metadata", "--locked", "--format-version", "1"])
@@ -369,8 +263,6 @@ fn resolved_graph(root: &Path) -> Result<Json> {
     Json::parse(&String::from_utf8_lossy(&out.stdout)).map_err(|e| format!("cargo metadata: {e}"))
 }
 
-/// A workspace crate and every package it links, at any depth. A dev dependency links only into tests,
-/// which do not land. A crate not in the workspace links nothing.
 fn linked_by(graph: &Json, name: &str) -> BTreeSet<String> {
     let names: HashMap<&str, &str> = graph
         .get("packages")
@@ -411,7 +303,6 @@ fn linked_by(graph: &Json, name: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// What the door links, for the same reason: a `uses` line may let it, and crate-graph stops at `http`.
 fn no_client_below_the_door(graph: &Json, clients: &[String]) -> Vec<String> {
     let linked = linked_by(graph, DOOR);
     let found = clients.iter().filter(|client| linked.contains(*client));
@@ -421,8 +312,6 @@ fn no_client_below_the_door(graph: &Json, clients: &[String]) -> Vec<String> {
         })
         .collect()
 }
-
-// ---- sockets and the boundary ----
 
 fn no_way_to_a_socket(file: &str, tokens: &[String]) -> Vec<String> {
     let mut found = BTreeSet::new();
@@ -442,7 +331,6 @@ fn no_way_to_a_socket(file: &str, tokens: &[String]) -> Vec<String> {
     found.into_iter().collect()
 }
 
-/// Every `net` a path goes through, or a `use` brings in. The way in may also say the standard library's.
 fn net_paths(tokens: &[String], is_way_in: bool) -> Vec<String> {
     let word = |i: usize| tokens.get(i).map_or("", String::as_str);
     let in_a_use = use_statements(tokens);
@@ -460,8 +348,6 @@ fn net_paths(tokens: &[String], is_way_in: bool) -> Vec<String> {
         } else {
             ""
         };
-        // `core`'s `net` is only address types. The pinned runtime's is its transport, and what a node
-        // needs to configure that, it has from the crate's root.
         if root != "core" && !(is_way_in && root == "std") {
             let how = if root.is_empty() {
                 "a `use` of net".to_string()
@@ -476,7 +362,6 @@ fn net_paths(tokens: &[String], is_way_in: bool) -> Vec<String> {
     found
 }
 
-/// Which tokens sit in a `use` statement.
 fn use_statements(tokens: &[String]) -> Vec<bool> {
     let mut marked = vec![false; tokens.len()];
     let mut inside = false;
@@ -487,8 +372,6 @@ fn use_statements(tokens: &[String]) -> Vec<bool> {
     marked
 }
 
-/// The paths under one crate's name, with `use` groups spread out. An empty one is that crate under
-/// another name, or handed to a macro, and `*` is all of it, `net` included.
 fn paths_under(tokens: &[String], crate_name: &str) -> Vec<String> {
     let as_std = |token: &String| {
         if token == crate_name {
@@ -503,7 +386,6 @@ fn paths_under(tokens: &[String], crate_name: &str) -> Vec<String> {
     std_uses(&renamed)
 }
 
-/// What brings in all of the I/O crate or a name for it, which the `net` rule could then not follow.
 fn no_way_to_the_boundary(member: &Crate, tokens: &[String]) -> Vec<String> {
     let mut found = BTreeSet::new();
     if member.name == IO {
@@ -526,8 +408,6 @@ fn no_way_to_the_boundary(member: &Crate, tokens: &[String]) -> Vec<String> {
     found.into_iter().collect()
 }
 
-/// A `pub use` or `pub type` of the boundary would let any crate reach it through the egress crate, and
-/// one of the client would put it at a path the rule for modules does not read.
 fn hands_on_nothing(tokens: &[String]) -> Vec<String> {
     let mut found = Vec::new();
     for (i, token) in tokens.iter().enumerate() {
@@ -549,7 +429,6 @@ fn hands_on_nothing(tokens: &[String]) -> Vec<String> {
     found
 }
 
-/// Every path to the client under the door's name, or that could hide one.
 fn paths_to_the_client(tokens: &[String]) -> Vec<String> {
     let mut found = Vec::new();
     for path in paths_under(tokens, "temper_egress") {
@@ -562,8 +441,6 @@ fn paths_to_the_client(tokens: &[String]) -> Vec<String> {
     found
 }
 
-/// Modules reach the outside by an effect descriptor or the door's one call function, never the client
-/// and never a network of their own.
 fn no_client_for_modules(tokens: &[String]) -> Vec<String> {
     let mut found = paths_to_the_client(tokens);
     for name in NETWORK_FOR_GUESTS {
@@ -583,9 +460,6 @@ fn no_client_for_modules(tokens: &[String]) -> Vec<String> {
     found
 }
 
-/// Clippy reads a call where it is written, so a function in another crate would hide the client from it.
-/// Only the module host's own links can do that, so none of them names the client but the door and what
-/// lies below it.
 fn what_the_module_host_links(root: &Path, kernel: &[&Crate], graph: &Json) -> Vec<String> {
     let mut found = Vec::new();
     let linked = linked_by(graph, MODULE_HOST);
@@ -609,7 +483,6 @@ fn what_the_module_host_links(root: &Path, kernel: &[&Crate], graph: &Json) -> V
     found
 }
 
-/// Every `Target` a request can hold is the one the client's target module makes.
 fn one_target_type(file: &str, tokens: &[String]) -> Vec<String> {
     let declares =
         |two: &&[String]| matches!(two[0].as_str(), "struct" | "enum" | "type" | "union") && two[1] == "Target";
@@ -622,9 +495,6 @@ fn one_target_type(file: &str, tokens: &[String]) -> Vec<String> {
     Vec::new()
 }
 
-// ---- no adapters, no service ----
-
-/// A name's words, in lower case, from `snake_case`, `kebab-case` and `CamelCase`.
 fn words_of(name: &str) -> Vec<String> {
     let mut words: Vec<String> = Vec::new();
     let mut previous_was_lower = false;
@@ -647,7 +517,6 @@ fn words_of(name: &str) -> Vec<String> {
     words
 }
 
-/// What a name says that the kernel has none of. Two words in a row are read as one as well.
 fn says_a_service(name: &str) -> Option<String> {
     let words = words_of(name);
     let pairs = words.windows(2).map(|pair| pair.concat());
@@ -655,7 +524,6 @@ fn says_a_service(name: &str) -> Option<String> {
     said.find(|word| ADAPTERS.contains(&word.as_str()) || SERVICES.contains(&word.as_str()))
 }
 
-/// A file as the rule for services and hosts reads it.
 fn without_odata_names(file: &str, source: &str) -> String {
     if file != ODATA_FILE {
         return source.to_string();
@@ -697,8 +565,6 @@ fn no_service(tokens: &[String], source: &str) -> Vec<String> {
     found.into_iter().collect()
 }
 
-/// The hosts a string names: what follows `://`, or a dotted word that ends like a host. A scheme with
-/// nothing after it, or a placeholder there, names none.
 fn hosts_in(text: &str) -> Vec<String> {
     let is_host_char = |c: char| c.is_ascii_alphanumeric() || c == '.' || c == '-';
     let mut hosts = Vec::new();
@@ -722,8 +588,6 @@ fn hosts_in(text: &str) -> Vec<String> {
 
 fn no_network_program(source: &str) -> Vec<String> {
     let literals = string_literals(source);
-    // A literal can be a whole command line, as what `sh -c` runs is, so each of its words is read. A path
-    // to a program names it too, as `/usr/bin/curl` does.
     let names_a_program = |word: &str| NETWORK_PROGRAMS.contains(&word.rsplit('/').next().unwrap_or_default());
     let named = literals
         .iter()
@@ -738,9 +602,6 @@ fn no_network_program(source: &str) -> Vec<String> {
         .collect()
 }
 
-// ---- the one client ----
-
-/// The tokens of a file that must exist.
 fn tokens_of(root: &Path, file: &str, broken: &mut Vec<String>) -> Vec<String> {
     match fs::read(root.join(file)) {
         Ok(bytes) => scan(&String::from_utf8_lossy(&bytes)).tokens,
@@ -800,8 +661,6 @@ fn declares_module(tokens: &[String], name: &str) -> bool {
         .any(|three| three[0] == "mod" && three[1] == name && three[2] == ";")
 }
 
-/// `connect` dials the address it checked, and puts TLS on every `https` connection itself. This holds the
-/// other side of that: the real network dials what it was given, from one place.
 fn the_real_network(tokens: &[String]) -> Vec<String> {
     let mut broken = Vec::new();
     let real = body_of(tokens, "for", REAL_NETWORK).unwrap_or_default();
@@ -829,9 +688,6 @@ fn the_real_network(tokens: &[String]) -> Vec<String> {
     broken
 }
 
-/// The client's one `send`, in its own impl, goes through `connect`. The one other `fn send` the file may hold is the TLS
-/// stream's, the `Stream` method of the connection `connect` already made, held to its words: it seals what it is given
-/// onto that connection (the lead's reading of decision 138, item 7). Any other is a second way to send.
 fn one_way_to_send(tokens: &[String]) -> Vec<String> {
     let mut broken = Vec::new();
     let client = body_of(tokens, "impl", "Client").unwrap_or_default();
@@ -852,8 +708,6 @@ fn one_way_to_send(tokens: &[String]) -> Vec<String> {
     broken
 }
 
-/// What `one_way_to_send` refuses, on files made up for it: a third `send`, and a TLS stream's `send` that says anything
-/// but what it is held to. The client's own shape passes.
 fn one_way_to_send_refuses() -> Vec<String> {
     let client = "impl Client { pub async fn send(&self) { self.connect().await; } }";
     let stream = |body: &str| {
@@ -885,7 +739,6 @@ fn one_way_to_send_refuses() -> Vec<String> {
     broken
 }
 
-/// Each function of this name: where its `fn` is, its header up to its body, and its body.
 fn function<'a>(tokens: &'a [String], name: &str) -> Vec<(usize, &'a [String], &'a [String])> {
     let mut found = Vec::new();
     for i in 0..tokens.len() {
@@ -919,14 +772,12 @@ fn closing_brace(tokens: &[String], open: usize) -> Option<usize> {
     None
 }
 
-/// The body of a `struct` or the like, by its name.
 fn body_of<'a>(tokens: &'a [String], keyword: &str, name: &str) -> Option<&'a [String]> {
     let at = tokens.windows(2).position(|two| two[0] == keyword && two[1] == name)?;
     let open = (at..tokens.len()).find(|&j| tokens[j] == "{")?;
     Some(&tokens[open..=closing_brace(tokens, open)?])
 }
 
-/// Do these tokens hold these words, spaced apart, in a row?
 fn holds(tokens: &[String], words: &str) -> bool {
     let words: Vec<&str> = words.split_whitespace().collect();
     tokens
@@ -934,12 +785,10 @@ fn holds(tokens: &[String], words: &str) -> bool {
         .any(|run| run.iter().zip(&words).all(|(token, word)| token == word))
 }
 
-/// Are these tokens these words, spaced apart, and nothing else?
 fn says(tokens: &[String], words: &str) -> bool {
     tokens.iter().map(String::as_str).eq(words.split_whitespace())
 }
 
-/// How many method calls of `name` these tokens hold, by either spelling.
 fn calls(tokens: &[String], name: &str) -> usize {
     let is_call = |three: &&[String]| matches!(three[0].as_str(), "." | "::") && three[1] == name && three[2] == "(";
     tokens.windows(3).filter(is_call).count()
@@ -968,7 +817,6 @@ fn one_door_in_the_client(tokens: &[String]) -> Vec<String> {
     broken
 }
 
-/// The names of the functions in these tokens that are public to anyone beyond their own module.
 fn public_functions(tokens: &[String]) -> Vec<&str> {
     let mut public = Vec::new();
     for at in (0..tokens.len()).filter(|&i| tokens[i] == "fn") {
@@ -992,7 +840,6 @@ fn public_functions(tokens: &[String]) -> Vec<&str> {
     public
 }
 
-/// The client's file without its target module, whose functions are the target's own.
 fn outside_the_target(tokens: &[String]) -> Vec<String> {
     let Some(at) = tokens.windows(2).position(|two| two[0] == "mod" && two[1] == "target") else {
         return tokens.to_vec();
@@ -1002,8 +849,6 @@ fn outside_the_target(tokens: &[String]) -> Vec<String> {
     [&tokens[..at], &tokens[close + 1..]].concat()
 }
 
-/// All a caller gets of the client, so `connect` and the network stay behind it. The compiler keeps
-/// private what is private, and only this file and what it holds can see that, so these read this file.
 fn what_the_client_offers(tokens: &[String]) -> Vec<String> {
     let mut broken = Vec::new();
     let outside = outside_the_target(tokens);
@@ -1039,8 +884,6 @@ fn what_the_client_offers(tokens: &[String]) -> Vec<String> {
     broken
 }
 
-/// A request goes where a parsed target says, and carries no other place. Which `Target` that is,
-/// `one_target_type` says.
 fn what_a_request_holds(tokens: &[String]) -> Vec<String> {
     let mut broken = Vec::new();
     let Some(body) = body_of(tokens, "struct", "Request") else {
@@ -1069,8 +912,6 @@ fn what_a_request_holds(tokens: &[String]) -> Vec<String> {
     broken
 }
 
-/// The one parse and the one connect check against what they are held to, so that a guard made conditional,
-/// a refusal narrowed or a step left out fails here. Only the code counts, not its comments.
 fn held_word_for_word(client: &[String], held: &[String]) -> Vec<String> {
     let whole = |tokens: &[String], name: &str| -> Option<Vec<String>> {
         match function(tokens, name).as_slice() {
@@ -1106,10 +947,6 @@ fn held_word_for_word(client: &[String], held: &[String]) -> Vec<String> {
     broken
 }
 
-// ---- what the compiler resolves ----
-
-/// The bucket client's source: its public functions are the ones the settings know, and its own client
-/// stays inside it.
 fn the_bucket_client(root: &Path) -> Vec<String> {
     let mut broken = Vec::new();
     let tokens = tokens_of(root, BUCKET_CLIENT, &mut broken);
@@ -1127,8 +964,6 @@ fn the_bucket_client(root: &Path) -> Vec<String> {
     broken
 }
 
-/// What clippy refused in every kernel crate, but for the boundary's own dial, which `the_real_network` holds.
-/// That it found that one shows it read the rule, so a rule that resolves to nothing can't pass.
 fn but_the_boundarys_dial(found: Vec<String>) -> Vec<String> {
     let is_the_dial = |line: &String| line.starts_with(BOUNDARY) && line.contains(DIAL_CALL);
     let (own, mut others): (Vec<String>, Vec<String>) = found.into_iter().partition(is_the_dial);
@@ -1140,10 +975,6 @@ fn but_the_boundarys_dial(found: Vec<String>) -> Vec<String> {
     others
 }
 
-/// Every call clippy refuses in these crates under these settings. The settings' paths are the only ones
-/// it reads, and a crate that does not link what they name has nothing to find. A forced level stays
-/// whatever a crate says, and every other lint is capped below an error, since what they find is
-/// `checks/20-lint`'s. Exit 1 is a finding, and a crate that does not build is not one.
 fn refused_calls(root: &Path, crates: &[String], settings: &str) -> Result<Vec<String>> {
     if crates.is_empty() {
         return Ok(Vec::new());
@@ -1153,7 +984,6 @@ fn refused_calls(root: &Path, crates: &[String], settings: &str) -> Result<Vec<S
         return Err(format!("{} is missing, so no call was read", settings.display()));
     }
     let mut lint = Command::new("cargo");
-    // Only these crates: the door's own calls of the client are the door's business.
     let only_these = "--no-deps";
     lint.args([
         "clippy",

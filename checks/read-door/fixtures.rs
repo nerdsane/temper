@@ -361,6 +361,7 @@ impl<M: ActorMachine> World<M> {
     fn do_move(&mut self, action: &str, who: &str, input: Vec<(String, Value)>) -> Result<Vec<u8>, MachineError> {
         self.keys += 1;
         let asked = MoveRequest {
+            set: name(ORDER),
             action: name(action),
             record: id(ACTOR),
             input,

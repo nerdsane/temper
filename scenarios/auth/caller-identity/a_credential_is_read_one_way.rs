@@ -37,7 +37,7 @@ use temper_kernel::seal::Nonce;
 use temper_sim::Schedule;
 
 use super::world::{
-    Claims, Issuer, Marks, Stop, Tenant, World, asked_move, door_of, ended, in_a_world, name, pair_input, pair_of,
+    Claims, Issuer, Marks, Stop, Tenant, World, asked_move_of, door_of, ended, in_a_world, name, pair_input, pair_of,
     presenting, text, the_platform, user, with_faults, with_header,
 };
 use crate::Ending;
@@ -324,7 +324,7 @@ fn refused_as(
 
 /// Whether the door holds a permit for a kind of statement. A request's move is built only for a permit.
 fn door_holds_a_permit(door: &CallerDoor, caller: &VerifiedCaller, served: &Policy) -> bool {
-    let asked = asked_move("Filed", "a-case", "a-key", vec![]);
+    let asked = asked_move_of("Case", "Filed", "a-case", "a-key", vec![]);
     door.move_from(caller, &Arrival::default(), asked, served).is_ok()
 }
 
@@ -691,7 +691,7 @@ fn ids_and_positions(
     if !logs.contains(&CLUSTER_LOG) || !logs.contains(&tenant.log.as_str()) {
         return Err(format!("verifying a tenant's person read only {logs:?}").into());
     }
-    let asked = asked_move("Filed", "a-case", "a-key", vec![]);
+    let asked = asked_move_of("Case", "Filed", "a-case", "a-key", vec![]);
     let served = policy_of(Decision::Permit, Who::Caller(CallerKind::Person), moves_of("Filed"));
     let request = door
         .move_from(&person, &Arrival::default(), asked, &served)
@@ -846,7 +846,7 @@ fn script(world: &mut World<PlatformMachine>, door: &CallerDoor, seed: u64) -> R
     )?;
 
     // A move is held to what it arrives with.
-    let asked = asked_move("Filed", "a-case", "a-move", vec![]);
+    let asked = asked_move_of("Case", "Filed", "a-case", "a-move", vec![]);
     let served = policy_of(Decision::Permit, Who::Caller(CallerKind::Person), moves_of("Filed"));
     if door.move_from(&by_first, &naming(Arrival::default(), &other), asked, &served) != Err(reason) {
         return Err("a move naming another tenant was let through".into());
