@@ -1,3 +1,5 @@
+use core::future::Future;
+
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{Load, decide_load};
 use temper_kernel::asks::Asks;
@@ -31,22 +33,25 @@ impl AskEnded {
     }
 }
 
+/// What the shell meets of its node while it answers one request. The ones that wait are futures, so a node that serves
+/// many requests at once can hold many shells in flight, each awaiting its own asks, as serve's threads do: serve's
+/// futures are ready as they are made, since its node blocks where it asks.
 pub trait ShellsNode {
     fn now_ms(&self) -> u64;
     fn nonce(&self) -> Nonce;
-    fn wait_ms(&self, ms: u64);
-    fn ask(&self, actor: &str, body: &[u8]) -> AskEnded;
-    fn ask_the_log(&self, log: &str, body: &[u8]) -> AskEnded;
+    fn wait_ms(&self, ms: u64) -> impl Future<Output = ()>;
+    fn ask(&self, actor: &str, body: &[u8]) -> impl Future<Output = AskEnded>;
+    fn ask_the_log(&self, log: &str, body: &[u8]) -> impl Future<Output = AskEnded>;
     fn keeps_a_vault(&self) -> bool;
-    fn carry_out(&self, change: Journaled, value: &[u8]) -> bool;
+    fn carry_out(&self, change: Journaled, value: &[u8]) -> impl Future<Output = bool>;
     fn verdicts_of(&self, asked: &Admitting, hash: &str) -> Option<Vec<VerdictRecord>>;
     fn say(&self, said: &str);
     fn heard_a_move(&self, actor: &str, ended: CallEnded<'_>);
     fn reports(&self, apps: &[String]) -> Option<Vec<NodeReport>>;
-    fn hold_until(&self, moved: &dyn Fn(&NodeHeard<'_>) -> bool);
+    fn hold_until(&self, moved: &dyn Fn(&NodeHeard<'_>) -> bool) -> impl Future<Output = ()>;
 }
 
-pub fn answer(api: &Api, node: &impl ShellsNode, request: &ApiRequest) -> ApiAnswer {
+pub async fn answer(api: &Api, node: &impl ShellsNode, request: &ApiRequest) -> ApiAnswer {
     let mut turn = api.begin(request, node.now_ms(), &node.nonce());
     loop {
         match turn {
@@ -58,21 +63,22 @@ pub fn answer(api: &Api, node: &impl ShellsNode, request: &ApiRequest) -> ApiAns
                 };
             }
             Turn::Ask(asking) if asking.of_the_node() == Some(NodeAsk::Change) => {
-                node.hold_until(&|heard| asking.moved_by(heard));
+                node.hold_until(&|heard| asking.moved_by(heard)).await;
                 turn = api.changed_under(asking, node.now_ms(), &node.nonce());
             }
             Turn::Ask(asking) => {
                 if asking.wait_ms > 0 {
-                    node.wait_ms(asking.wait_ms);
+                    node.wait_ms(asking.wait_ms).await;
                 }
-                let asked = node.ask(&asking.actor, &asking.body);
+                let asked = node.ask(&asking.actor, &asking.body).await;
                 let ended = asked.ended();
                 if is_of_a_move(&asking.body) {
                     node.heard_a_move(&asking.actor, ended);
                 }
-                let carried = ended
-                    .reply()
-                    .is_none_or(|reply| carried_out(node, &asking.actor, &asking.body, reply, &request.body));
+                let carried = match ended.reply() {
+                    None => true,
+                    Some(reply) => carried_out(node, &asking.actor, &asking.body, reply, &request.body).await,
+                };
                 let ended = if carried { ended } else { CallEnded::MayHaveRun };
                 turn = api.heard(asking, ended, node.now_ms());
             }
@@ -91,7 +97,7 @@ pub fn is_of_a_move(body: &[u8]) -> bool {
         && ControlRequest::from_bytes(body).is_err()
 }
 
-pub fn carried_out(node: &impl ShellsNode, log: &str, asked: &[u8], reply: &[u8], value: &[u8]) -> bool {
+pub async fn carried_out(node: &impl ShellsNode, log: &str, asked: &[u8], reply: &[u8], value: &[u8]) -> bool {
     if PlatformRequest::from_bytes(asked).is_err() {
         return true;
     }
@@ -104,10 +110,16 @@ pub fn carried_out(node: &impl ShellsNode, log: &str, asked: &[u8], reply: &[u8]
     let Ok(ask) = commit_ask(position) else {
         return false;
     };
-    let Some(changes) = node.ask_the_log(log, &ask).ended().reply().and_then(changes_in_commit) else {
+    let commit = node.ask_the_log(log, &ask).await;
+    let Some(changes) = commit.ended().reply().and_then(changes_in_commit) else {
         return false;
     };
-    changes.into_iter().all(|change| node.carry_out(change, value))
+    for change in changes {
+        if !node.carry_out(change, value).await {
+            return false;
+        }
+    }
+    true
 }
 
 fn may_seal(asked: &[u8]) -> bool {

@@ -209,11 +209,13 @@ impl Audit {
                         judged.receipts = judged.receipts.saturating_add(1);
                     }
                     WriteOutcome::Refused { .. } | WriteOutcome::Failed { .. } => {
-                        // After the quiet phase, the commit under its key may be a later ask's own: one under that key
-                        // the client was told Applied at that very position. A later ask told Replayed onto it is not.
+                        // After the quiet phase, the commit under its key may be a later ask's own: one under that key,
+                        // sent after this one's end was heard, the client was told Applied at that very position. A
+                        // later ask told Replayed onto it is not.
                         let made_later = |applied: u64| {
-                            heard[at + 1..].iter().any(|later| {
-                                later.actor == one.actor
+                            heard.iter().any(|later| {
+                                later.sent_after_the_end_of(one)
+                                    && later.actor == one.actor
                                     && key_of(&later.body).as_ref() == Some(&key)
                                     && applied_by(later) == Some(applied)
                             })

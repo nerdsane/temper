@@ -451,6 +451,10 @@ pub struct Options {
     pub rates: Vec<(FaultKind, u32)>,
     /// The kinds of partition a seed picks from.
     pub cut_shapes: Vec<CutShape>,
+    /// A partition that keeps one side from the bucket takes a minority of the nodes for that side, so most of the
+    /// cluster keeps the store through it (the lead's ruling, 11 November, for the suite's storm). A cut between peers
+    /// alone may take any side, and every node's loss of the bucket stays every node's. Off by default.
+    pub bucket_cuts_take_a_minority: bool,
     /// One ordinary move in this many is the elected scanner's next scan, as if its time had come, so a
     /// run of a few simulated minutes sees wakes. None by default.
     pub scan_every: usize,
@@ -554,6 +558,7 @@ impl Default for Options {
             plant: None,
             rates: vec![],
             cut_shapes: CutShape::ALL.to_vec(),
+            bucket_cuts_take_a_minority: false,
             scan_every: 0,
             plant_illegal_steps: None,
             keep_log: false,
@@ -580,6 +585,69 @@ impl Default for Options {
 }
 
 impl Options {
+    /// A seed's run of the suite's storm (decision 191 (a)): the defaults, with the faults this seed draws, as
+    /// temperd's own storm draws its mix (vendor/temperd/crates/dst/src/scenarios/swarm.rs, `Swarm::draw`). Each
+    /// family of faults is on in about three seeds of four, each family on its own, and an on family's weights are its
+    /// kinds' usual weights times 1, 2 or 4. A seed that drew no fault family on gets one (a roll is none), so no seed
+    /// runs without faults.
+    /// The kinds are `default`'s, and a family that is off has its kinds off and weighed nothing. Only the suite's
+    /// storm runs this: the frozen scenarios keep `default`'s faults at their usual weights and the seed's rate.
+    #[must_use]
+    pub fn weighted_for_a_storm(seed: u64) -> Self {
+        // Each kind's family, as temperd's storm groups its own kinds of step (crashes, power loss, pauses, handoffs,
+        // the network, the store's losses, damage, the disk, skew): a match, so every kind has one.
+        let family = |kind: FaultKind| -> usize {
+            match kind {
+                FaultKind::CrashRestart
+                | FaultKind::CrashInCommit
+                | FaultKind::CrashBetweenWrites
+                | FaultKind::NodeLost => 0,
+                FaultKind::TornWrite | FaultKind::LostFsync => 1,
+                FaultKind::StalledHolder | FaultKind::HandlerStalled => 2,
+                FaultKind::Takeover => 3,
+                FaultKind::Partition
+                | FaultKind::MessageLost
+                | FaultKind::MessageDelayed
+                | FaultKind::MessageDuplicated
+                | FaultKind::MessageReordered => 4,
+                FaultKind::StoreReplyLost | FaultKind::StoreRequestTimedOut | FaultKind::AskAnswerLost => 5,
+                FaultKind::UploadCorrupted => 6,
+                FaultKind::DiskError | FaultKind::DiskFull | FaultKind::DiskReadsFail | FaultKind::DiskCorrupted => 7,
+                FaultKind::ClockSkew => 8,
+                FaultKind::StoreConflict => 9,
+                FaultKind::SlowStore | FaultKind::SlowNetwork => 10,
+                FaultKind::RollingUpgrade => 11,
+            }
+        };
+        let families = 12;
+        let mut draw = Schedule::stream(seed, "suite storm faults");
+        let mut on = vec![false; families];
+        let mut times = vec![1; families];
+        for at in 0..families {
+            on[at] = draw.choose(4) != 0;
+            times[at] = [1, 2, 4][draw.choose(3)];
+        }
+        // A roll (the last family) is no fault, so a seed whose fault families are all off gets one of them.
+        let fault_families = families - 1;
+        if !on[..fault_families].contains(&true) {
+            on[draw.choose(fault_families)] = true;
+        }
+        let kinds = Self::default().faults;
+        let faults: Vec<FaultKind> = kinds.iter().copied().filter(|kind| on[family(*kind)]).collect();
+        let rates = kinds
+            .iter()
+            .map(|kind| {
+                let at = family(*kind);
+                (*kind, if on[at] { kind.weight() * times[at] } else { 0 })
+            })
+            .collect();
+        Self {
+            faults,
+            rates,
+            bucket_cuts_take_a_minority: true,
+            ..Self::default()
+        }
+    }
     /// A run as a node's program is configured, whatever that is now: DST holds what a node runs.
     #[must_use]
     pub fn as_a_node_runs() -> Self {
@@ -606,6 +674,7 @@ impl Debug for Options {
             .field("plant", &self.plant)
             .field("rates", &self.rates)
             .field("cut_shapes", &self.cut_shapes)
+            .field("bucket_cuts_take_a_minority", &self.bucket_cuts_take_a_minority)
             .field("scan_every", &self.scan_every)
             .field("plant_illegal_steps", &self.plant_illegal_steps.is_some())
             .field("keep_log", &self.keep_log)
