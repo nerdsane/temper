@@ -726,7 +726,7 @@ fn the_minted_ids_delivered(table: &TransitionTable, another: &TransitionTable) 
         others.push(MoveReply::from_bytes(&note.handle(&asked, &mut rows).map_err(|why| why.0)?).map_err(|why| why.0)?);
     }
     let mut absent = Rows::default();
-    let asked = request("rewrite", &forged, line).to_bytes().map_err(|why| why.0)?;
+    let asked = request("rewrite", &forged, Vec::new()).to_bytes().map_err(|why| why.0)?;
     let later = MoveReply::from_bytes(&note.handle(&asked, &mut absent).map_err(|why| why.0)?).map_err(|why| why.0)?;
     let others_applied = others.iter().all(|one| matches!(one, MoveReply::Applied { .. }));
     match (&refused, &taken, &later) {

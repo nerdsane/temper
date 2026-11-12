@@ -16,13 +16,12 @@ module note_record {
   pure val moves: List[MoveDecl[NoteStatus]] = [{ name: "write", from: FirstMove }, { name: "rewrite", from: Statuses([Written]) }]
   pure def write_guard(i: WriteIn, c: Ctx): bool = true
   pure def write_apply(i: WriteIn, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { status: Written, line: i.line }, follow: [] }
-  pure def rewrite_guard(t: Row, i: WriteIn, c: Ctx): bool = true
-  pure def rewrite_apply(t: Row, i: WriteIn, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, line: i.line }, follow: [] }
+  pure def rewrite_guard(t: Row, i: NoInput, c: Ctx): bool = true
+  pure def rewrite_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = { next: t, follow: [] }
 }
 
 module desk_record {
   import temper.* from "./temper"
-  import note_record as note_record
 
   type DeskId = Id
   type DeskStatus = | Open
@@ -44,7 +43,6 @@ module desk_record {
 
 module shelf_record {
   import temper.* from "./temper"
-  import note_record as note_record
 
   type ShelfId = Id
   type ShelfStatus = | Stocked
