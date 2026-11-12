@@ -319,6 +319,13 @@ enum Install {
     /// Its person writes their own per-user key of this one of its made apps, once they know who they are (S-DOOR-03,
     /// decision 192 (d) item 4): the value the request holds is sealed by the node's vault before it is answered.
     OwnKey(usize, usize),
+    /// Its person writes a key of this one of its made apps that the app's policy does not let them write (S-DOOR-03,
+    /// finding 183): the app's own key, scoped to no user. Whatever it is answered, it is through, and the suite's
+    /// invariants judge it.
+    TheAppsKey(usize, usize),
+    /// Its person writes the per-user key of a user other than themselves, which the app's policy does not let them
+    /// write either (S-POLICY-09's built-ins, finding 183). Through as `TheAppsKey` is.
+    AnothersKey(usize, usize),
 }
 
 /// Who signs a request at the front: the issuer bound to a tenant, the audience its credentials are for and its subject,
@@ -601,7 +608,9 @@ impl Run {
             | Install::App(tenant, _)
             | Install::Deploy(tenant, _)
             | Install::Whom(tenant, _)
-            | Install::OwnKey(tenant, _) => {
+            | Install::OwnKey(tenant, _)
+            | Install::TheAppsKey(tenant, _)
+            | Install::AnothersKey(tenant, _) => {
                 let Some(made) = self.made.get(tenant).cloned() else {
                     return Ok(false);
                 };
@@ -652,20 +661,31 @@ impl Run {
                     format!(r#"{{"app":"{id}","moves":[]}}"#),
                 )
             }
-            (Install::OwnKey(tenant, app), Some(made), Some(person)) => {
+            (
+                Install::OwnKey(tenant, app) | Install::TheAppsKey(tenant, app) | Install::AnothersKey(tenant, app),
+                Some(made),
+                Some(person),
+            ) => {
                 let (Some(id), Some(user)) = (
                     made.apps.iter().find(|(made, _)| *made == app).map(|(_, id)| id),
                     made.person.as_ref(),
                 ) else {
                     return Ok(false);
                 };
-                // A person's first write of their key, at version 0, its value the seed's.
+                // A person's first write of a key, at version 0, its value the seed's.
                 headers.push((
                     temper_api::kernel_routes::VAULT_EXPECTED_HEADER.to_owned(),
                     "0".to_owned(),
                 ));
-                headers.push((temper_api::kernel_routes::VAULT_USER_HEADER.to_owned(), user.clone()));
-                let mut drawn = Schedule::stream(self.swarm.seed, &format!("suite own key of {tenant}, {app}"));
+                let (user, whose) = match is {
+                    Install::OwnKey(..) => (Some(user.clone()), "own"),
+                    Install::AnothersKey(..) => (Some(format!("other-than-{user}")), "another's"),
+                    _ => (None, "the app's"),
+                };
+                if let Some(user) = user {
+                    headers.push((temper_api::kernel_routes::VAULT_USER_HEADER.to_owned(), user));
+                }
+                let mut drawn = Schedule::stream(self.swarm.seed, &format!("suite {whose} key of {tenant}, {app}"));
                 let value: String = (0..OWN_KEY_VALUE_CHARS)
                     .map(|_| char::from(b'a'.saturating_add(u8::try_from(drawn.choose(26)).unwrap_or(0))))
                     .collect();
@@ -679,12 +699,19 @@ impl Run {
         } else {
             key
         };
-        let heard = self.at_a_door(&path, (&key, &headers), &signer, &body)?;
+        // A write the app's policy refuses is through once it is answered, whatever the answer says.
+        let refusable = matches!(is, Install::TheAppsKey(..) | Install::AnothersKey(..));
+        let heard = self.at_a_door(&path, (&key, &headers), &signer, &body, refusable)?;
         self.last_install_heard = heard.as_ref().map(|answer| answer.status);
         let Some(answer) = heard else {
             return Ok(false);
         };
-        if !front::done(&answer) {
+        let through = if refusable {
+            !front::under_way(&answer) && !front::unavailable(&answer)
+        } else {
+            front::done(&answer)
+        };
+        if !through {
             return Ok(false);
         }
         self.installs_through = self.installs_through.saturating_add(1);
@@ -764,8 +791,10 @@ impl Run {
                     made.person = Some(caller);
                 }
                 self.pending_install(Install::OwnKey(tenant, app));
+                self.pending_install(Install::TheAppsKey(tenant, app));
+                self.pending_install(Install::AnothersKey(tenant, app));
             }
-            Install::OwnKey(..) => {}
+            Install::OwnKey(..) | Install::TheAppsKey(..) | Install::AnothersKey(..) => {}
         }
         Ok(())
     }
@@ -791,14 +820,15 @@ impl Run {
     /// draws and each try signed by its caller then: sent again under the same key after a `503`, by the one client's
     /// rule for a write under a key (`client::Tries`), for as long as a node promises its caller of an ask. An answer
     /// that neither goes through, nor says admission is under way, nor says the node is unavailable ends the run, since
-    /// the storm's own requests are well formed and under faults the API answers only 503. None is what a caller hears
-    /// when no node took work in all that time.
+    /// the storm's own requests are well formed and under faults the API answers only 503, but for a request that may be
+    /// `refused`, which the suite's invariants judge. None is what a caller hears when no node took work in all that time.
     fn at_a_door(
         &mut self,
         path: &str,
         (key, headers): (&str, &[(String, String)]),
         (issuer, audience, subject): &(Issuer, String, String),
         body: &str,
+        refused: bool,
     ) -> Result<Option<temper_api::ApiAnswer>, Failure> {
         let first = self
             .swarm
@@ -814,6 +844,7 @@ impl Run {
         };
         let heard = self.at_the_front(first, path, (key, headers), Some(&signer), body)?;
         if let Some(answer) = heard.as_ref()
+            && !refused
             && !front::done(answer)
             && !front::under_way(answer)
             && !front::unavailable(answer)
