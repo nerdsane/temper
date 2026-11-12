@@ -45,7 +45,10 @@ impl ADeployAsksOnce {
             let Some(request) = heard.front_request else {
                 continue;
             };
-            if !matches!(ControlRequest::from_bytes(&heard.body), Ok(ControlRequest::AnswerOf { .. })) {
+            if !matches!(
+                ControlRequest::from_bytes(&heard.body),
+                Ok(ControlRequest::AnswerOf { .. })
+            ) {
                 continue;
             }
             let count = asked.entry(request).or_insert(0);

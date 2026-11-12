@@ -21,8 +21,8 @@ use temper_ir::kinds::App;
 use temper_ir::kinds::policy::{AppChange, AppPart, Grantable, GroupRef, RoleRef};
 use temper_ir::kinds::principal::Principal;
 use temper_ir::limits::{
-    Bytes, Count, DepthLeft, IDEMPOTENCY_KEY, Limit,
-    MOVES_ONE_AUTHORIZE_ASKS, PROPOSALS_OF_ONE_REQUEST, RECURSION, REQUEST_BODY,
+    Bytes, Count, DepthLeft, IDEMPOTENCY_KEY, Limit, MOVES_ONE_AUTHORIZE_ASKS, PROPOSALS_OF_ONE_REQUEST, RECURSION,
+    REQUEST_BODY,
 };
 use temper_ir::scope::{ActorId, AppId, TenantId};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};

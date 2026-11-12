@@ -313,7 +313,6 @@ pub const POINTER_TURN_EVERY: Limit<Milliseconds> = Limit::new(
     Reason::Resource("a turn reads the board and what is open, and a deploy waits on it"),
 );
 
-
 /// How many rows one page of a list may hold. A `$top` past it is refused and never cut down to it, since a caller
 /// who asked for more should hear it did not get it (S-READ-03).
 pub const PAGE_ROWS: Limit<Count> = Limit::new(
