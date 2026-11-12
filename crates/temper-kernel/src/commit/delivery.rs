@@ -491,7 +491,7 @@ impl MoveMachine {
             if intent.is_none() && !allowed.is_empty() {
                 for row in &allowed {
                     if let Some((to, body)) = self.copy_of(row.delivers, &me, now_ms)? {
-                        txn.send(&to, row.delivers.position, body);
+                        txn.send(&to, row.delivers.position, body)?;
                     }
                 }
             }
@@ -661,7 +661,7 @@ impl MoveMachine {
             ended,
         };
         let answer = Answer { key: copy.key, outcome };
-        txn.send(&copy.from, copy.sent_at, answer.to_bytes()?);
+        txn.send(&copy.from, copy.sent_at, answer.to_bytes()?)?;
         Ok(Vec::new())
     }
 
@@ -692,7 +692,7 @@ impl MoveMachine {
                 .flatten()
         };
         if let Some((to, body)) = next {
-            txn.send(&to, message.position, body);
+            txn.send(&to, message.position, body)?;
         }
         self.end_message(log, &message, answer.outcome.ended, txn)?;
         Ok(Vec::new())

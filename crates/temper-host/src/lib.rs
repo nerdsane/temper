@@ -203,12 +203,13 @@ impl Txn for HandlerTxn<'_> {
             .map(|page| page.rows)
             .map_err(MachineError)
     }
-    /// A name a machine writes is bare, and the handle says what it sits under.
-    fn send(&mut self, to: &str, id: u64, body: Vec<u8>) {
+    /// A name a machine writes is bare, and the handle says what it sits under. What the runtime says of a send that
+    /// was not written goes back to the machine, so the run fails as it would for a row (decision 164 (v)).
+    fn send(&mut self, to: &str, id: u64, body: Vec<u8>) -> Result<(), MachineError> {
         if let Ok(scope) = &self.scope {
-            // Only a hook's context refuses a send, and a start's `StartTxn` never comes here.
-            self.ctx.send(name_under(scope, to), id, body).ok();
+            self.ctx.send(name_under(scope, to), id, body).map_err(MachineError)?;
         }
+        Ok(())
     }
     fn set_timer(&mut self, name: &str, deadline_ms: u64, payload: &[u8], retries: u32) -> Result<(), MachineError> {
         self.ctx
@@ -383,7 +384,9 @@ impl Txn for StartTxn<'_, '_> {
         }
         Ok(rows)
     }
-    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) {}
+    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) -> Result<(), MachineError> {
+        Err(a_start_writes_nothing())
+    }
     fn set_timer(&mut self, _name: &str, _deadline: u64, _payload: &[u8], _retries: u32) -> Result<(), MachineError> {
         Err(a_start_writes_nothing())
     }
