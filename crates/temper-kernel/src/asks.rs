@@ -6,6 +6,7 @@
 use alloc::format;
 
 use crate::asked::AskedMove;
+use crate::chain::CommitRange;
 use crate::claims::GrantedMove;
 use crate::commit::{AskedOfASet, Conditional, KernelMove, MoveRequest};
 use crate::control::ControlRequest;
@@ -17,8 +18,8 @@ use crate::platform::PlatformRequest;
 /// What a request asks of its actor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Asks {
-    /// Nothing changed: a read of a record, a page of its history, an ask about a move, or what a control actor or a
-    /// platform log says only reads.
+    /// Nothing changed: a read of a record, a page of its history, a range of its commits, an ask about a move, or what a
+    /// control actor or a platform log says only reads.
     Nothing,
     /// A write under a caller's key the kernel takes, or a node-local task's kernel move under its cause's key, so a
     /// repeat of it is answered by its first receipt.
@@ -42,6 +43,7 @@ impl Asks {
         if ReadRequest::from_bytes(body).is_ok()
             || HistoryRequest::from_bytes(body).is_ok()
             || AskedMove::from_bytes(body).is_ok()
+            || CommitRange::from_bytes(body).is_ok()
         {
             return Self::Nothing;
         }
