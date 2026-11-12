@@ -119,28 +119,33 @@ impl<'a> Program<'a> {
     }
 
     pub fn find_value(&self, from: usize, name: &QualifiedName<'a>) -> Option<Found<'a>> {
+        self.find_by(from, name, |index, name| self.own_value(index, name))
+    }
+
+    /// What this name, as written in this module, is by `own`, which says what one module itself declares under a name:
+    /// a qualified name in the module its qualifier names, a plain one as [`Self::find_plain_by`] finds it.
+    fn find_by<T>(&self, from: usize, name: &QualifiedName<'a>, own: impl Fn(usize, &str) -> Option<T>) -> Option<T> {
         let module = self.module(from)?;
         match name.as_plain() {
-            Some(plain) => self.find_plain_value(from, plain.text),
+            Some(plain) => self.find_plain_by(from, plain.text, own),
             None => {
                 let behind = *module.qualifiers.get(name.first.text)?;
-                self.own_value(behind, name_of(name))
+                own(behind, name_of(name))
             }
         }
     }
 
-    fn find_plain_value(&self, from: usize, name: &str) -> Option<Found<'a>> {
-        if let Some(found) = self.own_value(from, name) {
+    /// What this plain name is in this module by `own`: its own declaration, then the one a member import names, then
+    /// the first of the modules it imports everything of.
+    fn find_plain_by<T>(&self, from: usize, name: &str, own: impl Fn(usize, &str) -> Option<T>) -> Option<T> {
+        if let Some(found) = own(from, name) {
             return Some(found);
         }
         let module = self.module(from)?;
         if let Some(behind) = module.members.get(name) {
-            return self.own_value(*behind, name);
+            return own(*behind, name);
         }
-        module
-            .everything_of
-            .iter()
-            .find_map(|behind| self.own_value(*behind, name))
+        module.everything_of.iter().find_map(|behind| own(*behind, name))
     }
 
     fn own_value(&self, index: usize, name: &str) -> Option<Found<'a>> {
@@ -170,28 +175,11 @@ impl<'a> Program<'a> {
     }
 
     pub fn find_type(&self, from: usize, name: &QualifiedName<'a>) -> Option<(usize, TypeDeclared<'a>)> {
-        let module = self.module(from)?;
-        match name.as_plain() {
-            Some(plain) => self.find_plain_type(from, plain.text),
-            None => {
-                let behind = *module.qualifiers.get(name.first.text)?;
-                self.own_type(behind, name_of(name))
-            }
-        }
+        self.find_by(from, name, |index, name| self.own_type(index, name))
     }
 
     pub fn find_plain_type(&self, from: usize, name: &str) -> Option<(usize, TypeDeclared<'a>)> {
-        if let Some(found) = self.own_type(from, name) {
-            return Some(found);
-        }
-        let module = self.module(from)?;
-        if let Some(behind) = module.members.get(name) {
-            return self.own_type(*behind, name);
-        }
-        module
-            .everything_of
-            .iter()
-            .find_map(|behind| self.own_type(*behind, name))
+        self.find_plain_by(from, name, |index, name| self.own_type(index, name))
     }
 
     fn own_type(&self, index: usize, name: &str) -> Option<(usize, TypeDeclared<'a>)> {

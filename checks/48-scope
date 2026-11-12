@@ -42,17 +42,18 @@ exit 0
 //! (`HeardClaims`, kept by `NodeClaims` in the kernel's caller file), each defined as listed here, every fn of
 //! `NodeClaims` and the door's two that say what it reads and keeps (`VerifyingAsk::may_be_kept`, `keeps`: only the
 //! cluster log's found claim of a tenant, never a refusal, the platform issuer's keys or anything of a tenant's log) as
-//! listed here, whole, and the mint named only where it is defined, by its one import there and in those fns. So the cluster's scope is no way past the rules above for anything kept for a tenant or an app: a
-//! `type Scope = ClusterScope` anywhere else, the cluster's handle named anywhere but its mint, or another fn or trait
-//! impl of what keeps the claims is refused.
+//! listed here, whole, and the mint named only where it is defined, by its one import there and in those fns. So the
+//! cluster's scope is no way past the rules above for anything kept for a tenant or an app: a `type Scope =
+//! ClusterScope` anywhere else, the cluster's handle named anywhere but its mint, or another fn or trait impl of what
+//! keeps the claims is refused.
 //!
 //! A type's name means what its own crate says, or else what the kernel crates it depends on say, so two
 //! crates can each have a `Node`.
 //!
 //! The types themselves, from the tokens: each scope carries what SPEC says, a handle's scope is private,
 //! and the kernel's scope file holds exactly the fns listed here, whole and with their literals. So nothing
-//! but the one door, the two widenings and the two mints a create move calls makes a handle, in a `fn` or
-//! outside one, nothing re-points one, the door reads a name as listed and takes no other way through, a
+//! but the one door, the two widenings, the two mints a create move calls and the cluster's mint makes a handle, in a
+//! `fn` or outside one, nothing re-points one, the door reads a name as listed and takes no other way through, a
 //! `ScopedMap` has only its listed methods and nothing else reads its entries, and key text keeps its one form
 //! and comes only from a handle. Each mint is named only by its import and its one call, in its create move,
 //! right after that move draws the id, so no value from a request or a record picks a scope. The
@@ -125,6 +126,9 @@ exit 0
 //! - A key's id named by a commit record built by hand. `CommitRecord` is plain data read from rows, so one built
 //!   in code can name any id, and a `Journaled` made from it can reach `KeyTable`. It is the same for any record
 //!   a commit holds: what is in an actor's log is held by S-LOG-04 and S-COMMIT-01.
+//! - That what `NodeClaims` keeps never changes. That rests on platform.rs, which this check doesn't read: on
+//!   `create_tenant` and `claim_pair` being the only writers of a tenant's and a claim's records, on nothing releasing
+//!   a claim (docs/NOT-WIRED.md, unique-key-claims), and on `resolve_issuer` answering a claimed pair with its tenant.
 //! - That the simulator's one app is a run's only one. Two tenants in one run is S-TENANT-07's to bring.
 //! - A name that is not the cluster's reaching the platform machine: it reads every name in no scope as that log.
 
@@ -1976,8 +1980,8 @@ fn scope_types(source: &Source) -> Vec<String> {
     broken
 }
 
-/// A handle's scope is private, and nothing but the door, the two widenings and the two mints a create move
-/// calls makes one, in a `fn` or outside one. Every fn here is one of those listed, as it is listed.
+/// A handle's scope is private, and nothing but the door, the two widenings, the two mints a create move calls and the
+/// cluster's mint makes one, in a `fn` or outside one. Every fn here is one of those listed, as it is listed.
 fn handle_rules(source: &Source) -> Vec<String> {
     let tokens = &source.tokens;
     let definitions = type_definitions(tokens);
