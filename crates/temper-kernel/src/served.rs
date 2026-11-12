@@ -15,7 +15,6 @@
 //! This is thin, and `docs/NOT-WIRED.md` says how: `HeldBundle::of` takes the `App` itself, and `HeldBundle::of_stored` the
 //! bytes a verdict holds of it, read through the IR's one decoder (S-EVOLVE-08).
 
-use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -260,10 +259,6 @@ impl<G: FindsTables> FindsTables for WithItsOwn<'_, G> {
     fn grants_of(&self, app: &ScopeHandle<AppScope>, wants: bool) -> Option<Option<AdoptedGrants>> {
         self.given.grants_of(app, wants)
     }
-
-    fn grants_held_until(&self, app: &ScopeHandle<AppScope>) -> Option<u64> {
-        self.given.grants_held_until(app)
-    }
 }
 
 impl FindsTables for NodeBundles {
@@ -279,6 +274,9 @@ impl FindsTables for NodeBundles {
         self.table_held(app, bundle)
     }
 }
+
+/// What a caller's request its node may no longer decide under the grants it holds is told (DST-FINDINGS 209).
+const PAST_ITS_WINDOW: &str = "this node last heard its app's grants more than their window ago";
 
 /// The one real machine for an actor of whichever app its name is in, serving what its node was started with for that
 /// app. It decides nothing itself: a request of its app's control actor goes to [`control`](crate::control), and every
@@ -383,9 +381,9 @@ impl ServedMachine {
     /// window ago (S-POLICY-04, decision 178). A message, an answer, a claim's own steps and the kernel's own moves are
     /// no caller's, and go under the grants it last heard, as S-POLICY-04's Status says.
     fn past_its_window(&self, request: &[u8], now_ms: u64) -> Option<MachineError> {
-        let until = self.grants_until.filter(|until| self.grants.is_some() && now_ms > *until)?;
+        let past = self.grants.is_some() && self.grants_until.is_some_and(|until| now_ms > until);
         let callers = !matches!(request.first(), Some(b'd' | b'o' | b'k' | b'u' | b'q' | b'v' | b'e'));
-        callers.then(|| MachineError(format!("this node last heard its app's grants too long ago, by {until}")))
+        (past && callers).then(|| MachineError(String::from(PAST_ITS_WINDOW)))
     }
 
     fn moves(&mut self) -> Result<&mut MoveMachine, MachineError> {

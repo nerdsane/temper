@@ -345,8 +345,8 @@ impl FindsBundles for AdmissionStores {
 
 /// Asks a control actor what its log holds of its app's grants, and adopts the answer.
 fn adopt_grants(node: &Node<Hosted<PlatformMachine>>, grants: &NodeGrants, ask: &GrantsAsk) {
-    let reply = ended_of(&node.ask(&ask.control, &ask.body)).reply();
-    grants.heard(ask, reply, Node::<Hosted<PlatformMachine>>::now_ms());
+    let ended = node.ask(&ask.control, &ask.body);
+    grants.heard(ask, ended_of(&ended).reply(), Node::<Hosted<PlatformMachine>>::now_ms());
 }
 
 /// What a machine left wanting of its app's grants, asked something with none adopted (DST-FINDINGS 161), looked at a
