@@ -1,12 +1,13 @@
 use temper_api::source::{AppSource, NotResolved, PinnedRef, Resolved, SourceRef};
-use temper_io::{ExitCode, FinishedBytes, arguments, find_on_path, hand_on, run_for_bytes, say_aside};
+use temper_io::{ExitCode, FinishedBytes, arguments, find_on_path, run_for_bytes, say};
 use temper_ir::bundle::{BundleFile, bundle_of_files};
+use temper_ir::hash::hex_of;
 
 const KIND: &str = "git";
 const PROGRAM: &str = "git";
 const PROMISOR: &str = "^(extensions\\.partialclone|remote\\..*\\.promisor)$";
-const USAGE: &str = "usage: temper-source <git directory> <branch, tag or commit> <the bundle's directory in it>: the \
-                     bundle's bytes go to standard output, and what it pinned and claims to standard error";
+const USAGE: &str = "usage: temper-source <git directory> <branch, tag or commit> <the bundle's directory in it>: it \
+                     says what it pinned, the hash it claims, and the bundle's bytes in hex";
 
 struct GitDirectory {
     git: String,
@@ -110,11 +111,11 @@ impl AppSource for GitDirectory {
 fn main() -> ExitCode {
     let args = arguments();
     let [locator, version, path] = args.as_slice() else {
-        say_aside(&format!("source: {USAGE}"));
+        say(&format!("source: {USAGE}"));
         return ExitCode::from(2);
     };
     let Some((_, git)) = find_on_path(PROGRAM) else {
-        say_aside("source: not resolved: there is no git on the search path");
+        say("source: not resolved: there is no git on the search path");
         return ExitCode::from(2);
     };
     let asked = SourceRef {
@@ -125,22 +126,16 @@ fn main() -> ExitCode {
     let resolved = match (GitDirectory { git }).resolve(&asked) {
         Ok(resolved) => resolved,
         Err(not) => {
-            say_aside(&format!("source: not resolved: {}", not.why));
+            say(&format!("source: not resolved: {}", not.why));
             return ExitCode::FAILURE;
         }
     };
-    if let Err(failure) = hand_on(&resolved.bundle) {
-        say_aside(&format!(
-            "source: did not hand the bundle on: {} ({})",
-            failure.doing, failure.kind
-        ));
-        return ExitCode::from(2);
-    }
     let pinned = &resolved.pinned;
-    say_aside(&format!(
+    say(&format!(
         "source: pinned {} {} {} {}",
         pinned.kind, pinned.locator, pinned.path, pinned.id
     ));
-    say_aside(&format!("source: claimed {}", resolved.claimed));
+    say(&format!("source: claimed {}", resolved.claimed));
+    say(&format!("source: bundle {}", hex_of(&resolved.bundle)));
     ExitCode::SUCCESS
 }

@@ -4,8 +4,8 @@
 # temper-serve, temper-admission, temper-seeds and temper-source built. Bucket, admission, source and node are separate
 # processes, and the node starts with no --app. Every key is made here, for this run, and nothing prints one.
 #
-# temper-source pins main of a bare git directory to its commit and hands that commit's bundle on; admission runs on
-# those bytes; main then moves to another commit. The bytes go to the one bundle route twice, with the hash the source claimed
+# temper-source pins main of a bare git directory to its commit and says that commit's bundle; admission runs on those
+# bytes; main then moves to another commit. The bytes go to the one bundle route twice, with the hash the source claimed
 # for them in x-temper-claimed-bundle: first naming the moved main's hash, then the pinned one's.
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -70,11 +70,14 @@ said() { sed -n "s/.*\"$1\":\"\\([^\"]*\\)\".*/\\1/p" "$base/out/said"; }
 body() { printf '%s' "$1" >"$base/out/body"; echo "$base/out/body"; }
 width() { printf '%32s' "$1" | tr ' ' 0; }
 # What the source resolves, printed as `$ temper-source ...` and then what it said and how it ended.
+# It says the bundle's bytes in hex, which go to the file named here as they were, and what else it says is printed.
 resolve() { # <version> <file the bundle goes to>
     echo "\$ temper-source $base/git/notes.git $1 app $2"
-    "$built/temper-source" "$base/git/notes.git" "$1" app >"$2" 2>"$base/out/source.said"
+    "$built/temper-source" "$base/git/notes.git" "$1" app >"$base/out/source.said"
     local code=$?
-    cat "$base/out/source.said"
+    sed -n 's/^source: bundle //p' "$base/out/source.said" |
+        python3 -I -c 'import sys; sys.stdout.buffer.write(bytes.fromhex(sys.stdin.read().strip()))' >"$2"
+    grep -v '^source: bundle ' "$base/out/source.said"
     echo "exit $code"
 }
 claim_of() { sed -n 's/^source: claimed \([0-9a-f]*\)$/\1/p' "$base/out/$1"; }
