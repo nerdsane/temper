@@ -974,19 +974,7 @@ impl Run {
     /// after a `503`, by the one client's rule for a write under a key (`client::Tries`), for as long as a node promises
     /// its caller of an ask. What it gives is the last try's answer, whatever it says, or none if no node took work in
     /// all that time. Every other request in flight at the fronts goes on meanwhile.
-    fn at_the_front(
-        &mut self,
-        first: To,
-        path: &str,
-        (key, headers): (&str, &[(String, String)]),
-        signer: Option<&Signer>,
-        body: &str,
-    ) -> Result<Option<temper_api::ApiAnswer>, Failure> {
-        self.at_the_front_by(first, path, (key, headers), signer, body)
-            .map(|(_, heard)| heard)
-    }
-
-    /// The same, with the number of the caller that asked it, which names its shell's asks (`Heard::front_request`).
+    /// It gives the number of the caller that asked it too, which names its shell's asks (`Heard::front_request`).
     fn at_the_front_by(
         &mut self,
         first: To,
