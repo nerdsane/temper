@@ -2,18 +2,18 @@
 //! dropped while others still wait. Its app is the guarded counter (apps/guarded.qnt), whose stop takes a role, so its
 //! policy reads a grant and a node decides its moves only under what it has heard of the app's control actor's log.
 //!
-//! A try starts guarded counters through a door, and restarts a node they land on that doesn't hold the app's control
-//! actor. From just before the restart until the schedule lifts it, no life of that node opens a connection to another
-//! node (`Sim::cut_connections_from`, a one-way cut the schedule places, as it places a pause): nothing it asks can
-//! leave it, so it can hear nothing of its app's grants, while its peers' connections to it stay open, so callers'
-//! requests reach it and its answers go back on them. Through the other nodes' doors, each a single try sent at once
-//! with nothing waited for, as separate callers send, requests go to the counters it holds, `OUT_EACH` out to each at a
-//! time; each that ends is followed by another caller's, up to `SENDS_EACH`. A drawn moment into the cut, the node of a
-//! caller whose request is out dies (a door that doesn't hold the control actor). The cut lasts at least a drawn time,
-//! the longer past a hook's limit, so that early starts' requests are dropped by it while later ones wait; past that it
-//! lasts until a request is seen waiting at a start and one seen dropped while another waited, or `CUT_MORE_MS` more
-//! has passed. Then it is lifted, and the run goes on until every request has ended or its callers' waits are over.
-//! The seed's faults stay on throughout, and the suite's invariants judge every step of it as they judge the storm's.
+//! A try starts guarded counters through doors that don't hold the app's control actor, and restarts the node holding
+//! the most of them of those that don't. From just before the restart until the schedule lifts it, no life of that
+//! node opens a connection to another node (`Sim::cut_connections_from`, a one-way cut the schedule places, as it
+//! places a pause): nothing it asks can leave it, so it can hear nothing of its app's grants, while its peers'
+//! connections to it stay open, so callers' requests reach it and its answers go back on them. Through the other nodes'
+//! doors, each a single try sent at once with nothing waited for, as separate callers send, requests go to the
+//! counters it holds, `OUT_EACH` out to each at a time; each that ends is followed by another caller's, up to
+//! `SENDS_EACH`. A drawn moment into the cut, the node of a caller whose request is out dies (a door that doesn't hold
+//! the control actor). The cut lasts at least a drawn short time, and past that until a request is seen waiting at a
+//! start and one seen dropped while another waited, or `CUT_MORE_MS` more has passed. Then it is lifted, and the run
+//! goes on until every request has ended or its callers' waits are over. The seed's faults stay on throughout, and the
+//! suite's invariants judge every step of it as they judge the storm's.
 //!
 //! What it judges, in SPEC's words: S-CLUSTER-03, "requests that arrive before then wait for the ready actor's answer
 //! or its typed failure, never an answer from partly recovered or older state"; S-POLICY-04, "the authority that
@@ -65,23 +65,26 @@ use temper_sim::{ASK_HEARD_WITHIN_MS, Event, Failure, Request, Schedule, Step};
 const COUNTER: &str = "Counter";
 /// How many guarded counters a try starts.
 const COUNTERS: usize = 4;
-/// How long the cut lasts at least, each as likely: a schedule draw. The longer is past a hook's limit (temperd's
-/// `hook_limit_ms`, 30 s, which the simulator doesn't vary), so the first starts' requests are dropped by it while later
-/// requests' starts still wait.
-const CUTS_MS: [u64; 2] = [3_000, 35_000];
+/// How long the cut lasts at least, each as likely: a schedule draw. It is kept short: while a start waits on the
+/// restarted node, the simulator counts that node in its own recovery, which the seed's faults go for the more
+/// (`FaultKind::weight_in_recovery`), so a long wait mostly ends in its death.
+const CUTS_MS: [u64; 2] = [2_000, 5_000];
 /// How much longer than that the cut may last, at most, for a request to be seen waiting at a start and one seen
 /// dropped while another waited.
-const CUT_MORE_MS: u64 = 120_000;
+const CUT_MORE_MS: u64 = 60_000;
 /// How long into the cut the node of a caller whose request is out dies, each as likely: a schedule draw, long enough
 /// for the first requests to reach the restarted node and its starts.
-const BEFORE_A_DEATH_MS: [u64; 2] = [2_000, 6_000];
+const BEFORE_A_DEATH_MS: [u64; 2] = [1_000, 3_000];
 /// How many requests a try sends each counter at most, `OUT_EACH` out at a time: each one that ends is followed by
 /// another caller's.
-const SENDS_EACH: usize = 60;
+const SENDS_EACH: usize = 24;
 /// How many requests to each counter a try keeps out at once, from as many callers.
 const OUT_EACH: usize = 2;
 /// How many tries a run makes before it says nothing was tested.
-const TRIES: usize = 12;
+const TRIES: usize = 20;
+/// How many leases, at most, a run that reached the race goes on for before its end, for any disk failing its reads to
+/// read again (`settle`).
+const SETTLE_LEASES: u64 = 4;
 /// How often, on the run's clock, a try looks at what the restarted node's status reports of its counters while the
 /// cut lasts.
 const LOOK_EVERY_MS: u64 = 500;
@@ -400,22 +403,24 @@ fn reached(sent: &[Sent], (listened, looks): (&[(usize, Event)], &Looks), until:
 fn a_try(run: &mut Run, seed: u64, (place, at): (Place, usize)) -> Result<Result<Reached, String>, Failure> {
     let control = place.control();
     let mut draw = Schedule::stream(seed, &format!("grants wait {at}"));
-    // Counters started through a door the seed draws, one that doesn't hold the app's control actor: the node that
-    // holds the most of them of those that don't is the one restarted.
+    // Counters started through doors that don't hold the app's control actor, from one the seed draws on, a counter a
+    // door: the node that holds the most of them of those that don't is the one restarted.
     let holds_control = holder(run, &control);
-    let up: Vec<u64> = nodes(run).into_iter().filter(|node| Some(*node) != holds_control).collect();
-    let Some(through) = up.get(draw.choose(up.len().max(1))).copied() else {
+    let through: Vec<u64> = nodes(run).into_iter().filter(|node| Some(*node) != holds_control).collect();
+    if through.is_empty() {
         return Ok(Err(format!("no node was up but the control actor's, {holds_control:?}")));
-    };
+    }
+    let first = draw.choose(through.len());
     let principal = apps::caller(place.tenant, CallerKind::Person);
     let mut started = vec![];
     for one in 0..COUNTERS {
+        let door = through[(first + one) % through.len()];
         let record = format!("g{at}-{one}");
         let input = vec![("from_count".to_owned(), apps::int(0))];
         let key = format!("{record}-start");
         let start = apps::a_move(place, (COUNTER, &record), ("start", input), principal.clone(), &key)
             .map_err(|why| failed(run, seed, why))?;
-        let asked = run.ask(To::Prefer(through), &start)?;
+        let asked = run.ask(To::Prefer(door), &start)?;
         if matches!(asked.ended.as_ref().and_then(Event::write_outcome), Some(WriteOutcome::Committed { .. })) {
             started.push((record, start.actor));
         }
@@ -430,7 +435,7 @@ fn a_try(run: &mut Run, seed: u64, (place, at): (Place, usize)) -> Result<Result
     }
     let Some((restarted, counters)) = on.into_iter().max_by_key(|(_, counters)| counters.len()) else {
         return Ok(Err(format!(
-            "no counter started through node {through} was held by a node up but the control actor's, {holds_control:?}"
+            "no counter started through nodes {through:?} was held by a node up but the control actor's, {holds_control:?}"
         )));
     };
     if nodes(run).iter().all(|node| *node == restarted) {
@@ -505,7 +510,8 @@ fn a_try(run: &mut Run, seed: u64, (place, at): (Place, usize)) -> Result<Result
     }
     run.sim.cut_connections_from(None);
     let released = run.sim.world().transition();
-    // The cut is lifted: the seed's schedule runs as ever until every request has ended, or its callers' waits are over.
+    // The cut is lifted: the seed's schedule runs as ever until every request has ended, or its callers' waits are
+    // over.
     let mut waited = 0;
     while waited < WAITS_AFTER * ASK_HEARD_WITHIN_MS {
         if ends(run.judge.listened.as_deref().unwrap_or_default(), &sent).len() == sent.len() {
@@ -620,6 +626,26 @@ fn judged(
     Ok(reached)
 }
 
+/// Before the run's end, the run goes on, its faults on, until no node's disk is failing its reads by the run's own
+/// record of that fault (`World::reads_failing`), for at most `SETTLE_LEASES` leases: the suite's look at the run's end
+/// judges each log a look could not read, and one on a disk failing its reads at that moment reads at no later look.
+fn settle(run: &mut Run) -> Result<(), Failure> {
+    let lease_ms = run.sim.lease_ms();
+    let mut passed = 0;
+    while passed < SETTLE_LEASES * lease_ms {
+        let failing = {
+            let world = run.sim.world();
+            run.swarm.nodes.iter().any(|node| world.reads_failing(*node))
+        };
+        if !failing {
+            return Ok(());
+        }
+        pass(run, LOOK_EVERY_MS)?;
+        passed += LOOK_EVERY_MS;
+    }
+    Ok(())
+}
+
 /// The run: the storm's cluster with the guarded counter too, and the race placed on fresh counters until it is
 /// reached or `TRIES` have missed.
 pub fn a_start_waits_for_its_apps_grants(seed: u64) -> Ending {
@@ -639,7 +665,10 @@ pub fn a_start_waits_for_its_apps_grants(seed: u64) -> Ending {
     let mut missed = vec![];
     for at in 0..TRIES {
         match a_try(&mut run, seed, (place, at)) {
-            Ok(Ok(reached)) if reached.both() => return run.ended(None),
+            Ok(Ok(reached)) if reached.both() => {
+                let settled = settle(&mut run);
+                return run.ended(settled.err());
+            }
             Ok(Ok(reached)) => missed.push(format!("try {at}: {}", reached.said())),
             Ok(Err(why)) => missed.push(format!("try {at} not placed: {why}")),
             Err(failure) => return run.ended(Some(failure)),
