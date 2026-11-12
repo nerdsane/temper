@@ -176,7 +176,7 @@ const CLOSED_ENUMS: [(&str, &[&str]); 24] = [
     ),
     ("RuleForm", &["SingleRecord", "CrossRecord", "Liveness", "Step", "Policy"]),
     ("AggregateForm", &["CountOfRecords", "CountWhere", "SumOfField"]),
-    ("TimerWhen", &["Wait", "Cron"]),
+    ("TimerWhen", &["Wait", "Cron", "WhileIn"]),
     ("Door", &["Route", "KeyHandle", "Destination", "Mark"]),
     ("DoorMark", &["KeepsTextForm", "ShortLivedReply"]),
     ("Reach", &["Endpoint", "ConnectionService"]),

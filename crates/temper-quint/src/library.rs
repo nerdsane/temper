@@ -7,7 +7,7 @@
 //! lowers. `IR_VERSION` versions it, so it can't change outside a bundle's hash (S-IR-03).
 
 /// The file, as Quint reads it.
-pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 10 of it, the IR encoding's version (S-IR-03).
+pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 11 of it, the IR encoding's version (S-IR-03).
 //
 // An app is one file, importing this with `import temper.* from "./temper"` and nothing else but the modules of that file
 // (S-IR-01). It holds one module per record type, each declaring `record`, and last one module for the app's declarations and
@@ -34,6 +34,9 @@ pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 1
 //   pure val marks: List[Mark]                           what its fields and moves carry beyond their types
 //   pure val initial: { ... }                            literal values for a record that has none yet
 //   pure val timers: List[TimerDecl]                     the one timer kind; `WaitFromRecord` reads <timer>_wait(t: Row): Millis
+//   pure val status_timers: List[StatusTimer[Status]]    the same kind declared on a status, which no `follow` names: the
+//                                                        step arms it in the commit that moves a record into `while_in`
+//                                                        and cancels it in the one that moves it out
 //   pure val wire_names: List[WireName]                  a wire name where Quint or this library refuses the Quint name
 //   val <rule>: bool = rule(condition, sentence)         or rule_proved, leads_to, leads_to_by, over the generated tables,
 //                                                        or policy_rule, in the policy's own terms
@@ -302,6 +305,9 @@ module temper {
 
   type TimerWhen = WaitFor(Millis) | WaitFromRecord | CronAt({ schedule: str, zone: str })
   type TimerDecl = { name: str, fires: str, when: TimerWhen }
+  /// While a record is in `while_in`, `after` from the commit that moved it there, its move `fires` runs, with no input.
+  /// A move from that status back to itself leaves the timer as it is (S-WORK-01).
+  type StatusTimer[s] = { name: str, while_in: s, after: Millis, fires: str }
 
   // ---- Declarations of the app module
 
@@ -360,9 +366,28 @@ module temper {
     | AppOwners
   type ReadsDecl = AllFields | OnlyFields(List[str])
   /// What the kernel keeps for an app. A statement may name these, and no bundle declares them.
-  type AppPart = AppGrants | AppEventStream | AppPendingWork | AppVaultKeys
-  type WhatDecl = MovesOf({ record: str, moves: List[str] }) | ReadsOf({ record: str, fields: ReadsDecl }) | ReadsOfApp(AppPart)
-  /// A condition names a pure def of (t: Row, c: Ctx) in the record's module, so a statement of ReadsOfApp has none.
+  type AppPart = AppGrants | AppEventStream | AppPendingWork | AppVaultKeys | AppStatus | AppCommits
+  /// A change to an app, each a journaled move of its control actor. A statement may name these, and no bundle declares them.
+  type AppChange =
+    | AppPropose
+    | AppDeploy
+    | AppGiveGrant
+    | AppTakeGrant
+    | AppReadProposals
+    | AppSetApprover
+    | AppSetEnvelope
+    | AppSetStandingPolicy
+    | AppHold
+    | AppRename
+    | AppDelete
+    | AppWriteVaultKey
+  type WhatDecl =
+    | MovesOf({ record: str, moves: List[str] })
+    | ReadsOf({ record: str, fields: ReadsDecl })
+    | ReadsOfApp(AppPart)
+    | ChangesOfApp(AppChange)
+  /// A condition names a pure def of (t: Row, c: Ctx) in the record's module, so a statement of ReadsOfApp or ChangesOfApp
+  /// has none.
   type WhenDecl = Always | WhenHolds(str)
   type Statement = { decide: Decide, who: WhoDecl, what: WhatDecl, when: WhenDecl }
   /// What the policy itself must decide for this caller, whatever else its statements say. Data to Quint.

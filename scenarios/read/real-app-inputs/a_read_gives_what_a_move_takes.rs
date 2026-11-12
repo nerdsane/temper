@@ -30,7 +30,7 @@ const BASE: [(&str, &str); 13] = [
     ("maybe_sizes", "[]"),
     ("labels", "[]"),
     ("weights", "[]"),
-    ("place", r#"{"shelf":"top","slot":"None"}"#),
+    ("place", r#"{"shelf":"top"}"#),
     ("due", "1700000000000"),
     ("wait", "5"),
     ("done", "false"),

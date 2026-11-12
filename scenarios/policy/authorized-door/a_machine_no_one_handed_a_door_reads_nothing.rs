@@ -109,9 +109,13 @@ impl ActorMachine for Forgets {
         &mut self,
         request: &[u8],
         given: &impl FindsTables,
+        doors: &impl MakesDoors,
         txn: &mut impl OnNode,
     ) -> Option<Result<Vec<u8>, MachineError>> {
-        self.0.handle_on_node(request, given, txn)
+        if FORGETS.load(Ordering::Relaxed) {
+            return None;
+        }
+        self.0.handle_on_node(request, given, doors, txn)
     }
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
         self.0.on_timer(timer, txn)

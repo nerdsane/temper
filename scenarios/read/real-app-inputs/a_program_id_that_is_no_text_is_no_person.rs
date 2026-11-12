@@ -17,7 +17,7 @@ const NOTE: &str = "Note";
 const AUDIENCE: &str = "records";
 const NOTE_ID: &str = "n1";
 
-const WRITE: &str = r#"{"says":"a note","tag":"t0","billed_to":"a","seen_by":"p","urgency":"Low","sizes":[],"maybe_sizes":[],"labels":[],"weights":[],"place":{"shelf":"s","slot":"None"},"due":0,"wait":0,"done":false,"total":"0"}"#;
+const WRITE: &str = r#"{"says":"a note","tag":"t0","billed_to":"a","seen_by":"p","urgency":"Low","sizes":[],"maybe_sizes":[],"labels":[],"weights":[],"place":{"shelf":"s"},"due":0,"wait":0,"done":false,"total":"0"}"#;
 /// A move of the note that only a person may make.
 const AMEND: &str = r#"{"aside":"amended"}"#;
 

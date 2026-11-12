@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 
 use temper_ir::errors::InputError;
 use temper_ir::hash::sha256;
-use temper_ir::json::{Json, from_json, json_from_text};
+use temper_ir::json::{Json, json_from_text, key_from_json};
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, OutcomePaths};
 use temper_ir::kinds::door::{Destination, Door};
@@ -1011,7 +1011,7 @@ pub(crate) fn decode_answer(action: Option<&Action>, body: &[u8]) -> Option<Vec<
         let mut found = held.iter().filter(|(name, _)| name == key.name.as_str());
         match (found.next(), found.next()) {
             (Some((_, json)), None) => {
-                let value = from_json(json, &key.ty, DepthLeft::of(RECURSION)).ok()?;
+                let value = key_from_json(json, &key.ty, DepthLeft::of(RECURSION)).ok()?;
                 input.push((String::from(key.name.as_str()), value));
             }
             (None, _) if key.ty.left_out_value().is_some() => {}
