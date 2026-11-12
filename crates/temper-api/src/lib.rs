@@ -2421,7 +2421,8 @@ impl Api {
             Ok((actors, _)) => actors,
             Err(turn) => return turn,
         };
-        Self::ask_control(&format!("{actors}{CONTROL_ACTOR}"), &ControlRequest::Pointer, at(actors))
+        let control = format!("{actors}{CONTROL_ACTOR}");
+        Self::ask_control(&control, &ControlRequest::Pointer, at(actors))
     }
 
     fn heard_app_to_ask(reply: Option<PlatformReply>, principal: Principal, asked: Asked, record: OpaqueId) -> Turn {
