@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::client::{Asks, To};
 use temper_ir::kinds::App;
-use temper_kernel::commit::CommitRecord;
+use temper_kernel::commit::{AskedOfASet, CommitRecord, Conditional, MoveRequest};
 use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::log::{LOG_PREFIX, log_key};
 use temper_kernel::scope::{RunningScope, mint_running};
@@ -141,6 +141,30 @@ impl Heard {
     pub const fn answered(&self) -> bool {
         answered(self.ended.as_ref())
     }
+
+    /// The caller's move it asked, in a form whose decision is the move's own (`plain_move`), or `None`.
+    #[must_use]
+    pub fn the_move(&self) -> Option<MoveRequest> {
+        plain_move(&self.body)
+    }
+}
+
+/// The caller's move a body asks, where its form adds nothing to that move's decision: the move as it came, one a node's
+/// shell asked of its record's set (S-COMMIT-04: a move through the front goes so), or either under a `Conditional` that
+/// names no If-Match and pins no bundle, as the shell sends a move its caller set no condition on. A move under a
+/// condition, or with its claims granted, is `None`, as is what is no move: an invariant that judges a move by its plain
+/// form judges these by no plain form, so it says so, never takes them as plain.
+#[must_use]
+pub fn plain_move(body: &[u8]) -> Option<MoveRequest> {
+    if let Ok(asked) = MoveRequest::from_bytes(body) {
+        return Some(asked);
+    }
+    if let Ok(asked) = Conditional::from_bytes(body) {
+        return (asked.if_match.is_none() && asked.pinned.is_none()).then_some(asked.request);
+    }
+    AskedOfASet::from_bytes(body)
+        .ok()
+        .and_then(|asked| plain_move(&asked.asked))
 }
 
 /// An answer came back to an ask that ended so: its actor replied, whatever the reply said.

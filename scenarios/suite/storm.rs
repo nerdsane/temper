@@ -153,6 +153,9 @@ pub struct Judge {
     /// Which of `heard` a node's shell asked, for a request at its front (front.rs): its caller asks again by sending its
     /// request again under its key, as the install path does (`Run::install_the_rest`), not by the shell's ask.
     pub by_a_shell: Vec<usize>,
+    /// Which of `heard` are a storm move's own asks whose caller the front told nothing (a 503, or no answer): the move
+    /// is open to its caller whatever the shell heard of it, so the quiet phase asks it again under its key.
+    pub told_nothing: Vec<usize>,
 }
 
 impl Scenario for Judge {
@@ -328,6 +331,7 @@ impl Run {
             // Each control actor whose app a node serves, with the hash of the bundle it serves, as its deploy goes through.
             served: vec![],
             by_a_shell: vec![],
+            told_nothing: vec![],
         };
         let sim = Sim::<PlatformMachine>::start(seed, options, &mut judge)
             .map_err(|failure| Ending::failed(failure.trace, failure.message))?;
@@ -673,9 +677,12 @@ impl Run {
             CallerKind::App | CallerKind::Anonymous | CallerKind::Platform => None,
         };
         let before = self.judge.heard.len();
-        self.at_the_front(to, &path, &asked.key, signer.as_ref(), &body)?;
+        let answer = self.at_the_front(to, &path, &asked.key, signer.as_ref(), &body)?;
         // The shell's asks of this move's record are the caller's move as the kernel heard it: they are the storm's own
         // asks, which the quiet phase asks again by this request, under its key, if none was answered.
+        // What its caller was told is the front's answer: a 503, or no answer at all, told it nothing of its move,
+        // whatever the shell heard of it, so the storm holds that move unanswered, and its quiet phase asks it again.
+        let told = answer.as_ref().is_some_and(|answer| !front::unavailable(answer));
         let mut ended = None;
         for at in before..self.judge.heard.len() {
             let Some(heard) = self.judge.heard.get_mut(at) else {
@@ -685,9 +692,14 @@ impl Run {
                 heard.to = to;
                 ended.clone_from(&heard.ended);
                 self.judge.by_a_shell.retain(|shell| *shell != at);
+                if !told {
+                    self.judge.told_nothing.push(at);
+                }
             }
         }
-        Ok(Asked { ended })
+        Ok(Asked {
+            ended: if told { ended } else { None },
+        })
     }
 
     /// One step a schedule names.
@@ -750,14 +762,15 @@ impl Run {
     }
 
     /// Each keyed ask a caller made at a node's door whose last try ended with no answer, or with one that stopped before
-    /// its key was looked up: it may have run, or nothing was heard of it (DST findings 185). A node's shell's ask for a
-    /// request at its front is its caller's request's, which that caller sends again under its key (`install_the_rest`).
+    /// its key was looked up: it may have run, or nothing was heard of it (DST findings 185); and each storm move's ask
+    /// whose caller the front told nothing (`told_nothing`). A node's shell's ask for a request at its front is its
+    /// caller's request's, which that caller sends again under its key (`install_the_rest`).
     #[must_use]
     pub fn open(&self) -> Vec<Heard> {
-        let by_a_shell = &self.judge.by_a_shell;
+        let (by_a_shell, told_nothing) = (&self.judge.by_a_shell, &self.judge.told_nothing);
         let open = self.judge.heard.iter().enumerate().filter(|(at, heard)| {
             heard.is == Asks::UnderItsKey
-                && (!heard.answered() || stopped_before_its_key(heard))
+                && (!heard.answered() || stopped_before_its_key(heard) || told_nothing.contains(at))
                 && !by_a_shell.contains(at)
         });
         open.map(|(_, heard)| heard.clone()).collect()
