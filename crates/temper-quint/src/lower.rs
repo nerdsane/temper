@@ -1439,10 +1439,8 @@ impl<'p, 'a> Lowering<'p, 'a> {
                     &[time],
                 )?)))
             }
-            "as_text" | "require" | "rule" | "rule_proved" | "step_rule" | "leads_to" | "leads_to_by" | "each_leads_to"
-            | "each_leads_to_by" => {
-                self.refuse_named(module, span, Reason::NotLiteral, named)
-            }
+            "as_text" | "require" | "rule" | "rule_proved" | "step_rule" | "leads_to" | "leads_to_by"
+            | "each_leads_to" | "each_leads_to_by" => self.refuse_named(module, span, Reason::NotLiteral, named),
             "minted_id" => self.refuse_named(module, span, Reason::MintedIdOutsideAMake, named),
             _ => Ok(None),
         }
