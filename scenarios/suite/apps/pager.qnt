@@ -23,8 +23,8 @@ module page_record {
     { name: "call_failed", from: Statuses([Asked]) },
     { name: "call_refused", from: Statuses([Asked]) },
   ]
-  pure val pager_paths: Paths = {
-    applied: Some("took"), failed: Some("call_failed"), unknown: None, refused: Some("call_refused"),
+  pure val pager_paths: ModulePaths = {
+    applied: ["took"], failed: ["call_failed"], unknown: [], refused: ["call_refused"],
   }
 
   pure def ask_guard(i: AskIn, c: Ctx): bool = true

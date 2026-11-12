@@ -47,7 +47,9 @@ use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::grants::{GrantsAsk, NodeGrants};
 use temper_host::modules::{FoundBundles, FoundIn, ModulesStore};
 use temper_host::node_task;
-use temper_host::pointers::{BoardApp, FactsOf, NodeFacts, NodeWork, PointerTurns, barrier_key, waiting_key};
+use temper_host::pointers::{
+    BoardApp, FactsOf, NodeFacts, NodeWork, PointerTurns, barrier_key, unheard_key, waiting_key, waits_for_grants,
+};
 use temper_host::store_said;
 use temper_io::listen::{Held, Ready};
 use temper_ir::encoding::from_ir_bytes;
@@ -3403,14 +3405,25 @@ impl<M: MakesMachine> Sim<M> {
         }
     }
     /// A node's executor steps. A start hook that waits for its app's pointer is not woken until its node has it, as a
-    /// real waker does not fire, so a wait does not read as work to do.
+    /// real waker does not fire, so a wait does not read as work to do. One that waits for its app's grants is not woken
+    /// while its own entry stands in its app's place (`NodeGrants::holds_a_start_of`). Each entry is kept by its start's
+    /// actor, so only an adoption takes it out, all of them as it wakes them in serve, but for a start's own end, which
+    /// takes out its own alone: so a start here goes on just when serve's would be woken.
     fn executor_steps(&self, node: u64) -> Vec<Step> {
         let mut steps = self.cluster.executor_steps(node);
         let now_ms = self.cluster.elapsed_ms();
         steps.retain(|step| match step {
             Step::Wake(on, work) => {
                 let actor = self.cluster.task_actor(*on, *work).unwrap_or_default();
+                let unwoken = || {
+                    let grants = self.grants.get(on);
+                    let running = mint_running(&actor).ok();
+                    grants
+                        .zip(running)
+                        .is_some_and(|(grants, running)| grants.holds_a_start_of(&running))
+                };
                 !self.cluster.board_has(*on, &waiting_key(&actor))
+                    && !(self.cluster.board_has(*on, &unheard_key(&actor)) && unwoken())
             }
             // A handler a fault holds keeps its thread until its time.
             Step::Unblock(on, work) => {
@@ -4674,15 +4687,12 @@ impl<M: MakesMachine> Sim<M> {
                 held.hold_stored(&actor.app(), stored, serving.clone());
             }
         }
-        let mut held = Given::from(held);
+        let mut held = Given::from(held).following_grants_by(grants.follower());
         self.found.remove(&node);
         if let Some(store) = self.options.store.clone() {
             let found = FoundBundles::default();
             held = held.finding_others_in(store).keeping_what_it_finds_in(found.clone());
             self.found.insert(node, found);
-            if let Some(follower) = grants.follower() {
-                held = held.following_grants_by(follower);
-            }
         }
         self.grants.insert(node, grants);
         self.cluster.start_node_with(node, Arc::new(held));
@@ -4729,7 +4739,13 @@ impl<M: MakesMachine> Sim<M> {
                     let held = FactsOf(&facts).held_under("");
                     held.iter().filter_map(|actor| mint_running(actor).ok()).collect()
                 };
-                asks.extend(grants.wanted(held).into_iter().map(|ask| (*node, ask)));
+                let waiting = || {
+                    let rows = facts.cluster.board_rows(facts.node);
+                    waits_for_grants(&rows)
+                        .filter_map(|name| mint_running(name).ok())
+                        .collect()
+                };
+                asks.extend(grants.wanted(held, waiting).into_iter().map(|ask| (*node, ask)));
             }
         }
         for (node, ask) in asks {

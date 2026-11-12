@@ -15,12 +15,12 @@ use core::fmt;
 
 use temper_ir::encoding::value_to_ir_bytes;
 use temper_ir::errors::LimitReached;
-use temper_ir::hash::{Hash, sha256};
+use temper_ir::hash::{Hash, hex_of, sha256};
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Effect, FollowOn, Sources, Target};
 use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::module::ModuleContract;
-use temper_ir::kinds::policy::{Decision, ReadFields, What, Who};
+use temper_ir::kinds::policy::{Decision, ReadFields, Statement, What, Who};
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::kinds::timer::TimerWhen;
 use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, DepthLeft, RECURSION};
@@ -260,6 +260,8 @@ pub struct Judged {
     /// What those modules trust and do not prove, a line for each function of f64's and f32's each one calls as opaque,
     /// once every module passed: what the verdict's trusted base names beside the kernel's (Sesh, decision 175).
     pub trusted: Vec<String>,
+    /// The version the evolution check compared these bytes with, by its hash in hex, if it compared them with one.
+    pub compared_with: Option<String>,
 }
 
 impl Judged {
@@ -278,6 +280,7 @@ impl Judged {
             review: ModuleReviews::default(),
             modules: Vec::new(),
             trusted: Vec::new(),
+            compared_with: None,
         }
     }
 
@@ -294,6 +297,7 @@ impl Judged {
             review: ModuleReviews::default(),
             modules: Vec::new(),
             trusted: Vec::new(),
+            compared_with: None,
         }
     }
 
@@ -310,6 +314,7 @@ impl Judged {
             review: ModuleReviews::default(),
             modules: Vec::new(),
             trusted: Vec::new(),
+            compared_with: None,
         }
     }
 }
@@ -383,11 +388,17 @@ fn judge_loaded(
     let judged = if app.module_contracts.is_empty() {
         judged
     } else {
-        let Judged { rules, bounds, .. } = judged;
+        let Judged {
+            rules,
+            bounds,
+            compared_with,
+            ..
+        } = judged;
         let module_step = judge_modules(app, sources, steps);
         Judged {
             rules,
             bounds,
+            compared_with,
             ..module_step
         }
     };
@@ -427,15 +438,10 @@ pub fn compared_with(app: &App, parent: &Parent<'_>) -> Result<Vec<String>, Stri
     if !said.is_empty() {
         return Err(format!("{STORED_RECORDS}: {}", said.join("; ")));
     }
-    let parent_hash = in_hex(parent.hash);
+    let parent_hash = hex_of(parent.hash);
     Ok(alloc::vec![format!(
         "{COMPARED_WITH}{parent_hash}: every status, field, timer and action its records, timers and intents can hold is this version's, no type changes its group or gains a unique key, and its rules are the old version's, which every stored state already met; not checked: {NOT_CHECKED}"
     )])
-}
-
-/// These bytes in lower-case hex, as a bundle's hash is written.
-fn in_hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// Why a version is refused over one that declares converters: the kernel converts a record only by the served
@@ -521,17 +527,51 @@ enum Added {
 }
 
 impl Added {
-    fn says(&self) -> String {
+    /// The item in words, a statement by what it is about, since where it stands in the list moves with the policy's
+    /// built-in statements.
+    fn says(&self, new: &App) -> String {
         match self {
             Self::Record(record) => format!("the type {}", record.as_str()),
             Self::Field(record, field) => format!("{}'s field {}", record.as_str(), field.as_str()),
             Self::Status(record, status) => format!("{}'s status {}", record.as_str(), status.as_str()),
             Self::Action(_, action) => format!("the action {}", action.as_str()),
             Self::Timer(timer) => format!("the timer {}", timer.as_str()),
-            Self::Statement(at) => format!("policy statement {}", at.saturating_add(1)),
+            Self::Statement(at) => new
+                .policy
+                .statements
+                .get(*at)
+                .map_or_else(|| String::from("a policy statement"), statement_said),
             Self::Role(role) => format!("the role {}", role.as_str()),
             Self::Group(group) => format!("the group {}", group.as_str()),
         }
+    }
+}
+
+/// A statement in words: whether it permits or forbids, whom, and what it is about.
+fn statement_said(statement: &Statement) -> String {
+    let decides = match statement.decision {
+        Decision::Permit => "the permit",
+        Decision::Forbid => "the forbid",
+    };
+    let whom = match &statement.who {
+        Who::Caller(kind) => format!("{kind:?} callers").to_lowercase(),
+        Who::AgentOfKind(kind) => format!("agents of kind {}", kind.as_str()),
+        Who::Group(group) => format!("the group {}", group.0.as_str()),
+        Who::Role(role) => format!("the role {}", role.0.as_str()),
+        Who::ImportedApp(alias) => format!("the app {}", alias.as_str()),
+        Who::Owners => String::from("the app's owners"),
+    };
+    match &statement.what {
+        What::Moves { record, actions } => {
+            let moves: Vec<&str> = actions.iter().map(|action| action.0.as_str()).collect();
+            format!(
+                "{decides} for {whom} on {}'s {}",
+                record.0.as_str(),
+                moves.join(" and ")
+            )
+        }
+        What::Reads { record, .. } => format!("{decides} for {whom} to read {}", record.0.as_str()),
+        What::ReadsOfApp(_) | What::ChangesOfApp(_) => format!("{decides} for {whom} on the app"),
     }
 }
 
@@ -722,12 +762,12 @@ fn concerns(old: &App, new: &App) -> Vec<Vec<String>> {
         match tops.iter().position(|one| *one == its) {
             Some(found) => {
                 if let Some(words) = groups.get_mut(found) {
-                    words.push(item.says());
+                    words.push(item.says(new));
                 }
             }
             None => {
                 tops.push(its);
-                groups.push(alloc::vec![item.says()]);
+                groups.push(alloc::vec![item.says(new)]);
             }
         }
     }
@@ -766,17 +806,19 @@ fn over_the_parent(app: &App, parent: &Parent<'_>, judged: Judged) -> Judged {
     }
     match compared {
         Ok(_) if said.is_empty() => {
-            bounds.push(format!("{COMPARED_WITH}{}: {KEPT_AND_REACHED}", in_hex(parent.hash)));
+            bounds.push(format!("{COMPARED_WITH}{}: {KEPT_AND_REACHED}", hex_of(parent.hash)));
             Judged {
                 rules,
                 bounds,
+                compared_with: Some(hex_of(parent.hash)),
                 ..Judged::admitted_with_nothing_to_ask()
             }
         }
         Ok(_) | Err(_) => Judged {
-            refused_at: Some(format!("{COMPARED_WITH}{}: {}", in_hex(parent.hash), said.join("; "))),
+            refused_at: Some(format!("{COMPARED_WITH}{}: {}", hex_of(parent.hash), said.join("; "))),
             rules,
             bounds,
+            compared_with: Some(hex_of(parent.hash)),
             steps_not_run: [MODULES, REVIEW, VACUITY].map(ToString::to_string).to_vec(),
             ..Judged::admitted_with_nothing_to_ask()
         },
@@ -1074,6 +1116,7 @@ fn judge_modules(app: &App, sources: &[BundleFile], steps: ModuleSteps<'_>) -> J
         review,
         modules,
         trusted,
+        compared_with: None,
     }
 }
 
@@ -1176,6 +1219,7 @@ pub fn verdict_record_of(bundle: &[u8], judged: Judged, pinned_tools: Vec<Pinned
         refused_at: judged.refused_at,
         rules: judged.rules,
         log_positions: Vec::new(),
+        compared_with: judged.compared_with,
         basis: Basis {
             pinned_tools,
             trusted_base,

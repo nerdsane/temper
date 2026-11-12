@@ -12,7 +12,7 @@ use temper_ir::hash::sha256;
 use temper_ir::json::{from_json, json_from_text};
 use temper_ir::kinds::App;
 use temper_ir::kinds::BundleLimit;
-use temper_ir::kinds::action::{Action, OutcomePaths};
+use temper_ir::kinds::action::{Action, ModulePaths};
 use temper_ir::kinds::module::ModuleContract;
 use temper_ir::kinds::principal::Principal;
 use temper_ir::limits::{
@@ -661,7 +661,7 @@ pub(crate) struct WaitingCall {
     pub(crate) set: Name,
     pub(crate) module: Name,
     pub(crate) input: Value,
-    pub(crate) paths: OutcomePaths,
+    pub(crate) paths: ModulePaths,
     pub(crate) principal: Principal,
     pub(crate) trace_context: Vec<u8>,
     /// The position of the commit that asks it.

@@ -92,7 +92,7 @@ module contact_record {
   pure def mail_guard(t: Row, i: NoInput, c: Ctx): bool = true
   pure def mail_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = {
     next: t,
-    follow: [RunModule({ mod: "mailer", input: AskMail({ email: t.email }), paths: no_paths })],
+    follow: [RunModule({ mod: "mailer", input: AskMail({ email: t.email }), paths: no_module_paths })],
   }
   pure def note_guard(t: Row, i: NoInput, c: Ctx): bool = true
   pure def note_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = {
@@ -102,7 +102,7 @@ module contact_record {
   pure def rate_guard(t: Row, i: NoInput, c: Ctx): bool = true
   pure def rate_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = {
     next: t,
-    follow: [RunModule({ mod: "scorer", input: AskScore({ score: t.score }), paths: no_paths })],
+    follow: [RunModule({ mod: "scorer", input: AskScore({ score: t.score }), paths: no_module_paths })],
   }
   pure def share_guard(t: Row, i: NoInput, c: Ctx): bool = true
   pure def share_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = {
