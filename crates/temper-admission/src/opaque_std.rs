@@ -10,8 +10,9 @@
 //! A module is built with Rust's standard library for `wasm32-unknown-unknown`, with nothing handed in but its one
 //! import (Sesh, decision 191 (o): "On modules, yes, so let's do it"), so rustc builds each of these from the toolchain's
 //! own code: floor, ceil, trunc, sqrt and abs as WebAssembly's own instructions, the rest as the toolchain's code inside
-//! the module. No copy of libm is held here. `clamp` is left out, since it stops on crossed or NaN bounds and whether
-//! that is pure under decision 175 is Sesh's to say. A cast between a float and an integer is Rust's own `as`, which
+//! the module. No copy of libm is held here. `clamp` is one of them (Sesh, decision 192 (e)): it stops on crossed or NaN
+//! bounds, and a stop in a module ends its call failed, as any trap does (S-MODULE-09), so its stand-in, like every one,
+//! has no requires and promises nothing. A cast between a float and an integer is Rust's own `as`, which
 //! saturates, and no function: Verus reads it, and rustc builds it as it builds any Rust.
 
 use std::collections::BTreeSet;
@@ -37,7 +38,7 @@ struct Needs {
     proof: &'static str,
 }
 
-/// f64's and f32's own in core, stable and safe, but `clamp`.
+/// f64's and f32's own in core, stable and safe.
 const CORE: &[Core] = &[
     Core {
         path: "f64::is_nan",
@@ -122,6 +123,12 @@ const CORE: &[Core] = &[
         called: "max",
         float: "f64",
         proof: "pub assume_specification[ <f64>::max ](x: f64, other: f64) -> f64;",
+    },
+    Core {
+        path: "f64::clamp",
+        called: "clamp",
+        float: "f64",
+        proof: "pub assume_specification[ <f64>::clamp ](x: f64, min: f64, max: f64) -> f64;",
     },
     Core {
         path: "f64::min",
@@ -290,6 +297,12 @@ const CORE: &[Core] = &[
         called: "max",
         float: "f32",
         proof: "pub assume_specification[ <f32>::max ](x: f32, other: f32) -> f32;",
+    },
+    Core {
+        path: "f32::clamp",
+        called: "clamp",
+        float: "f32",
+        proof: "pub assume_specification[ <f32>::clamp ](x: f32, min: f32, max: f32) -> f32;",
     },
     Core {
         path: "f32::min",
