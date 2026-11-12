@@ -226,6 +226,13 @@ pub fn under_way(answer: &ApiAnswer) -> bool {
     answer.status == 202
 }
 
+/// That a deploy's answer says every node it asked has it (`nodes_confirmed`): it answers at once either way, and its
+/// caller asks again under its key until it does (decision 191 (o)).
+#[must_use]
+pub fn confirmed(answer: &ApiAnswer) -> bool {
+    std::str::from_utf8(&answer.body).is_ok_and(|body| body.contains(r#""nodes_confirmed":true"#))
+}
+
 /// That an answer says its node can't answer now (503), which is how the API answers a request a fault kept from its end.
 #[must_use]
 pub fn unavailable(answer: &ApiAnswer) -> bool {
