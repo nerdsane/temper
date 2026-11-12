@@ -514,8 +514,8 @@ pub struct Options {
     /// default.
     pub root_key: Option<temper_kernel::seal::KeyBytes>,
     /// Where each node keeps the key table and the vault, as a node's program is told (`--vault-store`). With it, each
-    /// life of each node keeps the real vault over the run's outside world under `root_key` ([`Sim::vault`]), so a run
-    /// with it has both of those too. None by default.
+    /// life of each node keeps the real vault over the world `VaultAt` names under `root_key` ([`Sim::vault`]), so a run
+    /// with it has a root key too. It turns no seam on: only `outside` does. None by default.
     pub vault: Option<VaultAt>,
 }
 
@@ -1162,11 +1162,11 @@ impl World<'_> {
     pub fn outside_heard(&self) -> Vec<outside::Heard> {
         self.outside.map(outside::Outside::heard).unwrap_or_default()
     }
-    /// What the operator's object stores in the run's outside world hold, by each object's target, as someone with access
-    /// to a store reads it, taking no step. Nothing without an outside world.
+    /// What the operator's object stores in the world the run's vault is told of hold, by each object's target, as
+    /// someone with access to a store reads it, taking no step. Nothing without a vault.
     #[must_use]
     pub fn store_objects(&self) -> BTreeMap<String, Vec<u8>> {
-        self.outside.map(outside::Outside::objects).unwrap_or_default()
+        self.vault.map(|at| at.world.objects()).unwrap_or_default()
     }
     /// The cluster's name each node was told its key table is under, and the root key each was configured with, if the
     /// run tells its nodes of a vault: the operator's configuration, which a restore of the store reads it by.
@@ -1950,10 +1950,9 @@ impl<M: MakesMachine> Sim<M> {
         sim.outside_apps = sim.apps_with_outside_work(&modules);
         // A node told of a vault it can't make one from does not serve, as serve's `vault_of` refuses to start it.
         if let Some(at) = &sim.options.vault {
-            let made = match (sim.options.root_key, &sim.options.outside) {
-                (Some(root), Some(outside)) => vault::can_be_made(at, root, &outside.world),
-                (None, _) => Err("a run with a vault has no root key"),
-                (_, None) => Err("a run with a vault has no outside world for its store"),
+            let made = match sim.options.root_key {
+                Some(root) => vault::can_be_made(at, root),
+                None => Err("a run with a vault has no root key"),
             };
             made.map_err(|why| sim.failure(why.to_owned()))?;
         }
@@ -3148,15 +3147,14 @@ impl<M: MakesMachine> Sim<M> {
     /// The vault this node keeps for its life now, as its program made it (`temper-serve`'s `vault_of`): none if the run
     /// keeps none or the node is down. A life's vault dies with it, and the next life of its node makes its own.
     pub fn vault(&mut self, node: u64) -> Option<NodeVault> {
-        let (Some(at), Some(root), Some(outside)) = (&self.options.vault, self.options.root_key, &self.options.outside)
-        else {
+        let (Some(at), Some(root)) = (&self.options.vault, self.options.root_key) else {
             return None;
         };
         if !self.cluster.booted(node) {
             return None;
         }
         let life = (self.seed, node, self.cluster.boots(node));
-        self.vaults.of_a_life(life, at, root, &outside.world)
+        self.vaults.of_a_life(life, at, root)
     }
 
     /// Carries out on this node's vault, which its life kept when a request came, what one commit changed outside every
@@ -4534,6 +4532,9 @@ impl<M: MakesMachine> Sim<M> {
         let ran = self.cluster.step(step);
         if let Some(work) = &self.options.outside {
             work.world.tell_time(self.cluster.elapsed_ms());
+        }
+        if let Some(at) = &self.options.vault {
+            at.world.tell_time(self.cluster.elapsed_ms());
         }
         self.deaths += up.into_iter().filter(|n| !self.cluster.booted(*n)).count() as u64;
         let outputs = self.cluster.take_outputs();

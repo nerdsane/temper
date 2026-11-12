@@ -19,11 +19,24 @@ use crate::outside::Outside;
 
 /// Where a run's nodes keep the key table and the vault, as a node's program is told: the store's address with the path
 /// every object's name starts with (`--vault-store`), and the cluster's name, one segment, which every key's object is
-/// under (serve's `--bucket`). A run with one needs [`crate::Options::root_key`] and [`crate::Options::outside`] too.
-#[derive(Clone, Debug)]
+/// under (serve's `--bucket`), with the run's outside world the store is a peer in, which every node reaches it through.
+/// A run with one needs [`crate::Options::root_key`] too. A run that also gives [`crate::Options::outside`] gives it the
+/// same world: a clone of an [`Outside`] is that world.
+#[derive(Clone)]
 pub struct VaultAt {
     pub store: String,
     pub cluster: String,
+    pub world: Outside,
+}
+
+impl Debug for VaultAt {
+    /// Where the store is and the cluster's name, as what the world holds is the run's.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VaultAt")
+            .field("store", &self.store)
+            .field("cluster", &self.cluster)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The randomness one life of one node's vault draws its keys and nonces from: the seed's, as a node's shell gives its
@@ -67,21 +80,16 @@ impl NodeVault {
 
 /// A vault as serve's `vault_of` makes one: the key table under the cluster's name and root key, and the store reached
 /// by the one client over this world. What it says when it can't be made is serve's reason not to serve.
-pub(crate) fn made(
-    at: &VaultAt,
-    root: KeyBytes,
-    world: &Outside,
-    draws: VaultDraws,
-) -> Result<NodesVault, &'static str> {
+pub(crate) fn made(at: &VaultAt, root: KeyBytes, draws: VaultDraws) -> Result<NodesVault, &'static str> {
     let table = KeyTable::new(&at.cluster, RootKey::from_configuration(KeyMaterial::from_bytes(root)))
         .map_err(|_| "the vault's cluster is no one segment")?;
-    let client = Client::over(Box::new(world.clone()));
+    let client = Client::over(Box::new(at.world.clone()));
     Vault::new(client, &at.store, table, draws).map_err(|_| "the vault's store is no URL the one parse takes")
 }
 
 /// Whether a run can make its nodes' vaults from this, as serve refuses to start a node it can't make one for.
-pub(crate) fn can_be_made(at: &VaultAt, root: KeyBytes, world: &Outside) -> Result<(), &'static str> {
-    made(at, root, world, VaultDraws::of(0, 0, 0)).map(drop)
+pub(crate) fn can_be_made(at: &VaultAt, root: KeyBytes) -> Result<(), &'static str> {
+    made(at, root, VaultDraws::of(0, 0, 0)).map(drop)
 }
 
 /// The vault each node keeps for its life now, made the first time that life asks for it.
@@ -107,14 +115,13 @@ impl Vaults {
         (seed, node, life): (u64, u64, u64),
         at: &VaultAt,
         root: KeyBytes,
-        world: &Outside,
     ) -> Option<NodeVault> {
         if let Some((kept, vault)) = self.of.get(&node)
             && *kept == life
         {
             return Some(vault.clone());
         }
-        let vault = NodeVault(Arc::new(made(at, root, world, VaultDraws::of(seed, node, life)).ok()?));
+        let vault = NodeVault(Arc::new(made(at, root, VaultDraws::of(seed, node, life)).ok()?));
         self.of.insert(node, (life, vault.clone()));
         Some(vault)
     }

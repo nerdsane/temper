@@ -15,9 +15,7 @@ use temper_ir::kinds::App;
 use temper_kernel::commit::MoveReply;
 use temper_kernel::platform::PlatformMachine;
 use temper_sim::outside::Outside;
-use temper_sim::{
-    BundleStore, Event, Failure, Options, OutsideWork, Request, Scenario, Schedule, Sim, Step, VaultAt, World,
-};
+use temper_sim::{BundleStore, Event, Failure, Options, Request, Scenario, Schedule, Sim, Step, VaultAt, World};
 
 use super::apps::{self, Loaded, Place};
 use super::caller::{Claims, Issuer};
@@ -333,8 +331,9 @@ impl Run {
             read: apps::stored,
         };
         // The run's one outside world, which every node reaches, with the operator's store in it, and the root key every
-        // node is configured with, which its routes, its key table and its vault read. With an outside world the
-        // simulator runs each node's outside work, so the seam is on.
+        // node is configured with, which its routes, its key table and its vault read. Each node's vault reaches the
+        // store through it; the storm gives no `Options::outside`, which would turn the simulator's seam on, since serve
+        // runs its node with temperd's `Config::of_a_node`, whose seam is off.
         let world = Outside::new(seed);
         world.name(STORE_HOST, vec![vec![STORE_ADDRESS]]);
         world.keeps_objects(STORE_ADDRESS);
@@ -344,11 +343,11 @@ impl Run {
             apps: held,
             operator,
             store: Some(store),
-            outside: Some(OutsideWork { world, doors: vec![] }),
             root_key: Some(root),
             vault: Some(VaultAt {
                 store: STORE.to_owned(),
                 cluster: CLUSTER.to_owned(),
+                world,
             }),
             ..Options::default()
         };
