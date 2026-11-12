@@ -1098,6 +1098,12 @@ impl NodeView<'_> {
     pub const fn id(&self) -> u64 {
         self.id
     }
+    /// How many processes this node has had, so this one's life is told from an earlier one's, as whatever a process
+    /// holds goes with it.
+    #[must_use]
+    pub fn boots(&self) -> u64 {
+        self.cluster.boots(self.id)
+    }
     /// This node takes new work, as a caller can tell from its answers: it is not shutting down.
     #[must_use]
     pub fn admitting(&self) -> bool {
