@@ -12,6 +12,11 @@
 //!   yet checked here or in the storm;
 //! - every actor the storm asked of decides a write: its log commits it, or its app's own rules refuse it. A runtime
 //!   failure, or an answer the kernel cannot read, is no decision;
+//! - every arming live in its holder's log that is due by then and the longest timer an app the storm loaded declares
+//!   (its widest skew past it) fires or is cancelled (S-WORK-02: since 7 November the runtime delivers a due timer at
+//!   least once, section 0), so the run's clock passes each arming's due time, within that timer and the bound. A
+//!   timer whose length the loader did not leave as a count of milliseconds, a cron's, has no such bound, and fails
+//!   here. An arming live in a log no node holds is not seen, nor one compaction took;
 //! - every node's start of each actor it holds has ended, ready or failed for a reason it states (S-CLUSTER-03).
 //!
 //! A storm that asked nothing has nothing to hold here, and fails. A node that is up and wedged fails here, by what it
@@ -22,12 +27,19 @@
 //! S-CLUSTER-03 that a held actor's start ends, ready or failed for a reason it states. That these come is seen only
 //! once the faults stop, within the bound this phase takes from temperd's DST, as temperd's DST heals its cluster
 //! first; and this runs only after a storm whose invariants ran, after every step, under its faults.
+use std::collections::BTreeMap;
+
+use temper_ir::kinds::expr::Expr;
+use temper_ir::kinds::timer::TimerWhen;
+use temper_ir::values::{Name, Time, Value};
 use temper_kernel::asks::Asks;
 use temper_kernel::commit::RefusedFor;
 use temper_kernel::outcome::{WriteOutcome, write_outcome};
 use temper_kernel::start::{Holding, StartStatus};
 use temper_sim::{ASK_HEAR_ITS_END_MS, ASK_WITHIN_MS, Event, Failure, NodeView, WIDEST_SKEW_MS};
+use temper_step::Planned;
 
+use super::invariant::{Observed, ServedLog};
 use super::storm::Run;
 use crate::client::To;
 
@@ -107,6 +119,15 @@ pub fn settle(run: &mut Run) -> Result<(), Failure> {
             Ok(decided(Asks::of(&write.body), run.ask(To::Any, &write)?.ended.as_ref()).is_some())
         })?;
     }
+    let longest = longest_timer_ms(run).map_err(|why| broke(run, why))?;
+    let due_by = run.sim.world().wall_ms().saturating_add(longest).saturating_add(WIDEST_SKEW_MS);
+    let unended = format!(
+        "an arming live in its holder's log, due by the longest timer an app declares ({longest} ms) from here, had \
+         neither fired nor been cancelled"
+    );
+    within(run, longest.saturating_add(bound), &unended, |run| {
+        Ok(run.observed(|seen| none_due_by(seen, due_by)))
+    })?;
     within(run, bound, "a node's start of an actor it holds had not ended", |run| {
         if every_start_has_ended(&run.sim.world().nodes()) {
             return Ok(true);
@@ -135,6 +156,78 @@ fn decided(asks: Asks, ended: Option<&Event>) -> Option<WriteOutcome> {
         outcome @ (WriteOutcome::Committed { .. } | WriteOutcome::Refused { .. }) => Some(outcome),
         _ => None,
     }
+}
+
+/// The longest timer an app the storm loaded declares, in milliseconds: a wait's or a status's (S-WORK-01), whose
+/// length the loader leaves as a count of milliseconds. A cron's next time, or a length that is not such a count, is no
+/// bound, and says so.
+fn longest_timer_ms(run: &Run) -> Result<u64, String> {
+    let mut longest = 0;
+    for (bundle, app) in &run.judge.apps {
+        for timer in &app.timers {
+            let ms = match &timer.when {
+                TimerWhen::Wait { after } | TimerWhen::WhileIn { after, .. } => match after {
+                    Expr::Literal(Value::Milliseconds(ms)) => ms.small().and_then(|ms| u64::try_from(ms).ok()),
+                    _ => None,
+                },
+                TimerWhen::Cron { .. } => None,
+            };
+            let Some(ms) = ms else {
+                return Err(format!(
+                    "the app of bundle {bundle} declares {}, whose length is no count of milliseconds, so the quiet \
+                     phase has no bound to wait for its armings by",
+                    timer.name.as_str()
+                ));
+            };
+            longest = longest.max(ms);
+        }
+    }
+    Ok(longest)
+}
+
+/// No arming live in a log a node holds is due by `due_by`, on a clock with no skew, each node's log of each actor it
+/// holds read as it serves it. A log whose read fails now shows nothing ended, so it is read again.
+fn none_due_by(seen: &Observed<'_>, due_by: u64) -> bool {
+    seen.nodes().into_iter().all(|node| {
+        seen.holding(node).iter().all(|actor| match seen.served_log(node, actor) {
+            Ok(Some(log)) => live_armings_due(&log).into_iter().all(|due| due > due_by),
+            Ok(None) => true,
+            Err(_) => false,
+        })
+    })
+}
+
+/// When each arming this log holds live is due: an applied commit that arms a timer replaces its arming before, one
+/// that cancels it ends it, and a fire or a give-up that names an arming (`fired` and `caused_by`) ends that arming,
+/// refused or not. A due time that does not read as milliseconds is due at once.
+fn live_armings_due(log: &ServedLog) -> Vec<u64> {
+    let mut live: BTreeMap<&Name, (u64, u64)> = BTreeMap::new();
+    for (_, commit) in log {
+        if let (Some(timer), Some(armed)) = (&commit.fired, commit.caused_by)
+            && live.get(timer).is_some_and(|(at, _)| *at == armed)
+        {
+            live.remove(timer);
+        }
+        if commit.refused.is_some() {
+            continue;
+        }
+        for one in &commit.follow_ons {
+            match one {
+                Planned::ArmTimer { timer, at, .. } => {
+                    let due = match at {
+                        Value::Time(Time(ms)) => ms.small().and_then(|ms| u64::try_from(ms).ok()),
+                        _ => None,
+                    };
+                    live.insert(timer, (commit.position, due.unwrap_or_default()));
+                }
+                Planned::CancelTimer { timer } => {
+                    live.remove(timer);
+                }
+                _ => {}
+            }
+        }
+    }
+    live.into_values().map(|(_, due)| due).collect()
 }
 
 /// Each node up says of each actor it holds that its start has ended: ready, or failed for a reason it states, not
