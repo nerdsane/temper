@@ -5,7 +5,8 @@
 # that state alone, each reading the state from its stored bytes, and the two must offer the same moves and give the same
 # next state and marks. A cache keyed on less than its answer reads fails this. Each app also says what its walk must
 # find, as the made-records model says of a make: a minted make never lands on a record there, and a make if missing
-# that finds its record there is told so, never refused, and goes back by its applied path alone.
+# that finds its record there is told so, never refused, and goes back by its applied path alone; and that its walk
+# meets that case. A walk cut short at its state cap is exit 2.
 # Exit 1 means a promise is broken, and exit 2 means this could not run.
 # covers = ["S-VERIFY-04"]
 # route = "budget"
