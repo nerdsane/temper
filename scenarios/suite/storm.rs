@@ -7,11 +7,11 @@
 //! operator does, for as long as a node promises its caller of an ask; and the platform reading the status of an app
 //! whose deploy went through, at the node that holds its control actor or else last held it, until it says the app is
 //! adopted through it, each read held until the status changes. What a fault kept from going through at the start is
-//! drawn again later. The storm's own steps count from its first app installed through the front, after a setup that
-//! draws the storm's own mix of steps under the same faults for as many requests of the install path as the seed draws,
-//! as it draws the storm's length; a setup that installs nothing in that many fails the seed. A seed also draws how
-//! many of its callers' requests are in flight at once at most (`FLYING`): with one, a request step's request is
-//! answered before the next step, as a caller who waits for each answer asks; with more, a request step begins its
+//! drawn again later. The storm's own steps count from its first app installed through the front, after a
+//! setup that draws the storm's own mix of steps under the same faults for as many requests of the install path as the
+//! seed draws, as it draws the storm's length; a setup that installs nothing in that many fails the seed. A seed also
+//! draws how many of its callers' requests are in flight at once at most (`FLYING`): with one, a request step's request
+//! is answered before the next step, as a caller who waits for each answer asks; with more, a request step begins its
 //! request and the storm goes on, every request in flight at the nodes' fronts going on with each transition the run
 //! takes (front.rs), until as many are in flight as the seed drew, and what is still in flight at the storm's end goes
 //! on to its end before anything looks at what the storm left. Every invariant (`invariant::every`) is checked after
@@ -24,7 +24,8 @@ use temper_kernel::commit::MoveReply;
 use temper_kernel::platform::PlatformMachine;
 use temper_sim::outside::Outside;
 use temper_sim::{
-    BundleStore, Event, Failure, ModulesStore, Options, OutsideWork, Request, Scenario, Schedule, Sim, Step, World,
+    BundleStore, Event, Failure, ModulesStore, Options, OutsideWork, Request, Scenario, Schedule, Sim, Step, VaultAt,
+    World,
 };
 
 use super::apps::{self, Loaded, Place};
@@ -196,11 +197,9 @@ pub struct Judge {
     /// Which of `heard` are a storm move's own asks whose caller the front told nothing (a 503, or no answer): the move
     /// is open to its caller whatever the shell heard of it, so the quiet phase asks it again under its key.
     pub told_nothing: Vec<usize>,
-    /// What each node heard in the transitions since the front last took them that may move a status, and each node
-    /// whose process ended, for the front to take once a transition is over (`settle`), as a held status wait hears
-    /// them.
+    /// What each node heard in the transitions since the front last took them that may move a status, for the front to
+    /// take once a transition is over (`settle`), as a held status wait hears it.
     moves: Vec<(u64, temper_api::StatusMoved)>,
-    lives_ended: Vec<u64>,
     /// Each app's control actor, by its runtime name, with the node that last held it: where a start of it last ran or
     /// ended.
     pub control_held_on: BTreeMap<String, u64>,
@@ -232,9 +231,6 @@ impl Judge {
     /// told how it ended.
     pub fn settle(&mut self, book: &mut Book) {
         book.heard_by_nodes(std::mem::take(&mut self.moves));
-        for node in std::mem::take(&mut self.lives_ended) {
-            book.life_ended(node);
-        }
         for (id, event, at) in std::mem::take(&mut self.ends) {
             let Some(place) = self.asking.iter().position(|heard| heard.id == id) else {
                 continue;
@@ -271,9 +267,6 @@ impl Scenario for Judge {
     fn heard(&mut self, event: &Event, _world: &World<'_>) -> Result<(), String> {
         if let Some(moved) = front::moved_by(event) {
             self.moves.push(moved);
-        }
-        if let Some(node) = front::life_ended_by(event) {
-            self.lives_ended.push(node);
         }
         if let Event::Started { node, actor, .. } | Event::StartEnded { node, actor } = event
             && actor.strip_suffix(CONTROL_ACTOR).is_some_and(|app| app.ends_with('-'))
@@ -325,6 +318,8 @@ pub struct Made {
     pub tenant: String,
     pub issuer: Issuer,
     pub apps: Vec<(usize, String)>,
+    /// The id its person goes by, as the front told them who they are (`POST /api/authorize`), once it has.
+    pub person: Option<String>,
 }
 
 /// A request of the install path.
@@ -338,6 +333,11 @@ enum Install {
     App(usize, usize),
     /// One of its people proposes the bundle of this one of its made apps, which the operator ran admission on first.
     Deploy(usize, usize),
+    /// Its person asks the front who they are, about this one of its made apps, once its bundle is deployed.
+    Whom(usize, usize),
+    /// Its person writes their own per-user key of this one of its made apps, once they know who they are (S-DOOR-03,
+    /// decision 192 (d) item 4): the value the request holds is sealed by the node's vault before it is answered.
+    OwnKey(usize, usize),
     /// The platform reads the status of this made app whose deploy went through at this position of its control log,
     /// until it says the app is adopted through it (`adopted_through`, S-CLUSTER-07), as a caller who waits for its
     /// deploy to be served does: a deploy answers as its control log holds it, whether or not a node has adopted it
@@ -393,6 +393,23 @@ const APP_NAMES: [&str; 3] = ["counter", "relay", "pager"];
 /// The pager, among `APP_NAMES`: each tenant's requests to make and deploy it go after the counter's and the relay's,
 /// so the start's first pass at the install path tries those two first, as it did before the pager.
 const PAGER: usize = 2;
+/// The handle of each person's own per-user key in each app: a name, not a bound.
+const OWN_KEY: &str = "token";
+/// How many letters the value of each person's own key holds, each the seed's: a size, not a bound.
+const OWN_KEY_VALUE_CHARS: usize = 24;
+/// The operator's object store, off every node, where each node's vault keeps the key table and the sealed values, as
+/// a node is told of it (`--vault-store`): its host, the address the run's one outside world gives that name, and its
+/// address with the path every object's name starts with. Names, not bounds.
+const STORE_HOST: &str = "store.cluster.example";
+const STORE_ADDRESS: IpAddr = IpAddr::V4(Ipv4Addr::new(93, 184, 216, 40));
+const STORE: &str = "http://store.cluster.example/vault";
+/// The cluster's name, one segment, which every key's object on the store is under (serve's `--bucket`): a name.
+const CLUSTER: &str = "suite-cluster";
+/// The cluster's own API, as its operator names it to each node (serve's `--api-name`), and the address the run's one
+/// outside world gives that name: each node's egress door refuses an app's call to it, on every hop (S-DOOR-07, A1-18,
+/// DST-FINDINGS 190). Names, not bounds.
+const API_HOST: &str = "api.cluster.example";
+const API_ADDRESS: IpAddr = IpAddr::V4(Ipv4Addr::new(93, 184, 216, 62));
 
 impl Judge {
     /// The run is over: every invariant's last look, at what an observer saw of it once its quiet phase was over, with
@@ -481,11 +498,17 @@ impl Run {
             at: at.clone(),
             read: apps::stored,
         };
-        // The run's one outside world, under the seed's faults: the pager's destination answers there, and an app a node
-        // finds in its store reaches its own declared doors in it, as a real node's outside work does.
+        // The run's one outside world, under the seed's faults: the pager's destination answers there, an app a node
+        // finds in its store reaches its own declared doors in it, as a real node's outside work does, and the operator's
+        // store is in it, which each node's vault reaches. The root key every node is configured with is what its routes,
+        // its key table and its vault read.
         let world = Outside::new(seed);
         let (keeper, [a, b, c, d]) = KEEPER;
         world.name(keeper, vec![vec![IpAddr::V4(Ipv4Addr::new(a, b, c, d))]]);
+        world.name(STORE_HOST, vec![vec![STORE_ADDRESS]]);
+        world.name(API_HOST, vec![vec![API_ADDRESS]]);
+        world.keeps_objects(STORE_ADDRESS);
+        let root = front::cluster_root(seed);
         // Its operator names the kernel commit its nodes run, as one names a development build's to serve when no
         // release stamped one (`--kernel-commit`), drawn from the seed: each node says it in its status (S-CLUSTER-07).
         let options = Options {
@@ -493,7 +516,17 @@ impl Run {
             operator,
             store: Some(store),
             kernel_commit: Some(a_kernel_commit(seed)),
-            outside: Some(OutsideWork { world, doors: vec![] }),
+            outside: Some(OutsideWork {
+                world: world.clone(),
+                doors: vec![],
+            }),
+            root_key: Some(root),
+            api_names: vec![API_HOST.to_owned()],
+            vault: Some(VaultAt {
+                store: STORE.to_owned(),
+                cluster: CLUSTER.to_owned(),
+                world,
+            }),
             ..Options::weighted_for_a_storm(seed)
         };
         let mut judge = Judge {
@@ -514,7 +547,6 @@ impl Run {
             by_a_shell: vec![],
             told_nothing: vec![],
             moves: vec![],
-            lives_ended: vec![],
             control_held_on: BTreeMap::new(),
         };
         let mut sim = Sim::<PlatformMachine>::start(seed, options, &mut judge)
@@ -527,7 +559,7 @@ impl Run {
         let mut run = Self {
             sim,
             judge,
-            front: Front::of(seed, &at),
+            front: Front::of(seed, root, &at),
             platform,
             made: vec![],
             draw: Schedule::stream(seed, "suite storm steps"),
@@ -615,6 +647,8 @@ impl Run {
             Install::Issuer(tenant)
             | Install::App(tenant, _)
             | Install::Deploy(tenant, _)
+            | Install::Whom(tenant, _)
+            | Install::OwnKey(tenant, _)
             | Install::Adopted(tenant, ..) => {
                 let Some(made) = self.made.get(tenant).cloned() else {
                     return Ok(false);
@@ -626,11 +660,11 @@ impl Run {
             let subject = format!("person-of-{}", made.tenant);
             (made.issuer.clone(), AUDIENCE.to_owned(), subject)
         });
-        let mut first = None;
-        let (method, path, signer, body) = match (is, made.as_ref(), person) {
-            (Install::Tenant, _, _) => ("POST", "/tenants".to_owned(), platform, "{}".to_owned()),
+        let mut headers = vec![];
+        let (mut method, mut first) = ("POST", None);
+        let (path, signer, body) = match (is, made.as_ref(), person) {
+            (Install::Tenant, _, _) => ("/tenants".to_owned(), platform, "{}".to_owned()),
             (Install::Issuer(_), Some(made), _) => (
-                "POST",
                 format!("/tenants/{}/issuers", made.tenant),
                 platform,
                 made.issuer.binding(AUDIENCE),
@@ -638,22 +672,10 @@ impl Run {
             (Install::App(_, app), Some(_), Some(person)) => {
                 let readable = APP_NAMES.get(app).copied().unwrap_or_default();
                 (
-                    "POST",
                     "/apps".to_owned(),
                     person,
                     format!(r#"{{"readable_name":"{readable}"}}"#),
                 )
-            }
-            (Install::Adopted(tenant, app, _), Some(made), _) => {
-                let Some(id) = made.apps.iter().find(|(made, _)| *made == app).map(|(_, id)| id) else {
-                    return Ok(false);
-                };
-                first = self.control_holder(tenant, app)?;
-                let path = match &after {
-                    Some(version) => format!("/status/{id}?after={version}"),
-                    None => format!("/status/{id}"),
-                };
-                ("GET", path, platform, String::new())
             }
             (Install::Deploy(tenant, app), Some(made), Some(person)) => {
                 let Some(place) = self.place_of(tenant, app)? else {
@@ -667,11 +689,57 @@ impl Run {
                 };
                 // The operator runs admission on the bundle for this app before its people propose it.
                 apps::admit(&self.front.store, &place.actor(""), fixture);
-                ("POST", format!("/apps/{id}/bundles"), person, fixture.written.clone())
+                (format!("/apps/{id}/bundles"), person, fixture.written.clone())
+            }
+            (Install::Whom(_, app), Some(made), Some(person)) => {
+                let Some(id) = made.apps.iter().find(|(made, _)| *made == app).map(|(_, id)| id) else {
+                    return Ok(false);
+                };
+                (
+                    "/api/authorize".to_owned(),
+                    person,
+                    format!(r#"{{"app":"{id}","moves":[]}}"#),
+                )
+            }
+            (Install::OwnKey(tenant, app), Some(made), Some(person)) => {
+                let (Some(id), Some(user)) = (
+                    made.apps.iter().find(|(made, _)| *made == app).map(|(_, id)| id),
+                    made.person.as_ref(),
+                ) else {
+                    return Ok(false);
+                };
+                // A person's first write of their key, at version 0, its value the seed's.
+                headers.push((
+                    temper_api::kernel_routes::VAULT_EXPECTED_HEADER.to_owned(),
+                    "0".to_owned(),
+                ));
+                headers.push((temper_api::kernel_routes::VAULT_USER_HEADER.to_owned(), user.clone()));
+                let mut drawn = Schedule::stream(self.swarm.seed, &format!("suite own key of {tenant}, {app}"));
+                let value: String = (0..OWN_KEY_VALUE_CHARS)
+                    .map(|_| char::from(b'a'.saturating_add(u8::try_from(drawn.choose(26)).unwrap_or(0))))
+                    .collect();
+                (format!("/apps/{id}/vault/{OWN_KEY}"), person, value)
+            }
+            (Install::Adopted(tenant, app, _), Some(made), _) => {
+                let Some(id) = made.apps.iter().find(|(made, _)| *made == app).map(|(_, id)| id) else {
+                    return Ok(false);
+                };
+                (method, first) = ("GET", self.control_holder(tenant, app)?);
+                let path = match &after {
+                    Some(version) => format!("/status/{id}?after={version}"),
+                    None => format!("/status/{id}"),
+                };
+                (path, platform, String::new())
             }
             _ => return Ok(false),
         };
-        let heard = self.at_a_door((method, &path), first, &key, &signer, &body)?;
+        // A read of who one is, or of a status, takes no key, since it changes nothing.
+        let key = if matches!(is, Install::Whom(..) | Install::Adopted(..)) {
+            String::new()
+        } else {
+            key
+        };
+        let heard = self.at_a_door((method, &path), first, (&key, &headers), &signer, &body)?;
         self.last_install_heard = heard.as_ref().map(|answer| answer.status);
         let Some(answer) = heard else {
             return Ok(false);
@@ -706,6 +774,7 @@ impl Run {
                     tenant,
                     issuer,
                     apps: vec![],
+                    person: None,
                 });
                 self.pending_install(Install::Issuer(self.made.len().saturating_sub(1)));
             }
@@ -763,7 +832,18 @@ impl Run {
                         _ => installed.relay = Some(place),
                     }
                 }
+                self.pending_install(Install::Whom(tenant, app));
             }
+            Install::Whom(tenant, app) => {
+                let Some(caller) = front::said(answer, "caller") else {
+                    return Err(self.failed(format!("an authorize answer names no caller: {answer:?}")));
+                };
+                if let Some(made) = self.made.get_mut(tenant) {
+                    made.person = Some(caller);
+                }
+                self.pending_install(Install::OwnKey(tenant, app));
+            }
+            Install::OwnKey(..) => {}
         }
         Ok(())
     }
@@ -809,7 +889,7 @@ impl Run {
         &mut self,
         (method, path): (&str, &str),
         first: Option<To>,
-        key: &str,
+        (key, headers): (&str, &[(String, String)]),
         (issuer, audience, subject): &(Issuer, String, String),
         body: &str,
     ) -> Result<Option<temper_api::ApiAnswer>, Failure> {
@@ -828,7 +908,7 @@ impl Run {
             subject: subject.clone(),
             program: None,
         };
-        let heard = self.at_the_front(first, (method, path), key, Some(&signer), body)?;
+        let heard = self.at_the_front(first, (method, path), (key, headers), Some(&signer), body)?;
         if let Some(answer) = heard.as_ref()
             && !front::done(answer)
             && !front::under_way(answer)
@@ -852,11 +932,11 @@ impl Run {
         &mut self,
         first: To,
         (method, path): (&str, &str),
-        key: &str,
+        (key, headers): (&str, &[(String, String)]),
         signer: Option<&Signer>,
         body: &str,
     ) -> Result<Option<temper_api::ApiAnswer>, Failure> {
-        let caller = self.a_caller(first, None, ((method, path), key, signer, body));
+        let caller = self.a_caller(first, None, ((method, path), key, signer, body), headers);
         self.until_over(caller)
     }
 
@@ -866,12 +946,16 @@ impl Run {
         first: To,
         moves: Option<&str>,
         ((method, path), key, signer, body): ((&str, &str), &str, Option<&Signer>, &str),
+        headers: &[(String, String)],
     ) -> u64 {
         let (method, path) = (method.to_owned(), path.to_owned());
         let (key, signer, body) = (key.to_owned(), signer.cloned(), body.to_owned());
+        let headers = headers.to_vec();
         let request = Box::new(move |now_ms: u64| {
             let credential = signer.as_ref().map(|signer| signer.signed(now_ms));
-            front::request(&method, &path, &key, credential.as_deref(), &body)
+            let mut request = front::request(&method, &path, &key, credential.as_deref(), &body);
+            request.headers.extend(headers.iter().cloned());
+            request
         });
         let now_ms = self.sim.world().elapsed_ms();
         self.front.begin_tries(first, moves, request, now_ms)
@@ -961,6 +1045,7 @@ impl Run {
             to,
             Some(&request.actor),
             (("POST", &path), &key, signer.as_ref(), &body),
+            &[],
         );
         let answer = self.until_over(caller)?;
         self.the_callers(request, (caller, to), answer.as_ref())
@@ -974,6 +1059,7 @@ impl Run {
             to,
             Some(&request.actor),
             (("POST", &path), &key, signer.as_ref(), &body),
+            &[],
         );
         self.flying.push((caller, request.clone(), to));
         Ok(())

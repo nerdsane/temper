@@ -19,6 +19,7 @@ use temper_host::grants::FollowedGrants;
 use temper_host::modules::{FoundApp, FoundBundles, FoundIn};
 use temper_host::node_task::{AskFailed, Asking, NodeSeam, OutsideWork, Running, Waiting};
 use temper_host::program::{self, ProgramSeam};
+use temper_host::start::StartSaid;
 use temper_io::listen::Ready;
 use temper_ir::kinds::door::Door;
 use temper_ir::limits::Milliseconds;
@@ -493,7 +494,7 @@ impl ProgramSeam for ProgramSeamHere {
     }
 
     /// What a node's program says goes to whoever runs it, and a run has no one there.
-    fn say(&self, _said: &str) {}
+    fn heard_at_start(&self, _said: &StartSaid) {}
 
     fn first_start<'a>(&'a self, config: &'a OperatorConfig) -> Self::Starting<'a> {
         Box::pin(program::asks_of_the_cluster_log(self, config))

@@ -28,9 +28,9 @@ use temper_kernel::admitted::verdicts_among;
 use temper_kernel::outcome::CallEnded;
 use temper_kernel::outside::Journaled;
 use temper_kernel::platform::PlatformMachine;
-use temper_kernel::seal::{KeyMaterial, Nonce};
+use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce};
 use temper_kernel::status::{ActorReport, AppServed, KernelCommit, NodeReport};
-use temper_sim::{ASK_HEAR_ITS_END_MS, ASK_WITHIN_MS, Event, Failure, NodeView, Schedule, Sim};
+use temper_sim::{ASK_HEAR_ITS_END_MS, ASK_WITHIN_MS, Event, Failure, NodeVault, Schedule, Sim};
 
 use super::apps;
 use super::invariant::Heard;
@@ -56,16 +56,23 @@ pub struct Front {
     tries_begun: u64,
 }
 
+/// The cluster's root key the seed draws, which every node of its run is configured with, as each of serve's reads its
+/// `--root-key`: its routes, its key table and its vault all read the one key.
+#[must_use]
+pub fn cluster_root(seed: u64) -> KeyBytes {
+    let mut keys = Schedule::stream(seed, "suite cluster root key");
+    let mut bytes = KeyBytes::default();
+    for byte in &mut bytes {
+        *byte = u8::try_from(keys.choose(256)).unwrap_or(0);
+    }
+    bytes
+}
+
 impl Front {
     #[must_use]
-    pub fn of(seed: u64, store: &str) -> Self {
-        let mut keys = Schedule::stream(seed, "suite cluster root key");
-        let mut bytes = [0; 32];
-        for byte in &mut bytes {
-            *byte = u8::try_from(keys.choose(256)).unwrap_or(0);
-        }
+    pub fn of(seed: u64, root: KeyBytes, store: &str) -> Self {
         Self {
-            api: Rc::new(Api::new(KeyMaterial::from_bytes(bytes))),
+            api: Rc::new(Api::new(KeyMaterial::from_bytes(root))),
             nonces: Schedule::stream(seed, "suite front nonces"),
             store: store.to_owned(),
             book: Rc::new(RefCell::new(Book::default())),
@@ -265,11 +272,11 @@ impl Front {
         }
     }
 
-    /// The clocks each shell reads, as the run has them now. Once each transition, each node's board is read as serve's
-    /// pointer turns read it, so each app it newly says it serves is told to its status waits, and a node that is no
-    /// longer up has ended a life. And what each node a shell reads a status at says of itself, as a status reads it
-    /// there (`OnNode::reports`): only those nodes, since a read of every node after every transition would read each
-    /// of its actors for nothing.
+    /// The clocks each shell reads, and the vault each node's life keeps, as the run has them now. Once each transition,
+    /// each node's board is read as serve's pointer turns read it, so each app it newly says it serves is told to its
+    /// status waits. And what each node a shell reads a status at says of itself, as a status reads it there
+    /// (`OnNode::reports`): only those nodes, since a read of every node after every transition would read each of its
+    /// actors for nothing.
     fn read_clocks(&self, sim: &Sim<PlatformMachine>) {
         let world = sim.world();
         let mut book = self.book.borrow_mut();
@@ -279,14 +286,12 @@ impl Front {
             .iter()
             .map(|view| (view.id(), view.wall_ms().unwrap_or_else(|| world.elapsed_ms())))
             .collect();
+        book.vaults = nodes
+            .iter()
+            .filter_map(|view| Some((view.id(), world.vault(view.id())?)))
+            .collect();
         if book.boards_read_at != Some(world.transition()) {
             book.boards_read_at = Some(world.transition());
-            let up: Vec<u64> = nodes.iter().map(NodeView::id).collect();
-            let gone: Vec<u64> = book.up.iter().copied().filter(|node| !up.contains(node)).collect();
-            for node in gone {
-                book.life_ended(node);
-            }
-            book.up = up;
             for view in &nodes {
                 let served = served_on_board(&view.board());
                 let before = book.served.remove(&view.id()).unwrap_or_default();
@@ -324,7 +329,7 @@ impl Front {
         loop {
             if let Some(shell) = calling.shell.as_mut() {
                 let Poll::Ready(answer) = shell.as_mut().poll(&mut context) else {
-                    // A held status wait whose node's process ended ends with it, and its caller hears nothing, as a
+                    // A held status wait whose node's life ended ends with it, and its caller hears nothing, as a
                     // dropped connection tells it nothing.
                     if !self.book.borrow_mut().dropped.remove(&calling.id) {
                         return (moved, None);
@@ -366,6 +371,8 @@ impl Front {
                 moves: calling.moves.clone(),
                 nonce: self.nonce(),
                 store: self.store.clone(),
+                keeps_a_vault: world.keeps_vaults(),
+                vault: world.vault(node),
             };
             let request = (calling.request)(world.elapsed_ms());
             let reads_a_status = matches!(
@@ -426,6 +433,8 @@ pub struct Book {
     /// The clock of each node, and the run's, as the front last read them.
     clocks: Vec<(u64, u64)>,
     elapsed_ms: u64,
+    /// The vault each node's life keeps now, as the front last read them: a node that is down keeps none.
+    vaults: Vec<(u64, NodeVault)>,
     /// How many transitions the run was asked for and took none, having nothing more to do: a wait ends at one.
     stalls: u64,
     /// The id the last ask took.
@@ -439,11 +448,7 @@ pub struct Book {
     served: BTreeMap<u64, Vec<AppServed>>,
     /// The transition at which the front last read every node's board.
     boards_read_at: Option<usize>,
-    /// The nodes that were up when the front last read them.
-    up: Vec<u64>,
-    /// How many lives each node has ended, its process gone, stopped or replaced.
-    lives: BTreeMap<u64, u64>,
-    /// Each caller whose held status wait's node ended a life while it held, so its try heard nothing.
+    /// Each caller whose held status wait's node ended its life while it held, so its try heard nothing.
     dropped: BTreeSet<u64>,
 }
 
@@ -460,17 +465,16 @@ impl Book {
         }
     }
 
-    /// This node's process ended, stopped or was replaced.
-    pub fn life_ended(&mut self, node: u64) {
-        let lives = self.lives.entry(node).or_default();
-        *lives = lives.saturating_add(1);
-    }
-
     /// The clock this node's shells read, as the front last read it: its own wall clock, skew and all, or the run's for
     /// a node it has not read.
     fn clock_of(&self, node: u64) -> u64 {
         let own = self.clocks.iter().find(|(one, _)| *one == node);
         own.map_or(self.elapsed_ms, |(_, wall_ms)| *wall_ms)
+    }
+
+    /// Whether this node's life that kept this vault still goes on.
+    fn keeps(&self, node: u64, kept: &NodeVault) -> bool {
+        self.vaults.iter().any(|(one, now)| *one == node && now.is(kept))
     }
 }
 
@@ -494,15 +498,6 @@ pub fn moved_by(event: &Event) -> Option<(u64, StatusMoved)> {
             Some((*node, StatusMoved::Start(actor.clone())))
         }
         Event::CommitConfirmed { node, actor } => Some((*node, StatusMoved::Commit(actor.clone()))),
-        _ => None,
-    }
-}
-
-/// The node whose process this event says ended, stopped or was replaced, if any.
-#[must_use]
-pub const fn life_ended_by(event: &Event) -> Option<u64> {
-    match event {
-        Event::Stopped { node, .. } | Event::NodeLost { node, .. } | Event::Upgraded { node, .. } => Some(*node),
         _ => None,
     }
 }
@@ -547,6 +542,10 @@ struct OnNode {
     nonce: Nonce,
     /// Where admission journals its verdicts.
     store: String,
+    /// Whether the node was told of a vault, and the vault its life kept when the try began, which dies with that life
+    /// as serve's dies with its process.
+    keeps_a_vault: bool,
+    vault: Option<NodeVault>,
 }
 
 impl OnNode {
@@ -613,10 +612,47 @@ impl Future for Until {
     }
 }
 
+/// A vault's carry-out under way, as `NodeVault::carrying` gives it.
+type CarriedOut = Pin<Box<dyn Future<Output = bool>>>;
+
+/// A shell's carry-out on its node's vault, under way: over, not carried out, once the node's life that kept that
+/// vault has ended, the time a node promises an ask has passed, or the run, asked for a transition, took none.
+struct Carrying {
+    book: Rc<RefCell<Book>>,
+    node: u64,
+    carrying: Option<(NodeVault, CarriedOut)>,
+    until_ms: u64,
+    stalls: u64,
+}
+
+impl Future for Carrying {
+    type Output = bool;
+    fn poll(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<bool> {
+        let this = self.get_mut();
+        let Some((kept, carrying)) = this.carrying.as_mut() else {
+            return Poll::Ready(false);
+        };
+        // The life that kept the vault is looked at first: its work dies with it, whatever was under way.
+        let book = this.book.borrow();
+        let still = book.vaults.iter().any(|(node, now)| *node == this.node && now.is(kept));
+        if !still {
+            return Poll::Ready(false);
+        }
+        if let Poll::Ready(carried) = carrying.as_mut().poll(context) {
+            return Poll::Ready(carried);
+        }
+        if book.elapsed_ms >= this.until_ms || book.stalls > this.stalls {
+            return Poll::Ready(false);
+        }
+        Poll::Pending
+    }
+}
+
 /// A status wait a shell holds (`?after=`), as serve's holds one: until what its node has heard since the wait last
 /// looked may have moved what it reads, by production's rule (`temper_api::StatusHeard::look`), or the longest a wait
 /// is held passes on the node's own clock (`STATUS_WAIT_HELD`), or the run, asked for a transition, takes none, as the
-/// one client's wait ends then (`client::wait`). If its node's process ends while it holds, its caller hears nothing.
+/// one client's wait ends then (`client::wait`). If the node's life that kept its vault ends while it holds, its caller
+/// hears nothing, as serve's held thread dies with its process.
 struct Held<'a> {
     book: Rc<RefCell<Book>>,
     node: u64,
@@ -625,8 +661,8 @@ struct Held<'a> {
     moved: &'a dyn Fn(&NodeHeard<'_>) -> bool,
     /// How many things its node had heard when it last looked.
     looked: u64,
-    /// Which life of its node it holds in.
-    life: u64,
+    /// The vault its node's life kept when the try began.
+    vault: Option<NodeVault>,
     until_ms: u64,
     stalls: u64,
 }
@@ -636,7 +672,9 @@ impl Future for Held<'_> {
     fn poll(self: Pin<&mut Self>, _context: &mut Context<'_>) -> Poll<()> {
         let held = self.get_mut();
         let mut book = held.book.borrow_mut();
-        if book.lives.get(&held.node).copied().unwrap_or(0) != held.life {
+        if let Some(kept) = &held.vault
+            && !book.keeps(held.node, kept)
+        {
             book.dropped.insert(held.caller);
             return Poll::Pending;
         }
@@ -677,10 +715,27 @@ impl ShellsNode for OnNode {
         self.once(Way::Shell, log, body)
     }
     fn keeps_a_vault(&self) -> bool {
-        false
+        self.keeps_a_vault
     }
-    fn carry_out(&self, _change: Journaled, _value: &[u8]) -> impl Future<Output = bool> {
-        core::future::ready(false)
+    /// As serve's shell runs its vault's `carry_out` to its end: on the vault this node's life kept when the try began,
+    /// polled while the run goes on, faults and all, for as long as a node promises the caller of an ask (`ASK_WITHIN_MS`,
+    /// and `ASK_HEAR_ITS_END_MS` to hear its end), or until the run, asked for a transition, takes none. Not carried out
+    /// if that life of the node ends meanwhile, since its vault's work dies with it.
+    fn carry_out(&self, change: Journaled, value: &[u8]) -> impl Future<Output = bool> {
+        let book = self.book.borrow();
+        Carrying {
+            book: Rc::clone(&self.book),
+            node: self.node,
+            carrying: self
+                .vault
+                .as_ref()
+                .map(|vault| (vault.clone(), vault.carrying(change, value.to_vec()))),
+            until_ms: book
+                .elapsed_ms
+                .saturating_add(ASK_WITHIN_MS)
+                .saturating_add(ASK_HEAR_ITS_END_MS),
+            stalls: book.stalls,
+        }
     }
     /// What admission journaled on this bundle in this app's place in the storm's store, as temper-serve's program
     /// reads the records under its stores' directory.
@@ -708,12 +763,12 @@ impl ShellsNode for OnNode {
             caller: self.caller,
             moved,
             looked: book.heard.get(&self.node).map_or(0, StatusHeard::count),
-            life: book.lives.get(&self.node).copied().unwrap_or(0),
+            vault: self.vault.clone(),
             until_ms: book.clock_of(self.node).saturating_add(longest),
             stalls: book.stalls,
         }
     }
-    fn say(&self, _said: &str) {}
+    fn heard_no_verdict(&self, _asked: &Admitting, _hash: &str) {}
     fn heard_a_move(&self, _actor: &str, _ended: CallEnded<'_>) {}
 }
 
@@ -723,12 +778,12 @@ pub fn post(route: &str, key: &str, credential: Option<&str>, body: &str) -> Api
     request("POST", route, key, credential, body)
 }
 
-/// A request by this method, under this credential if it presents one: a POST under a key of its own, a read with
-/// none, since reading again changes nothing.
+/// A request by this method, under this credential if it presents one, and under its key if it has one: a request that
+/// changes nothing carries none.
 #[must_use]
 pub fn request(method: &str, route: &str, key: &str, credential: Option<&str>, body: &str) -> ApiRequest {
     let mut headers = vec![];
-    if method == "POST" {
+    if !key.is_empty() {
         headers.push(("Idempotency-Key".to_owned(), key.to_owned()));
     }
     if let Some(credential) = credential {

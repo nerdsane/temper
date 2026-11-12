@@ -26,6 +26,7 @@ mod recording;
 mod roll;
 mod runs;
 mod sustained;
+pub mod vault;
 mod watch;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -92,6 +93,7 @@ use temperd_ownership::store::{Operation, Response};
 use temperd_ownership::{APP_MARK, Effect, Now, Process, RequestId, Timing};
 pub use temperd_storage::failure::{Failure as StoreFailure, FailureKind as StoreFailureKind};
 use temperd_storage::node::Notice;
+pub use vault::{NodeVault, VaultAt, VaultDraws};
 pub use watch::{
     BootSeen, CutSeen, CutShape, ENDED_EARLY, FullBootSeen, FullSeen, HeldBack, InstallSeen, LossSeen, RollSeen,
     TurnSeen, Watch,
@@ -520,6 +522,13 @@ pub struct Options {
     pub outside: Option<OutsideWork>,
     /// What each node finds of each app's modules. A node's outside work runs them, so a run with these has `outside` too.
     pub modules: Vec<ModulesOfApp>,
+    /// The cluster's root key, as each node's program reads it from its configuration (serve's `--root-key`). None by
+    /// default.
+    pub root_key: Option<temper_kernel::seal::KeyBytes>,
+    /// Where each node keeps the key table and the vault, as a node's program is told (`--vault-store`). With it, each
+    /// life of each node keeps the real vault over the world `VaultAt` names under `root_key` ([`Sim::vault`]), so a run
+    /// with it has a root key too. It turns no seam on: only `outside` does. None by default.
+    pub vault: Option<VaultAt>,
 }
 
 /// What a node finds of one app's modules, each as a verdict named it: the name of an actor of that app, the app, and for each
@@ -573,6 +582,8 @@ impl Default for Options {
             keep_log: false,
             outside: None,
             modules: vec![],
+            root_key: None,
+            vault: None,
             bundle: None,
             apps: vec![],
             stored_apps: vec![],
@@ -689,6 +700,8 @@ impl Debug for Options {
             .field("plant_illegal_steps", &self.plant_illegal_steps.is_some())
             .field("keep_log", &self.keep_log)
             .field("outside", &self.outside.is_some())
+            .field("root_key", &self.root_key.is_some())
+            .field("vault", &self.vault)
             .field("bundle", &self.bundle.is_some())
             .field("apps", &self.apps.len())
             .field("bucket_ceiling", &self.bucket_ceiling)
@@ -968,6 +981,8 @@ pub type RowsOrFailure = Result<Option<Vec<Row>>, ReadFailed>;
 /// What checks may read of a cluster, whichever actor it runs.
 trait Peek {
     fn booted(&self, node: u64) -> bool;
+    /// How many times this node has booted: which life of it runs now.
+    fn boots(&self, node: u64) -> u64;
     fn up(&self, node: u64) -> bool;
     fn paused(&self, node: u64) -> bool;
     fn can_serve(&self, node: u64) -> bool;
@@ -995,6 +1010,9 @@ impl<A: SimActor> Peek for Cluster<A> {
     }
     fn booted(&self, node: u64) -> bool {
         Self::booted(self, node)
+    }
+    fn boots(&self, node: u64) -> u64 {
+        Self::boots(self, node)
     }
     /// A process that has stopped serving, and waits only to be replaced, is not up.
     fn up(&self, node: u64) -> bool {
@@ -1251,14 +1269,48 @@ pub struct World<'a> {
     seam: bool,
     outside: Option<&'a outside::Outside>,
     kernel_commit: Option<&'a KernelCommit>,
+    vault: Option<&'a VaultAt>,
+    root_key: Option<temper_kernel::seal::KeyBytes>,
+    vaults: &'a vault::Vaults,
+    seed: u64,
 }
 impl World<'_> {
+    /// Whether each node keeps a vault, as a node does that its program was told of one (`Options::vault`).
+    #[must_use]
+    pub const fn keeps_vaults(&self) -> bool {
+        self.vault.is_some()
+    }
+    /// The vault this node keeps for its life now, as its program made it (`temper-serve`'s `vault_of`): none if the run
+    /// keeps none or the node is down. A life's vault dies with it, and the next life of its node makes its own.
+    #[must_use]
+    pub fn vault(&self, node: u64) -> Option<NodeVault> {
+        let (Some(at), Some(root)) = (self.vault, self.root_key) else {
+            return None;
+        };
+        if !self.cluster.booted(node) {
+            return None;
+        }
+        self.vaults
+            .of_a_life((self.seed, node, self.cluster.boots(node)), at, root)
+    }
     /// Every whole request the outside world's services have read so far, in order, as each service's own log would show
     /// it: where it reached, what it named, and its headers and body. A scenario reads what a destination received, or how
     /// many times one idempotency key came, from these (`Heard::header`). Nothing without an outside world.
     #[must_use]
     pub fn outside_heard(&self) -> Vec<outside::Heard> {
         self.outside.map(outside::Outside::heard).unwrap_or_default()
+    }
+    /// What the operator's object stores in the world the run's vault is told of hold, by each object's target, as
+    /// someone with access to a store reads it, taking no step. Nothing without a vault.
+    #[must_use]
+    pub fn store_objects(&self) -> BTreeMap<String, Vec<u8>> {
+        self.vault.map(|at| at.world.objects()).unwrap_or_default()
+    }
+    /// The cluster's name each node was told its key table is under, and the root key each was configured with, if the
+    /// run tells its nodes of a vault: the operator's configuration, which a restore of the store reads it by.
+    #[must_use]
+    pub fn vault_configured(&self) -> Option<(&str, temper_kernel::seal::KeyBytes)> {
+        Some((self.vault?.cluster.as_str(), self.root_key?))
     }
     /// A drawn `DiskReadsFail` has this node's disk fail its reads now, and its end is not taken yet: the run's own record
     /// of that fault, as `disk_damaged` is of a changed disk.
@@ -1780,6 +1832,8 @@ pub struct Sim<M: MakesMachine> {
     log: Vec<String>,
     /// Every node's outside work, if this run gives it any (`Options::outside`).
     outside_work: node_work::NodesWork,
+    /// The vault each node keeps for its life now, if this run tells its nodes of one (`Options::vault`).
+    vaults: vault::Vaults,
     /// Each app of the run with outside work on a node, by its key prefix, and the doors it declares: as a node's program
     /// starts it, an app it is started with that declares a destination or has modules (`node_task::asks_outside`).
     outside_apps: Vec<(String, Vec<Door>)>,
@@ -1950,6 +2004,7 @@ impl<M: MakesMachine> Sim<M> {
             plant_fired: false,
             log: vec![],
             outside_work: node_work::NodesWork::default(),
+            vaults: vault::Vaults::default(),
             outside_apps: vec![],
             api_hosts: vec![],
             kernel_commit: None,
@@ -2048,6 +2103,14 @@ impl<M: MakesMachine> Sim<M> {
             }
         }
         sim.outside_apps = sim.apps_with_outside_work(&modules);
+        // A node told of a vault it can't make one from does not serve, as serve's `vault_of` refuses to start it.
+        if let Some(at) = &sim.options.vault {
+            let made = match sim.options.root_key {
+                Some(root) => vault::can_be_made(at, root),
+                None => Err("a run with a vault has no root key"),
+            };
+            made.map_err(|why| sim.failure(why.to_owned()))?;
+        }
         // Each name of the cluster's API as serve takes `--api-name`: a host alone, or no node starts.
         for name in &sim.options.api_names {
             let Some(host) = host_alone(name) else {
@@ -3257,6 +3320,14 @@ impl<M: MakesMachine> Sim<M> {
     pub fn reading_modules_in(&mut self, modules: ModulesStore) {
         self.modules_store = Some(modules);
     }
+
+    /// The vault this node keeps for its life now, as its program made it (`World::vault`): none if the run keeps none or
+    /// the node is down.
+    #[must_use]
+    pub fn vault(&self, node: u64) -> Option<NodeVault> {
+        self.world().vault(node)
+    }
+
     /// The world as it stands.
     #[must_use]
     pub fn world(&self) -> World<'_> {
@@ -3273,6 +3344,10 @@ impl<M: MakesMachine> Sim<M> {
             seam: self.options.seam,
             outside: self.options.outside.as_ref().map(|work| &work.world),
             kernel_commit: self.kernel_commit.as_ref(),
+            vault: self.options.vault.as_ref(),
+            root_key: self.options.root_key,
+            vaults: &self.vaults,
+            seed: self.seed,
         }
     }
 
@@ -4618,6 +4693,9 @@ impl<M: MakesMachine> Sim<M> {
         if let Some(work) = &self.options.outside {
             work.world.tell_time(self.cluster.elapsed_ms());
         }
+        if let Some(at) = &self.options.vault {
+            at.world.tell_time(self.cluster.elapsed_ms());
+        }
         self.deaths += up.into_iter().filter(|n| !self.cluster.booted(*n)).count() as u64;
         let outputs = self.cluster.take_outputs();
         for output in &outputs {
@@ -4978,6 +5056,10 @@ impl<M: MakesMachine> Sim<M> {
             seam: self.options.seam,
             outside: self.options.outside.as_ref().map(|work| &work.world),
             kernel_commit: self.kernel_commit.as_ref(),
+            vault: self.options.vault.as_ref(),
+            root_key: self.options.root_key,
+            vaults: &self.vaults,
+            seed: self.seed,
         };
         // The library judges every event of every run, a damaged disk's included: it reads no rows from a node
         // whose disk was damaged, and the rest of what that node and every other does is held to every property.
