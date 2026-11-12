@@ -76,7 +76,7 @@
 //!
 //! It names no SPEC promise in `covers` yet: the storm's apps read no grant and give or take none, so every state of a
 //! control log answers alike and nothing here can fail on the window (run/unit-notes/dst-pathologies.md, rows FR-1 and
-//! FR-2 for the storm). Its plant, a grants change not followed (`FollowedGrants::heard` adopting only a life's first
+//! FR-2 for the storm). Its plant, a grants change not followed (`AdoptedGrants::heard` adopting only a life's first
 //! answer, run/logs/feat-rework/a-grants-change-not-followed.patch), waits outside plants/ until the storm gives and
 //! takes grants. Once it does, expect reds from open cases of DST-FINDINGS 181 and 179 too, true ones against SPEC's
 //! words: a move decided by its actor's holder, whose grants only requests that come in at its own door refresh; an ask

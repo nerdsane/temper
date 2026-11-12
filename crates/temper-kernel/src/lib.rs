@@ -160,14 +160,13 @@ pub trait ActorMachine {
     fn can_serve(&mut self, _txn: &mut impl OnNode) -> bool {
         true
     }
-    /// Whether this holder has what it decides under of its app's grants, once it follows the pointer. Until it has, its
-    /// start hook waits and it serves nothing (S-POLICY-04, S-CLUSTER-03). A machine that says no has told its node which
-    /// actor waits, and will wake `waiting` once its node adopts them. Most machines decide under no grants.
-    fn hears_its_grants(&mut self, _txn: &mut impl OnNode, _waiting: &core::task::Waker) -> bool {
+    /// Whether this holder has what it decides under of its app's grants, once it follows the pointer, by what its node
+    /// holds as `given` says now. Until it has, its start hook waits and it serves nothing (S-POLICY-04, S-CLUSTER-03): a
+    /// machine that says no has told its node which actor waits, and its host wakes the start once its node adopts them.
+    /// Most machines decide under no grants. One that wraps another hands this on.
+    fn hears_its_grants(&mut self, _given: &impl served::FindsTables, _txn: &mut impl OnNode) -> bool {
         true
     }
-    /// The start that waited for its app's grants ended, as at the runtime's limit on a hook, so nothing is to wake it.
-    fn stops_waiting_for_grants(&mut self, _txn: &mut impl OnNode) {}
     /// From here on this runs under what its node has adopted of its app's pointer, given as that row of the node's
     /// board, before it decides anything. Most machines serve one bundle for good. One that wraps another hands this on
     /// to it, or a deploy never reaches its moves.
