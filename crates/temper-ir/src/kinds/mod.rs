@@ -364,6 +364,15 @@ impl App {
 /*~ } ~*/
 
 impl App {
+    /// Does another record type declare a move of this action's name too? Such a move is named by its type as well
+    /// wherever a report, a sheet or a solver says it by name, so each names one move (decision 191 (o), S-IR-05; DST
+    /// findings 197).
+    pub fn shares_move_name(&self, action: &Action) -> bool {
+        self.actions
+            .iter()
+            .any(|other| other.name == action.name && other.record != action.record)
+    }
+
     pub fn import(&self, alias: &Name) -> Option<&Import> {
         self.imports.iter().find(|import| import.alias == *alias)
     }
