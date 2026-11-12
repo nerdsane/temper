@@ -370,6 +370,11 @@ const STORE_ADDRESS: IpAddr = IpAddr::V4(Ipv4Addr::new(93, 184, 216, 40));
 const STORE: &str = "http://store.cluster.example/vault";
 /// The cluster's name, one segment, which every key's object on the store is under (serve's `--bucket`): a name.
 const CLUSTER: &str = "suite-cluster";
+/// The cluster's own API, as its operator names it to each node (serve's `--api-name`), and the address the run's one
+/// outside world gives that name: each node's egress door refuses an app's call to it, on every hop (S-DOOR-07, A1-18,
+/// DST-FINDINGS 190). Names, not bounds.
+const API_HOST: &str = "api.cluster.example";
+const API_ADDRESS: IpAddr = IpAddr::V4(Ipv4Addr::new(93, 184, 216, 62));
 
 impl Judge {
     /// The run is over: every invariant's last look, at what an observer saw of it once its quiet phase was over, with
@@ -466,6 +471,7 @@ impl Run {
         let (keeper, [a, b, c, d]) = KEEPER;
         world.name(keeper, vec![vec![IpAddr::V4(Ipv4Addr::new(a, b, c, d))]]);
         world.name(STORE_HOST, vec![vec![STORE_ADDRESS]]);
+        world.name(API_HOST, vec![vec![API_ADDRESS]]);
         world.keeps_objects(STORE_ADDRESS);
         let root = front::cluster_root(seed);
         let options = Options {
@@ -477,6 +483,7 @@ impl Run {
                 doors: vec![],
             }),
             root_key: Some(root),
+            api_names: vec![API_HOST.to_owned()],
             vault: Some(VaultAt {
                 store: STORE.to_owned(),
                 cluster: CLUSTER.to_owned(),
