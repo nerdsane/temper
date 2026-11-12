@@ -4105,10 +4105,13 @@ pub fn actions_it_sends_to_input<'a>(action: &'a Action, key: &Name) -> Vec<(&'a
 /// is `timer_due`'s to say.
 pub fn declared_wait(timer: &Timer) -> Option<&Value> {
     match &timer.when {
-        TimerWhen::Wait { after } | TimerWhen::WhileIn { after, .. } => match after {
-            Expr::Literal(value) => Some(value),
-            _ => None,
-        },
+        TimerWhen::Wait { after } | TimerWhen::WhileIn { after, .. } => {
+            if let Expr::Literal(value) = after {
+                Some(value)
+            } else {
+                None
+            }
+        }
         TimerWhen::Cron { .. } => None,
     }
 }
