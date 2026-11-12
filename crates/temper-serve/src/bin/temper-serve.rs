@@ -434,14 +434,32 @@ fn bundles_of(
     Ok((bundles, outside_work))
 }
 
-/// Asks a control actor what its log holds of its app's grants, adopts the answer, and frees each start that waited for it.
+/// Asks a control actor what its log holds of its app's grants, and adopts the answer.
 fn adopt_grants(node: &Node<Hosted<PlatformMachine>>, grants: &NodeGrants, ask: &GrantsAsk) {
-    if grants.heard(ask, ended_of(&node.ask(&ask.control, &ask.body)).reply()) {
-        // Each start of the app's actors that waits for its grants goes on (`temper_host`'s `UntilItHearsItsGrants`).
-        for key in ask.frees(&node.board_rows()) {
-            node.board_remove(&key);
+    grants.heard(ask, ended_of(&node.ask(&ask.control, &ask.body)).reply());
+}
+
+/// What a machine left wanting of its app's grants, asked something with none adopted (DST-FINDINGS 161), a turn at a
+/// time on a loop of its own: an app this node found as it ran among them, looked for among the actors it holds and the
+/// starts its board says wait for their grants, each by the runtime's own name. Each is asked once for each time it was
+/// found so, and never on a clock alone. Off the pointer turn, so an ask whose control actor doesn't answer holds back
+/// no app's pointer work.
+fn keep_asking_what_is_wanted(node: &Node<Hosted<PlatformMachine>>, grants: &NodeGrants) -> Result<(), WillNotServe> {
+    let grants = grants.clone();
+    node.keep_running(PointerTurns::every_ms(), move |node| {
+        let held = || {
+            let held = node.held_under("");
+            held.iter().filter_map(|actor| mint_running(actor).ok()).collect()
+        };
+        let rows = node.board_rows();
+        let waiting = waits_for_grants(&rows)
+            .filter_map(|name| mint_running(name).ok())
+            .collect();
+        for ask in grants.wanted(held, waiting) {
+            adopt_grants(node, &grants, &ask);
         }
-    }
+    })
+    .map_err(node_failed("asking its apps' grants"))
 }
 
 /// A node decides under what each app's control actor's log holds (S-POLICY-03, S-POLICY-04), so its program hears it
@@ -827,30 +845,12 @@ const fn ended_of(asked: &Asked) -> CallEnded<'_> {
 
 /// This node's work for its apps' pointers: what a handler left on its board, a turn at a time, for as long as it runs, as
 /// `temper_host::pointers::PointerTurns` takes them. A deploy reaches this node here, with no restart.
-fn keep_the_pointers(
-    node: &Node<Hosted<PlatformMachine>>,
-    grants: &NodeGrants,
-    status: &Arc<StatusHearing>,
-) -> Result<(), WillNotServe> {
+fn keep_the_pointers(node: &Node<Hosted<PlatformMachine>>, status: &Arc<StatusHearing>) -> Result<(), WillNotServe> {
     let mut turns = PointerTurns::default();
-    let grants = grants.clone();
     let status = status.clone();
     // What each app was served under at the end of the last turn, so a turn that moves it is heard by a status's wait.
     let mut served: Vec<AppServed> = Vec::new();
     node.keep_running(PointerTurns::every_ms(), move |node| {
-        // What a machine left wanting of its app's grants, asked something with none adopted (DST-FINDINGS 161): an app
-        // this node found as it ran among them, looked for among the actors it holds, each by the runtime's own name.
-        let held = || {
-            let held = node.held_under("");
-            held.iter().filter_map(|actor| mint_running(actor).ok()).collect()
-        };
-        let rows = node.board_rows();
-        let waiting = waits_for_grants(&rows)
-            .filter_map(|name| mint_running(name).ok())
-            .collect();
-        for ask in grants.wanted(held, waiting) {
-            adopt_grants(node, &grants, &ask);
-        }
         if let Err(why) = turns.begin(&node.board_rows(), &FactsOf(node)) {
             say(&format!("serve: a turn at this node's pointers said {}", why.0));
             return;
@@ -966,7 +966,8 @@ impl ProgramSeam for ServeSeam {
         Done(Some(starting.starts().reports()))
     }
     fn keep_the_pointers(&self) -> Result<(), WillNotServe> {
-        keep_the_pointers(&self.0, &self.1, &self.2)
+        keep_asking_what_is_wanted(&self.0, &self.1)?;
+        keep_the_pointers(&self.0, &self.2)
     }
     fn run_off_handlers(&self, begins: OutsideBegins) -> Result<(), WillNotServe> {
         let OutsideBegins {

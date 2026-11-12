@@ -233,12 +233,25 @@ impl<M: ActorMachine> Future for UntilItCanServe<'_, '_, M> {
 }
 
 /// What a start hook waits on next, once it follows the pointer: its machine has what it decides under of its app's
-/// grants, or the node frees it once an answer comes (S-POLICY-04, S-CLUSTER-03), so a request handed on to this holder
-/// from another node's door waits for them as one that came in here does. A machine that waits looks once more after it
-/// asks to be woken, so an answer adopted between its look and that ask still frees it.
+/// grants, which whatever adopts them wakes it for (S-POLICY-04, S-CLUSTER-03), so a request handed on to this holder from
+/// another node's door waits for them as one that came in here does. The row that names it to its node stands only while
+/// it waits: it takes it off once it goes on, and when it is dropped, as at the runtime's limit on a hook or when the
+/// actor is fenced or let go, so no row outlives its start.
 struct UntilItHearsItsGrants<'w, 'c, M: ActorMachine> {
     machine: &'w mut M,
     txn: &'w mut HandlerTxn<'c>,
+}
+
+impl<M: ActorMachine> UntilItHearsItsGrants<'_, '_, M> {
+    fn takes_its_row_off(&self) {
+        let Some(key) = self.txn.running().and_then(|running| board_key(running, NodeRow::WaitsForGrants)) else {
+            return;
+        };
+        let board = board_of(self.txn);
+        if board.get(&key).is_some() {
+            board.remove(&key);
+        }
+    }
 }
 
 impl<M: ActorMachine> Future for UntilItHearsItsGrants<'_, '_, M> {
@@ -246,14 +259,17 @@ impl<M: ActorMachine> Future for UntilItHearsItsGrants<'_, '_, M> {
 
     fn poll(self: Pin<&mut Self>, waiting: &mut Context<'_>) -> Poll<()> {
         let this = self.get_mut();
-        if this.machine.hears_its_grants(this.txn) {
-            return Poll::Ready(());
-        }
-        board_of(this.txn).wake_me(waiting.waker());
-        if this.machine.hears_its_grants(this.txn) {
+        if this.machine.hears_its_grants(this.txn, waiting.waker()) {
+            this.takes_its_row_off();
             return Poll::Ready(());
         }
         Poll::Pending
+    }
+}
+
+impl<M: ActorMachine> Drop for UntilItHearsItsGrants<'_, '_, M> {
+    fn drop(&mut self) {
+        self.takes_its_row_off();
     }
 }
 

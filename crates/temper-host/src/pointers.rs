@@ -108,15 +108,7 @@ pub fn waiting_key(actor: &str) -> Vec<u8> {
     key_of(NodeRow::Waiting, actor)
 }
 
-/// The rows of this app's actors whose starts wait for its grants: what an answer of its control actor frees.
-#[must_use]
-pub fn waiting_for_grants(app: &ScopeHandle<AppScope>, board: &[Row]) -> Vec<Vec<u8>> {
-    let under = key_of(NodeRow::WaitsForGrants, &app.app_key_prefix());
-    let rows = board.iter().filter(|(key, _)| key.starts_with(&under));
-    rows.map(|(key, _)| key.clone()).collect()
-}
-
-/// Each actor whose start waits for its app's grants, by the runtime's name for it.
+/// Each actor whose start waits for its app's grants, by the runtime's name for it, for the program to look through.
 pub fn waits_for_grants(board: &[Row]) -> impl Iterator<Item = &str> {
     let kind = kind_of(NodeRow::WaitsForGrants).as_bytes();
     let names = board.iter().filter_map(move |(key, _)| key.strip_prefix(kind));

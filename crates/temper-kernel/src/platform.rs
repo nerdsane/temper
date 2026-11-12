@@ -1847,8 +1847,8 @@ impl ActorMachine for PlatformMachine {
         self.of_an_app().is_none_or(|app| app.can_serve(txn))
     }
 
-    fn hears_its_grants(&mut self, txn: &mut impl OnNode) -> bool {
-        self.of_an_app().is_none_or(|app| app.hears_its_grants(txn))
+    fn hears_its_grants(&mut self, txn: &mut impl OnNode, waiting: &core::task::Waker) -> bool {
+        self.of_an_app().is_none_or(|app| app.hears_its_grants(txn, waiting))
     }
 
     fn follow_the_pointer(

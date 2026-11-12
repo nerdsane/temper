@@ -4657,15 +4657,8 @@ impl<M: MakesMachine> Sim<M> {
             return Ok(());
         }
         for (node, ask, reply) in std::mem::take(&mut self.grant_replies) {
-            // An answer adopted frees each start of the app's actors that waited for it, as serve's `adopt_grants` does.
-            if self
-                .grants
-                .get(&node)
-                .is_some_and(|grants| grants.heard(&ask, reply.as_deref()))
-            {
-                for key in ask.frees(&self.cluster.board_rows(node)) {
-                    self.cluster.board_remove(node, &key);
-                }
+            if let Some(grants) = self.grants.get(&node) {
+                grants.heard(&ask, reply.as_deref());
             }
         }
         let mut asks: Vec<(u64, GrantsAsk)> = vec![];

@@ -364,10 +364,11 @@ impl ActorMachine for ServedMachine {
     }
 
     /// A machine that decides under its app's grants serves nothing on a node that has adopted none, wherever the request
-    /// came in: its start waits, with its row on the board for the node to free once an answer comes, and its node is to
-    /// ask (DST-FINDINGS 161's mark). The row goes first and the look after, so an answer adopted in between frees it. A
-    /// control actor decides under none, and its own start is what an ask for them waits on.
-    fn hears_its_grants(&mut self, txn: &mut impl OnNode) -> bool {
+    /// came in: its start waits, its row on the board names it to its node, its node is to ask once for this need
+    /// (DST-FINDINGS 161's mark), and whatever adopts them wakes it. It asks to be woken before it looks again, so an
+    /// answer adopted in between still wakes it. A control actor decides under none, and its own start is what an ask
+    /// for them waits on.
+    fn hears_its_grants(&mut self, txn: &mut impl OnNode, waiting: &core::task::Waker) -> bool {
         let Some(grants) = self.grants.as_ref().filter(|_| !is_control_actor(txn.running())) else {
             return true;
         };
@@ -375,6 +376,7 @@ impl ActorMachine for ServedMachine {
             return true;
         }
         txn.tell_node(NodeRow::WaitsForGrants, &[]);
+        grants.wake_when_adopted(waiting);
         if grants.adopted().is_some() {
             return true;
         }

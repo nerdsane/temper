@@ -20,6 +20,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::fmt::Debug;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use core::task::Waker;
 
 use temper_ir::kinds::policy::{Policy, Who};
 use temper_ir::limits::GRANTS_ASK_AGAIN;
@@ -56,6 +57,9 @@ pub trait HeldGrants: Debug + Send + Sync {
     fn need(&self);
     /// Has a machine here needed these?
     fn needed(&self) -> bool;
+    /// Wake this once this life adopts any, whatever asked: a start that waits for them (S-CLUSTER-03) goes on then. A
+    /// place no start waits on has no use for it.
+    fn wake_when_adopted(&self, _waker: &Waker) {}
 }
 
 impl Clone for Box<dyn HeldGrants> {
