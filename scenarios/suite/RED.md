@@ -10,6 +10,13 @@ the seed's drawn budget, the start's own pass inside it), but it is before main'
 merges of main, and finding 198, so the landing commit's own lines replace these from the full run on main at the
 landed commit, which follows. Seeds 0-2 of the landing commit itself run in its pre-push before it lands.
 
+That full run is at opt-level 2, as a seed whose setup installs nothing takes up to an hour at opt-level 0. A run's
+traces don't depend on it: at bdfbd3d2b, seeds 0, 1 and 2 gave fed4b647c0850b41, a22feeaf6d0264e9 and
+1b586bcdd94658a6 at opt-level 0 on ws-9 and the same three at opt-level 2 on ws-8 (run/logs/dstp-B/ in the records,
+storm-seeds0-2-opt0-bdfbd3d2b.log and storm-seeds0-63-opt2-bdfbd3d2b.log). That opt-level 2 run, of a setup with up to
+three tries and with owners out merged, ended: 27 passed, 16 refused at the install path as DST-FINDINGS 198 says, 14
+installed nothing in three tries, 6 failed the audit's floor, and seed 44 had no ending in five hours.
+
 ## Nothing installed under the seed's faults (the draw; stream C's per-seed draw is next)
 
 The storm installs its apps through each node's HTTP front, as an operator does: a tenant, its issuer, an app and its
@@ -69,9 +76,9 @@ The maker's `POST /apps/<app>/bundles` deployed on its first try, whose answer w
 resend under the same key was told `403 {"code":"not_allowed"}`, because temper-api asks the policy now served
 (`MayPropose`) before it reads the pointer. The storm's setup fails a run on any refusal of an install request. The
 written schedules' setup at seed 0, which goes on until a counter is installed, meets it too. Seen, after owners out was
-merged, at storm seeds 9, 14, 26, 40, 42 and 43 and at both schedules' seed 0 (scratch measures on ws-8 and ws-9, and
-the schedules' pre-push at bdfbd3d2b); traced on seed 9 (DST-FINDINGS 198). owners-kernel's fix (3b1074f1a) lands after
-this, and the full run at the landed commit names its seeds.
+merged, at 16 storm seeds of 0-63 at bdfbd3d2b (5, 7, 9, 14, 17, 21, 23, 26, 33, 35, 37, 40, 42, 43, 45 and 57) and at
+both schedules' seed 0 (the schedules' pre-push at bdfbd3d2b); traced on seed 9 (DST-FINDINGS 198). owners-kernel's
+fix (3b1074f1a) lands after this, and the full run at the landed commit names its seeds.
 
 A gap this shows: no invariant judges the front's answer to a keyed request against what its key committed. The audit's
 rule B (a refused or failed write committed nothing, S-COMMIT-02) reads the client's asks of records, and the front's
