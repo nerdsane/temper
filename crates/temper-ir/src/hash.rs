@@ -48,8 +48,8 @@ pub struct Hash(pub [u8; START.len() * size_of::<u32>()]);
 
 /*~ } ~*/
 
-/// These bytes in lower-case hex.
-pub(crate) fn hex_of(bytes: &[u8]) -> String {
+/// These bytes in lower-case hex, the one way temper-v2 writes bytes as hex; [`bytes_of_hex`] reads it back.
+pub fn hex_of(bytes: &[u8]) -> String {
     let mut text = String::new();
     for byte in bytes {
         text.extend(HEX_DIGITS.get(usize::from(byte >> 4)));

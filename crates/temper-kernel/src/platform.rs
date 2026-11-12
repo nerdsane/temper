@@ -44,6 +44,7 @@ use crate::chain::{HeadNamed, head_named_after, naming_head_at};
 pub use crate::commit::PlatformPosition as LogPosition;
 use crate::commit::{
     CommitKey, CommitRecord, MoveRequest, Serving, WrittenRecord, append_fact_move, blamed_on_a_row, commit_time_after,
+    kernel_set,
 };
 use crate::dedup::{DedupEntry, fingerprint, params_digest};
 use crate::facts::{
@@ -121,6 +122,9 @@ pub mod field {
     pub const VERSION: &str = "version";
     /// A position of this log, which a read of a commit names.
     pub const POSITION: &str = "position";
+    /// The position of the app's control actor's log whose move permitted this rename, delete or person's vault write
+    /// (S-TENANT-09, S-DOOR-03), which the platform carries here.
+    pub const DECIDED_AT: &str = "decided_at";
     /// One commit of this log, as its row in hex, which holds names and never a value (S-LOG-04).
     pub const COMMIT: &str = "commit";
     pub const NODE: &str = "node";
@@ -821,7 +825,9 @@ impl<'a> Standing<'a> {
 }
 
 /// Who may ask what of a platform log, the one closed table (S-LOG-11, S-TENANT-09). A row may leave more to its
-/// move: whether this person owns this app, or is the person being erased.
+/// move: whether this is the person being erased. An app's rename and delete, and a vault write, come from the
+/// platform alone: a person's is decided first by the app's control actor (S-POLICY-09, C1), whose position the
+/// platform carries here, and the operator's control plane writes keys as the platform (S-DOOR-03).
 const fn may_ask(action: PlatformAction, who: Standing<'_>) -> bool {
     let platform = matches!(who, Standing::Platform);
     let person = matches!(who, Standing::Person(_));
@@ -849,10 +855,12 @@ const fn may_ask(action: PlatformAction, who: Standing<'_>) -> bool {
         | PlatformAction::DeleteTenant
         | PlatformAction::ResolveIssuer
         | PlatformAction::ReadStanding
-        | PlatformAction::ReadCommit => platform,
-        PlatformAction::CreateApp | PlatformAction::RenameApp | PlatformAction::ReadAppToChange => person || agent,
-        PlatformAction::DeleteApp => platform || person || agent,
-        PlatformAction::EraseUser | PlatformAction::WriteVaultKey => platform || person,
+        | PlatformAction::ReadCommit
+        | PlatformAction::RenameApp
+        | PlatformAction::DeleteApp
+        | PlatformAction::WriteVaultKey => platform,
+        PlatformAction::CreateApp | PlatformAction::ReadAppToChange => person || agent,
+        PlatformAction::EraseUser => platform || person,
     }
 }
 
@@ -1034,21 +1042,6 @@ impl Asked<'_> {
             return Err(PlatformRefusal::Gone);
         }
         Ok((id, fields))
-    }
-
-    /// That this caller is this app's owner, or the platform where `platform_may`. Its owner here is the person
-    /// who installed it: current owners are grants in the control actor (S-POLICY-09), which no platform log
-    /// reads in its own transaction.
-    fn owner_of(&self, app: &Fields, platform_may: bool) -> Result<(), PlatformRefusal> {
-        if platform_may && matches!(self.who, Standing::Platform) {
-            return Ok(());
-        }
-        let owner = self.who.person().map(|person| Value::User(person.clone()));
-        if owner.is_some() && owner.as_ref() == field_in(app, field::INSTALLING_OWNER) {
-            Ok(())
-        } else {
-            Err(PlatformRefusal::NotAllowed)
-        }
     }
 
     /// Whether this owner has, or once had, an app by this name: a retired one's stays taken for that owner alone.
@@ -1379,11 +1372,12 @@ impl Asked<'_> {
     /// key's version is what the input's [`field::EXPECTED`] says, and says the new version as [`field::VERSION`]. A
     /// key at another version is [`PlatformRefusal::StaleVersion`], and the input holds no value.
     fn write_vault_key(&self) -> Result<Decided, PlatformRefusal> {
-        let ([app, handle, expected], [user]) = taken_and_maybe(
+        let ([app, handle, expected], [user, decided_at]) = taken_and_maybe(
             self.request,
             [field::APP, field::HANDLE, field::EXPECTED],
-            [field::USER],
+            [field::USER, field::DECIDED_AT],
         )?;
+        decided_at.map(a_position).transpose()?;
         let expected = a_position(expected)?;
         let key = self.vault_key_named(app, user, handle)?;
         let current = self.facts.vault.get(&key).copied().unwrap_or(0);
@@ -1438,11 +1432,12 @@ impl Asked<'_> {
         })
     }
 
+    /// The app's control actor's move at this position decided the rename, which the platform carries here (C1).
     fn rename_app(&self) -> Result<Decided, PlatformRefusal> {
-        let [value, readable] = taken(self.request, [field::APP, field::READABLE_NAME])?;
+        let [value, readable, decided_at] = taken(self.request, [field::APP, field::READABLE_NAME, field::DECIDED_AT])?;
+        a_position(decided_at)?;
         let name = ReadableName::of(readable)?;
         let (_, app) = self.live_app(value)?;
-        self.owner_of(app, false)?;
         let owner = field_in(app, field::INSTALLING_OWNER).ok_or(PlatformRefusal::NotAllowed)?;
         if self.name_is_taken(owner, readable) {
             return Err(PlatformRefusal::NameTaken);
@@ -1453,11 +1448,12 @@ impl Asked<'_> {
         })]))
     }
 
-    /// One move that retires the app's id, and its name for its owner alone, and destroys what its create made.
+    /// One move that retires the app's id, and its name for the person who made it alone, and destroys what its create
+    /// made. The app's control actor's move at this position decided it, which the platform carries here (C1).
     fn delete_app(&self) -> Result<Decided, PlatformRefusal> {
-        let [value] = taken(self.request, [field::APP])?;
+        let [value, decided_at] = taken(self.request, [field::APP, field::DECIDED_AT])?;
+        a_position(decided_at)?;
         let (id, app) = self.live_app(value)?;
-        self.owner_of(app, true)?;
         let mut writes = Vec::new();
         for key in self.facts.app_keys.get(&id).into_iter().flatten() {
             writes.push(Fact::Change(OutsideChange::KeyDestroyed { key: key.clone() }));
@@ -1904,12 +1900,14 @@ impl ActorMachine for PlatformMachine {
         let facts = Facts::fold(txn)?;
         let word = Name::parse(request.action.word())?;
         let record = OpaqueId::parse(fact::PLATFORM_ISSUER)?;
+        // The set its commit names, which its repeat is digested under too, so every try under a key is one write.
+        let set = kernel_set()?;
         let typed_key = CallerKey::parse(&key).ok_or_else(|| MachineError(String::from("a number that is no key")))?;
         let mut read = facts.read_by_a_decision(log);
         if !request.action.only_reads()
             && let Some(first) = facts.receipts.get(&CommitKey::of_caller(&typed_key))
         {
-            let digest = params_digest(&record, &request.input)?;
+            let digest = params_digest(&set, &record, &request.input)?;
             let reply = if DedupEntry::of(first)?.fingerprint == fingerprint(&word, &digest, &request.principal)? {
                 PlatformReply::Applied {
                     position: first.position,
@@ -1941,6 +1939,7 @@ impl ActorMachine for PlatformMachine {
             }) => {
                 read.extend(also_read);
                 let commit = MoveRequest {
+                    set,
                     action: word,
                     record,
                     input: request.input.clone(),

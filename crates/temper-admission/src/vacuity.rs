@@ -75,7 +75,7 @@ pub fn vacuity_of(app: &App) -> Result<Vec<String>, SeedStepError> {
     if !one_value.is_empty() {
         let named: Vec<String> = one_value
             .iter()
-            .map(|(action, key)| format!("{} of {}", key.as_str(), action.as_str()))
+            .map(|(_, action, key)| format!("{} of {}", key.as_str(), action.as_str()))
             .collect();
         lines.push(format!(
             "vacuity: one value tried of each input nothing reads but to copy it where nothing reads it: {}",

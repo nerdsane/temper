@@ -480,7 +480,7 @@ impl MakesMachine for DialApp {
 fn asked_on(record: &str, action: &str, who: &Principal, input: Vec<(String, Value)>, ends: Ends) -> Asked {
     Asked {
         actor: actor_of((DIAL, record)),
-        request: request_of(record, action, who, input),
+        request: request_of(record, DIAL, action, who, input),
         ends,
     }
 }

@@ -20,7 +20,7 @@ use std::task::Waker;
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Effect, Sources, Target};
 use temper_ir::kinds::expr::Expr;
-use temper_ir::kinds::policy::{ActionRef, Decision, Grantable, GroupRef, Policy, ReadFields, RecordRef, Statement, What, Who};
+use temper_ir::kinds::policy::{ActionRef, AppChange, Decision, Grantable, GroupRef, Policy, ReadFields, RecordRef, Statement, What, Who};
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::schema::{InputKey, InputSchema, InputSource};
@@ -128,7 +128,7 @@ impl Rows {
 /// core crate holds no lock, so the place is the program's, and all it does is hold what it is told, and wake each start
 /// that waits once it adopts any, as `temper_host::grants` does.
 #[derive(Clone, Debug, Default)]
-struct GrantsHere(Arc<Mutex<(Option<AdoptedGrants>, bool, Vec<Waker>)>>);
+struct GrantsHere(Arc<Mutex<(Option<AdoptedGrants>, bool, Vec<(String, Waker)>)>>);
 
 impl HeldGrants for GrantsHere {
     fn again(&self) -> Box<dyn HeldGrants> {
@@ -145,7 +145,7 @@ impl HeldGrants for GrantsHere {
             }
             Err(_) => Vec::new(),
         };
-        starts.into_iter().for_each(Waker::wake);
+        starts.into_iter().for_each(|(_, waker)| waker.wake());
     }
     fn need(&self) {
         if let Ok(mut held) = self.0.lock() {
@@ -155,19 +155,24 @@ impl HeldGrants for GrantsHere {
     fn needed(&self) -> bool {
         self.0.lock().is_ok_and(|held| held.1)
     }
-    fn wake_when_adopted(&self, waker: &Waker) -> bool {
+    fn wake_when_adopted(&self, start: &str, waker: &Waker) -> bool {
         let Ok(mut held) = self.0.lock() else {
             return false;
         };
-        let new = !held.2.iter().any(|one| one.will_wake(waker));
-        if new {
-            held.2.push(waker.clone());
+        match held.2.iter_mut().find(|(one, _)| one == start) {
+            Some((_, kept)) => {
+                kept.clone_from(waker);
+                false
+            }
+            None => {
+                held.2.push((start.to_owned(), waker.clone()));
+                true
+            }
         }
-        new
     }
-    fn stop_waking(&self, waker: &Waker) {
+    fn stop_waking(&self, start: &str) {
         if let Ok(mut held) = self.0.lock() {
-            held.2.retain(|one| !one.will_wake(waker));
+            held.2.retain(|(one, _)| one != start);
         }
     }
 }
@@ -237,6 +242,20 @@ fn app() -> App {
             decision: Decision::Permit,
             who: Who::Group(GroupRef(name(READERS))),
             what: What::Reads { record: RecordRef(name(ORDER)), fields: ReadFields::All },
+            condition: None,
+        },
+        // Who gives and takes the readers' grant is the app's policy (S-POLICY-09, decision 191 (l)): a person may, as the
+        // one person who gave it did when that took an owner.
+        Statement {
+            decision: Decision::Permit,
+            who: Who::Caller(CallerKind::Person),
+            what: What::ChangesOfApp(AppChange::GiveGrant),
+            condition: None,
+        },
+        Statement {
+            decision: Decision::Permit,
+            who: Who::Caller(CallerKind::Person),
+            what: What::ChangesOfApp(AppChange::TakeGrant),
             condition: None,
         },
     ];
@@ -356,7 +375,7 @@ impl Real {
             keys: 0,
         };
         // The model starts with its caller holding the grant, on the log and on the node: the platform records an owner, who gives it.
-        let owner = ControlRequest::first_owner(0, id(OWNER)).map_err(failed)?;
+        let owner = ControlRequest::maker(0, id(OWNER)).map_err(failed)?;
         let give = ControlRequest::Give { grant: the_grant(), principal: person(OWNER), key: "give".into() };
         for asked in [owner, give] {
             match real.ask_control(&asked).map_err(failed)? {
@@ -394,6 +413,8 @@ impl Real {
     /// A move of the writer's, on its holder: it sees the writes on their way, and its own goes on its way behind them.
     fn commit(&mut self, number: u8) -> Result<MoveReply, MachineError> {
         let request = MoveRequest {
+            // Open and Rename are the order's own moves (S-IR-05).
+            set: name(ORDER),
             action: name(if number == 0 { OPEN } else { RENAME }),
             record: id(THE_ORDER),
             input: vec![(TITLE.to_owned(), Value::Text(format!("title {number}").into()))],

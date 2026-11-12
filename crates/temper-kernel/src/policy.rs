@@ -52,11 +52,10 @@ impl Authority {
     }
 
     /// What this caller may read of an app's policy sheet (S-POLICY-08), from the record of the verdict the app is
-    /// served under: all of it, for one of its owners or its approver, and otherwise what anyone holding its id may read,
-    /// each action it publishes with its shape (S-TENANT-02). A role an app happens to call owner gives nothing, since
-    /// only a grant does, and no statement can say more yet: `docs/NOT-WIRED.md`.
+    /// served under: all of it, for its approver, and otherwise what anyone holding its id may read, each action it
+    /// publishes with its shape (S-TENANT-02). No statement can say more yet: `docs/NOT-WIRED.md`.
     pub fn sheet_for<'a>(&self, who: &Principal, record: &'a VerdictRecord) -> &'a [String] {
-        let gives_all = |grant: &HeldGrant| matches!(grant.gives, Grantable::Ownership | Grantable::Approver);
+        let gives_all = |grant: &HeldGrant| matches!(grant.gives, Grantable::Approver);
         if self
             .grants
             .iter()
@@ -67,24 +66,20 @@ impl Authority {
         &record.published
     }
 
-    /// Does a grant make this caller one of the app's owners?
-    pub(crate) fn is_owner(&self, who: &Principal) -> bool {
-        self.principal(who).owner
-    }
-
     /// The principal as a request holds it: its groups and roles come from these grants and nothing else, and they are
     /// the grants of whoever [`holds_the_grants_of`] says.
     fn principal(&self, who: &Principal) -> RequestPrincipal {
         let mut groups = Vec::new();
         let mut roles = Vec::new();
-        let mut owner = false;
         let holder = holds_the_grants_of(who);
         for grant in self.grants.iter().filter(|grant| Some(&grant.holder) == holder) {
             match &grant.gives {
                 Grantable::Group(group) => groups.push(group.0.clone()),
                 Grantable::Role(role) => roles.push(role.0.clone()),
-                Grantable::Ownership => owner = true,
-                Grantable::ConsequenceClass(_) | Grantable::KeyUse { .. } | Grantable::Approver => {}
+                Grantable::Ownership
+                | Grantable::ConsequenceClass(_)
+                | Grantable::KeyUse { .. }
+                | Grantable::Approver => {}
             }
         }
         RequestPrincipal {
@@ -93,16 +88,16 @@ impl Authority {
             agent_kind: who.agent_kind().cloned(),
             groups,
             roles,
-            owner,
+            owner: false,
         }
     }
 }
 
-/// Whose grants this principal holds at the door. An agent acting for a person holds that person's roles, groups and
-/// ownership, and none by its own id, so no agent borrows a grant whose holder shares its id (Sesh, decision 134: "I think
+/// Whose grants this principal holds at the door. An agent acting for a person holds that person's roles and groups, and
+/// none by its own id, so no agent borrows a grant whose holder shares its id (Sesh, decision 134: "I think
 /// it gets the person's roles."). A policy still tells the two apart by kind, so it can reserve a move for a person
 /// (S-AUTH-08), and a move keeps the agent as its principal and the person as who it acts for. Anyone else holds its own.
-/// The app's control actor reads an owner by this too, so an agent for an owner does what that owner does (decision 164).
+/// The app's control actor reads its maker by this too, so an agent for the maker brings its first bundle (B1).
 pub(crate) fn holds_the_grants_of(who: &Principal) -> Option<&OpaqueId> {
     match who.kind() {
         CallerKind::AgentForPerson => who.person(),
@@ -126,7 +121,9 @@ pub struct RequestPrincipal {
     pub agent_kind: Option<Name>,
     pub groups: Vec<Name>,
     pub roles: Vec<Name>,
-    /// Does a grant make this principal one of the app's owners?
+    /// Whether this principal is among the app's owners, which the kernel never says any more (decision 191 (l)): a
+    /// door still reads it, for the frozen scenarios and fixtures that build a request by hand, and it goes with them
+    /// (run/unit-notes/new-dst-design.md's deletion row).
     pub owner: bool,
 }
 
@@ -145,6 +142,9 @@ pub struct PolicyRequest {
     pub acting_for: ActingFor,
     pub cause: Cause,
     pub now: Time,
+    /// The record type whose action it is, which is the resource's unless the move writes a child of its record: an
+    /// action is named by its record type and its name (S-IR-05).
+    pub set: Name,
     pub action: ActionRef,
     pub resource: RequestResource,
     pub input: BTreeMap<Name, Value>,
@@ -194,6 +194,7 @@ impl PolicyRequest {
             acting_for: acting_for(&one.principal),
             cause: one.cause,
             now: one.now.clone(),
+            set: one.set.clone(),
             action: ActionRef(one.action.clone()),
             resource: RequestResource {
                 record: record.clone(),
@@ -267,6 +268,9 @@ pub struct ChangeRequest {
     pub cause: Cause,
     pub now: Time,
     pub change: AppChange,
+    /// That this is a person's write of a per-user vault key whose user is themselves, which the library's built-ins
+    /// permit unless the app's policy forbids it (S-POLICY-09).
+    pub own_key: bool,
 }
 
 impl ChangeRequest {
@@ -278,7 +282,15 @@ impl ChangeRequest {
             cause,
             now,
             change,
+            own_key: false,
         }
+    }
+
+    /// The same request, for a person's write of their own per-user vault key.
+    #[must_use]
+    pub const fn of_own_key(mut self) -> Self {
+        self.own_key = true;
+        self
     }
 }
 

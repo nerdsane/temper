@@ -108,6 +108,9 @@ hash=$(sed -n 's/^admission: admitted \([0-9a-f]*\):.*/\1/p' "$base/out/admissio
 # ---- no restart: the same running node takes the app's deploy, and its answer says when it has it ----
 call ann POST "$record/App.write" "$(body '{"says":"before any bundle"}')"
 call ann POST "/apps/$app/bundles" "$spec"
+# The platform gives the app's maker its `owner` role, as UniKon's control plane gives each installer, through the
+# platform's grant route, which the library's built-in statements permit (S-POLICY-09, decision 192 (d)).
+call platform POST "/tenants/$tenant/apps/$app/grants" "$(body "{\"issuer\":\"$site\",\"subject\":\"subject-ann\",\"role\":\"owner\"}")"
 call ann POST "$record/App.write" "$(body '{"says":"written over real http"}')"
 call ann GET "$record"
 call ann GET "/apps/$app/\$metadata"

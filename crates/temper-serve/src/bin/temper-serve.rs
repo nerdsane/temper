@@ -442,7 +442,8 @@ fn adopt_grants(node: &Node<Hosted<PlatformMachine>>, grants: &NodeGrants, ask: 
 /// What a machine left wanting of its app's grants, asked something with none adopted (DST-FINDINGS 161), looked at a
 /// turn at a time on a loop of its own: an app this node found as it ran among them, looked for among the actors it
 /// holds and the starts its board says wait for their grants, each by the runtime's own name. Each is asked once for
-/// each time it was found so, never on a clock alone, and at most one ask is out for an app at a time. Each ask goes on
+/// each time it was found so, never on a clock alone, and at most one ask a mark sends is out for an app at a time, the
+/// door's own asks apart. Each ask goes on
 /// a thread of its own, so an app whose control actor doesn't answer holds back no other app's ask, start or pointer
 /// work (S-TENANT-05).
 fn keep_asking_what_is_wanted(node: &Node<Hosted<PlatformMachine>>, grants: &NodeGrants) -> Result<(), WillNotServe> {

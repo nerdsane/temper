@@ -78,7 +78,7 @@ use temperd_dst::messaging::MessagingTuning;
 use temperd_dst::net::wake_sent;
 use temperd_dst::replay::parse_file_key;
 use temperd_dst::{Bitten, Cluster, Harm, Tuning, stream_seed};
-pub use temperd_dst::{IoId, ReadFailed, Schedule, Step};
+pub use temperd_dst::{HandlerPanic, IoId, ReadFailed, Schedule, Step};
 use temperd_execution::core::View;
 use temperd_execution::engine::{Engine, Output as EngineOutput, Work};
 use temperd_execution::facts::NodeReads;
@@ -1129,6 +1129,7 @@ pub struct World<'a> {
     fired_in_recovery: u64,
     disks_damaged: &'a BTreeSet<u64>,
     reads_failing: &'a BTreeSet<u64>,
+    panics: &'a [HandlerPanic],
     seam: bool,
     outside: Option<&'a outside::Outside>,
 }
@@ -1145,6 +1146,13 @@ impl World<'_> {
     #[must_use]
     pub fn reads_failing(&self, node: u64) -> bool {
         self.reads_failing.contains(&node)
+    }
+    /// Each panic of a production handler or start hook so far, in order: the runtime catches it at its poll and fails
+    /// that run alone (`temperd_execution::run::CatchPanic`), and the node goes on, as a real node's operator sees in its
+    /// log.
+    #[must_use]
+    pub fn handler_panics(&self) -> &[HandlerPanic] {
+        self.panics
     }
     /// A fault has changed this node's own disk where it lay, since it was last lost with its disk.
     #[must_use]
@@ -3098,6 +3106,7 @@ impl<M: MakesMachine> Sim<M> {
             fired_in_recovery: self.cluster.landed.iter().filter(|record| record.recovering).count() as u64,
             disks_damaged: &self.disks_damaged,
             reads_failing: &self.reads_failing,
+            panics: &self.cluster.panics,
             seam: self.options.seam,
             outside: self.options.outside.as_ref().map(|work| &work.world),
         }
@@ -3375,8 +3384,9 @@ impl<M: MakesMachine> Sim<M> {
     }
     /// A node's executor steps. A start hook that waits for its app's pointer is not woken until its node has it, as a
     /// real waker does not fire, so a wait does not read as work to do. One that waits for its app's grants is not woken
-    /// until what adopted them woke it (`temper_host::grants`), which is the wake serve's runtime hears, so a start here
-    /// goes on only as production's adoption lets it.
+    /// while its own entry stands in its app's place (`NodeGrants::holds_a_start_of`). Each entry is kept by its start's
+    /// actor, so only an adoption takes it out, all of them as it wakes them in serve, but for a start's own end, which
+    /// takes out its own alone: so a start here goes on just when serve's would be woken.
     fn executor_steps(&self, node: u64) -> Vec<Step> {
         let mut steps = self.cluster.executor_steps(node);
         let now_ms = self.cluster.elapsed_ms();
@@ -4766,6 +4776,7 @@ impl<M: MakesMachine> Sim<M> {
             fired_in_recovery: self.cluster.landed.iter().filter(|record| record.recovering).count() as u64,
             disks_damaged: &self.disks_damaged,
             reads_failing: &self.reads_failing,
+            panics: &self.cluster.panics,
             seam: self.options.seam,
             outside: self.options.outside.as_ref().map(|work| &work.world),
         };

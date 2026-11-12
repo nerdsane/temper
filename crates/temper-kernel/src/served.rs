@@ -229,6 +229,32 @@ impl NodeBundles {
     }
 }
 
+struct WithItsOwn<'a, G> {
+    given: &'a G,
+    own: Option<&'a MoveMachine>,
+}
+
+impl<G: FindsTables> FindsTables for WithItsOwn<'_, G> {
+    fn held(&self, app: &ScopeHandle<AppScope>) -> Option<&HeldBundle> {
+        self.given.held(app)
+    }
+
+    fn follows(&self, app: &ScopeHandle<AppScope>) -> bool {
+        self.given.follows(app)
+    }
+
+    fn table_of(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Result<TransitionTable, BundleUnreadable>> {
+        match self.own {
+            Some(own) if own.serving().bundle == bundle => Some(Ok(own.table().clone())),
+            Some(_) | None => self.given.table_of(app, bundle),
+        }
+    }
+
+    fn grants_of(&self, app: &ScopeHandle<AppScope>, wants: bool) -> Option<Option<AdoptedGrants>> {
+        self.given.grants_of(app, wants)
+    }
+}
+
 impl FindsTables for NodeBundles {
     fn held(&self, app: &ScopeHandle<AppScope>) -> Option<&HeldBundle> {
         self.of_app(app)
@@ -457,8 +483,12 @@ impl ActorMachine for ServedMachine {
         let nothing = NodeHolds::nothing();
         let holds = self.holds.as_ref().unwrap_or(&nothing);
         let follows = self.follows;
+        let finds = WithItsOwn {
+            given,
+            own: self.moves.as_ref(),
+        };
         self.control_read
-            .map(|_| run_control(holds, (given, follows), &ByDoors(doors), request, txn))
+            .map(|_| run_control(holds, (&finds, follows), &ByDoors(doors), request, txn))
     }
 
     fn keeps_overdue_to(&mut self, pace: OverduePace) {

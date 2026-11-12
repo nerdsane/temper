@@ -190,3 +190,12 @@ scenario=a_credential_is_read_one_way seed=1 commit=79b0da5dc52112fc7cb90766a0ce
 scenario=the_door_holds_under_faults seed=0 commit=79b0da5dc52112fc7cb90766a0cef1f7be1c594c assertion=someone to erase should have verified, and got Unavailable
 scenario=the_door_holds_under_faults seed=1 commit=79b0da5dc52112fc7cb90766a0cef1f7be1c594c assertion=t261c6b3e229663c314935bf7c4b2343d-platform answered and no node holds it
 scenario=two_principals_forge_nothing seed=0 commit=79b0da5dc52112fc7cb90766a0cef1f7be1c594c assertion=Edit by Principal { kind: Person, id: OpaqueId(012b9b08a85712498851590fe86615d194c8773959bbed5f28e71b3cdbe3b201, 64), acting_for: None, agent_kind: None } should have committed, and got Replayed { position: 3 }
+
+## Frozen reds of owners out, step 3b and C1 (decision 191 (l), (p) B1, C1 and D; owners-kernel, about 10:47 pm, 11 Nov)
+
+Run by `temper-v2 dst all --seeds 1` on ws-8 at work/kernel-owners-door d3a6351e5 and at main's code 41ae3bb30 (main 6f1cf1040 with only checks/44-vault-runs and docs/first-run/vault.qnt taken from the joint branch). Under decision 191 (p) D they are recorded as frozen reds and their files are not edited. Owner: none to fix (frozen); D deletes them once the suite covers S-POLICY-09, S-LOG-11 and S-EVOLVE-01.
+
+Red at the tip and green at main's code, in the tip's words, cut at 200 characters:
+
+- `a_binding_keeps_what_it_was_bound_with` seeds 0,1: "delete_app on t426371e4cac07f99924b22cdc9e9858d-platform should have committed, and got Refused { reason: BadInput { why: "this move takes other inputs" }, read: [PlatformPosition { log: "t426371e4cac". Why: a rename, a delete or a vault key's write asked straight of the tenant's platform log, which since C1 takes them only from the platform, carrying the position of the app's control actor that decided them (decision 191 (p) C1, S-LOG-11).
+- `only_a_managing_binding_lets_an_agent_touch_an_app` seeds 0,1: "delete-app by an agent for its owner, under the mark, was refused". Why: a rename, a delete or a vault key's write asked straight of the tenant's platform log, which since C1 takes them only from the platform, carrying the position of the app's control actor that decided them (decision 191 (p) C1, S-LOG-11).

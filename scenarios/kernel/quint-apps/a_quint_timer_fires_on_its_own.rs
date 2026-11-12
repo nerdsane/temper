@@ -23,10 +23,10 @@ fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), 
         ("note".to_owned(), Value::Text("fragile".into())),
         ("insured".to_owned(), Value::Bool(false)),
     ];
-    let book = scripted(PARCEL, "book", booked, "script-book");
+    let book = scripted(PARCEL, "Parcel", "book", booked, "script-book");
     let reply = ask(sim, run, seed, &book)?;
     committed(sim, seed, "book", &reply)?;
-    let load = scripted(PARCEL, "load", vec![], "script-load");
+    let load = scripted(PARCEL, "Parcel", "load", vec![], "script-load");
     let reply = ask(sim, run, seed, &load)?;
     committed(sim, seed, "load", &reply)?;
     let up: Vec<u64> = sim.world().nodes().iter().map(NodeView::id).collect();

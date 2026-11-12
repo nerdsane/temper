@@ -107,6 +107,7 @@ impl Asks for TableAsks {
             invalidate(&mut input, &mut name, &action, rng);
         }
         let request = MoveRequest {
+            set: action.record.clone(),
             action: name,
             record,
             input,
@@ -365,14 +366,22 @@ fn request_of(actor: &str, request: &MoveRequest) -> Request {
 }
 
 /// A move a script makes, on this actor, as one person, under its own key.
-pub fn scripted(actor: &str, action: &str, input: Vec<(String, Value)>, key: &str) -> Request {
-    scripted_on(actor, actor, action, input, key)
+pub fn scripted(actor: &str, set: &str, action: &str, input: Vec<(String, Value)>, key: &str) -> Request {
+    scripted_on(actor, actor, set, action, input, key)
 }
 
 /// The same, on this record of this actor, as the door names them.
-pub fn scripted_on(actor: &str, record: &str, action: &str, input: Vec<(String, Value)>, key: &str) -> Request {
+pub fn scripted_on(
+    actor: &str,
+    record: &str,
+    set: &str,
+    action: &str,
+    input: Vec<(String, Value)>,
+    key: &str,
+) -> Request {
     let person = || OpaqueId::new("person-1".to_owned());
     let request = MoveRequest {
+        set: Name::parse(set).expect("a script names a record type"),
         action: Name::parse(action).expect("a script names an action"),
         record: OpaqueId::new(record.to_owned()),
         input,

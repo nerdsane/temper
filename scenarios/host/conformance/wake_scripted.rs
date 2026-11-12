@@ -168,6 +168,7 @@ fn the_agent() -> Principal {
 
 fn move_of(called: &str, actor: &str) -> Vec<u8> {
     let request = MoveRequest {
+        set: name(JOB),
         action: name(called),
         record: OpaqueId::new(actor.to_owned()),
         input: vec![],

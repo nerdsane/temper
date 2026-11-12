@@ -269,9 +269,20 @@ fn id_held_by(actor: &str) -> OpaqueId {
     }
 }
 
+/// The record type that declares this action: the one of this app's actions that does, or else a note, the one record
+/// type a scenario adds actions to.
+fn set_of(action: &str) -> Name {
+    app()
+        .actions
+        .into_iter()
+        .find(|one| one.name == name(action))
+        .map_or_else(|| name("Note"), |one| one.record)
+}
+
 /// A move of this action on this record, by a caller of this kind, under this key.
 pub fn move_body(called: &str, record: &str, kind: CallerKind, key: &str) -> Vec<u8> {
     let request = MoveRequest {
+        set: set_of(called),
         action: name(called),
         record: id_held_by(record),
         input: vec![],

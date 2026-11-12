@@ -113,7 +113,7 @@ fn every_operation_agrees(table: &TransitionTable, broken: &mut Vec<String>) {
     }
     let fresh = table
         .app()
-        .action(&name("make"))
+        .action(&name(RECORD), &name("make"))
         .map(|action| a_move("make", "fresh", someone(), Cause::Request, &action.input));
     if let Some(one) = fresh {
         let outcome = step(table, &ActorRecords::new(), &one);
@@ -190,7 +190,7 @@ fn a_second_meaning_is_seen(as_written: &TransitionTable, broken: &mut Vec<Strin
     for (named, served, parted_as) in cases {
         let action = as_written
             .app()
-            .action(&name(named))
+            .action(&name(RECORD), &name(named))
             .expect("the fixture has this action");
         let one = a_move(named, STORED_ID, someone(), Cause::Request, &action.input);
         let outcome = step(&served, &before, &one);
@@ -328,7 +328,7 @@ fn quint_against_the_fixture(
     let mut rules: BTreeMap<usize, String> = BTreeMap::new();
     let mut records = ActorRecords::new();
     for (index, line) in lines.iter().enumerate() {
-        let Some(action) = table.app().action(&name(&line.action)) else {
+        let Some(action) = table.app().action(&name("Counter"), &name(&line.action)) else {
             continue;
         };
         let value = match &line.input {
@@ -347,6 +347,7 @@ fn quint_against_the_fixture(
             continue;
         };
         let one = Move {
+            set: action.record.clone(),
             action: action.name.clone(),
             record: OpaqueId::new("r0".to_owned()),
             input,
@@ -604,7 +605,7 @@ fn explorer_against_the_key(app: App, lines: &[quint::Line], broken: &mut Vec<St
     let mut state = starts.pop().ok_or("the explorer's step starts nowhere")?;
     let mut read = 0_u64;
     for (index, line) in lines.iter().enumerate() {
-        if app.action(&name(&line.action)).is_none() {
+        if app.action(&record, &name(&line.action)).is_none() {
             continue;
         }
         let mut input = BTreeMap::new();
@@ -615,6 +616,7 @@ fn explorer_against_the_key(app: App, lines: &[quint::Line], broken: &mut Vec<St
             input.insert(name(key), Value::Int(Int::from_i128(number)));
         }
         let one = AppMove::Request {
+            set: record.clone(),
             action: name(&line.action),
             record: id.clone(),
             input: std::sync::Arc::new(input),

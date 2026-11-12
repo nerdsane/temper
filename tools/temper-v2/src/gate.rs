@@ -1,8 +1,3 @@
-//! `temper-v2 gate --watch`: the whole `check` on main's tip, one run at a time, in a checkout of its own
-//! whose build output stays between runs. A row counts only at a green gate. A red one names the push
-//! that broke it in a line starting `GATE RED`, and the line stays stopped until what failed passes
-//! on main: `push` reads the same state.
-
 use std::env;
 use std::fs;
 use std::os::unix::process::CommandExt;
@@ -16,12 +11,9 @@ use crate::{
     run_checks, state_dir, write_record,
 };
 
-/// How often to look at main when there is nothing new on it.
 const LOOK_SECS: u64 = 15;
-/// The tool's tree this watcher runs as. A push that changes it restarts the watcher as the tip's tool.
 const RUNS_AS: &str = "TEMPER_V2_GATE_TOOL";
 
-/// What failed, as what runs it alone: a script, or a command of this tool.
 fn what_failed(run: &CheckRun) -> Vec<String> {
     let plain = |words: &[&str]| words.iter().map(|word| word.to_string()).collect();
     for line in run.said.lines() {
@@ -41,7 +33,6 @@ fn what_failed(run: &CheckRun) -> Vec<String> {
     vec![format!("checks/{}", run.name)]
 }
 
-/// Does what failed pass in this tree? What this tree has not got yet passes.
 pub fn passes(item: &[String], tree: &Path) -> Result<bool> {
     let mut command = match item.first().map(|word| tree.join(word)) {
         Some(script) if item.len() == 1 && script.exists() => Command::new(script),
@@ -59,7 +50,6 @@ pub fn passes(item: &[String], tree: &Path) -> Result<bool> {
     Ok(out.status.success() || String::from_utf8_lossy(&out.stderr).contains("does not list the scenario"))
 }
 
-/// The line stopped: what failed, the push that broke it, and what a fix must touch.
 pub struct Red {
     pub at: String,
     pub check: String,
@@ -108,7 +98,6 @@ fn gate_record(state: &Path, commit: &str) -> Option<Record> {
     read_record(&state.join("results").join(commit)).filter(|record| record.gate)
 }
 
-/// The last commit on main's line of pushes with a green gate.
 pub fn last_green(root: &Path, state: &Path, main: &str) -> Option<String> {
     let line = git(root, &["rev-list", "--first-parent", main]).ok()?;
     let found = line
@@ -123,7 +112,6 @@ fn checkout(tree: &Path, commit: &str) -> Result<()> {
     git(tree, &["checkout", "--quiet", "--detach", commit]).map(|_| ())
 }
 
-/// The first push after the last green gate that fails this. The tip is known to.
 fn culprit(tree: &Path, green: Option<&str>, tip: &str, item: &[String]) -> Result<String> {
     let Some(green) = green else { return Ok(tip.to_string()) };
     let range = format!("{green}..{tip}");
@@ -142,7 +130,6 @@ fn culprit(tree: &Path, green: Option<&str>, tip: &str, item: &[String]) -> Resu
     Ok(pushes.get(high.wrapping_sub(1)).map_or(tip, |push| *push).to_string())
 }
 
-/// One run of the whole check at this commit.
 fn one_run(root: &Path, tree: &Path, state: &Path, tip: &str) -> Result<()> {
     let start = Instant::now();
     checkout(tree, tip)?;
@@ -198,7 +185,6 @@ fn one_run(root: &Path, tree: &Path, state: &Path, tip: &str) -> Result<()> {
     Ok(())
 }
 
-/// The file of what failed, as far as its name says.
 fn failed_files(tree: &Path, tip: &str, item: &[String]) -> Vec<String> {
     match item.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["dst", name, ..] => {
@@ -212,7 +198,6 @@ fn failed_files(tree: &Path, tip: &str, item: &[String]) -> Vec<String> {
     }
 }
 
-/// Become the tip's tool, if that is not what is running.
 fn run_as_the_tip(tree: &Path, tip: &str) -> Result<()> {
     let tool = git(tree, &["rev-parse", &format!("{tip}:tools/temper-v2")])?;
     if env::var(RUNS_AS).is_ok_and(|running| running == tool) {
@@ -224,7 +209,7 @@ fn run_as_the_tip(tree: &Path, tip: &str) -> Result<()> {
         .args(["build", "-q", "--locked", "-p", "temper-v2"])
         .current_dir(tree);
     if !build.status().map_err(|e| e.to_string())?.success() {
-        return Ok(()); // A tool that does not build is for the run to find.
+        return Ok(());
     }
     println!("gate: running as the tool of {}", &tip[..12]);
     let binary = tree.join("target/debug/temper-v2");

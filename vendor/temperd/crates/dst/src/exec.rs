@@ -940,6 +940,20 @@ impl<A: SimActor> Cluster<A> {
         let Some(task) = h.exec.tasks.remove(&work) else {
             return Ok(());
         };
+        // A handler's panic is caught at its poll and stays in that handler (`run::CatchPanic`); the run keeps it.
+        let panicked = match &finished {
+            PollOutput::Handler(Err(Panicked(said))) | PollOutput::Hook(Err(Panicked(said))) => {
+                Some(said.clone())
+            }
+            PollOutput::Handler(Ok(_)) | PollOutput::Hook(Ok(_)) => None,
+        };
+        if let Some(said) = panicked {
+            self.panics.push(crate::HandlerPanic {
+                node,
+                actor: task.actor.clone(),
+                said,
+            });
+        }
         match finished {
             PollOutput::Handler(output) => {
                 let violation = finish_handler(&mut h.exec, work, task, output);

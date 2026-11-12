@@ -83,10 +83,11 @@ pub trait FollowsGrants: core::fmt::Debug + Send + Sync {
     /// a run of this app's actor `wants` them, as one that is to decide does, and none is adopted, the life asks for them at
     /// its program's next turn.
     fn of_app(&self, app: &ScopeHandle<AppScope>, wants: bool) -> Option<Option<AdoptedGrants>>;
-    /// Wake this start once this life adopts any of this app's grants (S-CLUSTER-03).
-    fn wake_when_adopted(&self, app: &ScopeHandle<AppScope>, waker: &Waker);
-    /// A start that waited for them ended first, so nothing keeps its waker.
-    fn stop_waking(&self, app: &ScopeHandle<AppScope>, waker: &Waker);
+    /// Wake this start, of the actor the runtime holds under `start`, once this life adopts any of this app's grants
+    /// (S-CLUSTER-03). Each start is kept by its actor, with the waker of its latest look.
+    fn wake_when_adopted(&self, app: &ScopeHandle<AppScope>, start: &str, waker: &Waker);
+    /// The start of the actor under `start` ended before any was adopted, so it alone is kept no more.
+    fn stop_waking(&self, app: &ScopeHandle<AppScope>, start: &str);
 }
 
 /// What a node's program starts its actors' code with: the bundles it holds, and where it finds others.
@@ -244,14 +245,14 @@ impl<M: ActorMachine> Future for UntilItCanServe<'_, '_, M> {
 /// grants, which whatever adopts them wakes it for (S-POLICY-04, S-CLUSTER-03), so a request handed on to this holder from
 /// another node's door waits for them as one that came in here does. The row that names it to its node stands only while
 /// it waits: it takes it off once it goes on, and when it is dropped, as at the runtime's limit on a hook or when the
-/// actor is fenced or let go, so no row outlives its start; and a start dropped takes its waker out of its app's place.
-/// The waker is kept here, in the host, where its node keeps the app's grants: the machine only says, by what `given`
-/// holds at each look, whether it waits.
+/// actor is fenced or let go, so no row outlives its start; and a start dropped takes itself, and only itself, out of
+/// its app's place. Its waker is kept here, in the host, where its node keeps the app's grants, by the runtime's name for
+/// its actor: the machine only says, by what `given` holds at each look, whether it waits.
 struct UntilItHearsItsGrants<'w, 'c, M: ActorMachine> {
     machine: &'w mut M,
     given: &'w Given,
     txn: &'w mut HandlerTxn<'c>,
-    waiting: Option<Waker>,
+    waited: bool,
 }
 
 impl<M: ActorMachine> UntilItHearsItsGrants<'_, '_, M> {
@@ -269,12 +270,13 @@ impl<M: ActorMachine> UntilItHearsItsGrants<'_, '_, M> {
         }
     }
 
-    /// Where this start's app's grants are kept here, if its node follows them, and that app.
-    fn place(&self) -> Option<(&dyn FollowsGrants, ScopeHandle<AppScope>)> {
+    /// Where this start's app's grants are kept here, if its node follows them: that app, and this start, by the
+    /// runtime's name for its actor.
+    fn place(&self) -> Option<(&dyn FollowsGrants, ScopeHandle<AppScope>, String)> {
         let Some(RunningScope::Actor(actor)) = self.txn.running() else {
             return None;
         };
-        Some((self.given.grants.as_deref()?, actor.app()))
+        Some((self.given.grants.as_deref()?, actor.app(), actor.runtime_name()))
     }
 }
 
@@ -285,10 +287,10 @@ impl<M: ActorMachine> Future for UntilItHearsItsGrants<'_, '_, M> {
         let this = self.get_mut();
         if !this.machine.hears_its_grants(this.given, this.txn) {
             // It asks to be woken before it looks again, so an answer adopted in between still wakes it.
-            if let Some((grants, app)) = this.place() {
-                grants.wake_when_adopted(&app, waiting.waker());
+            if let Some((grants, app, start)) = this.place() {
+                grants.wake_when_adopted(&app, &start, waiting.waker());
             }
-            this.waiting = Some(waiting.waker().clone());
+            this.waited = true;
             if !this.machine.hears_its_grants(this.given, this.txn) {
                 return Poll::Pending;
             }
@@ -300,9 +302,10 @@ impl<M: ActorMachine> Future for UntilItHearsItsGrants<'_, '_, M> {
 
 impl<M: ActorMachine> Drop for UntilItHearsItsGrants<'_, '_, M> {
     fn drop(&mut self) {
-        let waiting = self.waiting.take();
-        if let (Some(waiting), Some((grants, app))) = (waiting, self.place()) {
-            grants.stop_waking(&app, &waiting);
+        if self.waited
+            && let Some((grants, app, start)) = self.place()
+        {
+            grants.stop_waking(&app, &start);
         }
         self.takes_its_row_off();
     }
@@ -423,7 +426,7 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
             machine: &mut machine,
             given,
             txn: &mut txn,
-            waiting: None,
+            waited: false,
         }
         .await;
         if let Ok(running) = &txn.scope {

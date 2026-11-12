@@ -1,6 +1,3 @@
-//! The kernel's log writer (S-DOOR-09): one line on standard error for each typed view, so a secret is
-//! in the log only as its handle. No kernel code writes a log line any other way.
-
 use std::io::{self, Write};
 
 use temper_ir::views::{View, ViewWriter};
