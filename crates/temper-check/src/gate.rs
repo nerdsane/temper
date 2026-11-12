@@ -31,7 +31,8 @@ use temper_ir::verdict_record::{
 
 use crate::checker::basis::{NOT_YET_PROVEN, TRUSTED_BASE};
 use crate::evolution::{NOT_CHECKED, compare};
-use crate::loader::{Admitted, BundleFile, LoadRefusal, load};
+use crate::loader::{Admitted, BundleFile, LoadRefusal, is_the_parent, load, of_the_replaced};
+pub use crate::loader::{PARENT, REPLACED};
 use crate::loader_checks::Ceilings;
 use crate::loader_checks::raising::a_move_that_raises;
 use crate::sheet::{OffPathFindings, SheetFacts, policy_sheet};
@@ -73,15 +74,6 @@ pub fn bundle_hash(bundle: &[u8]) -> String {
     temper_ir::hash::bundle_hash(&split(bundle).bundle)
 }
 
-/// The file of a bundle that names the version it replaces, by that version's hash in hex, as the bundle's hash covers
-/// its parent's (S-EVOLVE-08). A bundle with none is a first version.
-pub const PARENT: &str = "parent";
-
-/// Where admission's input may hold, beside a bundle's own files, the files of the version it replaces: the bytes that
-/// version was proposed as, which must hash to what the `parent` file names. They are evidence, part of no bundle, and
-/// they name that version's own parent by its hash alone, so they never grow with an app's history.
-pub const REPLACED: &str = "parent/";
-
 /// What admission is given, apart: the bundle, as its author proposes it and its hash names it, and the version it
 /// replaces, as the evidence beside it holds that version's bytes.
 struct Split {
@@ -106,7 +98,7 @@ fn split(input: &[u8]) -> Split {
             return alone();
         };
         let entry = rest.get(..rest.len().saturating_sub(after.len())).unwrap_or_default();
-        match file.path.strip_prefix(REPLACED) {
+        match of_the_replaced(&file.path) {
             Some(path) => replaced.push(BundleFile {
                 path: path.to_string(),
                 text: file.text,
@@ -187,7 +179,7 @@ type Loaded = (Admitted, Vec<BundleFile>, Option<String>);
 /// back beside what it took, for the module steps to be given, and the version it replaces, which no loader reads.
 fn load_bundle(bundle: &str) -> Result<Loaded, NotLoaded> {
     let mut files = files_of_bundle(bundle).ok_or(NotLoaded::NotABundle)?;
-    let named = match files.iter().position(|file| file.path == PARENT) {
+    let named = match files.iter().position(|file| is_the_parent(&file.path)) {
         None => None,
         Some(at) => {
             let hash = files.remove(at).text;
