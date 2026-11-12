@@ -98,6 +98,7 @@ use temper_kernel::asks::Asks;
 use temper_kernel::commit::{CommitKey, CommitRecord, MoveReply, MoveRequest, RefusedFor};
 use temper_kernel::control::{CONTROL_ACTOR, ControlRequest, grants_in};
 use temper_kernel::grants::AdoptedGrants;
+use temper_kernel::platform::CLUSTER_LOG;
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_sim::Event;
 
@@ -382,6 +383,9 @@ fn taken_up((at, now_ms): (usize, u64), heard: &Heard, all: &[Heard], steady: &S
     match mint_running(&heard.actor) {
         Ok(RunningScope::Actor(_)) => {}
         Ok(RunningScope::PlatformLog(_)) => return Ok(TakenUp::No),
+        // The cluster's own log, a platform actor outside any app, which the doc above leaves out by name: its name
+        // names no tenant, so `mint_running` reads no scope in it.
+        Err(_) if heard.actor == CLUSTER_LOG => return Ok(TakenUp::No),
         Err(_) => return Err(never("its actor is in no scope")),
     }
     let Ok(request) = MoveRequest::from_bytes(&heard.body) else {

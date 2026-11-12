@@ -1169,6 +1169,7 @@ scenarios/sim/trace_check/rare_steps_are_judged.rs IDLE_MS 1_000 | base
 scenarios/sim/trace_check/rare_steps_are_judged.rs LEASE_SPENT_MS 25_000 | base
 scenarios/sim/trace_check/rare_steps_are_judged.rs RENEWED_MS 7_000 | base
 scenarios/sim/trace_check/rare_steps_are_judged.rs run.faults vec![] | base
+scenarios/suite/caller.rs CREDENTIAL_LIFE_S 3_600 | new: an issuer's own choice, outside v2 (decision 189): how long a credential it signs is good for, an hour, as scenarios/read/real-app-inputs's issuer had it
 scenarios/suite/inv_door.rs WINDOW_MS sha256:7f4a3c9c00ebb1e9 | new: no number of its own: S-POLICY-04's 10 s window for a node not holding the control actor (decision 178), production's GRANTS_ASK_AGAIN, read on a clock with no skew, so with twice production's ALLOWED_CLOCK_SKEW added, since the node reads it on its own clock, which runs within the stated skew either side of true time
 scenarios/suite/mbt.rs STEPS_TO_A_BOUNDARY 64 | new: the bound temperd's own model-trace replay holds a node's drive to (vendor/temperd/crates/dst/src/mbt.rs, advance_node_until's 64), the lead's ruling of 11 Nov (about 2:20 pm) for a suite bound production has no source for; measured on ws-5 over the 13 traces at seeds 0 to 31, the longest drive was 16 steps (background's, after a boot), 9 in advance and 4 in settle, a quarter of it at most
 scenarios/suite/mbt.rs replay.faults vec![] | new: decision 189, a model-trace replay's faults are its model's own steps (its row in fault-free.txt)
@@ -1178,14 +1179,15 @@ scenarios/suite/quiet.rs LEASES_TO_SETTLE 12 | new: temperd's own quiet phase al
 scenarios/suite/schedules.rs PAST_IT_MS 1 | new: schedule (decision 189): a written schedule moves the run's clock this far past the latest a lease can last on any node's clock, so it has run out on each, as temperd's own takeover schedule moves its clock LEASE_MS + 1 (vendor/temperd/crates/dst/src/scenarios/mod.rs)
 scenarios/suite/schedules.rs TRIES 3 | new: schedule (decision 189): how many fresh counters a written schedule places its race on, since the seed's faults may take its holder before the race is in place, before it says nothing was tested; a race reached that breaks fails at once
 scenarios/suite/schedules.rs UPLOAD_LANDED [0,1,2,3] | new: schedule draw (decision 189): how many of the holder's upload requests reach the bucket before it stops, as temperd's takeover schedule varies which part of the old upload landed
-scenarios/suite/storm.rs KINDS [(Kind::Request,2_000),(Kind::Schedule,8_000)] | new: storm draw (decision 189): how often a storm draws each kind of step, out of 10,000, before its seed scales the mix, as temperd's swarm.rs weighs its kinds
+scenarios/suite/storm.rs KINDS sha256:aaeee4d48a95c7d5 | new: storm draw (decision 189): how often a storm draws each kind of step, out of 11,000, before its seed scales the mix, as temperd's swarm.rs weighs its kinds; the install path's two (the lead, 11 November), so a request of it a fault kept from going through is drawn again
 scenarios/suite/storm.rs NODES [3,4,5] | new: storm draw (decision 189): a seed's cluster has 3 to 5 nodes, as run/unit-notes/new-dst-design.md says
 scenarios/suite/storm.rs ONE_IN 4 | new: storm draw (decision 189): one caller in this many is of a kind the apps' policies refuse, and one relay in this many names another tenant's desk
 scenarios/suite/storm.rs RECORDS [2,4,8] | new: storm draw (decision 189): how many records of each app a seed's callers ask of
 scenarios/suite/storm.rs RUN_SCOPE sha256:ae4112225ab3c39f | new: a name, not a bound (decision 189): the simulator's own run scope, tenant 1's app 1 (temper-sim's RUN_APP), which DST-FINDINGS 178's path runs through
 scenarios/suite/storm.rs RUN_SCOPE_ONE_IN 4 | new: storm draw (decision 189): one seed in this many puts its first tenant's counter in the run scope, so the path DST-FINDINGS 178 fixed stays judged
 scenarios/suite/storm.rs SCALES [1,2,4] | new: storm draw (decision 189): what a seed multiplies a kind's weight by, as temperd's swarm.rs scales its kinds
-scenarios/suite/storm.rs STEPS [40,80,160] | new: storm draw (decision 189): how many steps a seed's storm draws
+scenarios/suite/storm.rs SETUP_TRIES 1 | new: how many tries the storm's setup makes at the install path, each of up to its STEPS draw of requests, the first counting the start's own pass: one, the one budget the setup has had since the install path's review; more is a raised bound, held for Sesh (the review of 78df3d698)
+scenarios/suite/storm.rs STEPS [40,80,160] | new: storm draw (decision 189): how many steps a seed's storm draws, and how many requests of the install path its setup may make before them, until an app is installed through the front (the lead, 11 November)
 scenarios/suite/storm.rs TENANTS [2,3] | new: storm draw (decision 189): how many tenants a seed's cluster serves
 scenarios/suite/storm.rs of.nodes (1..=count).collect() | new: storm draw: nodes 1 to the count a seed draws from NODES
 scenarios/suite/storm.rs of.steps shorthand:steps | new: storm draw: the length a seed draws from STEPS

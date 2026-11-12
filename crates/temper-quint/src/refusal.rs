@@ -196,7 +196,8 @@ pub enum Reason {
     AmbiguousMove,
     /// An action is lower-case, and the move value that names it capitalised.
     MoveNotLowerCase,
-    /// The move's own id read other than as a child's parent, or than by `own_id` in a make's id.
+    /// The move's own id read other than as a child's parent, or than by `own_id` in a make's id or, as it is, in a
+    /// module call's input.
     OwnIdRead,
     /// A make's id that is neither the maker's own id, `own_id(c)` as it is, nor one the kernel mints: an id a field or
     /// the input holds, or one built from anything (S-IR-02, S-WORK-05, decision 191 (p)).

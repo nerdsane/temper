@@ -106,8 +106,9 @@ pub struct Lowering<'p, 'a> {
     pub tables_read: u64,
     /// The definitions some form or expression read.
     pub used: BTreeSet<(usize, &'a str)>,
-    /// Whether what is lowered now is a make's id, the only place a move reads its own id (S-IR-02, S-WORK-05, decision
-    /// 164 (s)). Every other place refuses it, `OwnIdRead`, a message's input included (decision 191 (j)).
+    /// Whether what is lowered now is a make's id (S-IR-02, S-WORK-05, decision 164 (s)) or a module call's input,
+    /// which may hold it only as it is, the places a move reads its own id. Every other place refuses it, `OwnIdRead`,
+    /// a message's input included (decision 191 (j)).
     pub own_id_readable: bool,
 }
 

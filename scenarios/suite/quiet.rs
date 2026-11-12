@@ -1,6 +1,9 @@
 //! The suite's one phase with no faults, last, after a storm (decision 189), as temperd's own DST ends one
 //! (vendor/temperd/crates/dst/src/scenarios/quiet.rs). The faults stop and every paused node runs again (`Sim::quiet`).
 //! Then, each within a bound from the run's lease, the stated skew and a node's promise to its caller:
+//! - every request of the install path the storm left with no answer goes through when its caller sends it again under
+//!   its key, as a real operator does: the platform's making a tenant and binding its issuer, a person's making an app
+//!   and proposing its bundle;
 //! - every keyed ask the storm left with no answer is answered when its caller asks again under its key, and asked once
 //!   more: a commit's repeat under its key gets its first receipt (S-COMMIT-03), a key conflict's or a missing key's
 //!   is refused again for that reason or the policy's, and any other refusal's is decided again, on the log it finds,
@@ -54,6 +57,12 @@ pub fn settle(run: &mut Run) -> Result<(), Failure> {
             "the storm asked no actor, so its quiet phase has nothing to hold".to_owned(),
         ));
     }
+    within(
+        run,
+        bound,
+        "a request of the install path the storm left with no answer had not gone through",
+        Run::install_the_rest,
+    )?;
     for heard in run.open() {
         let request = heard.request();
         let said = format!(

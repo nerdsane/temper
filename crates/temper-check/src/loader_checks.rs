@@ -117,8 +117,8 @@ pub enum Problem {
     NoRecordHere,
     /// What the kernel hands a move is read outside a move.
     ContextOutsideAMove,
-    /// A move's own id is read other than in a make's id (S-IR-02, S-WORK-05, decision 164 (s)), a message's input
-    /// included, whose receiver reads its sender instead (decision 191 (j)).
+    /// A move's own id is read other than in a make's id (S-IR-02, S-WORK-05, decision 164 (s)) or, as it is, in a
+    /// module call's input: in a message's input too, whose receiver reads its sender instead (decision 191 (j)).
     OwnIdOutsideAMakesId,
     /// A make of the sender's own type under the sender's own id, which names the sender itself: the sender's own id
     /// names a record of another type (S-WORK-05, decision 164 (s)).
@@ -360,7 +360,7 @@ struct Site<'a> {
     next_tables: bool,
     input: Option<&'a InputSchema>,
     context: bool,
-    /// In a make's id, the one place a move's own id may be read.
+    /// In a make's id, or as it is in a module call's input, the places a move's own id may be read.
     own_id: bool,
     /// In a move a message caused, past its guard's `by_message` link, the one place its sender may be read.
     sender: bool,
@@ -1516,25 +1516,28 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
         // A condition is the action's to check, with the follow-on it is for, and what it reads is checked below.
         FollowOn::WhenLeft { .. } | FollowOn::WhenHolds { .. } => {}
     }
-    // A move reads its own id only in a make's id (S-IR-02, S-WORK-05, decision 164 (s)), and never in a message's input,
-    // whose receiver reads its sender from the kernel (decision 191 (j)).
-    let made_under = match follow_on {
-        FollowOn::Make { id, .. } => id.as_ref(),
+    // A move reads its own id only in a make's id (S-IR-02, S-WORK-05, decision 164 (s)) and, as it is, in a module
+    // call's input (S-MODULE-04, decision 193 (a)), and never in a message's input, whose receiver reads its sender
+    // from the kernel (decision 191 (j)).
+    let (made_under, module_input) = match follow_on {
+        FollowOn::Make { id, .. } => (id.as_ref(), None),
+        FollowOn::ModuleCall { input, .. } => (None, Some(input)),
         FollowOn::Message { .. }
         | FollowOn::Intent { .. }
         | FollowOn::ToOtherApp(_)
         | FollowOn::ArmTimer { .. }
         | FollowOn::CancelTimer { .. }
         | FollowOn::OutsideCall { .. }
-        | FollowOn::ModuleCall { .. }
         | FollowOn::Grant(_)
         | FollowOn::WhenLeft { .. }
-        | FollowOn::WhenHolds { .. } => None,
+        | FollowOn::WhenHolds { .. } => (None, None),
     };
     let own = Site { own_id: true, ..*site };
     for expr in follow_on_exprs(follow_on) {
         if made_under.is_some_and(|id| core::ptr::eq(id, expr)) {
             own.check(expr)?;
+        } else if module_input.is_some_and(|input| core::ptr::eq(input, expr)) {
+            check_module_input(site, &own, expr)?;
         } else {
             site.check(expr)?;
         }
@@ -1545,6 +1548,29 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
 /// Is this the move's own id, as the move reads it, and nothing more: no text of it, and no expression around it?
 const fn is_the_own_id(expr: &Expr) -> bool {
     matches!(expr, Expr::OwnId)
+}
+
+/// A module call's input reads the move's own id only as it is: the whole input, or one whole field of the record it
+/// is. Anywhere else in it, inside an operator included, the own id is refused as it is everywhere but a make's id.
+/// Each field is walked at the depth and in the scope the record's own walk gives it, so no bound loosens. Any other
+/// input, whatever its case, is checked whole where the own id is refused.
+fn check_module_input<'s>(site: &Site<'s>, own: &Site<'s>, input: &Expr) -> Result<(), LoaderRefusal> {
+    if is_the_own_id(input) {
+        return own.check(input);
+    }
+    if let Expr::MakeRecord(fields) = input {
+        let below = match DepthLeft::of(RECURSION).deeper() {
+            Ok(below) => below,
+            Err(reached) => return site.refuse(Problem::Limit(reached)),
+        };
+        let mut scope = Vec::new();
+        for value in fields.values() {
+            let at = if is_the_own_id(value) { own } else { site };
+            walk(value, at, &mut scope, below.child())?;
+        }
+        return Ok(());
+    }
+    site.check(input)
 }
 
 /// A follow-on gives exactly the keys a caller would, so it may leave out an optional one: its target's
