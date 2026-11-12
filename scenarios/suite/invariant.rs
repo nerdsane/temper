@@ -126,6 +126,7 @@ pub fn every() -> Vec<Box<dyn Invariant>> {
         Box::new(super::inv_timers_messages::MessagesInTheirSendersOrder::default()),
         Box::new(super::inv_door::DoorHolds::default()),
         Box::new(super::inv_grants::GrantsReachInTime::default()),
+        Box::new(super::inv_grants_told::GrantsHeldAsTold::default()),
         Box::new(super::inv_tenant::NoTenantCrossed::default()),
         Box::new(super::inv_policy::PolicyHolds::default()),
         Box::new(super::inv_durable::LaterAnswersSeeAReceipt::default()),
