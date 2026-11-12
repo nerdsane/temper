@@ -32,8 +32,6 @@ use crate::secret::Secret;
 /// The header that carries an effect's stored key, on every attempt and every status query, whether or not
 /// its destination honours keys.
 pub const KEY_HEADER: &str = "idempotency-key";
-/// The field of an `OutsideCall`'s request that names the key it goes with, by its handle, when it goes with one.
-pub const KEY_HANDLE_FIELD: &str = "key_handle";
 
 /// The work done, or nothing if the deadline came first. The deadline is read first, so what has no time left never
 /// starts.
@@ -125,8 +123,9 @@ impl DoorCall {
     /// One attempt of an effect its node has the go-ahead for, under its stored key. A request a commit stored in a form
     /// no door can send has no call, and is a typed failure that leaves nothing.
     pub fn of_attempt((destination, request): (&Name, &Value), key: &str) -> Option<Self> {
-        // A handle that is no handle's name is no request a door can send; a field of no text names none.
-        let handle = field(request, KEY_HANDLE_FIELD).map(Name::parse).transpose().ok()?;
+        // The key it goes with, by the handle its `key_handle` field names: a handle that is no handle's name is no request
+        // a door can send, and a field of no text names none.
+        let handle = field(request, "key_handle").map(Name::parse).transpose().ok()?;
         Some(Self {
             destination: destination.clone(),
             method: field(request, "method").and_then(method_of)?,

@@ -16,7 +16,6 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 
 use temper_egress::effects::{DoorCall, DoorCalling, attempt_heard, status_heard};
-use temper_egress::secret::Secret;
 use temper_egress::vault::VaultFailed;
 use temper_ir::kinds::door::Door;
 use temper_ir::limits::{Count, EFFECT_JOURNAL_ASKS, Milliseconds};
@@ -47,7 +46,7 @@ pub type RunsDoor = Box<
 >;
 
 /// A key's value still being read from a node's vault.
-pub type Keying<'a> = Pin<Box<dyn Future<Output = Result<Secret, VaultFailed>> + Send + 'a>>;
+pub type Keying<'a> = Pin<Box<dyn Future<Output = Result<temper_egress::secret::Secret, VaultFailed>> + Send + 'a>>;
 
 /// What a node's outside work needs of the node it runs on. Each is at the I/O boundary.
 pub trait NodeSeam: Send + Sync {

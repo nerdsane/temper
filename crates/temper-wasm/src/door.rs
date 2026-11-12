@@ -131,10 +131,6 @@ fn is_string_pairs(ty: &Type) -> bool {
     both && types.next().is_none()
 }
 
-fn is_optional_text(ty: &Type) -> bool {
-    matches!(ty, Type::Option(optional) if is_text(&optional.ty()))
-}
-
 fn is_request(ty: &Type, destinations: &[String]) -> bool {
     let methods: Vec<String> = DoorMethod::ALL.into_iter().map(method_label).collect();
     is_record(
@@ -144,7 +140,7 @@ fn is_request(ty: &Type, destinations: &[String]) -> bool {
             DESTINATION => is_named_cases(field, destinations),
             METHOD => is_named_cases(field, &methods),
             HEADERS => is_string_pairs(field),
-            KEY => is_optional_text(field),
+            KEY => matches!(field, Type::Option(optional) if is_text(&optional.ty())),
             _ => is_text(field),
         },
     )
@@ -206,15 +202,6 @@ pub fn is_of_the_door_form(engine: &Engine, form: &ModuleForm, component: &Compo
         })
 }
 
-/// The key handle an option of text names: `Some(None)` for none, and `None` for text that is no handle's name.
-fn handle_of(value: &Val) -> Option<Option<Name>> {
-    let Val::Option(held) = value else {
-        return None;
-    };
-    held.as_deref()
-        .map_or(Some(None), |held| Name::parse(&text_of(held)?).ok().map(Some))
-}
-
 fn text_of(value: &Val) -> Option<String> {
     let Val::String(text) = value else {
         return None;
@@ -251,13 +238,18 @@ pub fn request_of(value: &Val, destinations: &[Name]) -> Option<DoorRequest> {
         };
         headers.push((text_of(name)?, text_of(value)?));
     }
+    // The key handle an option of text names, if it names one; text that is no handle's name is no request.
+    let Val::Option(key) = field(KEY)? else {
+        return None;
+    };
+    let key = key.as_deref().map_or(Some(None), |key| Name::parse(&text_of(key)?).ok().map(Some))?;
     Some(DoorRequest {
         destination,
         method,
         path: text_of(field(PATH)?)?,
         headers,
         body: text_of(field(BODY)?)?,
-        key: handle_of(field(KEY)?)?,
+        key,
     })
 }
 

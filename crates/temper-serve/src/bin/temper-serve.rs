@@ -589,8 +589,7 @@ impl Shell {
 /// Where a node's vault is, if its operator named a store for one: the store, the bucket and the root key's seed, which
 /// its shell opens its own vault by, and its outside work a vault of its own for each key it reads (S-DOOR-10). A read
 /// draws nothing, so the two share nothing.
-#[derive(Clone)]
-struct VaultAt(String, String, KeyBytes);
+type VaultAt = (String, String, KeyBytes);
 
 /// The vault's randomness on this node: a digest of the root key's file, this node, this boot and how many came before
 /// it, since a program of ours reads no other source, and only who holds the root can work it out.
@@ -624,7 +623,7 @@ fn vault_of(
     (node, boot): (u64, u64),
     trusted: &Authorities,
 ) -> Result<Option<Vault<RootKey, ShellDraws>>, WillNotServe> {
-    let Some(VaultAt(store, bucket, seed)) = at else {
+    let Some((store, bucket, seed)) = at else {
         return Ok(None);
     };
     let seed = *seed;
@@ -830,11 +829,10 @@ struct OutsideBegins {
     finding: Option<(FoundBundles, FoundIn)>,
     clock: DeadlineClock,
     jitter: KeyBytes,
-    trusted: Authorities,
-    /// This cluster's own API names, which the door refuses (S-DOOR-07).
-    api_names: Vec<String>,
-    /// Where the node's vault is, which a call that asks for a key reads that key's value from (S-DOOR-03, S-DOOR-10).
-    vault: Option<VaultAt>,
+    /// What its outside work reads of how its operator configured it: the authorities it trusts, this cluster's own API
+    /// names, which the door refuses (S-DOOR-07), and where the node's vault is, which a call that asks for a key reads
+    /// that key's value from (S-DOOR-03, S-DOOR-10).
+    held: outside::Held,
     /// What it follows of each app's grants from then on: those it was started with, and those it finds as it runs.
     grants: NodeGrants,
 }
@@ -919,9 +917,7 @@ impl ProgramSeam for ServeSeam {
             finding,
             clock,
             jitter,
-            trusted,
-            api_names,
-            vault,
+            held,
             grants,
         } = begins;
         let mut hear_grants = hear_grants(&self.0, grants);
@@ -929,11 +925,6 @@ impl ProgramSeam for ServeSeam {
         let hear_commit = move |commit: &Confirmed| {
             status.tell(StatusMoved::Commit(commit.actor.clone()));
             hear_grants(commit);
-        };
-        let held = outside::Held {
-            trusted,
-            api_names,
-            vault,
         };
         outside::start(&self.0, (apps, finding), clock, (jitter, &held), hear_commit)
     }
@@ -1037,7 +1028,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         })?,
         None => Authorities::none(),
     };
-    let vault_at = (settings.vault_store.clone()).map(|store| VaultAt(store, settings.bucket.clone(), seed));
+    let vault_at = (settings.vault_store.clone()).map(|store| (store, settings.bucket.clone(), seed));
     let vault = vault_of(vault_at.as_ref(), (node_number, boot), &trusted)?;
     let shell = Shell {
         api,
@@ -1084,9 +1075,11 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         finding,
         clock: host.deadline_clock(),
         jitter,
-        trusted,
-        api_names: settings.api_names,
-        vault: vault_at,
+        held: outside::Held {
+            trusted,
+            api_names: settings.api_names,
+            vault: vault_at,
+        },
         grants,
     };
     let config = OperatorConfig {
