@@ -1795,7 +1795,11 @@ impl AppOnTheStep {
                 key.extend_from_slice(&moved.number.to_le_bytes());
                 // A minted make's stand-in is read from what the state names, its records among them, so what such a
                 // move leaves pending is kept under them too: a state with other records gets its own (`minted_stand_in`).
-                if moved.follow_ons.iter().any(|one| matches!(one, Planned::MakeMinted { .. })) {
+                if moved
+                    .follow_ons
+                    .iter()
+                    .any(|one| matches!(one, Planned::MakeMinted { .. }))
+                {
                     key.push(b'm');
                     key.extend_from_slice(&state.records.number(&self.met).to_le_bytes());
                 }
