@@ -1,25 +1,3 @@
-//! The language's text: S-expressions, a question's commands and terms. Nothing here is trusted to
-//! mean more than what the checker builds from it, and every term it reads goes through the sorted
-//! constructors of `temper_step::terms`.
-//!
-//! A question is a list of declarations and facts in a subset of SMT-LIB, so a solver can read it as
-//! it stands: `declare-sort`, `declare-const`, `declare-fun`, `declare-datatype` and `assert`. Anything
-//! else is refused as unsupported, a definition included, since a fact must state the whole of what it
-//! says.
-//!
-//! A proof is judged against what the reader here reads, and a stored proof asks no solver. So a question
-//! has to mean to this reader what it means to cvc5 and Z3, and text they could read otherwise is refused:
-//! a quoted name, a character past printable ASCII, a constructor or selector named as a solver's own function,
-//! and what they refuse. `both/signatures.txt` under `proofs/lean/checker` holds the shapes, and what each solver
-//! says of them.
-//!
-//! `checks/49-core-proofs` proves this file with Verus, as it stands: the reader ends, stays in its bounds and
-//! can't panic, what it takes is the grammar the marks below state, and each term it makes and each thing it declares
-//! is what that text says, as Lean's `Term` and `Signature` have it. A text in that grammar it refuses only for what
-//! the arena can't hold, which `arena_refusal` and `blames_command` say. Those are claims about this code and that
-//! grammar. No proof can say that cvc5 and Z3 read the grammar's language as this reader does, since neither is
-//! modelled. That stays differential testing, over a language kept small enough to test.
-
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -41,12 +19,9 @@ use super::hash::{Hash, sha256};
 
 /*@ data { @*/
 
-/// One S-expression.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Sexp<'a> {
-    /// A word: a name, a number or an operator.
     Word(&'a str),
-    /// A quoted string.
     Quoted(&'a str),
     List(Vec<Sexp<'a>>),
 }
@@ -56,7 +31,6 @@ pub enum Sexp<'a> {
 /*@ verus! { @*/
 
 impl<'a> Sexp<'a> {
-    /// The word this is, if it is one.
     pub fn word(&self) -> Option<&'a str> /*@ named found @*/
     /*@
         ensures
@@ -68,7 +42,6 @@ impl<'a> Sexp<'a> {
         if let Sexp::Word(word) = self { Some(word) } else { None }
     }
 
-    /// The list this is, if it is one.
     pub fn list(&self) -> Option<&[Sexp<'a>]> /*@ named found @*/
     /*@
         ensures
@@ -371,7 +344,6 @@ pub open spec fn after_these(these: Seq<Read>, rest: Option<(Seq<Read>, int)>) -
 }
 @*/
 
-/// The piece of a text between these bytes.
 fn piece(text: &str, from: usize, to: usize) -> Result<&str, Why> /*@ named found @*/
 /*@
     requires
@@ -398,7 +370,6 @@ fn piece(text: &str, from: usize, to: usize) -> Result<&str, Why> /*@ named foun
     Ok(held)
 }
 
-/// Where the whitespace that starts here ends, if any does.
 fn past_whitespace(bytes: &[u8], at: usize) -> Option<usize> /*@ named past @*/
 /*@
     requires
@@ -409,7 +380,6 @@ fn past_whitespace(bytes: &[u8], at: usize) -> Option<usize> /*@ named past @*/
             None => whitespace_width(bytes@, at as int) == 0,
         },
 @*/ {
-    // Nearly every byte is ASCII and no space, and such a byte says all there is to say.
     if matches!(bytes.get(at), Some(b'!'..=b'\x7F')) {
         return None;
     }
@@ -428,7 +398,6 @@ fn past_whitespace(bytes: &[u8], at: usize) -> Option<usize> /*@ named past @*/
     }
 }
 
-/// Past a comment's end, from inside it.
 fn past_line(bytes: &[u8], from: usize) -> usize /*@ named past @*/
 /*@
     requires
@@ -455,7 +424,6 @@ fn past_line(bytes: &[u8], from: usize) -> usize /*@ named past @*/
     at
 }
 
-/// Past whitespace and comments.
 fn skip_blank(bytes: &[u8], from: usize) -> usize /*@ named past @*/
 /*@
     requires
@@ -484,7 +452,6 @@ fn skip_blank(bytes: &[u8], from: usize) -> usize /*@ named past @*/
     at
 }
 
-/// Where the word going on here ends.
 fn end_of_word(bytes: &[u8], from: usize) -> usize /*@ named end @*/
 /*@
     requires
@@ -502,7 +469,6 @@ fn end_of_word(bytes: &[u8], from: usize) -> usize /*@ named end @*/
         decreases bytes@.len() - at,
     @*/
     {
-        // Nearly every byte of a word is ASCII that ends no word, and such a byte says all there is to say.
         if !matches!(bytes.get(at), Some(b'!' | b'#'..=b'\'' | b'*'..=b':' | b'<'..=b'\x7F'))
             && (past_whitespace(bytes, at).is_some() || matches!(bytes.get(at), Some(b'(' | b')' | b';' | b'"')))
         {
@@ -513,7 +479,6 @@ fn end_of_word(bytes: &[u8], from: usize) -> usize /*@ named end @*/
     at
 }
 
-/// Where the next `"` is, from here.
 fn next_quote(bytes: &[u8], from: usize) -> Option<usize> /*@ named quote @*/
 /*@
     requires
@@ -787,7 +752,6 @@ proof fn past_comment_edge_anywhere(b: Seq<u8>, at: int)
 }
 @*/
 
-/// One S-expression, from a place that holds neither blank space nor a text's end.
 fn read_one<'t>(text: &'t str, bytes: &[u8], at: usize, depth: DepthLeft) -> Result<(Sexp<'t>, usize), Why> /*@ named read @*/
 /*@
     requires
@@ -880,7 +844,6 @@ fn read_one<'t>(text: &'t str, bytes: &[u8], at: usize, depth: DepthLeft) -> Res
     Ok((Sexp::Word(word), end))
 }
 
-/// Reads all the S-expressions in a text, each with the levels this limit gives.
 pub fn read_sexps_by<'t>(top: Limit<Levels>, text: &'t str) -> Result<Vec<Sexp<'t>>, Why> /*@ named read @*/
 /*@
     ensures
@@ -931,7 +894,6 @@ pub fn read_sexps_by<'t>(top: Limit<Levels>, text: &'t str) -> Result<Vec<Sexp<'
 
 /*@ } @*/
 
-/// Reads all the S-expressions in a text.
 pub fn read_sexps(text: &str) -> Result<Vec<Sexp<'_>>, Why> {
     read_sexps_by(RECURSION, text)
 }
@@ -1321,7 +1283,6 @@ proof fn most_nested_holds_each(items: Seq<Read>, upto: int, at: int)
 }
 @*/
 
-/// Writes an S-expression with single spaces, so that blank space and comments change nothing.
 pub fn write_sexp(sexp: &Sexp<'_>, out: &mut String, depth: DepthLeft) -> Result<(), Why> /*@ named wrote @*/
 /*@
     ensures
@@ -1394,7 +1355,6 @@ pub fn write_sexp(sexp: &Sexp<'_>, out: &mut String, depth: DepthLeft) -> Result
     Ok(())
 }
 
-/// Whether a word starts this way.
 pub(crate) fn starts_with(word: &str, start: &str) -> bool /*@ named starts @*/
 /*@
     ensures
@@ -1431,9 +1391,6 @@ pub(crate) fn starts_with(word: &str, start: &str) -> bool /*@ named starts @*/
     true
 }
 
-/// What the language's text reserves, and SMT-LIB and its solvers do. A question can't declare these, so
-/// a term means one thing. A solver reads `let`, `!` and `lambda` as its own forms, and `@` and `.` start
-/// the names it keeps for itself.
 fn is_reserved(word: &str) -> bool /*@ named reserved @*/
 /*@
     ensures
@@ -1467,7 +1424,6 @@ fn is_reserved(word: &str) -> bool /*@ named reserved @*/
         || is_number_of_any_size(word)
 }
 
-/// Whether a word's bytes from here on are all digits.
 fn only_digits_from(bytes: &[u8], from: usize) -> bool /*@ named only @*/
 /*@
     ensures
@@ -1490,7 +1446,6 @@ fn only_digits_from(bytes: &[u8], from: usize) -> bool /*@ named only @*/
     true
 }
 
-/// Where a word's digits would start, past a `-` if it has one.
 fn past_a_minus(bytes: &[u8]) -> usize /*@ named from @*/
 /*@
     ensures
@@ -1499,7 +1454,6 @@ fn past_a_minus(bytes: &[u8]) -> usize /*@ named from @*/
     if matches!(bytes.first(), Some(b'-')) { 1 } else { 0 }
 }
 
-/// Whether a word is written as a number, whether or not the checker's arithmetic can hold it.
 pub(crate) fn is_number_of_any_size(word: &str) -> bool /*@ named number @*/
 /*@
     ensures
@@ -1510,7 +1464,6 @@ pub(crate) fn is_number_of_any_size(word: &str) -> bool /*@ named number @*/
     from < bytes.len() && only_digits_from(bytes, from)
 }
 
-/// A word's number as `str::parse` reads an `i128`: a sign at most and then digits, if their value fits.
 pub(crate) fn number_of_this_word(word: &str) -> Option<i128> /*@ named number @*/
 /*@
     ensures
@@ -1581,7 +1534,6 @@ pub(crate) fn number_of_this_word(word: &str) -> Option<i128> /*@ named number @
     Some(value)
 }
 
-/// A word as `str::parse` reads a `usize`: no `-`, not even on a zero.
 fn index_of_this_word(word: &str) -> Option<usize> /*@ named index @*/
 /*@
     ensures
@@ -1602,7 +1554,6 @@ fn index_of_this_word(word: &str) -> Option<usize> /*@ named index @*/
     }
 }
 
-/// A sort's name a solver holds for itself. `(declare-sort Int 0)` is no sort the text could then name.
 fn is_builtin_sort(word: &str) -> bool /*@ named builtin @*/
 /*@
     ensures
@@ -1628,7 +1579,6 @@ fn is_builtin_sort(word: &str) -> bool /*@ named builtin @*/
         || word == "Table"
 }
 
-/// Whether a word starts as a family of names a solver keeps as its own functions.
 fn is_of_a_solvers_family(word: &str) -> bool /*@ named of_a_family @*/
 /*@
     ensures
@@ -1652,12 +1602,6 @@ fn is_of_a_solvers_family(word: &str) -> bool /*@ named of_a_family @*/
         || starts_with(word, "tuple.")
 }
 
-/// A name a solver keeps as its own function, whatever a question declares under it. cvc5 reads `(abs 1)` as the
-/// theory's, which is 1, under a constructor named `abs`, and Z3 reads `(is-c x)` as its tester of `c`, under a
-/// selector named `is-c`. A function a question declares is any function, so a proof over one of these names holds
-/// of the solver's too. A constructor is injective and a selector reads its field, so a proof over one of those
-/// doesn't: both checkers would accept a proof of what each solver finds a model of. These are what cvc5 1.4.2 and
-/// Z3 4.15.4 were found to read so among all their programs hold, and `is-`, as Z3 makes a tester of any constructor.
 fn is_solvers_function(word: &str) -> bool /*@ named solvers @*/
 /*@
     ensures
@@ -1713,10 +1657,6 @@ fn is_solvers_function(word: &str) -> bool /*@ named solvers @*/
         || word == "roundTowardZero"
 }
 
-/// Whether a question's text holds only what every reader of it takes the same way: printable ASCII, a
-/// line's end and a tab. Rust's whitespace holds a no-break space and more that a solver reads as part of a
-/// word, so `(assert` and `false)` around one is a fact to Rust and none to Z3. A comment is held to this
-/// too: nothing that writes a question needs more, and a reader that ends a comment elsewhere can't then.
 fn is_plain_text(text: &str) -> bool /*@ named plain @*/
 /*@
     ensures
@@ -1736,7 +1676,6 @@ fn is_plain_text(text: &str) -> bool /*@ named plain @*/
     true
 }
 
-/// Whether all of a word's bytes make a simple symbol.
 fn only_symbol_bytes(bytes: &[u8]) -> bool /*@ named only @*/
 /*@
     ensures
@@ -1784,10 +1723,6 @@ fn only_symbol_bytes(bytes: &[u8]) -> bool /*@ named only @*/
     true
 }
 
-/// Whether SMT-LIB reads a word as what it looks like: a numeral, or a simple symbol. A bar starts a quoted
-/// name, and `|x|` is `x`, so to read a bar as a letter is to read two names where a solver reads one, or
-/// words where a solver reads a name holding them. `1x`, `1.5`, `#x0A`, `007` and `:k` are other things to a
-/// solver, or nothing. A leading `-` is here as both solvers read it: `-5` is the number and `-x` a symbol.
 fn is_plain_word(word: &str) -> bool /*@ named plain @*/
 /*@
     ensures
@@ -1802,7 +1737,6 @@ fn is_plain_word(word: &str) -> bool /*@ named plain @*/
     only_symbol_bytes(bytes)
 }
 
-/// Refuses a question with any word `is_plain_word` doesn't take, wherever it stands.
 fn refuse_words_a_solver_reads_otherwise(sexp: &Sexp<'_>, depth: DepthLeft) -> Result<(), Why> /*@ named plain @*/
 /*@
     ensures
@@ -1861,8 +1795,6 @@ fn refuse_words_a_solver_reads_otherwise(sexp: &Sexp<'_>, depth: DepthLeft) -> R
     Ok(())
 }
 
-/// One name said once in a question. cvc5 and Z3 refuse the same declaration said again. The arena takes it,
-/// as what a question and a lemma it cites both declare is one declaration, so this is said here.
 fn said_once<'t>(said: &mut BTreeSet<&'t str>, name: &'t str) -> Result<(), Why> /*@ named once @*/
 /*@
     requires
@@ -1879,8 +1811,6 @@ fn said_once<'t>(said: &mut BTreeSet<&'t str>, name: &'t str) -> Result<(), Why>
     }
 }
 
-/// A word's value as an integer literal, if it is one. A number past what the checker's arithmetic holds is
-/// refused, not cut down.
 fn read_number(word: &str) -> Result<Option<i128>, Why> /*@ named number @*/
 /*@
     ensures
@@ -1923,7 +1853,6 @@ fn refuse_reserved_sort(name: &str) -> Result<(), Why> /*@ named refused @*/
     refuse_reserved(name)
 }
 
-/// What a constructor or a selector can't be named: what no name can be, and a solver's own function.
 fn refuse_datatype_name(name: &str) -> Result<(), Why> /*@ named refused @*/
 /*@
     ensures
@@ -3594,14 +3523,11 @@ pub open spec fn reading_is_ordered() -> bool {
 }
 @*/
 
-/// A question as it was read: its facts, and its commands written so that blank space and comments change nothing.
 pub struct ReadQuestion {
     pub facts: Vec<TermId>,
     pub canonical: String,
 }
 
-/// Reads a question into an arena, with the levels this limit gives. Its facts are closed:
-/// the text has no way to write a free variable.
 pub fn read_question_by(top: Limit<Levels>, terms: &mut Terms, text: &str) -> Result<ReadQuestion, Why> /*@ named read @*/
 /*@
     requires
@@ -3751,7 +3677,6 @@ pub fn read_question_by(top: Limit<Levels>, terms: &mut Terms, text: &str) -> Re
     Ok(ReadQuestion { facts, canonical })
 }
 
-/// One command of a question.
 fn read_command<'t>(
     top: Limit<Levels>,
     terms: &mut Terms,
@@ -4520,7 +4445,6 @@ fn declare_datatype(top: Limit<Levels>, terms: &mut Terms, name: &str, construct
     Ok(())
 }
 
-/// Reads a sort. A sort this language does not have is refused here, so no term can have it.
 pub fn read_sort(terms: &mut Terms, sexp: &Sexp<'_>, depth: DepthLeft) -> Result<SortId, Why> /*@ named sort @*/
 /*@
     requires
@@ -4759,16 +4683,12 @@ proof fn terms_say_from_each(items: Seq<Read>, from: int, scope: Seq<(Seq<char>,
 }
 @*/
 
-/// How terms are read, for a question or for a proof.
 struct Reading<'a> {
-    /// The names a proof's `let` commands gave. A question has none.
     lets: &'a BTreeMap<String, TermId>,
-    /// A question can write no free variable, no solver's skolem and no shared name.
     in_question: bool,
 }
 
 impl Reading<'_> {
-    /// Reads one term. `scope` holds the variables the quantifiers above it bind.
     fn read<'t>(
         &self,
         terms: &mut Terms,
@@ -4893,7 +4813,6 @@ impl Reading<'_> {
                         @*/
                         Ok(made?)
                     }
-                    // No solver reads this way of writing a tester, so only a proof may use it.
                     [Sexp::Word(word), Sexp::Word(constructor), of] if *word == "is" && !self.in_question => {
                         /*@ let ghost of_read = *of; @*/
                         let of = self.read(terms, of, scope, below.child())?;
@@ -4939,7 +4858,6 @@ impl Reading<'_> {
         }
     }
 
-    /// `(forall (bindings) body)` or `(exists (bindings) body)`.
     fn read_bound<'t>(
         &self,
         terms: &mut Terms,
@@ -5075,8 +4993,6 @@ impl Reading<'_> {
                 assert(shape(*binding)->List_0[1] == shape(binding->List_0@[1]));
             }
             @*/
-            // A solver reads `true` under a binder of that name as the variable, and
-            // the reader here as the constant. A question must mean one thing to both.
             if self.in_question {
                 refuse_reserved(name)?;
             }
@@ -5241,7 +5157,6 @@ impl Reading<'_> {
         Ok(made?)
     }
 
-    /// `((_ is constructor) of)`, or what isn't that.
     fn read_tested<'t>(
         &self,
         terms: &mut Terms,
@@ -5382,7 +5297,6 @@ impl Reading<'_> {
         }
     }
 
-    /// A word on what follows it.
     fn read_applied<'t>(
         &self,
         terms: &mut Terms,
@@ -5449,7 +5363,6 @@ impl Reading<'_> {
         let Some(Sexp::Word(head)) = items.first() else {
             return Err(Why::Unsupported);
         };
-        // `(x)` is no term of SMT-LIB's.
         if self.in_question && items.get(1).is_none() {
             return Err(Why::Unsupported);
         }
@@ -5594,8 +5507,6 @@ impl Reading<'_> {
         made
     }
 
-    /// A binder hides a function or constructor of its name, so in a question a solver reads `(f 1)` under a
-    /// binder named `f` as applying a variable. This reader looks a call up among declarations alone.
     fn refuse_hidden_head(&self, head: &str, scope: &[(&str, TermId)]) -> Result<(), Why> /*@ named refused @*/
     /*@
         ensures
@@ -5824,7 +5735,6 @@ impl Reading<'_> {
         }
     }
 
-    /// `(- 5)` is the literal -5, as a solver prints it. Anything else stays a negation.
     fn negate(&self, terms: &mut Terms, arg: TermId) -> Result<TermId, Why> /*@ named read @*/
     /*@
         requires
@@ -5858,7 +5768,6 @@ impl Reading<'_> {
     }
 }
 
-/// Reads one term of a proof, with what its `let`s named.
 pub fn read_proof_term(
     terms: &mut Terms,
     lets: &BTreeMap<String, TermId>,
@@ -5885,14 +5794,11 @@ pub fn read_proof_term(
 
 /*@ } @*/
 
-/// A question as the checker holds it: its facts, and the hash that names it (S-VERIFY-04's obligation
-/// hash, here over a question's text until questions arrive from an app's rules).
 pub struct Question {
     pub facts: Vec<TermId>,
     pub obligation: Hash,
 }
 
-/// Reads a question into an arena. Its facts are closed: the text has no way to write a free variable.
 pub fn read_question(terms: &mut Terms, text: &str) -> Result<Question, Why> {
     let read = read_question_by(RECURSION, terms, text)?;
     Ok(Question {
@@ -5903,12 +5809,9 @@ pub fn read_question(terms: &mut Terms, text: &str) -> Result<Question, Why> {
 
 /*@ data { @*/
 
-/// Reads terms, for a question or for a proof.
 pub struct TermReader<'a> {
     pub terms: &'a mut Terms,
-    /// The names a proof's `let` commands gave. A question has none.
     pub lets: &'a BTreeMap<String, TermId>,
-    /// A question can write no free variable, no solver's skolem and no shared name.
     pub in_question: bool,
 }
 
@@ -5917,7 +5820,6 @@ pub struct TermReader<'a> {
 /*@ verus! { @*/
 
 impl TermReader<'_> {
-    /// Reads one term. `scope` holds the variables the quantifiers above it bind.
     pub fn read<'t>(
         &mut self,
         sexp: &Sexp<'t>,

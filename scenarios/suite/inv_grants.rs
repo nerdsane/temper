@@ -50,11 +50,12 @@
 //! It fails closed (the lead's ruling, 11 November): a move it takes up and can never judge breaks it. Each of these
 //! signals something wrong: a reply that doesn't read as a move's, an actor in no scope, an actor of no app the storm
 //! loaded, no look having seen when it was sent, a request of which production's `move_of` makes no move, a write in a
-//! form this file doesn't judge (a conditional move, or one with claims granted), or a control actor's request sent to
-//! an actor that is no app's control actor. One more breaks though it can be right: an actor's log holding a record
-//! other than the move's own, as an entity group's children share their parent's actor (a guard's read of another
-//! record is the kernel's own, as for inv_door); the storm's apps make none, and an app with child records joins the
-//! storm only with a way to judge them here. The classes it leaves out, and why:
+//! form this file doesn't judge (a move under an If-Match or pinned to a bundle, or one with claims granted; a move
+//! asked of its record's set, as a node's shell asks one, is judged as the move it asks, `Heard::the_move`), or a
+//! control actor's request sent to an actor that is no app's control actor. One more breaks though it can be right: an
+//! actor's log holding a record other than the move's own, as an entity group's children share their parent's actor (a
+//! guard's read of another record is the kernel's own, as for inv_door); the storm's apps make none, and an app with
+//! child records joins the storm only with a way to judge them here. The classes it leaves out, and why:
 //! - an ask with no answer: nothing was heard of a decision, so there is nothing to hold to the door;
 //! - a move that stopped before its key was looked up (`BeforeItsKey`: its node hadn't heard its app's grants, held no
 //!   bundle, or couldn't read the log; DST-FINDINGS 185): it decided nothing;
@@ -92,7 +93,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
 use super::inv_door::{Asked, WINDOW_MS, heard_committed};
-use super::invariant::{Broken, Heard, Invariant, LogUnread, Observed, Sees, Snapshot, SpecId};
+use super::invariant::{Broken, Heard, Invariant, LogUnread, Observed, Sees, Snapshot, SpecId, plain_move};
 
 use temper_kernel::asks::Asks;
 use temper_kernel::commit::{CommitKey, CommitRecord, MoveReply, MoveRequest, RefusedFor};
@@ -388,7 +389,7 @@ fn taken_up((at, now_ms): (usize, u64), heard: &Heard, all: &[Heard], steady: &S
         Err(_) if heard.actor == CLUSTER_LOG => return Ok(TakenUp::No),
         Err(_) => return Err(never("its actor is in no scope")),
     }
-    let Ok(request) = MoveRequest::from_bytes(&heard.body) else {
+    let Some(request) = heard.the_move() else {
         return Err(never("it is a write in a form this file doesn't judge"));
     };
     let Ok(said) = MoveReply::reflecting(reply) else {
@@ -407,9 +408,8 @@ fn taken_up((at, now_ms): (usize, u64), heard: &Heard, all: &[Heard], steady: &S
     };
     // A receipt's commit came of some ask under its key, sent no earlier than the client's first under it.
     let first = if replayed {
-        let under_it = |one: &Heard| {
-            one.actor == heard.actor && MoveRequest::from_bytes(&one.body).is_ok_and(|asked| asked.key == request.key)
-        };
+        let under_it =
+            |one: &Heard| one.actor == heard.actor && one.the_move().is_some_and(|asked| asked.key == request.key);
         let earliest = all.iter().position(under_it);
         earliest.unwrap_or(at).min(at)
     } else {
@@ -598,7 +598,7 @@ fn record_log(seen: &dyn Sees, decided: &Decided, held_now: &HeldAt, last: u64) 
 
 /// The key a client's ask was sent under, if it is a move or a control request that commits under one.
 fn key_of(body: &[u8]) -> Option<String> {
-    if let Ok(request) = MoveRequest::from_bytes(body) {
+    if let Some(request) = plain_move(body) {
         return Some(request.key);
     }
     let asked = ControlRequest::from_bytes(body).ok()?;

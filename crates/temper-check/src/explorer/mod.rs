@@ -1,22 +1,3 @@
-//! The explorer: a breadth-first search over any step function, one level at a time (S-VERIFY-04).
-//!
-//! It runs first at admission, to return a concrete run for a false rule, and it gives no verdict: all
-//! it can say is "explored to depth N". One search runs per rule, over the records that rule mentions,
-//! and one over any types that send and that no rule's search holds, since a send is a claim of its own
-//! (S-WORK-12). Every bound it holds to is printed. Work counts in explored states, each stored state and
-//! each move tried counting as one, and in bytes per stored state, and nothing here can read a clock.
-//!
-//! The core is sequential, so the same step gives the same report and the same first bad run however
-//! many workers a shell may run over parts of the frontier. It follows the search and the report that
-//! C-12's Lean proof states for any step function.
-//!
-//! - `bounds`: what one search runs over, worked out from a rule.
-//! - `store`: the full canonical bytes of every state.
-//! - `search`: the search itself.
-//! - `liveness`: what must eventually happen, under the one fairness predicate.
-//! - `replay`: what every reported run goes through before it counts.
-//! - `report`: what a search claims, exactly.
-
 pub mod bounds;
 pub mod coverage;
 pub mod liveness;
@@ -39,8 +20,6 @@ use search::{SearchLimits, Shortcut, search, search_sends};
 
 /*@ data { @*/
 
-/// What an app may spend on exploring, in the units B-04 names. These are calibrated once on the
-/// reference machine, and the per-app total does not scale with the number of rules (B-04).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Budget {
     pub max_depth: Levels,
@@ -52,7 +31,6 @@ pub struct Budget {
 /*@ } @*/
 
 impl Budget {
-    /// What every app gets. Only its states and its bytes stop a search, so no depth bound is set.
     pub const CALIBRATED: Budget = Budget {
         max_depth: Levels(u64::MAX),
         states_per_rule: EXPLORED_STATES_PER_RULE.value(),
@@ -63,8 +41,6 @@ impl Budget {
 
 /*@ data { @*/
 
-/// One report per rule, in the app's order, one for each set of types that send and that no rule's search
-/// holds, and what no search reached among the states it expanded, which each report counts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppReport<M> {
     pub rules: Vec<Report<M>>,
@@ -74,7 +50,6 @@ pub struct AppReport<M> {
     pub never_taken: Vec<String>,
 }
 
-/// Which list of a report a total reads.
 #[derive(Clone, Copy)]
 enum Listed {
     NeverEnabled,
@@ -84,7 +59,6 @@ enum Listed {
 /*@ } @*/
 
 impl<M> AppReport<M> {
-    /// The first search that ran out of a budget, by the name of its rule or its sends, with that budget.
     pub fn out_of_budget(&self) -> Option<(&str, BudgetKind)> {
         self.rules
             .iter()
@@ -93,7 +67,6 @@ impl<M> AppReport<M> {
     }
 }
 
-/// One app's searches, as `explore_app` asks for them: what each runs on is no business of what it may spend.
 struct OnThisApp<'s, S: ExploreStep> {
     step: &'s S,
     facts: AppFacts<S::Value>,
@@ -128,7 +101,6 @@ impl<S: ExploreStep> SearchesOfAnApp<S::Move> for OnThisApp<'_, S> {
     }
 }
 
-/// Explores every rule of an app, each with the budget a rule has and with what is left of the app's.
 pub fn explore_app<S: ExploreStep>(step: &S, budget: &Budget) -> AppReport<S::Move> {
     let facts = step.facts();
     let sends = sends_no_rule_reaches(&facts);
@@ -187,8 +159,6 @@ pub open spec fn was_given<M>(budget: Budget, left: u64, report: Report<M>) -> b
 }
 @*/
 
-/// What an app's searches are, to what spends its budget on them. Each report says what its search was given, which
-/// `report_is_so` and `liveness_report_is_so` promise of a search.
 trait SearchesOfAnApp<M> {
     fn rules(&self) -> usize;
     fn sends(&self) -> usize;
@@ -228,7 +198,6 @@ fn limits_with(budget: &Budget, left: u64) -> SearchLimits /*@ named limits @*/
     }
 }
 
-/// The next search, with what is left, and what that leaves.
 fn with_the_rest<M>(/*@ whole: Ghost<u64>, @*/ reports: &mut Vec<Report<M>>, report: Report<M>, left: u64) -> u64 /*@ named rest @*/
 /*@
     requires
@@ -250,9 +219,6 @@ fn with_the_rest<M>(/*@ whole: Ghost<u64>, @*/ reports: &mut Vec<Report<M>>, rep
     rest
 }
 
-/// Runs an app's searches: each rule's in the app's order, then each set of sends, each with what a rule may spend or
-/// what the ones before it left of the app's budget, if that is less. So the whole app spends no more than its budget
-/// (B-04), and what one search spent is what the next can't.
 fn spending<M, W: SearchesOfAnApp<M>>(searches: &mut W, budget: &Budget) -> (Vec<Report<M>>, Vec<Report<M>>) /*@ named made @*/
 /*@
     ensures
@@ -483,8 +449,6 @@ fn states_in<M>(reports: &[Report<M>], total: u64) -> u64 /*@ named made @*/
     made
 }
 
-/// What a whole app's searches add up to: how many states they claim, and what none of them reached among the states
-/// it expanded.
 fn app_report_of<M>(
     rules: Vec<Report<M>>,
     sends: Vec<Report<M>>,

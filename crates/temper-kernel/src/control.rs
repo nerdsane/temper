@@ -181,6 +181,7 @@ pub enum ControlRequest {
     },
     MayPropose {
         principal: Principal,
+        key: String,
     },
     /// Where the admission of the proposal at this position stands, for this caller, if the policy of the version the
     /// pointer names lets it read the app's proposals (S-POLICY-09). It writes nothing.
@@ -357,9 +358,10 @@ impl ControlRequest {
                 put_part(*part, &mut out);
                 write_value(&Value::Principal(principal.clone()), &mut out)?;
             }
-            Self::MayPropose { principal } => {
+            Self::MayPropose { principal, key } => {
                 out.push(b'v');
                 write_value(&Value::Principal(principal.clone()), &mut out)?;
+                put_text(key, &mut out)?;
             }
             Self::ProposalOf { proposal, principal } => {
                 out.push(b'q');
@@ -448,6 +450,7 @@ impl ControlRequest {
             },
             b'v' => Self::MayPropose {
                 principal: principal(&mut reader)?,
+                key: reader.text()?,
             },
             b'q' => Self::ProposalOf {
                 proposal: reader.number()?,
@@ -1492,6 +1495,16 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
 
     /// What a caller's key already comes to: its first receipt if it asks the same thing, and otherwise a refusal, or
     /// nothing if this key is new and will do (S-COMMIT-03).
+    fn made_under(&self, key: &str, principal: &Principal) -> bool {
+        CallerKey::parse(key).is_some_and(|typed| {
+            let key = CommitKey::of_caller(&typed);
+            self.log
+                .commits
+                .iter()
+                .any(|commit| commit.key == key && commit.principal == *principal)
+        })
+    }
+
     fn known_key(&self, asked: &MoveRequest) -> Result<Option<ControlReply>, MachineError> {
         let refused = |reason| Ok(Some(ControlReply::Refused { reason }));
         let Some(typed_key) = CallerKey::parse(&asked.key) else {
@@ -1948,10 +1961,12 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
                 grants: Held::of(&self.log.commits).live(),
             }),
             ControlRequest::MayRead { part, principal } => Ok(self.may_read(*part, principal, &self.decided_at(txn))),
-            ControlRequest::MayPropose { principal } => Ok(if !may_change_the_app(principal) {
+            ControlRequest::MayPropose { principal, key } => Ok(if !may_change_the_app(principal) {
                 ControlReply::Refused {
                     reason: ControlRefusal::Caller,
                 }
+            } else if self.made_under(key, principal) {
+                ControlReply::Permitted
             } else {
                 match self.may_change(AppChange::Propose, principal, &self.decided_at(txn)) {
                     Ok(()) => ControlReply::Permitted,

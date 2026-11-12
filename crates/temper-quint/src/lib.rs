@@ -1,10 +1,3 @@
-//! The Quint skin (S-IR-02): the Temper library for Quint, v2's own typechecker for its accepted subset, the
-//! generator of a spec file's marked part, and the lowering to the IR.
-//!
-//! A spec enters through `read_spec`, which refuses at the first thing it does not enforce, with a reason
-//! naming it and its line and column, and there is no other way in: `temper-check`'s one loader calls it, and
-//! serve decodes stored IR bytes and links none of this (S-IR-01). Quint's own tools never admit
-//! or refuse a bundle. They hold this crate to their reading in the gate (`checks/49-quint-skin`).
 #![no_std]
 
 extern crate alloc;
@@ -37,15 +30,12 @@ use crate::generate::{first_difference, generated_part, marked_part, with_genera
 use crate::lower_app::lower_spec;
 use crate::typecheck::typecheck;
 
-/// The name of the module the builtins' signatures sit in.
 pub const BUILTIN_MODULE: &str = "temper_builtins";
 
-/// The builtins' tree.
 pub fn builtin_tree() -> Result<Spec<'static>, Refusal> {
     Ok(parse(builtins::SIGNATURES)?)
 }
 
-/// Each name Quint keeps, out of its tree.
 pub fn builtin_names<'a>(tree: &Spec<'a>) -> BTreeSet<&'a str> {
     let mut names = BTreeSet::new();
     for module in &tree.modules {
@@ -58,7 +48,6 @@ pub fn builtin_names<'a>(tree: &Spec<'a>) -> BTreeSet<&'a str> {
     names
 }
 
-/// The builtins' tree and the library's tree, every spec's first two sources.
 fn index_with_library<'a>(
     builtin_spec: &'a Spec<'a>,
     library_spec: &'a Spec<'a>,
@@ -87,7 +76,6 @@ fn index_with_library<'a>(
     Program::index(&sources, &is_builtin)
 }
 
-/// The file with its marked part written, whatever it held before: what an authoring tool runs.
 pub fn write_generated(text: &str) -> Result<String, Refusal> {
     let (builtin_spec, library_spec) = (builtin_tree()?, parse(library::TEXT)?);
     let file_spec = parse(text)?;
@@ -96,7 +84,6 @@ pub fn write_generated(text: &str) -> Result<String, Refusal> {
     with_generated_parts(text, &program)
 }
 
-/// A spec holds at least one record module, and the generator has no tables or moves to write without one.
 fn must_have_a_record(program: &Program<'_>) -> Result<(), Refusal> {
     let has_a_record = program
         .modules
@@ -112,7 +99,6 @@ fn must_have_a_record(program: &Program<'_>) -> Result<(), Refusal> {
     })
 }
 
-/// Reads one spec file into the IR, or refuses it at its first error. Nothing here evaluates anything.
 pub fn read_spec(text: &str) -> Result<SpecRead, Refusal> {
     let (builtin_spec, library_spec) = (builtin_tree()?, parse(library::TEXT)?);
     let file_spec = parse(text)?;

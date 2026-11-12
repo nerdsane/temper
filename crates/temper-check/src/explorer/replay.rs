@@ -1,7 +1,3 @@
-//! What every reported path goes through before it counts: the step itself, one offered move at a
-//! time. A path that does not replay refuses the bundle as a checker defect, so every bug the explorer
-//! reports is a real run (S-VERIFY-04). `checks/49-core-proofs` proves this file with Verus (C-12).
-
 use alloc::vec::Vec;
 
 use temper_step::explore::{ExploreStep, Instance, RuleAt, Taken, offered_moves};
@@ -73,8 +69,6 @@ pub open spec fn is_a_bug<S: ExploreStep>(
 }
 @*/
 
-/// The start of a run the explorer may report as breaking this rule: the start state at this place,
-/// which has to be one, the moves replayed through the step from it, and the rule read where they end.
 pub(super) fn run_that_breaks_the_rule<S: ExploreStep>(
     step: &S,
     instance: &Instance<S::Value>,
@@ -109,8 +103,6 @@ pub(super) fn run_that_breaks_the_rule<S: ExploreStep>(
     Ok(start)
 }
 
-/// The state after each move in order, or why the moves don't run. A move must be one the state offers,
-/// as well as one the step takes.
 pub(super) fn replay_taking<S: ExploreStep>(
     step: &S,
     instance: &Instance<S::Value>,
@@ -184,8 +176,6 @@ pub(super) fn replay_taking<S: ExploreStep>(
     Ok(states)
 }
 
-/// The state after each move in order, or why the moves don't run. A move must be one the state offers,
-/// as well as one the step takes.
 pub fn replay<S: ExploreStep>(
     step: &S,
     instance: &Instance<S::Value>,
