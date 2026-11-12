@@ -299,24 +299,33 @@ fn approval(words: &str, decisions: Option<&str>) -> std::result::Result<String,
     if words.starts_with("Sesh, ") {
         return Ok(format!("Approved: {words}"));
     }
+    // `Per decision <N>[ (<item>)]; reviewed ...`: a decision with no lettered item, as 165, is cited by its number.
     let cited = words
         .strip_prefix("Per decision ")
-        .and_then(|rest| rest.split_once(" ("));
-    let cited = cited.and_then(|(number, rest)| Some((number, rest.split_once("); reviewed ")?)));
-    let Some((number, (item, reviewed))) = cited else {
+        .and_then(|rest| rest.split_once("; reviewed "));
+    let cited = cited.map(|(head, reviewed)| match head.split_once(" (") {
+        Some((number, item)) => (number, Some(item.strip_suffix(')')), reviewed),
+        None => (head, None, reviewed),
+    });
+    let Some((number, item, reviewed)) = cited else {
         return Err(format!(
-            "{words:?} is no approval: cite it `Per decision <N> (<item>); reviewed <review file>` (decision 192 (h))"
+            "{words:?} is no approval: cite it `Per decision <N>[ (<item>)]; reviewed <review file>` (decision 192 (h))"
         ));
     };
     let plain = |text: &str| !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric());
+    // An item, where one is given, is plain and closed.
+    let item_holds = match item {
+        None => true,
+        Some(item) => item.is_some_and(plain),
+    };
     // The review a citation names is one of the records' reviews, `run/reviews/<name>.md`.
     let review = reviewed.split_whitespace().next().unwrap_or_default();
     let a_review = review
         .strip_prefix("run/reviews/")
         .is_some_and(|name| name.ends_with(".md") && !name.contains(".."));
-    if !number.chars().all(|c| c.is_ascii_digit()) || !plain(number) || !plain(item) || !a_review {
+    if !number.chars().all(|c| c.is_ascii_digit()) || !plain(number) || !item_holds || !a_review {
         return Err(format!(
-            "{words:?}: a citation is `Per decision <N> (<item>); reviewed run/reviews/<name>.md`"
+            "{words:?}: a citation is `Per decision <N>[ (<item>)]; reviewed run/reviews/<name>.md`"
         ));
     }
     let heading = format!("{number}. ");
@@ -370,7 +379,11 @@ pub fn approval_cases() -> (usize, Vec<String>) {
             false,
         ),
         ("Per decision 19 (a); reviewed run/reviews/x.md", decisions, false),
-        ("Per decision 192; reviewed run/reviews/x.md", decisions, false),
+        ("Per decision 192; reviewed run/reviews/x.md", decisions, true),
+        ("Per decision 999; reviewed run/reviews/x.md", decisions, false),
+        ("Per decision 192 (); reviewed run/reviews/x.md", decisions, false),
+        ("Per decision 192 (h) ; reviewed run/reviews/x.md", decisions, false),
+        ("Per decision 192 h; reviewed run/reviews/x.md", decisions, false),
         ("Per decision 192 (h) reviewed run/reviews/x.md", decisions, false),
         ("Per decision 192 (h); reviewed ", decisions, false),
         ("Per decision one (h); reviewed run/reviews/x.md", None, false),
