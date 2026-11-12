@@ -5,6 +5,8 @@
     dead_code,
     reason = "what an observer sees, for the suite's invariants that come next (run/unit-notes/new-dst-design.md)"
 )]
+use std::collections::{BTreeMap, BTreeSet};
+
 use crate::client::{Asks, To};
 use temper_ir::kinds::App;
 use temper_kernel::commit::CommitRecord;
@@ -35,6 +37,37 @@ pub trait Invariant {
     fn covers(&self) -> &'static [SpecId];
     /// Whether what an observer sees now keeps it.
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken>;
+    /// Whether what an observer saw once the run was over, after its quiet phase, keeps it: what had to wait for a look
+    /// that could see it has had its last chance. It is handed a snapshot of plain data, with no handle to the run, so
+    /// it can take no step of it.
+    fn at_the_end(&self, _seen: &Snapshot) -> Result<(), Broken> {
+        Ok(())
+    }
+}
+
+/// The reads an invariant may make of a run: of the run as it is now (`Observed`), or as it was once its quiet phase
+/// was over (`Snapshot`), the same reads either way.
+pub trait Sees {
+    /// The nodes there are.
+    fn nodes(&self) -> Vec<u64>;
+    /// Each actor this node has a place for, by the name the node gives it.
+    fn held(&self, node: u64) -> Vec<String>;
+    /// Each actor this node holds, by its runtime name.
+    fn holding(&self, node: u64) -> Vec<String>;
+    /// This node's log of this actor as it serves it: `None` if it holds no such log, `Err` if the read fails.
+    fn served_log(&self, node: u64, actor: &str) -> Result<Option<ServedLog>, String>;
+    /// A fault has changed this node's disk where it lay.
+    fn disk_damaged(&self, node: u64) -> bool;
+    /// Each ask the one client has finished.
+    fn heard(&self) -> &[Heard];
+    /// Every request the one client has sent, the one it is asking now last.
+    fn sent(&self) -> Vec<&Heard>;
+    /// The app a bundle of this hash is, as the storm loaded it.
+    fn app_of(&self, bundle: &str) -> Option<&App>;
+    /// The app this actor is one of, as the storm loaded it at its app's place.
+    fn app_served(&self, actor: &str) -> Option<&App>;
+    /// The time on a clock with no skew.
+    fn wall_ms(&self) -> u64;
 }
 
 /// Every invariant the suite holds a run to, beside the simulator's own assertion library, which judges a run's
@@ -172,19 +205,14 @@ impl<'a> Observed<'a> {
     /// The app a bundle of this hash is, as the storm loaded it.
     #[must_use]
     pub fn app_of(&self, bundle: &str) -> Option<&App> {
-        self.apps.iter().find(|(hash, _)| hash == bundle).map(|(_, app)| app)
+        app_of(self.apps, bundle)
     }
 
     /// The app this actor is one of, as the storm loaded it at that app's place: what a caller knows of what it asks,
     /// where no commit names a bundle (a refused first move's actor has none).
     #[must_use]
     pub fn app_served(&self, actor: &str) -> Option<&App> {
-        let Ok(RunningScope::Actor(actor)) = mint_running(actor) else {
-            return None;
-        };
-        let control = format!("{}{CONTROL_ACTOR}", actor.app().app_key_prefix());
-        let (_, bundle) = self.served.iter().find(|(named, _)| *named == control)?;
-        self.app_of(bundle)
+        app_served(self.apps, self.served, actor)
     }
 
     /// Each actor this node holds now, by its runtime name: each its status reports it serves (S-CLUSTER-07) at the epoch
@@ -291,4 +319,167 @@ impl<'a> Observed<'a> {
     pub fn log_key(position: u64) -> Vec<u8> {
         log_key(position)
     }
+}
+
+impl Sees for Observed<'_> {
+    fn nodes(&self) -> Vec<u64> {
+        Observed::nodes(self)
+    }
+    fn held(&self, node: u64) -> Vec<String> {
+        Observed::held(self, node)
+    }
+    fn holding(&self, node: u64) -> Vec<String> {
+        Observed::holding(self, node)
+    }
+    fn served_log(&self, node: u64, actor: &str) -> Result<Option<ServedLog>, String> {
+        Observed::served_log(self, node, actor)
+    }
+    fn disk_damaged(&self, node: u64) -> bool {
+        Observed::disk_damaged(self, node)
+    }
+    fn heard(&self) -> &[Heard] {
+        Observed::heard(self)
+    }
+    fn sent(&self) -> Vec<&Heard> {
+        Observed::sent(self)
+    }
+    fn app_of(&self, bundle: &str) -> Option<&App> {
+        Observed::app_of(self, bundle)
+    }
+    fn app_served(&self, actor: &str) -> Option<&App> {
+        Observed::app_served(self, actor)
+    }
+    fn wall_ms(&self) -> u64 {
+        Observed::wall_ms(self)
+    }
+}
+
+/// What an observer saw of one node, as plain data.
+#[derive(Clone, Debug)]
+struct NodeSeen {
+    id: u64,
+    held: Vec<String>,
+    holding: Vec<String>,
+    disk_damaged: bool,
+    /// Each log the snapshot read of this node, by the name it was asked under, and how the read came out.
+    logs: BTreeMap<String, Result<Option<ServedLog>, String>>,
+}
+
+/// What an observer saw of a run once its quiet phase was over, as plain data: every read an invariant may make, made
+/// once, with no handle to the simulator or its world (checks/dst-guards holds it so), so a look at it takes no step.
+/// It reads each node's log of every actor it can name: each the node has a place for or holds, each a client asked
+/// of, and each app's control actor.
+#[derive(Clone, Debug)]
+pub struct Snapshot {
+    each_node: Vec<NodeSeen>,
+    heard: Vec<Heard>,
+    asking: Option<Heard>,
+    apps: Vec<(String, App)>,
+    served: Vec<(String, String)>,
+    wall_ms: u64,
+    /// The run's seed, the transition it was taken at, and the run's trace so far, for a failure it shows.
+    pub seed: u64,
+    pub transition: usize,
+    pub trace: String,
+}
+
+impl Snapshot {
+    /// What this observer sees now, read once, with the run's seed, the transition it is at and its trace so far.
+    #[must_use]
+    pub fn of(seen: &Observed<'_>, (seed, transition, trace): (u64, usize, String)) -> Self {
+        let named = |node: u64| {
+            let mut names: BTreeSet<String> = seen.held(node).into_iter().collect();
+            names.extend(seen.holding(node));
+            names.extend(seen.actors().iter().cloned());
+            names.extend(seen.served.iter().map(|(control, _)| control.clone()));
+            names
+        };
+        let each_node = seen
+            .nodes()
+            .into_iter()
+            .map(|id| NodeSeen {
+                id,
+                held: seen.held(id),
+                holding: seen.holding(id),
+                disk_damaged: seen.disk_damaged(id),
+                logs: named(id)
+                    .into_iter()
+                    .map(|name| {
+                        let log = seen.served_log(id, &name);
+                        (name, log)
+                    })
+                    .collect(),
+            })
+            .collect();
+        Self {
+            each_node,
+            heard: seen.heard.to_vec(),
+            asking: seen.asking.cloned(),
+            apps: seen.apps.to_vec(),
+            served: seen.served.to_vec(),
+            wall_ms: seen.wall_ms(),
+            seed,
+            transition,
+            trace,
+        }
+    }
+
+    fn node(&self, node: u64) -> Option<&NodeSeen> {
+        self.each_node.iter().find(|seen| seen.id == node)
+    }
+}
+
+impl Sees for Snapshot {
+    fn nodes(&self) -> Vec<u64> {
+        self.each_node.iter().map(|seen| seen.id).collect()
+    }
+    fn held(&self, node: u64) -> Vec<String> {
+        self.node(node).map_or_else(Vec::new, |seen| seen.held.clone())
+    }
+    fn holding(&self, node: u64) -> Vec<String> {
+        self.node(node).map_or_else(Vec::new, |seen| seen.holding.clone())
+    }
+    fn served_log(&self, node: u64, actor: &str) -> Result<Option<ServedLog>, String> {
+        let Some(seen) = self.node(node) else {
+            return Ok(None);
+        };
+        seen.logs.get(actor).cloned().unwrap_or_else(|| {
+            Err(format!(
+                "{actor} on node {node}: the snapshot at the run's end read no log of it"
+            ))
+        })
+    }
+    fn disk_damaged(&self, node: u64) -> bool {
+        self.node(node).is_some_and(|seen| seen.disk_damaged)
+    }
+    fn heard(&self) -> &[Heard] {
+        &self.heard
+    }
+    fn sent(&self) -> Vec<&Heard> {
+        self.heard.iter().chain(self.asking.as_ref()).collect()
+    }
+    fn app_of(&self, bundle: &str) -> Option<&App> {
+        app_of(&self.apps, bundle)
+    }
+    fn app_served(&self, actor: &str) -> Option<&App> {
+        app_served(&self.apps, &self.served, actor)
+    }
+    fn wall_ms(&self) -> u64 {
+        self.wall_ms
+    }
+}
+
+/// The app a bundle of this hash is, among those the storm loaded.
+fn app_of<'a>(apps: &'a Loaded, bundle: &str) -> Option<&'a App> {
+    apps.iter().find(|(hash, _)| hash == bundle).map(|(_, app)| app)
+}
+
+/// The app this actor is one of, by the bundle the storm loaded at its app's place.
+fn app_served<'a>(apps: &'a Loaded, served: &ServedAt, actor: &str) -> Option<&'a App> {
+    let Ok(RunningScope::Actor(actor)) = mint_running(actor) else {
+        return None;
+    };
+    let control = format!("{}{CONTROL_ACTOR}", actor.app().app_key_prefix());
+    let (_, bundle) = served.iter().find(|(named, _)| *named == control)?;
+    app_of(apps, bundle)
 }
