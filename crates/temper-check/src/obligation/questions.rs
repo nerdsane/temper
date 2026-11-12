@@ -1339,13 +1339,10 @@ fn reach_of_tables(app: &App, tables: &[Name], over: &[&Expr]) -> Reach {
     // over the root's keys by one binder and reads no table's keys otherwise: a count, a sum, or a binder over a child's
     // keys alone, reads every actor's records (DST findings 205).
     let mut counts = (0_u64, 0_u64);
-    for expr in over {
-        count_binders_over(root, expr, &mut counts);
-    }
-    if counts == (1, 1) {
-        Reach::OneActor
-    } else {
-        Reach::AcrossActorsUncovered
+    over.iter().for_each(|expr| count_binders_over(root, expr, &mut counts));
+    match counts {
+        (1, 1) => Reach::OneActor,
+        _ => Reach::AcrossActorsUncovered,
     }
 }
 
