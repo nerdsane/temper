@@ -3,7 +3,7 @@
 //! and it reads no record. The namespace is the app's id, and an action a request could never reach, which no statement
 //! permits to one, is not described.
 
-use temper_ir::json::{Json, field_keeping_text};
+use temper_ir::json::{Json, field_keeping_text, held_by_option};
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Sources};
 use temper_ir::kinds::policy::{Decision, Policy, What, Who};
@@ -53,7 +53,7 @@ pub fn is_internal(policy: &Policy, (record, action): (&Name, &Name)) -> bool {
         let permits = statement.decision == Decision::Permit && !matches!(statement.who, Who::ImportedApp(_));
         let names_it = match &statement.what {
             What::Moves { record: of, actions } => of.0 == *record && actions.iter().any(|one| one.0 == *action),
-            What::Reads { .. } | What::ReadsOfApp(_) => false,
+            What::Reads { .. } | What::ReadsOfApp(_) | What::ChangesOfApp(_) => false,
         };
         permits && names_it
     })
@@ -204,12 +204,13 @@ fn schema_of(ty: &Type, depth: DepthLeft) -> Option<Json> {
         Type::Record(fields) => {
             let mut properties = Vec::new();
             for (name, field) in fields {
-                properties.push((name.as_str().to_owned(), schema_of(field, below.child())?));
+                properties.push((name.as_str().to_owned(), keyed_schema(field, below.child())?));
             }
+            let required = fields.iter().filter(|(_, field)| field.left_out_value().is_none());
             object(vec![
                 ("type", text("object")),
                 ("additionalProperties", Json::Bool(false)),
-                ("required", texts(fields.keys().map(Name::as_str))),
+                ("required", texts(required.map(|(name, _)| name.as_str()))),
                 ("properties", Json::Object(properties)),
             ])
         }
@@ -255,6 +256,12 @@ fn schema_of(ty: &Type, depth: DepthLeft) -> Option<Json> {
     })
 }
 
+/// What a key holding a value of this type says in JSON Schema (S-IR-06): of an option, what it holds, never required.
+fn keyed_schema(ty: &Type, depth: DepthLeft) -> Option<Json> {
+    let below = depth.deeper().ok()?;
+    schema_of(held_by_option(ty).unwrap_or(ty), below.child())
+}
+
 /// A field that keeps a text form, in the form it keeps (`temper_ir::json`): its number's digits.
 fn digits_schema() -> Json {
     object(vec![("type", text("string")), ("pattern", text(DIGITS))])
@@ -270,7 +277,7 @@ fn row_schema(app: &App, record: &Record) -> Option<Json> {
         let schema = if app.keeps_text_form(&record.name, &field.name) {
             digits_schema()
         } else {
-            schema_of(&field.ty, DepthLeft::of(RECURSION))?
+            keyed_schema(&field.ty, DepthLeft::of(RECURSION))?
         };
         properties.push((field.name.as_str().to_owned(), schema));
     }
@@ -289,7 +296,7 @@ fn input_schema(app: &App, action: &Action) -> Option<Json> {
         let schema = if field_keeping_text(app, action, key).is_some() {
             digits_schema()
         } else {
-            schema_of(&key.ty, DepthLeft::of(RECURSION))?
+            keyed_schema(&key.ty, DepthLeft::of(RECURSION))?
         };
         properties.push((key.name.as_str().to_owned(), schema));
         if key.ty.left_out_value().is_none() {

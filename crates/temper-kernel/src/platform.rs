@@ -1866,9 +1866,10 @@ impl ActorMachine for PlatformMachine {
         &mut self,
         request: &[u8],
         given: &impl FindsTables,
+        doors: &impl MakesDoors,
         txn: &mut impl OnNode,
     ) -> Option<Result<Vec<u8>, MachineError>> {
-        self.of_an_app()?.handle_on_node(request, given, txn)
+        self.of_an_app()?.handle_on_node(request, given, doors, txn)
     }
 
     fn keeps_overdue_to(&mut self, pace: OverduePace) {

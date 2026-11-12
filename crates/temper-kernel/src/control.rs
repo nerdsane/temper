@@ -30,12 +30,14 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use temper_ir::encoding::write_u64;
+use temper_ir::encoding::{FromTag, Tag, write_u64};
 use temper_ir::errors::InputError;
-use temper_ir::kinds::policy::{Grantable, GroupRef, RoleRef};
+use temper_ir::kinds::App;
+use temper_ir::kinds::policy::{AppPart, Grantable, GroupRef, RoleRef};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
+use temper_step::TransitionTable;
 
 use crate::admitted::{Load, decide_load};
 use crate::chain::{HeadNamed, head_named_after, naming_head_at};
@@ -50,7 +52,7 @@ use crate::log::{
     write_value,
 };
 use crate::platform::field_in;
-use crate::policy::{Authority, HeldGrant, holds_the_grants_of};
+use crate::policy::{Authority, HeldGrant, MakesDoors, PartRequest, PolicyAnswer, PolicyDoor, holds_the_grants_of};
 use crate::refusal::{Asked, may_ask};
 use crate::scope::{AppScope, RunningScope, ScopeHandle};
 use crate::served::FindsTables;
@@ -159,6 +161,23 @@ pub enum ControlRequest {
         record: OpaqueId,
         principal: Principal,
     },
+    /// Whether the policy of the version the pointer names lets this caller read this part of the app (S-POLICY-02,
+    /// S-POLICY-08). It writes nothing.
+    MayRead { part: AppPart, principal: Principal },
+}
+
+/// A part of the app as a control request holds it: the IR's one byte for it.
+fn put_part(part: AppPart, out: &mut Vec<u8>) {
+    out.push(part.tag());
+}
+
+fn read_part(reader: &mut Reader<'_>) -> Result<AppPart, MachineError> {
+    AppPart::of_tag(reader.byte()?).ok_or_else(|| {
+        InputError::Malformed {
+            reading: "a part of the app",
+        }
+        .into()
+    })
 }
 
 impl ControlRequest {
@@ -169,8 +188,15 @@ impl ControlRequest {
     pub const fn only_reads(&self) -> bool {
         matches!(
             self,
-            Self::Pointer | Self::Grants | Self::AdmissionOf { .. } | Self::AnswerOf { .. }
+            Self::Pointer | Self::Grants | Self::AdmissionOf { .. } | Self::AnswerOf { .. } | Self::MayRead { .. }
         )
+    }
+
+    /// Whether what this asks may be decided by the policy of the version the pointer names, which only a control
+    /// actor's holder has the door of: on an actor with no files it goes to the actor, which has one.
+    #[must_use]
+    pub const fn may_ask_the_door(&self) -> bool {
+        matches!(self, Self::MayRead { .. })
     }
 
     /// The key a caller's write of this goes under, as the caller sent it, which the control actor refuses `NoKey`
@@ -189,7 +215,8 @@ impl ControlRequest {
             | Self::Pointer
             | Self::Grants
             | Self::AdmissionOf { .. }
-            | Self::AnswerOf { .. } => None,
+            | Self::AnswerOf { .. }
+            | Self::MayRead { .. } => None,
         }
     }
 
@@ -272,6 +299,11 @@ impl ControlRequest {
                 put_text(record.as_str(), &mut out)?;
                 write_value(&Value::Principal(principal.clone()), &mut out)?;
             }
+            Self::MayRead { part, principal } => {
+                out.push(b'm');
+                put_part(*part, &mut out);
+                write_value(&Value::Principal(principal.clone()), &mut out)?;
+            }
         }
         Ok(out)
     }
@@ -336,6 +368,10 @@ impl ControlRequest {
                 record: reader.id()?,
                 principal: principal(&mut reader)?,
             },
+            b'm' => Self::MayRead {
+                part: read_part(&mut reader)?,
+                principal: principal(&mut reader)?,
+            },
             _ => return Err(malformed("a control request's form")),
         };
         reader.finished()?;
@@ -361,6 +397,10 @@ pub enum AdmissionOutcome {
 pub enum ControlRefusal {
     /// This caller may not ask this.
     Caller,
+    /// The policy of the version the pointer names does not let this caller do this (S-POLICY-09).
+    PolicyRefused,
+    /// That policy could not decide, which is never a permit (S-AUTH-11).
+    Undecided,
     /// The log holds no proposal at that position.
     NoSuchProposal,
     /// That proposal's admission has not ended by admitting its bundle.
@@ -414,6 +454,8 @@ pub enum ControlReply {
     DecisionWaits { decision: u64 },
     /// Each grant the log holds, from the first position it does not hold yet back.
     Grants { position: u64, grants: Vec<Grant> },
+    /// The policy of the version the pointer names lets this caller do what it asked.
+    Permitted,
     /// It did not happen.
     Refused { reason: ControlRefusal },
 }
@@ -422,6 +464,8 @@ impl ControlRefusal {
     fn write(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         match self {
             Self::Caller => out.push(b'c'),
+            Self::PolicyRefused => out.push(b'p'),
+            Self::Undecided => out.push(b'u'),
             Self::NoSuchProposal => out.push(b'n'),
             Self::NotAdmitted => out.push(b'a'),
             Self::NotCompiled => out.push(b'm'),
@@ -446,6 +490,8 @@ impl ControlRefusal {
     fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
         Ok(match reader.byte()? {
             b'c' => Self::Caller,
+            b'p' => Self::PolicyRefused,
+            b'u' => Self::Undecided,
             b'n' => Self::NoSuchProposal,
             b'a' => Self::NotAdmitted,
             b'm' => Self::NotCompiled,
@@ -549,6 +595,7 @@ impl ControlReply {
                 out.push(b'r');
                 reason.write(&mut out)?;
             }
+            Self::Permitted => out.push(b'y'),
         }
         Ok(out)
     }
@@ -604,6 +651,7 @@ impl ControlReply {
             b'r' => Self::Refused {
                 reason: ControlRefusal::read(&mut reader)?,
             },
+            b'y' => Self::Permitted,
             _ => {
                 return Err(InputError::Malformed {
                     reading: "a control reply's form",
@@ -1032,6 +1080,42 @@ fn may_change_the_app(principal: &Principal) -> bool {
     matches!(principal.kind(), CallerKind::Person | CallerKind::AgentForPerson)
 }
 
+/// What a control actor asks of the policy of the version its pointer names (S-POLICY-09). Its holder makes that version's
+/// door as it makes any actor's ([`ByDoors`]). On an actor with no files there is none ([`NoDoor`]).
+pub(crate) trait AsksTheDoor {
+    fn part_readable(&self, app: &App, serving_in: &ScopeHandle<AppScope>, request: &PartRequest) -> PolicyAnswer;
+}
+
+/// The doors a holder makes, one for the version it is asked of.
+pub(crate) struct ByDoors<'a, D>(pub(crate) &'a D);
+
+impl<D: MakesDoors> AsksTheDoor for ByDoors<'_, D> {
+    fn part_readable(&self, app: &App, serving_in: &ScopeHandle<AppScope>, request: &PartRequest) -> PolicyAnswer {
+        self.0.door_of(app, serving_in).part_readable(request)
+    }
+}
+
+/// On an actor with no files no door is to hand. What would ask one goes to the actor first
+/// ([`ControlRequest::may_ask_the_door`]), and anything that asks this anyway is never permitted.
+pub(crate) struct NoDoor;
+
+impl AsksTheDoor for NoDoor {
+    fn part_readable(&self, _app: &App, _serving_in: &ScopeHandle<AppScope>, _request: &PartRequest) -> PolicyAnswer {
+        PolicyAnswer::EngineError {
+            why: String::from("no door on an actor with no files"),
+        }
+    }
+}
+
+/// What the door said, as a control actor answers it: a refusal by the policy, or no decision at all.
+fn refusal_of(answer: &PolicyAnswer) -> Option<ControlRefusal> {
+    match answer {
+        PolicyAnswer::Permit => None,
+        PolicyAnswer::Refuse => Some(ControlRefusal::PolicyRefused),
+        PolicyAnswer::EngineError { .. } => Some(ControlRefusal::Undecided),
+    }
+}
+
 /// Why a verdict record's text does not admit this bundle, by what a serving node does with a bundle (C-15), or nothing
 /// if it admits it. The kernel says why in its own words, since a commit holds the answer and no verdict's text.
 fn refusal_of_verdict(bundle: BundleHash, text: &str) -> Option<RefusedWhy> {
@@ -1054,7 +1138,7 @@ pub fn position_on_board(row: &[u8]) -> Option<u64> {
 }
 
 /// What one request of a control actor reads and writes under.
-struct Control<'a, G> {
+struct Control<'a, G, A> {
     log: ControlLog,
     head: Serving,
     holds: &'a NodeHolds,
@@ -1063,9 +1147,11 @@ struct Control<'a, G> {
     app: Option<ScopeHandle<AppScope>>,
     /// More than one bundle can serve this app on this node, so its actors follow the pointer.
     follows: bool,
+    /// What decides by the policy of the version the pointer names.
+    asks: &'a A,
 }
 
-impl<G: FindsTables> Control<'_, G> {
+impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
     /// One move of this log, under what the pointer names now.
     fn append(
         &self,
@@ -1509,6 +1595,48 @@ impl<G: FindsTables> Control<'_, G> {
         Ok(ControlReply::DecisionWaits { decision: position })
     }
 
+    /// The version the pointer names, as its node finds it, and the app's handle. `None` if the app serves no bundle, so
+    /// that it has no policy. A bundle its node can't find or read is no policy to decide by.
+    fn served(&self) -> Result<Option<(TransitionTable, &ScopeHandle<AppScope>)>, ControlRefusal> {
+        if self.head.bundle.is_empty() {
+            return Ok(None);
+        }
+        let app = self.app.as_ref().ok_or(ControlRefusal::Undecided)?;
+        match self.given.table_of(app, &self.head.bundle) {
+            Some(Ok(table)) => Ok(Some((table, app))),
+            Some(Err(_)) | None => Err(ControlRefusal::Undecided),
+        }
+    }
+
+    /// What the grants of this log give a request decided at this time (S-POLICY-04).
+    fn authority(&self, now: &Time) -> Authority {
+        authority_at(&grants_in(&self.log.commits), now)
+    }
+
+    /// The time a read is decided at: the clock, and never before the log's last commit.
+    fn read_time(&self, txn: &impl Txn) -> Time {
+        commit_time_after(self.log.commits.last().map(|last| &last.commit_time), txn.now())
+    }
+
+    /// Whether the policy of the version the pointer names lets this caller read this part of the app. An app that
+    /// serves no bundle has no policy, and permits no read.
+    fn may_read(&self, part: AppPart, principal: &Principal, now: &Time) -> ControlReply {
+        let (table, serving_in) = match self.served() {
+            Ok(Some(served)) => served,
+            Ok(None) => {
+                return ControlReply::Refused {
+                    reason: ControlRefusal::PolicyRefused,
+                };
+            }
+            Err(reason) => return ControlReply::Refused { reason },
+        };
+        let request = PartRequest::for_part(principal, Cause::Request, now.clone(), part, &self.authority(now));
+        match refusal_of(&self.asks.part_readable(table.app(), serving_in, &request)) {
+            None => ControlReply::Permitted,
+            Some(reason) => ControlReply::Refused { reason },
+        }
+    }
+
     /// Whether its node can find this bundle of this app, beyond what it was started with.
     fn can_load(&self, bundle: &str) -> bool {
         let table = self.app.as_ref().and_then(|app| self.given.table_of(app, bundle));
@@ -1590,7 +1718,8 @@ impl<G: FindsTables> Control<'_, G> {
             ControlRequest::Pointer
             | ControlRequest::Grants
             | ControlRequest::AdmissionOf { .. }
-            | ControlRequest::AnswerOf { .. } => Err(MachineError(String::from(
+            | ControlRequest::AnswerOf { .. }
+            | ControlRequest::MayRead { .. } => Err(MachineError(String::from(
                 "a read the control actor's dispatch took for a write",
             ))),
         }
@@ -1611,6 +1740,7 @@ impl<G: FindsTables> Control<'_, G> {
                 position: self.log.next_position,
                 grants: Held::of(&self.log.commits).live(),
             }),
+            ControlRequest::MayRead { part, principal } => Ok(self.may_read(*part, principal, &self.read_time(txn))),
             ControlRequest::Propose { .. }
             | ControlRequest::EndAdmission { .. }
             | ControlRequest::Deploy { .. }
@@ -1683,6 +1813,7 @@ pub(crate) fn serving_of_row(row: &[u8]) -> Result<Serving, MachineError> {
 pub(crate) fn run_control(
     holds: &NodeHolds,
     (given, follows): (&impl FindsTables, bool),
+    asks: &impl AsksTheDoor,
     request: &[u8],
     txn: &mut impl OnNode,
 ) -> Result<Vec<u8>, MachineError> {
@@ -1701,6 +1832,7 @@ pub(crate) fn run_control(
         given,
         app,
         follows,
+        asks,
     };
     let reply = control.run(position, &asked, txn)?;
     let mut latest = control.head.control_position;

@@ -3,18 +3,16 @@ why: S-IR-02: the skin lowers a make whose id is not the maker's own id as it is
 by: plantwriter
 
 diff --git a/crates/temper-quint/src/lower_app.rs b/crates/temper-quint/src/lower_app.rs
-index bd3fa3c03..a89a88e9f 100644
+index 543461ab7..45d47b28d 100644
 --- a/crates/temper-quint/src/lower_app.rs
 +++ b/crates/temper-quint/src/lower_app.rs
-@@ -2058,11 +2058,6 @@ impl<'p, 'a> Reading<'p, 'a> {
-             "Make" | "MakeIfMissing" => {
-                 let record = self.literal_name(module, payload, "record")?;
-                 let id = self.reading_own_id(|reading| value_of_field(reading, "id"))?;
--                // A make's id is typed: the maker's own id, as it is, and no other id, text or value (decision 191 (p)).
--                if !matches!(id.expr, Ir::OwnId) {
--                    let span = self.literal_field(module, payload, "id")?.span;
--                    return self.lowering.refuse(module, span, Reason::MadeIdNotOwnOrMinted);
--                }
-                 let made = self.record_module(&record);
-                 let (action, input, _) = self.read_move_value(
-                     (module, made),
+@@ -2074,9 +2074,6 @@ impl<'p, 'a> Reading<'p, 'a> {
+                     None
+                 } else {
+                     let own = self.reading_own_id(|reading| value_of_field(reading, "id"))?;
+-                    if !matches!(own.expr, Ir::OwnId) {
+-                        return self.lowering.refuse(module, given.span, Reason::MadeIdNotOwnOrMinted);
+-                    }
+                     Some(own.expr)
+                 };
+                 // A make's move value names the made record's module's move (S-IR-05, decision 191 (o)).

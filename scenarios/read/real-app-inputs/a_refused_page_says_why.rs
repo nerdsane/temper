@@ -16,7 +16,7 @@ use temper_ir::limits::{DepthLeft, RECURSION};
 const ANN: &str = "subject-ann-5151";
 const NOTE: &str = "Note";
 const WORK: u64 = 6;
-const WRITE: &str = r#"{"says":"a secret note","tag":"t0","billed_to":"a","seen_by":"p","urgency":"Low","sizes":[],"maybe_sizes":[],"labels":[],"weights":[],"place":{"shelf":"top","slot":"None"},"due":0,"wait":0,"done":false,"total":"0"}"#;
+const WRITE: &str = r#"{"says":"a secret note","tag":"t0","billed_to":"a","seen_by":"p","urgency":"Low","sizes":[],"maybe_sizes":[],"labels":[],"weights":[],"place":{"shelf":"top"},"due":0,"wait":0,"done":false,"total":"0"}"#;
 /// What a refusal the policy decided says, each a field a client reads.
 const FIELDS: [&str; 3] = ["refused_by", "would_pass", "how_to_ask"];
 

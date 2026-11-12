@@ -8,6 +8,7 @@ mod inv_door;
 mod inv_grants;
 mod inv_holder;
 mod inv_no_gap;
+mod inv_policy;
 mod inv_tenant;
 mod inv_timers_messages;
 pub mod invariant;
@@ -51,8 +52,10 @@ fn a_storm(seed: u64) -> Ending {
         .storm()
         .and_then(|()| audit::after_the_storm(&run))
         .err()
-        .or_else(|| quiet::settle(&mut run).err());
-    // Nothing runs after the quiet phase but the run's end, made here (checks/dst-guards holds it so).
+        .or_else(|| quiet::settle(&mut run).err())
+        .or_else(|| run.judge.at_the_end(run.snapshot()).err());
+    // Nothing runs after the quiet phase but the invariants' last look, at a snapshot of plain data that holds no handle
+    // to the run, and the run's end, made here (checks/dst-guards holds it so).
     match failure {
         Some(failure) => Ending::failed(
             failure.trace,

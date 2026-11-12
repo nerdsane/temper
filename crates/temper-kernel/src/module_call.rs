@@ -359,7 +359,8 @@ impl CallsSoFar {
             | Planned::OutsideCall { .. }
             | Planned::Grant { .. }
             | Planned::GiveUp { .. }
-            | Planned::Make { .. } => None,
+            | Planned::Make { .. }
+            | Planned::MakeMinted { .. } => None,
         });
         for (asked, (module, input, paths)) in asked.iter().zip(calls) {
             self.waiting.push(WaitingCall {

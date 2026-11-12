@@ -177,6 +177,13 @@ fn what_raises(broken: &mut Vec<String>) {
         &["ReadOfApp(EventStream)"],
         broken,
     );
+    let change = permit("InGroup(\"high\")", "ChangesOfApp(AppDeploy)");
+    the_gate_refuses(
+        "a group that makes a change to the app its giver can't",
+        &spec(&gives(ANOTHER, group_high), &format!("{low_gives}\n    {change}")),
+        &["ChangeOfApp(Deploy)"],
+        broken,
+    );
     for (what, grant) in [
         ("ownership", "GrantOwnership"),
         ("the approver", "GrantApprover"),

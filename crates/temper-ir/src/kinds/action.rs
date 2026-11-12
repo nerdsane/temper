@@ -125,15 +125,15 @@ pub enum FollowOn {
     },
     /// The only way an action gives or takes a grant (S-POLICY-03).
     Grant(Box<GrantChange>),
-    /// A record of another type made by a message to the actor its type and the sender's own id name, which runs that
-    /// type's initial action there. Made only if missing, a record that is there is left as it is, and the sender
+    /// A record of another type made by a message to the actor its type and its id name, the sender's own id or one the
+    /// kernel mints at the sender's commit (decisions 174 and 191 (p)), which runs that type's initial action there. Made only if missing, a record that is there is left as it is, and the sender
     /// goes on by its applied path (S-COMMIT-04, S-WORK-05, decision 146).
     Make {
         /// The root record type it makes.
         record: Name,
-        /// The new record's id: the maker's own id, `Expr::OwnId`, which the step reads as an id of the type it makes, and
-        /// nothing else, so no text is parsed at run time (S-IR-05, decision 191 (p)).
-        id: Expr,
+        /// The new record's id: the maker's own id, `Expr::OwnId`, which the step reads as an id of the type it makes, or
+        /// none, for the kernel to mint, and nothing else, so no text is parsed at run time (S-IR-05, decision 191 (p)).
+        id: Option<Expr>,
         /// That type's initial action, with its input.
         action: Name,
         input: SortedMap<Name, Expr>,

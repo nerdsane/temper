@@ -20,7 +20,7 @@ const NOTE: &str = "Note";
 const ACCOUNT: &str = "Account";
 /// How many first moves the seed's faults get.
 const WORK: u64 = 6;
-const WRITE: &str = r#"{"says":"a note","tag":"t0","billed_to":"a","seen_by":"p","urgency":"Low","sizes":[],"maybe_sizes":[],"labels":[],"weights":[],"place":{"shelf":"top","slot":"None"},"due":0,"wait":0,"done":false,"total":"0"}"#;
+const WRITE: &str = r#"{"says":"a note","tag":"t0","billed_to":"a","seen_by":"p","urgency":"Low","sizes":[],"maybe_sizes":[],"labels":[],"weights":[],"place":{"shelf":"top"},"due":0,"wait":0,"done":false,"total":"0"}"#;
 
 /// A first move whose path names no id.
 fn no_id_path(app: &str, set: &str, action: &str) -> String {

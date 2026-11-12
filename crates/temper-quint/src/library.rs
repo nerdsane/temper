@@ -7,7 +7,7 @@
 //! lowers. `IR_VERSION` versions it, so it can't change outside a bundle's hash (S-IR-03).
 
 /// The file, as Quint reads it.
-pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 10 of it, the IR encoding's version (S-IR-03).
+pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 13 of it, the IR encoding's version (S-IR-03).
 //
 // An app is one file, importing this with `import temper.* from "./temper"` and nothing else but the modules of that file
 // (S-IR-01). It holds one module per record type, each declaring `record`, and last one module for the app's declarations and
@@ -34,6 +34,9 @@ pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 1
 //   pure val marks: List[Mark]                           what its fields and moves carry beyond their types
 //   pure val initial: { ... }                            literal values for a record that has none yet
 //   pure val timers: List[TimerDecl]                     the one timer kind; `WaitFromRecord` reads <timer>_wait(t: Row): Millis
+//   pure val status_timers: List[StatusTimer[Status]]    the same kind declared on a status, which no `follow` names: the
+//                                                        step arms it in the commit that moves a record into `while_in`
+//                                                        and cancels it in the one that moves it out
 //   pure val wire_names: List[WireName]                  a wire name where Quint or this library refuses the Quint name
 //   val <rule>: bool = rule(condition, sentence)         or rule_proved, leads_to, leads_to_by, over the generated tables,
 //                                                        or policy_rule, in the policy's own terms
@@ -67,7 +70,7 @@ module temper {
     "List", "nth", "append", "concat", "head", "tail", "length", "select", "foldl",
     "Map", "keys", "get", "put", "set", "setBy", "mapBy", "field", "with",
     "after", "between", "milliseconds", "seconds", "minutes", "hours", "whole_days",
-    "format", "as_text", "child_id", "person_of", "acting_for", "own_id", "sender", "created_at", "updated_at", "cron_next",
+    "format", "as_text", "child_id", "person_of", "acting_for", "own_id", "sender", "created_at", "updated_at", "cron_next", "minted_id",
     "digest", "utc_year", "utc_month", "utc_day", "utc_hour", "utc_minute", "utc_second", "utc_weekday",
     "is_person", "is_agent", "is_app", "is_platform", "is_anonymous", "agent_kind_is",
     "by_request", "by_timer", "by_intent", "by_message", "by_module_answer", "by_effect_answer",
@@ -187,6 +190,12 @@ module temper {
   pure def by_message(c: Ctx): bool = c.cause == ByMessage
   pure def by_module_answer(c: Ctx): bool = c.cause == ByModuleAnswer
   pure def by_effect_answer(c: Ctx): bool = c.cause == ByEffectAnswer
+  /// A make's `id` left to the kernel, which mints it at the sender's commit: a digest of the sending record's type and
+  /// id, the commit's key, its position in that record's log and the make's step, so a replay or a retry makes the same
+  /// record and two makes of one move two records, and the commit stores it with the made type (S-WORK-05, S-COMMIT-04,
+  /// decisions 174 and 191 (p)). Only a make's `id` may say it, as it is. In Quint this is a stand-in, opaque as
+  /// `format` is (S-VERIFY-05).
+  pure def minted_id(c: Ctx): Id = IdOf(["minted"])
 
   // ---- Text: only the format function builds text from values, and a rule that reads such text is refused.
 
@@ -249,8 +258,8 @@ module temper {
   type GrantChange = { holder: User, what: Grantable, scope: Opt[str], expiry: Opt[Time], budget: Opt[int], paths: Paths }
 
   /// `a` is this record's move values, `m` the values naming another record's or app's actions, `q` what it asks.
-  /// A make names a root record type by its wire name, the new record's id, typed: the maker's own id, `own_id(c)`, and
-  /// nothing else (decision 191 (p)), and that type's initial action as `msg`. Made if missing, a record that is there already is left as it is,
+  /// A make names a root record type by its wire name, the new record's id, typed: the maker's own id, `own_id(c)`, or one
+  /// the kernel mints, `minted_id(c)`, and nothing else (decision 191 (p)), and that type's initial action as `msg`. Made if missing, a record that is there already is left as it is,
   /// and the sender goes on by its applied path. One id may name a record of each type. A message if any goes only
   /// while `to` holds an id, read on the records before the move, to the record it names; with none it goes nowhere.
   type Follow[a, m, q] =
@@ -302,6 +311,9 @@ module temper {
 
   type TimerWhen = WaitFor(Millis) | WaitFromRecord | CronAt({ schedule: str, zone: str })
   type TimerDecl = { name: str, fires: str, when: TimerWhen }
+  /// While a record is in `while_in`, `after` from the commit that moved it there, its move `fires` runs, with no input.
+  /// A move from that status back to itself leaves the timer as it is (S-WORK-01).
+  type StatusTimer[s] = { name: str, while_in: s, after: Millis, fires: str }
 
   // ---- Declarations of the app module
 
@@ -360,9 +372,28 @@ module temper {
     | AppOwners
   type ReadsDecl = AllFields | OnlyFields(List[str])
   /// What the kernel keeps for an app. A statement may name these, and no bundle declares them.
-  type AppPart = AppGrants | AppEventStream | AppPendingWork | AppVaultKeys
-  type WhatDecl = MovesOf({ record: str, moves: List[str] }) | ReadsOf({ record: str, fields: ReadsDecl }) | ReadsOfApp(AppPart)
-  /// A condition names a pure def of (t: Row, c: Ctx) in the record's module, so a statement of ReadsOfApp has none.
+  type AppPart = AppGrants | AppEventStream | AppPendingWork | AppVaultKeys | AppStatus | AppCommits
+  /// A change to an app, each a journaled move of its control actor. A statement may name these, and no bundle declares them.
+  type AppChange =
+    | AppPropose
+    | AppDeploy
+    | AppGiveGrant
+    | AppTakeGrant
+    | AppReadProposals
+    | AppSetApprover
+    | AppSetEnvelope
+    | AppSetStandingPolicy
+    | AppHold
+    | AppRename
+    | AppDelete
+    | AppWriteVaultKey
+  type WhatDecl =
+    | MovesOf({ record: str, moves: List[str] })
+    | ReadsOf({ record: str, fields: ReadsDecl })
+    | ReadsOfApp(AppPart)
+    | ChangesOfApp(AppChange)
+  /// A condition names a pure def of (t: Row, c: Ctx) in the record's module, so a statement of ReadsOfApp or ChangesOfApp
+  /// has none.
   type WhenDecl = Always | WhenHolds(str)
   type Statement = { decide: Decide, who: WhoDecl, what: WhatDecl, when: WhenDecl }
   /// What the policy itself must decide for this caller, whatever else its statements say. Data to Quint.

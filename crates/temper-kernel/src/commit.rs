@@ -84,7 +84,9 @@ use crate::claims::{
     GrantedMove, KeyChanges, WhoClaimed, WhoHolds, actor_at_the_door, actor_of_record, claim_commit_key, claim_id,
     give_up_message, is_actor_of, key_changes, names_a_registry,
 };
-use crate::dedup::{DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, kernel_move_key, move_digest};
+use crate::dedup::{
+    DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, is_minted_form, kernel_move_key, move_digest,
+};
 use crate::effects::{
     AskedEffect, AttemptEnd, AttemptHeard, EffectAsk, EffectEntry, EffectOutcome, EffectWork, EffectsSoFar, GoAhead,
     WAKE_TIMER, WaitingEffect, Working, deadline_of, decode_answer, destination_named, effect_key_text,
@@ -740,6 +742,11 @@ pub enum MoveReply {
     Replayed { position: u64 },
     /// It did not happen, and no record changed.
     Refused { reason: RefusedFor },
+    /// A caller's write stopped before its key was looked up, as these words say: its node had not heard its app's
+    /// grants, held no bundle for it, or could not read its log or its key. Nothing of its move ran and nothing is
+    /// decided, so it says nothing of an earlier try under its key, which only a repeat under that key settles
+    /// (S-COMMIT-02, S-COMMIT-03, DST findings 185).
+    BeforeItsKey { why: String },
 }
 
 impl MoveReply {
@@ -752,6 +759,7 @@ impl MoveReply {
                 Self::Applied { position: filled } => refused is None && filled == position,
                 Self::Replayed { .. } => false,
                 Self::Refused { reason } => refused == Some(reason),
+                Self::BeforeItsKey { .. } => false,
             },
     @*/ {
         match refused {
@@ -792,6 +800,10 @@ impl MoveReply {
                 out.push(b'p');
                 write_u64(*position, &mut out);
             }
+            Self::BeforeItsKey { why } => {
+                out.push(b'b');
+                put_text(why, &mut out)?;
+            }
         }
         Ok(out)
     }
@@ -821,7 +833,7 @@ impl MoveReply {
                 reader.finished()?;
                 Ok(head)
             }
-            b'r' => Ok(None),
+            b'r' | b'b' => Ok(None),
             _ => Err(InputError::Malformed {
                 reading: "a move's reply",
             }
@@ -847,6 +859,7 @@ impl MoveReply {
                 head_after(&mut reader)?;
                 (Self::Replayed { position }, Some(position), None)
             }
+            b'b' => (Self::BeforeItsKey { why: reader.text()? }, None, None),
             _ => {
                 return Err(InputError::Malformed {
                     reading: "a move's reply",
@@ -2349,6 +2362,16 @@ impl MoveMachine {
         if !self.may_hold(declared, request, log) {
             return Err(RefusedFor::NoSuchRecord);
         }
+        // An id of the form the kernel mints is the kernel's: a caller's first move under one is refused as an id no record
+        // of a caller's can have, so a minted id names no record but its make's (decisions 174 and 191 (p)).
+        let first_move = matches!(declared.sources, Sources::Absent | Sources::Opening(_));
+        if cause == Cause::Request
+            && first_move
+            && is_minted_form(&request.record)
+            && records.record(&declared.record, &request.record).is_none()
+        {
+            return Err(RefusedFor::InvalidId);
+        }
         self.guard_reads(declared, &one, log)?;
         // A move a message caused reads the record that sent it, as the delivery handed it (decision 191 (j)).
         let outcome = match sender {
@@ -2500,13 +2523,19 @@ impl MoveMachine {
         }
         if request.first() == Some(&b'c') {
             let asked = Conditional::from_bytes(request)?;
-            let log = LogSoFar::read(self.table.app(), txn)?;
+            let log = match LogSoFar::read(self.table.app(), txn) {
+                Ok(log) => log,
+                Err(why) => return Self::before_its_key(request, why),
+            };
             let log = self.converted_first(log.next_position, log, txn)?;
             let reply = self.run_write(log.next_position, log, &asked.request, asked.if_match, txn)?;
             return self.replying(&asked.request, reply, txn);
         }
         let asked = MoveRequest::from_bytes(request)?;
-        let log = LogSoFar::read(self.table.app(), txn)?;
+        let log = match LogSoFar::read(self.table.app(), txn) {
+            Ok(log) => log,
+            Err(why) => return Self::before_its_key(request, why),
+        };
         let log = self.converted_first(log.next_position, log, txn)?;
         let reply = self.run_write(log.next_position, log, &asked, None, txn)?;
         self.replying(&asked, reply, txn)
@@ -2541,10 +2570,15 @@ impl MoveMachine {
             };
             (reason, Some(why))
         };
-        let log = LogSoFar::read(app, txn)?;
+        let log = match LogSoFar::read(app, txn) {
+            Ok(log) => log,
+            Err(why) => return Self::before_its_key(&asked.asked, why).map(Some),
+        };
         let now = log.commit_time(txn.now());
-        if self.heard_as_a_repeat(&log, &request, &now)?.is_some() {
-            return Ok(None);
+        match self.heard_as_a_repeat(&log, &request, &now) {
+            Ok(Some(_)) => return Ok(None),
+            Ok(None) => {}
+            Err(why) => return Self::before_its_key(&asked.asked, why).map(Some),
         }
         let told = refusal::of_move(app, &request, &reason, None, input.as_ref());
         let decided_on = log
@@ -2583,7 +2617,12 @@ impl MoveMachine {
             let reason = RefusedFor::NoKey;
             return Ok((MoveReply::Refused { reason }, told));
         }
-        if let Some(reply) = Self::repeat_of(&log, request, &now)? {
+        let repeat = match Self::repeat_of(&log, request, &now) {
+            Ok(repeat) => repeat,
+            // The lookup itself failed, so this try can say nothing of an earlier one under its key (DST findings 185).
+            Err(why) => return Ok((MoveReply::BeforeItsKey { why: why.0 }, None)),
+        };
+        if let Some(reply) = repeat {
             if matches!(reply, MoveReply::Refused { .. })
                 && let Some(first) = self.refused_first(request, &now, &log)
             {
@@ -2661,7 +2700,7 @@ impl MoveMachine {
         stray.map(|one| one.record.clone())
     }
 
-    /// The same of a move, whose record's actor has its id's name or the one the door gives it.
+    /// The same of a move, whose record's actor has the name the door gives it (DST findings 171).
     fn move_is_for_me(&self, request: &MoveRequest, what: &str) -> Result<(), MachineError> {
         let (Some(me), Some(declared)) = (&self.own_name, self.table.app().action(&request.set, &request.action))
         else {
@@ -3473,7 +3512,10 @@ impl MoveMachine {
     ) -> Result<Vec<u8>, MachineError> {
         let reason = match &reply {
             MoveReply::Refused { reason } if !matches!(reason, RefusedFor::NeedsClaims { .. }) => reason,
-            MoveReply::Refused { .. } | MoveReply::Applied { .. } | MoveReply::Replayed { .. } => {
+            MoveReply::Refused { .. }
+            | MoveReply::Applied { .. }
+            | MoveReply::Replayed { .. }
+            | MoveReply::BeforeItsKey { .. } => {
                 return naming_its_head(&reply, reply.to_bytes(decided_on)?, txn);
             }
         };
@@ -3734,13 +3776,12 @@ fn naming_its_head(reply: &MoveReply, mut answer: Vec<u8>, txn: &mut impl Txn) -
 }
 
 /// Sets the actor's one wake-up behind pending work (S-WORK-01) to this time, in the transaction of the work it is
-/// behind, if any work waits. Nothing is due of it but what the log says, so it carries nothing.
+/// behind, and takes it off once none waits, so an ended effect's wake loads no actor (DST findings 187).
 fn set_wake(at: Option<u64>, txn: &mut impl Txn) -> Result<(), MachineError> {
-    let Some(deadline_ms) = at.as_ref() else {
-        return Ok(());
-    };
-    txn.set_timer(WAKE_TIMER, *deadline_ms, &[], fire_retries())?;
-    Ok(())
+    match at {
+        Some(deadline_ms) => txn.set_timer(WAKE_TIMER, deadline_ms, &[], fire_retries()),
+        None => txn.cancel_timer(WAKE_TIMER),
+    }
 }
 
 /// Whether a start's read that ended in this failure ended for a row of its log that does not read. If so that row fails
@@ -3834,6 +3875,21 @@ fn names_an_invalid_id(request: &[u8]) -> bool {
         .and_then(|_| reader.name())
         .and_then(|_| reader.read::<Text>());
     matches!(text, Ok(text) if OpaqueId::parse(text.as_str()).is_err())
+}
+
+impl MoveMachine {
+    /// What a request comes to when it stopped before its key was looked up, as `why` says. A caller's write (a move, a
+    /// conditional one, one asked of its record's set, or one with the claims it was granted) is answered so, which
+    /// writes nothing of its move (a conversion its log took first commits, as it does under a refusal), decides
+    /// nothing and says nothing of an earlier try under its key: its caller hears unknown, and its repeat settles it
+    /// (S-COMMIT-02, S-COMMIT-03, DST findings 185). Anything else fails as `why` says, so a message, a timer's fire or
+    /// a read comes again.
+    pub(crate) fn before_its_key(request: &[u8], why: MachineError) -> Result<Vec<u8>, MachineError> {
+        match request.first() {
+            Some(b'm' | b'c' | b'j' | b'g') => MoveReply::BeforeItsKey { why: why.0 }.to_bytes(None),
+            _ => Err(why),
+        }
+    }
 }
 
 impl ActorMachine for MoveMachine {
@@ -3958,7 +4014,10 @@ impl ActorMachine for MoveMachine {
             Some(b'g') => {
                 let asked = GrantedMove::from_bytes(request)?;
                 self.move_is_for_me(&asked.request, "a granted move")?;
-                let log = LogSoFar::read(self.table.app(), txn)?;
+                let log = match LogSoFar::read(self.table.app(), txn) {
+                    Ok(log) => log,
+                    Err(why) => return Self::before_its_key(request, why),
+                };
                 let mut log = self.converted_first(log.next_position, log, txn)?;
                 log.grants = asked.grants;
                 let (reply, decided_on) = self.run_write(log.next_position, log, &asked.request, None, txn)?;

@@ -27,7 +27,9 @@ use temper_ir::values::{Int, Name, OpaqueId, Type, Value};
 use temper_kernel::claims::name_at_the_door;
 use temper_kernel::commit::{CommitRecord, DoorOfNothing, MoveReply, MoveRequest, RefusedFor, Serving};
 use temper_kernel::log::LOG_PREFIX;
-use temper_kernel::policy::{DecidedBy, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer, ReadRequest};
+use temper_kernel::policy::{
+    ChangeRequest, DecidedBy, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer, ReadRequest,
+};
 use temper_policy::CedarDoor;
 use temper_sim::{Event, NodeView, Request, Scenario, Schedule, World};
 use temper_step::TransitionTable;
@@ -360,6 +362,9 @@ impl PolicyDoor for Witness {
     }
     fn part_readable(&self, request: &PartRequest) -> PolicyAnswer {
         self.0.part_readable(request)
+    }
+    fn change_permitted(&self, request: &ChangeRequest) -> PolicyAnswer {
+        self.0.change_permitted(request)
     }
     /// The real engine's, which writes nothing, so nothing here needs keeping.
     fn of_nothing(&self) -> DoorOfNothing<'_> {

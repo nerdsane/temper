@@ -135,6 +135,9 @@ const HOST: &[Rule] = &[
         "temper_egress::effects::status_heard",
         "temperd_execution::FirePace",
         "temperd_execution::actor",
+        // A node's facts (decision 188): the rules temper_host's one NodeFacts runs over a node's reads, which reads
+        // nothing but the `NodeReads` it is handed.
+        "temperd_execution::facts",
         "temperd_messaging::NeverRan",
         "temperd_messaging::SendError",
         "temperd_ownership::Activation",
@@ -167,10 +170,6 @@ const SERVE: &[Rule] = &[
         "temper_egress::effects",
         "temper_egress::vault",
         "temperd_runtime::node",
-        // The two types of a node's facts, which `temperd_runtime::node` hands out as it did and which are defined in
-        // `temperd_execution::facts` since decision 188 moved the rules there. Plain data, and nothing else of the module.
-        "temperd_execution::facts::OpenWork",
-        "temperd_execution::facts::Standing",
         "temperd_s3::PlainSettings",
     ]),
     NoSuppression,

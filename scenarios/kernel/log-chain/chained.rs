@@ -280,7 +280,7 @@ impl Chained {
                 self.reached.repeats += 1;
                 position
             }
-            Ok(MoveReply::Refused { .. }) | Err(_) => {
+            Ok(MoveReply::Refused { .. } | MoveReply::BeforeItsKey { .. }) | Err(_) => {
                 return match named {
                     Some(head) => Err(format!(
                         "an answer that commits nothing on {actor} names the head {head:?}"

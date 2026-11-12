@@ -12,7 +12,7 @@ use core::fmt::Debug;
 
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::Action;
-use temper_ir::kinds::policy::{ActionRef, AppPart, Grantable};
+use temper_ir::kinds::policy::{ActionRef, AppChange, AppPart, Grantable};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::values::{Name, OpaqueId, Time, Value};
 use temper_ir::verdict_record::VerdictRecord;
@@ -262,6 +262,30 @@ impl PartRequest {
     }
 }
 
+/// One change to an app asked of the policy of the version it serves, built only by the kernel (S-POLICY-09). It names
+/// no record: who may make the change is all a statement says of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChangeRequest {
+    pub principal: RequestPrincipal,
+    pub acting_for: ActingFor,
+    pub cause: Cause,
+    pub now: Time,
+    pub change: AppChange,
+}
+
+impl ChangeRequest {
+    /// The request for this caller's change of the app.
+    pub fn for_change(who: &Principal, cause: Cause, now: Time, change: AppChange, authority: &Authority) -> Self {
+        Self {
+            principal: authority.principal(who),
+            acting_for: acting_for(who),
+            cause,
+            now,
+            change,
+        }
+    }
+}
+
 /// What the door says of one read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReadAnswer {
@@ -312,6 +336,9 @@ pub trait PolicyDoor: Debug + Send {
     /// What decided this read, of the record as a whole: a forbid only if forbids stopped every field.
     fn read_decided_by(&self, request: &ReadRequest) -> DecidedBy;
     fn part_readable(&self, request: &PartRequest) -> PolicyAnswer;
+    /// Whether the policy, with the library's built-in statements under it, lets this caller make this change of the app
+    /// (S-POLICY-09).
+    fn change_permitted(&self, request: &ChangeRequest) -> PolicyAnswer;
     /// This policy as it is asked of a record that isn't there. A statement that reads the record has nothing to read
     /// and holds nothing, so it fails closed: a permit of that kind lets no one through and a forbid stops no one, and
     /// neither is an engine error, so its caller hears what a caller it doesn't hold of would. A read asks of each field

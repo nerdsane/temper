@@ -246,6 +246,40 @@ pub fn follow_on_key(sender: &str, parent: &CommitKey, position: u64, step: u64)
     CommitKey::Kernel(sha256(&fed).0.to_vec())
 }
 
+/// What starts an id the kernel mints, which no id a caller gives may take (decisions 174 and 191 (p)).
+pub const MINTED_MARK: char = '~';
+
+/// The id the kernel mints for a make that leaves its id to it: its mark, then the hex of that make's stored key, so the
+/// record it names is a digest of the sending actor by its type and id (`follow_on_key`'s sender, DST findings 173), the
+/// commit's own key, its position in that actor's log and the make's step, and a replay or a retry names the same record
+/// (decision 174). The commit stores that key, so every holder that reads the commit sends the make to this same id.
+pub fn minted_id(make_key: &CommitKey) -> Result<OpaqueId, InputError> {
+    let CommitKey::Kernel(digest) = make_key else {
+        return Err(InputError::Malformed {
+            reading: "a make's key, which the kernel makes",
+        });
+    };
+    let mut text = String::from(MINTED_MARK);
+    text.push_str(&crate::effects::effect_key_text(digest));
+    OpaqueId::parse(&text).map_err(|_| InputError::Malformed {
+        reading: "an id the kernel mints",
+    })
+}
+
+/// Whether this id has the form the kernel mints: its mark and a digest's hex, as `minted_id` writes it. A caller's
+/// first move under one is refused, so a minted id names no record but its make's (decision 191 (p)).
+pub fn is_minted_form(id: &OpaqueId) -> bool {
+    let digest_text = sha256(&[]).hex().len();
+    let mut written = id.as_str().chars();
+    let marked = written.next() == Some(MINTED_MARK);
+    let rest: Vec<char> = written.collect();
+    marked
+        && rest.len() == digest_text
+        && rest
+            .iter()
+            .all(|one| one.is_ascii_hexdigit() && !one.is_ascii_uppercase())
+}
+
 /// The key of the commit that journals how the message under this key ended: a fixed-size digest of that key, so one
 /// message has one outcome however many answers come back.
 pub(crate) fn outcome_key(message: &CommitKey) -> Result<CommitKey, InputError> {

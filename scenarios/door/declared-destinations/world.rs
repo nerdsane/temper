@@ -492,7 +492,9 @@ impl Run {
         self.records += 1;
         let record = OpaqueId::new(format!("call{}", self.records));
         match self.commit(record.as_str(), &move_on(&record, name(ASK), vec![]))? {
-            None => Ok(None),
+            // A move that stopped before its key was looked up is held as one not answered was, as it was before it
+            // had a reply of its own.
+            None | Some(MoveReply::BeforeItsKey { .. }) => Ok(None),
             // A second go after a lost answer finds the first went in.
             Some(
                 MoveReply::Applied { .. }
@@ -538,7 +540,8 @@ impl Run {
         let request = move_on(&record, next.action.clone(), next.input.clone());
         for _ in 0..READS {
             match self.commit(record.as_str(), &request)? {
-                None => return Ok(()),
+                // As one not answered, as above.
+                None | Some(MoveReply::BeforeItsKey { .. }) => return Ok(()),
                 // A second go after a lost answer finds the first took the record out of its first status.
                 Some(
                     MoveReply::Applied { .. }

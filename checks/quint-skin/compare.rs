@@ -36,12 +36,13 @@ use temper_quint_parser::{Spec, parse};
 const LIBRARY_VERSION: &str = "the Temper library for Quint, version ";
 
 /// The ill-typed file of each form a declaration may take, by the name the skin reads it under.
-const FILE_OF_EACH_FORM: [(&str, &str); 18] = [
+const FILE_OF_EACH_FORM: [(&str, &str); 19] = [
     ("record", "form_record"),
     ("moves", "form_moves"),
     ("marks", "form_marks_unknown"),
     ("initial", "form_initial"),
     ("timers", "form_timer_when"),
+    ("status_timers", "form_status_timer"),
     ("wire_names", "form_wire_names"),
     ("parents", "form_parents"),
     ("imports", "form_imports"),

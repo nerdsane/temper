@@ -24,6 +24,7 @@ use alloc::vec::Vec;
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::Action;
 use temper_ir::kinds::record::Record;
+use temper_ir::kinds::timer::TimerWhen;
 use temper_ir::values::Name;
 use temper_step::interpret::{FollowOnName, names_of_a_follow_on};
 
@@ -147,6 +148,22 @@ pub fn compare(old: &App, new: &App, old_hash: &[u8]) -> Compared {
             let strand = Strand {
                 record: action.record.clone(),
                 strands: Strands::NamesAMissingAction { action: missing },
+            };
+            if !compared.strands.contains(&strand) {
+                compared.strands.push(strand);
+            }
+        }
+    }
+    // An arming the step made for a timer on a status leaves work naming that timer, as an arming follow-on does, and
+    // its fire after the deploy runs the new version's timer of that name (S-WORK-01).
+    for timer in &old.timers {
+        let on_a_status = matches!(timer.when, TimerWhen::WhileIn { .. });
+        if on_a_status && new.timer(&timer.name).is_none() && new.action(&timer.name).is_none() {
+            let strand = Strand {
+                record: timer.record.clone(),
+                strands: Strands::NamesAMissingAction {
+                    action: timer.name.clone(),
+                },
             };
             if !compared.strands.contains(&strand) {
                 compared.strands.push(strand);
