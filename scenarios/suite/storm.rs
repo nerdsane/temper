@@ -362,7 +362,7 @@ impl Run {
             nodes: swarm.nodes.clone(),
             operator,
             store: Some(store),
-            ..Options::default()
+            ..Options::weighted_for_a_storm(seed)
         };
         let mut judge = Judge {
             invariants: invariant::every(),
