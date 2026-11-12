@@ -4,12 +4,14 @@
 # temper-admission, temper-seeds and temper-check built. Bucket, admission and node are separate processes. Every key is
 # made here, for this run, and nothing prints one.
 #
-# The owner deploys docs/first-run/spec.qnt and stores a note under it. Then each later version goes as an author sends
-# one: its marked part written by the real generator, admission told the version it replaces (`--parent`), and the
-# proposal over HTTP. notes-signed.qnt adds a move and is admitted and deployed, and the stored note takes that move.
-# notes-tagged.qnt gives each note a field the stored one lacks, and is refused. The same additive version admitted as
-# though it were a first version, with no parent named, is refused at its route. A status read after each says what the
-# app serves.
+# The owner deploys docs/first-run/spec.qnt and stores a note under it. Then each later version goes as an author's tool
+# sends one: its marked part written by the real generator, and a bundle of files holding its spec and a `parent` file
+# naming the version it replaces by its hash (S-EVOLVE-08). Admission is given that bundle with the files of the
+# version it replaces beside it, under `parent/`, as that version was proposed, and the bundle alone goes over HTTP.
+# notes-signed.qnt adds a move and is admitted and deployed, and the stored note takes that move. notes-tagged.qnt gives
+# each note a field the stored one lacks, and is refused. A version whose evidence is another version's files, and one
+# given none, are refused by admission. The additive version admitted as a first version, naming no parent, is refused
+# at its route. A status read after each says what the app serves.
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 base=$1 endpoint=$2 bucket=$3 bucket_keys=$4
@@ -44,9 +46,10 @@ for later in notes-signed notes-tagged; do
     "$base/fill" "$root/docs/first-run/$later.qnt" "$base/out/$later.qnt" "$base/out/$later.read" || exit 1
     echo "\$ fill docs/first-run/$later.qnt  # the loader read: $(cat "$base/out/$later.read")"
 done
-# The additive version again, one comment apart, so it is a bundle of its own that admission is told nothing of.
-{ echo "// the same version, admitted as though nothing were deployed"; cat "$base/out/notes-signed.qnt"; } \
-    >"$base/out/notes-signed-unparented.qnt"
+# The additive version again, a comment apart each time, so each is a bundle of its own.
+for variant in unparented evidence-of-another no-evidence; do
+    { echo "// the same version: $variant"; cat "$base/out/notes-signed.qnt"; } >"$base/out/notes-signed-$variant.qnt"
+done
 
 "$built/temper-serve" --listen ":$port" --bucket-endpoint "$endpoint" --bucket "$bucket" \
     --bucket-keys "$bucket_keys" --node 1 --data "$base/data" --root-key "$keys/root" \
@@ -92,14 +95,27 @@ follow() { # <path> <position>
     done
     echo "the deploy at $position was never adopted everywhere"
 }
-admit() { # <name it is shown by> <spec> [the hash of the version it replaces]
-    local over=()
-    [ -n "${3:-}" ] && over=(--parent "$3")
-    echo "\$ temper-admission --bundle $1 --store stores/$prefix ${over[*]}"
-    PATH=$tools "$built/temper-admission" --bundle "$2" --store "$base/stores/$prefix" "${over[@]}" |
-        sed "s#$base/##g" | tee "$base/out/admission"
+admit() { # <name it is shown by> <what admission is given>
+    echo "\$ temper-admission --bundle $1 --store stores/$prefix"
+    PATH=$tools "$built/temper-admission" --bundle "$2" --store "$base/stores/$prefix" | sed "s#$base/##g" |
+        tee "$base/out/admission"
     echo "exit ${PIPESTATUS[0]}"
 }
+# Files as a bundle of several holds them, as temper_check::gate::bundle_of_files writes them: each after a line with its
+# length in bytes and its path, given here in the order of their paths.
+bundle_of() { # <where it goes> then <path> <file> for each file
+    local out=$1
+    shift
+    : >"$out"
+    while [ $# -gt 0 ]; do
+        printf '%s %s\n' "$(wc -c <"$2" | tr -d ' ')" "$1" >>"$out"
+        cat "$2" >>"$out"
+        printf '\n' >>"$out"
+        shift 2
+    done
+}
+# A hash as a `parent` file holds it.
+hash_file() { printf '%s' "$1" >"$2"; echo "$2"; }
 width() { printf '%32s' "$1" | tr ' ' 0; }
 
 # ---- a tenant, its issuer and one app ----
@@ -122,21 +138,44 @@ call ann POST "$record/App.write" "$(body '{"says":"stored under the first versi
 call ann POST "$record/App.sign" "$(body '{"says":"no first version signs"}')"
 
 # ---- an additive version over it: admitted against the version it replaces, deployed, and taken up ----
-admit notes-signed.qnt "$base/out/notes-signed.qnt" "$first_hash"
-call ann POST "/apps/$app/bundles" "$base/out/notes-signed.qnt"
+over_first=$(hash_file "$first_hash" "$base/out/parent-first")
+bundle_of "$base/out/signed.bundle" parent "$over_first" spec.qnt "$base/out/notes-signed.qnt"
+bundle_of "$base/out/signed.input" parent "$over_first" parent/spec.qnt "$first" spec.qnt "$base/out/notes-signed.qnt"
+admit notes-signed.input "$base/out/signed.input"
+call ann POST "/apps/$app/bundles" "$base/out/signed.bundle"
 second_hash=$(said bundle) second_at=$(number position)
 echo "second version: ${second_hash:-none} at ${second_at:-none}"
 follow "/status/$app" "${second_at:-0}"
 call ann POST "$record/App.sign" "$(body '{"says":"signed under the second version"}')"
 call ann GET "$record"
+over_second=$(hash_file "${second_hash:-$first_hash}" "$base/out/parent-second")
 
 # ---- a version whose stored note would strand: refused, and the second version stays served ----
-admit notes-tagged.qnt "$base/out/notes-tagged.qnt" "${second_hash:-$first_hash}"
-call ann POST "/apps/$app/bundles" "$base/out/notes-tagged.qnt"
+bundle_of "$base/out/tagged.bundle" parent "$over_second" spec.qnt "$base/out/notes-tagged.qnt"
+bundle_of "$base/out/tagged.input" parent "$over_second" parent/parent "$over_first" \
+    parent/spec.qnt "$base/out/notes-signed.qnt" spec.qnt "$base/out/notes-tagged.qnt"
+admit notes-tagged.input "$base/out/tagged.input"
+call ann POST "/apps/$app/bundles" "$base/out/tagged.bundle"
 call platform GET "/status/$app"
 echo "\$ the status after the stranding version names $(said bundle)"
 
-# ---- the additive version, admitted as a first version, compared with nothing: refused at its route ----
+# ---- a version over the second whose evidence is the first version's files: refused ----
+bundle_of "$base/out/other.bundle" parent "$over_second" spec.qnt "$base/out/notes-signed-evidence-of-another.qnt"
+bundle_of "$base/out/other.input" parent "$over_second" parent/spec.qnt "$first" \
+    spec.qnt "$base/out/notes-signed-evidence-of-another.qnt"
+admit evidence-of-another.input "$base/out/other.input"
+call ann POST "/apps/$app/bundles" "$base/out/other.bundle"
+call platform GET "/status/$app"
+echo "\$ the status after the version with another's evidence names $(said bundle)"
+
+# ---- a version over the second given no evidence of it: refused ----
+bundle_of "$base/out/bare.bundle" parent "$over_second" spec.qnt "$base/out/notes-signed-no-evidence.qnt"
+admit no-evidence.bundle "$base/out/bare.bundle"
+call ann POST "/apps/$app/bundles" "$base/out/bare.bundle"
+call platform GET "/status/$app"
+echo "\$ the status after the version with no evidence names $(said bundle)"
+
+# ---- the additive version as a first version, naming no parent: compared with nothing, refused at its route ----
 admit notes-signed-unparented.qnt "$base/out/notes-signed-unparented.qnt"
 call ann POST "/apps/$app/bundles" "$base/out/notes-signed-unparented.qnt"
 call platform GET "/status/$app"

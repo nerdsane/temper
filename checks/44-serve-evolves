@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # A new version of a deployed app, on a real node over real HTTP, by tools/first-run/evolve.sh, a real process with a
 # real bucket and real disk, with admission a program of its own. The first version is deployed and a note is stored
-# under it. An additive version, which admission compares with the version it replaces (S-EVOLVE-02), is admitted,
-# deployed and taken up: the app's status names it, and the stored note takes the move only it has. A version whose
-# stored note would strand is refused through the one install gate (S-VERIFY-01), and the refusal names the record
-# type, which clause of the strand definition it fails and the converter or initial value that would fix it
-# (S-EVOLVE-13), while the app keeps serving the version before it. A version admitted as a first version, compared with
-# nothing, is refused at its route, `new_version_not_checked_yet`, since its verdict is over no version this one replaces.
+# under it. Each later version names the version it replaces in its `parent` file, and admission is given the files of
+# that version beside it. An additive version, which admission compares with the version it replaces (S-EVOLVE-02), is
+# admitted, deployed and taken up: the app's status names it, and the stored note takes the move only it has. A version
+# whose stored note would strand is refused through the one install gate (S-VERIFY-01), and the refusal names the
+# record type, which clause of the strand definition it fails and the converter or initial value that would fix it
+# (S-EVOLVE-13), while the app keeps serving the version before it. So are a version whose evidence is another
+# version's files and one given no evidence: neither is ever admitted. A version admitted as a first version, naming no
+# parent, is refused at its route, `new_version_not_checked_yet`, since its verdict is over no version this one replaces.
 # The bucket is docker's SeaweedFS, pinned by its digest, so a machine this runs on needs docker and that image or a way
 # to pull it. Exit 1 means a promise is broken, and exit 2 means this could not run.
 # covers = ["S-EVOLVE-13", "S-VERIFY-01"]
@@ -73,7 +75,7 @@ case "$(answer_to "App.write  # as ann" 1)" in 200\ *) ;; *) wrong "the note was
 case "$(answer_to "App.sign  # as ann" 1)" in 200\ *) wrong "the first version took a move only a later version has" ;; esac
 
 # The additive version: compared with the first, admitted, deployed and taken up.
-case "$(admission_of notes-signed.qnt)" in "admission: admitted "*) ;; *) wrong "admission did not admit the additive version over the first: $(admission_of notes-signed.qnt | cut -c1-300)" ;; esac
+case "$(admission_of notes-signed.input)" in "admission: admitted "*) ;; *) wrong "admission did not admit the additive version over the first: $(admission_of notes-signed.input | cut -c1-300)" ;; esac
 second=$(answer_to "$deploys" 2)
 case "$second" in
 200\ *'"bundle":"'*) ;;
@@ -100,7 +102,7 @@ grep -A1 -F "Note('kept')  # as ann" "$printed" | grep -q '"says":"signed under 
     wrong "the stored note did not read back as the additive version's move left it"
 
 # The stranding version: refused through the gate, naming the type, the clause and the fix; the version before it stays.
-told=$(admission_of notes-tagged.qnt)
+told=$(admission_of notes-tagged.input)
 case "$told" in
 "admission: refused "*) ;;
 *) wrong "admission did not refuse a version whose stored note would strand: ${told:0:300}" ;;
@@ -116,10 +118,27 @@ esac
 grep -qxF "\$ the status after the stranding version names ${second_hash:-none}" "$printed" ||
     wrong "after the stranding version was refused, the app does not serve the additive version: $(grep -F 'after the stranding version' "$printed")"
 
+# Evidence that is another version's files, and none at all: admission refuses each, and neither is ever admitted.
+for case in "evidence-of-another.input:4:another's evidence:hash to $first" "no-evidence.bundle:5:no evidence:none of that version's files"; do
+    IFS=: read -r shown nth said words <<<"$case"
+    told=$(admission_of "$shown")
+    case "$told" in
+    "admission: refused "*"$words"*) ;;
+    *) wrong "admission did not refuse the version with $said, saying \"$words\": ${told:0:300}" ;;
+    esac
+    refused=$(answer_to "$deploys" "$nth")
+    case "$refused" in
+    *'"code":"refused_by_admission"'*) ;;
+    *) wrong "the version with $said was not refused by admission at its proposal: ${refused:0:300}" ;;
+    esac
+    grep -qxF "\$ the status after the version with $said names ${second_hash:-none}" "$printed" ||
+        wrong "after the version with $said was refused, the app does not serve the additive version"
+done
+
 # The same additive version admitted as a first version, compared with nothing: not this proposal's verdict.
-case "$(answer_to "$deploys" 4)" in
+case "$(answer_to "$deploys" 6)" in
 *'"code":"new_version_not_checked_yet"'*) ;;
-*) wrong "a version whose verdict compared it with nothing was not refused at its route: $(answer_to "$deploys" 4 | cut -c1-300)" ;;
+*) wrong "a version whose verdict compared it with nothing was not refused at its route: $(answer_to "$deploys" 6 | cut -c1-300)" ;;
 esac
 grep -qxF "\$ the status after the version compared with nothing names ${second_hash:-none}" "$printed" ||
     wrong "after the version compared with nothing was refused, the app does not serve the additive version"

@@ -1,6 +1,6 @@
 //! The install gate's steps, in order (S-VERIFY-01), and the bundle's hash. Until a step's unit lands, the gate
-//! admits nothing it can't check. The evolution check compares a version with the one it replaces, as admission's store
-//! holds that version's verdict, and a first version with nothing; it reads no host state but that (S-VERIFY-07), so
+//! admits nothing it can't check. The evolution check compares a version with the one its `parent` file names, as the
+//! files of that version beside it hold it, and a first version with nothing; it reads no host state (S-VERIFY-07), so
 //! what needs a count of stored records is refused whether or not any are stored. A step that only adds refusals joins
 //! when it lands. Each step that lands takes its place here, and the verdict's basis names every step not run.
 
@@ -13,7 +13,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
 
-use temper_ir::encoding::{from_ir_bytes, value_to_ir_bytes};
+use temper_ir::encoding::value_to_ir_bytes;
 use temper_ir::errors::LimitReached;
 use temper_ir::hash::{Hash, sha256};
 use temper_ir::kinds::App;
@@ -65,9 +65,53 @@ pub const FIRST_VERSION_COMPARED: &str = "the evolution check against stored rec
 const NOT_A_BUNDLE: &str =
     "parse and type-check into canonical IR: these bytes open as a bundle of files and are not one";
 
-/// A bundle's content hash, in hex.
+/// A bundle's content hash, in hex: of the bundle alone, as its author proposes it, and none of the evidence of the
+/// version it replaces that admission may be given beside it.
 pub fn bundle_hash(bundle: &[u8]) -> String {
-    temper_ir::hash::bundle_hash(bundle)
+    temper_ir::hash::bundle_hash(&split(bundle).bundle)
+}
+
+/// The file of a bundle that names the version it replaces, by that version's hash in hex, as the bundle's hash covers
+/// its parent's (S-EVOLVE-08). A bundle with none is a first version.
+pub const PARENT: &str = "parent";
+
+/// Where admission's input may hold, beside a bundle's own files, the files of the version it replaces: the bytes that
+/// version was proposed as, which must hash to what the `parent` file names. They are evidence, part of no bundle, and
+/// they name that version's own parent by its hash alone, so they never grow with an app's history.
+pub const REPLACED: &str = "parent/";
+
+/// What admission is given, apart: the bundle, as its author proposes it and its hash names it, and the version it
+/// replaces, as the evidence beside it holds that version's bytes.
+struct Split {
+    bundle: Vec<u8>,
+    replaced: Option<Vec<u8>>,
+}
+
+/// These bytes apart. Bytes that hold no files under [`REPLACED`] are a bundle alone, as they came.
+fn split(input: &[u8]) -> Split {
+    let alone = || Split {
+        bundle: input.to_vec(),
+        replaced: None,
+    };
+    let Some(files) = core::str::from_utf8(input).ok().and_then(files_of_bundle) else {
+        return alone();
+    };
+    let (replaced, own): (Vec<BundleFile>, Vec<BundleFile>) =
+        files.into_iter().partition(|file| file.path.starts_with(REPLACED));
+    if replaced.is_empty() {
+        return alone();
+    }
+    let replaced: Vec<BundleFile> = replaced
+        .into_iter()
+        .map(|file| BundleFile {
+            path: file.path.get(REPLACED.len()..).unwrap_or_default().to_string(),
+            text: file.text,
+        })
+        .collect();
+    Split {
+        bundle: bundle_of_files(&own),
+        replaced: Some(bundle_of_files(&replaced)),
+    }
 }
 
 /// A bundle's bytes, from its spec and the module sources it names. One file alone is its own bytes. Several are each
@@ -125,23 +169,77 @@ fn one_file(text: &str) -> Option<(BundleFile, &str)> {
     Some((file, rest))
 }
 
+/// What a bundle's bytes held: what the one loader took, the sources beside it for the module steps, and the hash its
+/// `parent` file names, if it names a version it replaces.
+type Loaded = (Admitted, Vec<BundleFile>, Option<String>);
+
 /// These bytes through the one loader, which turns a skin into IR and runs only here and in the gate. The sources come
-/// back beside what it took, for the module steps to be given.
-fn load_bundle(bundle: &str) -> Result<(Admitted, Vec<BundleFile>), NotLoaded> {
-    let files = files_of_bundle(bundle).ok_or(NotLoaded::NotABundle)?;
+/// back beside what it took, for the module steps to be given, and the version it replaces, which no loader reads.
+fn load_bundle(bundle: &str) -> Result<Loaded, NotLoaded> {
+    let mut files = files_of_bundle(bundle).ok_or(NotLoaded::NotABundle)?;
+    let named = match files.iter().position(|file| file.path == PARENT) {
+        None => None,
+        Some(at) => {
+            let hash = files.remove(at).text;
+            Hash::of_hex(&hash)
+                .filter(|named| named.hex() == hash)
+                .ok_or(NotLoaded::NoParentHash)?;
+            Some(hash)
+        }
+    };
     let ceilings = Ceilings {
         destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
     };
     let admitted = load(&files, &ceilings).map_err(NotLoaded::Refused)?;
-    Ok((admitted, files))
+    Ok((admitted, files, named))
 }
 
 /// Why the one loader took no bundle from these bytes.
 enum NotLoaded {
     /// They hold several files, and don't go on as a bundle of them does.
     NotABundle,
+    /// Their `parent` file names no bundle's hash.
+    NoParentHash,
     /// The loader refused what they hold.
     Refused(LoadRefusal),
+}
+
+/// Why a bundle's `parent` file is refused.
+const NO_PARENT_HASH: &str =
+    "parse and type-check into canonical IR: its parent file names no bundle's hash, in lower-case hex";
+
+/// The version a bundle replaces, by the hash its `parent` file names and the evidence of it admission was given: its IR,
+/// as the one loader makes it of the bytes that version was proposed as, and its hash's own bytes. None for a first
+/// version, and why the comparison can't run otherwise, which refuses the bundle.
+fn the_version_replaced(named: Option<&str>, replaced: Option<&[u8]>) -> Result<Option<(App, Vec<u8>)>, String> {
+    let (named, replaced) = match (named, replaced) {
+        (None, None) => return Ok(None),
+        (None, Some(_)) => {
+            return Err(format!(
+                "these bytes hold the files of a version they replace under {REPLACED}, and the bundle names no version it replaces in a {PARENT} file"
+            ));
+        }
+        (Some(named), None) => {
+            return Err(format!(
+                "this version names {named} as the version it replaces, and admission was given none of that version's files to compare it with: give them under {REPLACED}, as that version was proposed"
+            ));
+        }
+        (Some(named), Some(replaced)) => (named, replaced),
+    };
+    let given = temper_ir::hash::bundle_hash(replaced);
+    if given != named {
+        return Err(format!(
+            "the files given under {REPLACED} as the version it replaces hash to {given}, and this version names {named}: give that version's files as it was proposed"
+        ));
+    }
+    let loaded = core::str::from_utf8(replaced).ok().map(load_bundle);
+    let Some(Ok((admitted, ..))) = loaded else {
+        return Err(format!(
+            "the version it replaces, {named}, does not load through the one loader"
+        ));
+    };
+    let hash = Hash::of_hex(named).map(|hash| hash.0.to_vec()).unwrap_or_default();
+    Ok(Some((admitted.ir, hash)))
 }
 
 /// What the steps made of these bytes.
@@ -334,44 +432,6 @@ fn in_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// The version a proposal replaces, as admission's store holds it: the verdict that let it be served, whose IR is what
-/// a node decoded and served (S-EVOLVE-08), and its hash's own bytes.
-pub struct Replaced {
-    pub app: App,
-    pub hash: Vec<u8>,
-}
-
-impl Replaced {
-    /// The version this verdict let be served, or why it is none to compare with.
-    pub fn of_verdict(record: &VerdictRecord) -> Result<Self, String> {
-        if !record.is_admitting() {
-            return Err(format!("the verdict on {} does not admit it", record.key.bundle));
-        }
-        let Some(stored) = &record.stored else {
-            return Err(format!("the verdict on {} holds no IR", record.key.bundle));
-        };
-        let app = from_ir_bytes(stored, DepthLeft::of(RECURSION)).map_err(|why| {
-            format!(
-                "the IR the verdict on {} holds does not read: {why:?}",
-                record.key.bundle
-            )
-        })?;
-        let hash = Hash::of_hex(&record.key.bundle)
-            .ok_or_else(|| format!("the verdict names {}, which is no bundle's hash", record.key.bundle))?;
-        Ok(Self {
-            app,
-            hash: hash.0.to_vec(),
-        })
-    }
-
-    pub fn parent(&self) -> Parent<'_> {
-        Parent {
-            app: &self.app,
-            hash: &self.hash,
-        }
-    }
-}
-
 /// Why a version is refused over one that declares converters: the kernel converts a record only by the served
 /// version's converter from the version that last wrote it, so a record the old version's converters had not yet taken
 /// would reach this one unconverted. It lifts when converters chain across versions.
@@ -398,12 +458,17 @@ const KEPT_AND_REACHED: &str = "every status, field, timer and action its record
 /// has not landed, so it would be a state that can never move although it has an outgoing action (S-EVOLVE-02).
 const OFF_A_FINAL_STATUS: &str = "the old version left it final, so a stored record there now has an outgoing move, and whether it can ever take it needs the prover over both versions, which has not landed: start the move from a status the old version already leaves, or from a new one";
 
+/// The statuses a move of this action leaves, none for an initial one.
+fn statuses_it_leaves(action: &Action) -> &[Name] {
+    match &action.sources {
+        Sources::Absent => &[],
+        Sources::Statuses(statuses) | Sources::Opening(statuses) => statuses,
+    }
+}
+
 /// The new moves of this version that leave a status of a type the old version left final, in words.
 fn moves_off_a_final_status(old: &App, new: &App) -> Vec<String> {
-    let from = |action: &Action| match &action.sources {
-        Sources::Absent => &[][..],
-        Sources::Statuses(statuses) | Sources::Opening(statuses) => statuses.as_slice(),
-    };
+    let from = statuses_it_leaves;
     let mut said = Vec::new();
     for now in new.actions.iter().filter(|action| old.action(&action.name).is_none()) {
         if old.record(&now.record).is_none() {
@@ -725,30 +790,21 @@ impl ModuleTools for NoModuleTools {
     }
 }
 
-/// What the gate makes of these bytes, given its rule step, what judges its modules and its last step, as a first
-/// version.
+/// What the gate makes of these bytes, given its rule step, what judges its modules and its last step: a bundle, with the
+/// files of the version it replaces beside it if it names one.
 pub fn judge_with_modules(
     bundle: &[u8],
     rule_step: impl FnOnce(&App) -> Judged,
     steps: ModuleSteps<'_>,
     last_step: impl FnOnce(&App) -> LastStep,
 ) -> Judged {
-    judge_over(bundle, None, rule_step, (steps, last_step))
-}
-
-/// What the gate makes of these bytes as a version over this parent, or as a first version with none, given its rule
-/// step, what judges its modules and its last step.
-pub fn judge_over(
-    bundle: &[u8],
-    parent: Option<&Parent<'_>>,
-    rule_step: impl FnOnce(&App) -> Judged,
-    (steps, last_step): (ModuleSteps<'_>, impl FnOnce(&App) -> LastStep),
-) -> Judged {
-    let Ok(text) = core::str::from_utf8(bundle) else {
+    let Split { bundle, replaced } = split(bundle);
+    let Ok(text) = core::str::from_utf8(&bundle) else {
         return Judged::stopped_at(PARSE, NOT_TEXT.to_string());
     };
     match load_bundle(text) {
         Err(NotLoaded::NotABundle) => Judged::stopped_at(PARSE, NOT_A_BUNDLE.to_string()),
+        Err(NotLoaded::NoParentHash) => Judged::stopped_at(PARSE, NO_PARENT_HASH.to_string()),
         Err(NotLoaded::Refused(refusal)) => {
             let instead = refusal
                 .instead()
@@ -756,8 +812,14 @@ pub fn judge_over(
                 .unwrap_or_default();
             Judged::stopped_at(PARSE, format!("{PARSE}: {refusal:?}{instead}"))
         }
-        Ok((admitted, sources)) => {
-            let judged = judge_loaded((&admitted.ir, parent), &sources, rule_step, (steps, last_step));
+        Ok((admitted, sources, named)) => {
+            // The comparison can't run without the version it replaces, so nothing past the first step runs either.
+            let replaced = match the_version_replaced(named.as_deref(), replaced.as_deref()) {
+                Ok(replaced) => replaced,
+                Err(why) => return Judged::stopped_at(RULE_VERDICTS, format!("{STORED_RECORDS}: {why}")),
+            };
+            let parent = replaced.as_ref().map(|(app, hash)| Parent { app, hash });
+            let judged = judge_loaded((&admitted.ir, parent.as_ref()), &sources, rule_step, (steps, last_step));
             Judged {
                 admitted: Some(admitted),
                 ..judged
