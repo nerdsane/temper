@@ -1,4 +1,5 @@
 check: 42-no-escapes
+line: temper-step compiles Cargo.toml, outside its directory
 why: a core crate compiles in a file from outside its directory.
 
 diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs

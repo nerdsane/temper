@@ -1,4 +1,5 @@
 check: 41-crate-graph
+line: temper-serve links temper-v2, which ships in no node binary
 why: the serving binary links a crate that ships in no node binary.
 
 diff --git a/crates/temper-serve/Cargo.toml b/crates/temper-serve/Cargo.toml
