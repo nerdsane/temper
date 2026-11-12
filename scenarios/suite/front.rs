@@ -13,7 +13,7 @@ use temper_kernel::outcome::CallEnded;
 use temper_kernel::outside::Journaled;
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce};
 use temper_kernel::status::NodeReport;
-use temper_sim::{Event, Failure, Schedule};
+use temper_sim::{Event, Failure, NodeVault, Schedule};
 
 use super::apps;
 use super::invariant::Heard;
@@ -70,6 +70,10 @@ struct OnNode<'r> {
     nonce: Nonce,
     /// Where admission journals its verdicts.
     store: &'r str,
+    /// Whether the node was told of a vault, and the vault its life kept when the request came, which dies with that
+    /// life as serve's dies with its process.
+    keeps_a_vault: bool,
+    vault: Option<NodeVault>,
     /// What the simulator stopped on, for after the shell's loop.
     stopped: RefCell<Option<Failure>>,
 }
@@ -149,10 +153,26 @@ impl ShellsNode for OnNode<'_> {
         self.once(Way::Shell, log, body)
     }
     fn keeps_a_vault(&self) -> bool {
-        false
+        self.keeps_a_vault
     }
-    fn carry_out(&self, _change: Journaled, _value: &[u8]) -> bool {
-        false
+    /// As serve's shell runs its vault's `carry_out` to its end: on the vault this node's life kept when the request
+    /// came, while the seed's schedule runs, faults and all (`Sim::carry_out`).
+    fn carry_out(&self, change: Journaled, value: &[u8]) -> bool {
+        let Some(vault) = &self.vault else {
+            return false;
+        };
+        if self.stopped.borrow().is_some() {
+            return false;
+        }
+        let mut sim = self.sim.borrow_mut();
+        let mut judge = self.judge.borrow_mut();
+        match sim.carry_out((self.node, vault), (&change, value), &mut **judge) {
+            Ok(carried) => carried,
+            Err(failure) => {
+                *self.stopped.borrow_mut() = Some(failure);
+                false
+            }
+        }
     }
     /// What admission journaled on this bundle in this app's place in the storm's store, as temper-serve's program
     /// reads the records under its stores' directory.
@@ -183,12 +203,16 @@ pub fn http(
     request: &ApiRequest,
 ) -> Result<ApiAnswer, Failure> {
     let nonce = front.nonce();
+    let keeps_a_vault = sim.keeps_vaults();
+    let vault = sim.vault(node);
     let on = OnNode {
         sim: RefCell::new(sim),
         judge: RefCell::new(judge),
         node,
         nonce,
         store: &front.store,
+        keeps_a_vault,
+        vault,
         stopped: RefCell::new(None),
     };
     let answer = shell::answer(&front.api, &on, request);

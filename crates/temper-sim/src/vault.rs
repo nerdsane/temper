@@ -1,4 +1,21 @@
-//! Where each node of a run keeps the key table and the vault, as a node's program is told (`--vault-store`).
+//! Each node's vault in a run, as `temper-serve`'s `vault_of` makes one when its node is told of a store
+//! (`--vault-store`): the real [`Vault`] over the run's one outside world, where the store is an object-store peer off
+//! every node that takes the seed's faults like any peer, under the cluster's key table, which the root key the run is
+//! configured with wraps. Only the shell's randomness is stood in for, at the I/O boundary: here the seed's, a stream of
+//! its own for each life of each node, as serve's draws fold in its node and its boot, so no life draws the keys or nonces
+//! another drew. A vault is made for one life of its node and dies with it, as serve's dies with its process.
+
+use std::collections::BTreeMap;
+use std::fmt::{self, Debug};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use temper_egress::client::Client;
+use temper_egress::vault::{Draws, Vault};
+use temper_kernel::keys::{KeyTable, RootKey};
+use temper_kernel::seal::{KeyBytes, KeyMaterial};
+use temperd_dst::Schedule;
+
+use crate::outside::Outside;
 
 /// Where a run's nodes keep the key table and the vault, as a node's program is told: the store's address with the path
 /// every object's name starts with (`--vault-store`), and the cluster's name, one segment, which every key's object is
@@ -7,4 +24,98 @@
 pub struct VaultAt {
     pub store: String,
     pub cluster: String,
+}
+
+/// The randomness one life of one node's vault draws its keys and nonces from: the seed's, as a node's shell gives its
+/// own (section 0).
+pub struct VaultDraws(Mutex<Schedule>);
+
+impl VaultDraws {
+    /// The stream of this life of this node, in the run of this seed.
+    fn of(seed: u64, node: u64, life: u64) -> Self {
+        Self(Mutex::new(Schedule::stream(
+            seed,
+            &format!("the vault of node {node}, life {life}"),
+        )))
+    }
+}
+
+impl Draws for VaultDraws {
+    fn draw(&self) -> u64 {
+        let mut drawn = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let high = drawn.choose(1 << 32) as u64;
+        let low = drawn.choose(1 << 32) as u64;
+        (high << 32) | low
+    }
+}
+
+/// A node's vault, as its program makes one from what it is told.
+pub(crate) type NodesVault = Vault<RootKey, VaultDraws>;
+
+/// The vault one life of one node keeps, as a caller of [`crate::Sim`] holds it: the run carries out on it and reads it
+/// ([`crate::Sim::carry_out`]), and what it is stays the simulator's.
+#[derive(Clone)]
+pub struct NodeVault(pub(crate) Arc<NodesVault>);
+
+impl NodeVault {
+    /// Whether this is that one, and not another life's.
+    #[must_use]
+    pub fn is(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// A vault as serve's `vault_of` makes one: the key table under the cluster's name and root key, and the store reached
+/// by the one client over this world. What it says when it can't be made is serve's reason not to serve.
+pub(crate) fn made(
+    at: &VaultAt,
+    root: KeyBytes,
+    world: &Outside,
+    draws: VaultDraws,
+) -> Result<NodesVault, &'static str> {
+    let table = KeyTable::new(&at.cluster, RootKey::from_configuration(KeyMaterial::from_bytes(root)))
+        .map_err(|_| "the vault's cluster is no one segment")?;
+    let client = Client::over(Box::new(world.clone()));
+    Vault::new(client, &at.store, table, draws).map_err(|_| "the vault's store is no URL the one parse takes")
+}
+
+/// Whether a run can make its nodes' vaults from this, as serve refuses to start a node it can't make one for.
+pub(crate) fn can_be_made(at: &VaultAt, root: KeyBytes, world: &Outside) -> Result<(), &'static str> {
+    made(at, root, world, VaultDraws::of(0, 0, 0)).map(drop)
+}
+
+/// The vault each node keeps for its life now, made the first time that life asks for it.
+#[derive(Default)]
+pub(crate) struct Vaults {
+    of: BTreeMap<u64, (u64, NodeVault)>,
+}
+
+impl Debug for Vaults {
+    /// Which life of which node keeps one, as what each holds is a client and keys.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_map()
+            .entries(self.of.iter().map(|(node, (life, _))| (node, life)))
+            .finish()
+    }
+}
+
+impl Vaults {
+    /// The vault of this life of this node, in the run of this seed: the one it already keeps, or a new one, since a
+    /// life before it took its own with it.
+    pub(crate) fn of_a_life(
+        &mut self,
+        (seed, node, life): (u64, u64, u64),
+        at: &VaultAt,
+        root: KeyBytes,
+        world: &Outside,
+    ) -> Option<NodeVault> {
+        if let Some((kept, vault)) = self.of.get(&node)
+            && *kept == life
+        {
+            return Some(vault.clone());
+        }
+        let vault = NodeVault(Arc::new(made(at, root, world, VaultDraws::of(seed, node, life)).ok()?));
+        self.of.insert(node, (life, vault.clone()));
+        Some(vault)
+    }
 }

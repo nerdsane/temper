@@ -61,6 +61,7 @@ use temper_kernel::commit::{MoveRequest, Serving};
 use temper_kernel::control::position_on_board;
 use temper_kernel::history::{HistoryOutcome, history_outcome};
 use temper_kernel::outcome::{CallEnded, ReadOutcome, WriteOutcome, heard_refusal, read_outcome, write_outcome};
+use temper_kernel::outside::Journaled;
 use temper_kernel::overdue::StatedOverdue;
 use temper_kernel::platform::{CLUSTER_LOG, PlatformRequest};
 use temper_kernel::refusal::TypedRefusal;
@@ -90,7 +91,7 @@ use temperd_ownership::store::{Operation, Response};
 use temperd_ownership::{APP_MARK, Effect, Now, Process, RequestId, Timing};
 pub use temperd_storage::failure::{Failure as StoreFailure, FailureKind as StoreFailureKind};
 use temperd_storage::node::Notice;
-pub use vault::VaultAt;
+pub use vault::{NodeVault, VaultAt, VaultDraws};
 pub use watch::{
     BootSeen, CutSeen, CutShape, ENDED_EARLY, FullBootSeen, FullSeen, HeldBack, InstallSeen, LossSeen, RollSeen,
     TurnSeen, Watch,
@@ -512,7 +513,9 @@ pub struct Options {
     /// The cluster's root key, as each node's program reads it from its configuration (serve's `--root-key`). None by
     /// default.
     pub root_key: Option<temper_kernel::seal::KeyBytes>,
-    /// Where each node keeps the key table and the vault, as a node's program is told (`--vault-store`). None by default.
+    /// Where each node keeps the key table and the vault, as a node's program is told (`--vault-store`). With it, each
+    /// life of each node keeps the real vault over the run's outside world under `root_key` ([`Sim::vault`]), so a run
+    /// with it has both of those too. None by default.
     pub vault: Option<VaultAt>,
 }
 
@@ -1679,6 +1682,8 @@ pub struct Sim<M: MakesMachine> {
     log: Vec<String>,
     /// Every node's outside work, if this run gives it any (`Options::outside`).
     outside_work: node_work::NodesWork,
+    /// The vault each node keeps for its life now, if this run tells its nodes of one (`Options::vault`).
+    vaults: vault::Vaults,
     /// Each app of the run with outside work on a node, by its key prefix, and the doors it declares: as a node's program
     /// starts it, an app it is started with that declares a destination or has modules (`node_task::asks_outside`).
     outside_apps: Vec<(String, Vec<Door>)>,
@@ -1848,6 +1853,7 @@ impl<M: MakesMachine> Sim<M> {
             plant_fired: false,
             log: vec![],
             outside_work: node_work::NodesWork::default(),
+            vaults: vault::Vaults::default(),
             outside_apps: vec![],
             api_hosts: vec![],
             confirmed_heard: vec![],
@@ -1942,6 +1948,15 @@ impl<M: MakesMachine> Sim<M> {
             }
         }
         sim.outside_apps = sim.apps_with_outside_work(&modules);
+        // A node told of a vault it can't make one from does not serve, as serve's `vault_of` refuses to start it.
+        if let Some(at) = &sim.options.vault {
+            let made = match (sim.options.root_key, &sim.options.outside) {
+                (Some(root), Some(outside)) => vault::can_be_made(at, root, &outside.world),
+                (None, _) => Err("a run with a vault has no root key"),
+                (_, None) => Err("a run with a vault has no outside world for its store"),
+            };
+            made.map_err(|why| sim.failure(why.to_owned()))?;
+        }
         // Each name of the cluster's API as serve takes `--api-name`: a host alone, or no node starts.
         for name in &sim.options.api_names {
             let Some(host) = host_alone(name) else {
@@ -3124,6 +3139,61 @@ impl<M: MakesMachine> Sim<M> {
     pub fn runtime_actor(actor: &str) -> String {
         runtime_name(actor)
     }
+    /// Whether each node keeps a vault, as a node does that its program was told of one (`Options::vault`).
+    #[must_use]
+    pub const fn keeps_vaults(&self) -> bool {
+        self.options.vault.is_some()
+    }
+
+    /// The vault this node keeps for its life now, as its program made it (`temper-serve`'s `vault_of`): none if the run
+    /// keeps none or the node is down. A life's vault dies with it, and the next life of its node makes its own.
+    pub fn vault(&mut self, node: u64) -> Option<NodeVault> {
+        let (Some(at), Some(root), Some(outside)) = (&self.options.vault, self.options.root_key, &self.options.outside)
+        else {
+            return None;
+        };
+        if !self.cluster.booted(node) {
+            return None;
+        }
+        let life = (self.seed, node, self.cluster.boots(node));
+        self.vaults.of_a_life(life, at, root, &outside.world)
+    }
+
+    /// Carries out on this node's vault, which its life kept when a request came, what one commit changed outside every
+    /// actor, with the value the request presented: as serve's shell runs its vault's `carry_out` to its end on the
+    /// request's own thread (`temper_api::shell::ShellsNode::carry_out`), here polled once a transition while the seed's
+    /// schedule runs, faults and all, for as long as a node promises the caller of an ask (`ASK_WITHIN_MS`, and
+    /// `ASK_HEAR_ITS_END_MS` to hear its end). Whether it was carried out: not if that life of the node ends meanwhile,
+    /// since its vault's work dies with it, nor if the time runs out or the schedule has nothing more to do first.
+    pub fn carry_out(
+        &mut self,
+        (node, kept): (u64, &NodeVault),
+        (change, value): (&Journaled, &[u8]),
+        scenario: &mut impl Scenario,
+    ) -> Result<bool, Failure> {
+        let until = self
+            .world()
+            .elapsed_ms()
+            .saturating_add(ASK_WITHIN_MS)
+            .saturating_add(ASK_HEAR_ITS_END_MS);
+        let vault = Arc::clone(&kept.0);
+        let mut carrying = pin!(vault.carry_out(change, value));
+        loop {
+            if let Poll::Ready(carried) = carrying.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+                return Ok(carried.is_ok());
+            }
+            let still = self.vault(node).is_some_and(|now| now.is(kept));
+            if !still || self.world().elapsed_ms() >= until {
+                return Ok(false);
+            }
+            let before = self.world().transition();
+            self.run_for(1, scenario)?;
+            if self.world().transition() == before {
+                return Ok(false);
+            }
+        }
+    }
+
     /// The world as it stands.
     #[must_use]
     pub fn world(&self) -> World<'_> {
