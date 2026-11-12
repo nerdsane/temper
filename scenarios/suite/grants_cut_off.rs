@@ -387,16 +387,17 @@ fn wall_stepped_back(run: &mut Run, node: u64) -> Result<Result<u64, String>, Fa
         i64::try_from(world_wall),
         i64::try_from(WIDEST_SKEW_MS),
     ) else {
-        return Ok(Err(format!("node {node}'s wall clock {wall} reads past what a skew can be added to")));
+        return Ok(Err(format!(
+            "node {node}'s wall clock {wall} reads past what a skew can be added to"
+        )));
     };
     let skew = wall.saturating_sub(world_wall);
     let delta = widest.saturating_neg().saturating_sub(skew);
-    let Ok(by) = u64::try_from(delta.saturating_neg()) else {
-        return Ok(Err(format!("node {node}'s skew, {skew} ms, was already the widest behind")));
+    let Some(by) = u64::try_from(delta.saturating_neg()).ok().filter(|by| *by > 0) else {
+        return Ok(Err(format!(
+            "node {node}'s skew, {skew} ms, was already the widest behind"
+        )));
     };
-    if by == 0 {
-        return Ok(Err(format!("node {node}'s skew, {skew} ms, was already the widest behind")));
-    }
     run.apply(Step::SkewWall(node, delta))?;
     Ok(Ok(by))
 }
