@@ -110,3 +110,22 @@ where that run's time went, and it is no loop: 34 minutes all in setup, one or t
 judge every heard ask at every look: door_holds took 1,024 s of 2,020, a_later_answer_sees_a_receipt 574 s and
 no_tenant_crossed 210 s. So it is the draw, as above, and a per-look cost of the invariants that grows with what was
 heard.
+
+## The node keeps no vault (sim-vault, S-DOOR-03)
+
+At 4ac4a967e the storm has one outside world with the operator's store and tells each node of its vault and root key, but
+no simulated node keeps a vault: the front's shell says it keeps none, so a person's write of their own per-user key is
+never sealed and is answered 503 under its key every time, and the install path never goes through. From the scenarios
+binary that `temper-v2 dst` runs, at that commit, on ws-3 (opt-level 0, `env -i`, an empty directory):
+
+scenario=a_storm_holds_every_invariant seed=3 commit=4ac4a967eb0a4db7ed4d1d48bae4e53de49f02d8 assertion=transition 41192: a request of the install path the storm left with no answer had not gone through within 193000 ms, the faults stopped
+scenario=a_storm_holds_every_invariant seed=5 commit=4ac4a967eb0a4db7ed4d1d48bae4e53de49f02d8 assertion=transition 17488: a request of the install path the storm left with no answer had not gone through within 193000 ms, the faults stopped
+
+At that commit the storm gave `Options::outside`, which turns the simulator's seam on; a later commit (ebb8a3cf6) gives
+the vault the store's world itself, so the seam stays off, as serve runs its node. Neither red's cause is the seam: no
+node kept a vault. Seed 3 passes at ebb8a3cf6 (trace 2dc25ce9a386ed2c), where each node's life keeps the real vault and
+the shell carries out on it. On the base this branch had then (744ad35ca, before 198's fix 43ec1e0c7), seeds 0 and 1
+at eede64c9c and seeds 2 and 5 at ebb8a3cf6 ended on `POST /apps/<id>/bundles was refused: 403` (DST-FINDINGS 198, as B
+read it), and seed 4 installs nothing (the draw, above), so none of those counts here. After main 28ad08a22 was merged
+(12feef44d), seed 3 passes (trace 6e3c763e128bf811) and seed 0 ends on the audit floor ("its look after the storm held no
+receipt to the bucket"), the kind "The storm committed nothing" above; seeds 1, 2, 4 and 5 were not run there.

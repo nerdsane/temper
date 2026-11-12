@@ -23,9 +23,9 @@ use temper_kernel::admitted::verdicts_among;
 use temper_kernel::outcome::CallEnded;
 use temper_kernel::outside::Journaled;
 use temper_kernel::platform::PlatformMachine;
-use temper_kernel::seal::{KeyMaterial, Nonce};
+use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce};
 use temper_kernel::status::NodeReport;
-use temper_sim::{ASK_HEAR_ITS_END_MS, ASK_WITHIN_MS, Event, Failure, Schedule, Sim};
+use temper_sim::{ASK_HEAR_ITS_END_MS, ASK_WITHIN_MS, Event, Failure, NodeVault, Schedule, Sim};
 
 use super::apps;
 use super::invariant::Heard;
@@ -49,16 +49,23 @@ pub struct Front {
     next_caller: u64,
 }
 
+/// The cluster's root key the seed draws, which every node of its run is configured with, as each of serve's reads its
+/// `--root-key`: its routes, its key table and its vault all read the one key.
+#[must_use]
+pub fn cluster_root(seed: u64) -> KeyBytes {
+    let mut keys = Schedule::stream(seed, "suite cluster root key");
+    let mut bytes = KeyBytes::default();
+    for byte in &mut bytes {
+        *byte = u8::try_from(keys.choose(256)).unwrap_or(0);
+    }
+    bytes
+}
+
 impl Front {
     #[must_use]
-    pub fn of(seed: u64, store: &str) -> Self {
-        let mut keys = Schedule::stream(seed, "suite cluster root key");
-        let mut bytes = [0; 32];
-        for byte in &mut bytes {
-            *byte = u8::try_from(keys.choose(256)).unwrap_or(0);
-        }
+    pub fn of(seed: u64, root: KeyBytes, store: &str) -> Self {
         Self {
-            api: Rc::new(Api::new(KeyMaterial::from_bytes(bytes))),
+            api: Rc::new(Api::new(KeyMaterial::from_bytes(root))),
             nonces: Schedule::stream(seed, "suite front nonces"),
             store: store.to_owned(),
             book: Rc::new(RefCell::new(Book::default())),
@@ -264,6 +271,11 @@ impl Front {
             .iter()
             .map(|view| (view.id(), view.wall_ms().unwrap_or_else(|| world.elapsed_ms())))
             .collect();
+        book.vaults = world
+            .nodes()
+            .iter()
+            .filter_map(|view| Some((view.id(), world.vault(view.id())?)))
+            .collect();
     }
 
     /// One caller goes on as far as it can without the run moving: whether it did anything, and its last try's answer
@@ -301,6 +313,8 @@ impl Front {
                 moves: calling.moves.clone(),
                 nonce: self.nonce(),
                 store: self.store.clone(),
+                keeps_a_vault: world.keeps_vaults(),
+                vault: world.vault(node),
             };
             let request = (calling.request)(world.elapsed_ms());
             let api = Rc::clone(&self.api);
@@ -354,6 +368,8 @@ pub struct Book {
     /// The clock of each node, and the run's, as the front last read them.
     clocks: Vec<(u64, u64)>,
     elapsed_ms: u64,
+    /// The vault each node's life keeps now, as the front last read them: a node that is down keeps none.
+    vaults: Vec<(u64, NodeVault)>,
     /// How many transitions the run was asked for and took none, having nothing more to do: a wait ends at one.
     stalls: u64,
     /// The id the last ask took.
@@ -403,6 +419,10 @@ struct OnNode {
     nonce: Nonce,
     /// Where admission journals its verdicts.
     store: String,
+    /// Whether the node was told of a vault, and the vault its life kept when the try began, which dies with that life
+    /// as serve's dies with its process.
+    keeps_a_vault: bool,
+    vault: Option<NodeVault>,
 }
 
 impl OnNode {
@@ -468,6 +488,35 @@ impl Future for Until {
     }
 }
 
+/// A shell's carry-out on its node's vault, under way: over, not carried out, once the node's life that kept that
+/// vault has ended, the time a node promises an ask has passed, or the run, asked for a transition, took none.
+struct Carrying {
+    book: Rc<RefCell<Book>>,
+    node: u64,
+    carrying: Option<(NodeVault, Pin<Box<dyn Future<Output = bool>>>)>,
+    until_ms: u64,
+    stalls: u64,
+}
+
+impl Future for Carrying {
+    type Output = bool;
+    fn poll(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<bool> {
+        let this = self.get_mut();
+        let Some((kept, carrying)) = this.carrying.as_mut() else {
+            return Poll::Ready(false);
+        };
+        if let Poll::Ready(carried) = carrying.as_mut().poll(context) {
+            return Poll::Ready(carried);
+        }
+        let book = this.book.borrow();
+        let still = book.vaults.iter().any(|(node, now)| *node == this.node && now.is(kept));
+        if !still || book.elapsed_ms >= this.until_ms || book.stalls > this.stalls {
+            return Poll::Ready(false);
+        }
+        Poll::Pending
+    }
+}
+
 impl ShellsNode for OnNode {
     fn now_ms(&self) -> u64 {
         let book = self.book.borrow();
@@ -492,10 +541,27 @@ impl ShellsNode for OnNode {
         self.once(Way::Shell, log, body)
     }
     fn keeps_a_vault(&self) -> bool {
-        false
+        self.keeps_a_vault
     }
-    fn carry_out(&self, _change: Journaled, _value: &[u8]) -> impl Future<Output = bool> {
-        core::future::ready(false)
+    /// As serve's shell runs its vault's `carry_out` to its end: on the vault this node's life kept when the try began,
+    /// polled while the run goes on, faults and all, for as long as a node promises the caller of an ask (`ASK_WITHIN_MS`,
+    /// and `ASK_HEAR_ITS_END_MS` to hear its end), or until the run, asked for a transition, takes none. Not carried out
+    /// if that life of the node ends meanwhile, since its vault's work dies with it.
+    fn carry_out(&self, change: Journaled, value: &[u8]) -> impl Future<Output = bool> {
+        let book = self.book.borrow();
+        Carrying {
+            book: Rc::clone(&self.book),
+            node: self.node,
+            carrying: self
+                .vault
+                .as_ref()
+                .map(|vault| (vault.clone(), vault.carrying(change, value.to_vec()))),
+            until_ms: book
+                .elapsed_ms
+                .saturating_add(ASK_WITHIN_MS)
+                .saturating_add(ASK_HEAR_ITS_END_MS),
+            stalls: book.stalls,
+        }
     }
     /// What admission journaled on this bundle in this app's place in the storm's store, as temper-serve's program
     /// reads the records under its stores' directory.
@@ -523,7 +589,11 @@ impl ShellsNode for OnNode {
 /// A POST under a key of its own, under this credential if it presents one.
 #[must_use]
 pub fn post(route: &str, key: &str, credential: Option<&str>, body: &str) -> ApiRequest {
-    let mut headers = vec![("Idempotency-Key".to_owned(), key.to_owned())];
+    // A request that changes nothing carries no key.
+    let mut headers = vec![];
+    if !key.is_empty() {
+        headers.push(("Idempotency-Key".to_owned(), key.to_owned()));
+    }
     if let Some(credential) = credential {
         headers.push(("Authorization".to_owned(), format!("Bearer {credential}")));
     }
