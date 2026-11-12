@@ -1174,8 +1174,17 @@ fn answer_cases() -> Result<(usize, Vec<String>)> {
     let unread = cases.commit(&[(UNREAD, EDITED)])?;
     cases.expect_check("nothing a check reads changed since its pass", "49-reads", true, false)?;
     cases.expect_scenario("nothing the scenarios are built from changed since a pass", true, false)?;
-    cases.expect_check("a check with no reads line passed before a change", "49-no-reads", false, true)?;
-    cases.expect_plant("anything changed since a catch, and 70-plants has no reads line", false, true)?;
+    cases.expect_check(
+        "a check with no reads line passed before a change",
+        "49-no-reads",
+        false,
+        true,
+    )?;
+    cases.expect_plant(
+        "anything changed since a catch, and 70-plants has no reads line",
+        false,
+        true,
+    )?;
     cases.answered(&unread, "49-reads", false);
     cases.ran_at(&unread, true);
     cases.verdict(&unread, "missed");
@@ -1186,14 +1195,27 @@ fn answer_cases() -> Result<(usize, Vec<String>)> {
     cases.answered(&fixed, "49-reads", true);
     cases.expect_check("a newer pass replaces an older red", "49-reads", true, false)?;
     cases.answered(&fixed, "49-reads", false);
-    cases.expect_check("a newer record at one commit replaces an older one", "49-reads", false, false)?;
+    cases.expect_check(
+        "a newer record at one commit replaces an older one",
+        "49-reads",
+        false,
+        false,
+    )?;
 
     let started = STARTED.replace("\"1\"", "\"2\"");
     let check_edited = READS_ONE.replace("-f", "-s");
     let since = [
         ("what a check reads changed since its pass", READ, EDITED),
-        ("the check itself changed since its pass", "checks/49-reads", check_edited.as_str()),
-        ("how a check is started changed since its pass", "tools/temper-v2/src/main.rs", started.as_str()),
+        (
+            "the check itself changed since its pass",
+            "checks/49-reads",
+            check_edited.as_str(),
+        ),
+        (
+            "how a check is started changed since its pass",
+            "tools/temper-v2/src/main.rs",
+            started.as_str(),
+        ),
     ];
     for (what, path, text) in since {
         cases.back_to(&base)?;
@@ -1201,7 +1223,11 @@ fn answer_cases() -> Result<(usize, Vec<String>)> {
         cases.expect_check(what, "49-reads", false, true)?;
     }
     for (what, path, text) in [
-        ("what the scenarios are built from changed since a pass", CODE_FILE, EDITED),
+        (
+            "what the scenarios are built from changed since a pass",
+            CODE_FILE,
+            EDITED,
+        ),
         ("checks/60-dst changed since a pass", "checks/60-dst", WORDS),
     ] {
         cases.back_to(&base)?;
@@ -1712,7 +1738,8 @@ impl History {
     }
 
     fn counts(&self, name: &str) -> bool {
-        self.answer(name).is_some_and(|(at, ok)| ok && !self.stale_since(name, at))
+        let answer = self.answer(name);
+        answer.is_some_and(|(at, ok)| ok && !self.stale_since(name, at))
     }
 
     /// Whether what this check reads, as `check --touched-by` judges it at the tip, changed from `since` to the tip.
@@ -1728,7 +1755,8 @@ impl History {
             Ok(changed) if changed.is_empty() => false,
             Ok(changed) => {
                 let inputs = kept::inputs(&self.root, tip, name, &self.root.join("checks").join(name));
-                stale_by(name, &inputs, &changed, starts_otherwise(&self.root, since, tip, &changed))
+                let everything = starts_otherwise(&self.root, since, tip, &changed);
+                stale_by(name, &inputs, &changed, everything)
             }
             Err(_) => true,
         };
@@ -1741,7 +1769,10 @@ impl History {
         let answer = self.answer(&decl.check);
         let ran = answer.is_some_and(|(_, ok)| ok);
         let stale = answer.is_some_and(|(at, _)| self.stale_since(&decl.check, at));
-        let last_pass = self.line.iter().find(|c| self.records.get(*c).is_some_and(|rs| rs.iter().any(passed)));
+        let last_pass = self
+            .line
+            .iter()
+            .find(|c| self.records.get(*c).is_some_and(|rs| rs.iter().any(passed)));
         Covering {
             name: decl.check.clone(),
             invariant: None,
