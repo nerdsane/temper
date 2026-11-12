@@ -54,7 +54,7 @@ tree on workspace-temper-v2-4, 12 November 2026, never committed, the walk run w
 
 | Changed in the code | Where | What the walk printed |
 |---|---|---|
-| The node asks the control actor for its pointer, not its grants (`ControlRequest::Pointer` for `ControlRequest::Grants`) | `AdoptedGrants::ask`, `crates/temper-kernel/src/grants.rs` | `lost-tail seed 1: node 0's read 0 came back as Ok(Pointer { bundle: "00…01", position: 0 })` |
+| The node asks the control actor for its pointer, not its grants (`ControlRequest::Pointer` for `ControlRequest::Grants`) | `AdoptedGrants::ask`, `crates/temper-kernel/src/grants.rs` | `lost-tail seed 1: node 0's read 0 came back as Ok(Pointer { bundle: "0000000000000000000000000000000000000000000000000000000000000001", position: 0 })` |
 | The node keeps what it first heard (`if held.is_some() { return false; }` for the position test) | `AdoptedGrants::heard`, `crates/temper-kernel/src/grants.rs` | `lost-tail seed 1: node 0 is at 3 in the model and has adopted 2 of the machine's` |
 
 That run's line, rerun at `6ed4aadad` itself (not carried forward): 102,705 steps, 31,600 rows landed, 10,936 refusals, 16,456
