@@ -1273,7 +1273,8 @@ impl<'a> Asks<'a> for OnSortedTerms<'a> {
     }
 }
 
-fn kind_of(rule: &Rule) -> RuleKind {
+/// Whether a rule is a safety rule or a liveness one, by its form: the one reading admission and the questions share.
+pub fn kind_of(rule: &Rule) -> RuleKind {
     match rule.form {
         RuleForm::Liveness { .. } => RuleKind::Liveness,
         RuleForm::SingleRecord { .. }
