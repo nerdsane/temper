@@ -832,7 +832,7 @@ This record starts from what was written down by 9 November, so some details are
   - the shell's ask before a request (`asks_before_a_request`) asks an app the node was started with only through `FollowedGrants::next_ask`. That asks only once a machine has needed the grants, so never once the start's ask has adopted them first.
 - **Where:** our code:
   - `asks_before_a_request` and `asks_on_a_commit` in `crates/temper-host/src/program.rs`;
-  - `FollowedGrants` in `crates/temper-kernel/src/grants.rs`.
+  - `FollowedGrants` in `crates/temper-kernel/src/grants.rs` (since grants-out, in `crates/temper-host/src/grants.rs`).
 
   serve runs the same two functions: `Shell::answer` on each request thread, and `hear_grants` on its commit thread.
 - **Fixed:** this push, for a caller's requests on an app the node was started with.
@@ -881,7 +881,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** 22f0ff444. The code is older: decision 178 named the window, and `FollowedGrants::next_ask` has always asked only once a machine had needed the grants.
 - **Found by:** (a) DST, with the faults it needed. The mechanism needs no fault, but the evidence does: with the scenario's fault list emptied (a scratch never pushed), barb's read comes at about 5 s on every seed from 0 to 19. That is inside the 10 s window, so those runs show nothing against SPEC. On seeds 1 and 9 the seed's faults let more than 10 s pass between a grant and the read. This is open case 5 of finding 179.
 - **Wrong:** under S-POLICY-04 (SPEC 0.3, decision 178), a node that doesn't hold the app's control actor may decide a caller's request under the grants it last heard for at most 10 s, "since it asks that control actor again before deciding one once 10 s have passed since it last asked". The shell's ask before a request asked such a node's app only through `FollowedGrants::next_ask`. That asks only once a machine has needed the grants (`needed()`), and a machine needs them only when nothing has been adopted yet. The start's ask adopts first, so such a node decided under its start's grants for its whole life.
-- **Where:** our code: `FollowedGrants::before_a_request` in `crates/temper-kernel/src/grants.rs`, which `asks_before_a_request` in `crates/temper-host/src/program.rs` runs, as serve's `Shell::answer` and the simulator's shell do.
+- **Where:** our code: `FollowedGrants::before_a_request` in `crates/temper-kernel/src/grants.rs` (since grants-out, in `crates/temper-host/src/grants.rs`), which `asks_before_a_request` in `crates/temper-host/src/program.rs` runs, as serve's `Shell::answer` and the simulator's shell do.
 - **Fixed, in part:** this push. Before a caller's request, a node asks the control actor of each app it was started with and hasn't confirmed a commit of, once `GRANTS_ASK_AGAIN` (10 s) has passed since its shell last asked, whether or not a machine has needed the grants. `next_ask`, which only the simulator's timed grants turn calls (serve has none), keeps its gate. At the fix, on seeds 0 to 19 of the same scenario, against main:
   - seeds 1, 9 and 17, red at main, pass;
   - seeds 0, 2, 3, 6, 7, 8, 10, 11 and 12 pass at both;

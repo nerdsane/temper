@@ -288,7 +288,8 @@ pub struct ServedMachine {
     /// How its node keeps this actor's overdue timers to a pace.
     overdue: Option<OverduePace>,
     /// Its start is under way, which asks `can_serve` first: its wait for its app's grants, not its following of the
-    /// pointer, marks that it wants them, once the row that names it to its node is written (`hears_its_grants`).
+    /// pointer, marks that it wants them, once the row that names it to its node is written (`hears_its_grants`). The
+    /// first look takes it, and the start's end (`recovered`) does if no look came.
     starting: bool,
 }
 
@@ -515,6 +516,8 @@ impl ActorMachine for ServedMachine {
     }
 
     fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), NotRecovered> {
+        // Its start ends here, so a start that never looked for its grants leaves none of its runs' marks held back.
+        self.starting = false;
         // Its control actor stands as this too, since what an app stands as is what that actor's start came to.
         if self.unreadable.is_some() {
             return Err(StartFailure::MalformedBundle.into());
