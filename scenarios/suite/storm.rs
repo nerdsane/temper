@@ -861,9 +861,11 @@ impl Run {
     /// Whether an app is installed through the front for a caller to ask of (the run scope's counter is held, not
     /// installed).
     fn installed(&self) -> bool {
-        self.places
-            .iter()
-            .any(|tenant| [tenant.counter, tenant.relay, tenant.pager].into_iter().any(through_the_front))
+        self.places.iter().any(|tenant| {
+            [tenant.counter, tenant.relay, tenant.pager]
+                .into_iter()
+                .any(through_the_front)
+        })
     }
 
     /// Whether a counter is installed through the front.

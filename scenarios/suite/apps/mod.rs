@@ -70,7 +70,11 @@ pub fn relay() -> Result<Loaded, String> {
 
 /// The pager and its module's source, one bundle, through the real generator and the one loader.
 pub fn pager() -> Result<Loaded, String> {
-    loaded(("pager.qnt", PAGER), &[("pager.rs", PAGER_SOURCE)], (PAGER_VERDICT, &[("pager", PAGER_ARTEFACT)]))
+    loaded(
+        ("pager.qnt", PAGER),
+        &[("pager.rs", PAGER_SOURCE)],
+        (PAGER_VERDICT, &[("pager", PAGER_ARTEFACT)]),
+    )
 }
 
 /// An app's text and its modules' sources, one bundle as its author proposes it, through the real generator and the one
@@ -218,7 +222,10 @@ pub fn modules_named(at: &str, app: &ScopeHandle<AppScope>, bundle: &str) -> Opt
 /// there, as temper-serve's program reads one, or nothing.
 pub fn beside(at: &str, app: &ScopeHandle<AppScope>, beside: &BesideABundle) -> Option<Vec<u8>> {
     let files = journaled(at, &app.app_key_prefix(), &beside.bundle);
-    files.into_iter().find(|(name, _)| *name == beside.file).map(|(_, text)| text.into_bytes())
+    files
+        .into_iter()
+        .find(|(name, _)| *name == beside.file)
+        .map(|(_, text)| text.into_bytes())
 }
 
 /// An app's place: the tenant and the app it is, as a node's runtime names scope its actors.
