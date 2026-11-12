@@ -1808,8 +1808,14 @@ impl Run {
         let (set, record) = match one {
             Some(one) if self.reads_draw.choose(ONE_IN) != 0 => one,
             _ => {
-                let set = sets.get(self.reads_draw.choose(sets.len().max(1))).copied().unwrap_or(COUNTER_SET);
-                (set.to_owned(), format!("r{}", self.reads_draw.choose(self.swarm.records.max(1))))
+                let set = sets
+                    .get(self.reads_draw.choose(sets.len().max(1)))
+                    .copied()
+                    .unwrap_or(COUNTER_SET);
+                (
+                    set.to_owned(),
+                    format!("r{}", self.reads_draw.choose(self.swarm.records.max(1))),
+                )
             }
         };
         let route = self.reads_draw.choose(READ_ROUTES);
