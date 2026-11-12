@@ -16,7 +16,8 @@
 //!   lag, and a take may have come between. A write breaks it only if the table refuses it under every one, and a
 //!   refusal only if the table permits it under every one. So a write by a caller no grant the client asked for gave
 //!   the role breaks it, and a refusal of a move only a role permits is never judged here: whether a grant reached the
-//!   node in time is S-POLICY-04's, which inv_grants holds.
+//!   node in time is S-POLICY-04's, which inv_grants holds for the moves its client heard. An agent's roles are its
+//!   person's (decision 134), which this file doesn't work out, so an agent may have held any role.
 //! - The record's state: a commit's, the record as the log's commits before it left it. A refusal a client heard
 //!   doesn't say how far the log had come (Sesh, decision 99), so its record may have stood in any state from the log
 //!   as the last look before its ask saw it to the log as served now, and it is judged under each.
@@ -1228,8 +1229,9 @@ fn states_since(
 /// log: at most every role a grant the client asked for gave this caller, whether or not its answer came back, and at
 /// least none, since a node decides under the grants it has adopted, which S-POLICY-04 lets lag the control log, and a
 /// take may have come between. A role no grant the client asked for gave this caller, it can't have held, since a role
-/// comes only from a grant (S-POLICY-03). A caller who is an agent acting for a person isn't read: the storm sends
-/// none, so it may have held any role the table names.
+/// comes only from a grant (S-POLICY-03). A caller who is an agent acting for a person holds its person's roles
+/// (decision 134), which this file doesn't work out, so it may have held any role the table names: no write of an
+/// agent's breaks it here, a gap the storm's agents (one caller in four, an agent or no one) leave open.
 fn roles_seen(seen: &dyn Sees, actor: &str, who: &Principal, table: &Table) -> Result<Vec<BTreeSet<String>>, String> {
     if who.kind() == CallerKind::AgentForPerson {
         return Ok(vec![BTreeSet::new(), table.roles()]);
