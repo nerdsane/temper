@@ -128,7 +128,7 @@ impl Rows {
 /// core crate holds no lock, so the place is the program's, and all it does is hold what it is told, and wake each start
 /// that waits once it adopts any, as `temper_host::grants` does.
 #[derive(Clone, Debug, Default)]
-struct GrantsHere(Arc<Mutex<(Option<AdoptedGrants>, bool, Vec<Waker>)>>);
+struct GrantsHere(Arc<Mutex<(Option<AdoptedGrants>, bool, Vec<(String, Waker)>)>>);
 
 impl HeldGrants for GrantsHere {
     fn again(&self) -> Box<dyn HeldGrants> {
@@ -145,7 +145,7 @@ impl HeldGrants for GrantsHere {
             }
             Err(_) => Vec::new(),
         };
-        starts.into_iter().for_each(Waker::wake);
+        starts.into_iter().for_each(|(_, waker)| waker.wake());
     }
     fn need(&self) {
         if let Ok(mut held) = self.0.lock() {
@@ -155,19 +155,24 @@ impl HeldGrants for GrantsHere {
     fn needed(&self) -> bool {
         self.0.lock().is_ok_and(|held| held.1)
     }
-    fn wake_when_adopted(&self, waker: &Waker) -> bool {
+    fn wake_when_adopted(&self, start: &str, waker: &Waker) -> bool {
         let Ok(mut held) = self.0.lock() else {
             return false;
         };
-        let new = !held.2.iter().any(|one| one.will_wake(waker));
-        if new {
-            held.2.push(waker.clone());
+        match held.2.iter_mut().find(|(one, _)| one == start) {
+            Some((_, kept)) => {
+                kept.clone_from(waker);
+                false
+            }
+            None => {
+                held.2.push((start.to_owned(), waker.clone()));
+                true
+            }
         }
-        new
     }
-    fn stop_waking(&self, waker: &Waker) {
+    fn stop_waking(&self, start: &str) {
         if let Ok(mut held) = self.0.lock() {
-            held.2.retain(|one| !one.will_wake(waker));
+            held.2.retain(|(one, _)| one != start);
         }
     }
 }

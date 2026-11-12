@@ -98,7 +98,7 @@ impl Txn for Rows {
 struct GrantsHere {
     adopted: Arc<Mutex<Option<AdoptedGrants>>>,
     needed: Arc<AtomicBool>,
-    starts: Arc<Mutex<Vec<Waker>>>,
+    starts: Arc<Mutex<Vec<(String, Waker)>>>,
 }
 
 impl HeldGrants for GrantsHere {
@@ -111,7 +111,7 @@ impl HeldGrants for GrantsHere {
     fn adopt(&self, grants: AdoptedGrants) {
         *self.adopted.lock().unwrap_or_else(PoisonError::into_inner) = Some(grants);
         let starts = std::mem::take(&mut *self.starts.lock().unwrap_or_else(PoisonError::into_inner));
-        starts.into_iter().for_each(Waker::wake);
+        starts.into_iter().for_each(|(_, waker)| waker.wake());
     }
     fn need(&self) {
         self.needed.store(true, Ordering::Relaxed);
@@ -119,16 +119,21 @@ impl HeldGrants for GrantsHere {
     fn needed(&self) -> bool {
         self.needed.load(Ordering::Relaxed)
     }
-    fn wake_when_adopted(&self, waker: &Waker) -> bool {
+    fn wake_when_adopted(&self, start: &str, waker: &Waker) -> bool {
         let mut starts = self.starts.lock().unwrap_or_else(PoisonError::into_inner);
-        let new = !starts.iter().any(|one| one.will_wake(waker));
-        if new {
-            starts.push(waker.clone());
+        match starts.iter_mut().find(|(one, _)| one == start) {
+            Some((_, kept)) => {
+                kept.clone_from(waker);
+                false
+            }
+            None => {
+                starts.push((start.to_owned(), waker.clone()));
+                true
+            }
         }
-        new
     }
-    fn stop_waking(&self, waker: &Waker) {
-        self.starts.lock().unwrap_or_else(PoisonError::into_inner).retain(|one| !one.will_wake(waker));
+    fn stop_waking(&self, start: &str) {
+        self.starts.lock().unwrap_or_else(PoisonError::into_inner).retain(|(one, _)| one != start);
     }
 }
 

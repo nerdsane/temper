@@ -372,11 +372,15 @@ impl ActorMachine for ServedMachine {
         let Some(grants) = self.grants.as_ref().filter(|_| !is_control_actor(txn.running())) else {
             return true;
         };
+        let Some(RunningScope::Actor(start)) = txn.running() else {
+            return true;
+        };
+        let start = start.runtime_name();
         if grants.adopted().is_some() {
             return true;
         }
         txn.tell_node(NodeRow::WaitsForGrants, &[]);
-        let first_look = grants.wake_when_adopted(waiting);
+        let first_look = grants.wake_when_adopted(&start, waiting);
         if grants.adopted().is_some() {
             return true;
         }
@@ -386,9 +390,9 @@ impl ActorMachine for ServedMachine {
         false
     }
 
-    fn stops_waiting_for_grants(&mut self, waiting: &core::task::Waker) {
-        if let Some(grants) = &self.grants {
-            grants.stop_waking(waiting);
+    fn stops_waiting_for_grants(&mut self, txn: &mut impl OnNode) {
+        if let (Some(grants), Some(RunningScope::Actor(start))) = (&self.grants, txn.running()) {
+            grants.stop_waking(&start.runtime_name());
         }
     }
 

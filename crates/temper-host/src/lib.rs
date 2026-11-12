@@ -8,7 +8,7 @@ pub mod scope;
 
 use core::future::Future;
 use core::pin::Pin;
-use core::task::{Context, Poll, Waker};
+use core::task::{Context, Poll};
 
 use temper_ir::limits::{OVERDUE_FROM, OVERDUE_RATE_SPAN};
 use temper_kernel::{ActorMachine, DueTimer, MachineError, NodeRow, OnNode, Row, Txn};
@@ -236,11 +236,12 @@ impl<M: ActorMachine> Future for UntilItCanServe<'_, '_, M> {
 /// grants, which whatever adopts them wakes it for (S-POLICY-04, S-CLUSTER-03), so a request handed on to this holder from
 /// another node's door waits for them as one that came in here does. The row that names it to its node stands only while
 /// it waits: it takes it off once it goes on, and when it is dropped, as at the runtime's limit on a hook or when the
-/// actor is fenced or let go, so no row outlives its start; and a start dropped takes its waker out of its app's place.
+/// actor is fenced or let go, so no row outlives its start; and a start dropped takes itself, and only itself, out of
+/// its app's place.
 struct UntilItHearsItsGrants<'w, 'c, M: ActorMachine> {
     machine: &'w mut M,
     txn: &'w mut HandlerTxn<'c>,
-    waiting: Option<Waker>,
+    waited: bool,
 }
 
 impl<M: ActorMachine> UntilItHearsItsGrants<'_, '_, M> {
@@ -268,15 +269,15 @@ impl<M: ActorMachine> Future for UntilItHearsItsGrants<'_, '_, M> {
             this.takes_its_row_off();
             return Poll::Ready(());
         }
-        this.waiting = Some(waiting.waker().clone());
+        this.waited = true;
         Poll::Pending
     }
 }
 
 impl<M: ActorMachine> Drop for UntilItHearsItsGrants<'_, '_, M> {
     fn drop(&mut self) {
-        if let Some(waiting) = self.waiting.take() {
-            self.machine.stops_waiting_for_grants(&waiting);
+        if self.waited {
+            self.machine.stops_waiting_for_grants(&mut *self.txn);
         }
         self.takes_its_row_off();
     }
@@ -396,7 +397,7 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
         UntilItHearsItsGrants {
             machine: &mut machine,
             txn: &mut txn,
-            waiting: None,
+            waited: false,
         }
         .await;
         if let Ok(running) = &txn.scope {
