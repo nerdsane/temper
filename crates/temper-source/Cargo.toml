@@ -12,8 +12,8 @@ path = "src/bin/temper-source.rs"
 
 [dependencies]
 temper-api = { path = "../temper-api" }
-temper-check = { path = "../temper-check" }
 temper-io = { path = "../temper-io" }
+temper-ir = { path = "../temper-ir" }
 
 [lints]
 workspace = true

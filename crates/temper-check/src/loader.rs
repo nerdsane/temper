@@ -2,6 +2,7 @@ use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+pub use temper_ir::bundle::BundleFile;
 use temper_ir::kinds::App;
 pub use temper_quint::TemplateUse;
 use temper_quint::{Refusal, read_spec, write_generated};
@@ -20,12 +21,6 @@ pub fn is_the_parent(path: &str) -> bool {
 
 pub fn of_the_replaced(path: &str) -> Option<&str> {
     path.strip_prefix(REPLACED)
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BundleFile {
-    pub path: String,
-    pub text: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

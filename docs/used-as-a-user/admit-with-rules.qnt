@@ -41,7 +41,12 @@ module shows {
   import temper.* from "./temper"
   import show_record as show_record
 
+  pure val roles: List[str] = ["owner"]
   pure val statements: List[Statement] = [
+    { decide: Permit, who: HasRole("owner"), what: ChangesOfApp(AppPropose), when: Always },
+    { decide: Permit, who: HasRole("owner"), what: ChangesOfApp(AppDeploy), when: Always },
+    { decide: Permit, who: HasRole("owner"), what: ChangesOfApp(AppGiveGrant), when: Always },
+    { decide: Permit, who: HasRole("owner"), what: ChangesOfApp(AppTakeGrant), when: Always },
     { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Show", moves: ["open", "sell", "close_sales", "cancel"] }), when: Always },
     { decide: Permit, who: CallerPerson, what: ReadsOf({ record: "Show", fields: AllFields }), when: Always },
   ]

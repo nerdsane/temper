@@ -3588,8 +3588,8 @@ name = "temper-source"
 version = "0.1.0"
 dependencies = [
  "temper-api",
- "temper-check",
  "temper-io",
+ "temper-ir",
 ]
 
 [[package]]

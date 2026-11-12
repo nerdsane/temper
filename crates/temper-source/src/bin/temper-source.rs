@@ -1,13 +1,13 @@
 use temper_api::source::{AppSource, NotResolved, PinnedRef, Resolved, SourceRef};
-use temper_check::gate::bundle_of_files;
-use temper_check::loader::BundleFile;
-use temper_io::{ExitCode, FinishedBytes, arguments, find_on_path, run_for_bytes, say, write_text};
+use temper_io::{ExitCode, FinishedBytes, arguments, find_on_path, run_for_bytes, say};
+use temper_ir::bundle::{BundleFile, bundle_of_files};
+use temper_ir::hash::hex_of;
 
 const KIND: &str = "git";
 const PROGRAM: &str = "git";
 const PROMISOR: &str = "^(extensions\\.partialclone|remote\\..*\\.promisor)$";
-const USAGE: &str =
-    "usage: temper-source <git directory> <branch, tag or commit> <the bundle's directory in it> <file to write>";
+const USAGE: &str = "usage: temper-source <git directory> <branch, tag or commit> <the bundle's directory in it>: it \
+                     says what it pinned, the hash it claims, and the bundle's bytes in hex";
 
 struct GitDirectory {
     git: String,
@@ -110,7 +110,7 @@ impl AppSource for GitDirectory {
 
 fn main() -> ExitCode {
     let args = arguments();
-    let [locator, version, path, out] = args.as_slice() else {
+    let [locator, version, path] = args.as_slice() else {
         say(&format!("source: {USAGE}"));
         return ExitCode::from(2);
     };
@@ -130,18 +130,12 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let written = core::str::from_utf8(&resolved.bundle)
-        .map_err(|_| String::from("the bundle's bytes are not text"))
-        .and_then(|text| write_text(out, text).map_err(|failure| format!("{} ({})", failure.doing, failure.kind)));
-    if let Err(why) = written {
-        say(&format!("source: did not write {out}: {why}"));
-        return ExitCode::from(2);
-    }
     let pinned = &resolved.pinned;
     say(&format!(
         "source: pinned {} {} {} {}",
         pinned.kind, pinned.locator, pinned.path, pinned.id
     ));
     say(&format!("source: claimed {}", resolved.claimed));
+    say(&format!("source: bundle {}", hex_of(&resolved.bundle)));
     ExitCode::SUCCESS
 }
