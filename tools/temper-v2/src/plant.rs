@@ -587,7 +587,8 @@ fn line_cases() -> (usize, Vec<String>) {
             "missed",
         ),
     ];
-    let diff = |body: &str| format!("diff --git a/x.rs b/x.rs\n--- a/x.rs\n+++ b/x.rs\n@@ -1 +1,2 @@\n fn f() {{}}\n{body}\n");
+    let diff =
+        |body: &str| format!("diff --git a/x.rs b/x.rs\n--- a/x.rs\n+++ b/x.rs\n@@ -1 +1,2 @@\n fn f() {{}}\n{body}\n");
     let added = diff("+ignore!(Tracked::assume_new());");
     let echoed = diff("+// a Verus trust escape here");
     let plus_plus = diff("+++ a Verus trust escape here");
@@ -596,15 +597,64 @@ fn line_cases() -> (usize, Vec<String>) {
     let in_path = added.replace("x.rs", "Verus trust escape.rs");
     let one_holder = Some("one_holder_at_a_position");
     let fit_cases: [FitCase<'_>; 9] = [
-        ("its line is said only with the plant", line, None, "", added.as_str(), false),
-        ("its line is only in the plant's why", line, None, "", in_why.as_str(), false),
-        ("its check says its line without the plant too", line, None, its_own, added.as_str(), true),
+        (
+            "its line is said only with the plant",
+            line,
+            None,
+            "",
+            added.as_str(),
+            false,
+        ),
+        (
+            "its line is only in the plant's why",
+            line,
+            None,
+            "",
+            in_why.as_str(),
+            false,
+        ),
+        (
+            "its check says its line without the plant too",
+            line,
+            None,
+            its_own,
+            added.as_str(),
+            true,
+        ),
         ("its line is text the patch adds", line, None, "", echoed.as_str(), true),
-        ("its line is in an added line that starts ++", line, None, "", plus_plus.as_str(), true),
-        ("its line is in what the patch takes out", line, None, "", taken_out.as_str(), true),
-        ("its line is in a path the patch names", line, None, "", in_path.as_str(), true),
+        (
+            "its line is in an added line that starts ++",
+            line,
+            None,
+            "",
+            plus_plus.as_str(),
+            true,
+        ),
+        (
+            "its line is in what the patch takes out",
+            line,
+            None,
+            "",
+            taken_out.as_str(),
+            true,
+        ),
+        (
+            "its line is in a path the patch names",
+            line,
+            None,
+            "",
+            in_path.as_str(),
+            true,
+        ),
         ("its header line `line:` is empty", "", None, "", added.as_str(), true),
-        ("it names an invariant and a line", line, one_holder, "", added.as_str(), true),
+        (
+            "it names an invariant and a line",
+            line,
+            one_holder,
+            "",
+            added.as_str(),
+            true,
+        ),
     ];
     let mut broken = vec![];
     for (what, check, scenario, line, code, text, want) in judged_cases {
