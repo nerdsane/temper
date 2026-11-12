@@ -402,7 +402,11 @@ fn taken_up(now_ms: u64, heard: &Heard, all: &[Heard], steady: &Steady) -> Resul
     let first = if replayed {
         let under_it =
             |one: &&Heard| one.actor == heard.actor && one.the_move().is_some_and(|asked| asked.key == request.key);
-        let earliest = all.iter().filter(under_it).map(|one| (one.id, one.sent_at)).min_by_key(|(_, sent)| *sent);
+        let earliest = all
+            .iter()
+            .filter(under_it)
+            .map(|one| (one.id, one.sent_at))
+            .min_by_key(|(_, sent)| *sent);
         earliest.filter(|(_, sent)| *sent < own.1).unwrap_or(own)
     } else {
         own

@@ -317,7 +317,9 @@ pub fn after_the_storm(run: &Run) -> Result<(), Failure> {
     };
     let sim = &run.sim;
     let judged = Audit::default()
-        .look((&run.judge.heard, &run.judge.told_nothing), |actor| sim.rebuilt_rows(actor))
+        .look((&run.judge.heard, &run.judge.told_nothing), |actor| {
+            sim.rebuilt_rows(actor)
+        })
         .map_err(fails)?;
     if judged.receipts == 0 {
         return Err(fails(format!(

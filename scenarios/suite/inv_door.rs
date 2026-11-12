@@ -63,9 +63,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
-use super::invariant::{
-    Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId, decoded_row, plain_move,
-};
+use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId, decoded_row, plain_move};
 
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::Action;
@@ -353,7 +351,9 @@ impl DoorHolds {
                         .filter(|ask| ask.sent_at < ended)
                         .filter_map(|ask| ask.key.as_ref())
                         .collect();
-                    let after = every_ask().filter(|ask| ask.sent_at > ended).filter_map(|ask| ask.key.as_ref());
+                    let after = every_ask()
+                        .filter(|ask| ask.sent_at > ended)
+                        .filter_map(|ask| ask.key.as_ref());
                     after.filter(|key| !asked_before.contains(key)).cloned().collect()
                 });
                 Some((request.clone(), asked_after))
@@ -586,17 +586,21 @@ pub(super) fn heard_committed(
     ended_by: &BTreeMap<u64, u64>,
 ) -> usize {
     // Each ask whose end was heard before this one was sent, and the time of the look that first saw it end.
-    let before = heard.iter().filter(|one| one.ended_at.is_some_and(|ended| ended < sent_at));
-    let committed = before.filter_map(|one| Some((one, *ended_by.get(&one.id)?))).filter_map(|(one, ended)| {
-        let Some(Event::Answered { reply, .. }) = &one.ended else {
-            return None;
-        };
-        let ControlReply::Committed { position } = ControlReply::from_bytes(reply).ok()? else {
-            return None;
-        };
-        let long_before = window.is_none_or(|window| sent_after.saturating_sub(ended) > window);
-        (one.actor == control && long_before).then_some(position)
-    });
+    let before = heard
+        .iter()
+        .filter(|one| one.ended_at.is_some_and(|ended| ended < sent_at));
+    let committed = before
+        .filter_map(|one| Some((one, *ended_by.get(&one.id)?)))
+        .filter_map(|(one, ended)| {
+            let Some(Event::Answered { reply, .. }) = &one.ended else {
+                return None;
+            };
+            let ControlReply::Committed { position } = ControlReply::from_bytes(reply).ok()? else {
+                return None;
+            };
+            let long_before = window.is_none_or(|window| sent_after.saturating_sub(ended) > window);
+            (one.actor == control && long_before).then_some(position)
+        });
     committed.max().map_or(0, |position| {
         usize::try_from(position).unwrap_or(usize::MAX).saturating_add(1)
     })
