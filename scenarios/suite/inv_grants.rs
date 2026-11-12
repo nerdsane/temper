@@ -52,10 +52,10 @@
 //! loaded, no look having seen when it was sent, a request of which production's `move_of` makes no move, a write in a
 //! form this file doesn't judge (a move under an If-Match or pinned to a bundle, or one with claims granted; a move
 //! asked of its record's set, as a node's shell asks one, is judged as the move it asks, `Heard::the_move`), or a
-//! control actor's request sent to an actor that is no app's control actor. One more breaks though it can be right: an actor's log holding a record
-//! other than the move's own, as an entity group's children share their parent's actor (a guard's read of another
-//! record is the kernel's own, as for inv_door); the storm's apps make none, and an app with child records joins the
-//! storm only with a way to judge them here. The classes it leaves out, and why:
+//! control actor's request sent to an actor that is no app's control actor. One more breaks though it can be right: an
+//! actor's log holding a record other than the move's own, as an entity group's children share their parent's actor (a
+//! guard's read of another record is the kernel's own, as for inv_door); the storm's apps make none, and an app with
+//! child records joins the storm only with a way to judge them here. The classes it leaves out, and why:
 //! - an ask with no answer: nothing was heard of a decision, so there is nothing to hold to the door;
 //! - a move that stopped before its key was looked up (`BeforeItsKey`: its node hadn't heard its app's grants, held no
 //!   bundle, or couldn't read the log; DST-FINDINGS 185): it decided nothing;

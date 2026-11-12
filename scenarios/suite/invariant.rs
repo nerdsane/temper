@@ -149,11 +149,11 @@ impl Heard {
     }
 }
 
-/// The caller's move a body asks, where its form adds nothing to that move's decision: the move as it came, one a node's
-/// shell asked of its record's set (S-COMMIT-04: a move through the front goes so), or either under a `Conditional` that
-/// names no If-Match and pins no bundle, as the shell sends a move its caller set no condition on. A move under a
-/// condition, or with its claims granted, is `None`, as is what is no move: an invariant that judges a move by its plain
-/// form judges these by no plain form, so it says so, never takes them as plain.
+/// The caller's move a body asks, where its form adds nothing to that move's decision: the move as it came, one a
+/// node's shell asked of its record's set (S-COMMIT-04: a move through the front goes so), or either under a
+/// `Conditional` that names no If-Match and pins no bundle, as the shell sends a move its caller set no condition on. A
+/// move under a condition, or with its claims granted, is `None`, as is what is no move: an invariant that judges a
+/// move by its plain form judges these by no plain form, so it says so, never takes them as plain.
 #[must_use]
 pub fn plain_move(body: &[u8]) -> Option<MoveRequest> {
     if let Ok(asked) = MoveRequest::from_bytes(body) {
