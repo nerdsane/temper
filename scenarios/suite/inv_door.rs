@@ -63,7 +63,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
-use super::invariant::{Broken, Heard, HeardSoFar, Invariant, Observed, Sees, Snapshot, SpecId, decoded_row};
+use super::invariant::{
+    Broken, Heard, HeardSoFar, Invariant, Observed, Sees, Snapshot, SpecId, decoded_row, plain_move,
+};
 
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::Action;
@@ -437,8 +439,8 @@ impl Decoded {
 }
 
 /// One ask the client made, read once: the key it was sent under, if it is a move or a control request that commits
-/// under one; the move it asks, if it is one; and the position its answer was a receipt at, applied there or a repeat of
-/// it, if it was one.
+/// under one; the move it asks, in a form whose decision is the move's own (`Heard::the_move`); and the position its
+/// answer was a receipt at, applied there or a repeat of it, if it was one.
 #[derive(Debug)]
 struct AskRead {
     key: Option<String>,
@@ -450,7 +452,7 @@ impl AskRead {
     fn of(heard: &Heard) -> Self {
         Self {
             key: key_of(&heard.body),
-            request: MoveRequest::from_bytes(&heard.body).ok(),
+            request: heard.the_move(),
             receipt: receipt_at(heard),
         }
     }
@@ -469,7 +471,7 @@ fn receipt_at(heard: &Heard) -> Option<u64> {
 
 /// The key a client's ask was sent under, if it is a move or a control request that commits under one.
 fn key_of(body: &[u8]) -> Option<String> {
-    if let Ok(request) = MoveRequest::from_bytes(body) {
+    if let Some(request) = plain_move(body) {
         return Some(request.key);
     }
     match ControlRequest::from_bytes(body).ok()? {
