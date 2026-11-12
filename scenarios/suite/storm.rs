@@ -11,7 +11,6 @@
 //! invariant (`invariant::every`) is checked after every transition of the run,
 //! whatever took it.
 use temper_ir::kinds::App;
-use temper_ir::limits::POINTER_TURN_EVERY;
 use temper_kernel::commit::MoveReply;
 use temper_kernel::platform::PlatformMachine;
 use temper_sim::{BundleStore, Event, Failure, Options, Request, Scenario, Schedule, Sim, Step, World};
@@ -456,14 +455,9 @@ impl Run {
         let Some(answer) = heard else {
             return Ok(false);
         };
-        if !front::done(&answer) {
-            return Ok(false);
-        }
-        // A deploy answers at once with whether every node has it yet (decision 191 (o)). One that says not stays
-        // pending, and its caller lets a node's turn at its pointers pass before it sends it again under its key, as a
-        // caller who can't read its app's status waits for it.
-        if matches!(is, Install::Deploy(..)) && !front::confirmed(&answer) {
-            client::wait(&mut self.sim, &mut self.judge, POINTER_TURN_EVERY.value().0)?;
+        // A deploy answers at once with whether every node has it yet; one that says not stays pending, to be sent again
+        // under its key, as a caller that waits for it does (decision 191 (o)).
+        if !front::done(&answer) || (matches!(is, Install::Deploy(..)) && !front::confirmed(&answer)) {
             return Ok(false);
         }
         self.installs_through = self.installs_through.saturating_add(1);
