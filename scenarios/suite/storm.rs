@@ -667,7 +667,7 @@ impl Run {
         let place = self
             .places
             .iter()
-            .flat_map(|tenant| [tenant.counter, tenant.relay])
+            .flat_map(|tenant| [tenant.counter, tenant.relay, tenant.waits])
             .flatten()
             .find(|place| request.actor.starts_with(&place.actor("")));
         let Some((app, made)) = place.and_then(|place| self.front_of(place)) else {

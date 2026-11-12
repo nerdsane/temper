@@ -286,8 +286,63 @@ const RELAY: Table = Table {
     ],
 };
 
+/// The waits' moves: the five a caller asks, and the one its timer on Waiting fires as whoever moved it there.
+const WAIT_MOVES: &[&str] = &["open", "poke", "settle", "reopen", "close", "lapse"];
+/// The waits' one statement of moves, in `checks/status-timers/waits.qnt`'s module `waits` (its other is of reads).
+const WAITS_STATEMENT: &str =
+    "waits' first statement: Permit CallerPerson MovesOf Wait [open, poke, settle, reopen, close, lapse] when Always";
+
+/// The waits (`scenarios/suite/apps/waits.qnt`, checks/status-timers/waits.qnt's authored text).
+const WAITS: Table = Table {
+    name: "waits",
+    loaded: apps::waits,
+    rows: &[
+        Row {
+            who: CallerKind::Person,
+            actions: WAIT_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: WAITS_STATEMENT,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            actions: WAIT_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_AGENT,
+        },
+        Row {
+            who: CallerKind::App,
+            actions: WAIT_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_APP,
+        },
+        Row {
+            who: CallerKind::Platform,
+            actions: WAIT_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_PLATFORM,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            actions: WAIT_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_ONE,
+        },
+    ],
+    guards: &[("lapse", "A wait lapses only by its timer.")],
+};
+
 /// Every fixture bundle's table.
-const TABLES: [&Table; 2] = [&COUNTER, &RELAY];
+const TABLES: [&Table; 3] = [&COUNTER, &RELAY, &WAITS];
 
 /// A table, with the bundle the storm loads it as.
 struct Bundle {
