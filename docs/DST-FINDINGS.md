@@ -1112,7 +1112,9 @@ This record starts from what was written down by 9 November, so some details are
   - `Starting::next` in crates/temper-host/src/start.rs ends the start (`done`) whenever, after one wait, `FirstStart::next_ask` has nothing to ask. It does so even while `FirstStart` is still waiting to ask again.
   - `FirstStart::heard` in crates/temper-kernel/src/start.rs sets `ask_after_ms` on the node's wall clock (`ProgramSeam::now_ms`, the wall clock in temper-serve and in the simulator).
   - The wait runs on the monotonic clock in the simulator, and as a sleep in temper-serve (`Node::wait_ms`). So a real node whose wall clock steps back during that wait ends its start the same way.
-- **Not fixed:** the lead routes the fix to the start path's owner. The storm fails the seeds that reach it, and nothing in the storm steps around it.
+- **Fixed:** by main-green at f860f352d. `FirstStart` keeps no time now. An ask that came to nothing holds the next one until the node's own wait to ask again (`BOOT_ASK_AGAIN`, the monotonic clock in the simulator and a sleep in temper-serve) is told as passed (`NodeStarts::waited`). `Starting::next` is done only once `NodeStarts::owes_an_ask` says the start owes the log no ask, so it no longer waits one more `BOOT_ASK_AGAIN` after the log answers with its issuer. Serve and the simulator both drive this one `Starting`, and the platform-tie model drives `NodeStarts` as before, with no clock.
+  - Red: storm seed 109 at 3137156d1 (main 89b91e419 with this row), on ws-4: `POST /tenants was refused: 401 {"code":"unknown_issuer"}`, trace ffb09fa31c669ee5 (run/logs/main-green/207-seed109-red-3137156d1.log in the records).
+  - After the fix: seed 109 at f860f352d, on ws-4, has no 401. It runs to transition 117597 and fails as the suite's known class (scenarios/suite/RED.md, "Nothing installed under the seed's faults"): `160 requests, 6 through, 8 still to go (next Some(App(0, 1))), the last answered 503`, trace 072c762261670ee7 (run/logs/main-green/207-seed109-green-f860f352d.log). So seed 109 is still red, for that class's reason.
 
 # Part 2: bugs in the DST harness itself
 
