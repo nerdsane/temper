@@ -903,6 +903,18 @@ This record starts from what was written down by 9 November, so some details are
 - **Fixed:** this push. A node's program keeps, for this life, the bundle it found of each app in its store (`temper_host::modules::FoundBundles`, kept by the app's handle in `Given`, written by `table_in`). Its outside work, on a confirmed commit of an actor of an app it has no work for, reads that app's verdict's module lines and artefacts beside it (`temper_host::modules::found_app`, `artefacts_named`, `ModulesStore`), and if it has outside work, loads its modules through the seam (`NodeSeam::load_app`) and starts its work (`OutsideWork::finding_others_by`), once a life for each bundle. Serve and the simulated node both take this one path; serve's own `artefacts_named` is the shared one. GREEN-SEEDS.
 - **Still open:** a newer bundle of an app whose work has started here does not replace its doors or modules until the node's next life (NOT-WIRED).
 
+## 201. A write whose handler failed on a disk I/O error was told Failed{Store}, though the bucket holds its move applied
+
+- **Scenario:** the suite's storm, `a_storm_holds_every_invariant`, seed 11 at f09d84ed5 on `work/unikon-features-calls` (the pager installed through the front), under the audit's rule B, "a refused or failed write committed nothing": "Page-r1: the client heard storm-64 refused or failed, and the bucket holds its move applied at 0: Failed { code: Store, ... }".
+- **Found at:** f09d84ed5, by the storm's seed scan for module calls' landing.
+- **Found by:** (a) DST, with the fault it needed: a disk I/O error in a handler. Traced on a scratch build (2a0af0a3e on ws-10, prints in the storm's `Judge`, never pushed):
+  - at transition 11365, node 1's handler for Page-r1's first move failed with `Handler("disk I/O error")`, which the shell tells `Failed { code: Store }`;
+  - at 11522, a call of Page-r1 on node 3 was answered `Applied { position: 0 }`.
+  - The trace does not show whether that call was storm-64 tried again, or whether node 1's handler had written the commit before the disk failed.
+- **Wrong:** S-COMMIT-02: an operation answers "a closed typed outcome that never claims more than the kernel knows", and a refusal or failure claims nothing committed. A handler that failed may have committed, and the caller was told it failed.
+- **Where:** our code: `write_outcome` and its proved `write_is_told` in `crates/temper-kernel/src/outcome.rs`, which tell every `CallEnded::HandlerFailed` `Failed { code: Store }`, under a key or not (DST findings 125, Sesh's open question, and 189's part (b)). Finding 185's fix tells a keyed never-ran `Unknown`, and a keyed handler failure stays `Failed`. Module calls' code is not on the path seen: the handler that failed is the move's own, and the pager makes the path reachable.
+- **Fixed:** open, Sesh's question (run/held-for-sesh.md, 12 November). The recommendation is that a handler's failure under a key be told `Unknown`, as a keyed never-ran is.
+
 ## 185. A write under its caller's key whose try never ran, or stopped before its key was looked up, was answered failed, though an earlier try under its key had committed
 
 - **Scenario:** the suite's storm, `a_storm_holds_every_invariant`, under the suite's audit (scenarios/suite/audit.rs, rule B: "a refused or failed write committed nothing").
