@@ -374,12 +374,10 @@ impl Real {
 
     /// The node asks the control actor what its log holds of the grants, and adopts the answer, as its program does.
     fn adopt(&mut self) -> Result<(), MachineError> {
-        let asked = ControlRequest::Grants.to_bytes()?;
+        let asked = AdoptedGrants::ask().ok_or_else(|| MachineError("no ask of the grants".into()))?;
         let mut seen = self.control_rows.clone();
         let reply = answer(&mut self.control, &self.given, &asked, &mut seen)?;
-        if let Some(newer) = AdoptedGrants::heard(Some(&reply), self.given.adopted.as_ref()) {
-            self.given.adopted = Some(newer);
-        }
+        AdoptedGrants::heard(Some(&reply), &mut self.given.adopted);
         Ok(())
     }
 

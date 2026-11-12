@@ -222,25 +222,12 @@ fn control_name() -> String {
 }
 
 /// One node of the model's: what it has adopted of the app's grants, which it keeps as a node's program does (`temper-serve`
-/// and the simulator each keep theirs in `temper_host::grants`; the kernel keeps none), and each read on its way back.
+/// and the simulator each keep theirs in `temper_host::grants`; the kernel keeps none), and each read on its way back. It
+/// asks and adopts by the kernel's own functions, `AdoptedGrants::ask` and `AdoptedGrants::heard`, which the node's program
+/// calls too, so the walk runs no copy of either.
 struct Node {
     adopted: Option<AdoptedGrants>,
     reads: [Option<Vec<u8>>; 2],
-}
-
-impl Node {
-    /// What a node's program asks the control actor of the grants (`temper_host::grants::FollowedGrants::ask`).
-    fn ask() -> Option<Vec<u8>> {
-        ControlRequest::Grants.to_bytes().ok()
-    }
-
-    /// An answer reaches the node: it decides under it from here on if it is no older than what it holds, by the kernel's
-    /// rule, as the node's program has it.
-    fn hear(&mut self, answer: &[u8]) {
-        if let Some(newer) = AdoptedGrants::heard(Some(answer), self.adopted.as_ref()) {
-            self.adopted = Some(newer);
-        }
-    }
 }
 
 /// The real control actor on one holder, what the model's steps have done with its rows, and the nodes that follow it.
@@ -295,9 +282,9 @@ impl Real {
             real.rows = real.tail.take().unwrap_or_default();
         }
         for node in 0..real.nodes.len() {
-            let asked = Node::ask().ok_or("a node's ask has no bytes")?;
+            let asked = AdoptedGrants::ask().ok_or("a node's ask has no bytes")?;
             let answer = real.answer(&asked).map_err(|why| format!("{why:?}"))?;
-            real.nodes[node].hear(&answer);
+            AdoptedGrants::heard(Some(&answer), &mut real.nodes[node].adopted);
         }
         Ok(real)
     }
@@ -415,7 +402,7 @@ fn step_both(m: &Grants, s: &State, step: Step, real: &mut Real) -> Result<Optio
             let slot = s.nodes[node as usize].reads.iter().position(Option::is_none);
             let next = m.next_state(s, step);
             if let (Some(_), Some(slot)) = (&next, slot) {
-                let asked = Node::ask().ok_or("a node's ask has no bytes")?;
+                let asked = AdoptedGrants::ask().ok_or("a node's ask has no bytes")?;
                 let answer = real.answer(&asked).map_err(failed)?;
                 real.nodes[node as usize].reads[slot] = Some(answer);
             }
@@ -427,7 +414,7 @@ fn step_both(m: &Grants, s: &State, step: Step, real: &mut Real) -> Result<Optio
             if next.is_some() {
                 let node = &mut real.nodes[node as usize];
                 let answer = node.reads[read as usize].take().ok_or("Hear: the model has a read on its way and the machine none")?;
-                node.hear(&answer);
+                AdoptedGrants::heard(Some(&answer), &mut node.adopted);
             }
             Ok(next)
         }

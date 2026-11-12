@@ -9,7 +9,7 @@ The steps go to the code like this:
 | `Commit(0)` | A person's `Open`, then `Rename`, asked of the record's machine as `temper_host` asks a handler (`handle_on_node`, then `handle`), on what the actor's holder has, writes on their way included (section 0: a handler sees its holder's earlier writes before they are durable). Its write goes on its way |
 | `Confirm(0)` | The oldest write on its way lands |
 | `TakeGrant` | The owner's `ControlRequest::Take` of the reader's grant, on the real control actor. A take of a grant already taken must be refused and write nothing |
-| `Adopt` | The node's ask of the control actor (`ControlRequest::Grants`, what `temper_host::grants::FollowedGrants::ask` sends), and the kernel's rule for its answer (`AdoptedGrants::heard`), so what the node holds is what the log says. The record's machine is handed it before each handler, as a host hands it, and decides under it |
+| `Adopt` | The node's ask of the control actor (`AdoptedGrants::ask`, which `temper_host::grants::FollowedGrants::ask` sends too), and the kernel's rule for its answer (`AdoptedGrants::heard`, which temper-host's `GrantsHere::heard` runs too), so what the node holds is what the log says. The record's machine is handed it before each handler, as a host hands it, and decides under it |
 | `Answer` | Nothing: the barrier that answers a revocation isn't on `main` (`docs/NOT-WIRED.md`, "What a node hears of a grant's change") |
 | `NextPage` | A `HistoryRequest` of the reader's, one move at most, after the last move a page gave it, read through `history_outcome`, on what has landed |
 

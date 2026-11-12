@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 use temper_ir::kinds::policy::{Policy, Who};
 use temper_ir::values::Time;
 
-use crate::control::{ControlReply, Grant, authority_at};
+use crate::control::{ControlReply, ControlRequest, Grant, authority_at};
 use crate::policy::Authority;
 
 /// What a node has adopted of an app's grants, and the position of the control actor's log it reads them at.
@@ -30,17 +30,26 @@ impl AdoptedGrants {
         authority_at(&self.grants, now)
     }
 
-    /// What a node decides under from here on, having held `held` and heard this from the control actor: the grants it
-    /// answered with, if they are no older than what it holds. An ask that found no answer, or an older one, gives
-    /// nothing new, with the next ask on its way.
+    /// What a node asks its app's control actor of the grants: one way to ask, which a node's program and each walk of
+    /// the real code send alike.
     #[must_use]
-    pub fn heard(reply: Option<&[u8]>, held: Option<&Self>) -> Option<Self> {
+    pub fn ask() -> Option<Vec<u8>> {
+        ControlRequest::Grants.to_bytes().ok()
+    }
+
+    /// What a node decides under from here on, having held `held` and heard this from the control actor: the grants it
+    /// answered with, if they are no older than what it holds, which it now holds. An ask that found no answer, or an
+    /// older one, changes nothing, with the next ask on its way. Says whether it adopted them.
+    pub fn heard(reply: Option<&[u8]>, held: &mut Option<Self>) -> bool {
         let told = reply.and_then(|reply| ControlReply::from_bytes(reply).ok());
         let Some(ControlReply::Grants { position, grants }) = told else {
-            return None;
+            return false;
         };
-        let older = held.is_some_and(|held| held.position > position);
-        (!older).then_some(Self { position, grants })
+        if held.as_ref().is_some_and(|held| held.position > position) {
+            return false;
+        }
+        *held = Some(Self { position, grants });
+        true
     }
 }
 

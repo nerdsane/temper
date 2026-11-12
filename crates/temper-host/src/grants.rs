@@ -30,7 +30,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::Waker;
 
 use temper_ir::limits::GRANTS_ASK_AGAIN;
-use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest};
+use temper_kernel::control::{CONTROL_ACTOR, ControlReply};
 use temper_kernel::grants::AdoptedGrants;
 use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap};
 use temper_kernel::served::HeldBundle;
@@ -132,12 +132,12 @@ impl GrantsHere {
     /// from here on, by the kernel's rule ([`AdoptedGrants::heard`]), and whatever asked, each start that waited for any
     /// goes on (S-CLUSTER-03), woken once the place is let go.
     fn heard(&self, reply: Option<&[u8]>) {
-        let starts = self.change(|place| match AdoptedGrants::heard(reply, place.adopted.as_ref()) {
-            Some(newer) => {
-                place.adopted = Some(newer);
+        let starts = self.change(|place| {
+            if AdoptedGrants::heard(reply, &mut place.adopted) {
                 std::mem::take(&mut place.starts)
+            } else {
+                Vec::new()
             }
-            None => Vec::new(),
         });
         starts.into_iter().for_each(|(_, waker)| waker.wake());
     }
@@ -223,9 +223,10 @@ impl FollowedGrants {
         true
     }
 
-    /// What to ask that control actor, whatever the time, for a program that has heard its log has moved.
+    /// What to ask that control actor, whatever the time, for a program that has heard its log has moved: the kernel's one
+    /// way to ask ([`AdoptedGrants::ask`]).
     pub fn ask(&self) -> Option<Vec<u8>> {
-        ControlRequest::Grants.to_bytes().ok()
+        AdoptedGrants::ask()
     }
 
     /// This life of the node has heard the control actor's log confirm a commit, which only its holder hears. From now

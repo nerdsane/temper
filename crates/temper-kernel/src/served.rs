@@ -287,6 +287,9 @@ pub struct ServedMachine {
     grants: Option<Option<AdoptedGrants>>,
     /// How its node keeps this actor's overdue timers to a pace.
     overdue: Option<OverduePace>,
+    /// Its start is under way, which asks `can_serve` first: its wait for its app's grants, not its following of the
+    /// pointer, marks that it wants them, once the row that names it to its node is written (`hears_its_grants`).
+    starting: bool,
 }
 
 impl ServedMachine {
@@ -300,6 +303,7 @@ impl ServedMachine {
             follows: false,
             grants: None,
             overdue: None,
+            starting: false,
         }
     }
 
@@ -322,6 +326,7 @@ impl ServedMachine {
             follows: false,
             grants: None,
             overdue: None,
+            starting: false,
         }
     }
 
@@ -347,7 +352,8 @@ impl ServedMachine {
     /// What its node holds by now of its app's grants, as `given` says before a run, if it decides by them: a value, so
     /// the run decides under what its node held as it began. With none adopted, a run that is to decide (`wants`) tells
     /// its node, whose program asks the control actor for them at its next turn (DST-FINDINGS 161): any actor's run but
-    /// the control actor's, whose requests its log answers, and the control actor's own read of a range.
+    /// the control actor's, whose requests its log answers, and the control actor's own read of a range. A start tells it
+    /// from its wait, once that wait's row is written (`hears_its_grants`), and not as it follows the pointer.
     fn hand_in(&mut self, given: &impl FindsTables, running: Option<&RunningScope>, wants: bool) {
         let (Some(RunningScope::Actor(actor)), true) = (running, self.grants.is_some()) else {
             return;
@@ -388,6 +394,7 @@ impl ActorMachine for ServedMachine {
     /// bundle than one it was already written under (DST findings 170). The node asks once for every actor of the app
     /// that waits.
     fn can_serve(&mut self, txn: &mut impl OnNode) -> bool {
+        self.starting = true;
         if !self.follows || !matches!(txn.running(), Some(RunningScope::Actor(_))) || is_control_actor(txn.running()) {
             return true;
         }
@@ -405,15 +412,17 @@ impl ActorMachine for ServedMachine {
 
     /// A machine that decides under its app's grants serves nothing on a node that has adopted none, wherever the request
     /// came in: its start waits, its row on the board names it to its node, and whatever adopts them wakes it, which its
-    /// host keeps. Each look is at what its node holds as `given` says then. Its need (DST-FINDINGS 161's mark) was told
-    /// once, as its start followed the pointer, so its node asks once for this start however often it is looked at. A
-    /// control actor decides under none, and its own start is what an ask for them waits on.
+    /// host keeps. Each look is at what its node holds as `given` says then. Its first look marks its need (DST-FINDINGS
+    /// 161's mark), after the row, so a turn that takes the mark finds the row; its node asks once for this start however
+    /// often it is looked at. A control actor decides under none, and its own start is what an ask for them waits on.
     fn hears_its_grants(&mut self, given: &impl FindsTables, txn: &mut impl OnNode) -> bool {
+        let first_look = core::mem::take(&mut self.starting);
         self.hand_in(given, txn.running(), false);
         if !matches!(self.grants, Some(None)) || is_control_actor(txn.running()) {
             return true;
         }
         txn.tell_node(NodeRow::WaitsForGrants, &[]);
+        self.hand_in(given, txn.running(), first_look);
         false
     }
 
@@ -426,7 +435,7 @@ impl ActorMachine for ServedMachine {
         doors: &impl MakesDoors,
         running: Option<&RunningScope>,
     ) -> Result<(), MachineError> {
-        self.hand_in(given, running, !is_control_actor(running));
+        self.hand_in(given, running, !self.starting && !is_control_actor(running));
         let (Some(running), true) = (running, self.follows && !is_control_actor(running)) else {
             return Ok(());
         };
@@ -447,7 +456,7 @@ impl ActorMachine for ServedMachine {
             && self.grants.is_none()
             && reads_grants(&table.app().policy)
         {
-            self.grants = given.grants_of(&actor.app(), true);
+            self.grants = given.grants_of(&actor.app(), !self.starting);
         }
         match (found, &mut self.moves) {
             (Some(Ok(table)), Some(moves)) => moves.serve_under(serving, Some(table), (doors, running)),
