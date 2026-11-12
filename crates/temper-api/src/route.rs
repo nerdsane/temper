@@ -134,6 +134,8 @@ pub enum Route {
         app: Option<AppId>,
         after: Option<String>,
     },
+    /// The same of one app, for a caller of its tenant whom the app's policy lets read its status (S-CLUSTER-07).
+    AppStatus { app: AppId, after: Option<String> },
     /// One record, read through its actor.
     Read {
         app: AppId,
@@ -384,25 +386,24 @@ fn status_route(path: &str) -> Option<Route> {
         return None;
     }
     let segments: Vec<&str> = path.strip_prefix('/')?.split('/').collect();
+    let after = after.map(str::to_owned);
     let app = match segments.as_slice() {
         [STATUS] => None,
         [STATUS, id] => Some(app_named(id)?),
+        [APPS, id, STATUS] => return Some(Route::AppStatus { app: app_named(id)?, after }),
         _ => return None,
     };
-    Some(Route::Status {
-        app,
-        after: after.map(str::to_owned),
-    })
+    Some(Route::Status { app, after })
 }
 
 /// The route of this method and whole path, if it is one: a query of its own is a status's, and any other is read as a
 /// request's options.
 pub fn route_of(method: &str, whole: &str) -> Option<Route> {
-    if method == GET && whole.starts_with(STATUS_PATH) {
-        return status_route(whole);
-    }
     let path = whole.split_once('?').map_or(whole, |(path, _)| path);
     let segments: Vec<&str> = path.strip_prefix('/')?.split('/').collect();
+    if method == GET && (whole.starts_with(STATUS_PATH) || matches!(segments.as_slice(), [APPS, _, STATUS])) {
+        return status_route(whole);
+    }
     match method {
         GET => get_route(&segments),
         POST => post_route(&segments),
