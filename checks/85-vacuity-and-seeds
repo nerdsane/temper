@@ -9,6 +9,10 @@
 #   step left not run.
 # - dead-action.qnt, one move of which no state enables: refused at the vacuity step, naming the move and the bounds the
 #   explorer searched.
+# - two-adds-one-dead.qnt, two record types each declaring a move named `add`, the shelf's enabled and the crate's enabled
+#   by no state: refused at the vacuity step, naming the crate's add by its type and the bounds (DST findings 197).
+# - two-adds-both-live.qnt, the same with both enabled: admitted, its basis saying each of its 2 actions is enabled, though
+#   each type's add never moves in the other type's search.
 # - read-inputs.qnt, every move of which is live, whose first move's guard reads its fourteen switches, so the search has
 #   16,384 assignments of them, past what it may try: admitted, its basis saying the vacuity of each move was not shown,
 #   since its search stopped at its budget before it covered its bounds (decision 153).
@@ -95,6 +99,25 @@ case "$first" in
         echo "vacuity-and-seeds: dead-action.qnt: refused, naming dim and the bounds" ;;
     *) fail "dead-action.qnt was not refused for dim, with the bounds: $first" ;;
 esac
+
+# Two types each declaring a move of one name (decision 191 (o)): each is its own, dead or live, and the refusal names its
+# type (DST findings 197).
+said="$(admit two-adds-one-dead.qnt)" || exit 2
+first="${said%%$'\n'*}"
+case "$first" in
+    *"refused "*": the vacuity and seed checks: action add of Crate has no enabling state within the explorer's bounds"*"bounds: "*)
+        echo "vacuity-and-seeds: two-adds-one-dead.qnt: refused, naming the crate's add and the bounds" ;;
+    *) fail "two-adds-one-dead.qnt was not refused for the crate's add, by its type, with the bounds: $first" ;;
+esac
+said="$(admit two-adds-both-live.qnt)" || exit 2
+first="${said%%$'\n'*}"
+case "$first" in
+    "admission: will not run"*) echo "vacuity-and-seeds: $first"; exit 2 ;;
+    "admission: admitted "*) echo "vacuity-and-seeds: two-adds-both-live.qnt: admitted" ;;
+    *) fail "two-adds-both-live.qnt was not admitted: $first" ;;
+esac
+grep -q "^bound vacuity: each of 0 rules reads what some move writes, and each of 2 actions is enabled" <<<"$said" ||
+    fail "two-adds-both-live.qnt's basis does not say both adds are enabled"
 
 said="$(admit read-inputs.qnt)" || exit 2
 first="${said%%$'\n'*}"
