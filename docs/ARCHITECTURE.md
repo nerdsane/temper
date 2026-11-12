@@ -45,7 +45,7 @@ What the machine relies on from the host, each with a conformance scenario:
 - For one app, a way to tell that every node has adopted a change or can no longer reply for that app's actors.
 - The node transport keeps SPEC's mutual TLS, timeouts, caps and versioned protocol (S-CLUSTER-01).
 
-The scenarios also cover the node part. They count in the ledger only at a green gate, and a known-failing one carries its state until it passes (S-LOG-06).
+The scenarios also cover the node part. They count in the ledger by their newest answer on main, until what they read changes, and a known-failing one carries its state until it passes (S-LOG-06).
 
 ## Rules that the checks enforce
 

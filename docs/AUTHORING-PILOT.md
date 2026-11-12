@@ -1,6 +1,6 @@
 # The authoring pilot (B-15)
 
-Can a fresh agent write a v2 app from a plain description? What follows is what ran, on what, and what did not. The numbers are in `checks/authoring-pilot/ratchet.txt`, and `checks/83-authoring-pilot` prints them as `judged elsewhere: ` lines, the one kind of line `temper-v2` shows of a check that passes, so they are in the checks' output. They are in no gate's record, and `temper-v2 status` does not show them.
+Can a fresh agent write a v2 app from a plain description? What follows is what ran, on what, and what did not. The numbers are in `checks/authoring-pilot/ratchet.txt`, and `checks/83-authoring-pilot` prints them as `judged elsewhere: ` lines, the one kind of line `temper-v2` shows of a check that passes, so they are in the checks' output. They are in no record the ledger counts, and `temper-v2 status` does not show them.
 
 ## What it found
 
