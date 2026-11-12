@@ -68,7 +68,8 @@ use temper_kernel::refusal::TypedRefusal;
 use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, ScopedMap, mint_running};
 use temper_kernel::served::{HeldBundle, NodeBundles};
 use temper_kernel::start::{
-    AppStatus, Holding, NodeStarts, OperatorConfig, StartRead, StartReport, StartStatus, StoreSaid, app_status_of,
+    AppStatus, Holding, NodeStarts, OperatorConfig, StartRead, StartReport, StartStatus, StoreSaid, actor_report,
+    app_status_of,
 };
 use temper_kernel::status::{ActorReport, KernelCommit, Placed};
 use temper_kernel::{ActorMachine, MakesMachine, Row};
@@ -1207,6 +1208,21 @@ impl NodeView<'_> {
         });
         self.starts
             .map_or_else(Vec::new, |starts| starts.actor_reports(placed.collect()))
+    }
+    /// What this node says of each actor it has a place for, as a real node's status says it: how its runtime holds each
+    /// one, by production's rule (`temper_host::status::placed`), read against how its latest start here ended
+    /// (`temper_kernel::start::actor_report`). Like a real node's runtime, it names no earliest timer, and no actor it
+    /// has no place for (docs/NOT-WIRED.md).
+    #[must_use]
+    pub fn held_reports(&self) -> Vec<ActorReport> {
+        self.actors()
+            .into_iter()
+            .filter_map(|actor| self.placed(&actor, None))
+            .map(|one| {
+                let ended = self.starts.and_then(|starts| starts.ended(&one.actor));
+                actor_report(one, ended)
+            })
+            .collect()
     }
     /// What this life of this node's starts have said of its configuration (S-CLUSTER-02).
     #[must_use]

@@ -7,8 +7,9 @@
 //! It reads only what the front's shell asked for each try of a caller's request, each an HTTP request, by the number
 //! the front gives each try (`Heard::front_try`), and each ask's body as the control actor reads it,
 //! `ControlRequest::AnswerOf`. It counts per HTTP request, not per caller's request: a caller's resend under its key is
-//! another HTTP request, which asks once more, as SPEC lets it. The storm's install path deploys each app's bundle through a node's front, so every seed that
-//! installs asks it.
+//! another HTTP request, which asks once more, as SPEC lets it. The storm's install path deploys each app's bundle
+//! through a node's front, so every seed that installs asks it, and a storm whose end finds no such ask judged nothing
+//! and fails.
 //! check = "a_storm_holds_every_invariant"
 //! invariant = "a_deploy_asks_once"
 //! covers = ["S-WORK-04", "S-EVOLVE-03"] owner = "kernel-names"
@@ -30,16 +31,25 @@ impl Invariant for ADeployAsksOnce {
         &["S-WORK-04", "S-EVOLVE-03"]
     }
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
-        self.judge(seen)
+        self.judge(seen).map(|_| ())
     }
     fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
-        self.judge(seen)
+        if self.judge(seen)? == 0 {
+            return Err(Broken {
+                invariant: self.name(),
+                what: "no request at a node's front asked a control actor whether the barrier had answered its deploy, \
+                       so this judged nothing"
+                    .to_owned(),
+            });
+        }
+        Ok(())
     }
 }
 
 impl ADeployAsksOnce {
-    /// Each request's asks of whether the barrier has answered a deploy, counted: more than one is a poll.
-    fn judge(&self, seen: &dyn Sees) -> Result<(), Broken> {
+    /// Each request's asks of whether the barrier has answered a deploy, counted: more than one is a poll. How many
+    /// requests asked.
+    fn judge(&self, seen: &dyn Sees) -> Result<usize, Broken> {
         let mut asked: BTreeMap<u64, u64> = BTreeMap::new();
         for heard in seen.heard() {
             let Some(request) = heard.front_try else {
@@ -64,6 +74,6 @@ impl ADeployAsksOnce {
                 });
             }
         }
-        Ok(())
+        Ok(asked.len())
     }
 }

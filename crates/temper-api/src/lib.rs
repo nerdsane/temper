@@ -70,7 +70,7 @@ use crate::refusal::{
 use crate::route::{Describing, actor_of};
 pub use crate::route::{Route, route_of};
 use crate::source::{CLAIMED_BUNDLE_HEADER, CLAIMED_HASH_DIFFERS};
-pub use crate::status::{NodeAsk, NodeHeard};
+pub use crate::status::{NodeAsk, NodeHeard, StatusHeard, StatusMoved, newly_served};
 use crate::status::{StatusAsked, StatusAt};
 
 fn head_text(ended: CallEnded<'_>) -> String {

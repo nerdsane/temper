@@ -119,6 +119,7 @@ pub fn every() -> Vec<Box<dyn Invariant>> {
         Box::new(super::inv_tenant::NoTenantCrossed::default()),
         Box::new(super::inv_policy::PolicyHolds::default()),
         Box::new(super::inv_durable::LaterAnswersSeeAReceipt::default()),
+        Box::new(super::inv_deploy::ADeployAsksOnce),
         Box::new(super::inv_modules::DoorCallsJournaledOnce::default()),
         Box::new(super::inv_modules::EachCallEndsOnce::default()),
         Box::new(super::inv_modules::SendsOnceAJournaledStart::default()),
@@ -145,6 +146,9 @@ pub struct Heard {
     pub ended_at: Option<usize>,
     /// The caller at a node's front it was asked for, by that caller's number (`Front::begin_tries`), or none.
     pub front_request: Option<u64>,
+    /// The try of that caller's request it was asked for, each try an HTTP request at a node's front, by the front's
+    /// count of them, or none.
+    pub front_try: Option<u64>,
 }
 
 /// Each ask the one client has finished, in the order their ends were heard, each as it was when it finished: rows are

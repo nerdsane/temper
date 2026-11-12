@@ -438,6 +438,18 @@ pub fn app_status_of(control_on_each_node: impl IntoIterator<Item = (StartStatus
     latest_word(&words)
 }
 
+/// What a node says of one actor it has a place for (S-CLUSTER-07): how it holds it, read against how its latest start
+/// there ended, if one has, and the epoch of its activation there or else of that start.
+pub fn actor_report(one: Placed, ended: Option<StartEnded>) -> ActorReport {
+    ActorReport {
+        start: status_of(ended, one.holding),
+        epoch: one.epoch.or_else(|| ended.map(|ended| ended.epoch())),
+        actor: one.actor,
+        holding: one.holding,
+        next_due_ms: one.next_due_ms,
+    }
+}
+
 /// What one life of a node keeps of its starts and says of its configuration. It dies with the process, so none of
 /// it is a fact of any log (S-CLUSTER-02).
 #[derive(Clone, Debug)]
@@ -479,6 +491,11 @@ impl NodeStarts {
         status_of(self.ended.get(actor).copied(), holding)
     }
 
+    /// How this actor's latest start here ended, if one has.
+    pub fn ended(&self, actor: &str) -> Option<StartEnded> {
+        self.ended.get(actor).copied()
+    }
+
     /// The epoch of this actor's latest start that has ended here.
     pub fn ended_under(&self, actor: &str) -> Option<u64> {
         self.ended.get(actor).map(StartEnded::epoch)
@@ -508,12 +525,9 @@ impl NodeStarts {
                 next_due_ms: None,
             })
             .collect();
-        let placed = placed.into_iter().map(|one| ActorReport {
-            start: self.status(&one.actor, one.holding),
-            epoch: one.epoch.or_else(|| self.ended_under(&one.actor)),
-            actor: one.actor,
-            holding: one.holding,
-            next_due_ms: one.next_due_ms,
+        let placed = placed.into_iter().map(|one| {
+            let ended = self.ended(&one.actor);
+            actor_report(one, ended)
         });
         placed.chain(not_placed).collect()
     }

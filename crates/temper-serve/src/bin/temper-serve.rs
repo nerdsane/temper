@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use temper_api::http::{Framing, frame, framed};
 use temper_api::shell::{self, AskEnded, ShellsNode};
-use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, FindsBundles, NodeHeard};
+use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, FindsBundles, NodeHeard, StatusHeard, StatusMoved, newly_served};
 use temper_egress::authorities::Authorities;
 use temper_egress::client::Client;
 use temper_egress::cluster_api::host_alone;
@@ -56,7 +56,7 @@ use temper_kernel::scope::{
     ActorScope, AppScope, InputError, RunningScope, ScopeHandle, Scoped, ScopedMap, mint_running,
 };
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, NonceBytes};
-use temper_kernel::start::{ConfiguredIssuer, OperatorConfig, StartEnded, StartReport, StoreSaid, status_of};
+use temper_kernel::start::{ConfiguredIssuer, OperatorConfig, StartEnded, StartReport, StoreSaid, actor_report};
 use temper_kernel::status::{ActorReport, AppServed, KernelCommit, NodeReport, Placed};
 use temper_wasm::{DeadlineClock, ModuleHost, NamedArtefact};
 use temperd_runtime::node::{
@@ -396,35 +396,9 @@ fn hear_grants(node: &Node<Hosted<PlatformMachine>>, grants: NodeGrants) -> impl
     }
 }
 
-/// Something this node heard that may have moved a status (S-CLUSTER-07), as a held wait reads it.
-#[derive(Clone, Debug)]
-enum StatusMoved {
-    Start(String),
-    Commit(String),
-    Adopted(String),
-}
-
-impl StatusMoved {
-    fn as_heard(&self) -> NodeHeard<'_> {
-        match self {
-            Self::Start(actor) => NodeHeard::Start(actor),
-            Self::Commit(actor) => NodeHeard::Commit(actor),
-            Self::Adopted(actors) => NodeHeard::Adopted(actors),
-        }
-    }
-}
-
-/// The latest thing this node heard that may move a status, and how many it has heard: a held wait that finds exactly
-/// one more than when it last looked reads that one, and one that finds more may have missed what moves it, so it reads
-/// the status again. It keeps no list of what it heard, and so no tenant's next to another's.
-#[derive(Default)]
-struct StatusHeard {
-    heard: u64,
-    latest: Option<StatusMoved>,
-}
-
-/// Where this node's starts, unloads, commits and adoptions are told, and where a held status wait sleeps until one may
-/// have moved what it reads (S-WORK-04): nothing wakes it while nothing does.
+/// Where this node's starts, unloads, commits and adoptions are told (`temper_api::StatusHeard`: the latest it heard,
+/// and how many), and where a held status wait sleeps until one may have moved what it reads (S-WORK-04): nothing wakes
+/// it while nothing does.
 #[derive(Default)]
 struct StatusHearing {
     heard: Mutex<StatusHeard>,
@@ -437,10 +411,7 @@ impl StatusHearing {
     }
 
     fn tell(&self, moved: StatusMoved) {
-        let mut heard = self.held();
-        heard.heard = heard.heard.saturating_add(1);
-        heard.latest = Some(moved);
-        drop(heard);
+        self.held().tell(moved);
         self.moved.notify_all();
     }
 
@@ -450,17 +421,12 @@ impl StatusHearing {
         let now_ms = Node::<Hosted<PlatformMachine>>::now_ms;
         let until = now_ms().saturating_add(longest);
         let mut heard = self.held();
-        let mut looked = heard.heard;
+        let mut looked = heard.count();
         loop {
-            if heard.heard > looked.saturating_add(1) {
+            let Some(now_looked) = heard.look(looked, moved) else {
                 return;
-            }
-            if heard.heard > looked {
-                if heard.latest.as_ref().is_some_and(|one| moved(&one.as_heard())) {
-                    return;
-                }
-                looked = heard.heard;
-            }
+            };
+            looked = now_looked;
             let left = until.saturating_sub(now_ms());
             if left == 0 {
                 return;
@@ -696,13 +662,7 @@ impl ShellsNode for Shell {
             .into_iter()
             .map(|one| {
                 let ended = actor_of(&one.actor).and_then(|actor| starts.get(&actor).map(|ActorEnded(ended)| *ended));
-                ActorReport {
-                    start: status_of(ended, one.holding),
-                    epoch: one.epoch.or_else(|| ended.map(|ended| ended.epoch())),
-                    actor: one.actor,
-                    holding: one.holding,
-                    next_due_ms: one.next_due_ms,
-                }
+                actor_report(one, ended)
             })
             .collect();
         drop(starts);
@@ -783,10 +743,8 @@ fn keep_the_pointers(node: &Node<Hosted<PlatformMachine>>, status: &Arc<StatusHe
         }
         if moved_a_row {
             let now = served_on_board(&node.board_rows());
-            for app in &now {
-                if !served.contains(app) {
-                    status.tell(StatusMoved::Adopted(app.actors.clone()));
-                }
+            for moved in newly_served(&served, &now) {
+                status.tell(moved);
             }
             served = now;
         }

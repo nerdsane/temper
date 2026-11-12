@@ -6,7 +6,9 @@ use temper_ir::sorted::SortedMap;
 use temper_ir::values::{Name, Value};
 use temper_kernel::caller::platform_read;
 use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformRefusal, PlatformReply, app_in, field, tenant_in};
-use temper_kernel::status::{AppReading, AppState, NodeCommit, NodeReport, cluster_is_durable, reading_of};
+use temper_kernel::status::{
+    AppReading, AppServed, AppState, NodeCommit, NodeReport, cluster_is_durable, reading_of,
+};
 
 use crate::json::{object, quoted};
 use crate::refusal::{Status, answer, of_platform, unavailable};
@@ -27,6 +29,59 @@ pub enum NodeHeard<'a> {
     Commit(&'a str),
     Adopted(&'a str),
     NodeWent,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StatusMoved {
+    Start(String),
+    Commit(String),
+    Adopted(String),
+}
+
+impl StatusMoved {
+    #[must_use]
+    pub fn as_heard(&self) -> NodeHeard<'_> {
+        match self {
+            Self::Start(actor) => NodeHeard::Start(actor),
+            Self::Commit(actor) => NodeHeard::Commit(actor),
+            Self::Adopted(actors) => NodeHeard::Adopted(actors),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StatusHeard {
+    heard: u64,
+    latest: Option<StatusMoved>,
+}
+
+impl StatusHeard {
+    pub fn tell(&mut self, moved: StatusMoved) {
+        self.heard = self.heard.saturating_add(1);
+        self.latest = Some(moved);
+    }
+
+    #[must_use]
+    pub const fn count(&self) -> u64 {
+        self.heard
+    }
+
+    #[must_use]
+    pub fn look(&self, looked: u64, moved: &dyn Fn(&NodeHeard<'_>) -> bool) -> Option<u64> {
+        if self.heard > looked.saturating_add(1) {
+            return None;
+        }
+        if self.heard > looked && self.latest.as_ref().is_some_and(|one| moved(&one.as_heard())) {
+            return None;
+        }
+        Some(self.heard)
+    }
+}
+
+pub fn newly_served<'a>(before: &'a [AppServed], now: &'a [AppServed]) -> impl Iterator<Item = StatusMoved> + 'a {
+    now.iter()
+        .filter(|app| !before.contains(app))
+        .map(|app| StatusMoved::Adopted(app.actors.clone()))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
