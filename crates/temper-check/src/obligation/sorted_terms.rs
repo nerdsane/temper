@@ -1544,7 +1544,8 @@ impl ValueSide for OnSortedTerms<'_> {
             InputSource::Server(ServerSource::Principal) => self.principal(),
             InputSource::Server(ServerSource::ActingFor) => self.acting_for(),
             InputSource::Caller | InputSource::Server(ServerSource::StoredBytes) => {
-                let name = word_with(&word_with("i_", &action.name), key);
+                // By the action's type too, as one name may name a move of each type (decision 191 (o); DST findings 197).
+                let name = word_with(&word_with(&word_with("i_", &action.record), &action.name), key);
                 self.given(&name, &[], &declared.ty, DepthLeft::of(RECURSION))
             }
         }

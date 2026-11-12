@@ -7,7 +7,6 @@ use alloc::vec::Vec;
 use core::fmt::{Debug, Write};
 
 use temper_ir::limits::{Bytes, Count, Levels};
-use temper_ir::values::Name;
 use temper_step::explore::{AppFacts, ExploreStep, Instance, Renaming, RuleAt, Taken, offered_moves};
 /*@ use temper_step::explore::RecordSlots; @*/
 /*@ use temper_step::explore::{PendingRow, may_go, offers, offers_all}; @*/
@@ -68,8 +67,9 @@ pub(super) struct Setting<V> {
     pub(super) facts: AppFacts<V>,
     pub(super) renamings: Renamings,
     pub(super) bound_names: BoundNames,
-    /// What each action is called, as a report names it. None if the step lists it under what no action can be called.
-    pub(super) action_names: Vec<Option<Name>>,
+    /// What each action is called, as a report names it: the step's own name for it, which says its type where another
+    /// type declares a move of that name too (DST findings 197).
+    pub(super) action_names: Vec<String>,
 }
 
 /*@ } @*/
@@ -643,7 +643,7 @@ pub(super) struct Walk<'a, S: ExploreStep> {
     pub(super) renamings: Renamings,
     pub(super) limits: SearchLimits,
     pub(super) bound_names: BoundNames,
-    pub(super) action_names: Vec<Option<Name>>,
+    pub(super) action_names: Vec<String>,
     pub(super) store: StateStore,
     pub(super) graph: Option<Graph>,
     pub(super) enabled: Vec<bool>,
@@ -698,7 +698,7 @@ impl<V: Debug> Setting<V> {
             })
             .collect();
         let bound_names = names_of_bounds(&facts, instance, all.not_renamed.as_slice(), printed);
-        let action_names = facts.actions.iter().map(|text| Name::parse(text).ok()).collect();
+        let action_names = facts.actions.clone();
         Self {
             facts,
             renamings: all,
@@ -1897,12 +1897,12 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             LevelsEnd::HitDepthBound => Ending::HitDepthBound,
             LevelsEnd::RanOutOfBudget(kind) => Ending::RanOutOfBudget(kind),
             LevelsEnd::AssignmentsPastBudget { action, product } => match self.action_names.get(action) {
-                Some(Some(name)) => Ending::AssignmentsPastBudget {
+                Some(name) => Ending::AssignmentsPastBudget {
                     action: name.clone(),
                     product,
                     budget: self.limits.states_budget,
                 },
-                _ => Ending::CheckerDefect(Defect::ActionNotNamed),
+                None => Ending::CheckerDefect(Defect::ActionNotNamed),
             },
             LevelsEnd::Defect(defect) => Ending::CheckerDefect(defect),
         }

@@ -8,7 +8,6 @@ use alloc::vec::Vec;
 use core::fmt::{self, Debug, Display, Formatter};
 
 use temper_ir::limits::{Bytes, Count, Levels};
-use temper_ir::values::Name;
 
 /*@ data { @*/
 
@@ -74,7 +73,7 @@ pub enum Defect {
     RunNotFair,
     /// The run replays, but the receiver takes the send it says is refused.
     SendNotRefused,
-    /// The step lists an action under what no action can be called.
+    /// The search's end names an action the step's facts don't list.
     ActionNotNamed,
     /// A liveness search found no run, and what it went by does not show that none is there.
     NoRunNotShown,
@@ -99,7 +98,9 @@ pub enum Ending<M> {
     /// One action has more assignments of its inputs than this budget holds, each counting as one
     /// explored state, so nothing ran. `product` is `None` when it does not fit in 64 bits.
     AssignmentsPastBudget {
-        action: Name,
+        /// The action, as the step names it: by its type too where another type declares a move of that name (DST
+        /// findings 197).
+        action: String,
         product: Option<u64>,
         budget: BudgetKind,
     },
