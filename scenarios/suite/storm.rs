@@ -479,9 +479,9 @@ impl Run {
         let world = Outside::new(seed);
         let (keeper, [a, b, c, d]) = KEEPER;
         world.name(keeper, vec![vec![IpAddr::V4(Ipv4Addr::new(a, b, c, d))]]);
+        world.name(STORE_HOST, vec![vec![STORE_ADDRESS]]);
         let (keyed_host, [a, b, c, d]) = KEYED_DESTINATION;
         world.name(keyed_host, vec![vec![IpAddr::V4(Ipv4Addr::new(a, b, c, d))]]);
-        world.name(STORE_HOST, vec![vec![STORE_ADDRESS]]);
         world.keeps_objects(STORE_ADDRESS);
         let outside = world.clone();
         let root = front::cluster_root(seed);
