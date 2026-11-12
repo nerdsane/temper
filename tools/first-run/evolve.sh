@@ -42,12 +42,12 @@ umask 022
 # ---- the author's tool: each later version's marked part, by the real generator ----
 rustc --edition 2024 -o "$base/fill" -L "dependency=$built/deps" --extern "temper_check=$built/libtemper_check.rlib" \
     --extern "temper_ir=$built/libtemper_ir.rlib" "$root/checks/authoring-pilot/fill.rs" || exit 1
-for later in notes-signed notes-tagged; do
+for later in notes-signed notes-tagged notes-reopened; do
     "$base/fill" "$root/docs/first-run/$later.qnt" "$base/out/$later.qnt" "$base/out/$later.read" || exit 1
     echo "\$ fill docs/first-run/$later.qnt  # the loader read: $(cat "$base/out/$later.read")"
 done
 # The additive version again, a comment apart each time, so each is a bundle of its own.
-for variant in unparented evidence-of-another no-evidence; do
+for variant in unparented evidence-of-another no-evidence over-the-first; do
     { echo "// the same version: $variant"; cat "$base/out/notes-signed.qnt"; } >"$base/out/notes-signed-$variant.qnt"
 done
 
@@ -174,6 +174,24 @@ admit no-evidence.bundle "$base/out/bare.bundle"
 call ann POST "/apps/$app/bundles" "$base/out/bare.bundle"
 call platform GET "/status/$app"
 echo "\$ the status after the version with no evidence names $(said bundle)"
+
+# ---- a version admitted over the first, proposed while the second is served: its verdict is over another version ----
+bundle_of "$base/out/stale.bundle" parent "$over_first" spec.qnt "$base/out/notes-signed-over-the-first.qnt"
+bundle_of "$base/out/stale.input" parent "$over_first" parent/spec.qnt "$first" \
+    spec.qnt "$base/out/notes-signed-over-the-first.qnt"
+admit over-the-first.input "$base/out/stale.input"
+call ann POST "/apps/$app/bundles" "$base/out/stale.bundle"
+call platform GET "/status/$app"
+echo "\$ the status after the version over the first names $(said bundle)"
+
+# ---- a version with a move off a status the second left final: refused ----
+bundle_of "$base/out/reopened.bundle" parent "$over_second" spec.qnt "$base/out/notes-reopened.qnt"
+bundle_of "$base/out/reopened.input" parent "$over_second" parent/parent "$over_first" \
+    parent/spec.qnt "$base/out/notes-signed.qnt" spec.qnt "$base/out/notes-reopened.qnt"
+admit notes-reopened.input "$base/out/reopened.input"
+call ann POST "/apps/$app/bundles" "$base/out/reopened.bundle"
+call platform GET "/status/$app"
+echo "\$ the status after the version off a final status names $(said bundle)"
 
 # ---- the additive version as a first version, naming no parent: compared with nothing, refused at its route ----
 admit notes-signed-unparented.qnt "$base/out/notes-signed-unparented.qnt"

@@ -17,11 +17,13 @@ use temper_ir::encoding::value_to_ir_bytes;
 use temper_ir::errors::LimitReached;
 use temper_ir::hash::{Hash, sha256};
 use temper_ir::kinds::App;
-use temper_ir::kinds::action::{Action, Sources};
+use temper_ir::kinds::action::{Action, Effect, FollowOn, Sources, Target};
+use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::module::ModuleContract;
-use temper_ir::kinds::policy::Decision;
+use temper_ir::kinds::policy::{Decision, ReadFields, What, Who};
+use temper_ir::kinds::timer::TimerWhen;
 use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, DepthLeft, RECURSION};
-use temper_ir::values::Name;
+use temper_ir::values::{Name, Value};
 use temper_ir::verdict_record::{
     Basis, COMPARED_WITH, ModuleReviews, PinnedTool, ReviewAnswer, ReviewRefusal, RuleVerdict, StoredReview,
     THIS_RELEASE, VerdictKey, VerdictRecord,
@@ -87,29 +89,37 @@ struct Split {
     replaced: Option<Vec<u8>>,
 }
 
-/// These bytes apart. Bytes that hold no files under [`REPLACED`] are a bundle alone, as they came.
+/// These bytes apart: the bundle is these bytes with each file under [`REPLACED`] taken out where it stands, so it is
+/// byte for byte what its author proposes with those files left out, whatever their order. Bytes that hold no such file
+/// are a bundle alone, as they came.
 fn split(input: &[u8]) -> Split {
     let alone = || Split {
         bundle: input.to_vec(),
         replaced: None,
     };
-    let Some(files) = core::str::from_utf8(input).ok().and_then(files_of_bundle) else {
+    let Ok(text) = core::str::from_utf8(input) else {
         return alone();
     };
-    let (replaced, own): (Vec<BundleFile>, Vec<BundleFile>) =
-        files.into_iter().partition(|file| file.path.starts_with(REPLACED));
+    let (mut rest, mut bundle, mut replaced) = (text, String::new(), Vec::new());
+    while !rest.is_empty() {
+        let Some((file, after)) = one_file(rest) else {
+            return alone();
+        };
+        let entry = rest.get(..rest.len().saturating_sub(after.len())).unwrap_or_default();
+        match file.path.strip_prefix(REPLACED) {
+            Some(path) => replaced.push(BundleFile {
+                path: path.to_string(),
+                text: file.text,
+            }),
+            None => bundle.push_str(entry),
+        }
+        rest = after;
+    }
     if replaced.is_empty() {
         return alone();
     }
-    let replaced: Vec<BundleFile> = replaced
-        .into_iter()
-        .map(|file| BundleFile {
-            path: file.path.get(REPLACED.len()..).unwrap_or_default().to_string(),
-            text: file.text,
-        })
-        .collect();
     Split {
-        bundle: bundle_of_files(&own),
+        bundle: bundle.into_bytes(),
         replaced: Some(bundle_of_files(&replaced)),
     }
 }
@@ -285,7 +295,7 @@ impl Judged {
         Judged {
             refused_at: None,
             rules: Vec::new(),
-            bounds: [FIRST_VERSION_COMPARED].map(ToString::to_string).to_vec(),
+            bounds: Vec::new(),
             steps_not_run: [VACUITY].map(ToString::to_string).to_vec(),
             admitted: None,
             review: ModuleReviews::default(),
@@ -294,11 +304,10 @@ impl Judged {
         }
     }
 
-    /// Past the rules' step with every rule admitted, and past the evolution check after it, for a first version, with
-    /// what that compared. What has not run is named: the vacuity and seed checks, which Sesh lets a first version with
-    /// rules and no modules be admitted without while they have not landed (decision 115).
-    pub fn past_the_rules(rules: Vec<RuleVerdict>, mut bounds: Vec<String>) -> Self {
-        bounds.push(FIRST_VERSION_COMPARED.to_string());
+    /// Past the rules' step with every rule admitted; the evolution check after it says what it compared. What has not
+    /// run is named: the vacuity and seed checks, which Sesh lets a first version with rules and no modules be admitted
+    /// without while they have not landed (decision 115).
+    pub fn past_the_rules(rules: Vec<RuleVerdict>, bounds: Vec<String>) -> Self {
         Judged {
             refused_at: None,
             rules,
@@ -368,7 +377,11 @@ fn judge_loaded(
         return judged;
     }
     let judged = match parent {
-        None => judged,
+        None => {
+            let mut judged = judged;
+            judged.bounds.push(FIRST_VERSION_COMPARED.to_string());
+            judged
+        }
         Some(parent) => over_the_parent(app, parent, judged),
     };
     if judged.refused_at.is_some() {
@@ -451,12 +464,12 @@ const NOT_ADDITIVE: &str = "a change that is not additive waits for the app's ap
 /// timer of the old one as it was, and its rules, and adds no move off a status the old one left final, so every state
 /// the old version reaches, as every stored record is (each move was checked), this one reaches from its initial moves
 /// too, where the rule step admitted those rules, and a state that could move under the old version still can.
-const KEPT_AND_REACHED: &str = "every status, field, timer and action its records, timers and intents can hold is this version's, and no type changes its group or gains a unique key; this version keeps every action and timer of that one as it was, and its rules, its policy only widens, and no move of its own leaves a status that one left final, so every state that one reaches, as each stored record is, this one reaches, where the rule step admitted those rules, and a state that could move still can; no stored record was counted or read, so none is listed; read at no log position";
+const KEPT_AND_REACHED: &str = "every status, field, timer and action its records, timers and intents can hold is this version's, and no type changes its group or gains a unique key; this version keeps each type's fields, with their marks and initial values, its status field and its unique keys, every action and timer of that one as it was, and its rules, its policy only widens, and no move of its own leaves a status that one left final, so every state that one reaches, as each stored record is, this one reaches, where the rule step admitted those rules, and a stored record that could move under that one still can; not checked: whether a stored record that could not move under that one, though its status has an outgoing move, ever can, which is that version's own and needs the prover over it; no stored record was counted or read, so none is listed; read at no log position";
 
 /// Why a version is refused for a new move off a status the old version left final: a stored record in that status
 /// now has an outgoing move, and whether it can ever meet that move's guard takes the prover over both versions, which
 /// has not landed, so it would be a state that can never move although it has an outgoing action (S-EVOLVE-02).
-const OFF_A_FINAL_STATUS: &str = "the old version left it final, so a stored record there now has an outgoing move, and whether it can ever take it needs the prover over both versions, which has not landed: start the move from a status the old version already leaves, or from a new one";
+const OFF_A_FINAL_STATUS: &str = "the old version left it final, so a stored record there now has an outgoing move, and whether it can ever take it needs the prover over both versions, which has not landed: start the move from a status the old version already leaves, or from one this version adds";
 
 /// The statuses a move of this action leaves, none for an initial one.
 fn statuses_it_leaves(action: &Action) -> &[Name] {
@@ -471,12 +484,14 @@ fn moves_off_a_final_status(old: &App, new: &App) -> Vec<String> {
     let from = statuses_it_leaves;
     let mut said = Vec::new();
     for now in new.actions.iter().filter(|action| old.action(&action.name).is_none()) {
-        if old.record(&now.record).is_none() {
+        let Some(record) = old.record(&now.record) else {
             continue;
-        }
+        };
+        let declared = record.statuses();
         let on_the_type = || old.actions.iter().filter(|was| was.record == now.record);
         for status in from(now) {
-            if !on_the_type().any(|was| from(was).contains(status)) {
+            let the_old_ones = declared.is_some_and(|declared| declared.get(status).is_some());
+            if the_old_ones && !on_the_type().any(|was| from(was).contains(status)) {
                 said.push(format!(
                     "the move {} leaves {} in {}: {OFF_A_FINAL_STATUS}",
                     now.name.as_str(),
@@ -489,12 +504,226 @@ fn moves_off_a_final_status(old: &App, new: &App) -> Vec<String> {
     said
 }
 
+/// Why a version over a deployed one that adds more than one group is refused (S-EVOLVE-07): until Sesh answers whether
+/// a later version may carry several when one task needs them, it stays as SPEC writes it. Items are linked only by a
+/// reference one certainly makes to another, so a link missed refuses more, never less.
+const ONE_CONCERN: &str = "a proposal carries one concern, and these groups of what this version adds are linked by no reference among them (S-EVOLVE-07): propose each as a version of its own";
+
+/// One thing a version adds over the one it replaces, as S-EVOLVE-07 groups them. A type's fields and statuses go with
+/// the type when the type is new.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Added {
+    Record(Name),
+    Field(Name, Name),
+    Status(Name, Name),
+    Action(Name),
+    Timer(Name),
+    Statement(usize),
+    Role(Name),
+    Group(Name),
+}
+
+impl Added {
+    fn says(&self) -> String {
+        match self {
+            Self::Record(record) => format!("the type {}", record.as_str()),
+            Self::Field(record, field) => format!("{}'s field {}", record.as_str(), field.as_str()),
+            Self::Status(record, status) => format!("{}'s status {}", record.as_str(), status.as_str()),
+            Self::Action(action) => format!("the action {}", action.as_str()),
+            Self::Timer(timer) => format!("the timer {}", timer.as_str()),
+            Self::Statement(at) => format!("policy statement {}", at.saturating_add(1)),
+            Self::Role(role) => format!("the role {}", role.as_str()),
+            Self::Group(group) => format!("the group {}", group.as_str()),
+        }
+    }
+}
+
+/// What this version adds over the old one.
+fn added(old: &App, new: &App) -> Vec<Added> {
+    let mut added = Vec::new();
+    for now in &new.records {
+        let Some(was) = old.record(&now.name) else {
+            added.push(Added::Record(now.name.clone()));
+            continue;
+        };
+        for field in now.fields.iter().filter(|field| was.field(&field.name).is_none()) {
+            added.push(Added::Field(now.name.clone(), field.name.clone()));
+        }
+        let had = was.statuses();
+        for (status, _) in now.statuses().into_iter().flat_map(|statuses| statuses.iter()) {
+            if !had.is_some_and(|had| had.get(status).is_some()) {
+                added.push(Added::Status(now.name.clone(), status.clone()));
+            }
+        }
+    }
+    let new_actions = new.actions.iter().filter(|action| old.action(&action.name).is_none());
+    added.extend(new_actions.map(|action| Added::Action(action.name.clone())));
+    let new_timers = new.timers.iter().filter(|timer| old.timer(&timer.name).is_none());
+    added.extend(new_timers.map(|timer| Added::Timer(timer.name.clone())));
+    for (at, statement) in new.policy.statements.iter().enumerate() {
+        if !old.policy.statements.contains(statement) {
+            added.push(Added::Statement(at));
+        }
+    }
+    let roles = new.policy.roles.iter().filter(|role| !old.policy.roles.contains(role));
+    added.extend(roles.map(|role| Added::Role(role.clone())));
+    let groups = new
+        .policy
+        .groups
+        .iter()
+        .filter(|group| !old.policy.groups.contains(group));
+    added.extend(groups.map(|group| Added::Group(group.clone())));
+    added
+}
+
+/// The added items this one certainly names: what a move of an action leaves, sets or starts, what a timer is on and
+/// fires, and what a statement is about or of.
+fn named_by(item: &Added, new: &App) -> Vec<Added> {
+    let mut named = Vec::new();
+    match item {
+        Added::Action(name) => {
+            let Some(action) = new.action(name) else {
+                return named;
+            };
+            let record = &action.record;
+            named.push(Added::Record(record.clone()));
+            for status in statuses_it_leaves(action) {
+                named.push(Added::Status(record.clone(), status.clone()));
+            }
+            let status_field = new.record(record).map(|of| &of.status);
+            for effect in &action.effects {
+                if let Effect::Set {
+                    on: Target::This,
+                    field,
+                    value,
+                } = effect
+                {
+                    named.push(Added::Field(record.clone(), field.clone()));
+                    if Some(field) == status_field {
+                        let entered = variants_in(value).into_iter();
+                        named.extend(entered.map(|status| Added::Status(record.clone(), status)));
+                    }
+                }
+            }
+            for follow_on in &action.follow_ons {
+                match follow_on {
+                    FollowOn::Intent { action, .. } | FollowOn::Message { action, .. } => {
+                        named.push(Added::Action(action.clone()));
+                    }
+                    FollowOn::Make { record, action, .. } => {
+                        named.push(Added::Record(record.clone()));
+                        named.push(Added::Action(action.clone()));
+                    }
+                    FollowOn::ArmTimer { timer, .. } | FollowOn::CancelTimer { timer } => {
+                        named.push(Added::Timer(timer.clone()));
+                    }
+                    FollowOn::ToOtherApp(_)
+                    | FollowOn::OutsideCall { .. }
+                    | FollowOn::ModuleCall { .. }
+                    | FollowOn::Grant(_) => {}
+                }
+            }
+        }
+        Added::Timer(name) => {
+            if let Some(timer) = new.timer(name) {
+                named.push(Added::Record(timer.record.clone()));
+                named.push(Added::Action(timer.fires.clone()));
+                if let TimerWhen::WhileIn { status, .. } = &timer.when {
+                    named.push(Added::Status(timer.record.clone(), status.clone()));
+                }
+            }
+        }
+        Added::Statement(at) => {
+            let Some(statement) = new.policy.statements.get(*at) else {
+                return named;
+            };
+            match &statement.what {
+                What::Moves { record, actions } => {
+                    named.push(Added::Record(record.0.clone()));
+                    named.extend(actions.iter().map(|action| Added::Action(action.0.clone())));
+                }
+                What::Reads { record, fields } => {
+                    named.push(Added::Record(record.0.clone()));
+                    if let ReadFields::Only(fields) = fields {
+                        named.extend(fields.iter().map(|field| Added::Field(record.0.clone(), field.clone())));
+                    }
+                }
+                What::ReadsOfApp(_) | What::ChangesOfApp(_) => {}
+            }
+            match &statement.who {
+                Who::Role(role) => named.push(Added::Role(role.0.clone())),
+                Who::Group(group) => named.push(Added::Group(group.0.clone())),
+                Who::Caller(_) | Who::AgentOfKind(_) | Who::ImportedApp(_) | Who::Owners => {}
+            }
+        }
+        Added::Record(_) | Added::Field(..) | Added::Status(..) | Added::Role(_) | Added::Group(_) => {}
+    }
+    named
+}
+
+/// The names of the sum values this expression writes, at any depth.
+fn variants_in(expr: &Expr) -> Vec<Name> {
+    let mut found = Vec::new();
+    let mut open = alloc::vec![expr];
+    while let Some(one) = open.pop() {
+        if let Expr::Variant { name, .. } = one {
+            found.push(name.clone());
+        } else if let Expr::Literal(Value::Sum { variant, .. }) = one {
+            found.push(variant.clone());
+        }
+        open.extend(one.parts());
+    }
+    found
+}
+
+/// What this version adds, in groups linked by the references among the added items (S-EVOLVE-07), each in words.
+fn concerns(old: &App, new: &App) -> Vec<Vec<String>> {
+    let items = added(old, new);
+    let mut group: Vec<usize> = (0..items.len()).collect();
+    let top = |group: &[usize], mut at: usize| {
+        while let Some(&up) = group.get(at) {
+            if up == at {
+                break;
+            }
+            at = up;
+        }
+        at
+    };
+    for (at, item) in items.iter().enumerate() {
+        for named in named_by(item, new) {
+            let Some(other) = items.iter().position(|one| *one == named) else {
+                continue;
+            };
+            let (one, two) = (top(&group, at), top(&group, other));
+            if let Some(slot) = group.get_mut(one) {
+                *slot = two;
+            }
+        }
+    }
+    let mut tops: Vec<usize> = Vec::new();
+    let mut groups: Vec<Vec<String>> = Vec::new();
+    for (at, item) in items.iter().enumerate() {
+        let its = top(&group, at);
+        match tops.iter().position(|one| *one == its) {
+            Some(found) => {
+                if let Some(words) = groups.get_mut(found) {
+                    words.push(item.says());
+                }
+            }
+            None => {
+                tops.push(its);
+                groups.push(alloc::vec![item.says()]);
+            }
+        }
+    }
+    groups
+}
+
 /// The evolution step for a version over this parent: the comparison (S-EVOLVE-02), and what this gate refuses beside it
 /// until what it needs lands, a version over converters, a version with one, and one that is not additive. A refusal
 /// names the version compared with, as its basis does when it passes, so neither is read as a verdict over another.
 fn over_the_parent(app: &App, parent: &Parent<'_>, judged: Judged) -> Judged {
     let Judged { rules, mut bounds, .. } = judged;
-    bounds.retain(|bound| bound != FIRST_VERSION_COMPARED);
     let compared = compared_with(app, parent);
     let mut said = Vec::new();
     if let Err(why) = &compared {
@@ -508,6 +737,11 @@ fn over_the_parent(app: &App, parent: &Parent<'_>, judged: Judged) -> Judged {
         said.push(format!("{}: {CONVERTERS_DO_NOT_RUN}", converter.record.as_str()));
     }
     said.extend(moves_off_a_final_status(parent.app, app));
+    let concerns = concerns(parent.app, app);
+    if concerns.len() > 1 {
+        let groups: Vec<String> = concerns.iter().map(|group| format!("[{}]", group.join(", "))).collect();
+        said.push(format!("split it: {}; {ONE_CONCERN}", groups.join(" ")));
+    }
     let taken = not_additive(parent.app, app);
     if !taken.is_empty() {
         said.push(format!(
@@ -544,12 +778,20 @@ fn not_additive(old: &App, new: &App) -> Vec<String> {
             continue;
         };
         for field in &was.fields {
-            if now.field(&field.name).is_none() {
+            if now.field(&field.name) != Some(field) {
+                let (record, field) = (was.name.as_str(), field.name.as_str());
                 taken.push(format!(
-                    "{}'s field {} is removed",
-                    was.name.as_str(),
-                    field.name.as_str()
+                    "{record}'s field {field} changes or is removed: its type, marks and initial value stay as they were"
                 ));
+            }
+        }
+        if was.status != now.status {
+            taken.push(format!("{}'s status is another field", was.name.as_str()));
+        }
+        for key in &was.alternate_ids {
+            if !now.alternate_ids.contains(key) {
+                let (record, key) = (was.name.as_str(), key.name.as_str());
+                taken.push(format!("{record}'s unique key {key} changes or is removed"));
             }
         }
         if was.superstates != now.superstates {
@@ -587,9 +829,21 @@ fn not_additive(old: &App, new: &App) -> Vec<String> {
     if gone(&was.groups, &now.groups) || gone(&was.roles, &now.roles) {
         taken.push("a group or a role of the old version is removed".to_string());
     }
-    for was in &old.module_contracts {
-        if !new.module_contracts.contains(was) {
-            taken.push(format!("the module {} changes or is removed", was.name.as_str()));
+    if old.module_contracts != new.module_contracts {
+        taken.push("its modules change".to_string());
+    }
+    for now in new.actions.iter().filter(|action| old.action(&action.name).is_none()) {
+        let reaches_out = |follow_on: &FollowOn| {
+            matches!(
+                follow_on,
+                FollowOn::OutsideCall { .. } | FollowOn::ToOtherApp(_) | FollowOn::ModuleCall { .. }
+            )
+        };
+        if now.follow_ons.iter().any(reaches_out) {
+            let name = now.name.as_str();
+            taken.push(format!(
+                "the new action {name} calls out, messages another app or calls a module"
+            ));
         }
     }
     if old.imports != new.imports {

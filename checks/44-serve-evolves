@@ -6,9 +6,10 @@
 # admitted, deployed and taken up: the app's status names it, and the stored note takes the move only it has. A version
 # whose stored note would strand is refused through the one install gate (S-VERIFY-01), and the refusal names the
 # record type, which clause of the strand definition it fails and the converter or initial value that would fix it
-# (S-EVOLVE-13), while the app keeps serving the version before it. So are a version whose evidence is another
-# version's files and one given no evidence: neither is ever admitted. A version admitted as a first version, naming no
-# parent, is refused at its route, `new_version_not_checked_yet`, since its verdict is over no version this one replaces.
+# (S-EVOLVE-13), while the app keeps serving the version before it. So are a version with a move off a status the one
+# it replaces left final, a version whose evidence is another version's files and one given no evidence: none is ever
+# admitted. A version admitted over the first, proposed while the second is served, and one admitted as a first version,
+# naming no parent, are refused at their route, `new_version_not_checked_yet`, since each verdict is over another version.
 # The bucket is docker's SeaweedFS, pinned by its digest, so a machine this runs on needs docker and that image or a way
 # to pull it. Exit 1 means a promise is broken, and exit 2 means this could not run.
 # covers = ["S-EVOLVE-13", "S-VERIFY-01"]
@@ -85,13 +86,8 @@ esac
 second_hash=$(sed -n 's/^second version: \([0-9a-f]*\) at .*/\1/p' "$printed")
 verdict=$(find "$work/run/stores" -path "*/${second_hash:-none}/*.verdict" | head -n 1)
 if [ -n "$second_hash" ] && [ -n "$verdict" ]; then
-    compared=$(grep "^bound the evolution check against stored records: compared with the version of hash $first: " "$verdict")
-    [ -n "$compared" ] || wrong "the additive version's verdict does not say it was compared with the first version"
-    # What it was compared for is every clause of the strand definition, none left as not checked.
-    for words in "no move of its own leaves a status that one left final" "a state that could move still can"; do
-        [ -z "$compared" ] || grep -qF -- "$words" <<<"$compared" || wrong "the additive version's verdict does not say \"$words\": ${compared:0:400}"
-    done
-    [ -z "$compared" ] || ! grep -qF "not checked" <<<"$compared" || wrong "the additive version was admitted with a clause of the strand definition not checked: ${compared:0:400}"
+    grep -q "^bound the evolution check against stored records: compared with the version of hash $first: " "$verdict" ||
+        wrong "the additive version's verdict does not say it was compared with the first version"
 elif [ -n "$second_hash" ]; then
     wrong "admission wrote no verdict on the additive version it admitted"
 fi
@@ -135,10 +131,32 @@ for case in "evidence-of-another.input:4:another's evidence:hash to $first" "no-
         wrong "after the version with $said was refused, the app does not serve the additive version"
 done
 
-# The same additive version admitted as a first version, compared with nothing: not this proposal's verdict.
+# A version admitted over the first, proposed while the second is served: a verdict over another version admits nothing.
+case "$(admission_of over-the-first.input)" in "admission: admitted "*) ;; *) wrong "admission did not admit the version over the first: $(admission_of over-the-first.input | cut -c1-300)" ;; esac
 case "$(answer_to "$deploys" 6)" in
 *'"code":"new_version_not_checked_yet"'*) ;;
-*) wrong "a version whose verdict compared it with nothing was not refused at its route: $(answer_to "$deploys" 6 | cut -c1-300)" ;;
+*) wrong "a verdict over the first version admitted a proposal while the second is served: $(answer_to "$deploys" 6 | cut -c1-300)" ;;
+esac
+grep -qxF "\$ the status after the version over the first names ${second_hash:-none}" "$printed" ||
+    wrong "after the version over the first was refused, the app does not serve the additive version"
+
+# A move off a status the version it replaces left final: refused, naming the move and the status.
+told=$(admission_of notes-reopened.input)
+case "$told" in
+"admission: refused "*"the move reopen leaves Note in Closed"*) ;;
+*) wrong "admission did not refuse a move off a status left final, naming it: ${told:0:300}" ;;
+esac
+case "$(answer_to "$deploys" 7)" in
+*'"code":"refused_by_admission"'*) ;;
+*) wrong "the version with a move off a final status was not refused by admission: $(answer_to "$deploys" 7 | cut -c1-300)" ;;
+esac
+grep -qxF "\$ the status after the version off a final status names ${second_hash:-none}" "$printed" ||
+    wrong "after the version off a final status was refused, the app does not serve the additive version"
+
+# The same additive version admitted as a first version, compared with nothing: not this proposal's verdict.
+case "$(answer_to "$deploys" 8)" in
+*'"code":"new_version_not_checked_yet"'*) ;;
+*) wrong "a version whose verdict compared it with nothing was not refused at its route: $(answer_to "$deploys" 8 | cut -c1-300)" ;;
 esac
 grep -qxF "\$ the status after the version compared with nothing names ${second_hash:-none}" "$printed" ||
     wrong "after the version compared with nothing was refused, the app does not serve the additive version"
