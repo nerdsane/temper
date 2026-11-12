@@ -968,7 +968,9 @@ pub fn touched_cases() -> (usize, Vec<String>) {
     ];
     for (name, left) in to_the_background {
         if background_only(name) != left {
-            broken.push(format!("touched-by: {name} left to the background checks: {left}, and is not"));
+            broken.push(format!(
+                "touched-by: {name} left to the background checks: {left}, and is not"
+            ));
         }
     }
     (cases.len() + to_the_background.len(), broken)
