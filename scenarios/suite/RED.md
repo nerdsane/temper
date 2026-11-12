@@ -1,14 +1,14 @@
 # The suite's reds
 
-Decision 189: a red the suite finds is a finding, and it stays in the gate with its cause. Nothing in the storm, its
+Decision 189: a red the suite finds is a finding, and it stays in the checks with its cause. Nothing in the storm, its
 invariants or its bounds was changed to step around any of them.
 
-The red lines below are the storm's red seeds at main ebffd6aee, as the gate's per-commit `60-dst` printed them (seeds
-0-2 and each seed this file named before; run/logs/dstp-d/storm-reds-ebffd6aee.txt in the records, from the gate's
+The red lines below are the storm's red seeds at main ebffd6aee, as the background checks' after-each-landing `60-dst` printed them (seeds
+0-2 and each seed this file named before; run/logs/dstp-d/storm-reds-ebffd6aee.txt in the records, from the background checks'
 log). That commit has the storm's per-seed fault draw (95731eef8, decision 191 (a)) and its minority bucket cuts
 (ebffd6aee, the lead's ruling of 11 November), which moved every seed's faults. Of the 24 seeds this file named at
 365411652, 10 are still red there (8, 9, 13, 14, 18, 22, 25, 27, 34 and 61) and 14 pass (4, 15, 16, 19, 24, 28, 29, 39,
-41, 51, 54, 55, 59 and 60); seed 0, not named before, is red. The gate's continuous run of 0-63 names the rest.
+41, 51, 54, 55, 59 and 60); seed 0, not named before, is red. The background checks' continuous run of 0-63 names the rest.
 
 Before the draw, at 365411652 (`work/dstp-B-suite-install`, ws-9, opt-level 0), seeds 0-63 gave 39 passed, 17 installed
 nothing, 7 failed the audit's floor, and seed 44 had no ending within two hours. Traces don't depend on the opt-level:
@@ -29,11 +29,11 @@ none); partitions fired about 750 to 1,000 times a try (5,110 in all), crash-res
 platform log's holder changed some 536 times (its owner epoch 145 to 681), over about five hours of simulated time. So
 this is decision 179's fault rates, not production. With up to six tries on scratch builds, seeds 13, 16 and 24
 installed nothing in six, and 15, 18, 19, 27 and 28 nothing within 45 minutes (run/logs/dstp-B/ in the records).
-Since the per-seed draw and the minority cuts (ebffd6aee), seven of the seeds the gate ran there install nothing, where
+Since the per-seed draw and the minority cuts (ebffd6aee), seven of the seeds the background checks ran there install nothing, where
 17 of the same 27 did at 365411652: 13, 18 and 27 still do, 9, 22 and 34 moved here from the audit's floor, and seed 0
 moved here at ebffd6aee ("80 requests, 12 through, 6 still to go", trace 02850e11c5e1ad86), having passed at 28ad08a22,
 before the draw and the cuts; no run sets the draw apart from the cuts there. The other 14 install and pass. The seeds
-the gate did not run at ebffd6aee (3, 5-7 and the rest of 0-63) are its continuous run's to name: B's run of the same
+the background checks did not run at ebffd6aee (3, 5-7 and the rest of 0-63) are their continuous run's to name: B's run of the same
 traces (c9e357e89) has seed 3 on the audit's floor, with no line here yet.
 
 scenario=a_storm_holds_every_invariant seed=0 commit=ebffd6aee89fa027a4a55bf1d7a8388a82b089d2 assertion=transition 58527: nothing tested: nothing installed under its faults: seed 0's setup made 1 tries at the install path, each of up to 80 requests, and installed no app through the front, so no caller asked anything of one: try 1: 80 requests, 12 through, 6 still to go (next Some(Deploy(0, 1))), the last answered 503
@@ -95,6 +95,18 @@ At seed 1 both schedules install their counter in their setup's first try and th
 tries, none placed its race" (pre-push at bdfbd3d2b, at opt-level 0). On main they fail at seed 1 too, another way. No
 red line of these is here yet: the full run at the landed commit gives them. Stream a2-placement's branch fixes
 placement and merges this.
+
+two_writes_to_one_record_from_two_nodes_at_once (B's, with the concurrent front) fails the same way at f364c90c2's
+after-each-landing run, at its seeds 0-2: seed 0 installed nothing, and at seeds 1 and 2 none of its 3 tries placed its
+race, the last "c-two-2's start was told None", as both older schedules' seed 1 there. It says "nothing tested" when
+its race isn't placed, never a pass.
+
+a_wait_settled_before_its_timer joins them at seed 1 after sim-vault-2's landing A (23829527e), whose install path asks
+two more requests of each made app after Whom and so can move a storm start's draws: the background checks'
+after-each-landing run at 63b44c207 says "in 3 tries, none placed its race; the last: w-settled-2's open was told None:
+nothing tested", where bcd3888a7 had seed 1 green and seeds 0 and 2 red. Which change moved it is not shown: the
+platform's vault route (owners-kernel's) landed in the same span, and no run between them splits the two. It is the
+placement class above, not a broken promise (the lead, 12 November).
 
 ## Slow seeds
 

@@ -75,7 +75,7 @@ impl<W: KeyWrapper, D: Draws> Vault<W, D> {
     /// The target on the store that holds this key's sealed value at this version, which is the position of the
     /// commit that sealed it.
     pub fn object_of(&self, key: &VaultKey, version: u64) -> String {
-        format!("{}/{}", self.under, vault_object(key, version))
+        format!("{}/{}", self.under, object_named(key, version))
     }
 
     /// Carries out what one commit changed outside every actor, in the key table or the vault, before its move is
@@ -126,7 +126,7 @@ impl<W: KeyWrapper, D: Draws> Vault<W, D> {
         };
         let version = sealed.position();
         let data_key = self.data_key(key).await?;
-        let target = self.target(&vault_object(key, version))?;
+        let target = self.target(&object_named(key, version))?;
         let request = Request {
             method: Method::Put,
             target: &target,
@@ -146,15 +146,12 @@ impl<W: KeyWrapper, D: Draws> Vault<W, D> {
     /// The value sealed under exactly this key at this version, with no fallback to any other (S-DOOR-03), under its
     /// handle, which is the key's name.
     pub async fn read(&self, key: &VaultKey, version: u64) -> Result<Secret, VaultFailed> {
-        let Some(object) = self.get(&vault_object(key, version)).await? else {
+        let Some(sealed) = self.get(&object_named(key, version)).await? else {
             return Err(VaultFailed::NoSuchValue);
         };
-        let data_key = self.data_key(key).await?;
-        let (nonce, sealed) = object
-            .split_first_chunk::<{ size_of::<NonceBytes>() }>()
-            .ok_or(VaultFailed::DoesNotOpen)?;
-        let plain = open(&data_key, &Nonce(*nonce), &bound_to(key, version), sealed).ok_or(VaultFailed::DoesNotOpen)?;
-        Ok(unsealed(key.name().clone(), plain))
+        let key_object = self.get(&self.table.object_of_sealing(key)).await?;
+        let key_object = key_object.ok_or(VaultFailed::DoesNotOpen)?;
+        opened(&self.table, key, version, &key_object, &sealed)
     }
 
     /// The data key this vault key's value is sealed under, its app's, as what the store holds of it opens under this
@@ -239,8 +236,26 @@ impl<W: KeyWrapper, D: Draws> Vault<W, D> {
 }
 
 /// The name this key's sealed value has on the store at this version.
-fn vault_object(key: &VaultKey, version: u64) -> String {
+#[must_use]
+pub fn object_named(key: &VaultKey, version: u64) -> String {
     format!("vault/{}/{version}", key.text())
+}
+
+/// The half of [`Vault::read`] that does no I/O: this key's value at this version, from what the store holds of its
+/// data key and of the value.
+pub fn opened<W: KeyWrapper>(
+    table: &KeyTable<W>,
+    key: &VaultKey,
+    version: u64,
+    key_object: &[u8],
+    sealed: &[u8],
+) -> Result<Secret, VaultFailed> {
+    let data_key = table.open_sealing(key, key_object).map_err(from_table)?;
+    let (nonce, sealed) = sealed
+        .split_first_chunk::<{ size_of::<NonceBytes>() }>()
+        .ok_or(VaultFailed::DoesNotOpen)?;
+    let plain = open(&data_key, &Nonce(*nonce), &bound_to(key, version), sealed).ok_or(VaultFailed::DoesNotOpen)?;
+    Ok(unsealed(key.name().clone(), plain))
 }
 
 /// What a value is sealed to: its tenant, app, scope and name, which are its key's text, and its version, so a value

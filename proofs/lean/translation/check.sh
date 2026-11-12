@@ -13,7 +13,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 mode=${1:-all}
 case "$mode" in all | --proof | --keep) ;; *) echo "usage: $0 [--proof | --keep]" >&2; exit 2 ;; esac
 
-# The same box the gate's checks run in: a spike kills this job and nothing else.
+# The same box the checks run in: a spike kills this job and nothing else.
 if [[ -z ${TRANSLATION_CHECK_BOXED:-} ]] &&
   systemd-run --user --scope --quiet --collect -- true 2>/dev/null; then
   export TRANSLATION_CHECK_BOXED=1

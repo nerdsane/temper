@@ -122,8 +122,8 @@ scenario=the_cap_and_the_forbid_through_the_real_door seed=19 commit=642dfcc3377
 
 With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
 outlives its sender, a disk failing reads for a handler's poll, a 409 on a timer entry, a handler holding its thread, a slow
-store and network, an answer lost at the I/O boundary), at the gate's seeds on `work/dstp-c-waits` 3363c84c8, these
-scenarios fail where main's own run does not. They stay in the gate, red where they fail; no scenario, assertion or bound
+store and network, an answer lost at the I/O boundary), at the checks' seeds on `work/dstp-c-waits` 3363c84c8, these
+scenarios fail where main's own run does not. They stay in the checks, red where they fail; no scenario, assertion or bound
 here changed for it. Each line says what it said and why, as far as that is known (routed in
 run/unit-notes/dst-pathologies.md):
 
@@ -172,8 +172,8 @@ scenario=a_forged_claim_changes_nothing seed=3 commit=c952d892d24bc4600377a5f803
 
 Since a5a8b009a, a scenario's own `Sim::drive` draws the seed's faults between its steps, and every tick of a pass draws
 with its Advance and its Timer, both only while the run's faults are on. Before that, a drive drew none, and a pass drew
-one only after a work step. At the gate's seeds these scenarios fail at a5a8b009a, and they did not fail on main just
-before it (ba3c1e147). They stay in the gate, red where they fail; no scenario, assertion or bound here changed for it.
+one only after a work step. At the checks' seeds these scenarios fail at a5a8b009a, and they did not fail on main just
+before it (ba3c1e147). They stay in the checks, red where they fail; no scenario, assertion or bound here changed for it.
 Each line says what it said and why, as far as that is known:
 
 - `a_forged_claim_changes_nothing` seeds 0,1,2,3: "create_tenant on cluster-platform was never answered". Cause: under faults in waits (F: reproduce and triage) (seeds 0,1); one ask under faults, none again under its key (B: the one client) (seeds 2,3).

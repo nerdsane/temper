@@ -1,5 +1,5 @@
 //! The fixture app of S-VERIFY-05, in Quint. The scenarios binary compiles only Rust and reads no file when it runs, so
-//! the app stands here as text: this is its one copy, and the gate's Quint check takes what is between the quotes.
+//! the app stands here as text: this is its one copy, and the checks' Quint check takes what is between the quotes.
 pub const SPEC: &str = r#"// The small fixture of S-VERIFY-05: a counter guarded at both bounds, a boolean, an ordered list, a status and a reset.
 // `fixture_key.rs` beside it says by hand what a fixed list of requests must come to, an undeclared action among them.
 module counter_record {

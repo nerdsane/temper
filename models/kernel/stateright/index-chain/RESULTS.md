@@ -63,7 +63,7 @@ Shortest runs, from `--mode=shortest`:
 - **A commit can't hold its own hash.** A row holds its chain head and a feed lives in its commit, so if the commit's sealed bytes hold the feed, the head can't be worked out. In this model the hash covers a body with no feed in it, and the feed is a fold of the log. The code needs one of the same two things: fill the head in when the message is sent, or leave the outbox row out of what is hashed.
 - **What a tool can name.** T-2 holds for an edit in place: a head kept from that position or later names it exactly. When root also rewrites the later hashes, a tool can only say which kept head differs (W-relink), and a tool with no head at or after the edit sees nothing (W-unseen), as S-LOG-07 says plainly. S-LOG-07's plant asks for the first broken position, and that is met for the plant's edit.
 
-## Not wired into the gate
+## Not wired into the checks
 
 Adding a model is free, but `checks/models-on-host/results.txt` is an existing file, and changing it needs Sesh's words. So `checks/73-models-on-host` does not run this model yet. Its rows, as the runs above give them, would be the block below. They take about 20 seconds in all on that workspace.
 

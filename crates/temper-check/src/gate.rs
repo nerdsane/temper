@@ -8,17 +8,20 @@ use temper_ir::encoding::value_to_ir_bytes;
 use temper_ir::errors::LimitReached;
 use temper_ir::hash::{Hash, hex_of, sha256};
 use temper_ir::kinds::App;
-use temper_ir::kinds::action::{Action, Effect, FollowOn, Sources, Target};
-use temper_ir::kinds::expr::Expr;
+use temper_ir::kinds::action::{Action, Sources};
 use temper_ir::kinds::module::ModuleContract;
 use temper_ir::kinds::policy::{Decision, ReadFields, Statement, What, Who};
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::kinds::timer::TimerWhen;
 use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, DepthLeft, RECURSION};
-use temper_ir::values::{Name, Value};
+use temper_ir::values::Name;
 use temper_ir::verdict_record::{
     Basis, COMPARED_WITH, ModuleReviews, PinnedTool, ReviewAnswer, ReviewRefusal, RuleVerdict, StoredReview,
     THIS_RELEASE, VerdictKey, VerdictRecord,
+};
+
+use temper_step::interpret::{
+    FollowOnAdds, fields_it_sets_on_itself, reaches_out_of_its_app, variants_it_names, what_a_follow_on_adds,
 };
 
 use crate::checker::basis::{NOT_YET_PROVEN, TRUSTED_BASE};
@@ -510,46 +513,23 @@ fn named_by(item: &Added, new: &App) -> Vec<Added> {
                 named.push(Added::Status(record.clone(), status.clone()));
             }
             let status_field = new.record(record).map(|of| &of.status);
-            for effect in &action.effects {
-                if let Effect::Set {
-                    on: Target::This,
-                    field,
-                    value,
-                } = effect
-                {
-                    named.push(Added::Field(record.clone(), field.clone()));
-                    if Some(field) == status_field {
-                        let entered = variants_in(value).into_iter();
-                        named.extend(entered.map(|status| Added::Status(record.clone(), status)));
-                    }
+            for (field, value) in fields_it_sets_on_itself(action) {
+                named.push(Added::Field(record.clone(), field.clone()));
+                if Some(field) == status_field {
+                    let entered = variants_it_names(value).into_iter();
+                    named.extend(entered.map(|status| Added::Status(record.clone(), status)));
                 }
             }
             for follow_on in &action.follow_ons {
-                match follow_on {
-                    FollowOn::Intent {
-                        action: next,
-                        on: Target::This,
-                        ..
-                    } => named.push(Added::Action(record.clone(), next.clone())),
-                    FollowOn::Make {
-                        record: made,
-                        action: first,
-                        ..
-                    } => {
-                        named.push(Added::Record(made.clone()));
-                        named.push(Added::Action(made.clone(), first.clone()));
-                    }
-                    FollowOn::Intent { .. } | FollowOn::Message { .. } => {}
-                    FollowOn::ArmTimer { timer, .. } | FollowOn::CancelTimer { timer } => {
-                        named.push(Added::Timer(timer.clone()));
-                    }
-                    FollowOn::ToOtherApp(_)
-                    | FollowOn::OutsideCall { .. }
-                    | FollowOn::ModuleCall { .. }
-                    | FollowOn::Grant(_)
-                    | FollowOn::WhenLeft { .. }
-                    | FollowOn::WhenHolds { .. } => {}
-                }
+                named.extend(
+                    what_a_follow_on_adds(action, follow_on)
+                        .into_iter()
+                        .map(|adds| match adds {
+                            FollowOnAdds::Record(made) => Added::Record(made.clone()),
+                            FollowOnAdds::Action(on, next) => Added::Action(on.clone(), next.clone()),
+                            FollowOnAdds::Timer(timer) => Added::Timer(timer.clone()),
+                        }),
+                );
             }
         }
         Added::Timer(name) => {
@@ -590,21 +570,6 @@ fn named_by(item: &Added, new: &App) -> Vec<Added> {
         Added::Record(_) | Added::Field(..) | Added::Status(..) | Added::Role(_) | Added::Group(_) => {}
     }
     named
-}
-
-fn variants_in(expr: &Expr) -> Vec<Name> {
-    let mut found = Vec::new();
-    let mut open = alloc::vec![expr];
-    while let Some(one) = open.pop() {
-        if let Expr::Variant { name, .. } = one {
-            found.push(name.clone());
-        }
-        if let Expr::Literal(Value::Sum { variant, .. }) = one {
-            found.push(variant.clone());
-        }
-        open.extend(one.parts());
-    }
-    found
 }
 
 fn concerns(old: &App, new: &App) -> Vec<Vec<String>> {
@@ -774,13 +739,7 @@ fn not_additive(old: &App, new: &App) -> Vec<String> {
         .iter()
         .filter(|action| old.action(&action.record, &action.name).is_none())
     {
-        let reaches_out = |follow_on: &FollowOn| {
-            matches!(
-                follow_on,
-                FollowOn::OutsideCall { .. } | FollowOn::ToOtherApp(_) | FollowOn::ModuleCall { .. }
-            )
-        };
-        if now.follow_ons.iter().any(reaches_out) {
+        if now.follow_ons.iter().any(reaches_out_of_its_app) {
             let name = now.name.as_str();
             taken.push(format!(
                 "the new action {name} calls out, messages another app or calls a module"

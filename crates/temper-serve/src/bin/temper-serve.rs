@@ -49,6 +49,7 @@ use temper_ir::values::{Name, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{serving_verdict, verdicts_among};
 use temper_kernel::commit::MoveReply;
+use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::keys::{KeyTable, RootKey};
 use temper_kernel::outcome::CallEnded;
 use temper_kernel::outside::Journaled;
@@ -67,7 +68,7 @@ use temperd_runtime::node::{
 use temperd_s3::PlainSettings;
 
 use crate::outside::AppHeld;
-use crate::startup::{NamedApp, StartedWith};
+use crate::startup::{NamedApp, StartedWith, VerdictsAt};
 
 /// A region's name, which a bucket that is not a cloud's takes as given.
 const REGION: &str = "us-east-1";
@@ -477,10 +478,11 @@ struct Shell {
     kernel_commit: Option<KernelCommit>,
     starts: StartsHere,
     status: Arc<StatusHearing>,
-    started_with: StartedWith,
+    /// Where the operator said each app it named keeps its verdicts, under that app's scope.
+    started_verdicts: ScopedMap<VerdictsAt>,
     /// Where admission keeps each app's store, by the app's key prefix.
     stores: Option<String>,
-    vault: Option<Arc<Vault<RootKey, ShellDraws>>>,
+    vault: Option<Vault<RootKey, ShellDraws>>,
     /// What this life of the node follows of its apps' grants, which a machine may be waiting on.
     grants: NodeGrants,
     /// What makes each request's nonce its own: a digest of the root key's file, this node, this boot, and how many came
@@ -552,6 +554,11 @@ impl Shell {
     }
 }
 
+/// Where a node's vault is, if its operator named a store for one: the store, the bucket and the root key's seed, which
+/// its shell opens its own vault by, and its outside work a vault of its own for each key it reads (S-DOOR-10). A read
+/// draws nothing, so the two share nothing.
+type VaultAt = (String, String, KeyBytes);
+
 /// The vault's randomness on this node: a digest of the root key's file, this node, this boot and how many came before
 /// it, since a program of ours reads no other source, and only who holds the root can work it out.
 struct ShellDraws {
@@ -580,19 +587,16 @@ impl Draws for ShellDraws {
 /// The vault this node keeps on the operator's store, if it was told of one: under the root key, in the bucket's name,
 /// with [`ShellDraws`] for its randomness.
 fn vault_of(
-    settings: &Settings,
-    seed: KeyBytes,
+    at: Option<&VaultAt>,
     (node, boot): (u64, u64),
     trusted: &Authorities,
-) -> Result<Option<Arc<Vault<RootKey, ShellDraws>>>, WillNotServe> {
-    let Some(store) = &settings.vault_store else {
+) -> Result<Option<Vault<RootKey, ShellDraws>>, WillNotServe> {
+    let Some((store, bucket, seed)) = at else {
         return Ok(None);
     };
-    let table = KeyTable::new(
-        &settings.bucket,
-        RootKey::from_configuration(KeyMaterial::from_bytes(seed)),
-    )
-    .map_err(|_| WillNotServe::Malformed("--bucket is no one segment"))?;
+    let seed = *seed;
+    let table = KeyTable::new(bucket, RootKey::from_configuration(KeyMaterial::from_bytes(seed)))
+        .map_err(|_| WillNotServe::Malformed("--bucket is no one segment"))?;
     let draw = ShellDraws {
         seed,
         node,
@@ -602,7 +606,7 @@ fn vault_of(
     let client = Client::on_this_host(trusted);
     let vault = Vault::new(client, store, table, draw)
         .map_err(|_| WillNotServe::Malformed("--vault-store is no URL the one parse takes"))?;
-    Ok(Some(Arc::new(vault)))
+    Ok(Some(vault))
 }
 
 /// This node as its shell meets it while it answers a request, the one answer loop a simulated node's runs too
@@ -628,17 +632,21 @@ impl ShellsNode for Shell {
         self.vault.is_some()
     }
     fn carry_out(&self, change: Journaled, value: &[u8]) -> impl Future<Output = bool> {
-        let carried = self.vault.as_ref().is_some_and(|vault| {
-            let (vault, value) = (Arc::clone(vault), value.to_vec());
-            run_here(Box::pin(async move { vault.carry_out(&change, &value).await })).is_ok()
-        });
+        // The vault goes out over this host's network, whose every future is ready on its first poll, so its change runs to
+        // its end here, on this connection's thread, over the shell's own vault: nothing needs it beyond this call.
+        let carried = self
+            .vault
+            .as_ref()
+            .is_some_and(|vault| temper_io::listen::on_this_thread(vault.carry_out(&change, value)).is_ok());
         core::future::ready(carried)
     }
     /// What admission, a program of its own, wrote of this bundle in this app's store, under the verdicts directory the
     /// operator named for it or else under the stores'. None is somewhere this node can't read from.
     fn verdicts_of(&self, asked: &Admitting, hash: &str) -> Option<Vec<VerdictRecord>> {
-        let verdicts = match (self.started_with.verdicts_of(&asked.store), &self.stores) {
-            (Some(verdicts), _) => verdicts.to_owned(),
+        let named = actor_of(&format!("{}{CONTROL_ACTOR}", asked.store))
+            .and_then(|control| self.started_verdicts.get(&control.app()));
+        let verdicts = match (named, &self.stores) {
+            (Some(VerdictsAt(verdicts)), _) => verdicts.clone(),
             (None, Some(stores)) => verdicts_of(stores, &asked.store, hash),
             (None, None) => return None,
         };
@@ -772,9 +780,10 @@ struct OutsideBegins {
     finding: Option<(FoundBundles, FoundIn)>,
     clock: DeadlineClock,
     jitter: KeyBytes,
-    trusted: Authorities,
-    /// This cluster's own API names, which the door refuses (S-DOOR-07).
-    api_names: Vec<String>,
+    /// What its outside work reads of how its operator configured it: the authorities it trusts, this cluster's own API
+    /// names, which the door refuses (S-DOOR-07), and where the node's vault is, which a call that asks for a key reads
+    /// that key's value from (S-DOOR-03, S-DOOR-10).
+    held: outside::Held,
     /// What it follows of each app's grants from then on: those it was started with, and those it finds as it runs.
     grants: NodeGrants,
 }
@@ -859,8 +868,7 @@ impl ProgramSeam for ServeSeam {
             finding,
             clock,
             jitter,
-            trusted,
-            api_names,
+            held,
             grants,
         } = begins;
         let mut hear_grants = hear_grants(&self.0, grants);
@@ -869,13 +877,7 @@ impl ProgramSeam for ServeSeam {
             status.tell(StatusMoved::Commit(commit.actor.clone()));
             hear_grants(commit);
         };
-        outside::start(
-            &self.0,
-            (apps, finding),
-            clock,
-            (jitter, &trusted, &api_names),
-            hear_commit,
-        )
+        outside::start(&self.0, (apps, finding), clock, (jitter, &held), hear_commit)
     }
 }
 
@@ -977,14 +979,15 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         })?,
         None => Authorities::none(),
     };
-    let vault = vault_of(&settings, seed, (node_number, boot), &trusted)?;
+    let vault_at = (settings.vault_store.clone()).map(|store| (store, settings.bucket.clone(), seed));
+    let vault = vault_of(vault_at.as_ref(), (node_number, boot), &trusted)?;
     let shell = Shell {
         api,
         node,
         kernel_commit,
         starts,
         status: status.clone(),
-        started_with: settings.started_with,
+        started_verdicts: settings.started_with.verdicts_by_app()?,
         stores: settings.stores,
         vault,
         grants: grants.clone(),
@@ -1023,8 +1026,11 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         finding,
         clock: host.deadline_clock(),
         jitter,
-        trusted,
-        api_names: settings.api_names,
+        held: outside::Held {
+            trusted,
+            api_names: settings.api_names,
+            vault: vault_at,
+        },
         grants,
     };
     let config = OperatorConfig {
@@ -1081,13 +1087,15 @@ mod outside {
     use temper_egress::client::Client;
     use temper_egress::door::{EgressDoor, Outcome};
     use temper_egress::effects::{DoorCall, DoorCalling};
+    use temper_egress::vault::VaultFailed;
     use temper_host::Hosted;
     use temper_host::modules::{FoundApp, FoundBundles, FoundIn};
-    use temper_host::node_task::{AskFailed, Asking, NodeSeam, OutsideWork, Running, Waiting, asks_outside};
+    use temper_host::node_task::{AskFailed, Asking, Keying, NodeSeam, OutsideWork, Running, Waiting, asks_outside};
     use temper_ir::hash::sha256;
     use temper_ir::kinds::door::Door;
     use temper_ir::limits::{Count, MODULE_DEADLINE_TICK, Milliseconds};
     use temper_ir::values::{Name, Value};
+    use temper_kernel::keys::VaultKey;
     use temper_kernel::module_call::{ModuleEnded, RunStopped};
     use temper_kernel::platform::PlatformMachine;
     use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, ScopedMap, mint_running};
@@ -1095,7 +1103,7 @@ mod outside {
     use temper_wasm::{AppModules, DeadlineClock, ModuleDoor, ModuleHost, run_in_its_app};
     use temperd_runtime::node::{Asked, Confirmed, Node, on_a_thread, run_here};
 
-    use super::{WillNotServe, as_loaded, node_failed, say};
+    use super::{VaultAt, WillNotServe, as_loaded, node_failed, say, vault_of};
 
     type ThisNode = Node<Hosted<PlatformMachine>>;
 
@@ -1105,41 +1113,44 @@ mod outside {
         node: ThisNode,
         doors: Vec<Door>,
         door: EgressDoor,
-        /// The authorities this node's https calls trust, as its operator named them.
-        trusted: Authorities,
-        /// The names this cluster's own API answers under, as its operator named them, which the door refuses on every
-        /// hop (S-DOOR-07).
-        api_names: Vec<String>,
         modules: ModulesHere,
         /// What makes each draw of jitter its own: a digest of the root key's file and this boot.
         seed: KeyBytes,
         draws: AtomicU64,
+        /// What the node holds that its outside work reads, as its operator configured it.
+        held: Held,
+    }
+
+    /// What a node holds that its outside work reads, as its operator configured it.
+    #[derive(Clone)]
+    pub struct Held {
+        /// The authorities this node's https calls trust, as its operator named them.
+        pub trusted: Authorities,
+        /// The names this cluster's own API answers under, as its operator named them, which the door refuses on every
+        /// hop (S-DOOR-07).
+        pub api_names: Vec<String>,
+        /// Where the node's vault is, if it keeps one.
+        pub vault: Option<VaultAt>,
     }
 
     impl OnThisHost {
         /// It takes its authorities whole and copies nothing, so `clone` calls this and this never calls back: a copy is the
         /// caller's to make.
-        fn of(
-            node: ThisNode,
-            doors: &[Door],
-            modules: ModulesHere,
-            (seed, trusted, api_names): (KeyBytes, Authorities, Vec<String>),
-        ) -> Self {
-            let refused: Vec<&str> = api_names.iter().map(String::as_str).collect();
+        fn of(node: ThisNode, doors: &[Door], modules: ModulesHere, (seed, held): (KeyBytes, Held)) -> Self {
+            let refused: Vec<&str> = held.api_names.iter().map(String::as_str).collect();
             Self {
                 node,
-                door: EgressDoor::new(Client::on_this_host(&trusted), doors, &refused),
-                trusted,
-                api_names,
+                door: EgressDoor::new(Client::on_this_host(&held.trusted), doors, &refused),
                 doors: doors.to_vec(),
                 modules,
                 seed,
                 draws: AtomicU64::new(0),
+                held,
             }
         }
 
         /// The seam an app this node finds in its store as it runs is loaded from: no doors, and no modules yet.
-        fn finding(node: ThisNode, modules: ModulesHere, made: (KeyBytes, Authorities, Vec<String>)) -> Self {
+        fn finding(node: ThisNode, modules: ModulesHere, made: (KeyBytes, Held)) -> Self {
             Self::of(node, &[], modules, made)
         }
 
@@ -1156,7 +1167,7 @@ mod outside {
                 self.node.clone(),
                 &self.doors,
                 self.modules.clone(),
-                (self.drawn(), self.trusted.clone(), self.api_names.clone()),
+                (self.drawn(), self.held.clone()),
             )
         }
     }
@@ -1229,7 +1240,7 @@ mod outside {
                         self.node.clone(),
                         &found.ir.doors,
                         modules,
-                        (self.drawn(), self.trusted.clone(), self.api_names.clone()),
+                        (self.drawn(), self.held.clone()),
                     ))
                 }
                 Err(Some(refused)) => {
@@ -1260,6 +1271,18 @@ mod outside {
 
         fn found_bundle(&self, app: &ScopeHandle<AppScope>) -> Option<String> {
             self.modules.found.as_ref()?.bundle_of(app)
+        }
+
+        /// A vault of the node's own store reads the value off it, on a thread of its own, as each of this host's calls
+        /// holds its thread until done; a read draws nothing, so node and boot name no draw. A node started with no
+        /// `--vault-store` keeps no vault, and holds no value.
+        fn read_key<'a>(&'a self, key: &'a VaultKey, version: u64) -> Keying<'a> {
+            let (held, key) = (self.held.clone(), key.clone());
+            Box::pin(on_a_thread(move || {
+                let vault = vault_of(held.vault.as_ref(), (0, 0), &held.trusted).ok().flatten();
+                let vault = vault.ok_or(VaultFailed::NoSuchValue)?;
+                run_here(Box::pin(async move { vault.read(&key, version).await }))
+            }))
         }
     }
 
@@ -1301,7 +1324,7 @@ mod outside {
         node: &ThisNode,
         (apps, finding): (Vec<AppHeld>, Option<(FoundBundles, FoundIn)>),
         clock: DeadlineClock,
-        (seed, trusted, api_names): (KeyBytes, &Authorities, &[String]),
+        (seed, keeps): (KeyBytes, &Held),
         mut hear_commit: impl FnMut(&Confirmed) + Send + 'static,
     ) -> Result<(), WillNotServe> {
         // What each app's bundle declares of its doors is copied whole, and nothing here writes one (S-EVOLVE-08).
@@ -1321,12 +1344,7 @@ mod outside {
             found: found.clone(),
         };
         let mut works = OutsideWork::new(asking.into_iter().map(|(prefix, doors)| {
-            let seam = OnThisHost::of(
-                node.clone(),
-                &doors,
-                modules.clone(),
-                (seed, trusted.clone(), api_names.to_vec()),
-            );
+            let seam = OnThisHost::of(node.clone(), &doors, modules.clone(), (seed, keeps.clone()));
             (prefix, seam)
         }));
         // An app this node finds in its store as it runs has its outside work here too, by the node's program's rule
@@ -1337,7 +1355,7 @@ mod outside {
                 clock: clock.clone(),
                 found,
             };
-            let seam = OnThisHost::finding(node.clone(), none, (seed, trusted.clone(), api_names.to_vec()));
+            let seam = OnThisHost::finding(node.clone(), none, (seed, keeps.clone()));
             works = works.finding_others_by(found_in, seam);
         }
         // A module call stops at its deadline only if this goes on (S-MODULE-09). It never ends, and dies with the process.
@@ -1373,7 +1391,7 @@ mod startup {
     use temper_kernel::admitted::{Load, decide_load};
     use temper_kernel::commit::Serving;
     use temper_kernel::control::CONTROL_ACTOR;
-    use temper_kernel::scope::{RunningScope, mint_running};
+    use temper_kernel::scope::{AppScope, RunningScope, Scoped, ScopedMap, mint_running};
     use temper_kernel::served::{HeldBundle, NodeBundles};
     use temper_wasm::{AppModules, ModuleHost, NamedArtefact};
     use temperd_runtime::node::file_under;
@@ -1392,6 +1410,13 @@ mod startup {
         pub verdicts: String,
     }
 
+    /// Where the operator said an app it named keeps its verdicts, under that app's scope.
+    pub struct VerdictsAt(pub String);
+
+    impl Scoped for VerdictsAt {
+        type Scope = AppScope;
+    }
+
     /// The apps the operator's command line names, which this node holds from its start.
     #[derive(Clone, Debug, Default)]
     pub struct StartedWith {
@@ -1408,10 +1433,19 @@ mod startup {
             self.apps.iter().any(|app| app.prefix == prefix)
         }
 
-        /// Where the operator said this app's verdicts are, if it named the app.
-        pub fn verdicts_of(&self, prefix: &str) -> Option<&str> {
-            let named = self.apps.iter().find(|app| app.prefix == prefix);
-            named.map(|app| app.verdicts.as_str())
+        /// Where the operator said each app it named keeps its verdicts, under that app's scope: what the runtime would call
+        /// its control actor is what the one door mints from, as for its bundle.
+        pub fn verdicts_by_app(&self) -> Result<ScopedMap<VerdictsAt>, WillNotServe> {
+            let mut by_app = ScopedMap::new();
+            for app in &self.apps {
+                let RunningScope::Actor(control) = mint_running(&format!("{}{CONTROL_ACTOR}", app.prefix))
+                    .map_err(|_| WillNotServe::Malformed("--app names no app's key prefix"))?
+                else {
+                    return Err(WillNotServe::Malformed("--app names a platform log"));
+                };
+                by_app.insert(&control.app(), VerdictsAt(app.verdicts.clone()));
+            }
+            Ok(by_app)
         }
 
         /// The bundles this node starts with. An app is named by the operator's command line, and no request or record

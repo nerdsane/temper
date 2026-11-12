@@ -107,11 +107,14 @@ pub fn write_durably(path: &str, text: &str) -> Result<(), IoFailure> {
         .map_err(failed(doing))
 }
 
+/// The first file of this name on the search path, and the directory it is in. A link there is followed to the file it
+/// names, so what sits beside a tool is what sits beside that build of it (decision 164 (y)).
 pub fn find_on_path(program: &str) -> Option<(String, String)> {
     let path = env::var_os("PATH")?;
-    let found = env::split_paths(&path).map(|directory| (directory.join(program), directory));
-    let mut found = found.filter(|(file, _)| file.is_file());
-    let (file, directory) = found.next()?;
+    let found = env::split_paths(&path).map(|directory| directory.join(program));
+    let first = found.into_iter().find(|file| file.is_file())?;
+    let file = fs::canonicalize(first).ok()?;
+    let directory = file.parent()?;
     Some((
         directory.to_string_lossy().into_owned(),
         file.to_string_lossy().into_owned(),

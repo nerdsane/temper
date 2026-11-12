@@ -29,7 +29,7 @@ use temper_ir::schema::{InputKey, InputSchema, InputSource, ServerSource};
 use temper_ir::sorted::SortedMap;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_quint_parser::{
-    BinaryOperator, Expr, ExprKind, OperatorDefinition, QualifiedName, Qualifier, Span, Type, TypeKind,
+    BinaryOperator, Expr, ExprKind, OperatorDefinition, QualifiedName, Qualifier, RecordField, Span, Type, TypeKind,
 };
 
 use crate::forms::{annotated, constructor_of, field_of, list_items, moves_of, record_of, text_of, texts_of, value_of};
@@ -91,6 +91,7 @@ pub fn lower_spec(program: &Program<'_>) -> Result<SpecRead, Refusal> {
         imported_moves: BTreeMap::new(),
         armed: Vec::new(),
         statuses: BTreeMap::new(),
+        module_inputs: BTreeMap::new(),
     };
     reading.index_records()?;
     reading.read()
@@ -103,6 +104,9 @@ struct Reading<'p, 'a> {
     imported_moves: BTreeMap<String, Name>,
     armed: Vec<(Name, Name, usize, Span)>,
     statuses: BTreeMap<Name, (Name, BTreeSet<Name>)>,
+    /// Each declared module's input type, read before any action, so a module call's input is taken as its contract
+    /// takes it.
+    module_inputs: BTreeMap<Name, IrType>,
 }
 
 #[derive(Clone)]
@@ -134,6 +138,8 @@ fn is_authored(module: &Indexed<'_>) -> bool {
     !module.is_library
 }
 
+/// Whether a module call's input, as its contract takes it, holds the own id only as it is: as the whole input, or as one
+/// whole field of the record it is (decision 193 (a)).
 fn own_id_only_as_it_is(input: &Ir) -> bool {
     if matches!(input, Ir::OwnId) {
         return true;
@@ -337,6 +343,11 @@ impl<'p, 'a> Reading<'p, 'a> {
         let mut actions = Vec::new();
         let mut rules = Vec::new();
         let mut timers = Vec::new();
+        let (module_contracts, module_hashes) = self.read_modules(last)?;
+        self.module_inputs = module_contracts
+            .iter()
+            .map(|contract| (contract.name.clone(), contract.input.clone()))
+            .collect();
         let record_modules: Vec<usize> = self.lowering.records.keys().copied().collect();
         let mut text_forms = Vec::new();
         for index in record_modules {
@@ -366,7 +377,6 @@ impl<'p, 'a> Reading<'p, 'a> {
             rules.extend(self.read_rules(index)?);
         }
         let mut doors = self.read_doors(last)?;
-        let (module_contracts, module_hashes) = self.read_modules(last)?;
         let replies = self.read_short_lived_replies(last, &doors, &module_contracts)?;
         doors.extend(text_forms);
         doors.extend(replies);
@@ -2000,13 +2010,22 @@ impl<'p, 'a> Reading<'p, 'a> {
             },
             "RunModule" => {
                 let named = self.literal_name(module, payload, "mod")?;
-                let read = self.reading_own_id(|reading| value_of_field(reading, "input"));
-                let input = if let Ok(input) = &read
-                    && own_id_only_as_it_is(&input.expr)
+                // The own id is judged in what the module is given, the input as its contract takes it (decision
+                // 193 (a), DST findings 195): where the record's Ask is a sum, that is the payload of the variant.
+                let taken = match self.reading_own_id(|reading| value_of_field(reading, "input")) {
+                    Ok(input) => {
+                        let span = self.literal_field(module, payload, "input")?.span;
+                        let taken = self.input_as_its_contract_takes(module, &named, input.expr, span)?;
+                        Ok(taken)
+                    }
+                    Err(refused) => Err(refused),
+                };
+                let input = if let Ok(input) = &taken
+                    && own_id_only_as_it_is(input)
                 {
-                    input.expr.clone()
+                    input.clone()
                 } else {
-                    match (value_of_field(self, "input"), read) {
+                    match (value_of_field(self, "input"), taken) {
                         (Err(refused), _) | (Ok(_), Err(refused)) => return Err(refused),
                         (Ok(_), Ok(_)) => {
                             let span = self.literal_field(module, payload, "input")?.span;
@@ -2212,12 +2231,18 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
     }
 
-    fn read_paths(&mut self, module: usize, expr: &'a Expr<'a>) -> Result<OutcomePaths, Refusal> {
-        let mut paths = OutcomePaths::default();
+    /// The fields a follow-on's paths are written with: a record literal, as written or as the body of the value it names,
+    /// with no spread but the name of the empty paths, `none`. That name alone is no fields at all: it takes no path.
+    fn paths_written(
+        &mut self,
+        module: usize,
+        expr: &'a Expr<'a>,
+        none: &str,
+    ) -> Result<Option<&'a [RecordField<'a>]>, Refusal> {
         let mut expr = expr;
         if let ExprKind::Name(name) = &expr.kind {
-            if name.last().text == "no_paths" {
-                return Ok(paths);
+            if name.last().text == none {
+                return Ok(None);
             }
             let Some(Found::Definition {
                 module: behind,
@@ -2236,10 +2261,18 @@ impl<'p, 'a> Reading<'p, 'a> {
             return self.not_literal(module, expr.span, "paths");
         };
         if let Some(spread) = spread
-            && !matches!(&spread.kind, ExprKind::Name(name) if name.last().text == "no_paths")
+            && !matches!(&spread.kind, ExprKind::Name(name) if name.last().text == none)
         {
             return self.not_literal(module, expr.span, "paths");
         }
+        Ok(Some(fields))
+    }
+
+    fn read_paths(&mut self, module: usize, expr: &'a Expr<'a>) -> Result<OutcomePaths, Refusal> {
+        let mut paths = OutcomePaths::default();
+        let Some(fields) = self.paths_written(module, expr, "no_paths")? else {
+            return Ok(paths);
+        };
         for field in fields {
             let chosen = match constructor_of(&field.value) {
                 Some(("None", None)) => None,
@@ -2260,34 +2293,42 @@ impl<'p, 'a> Reading<'p, 'a> {
         Ok(paths)
     }
 
+    /// A module call's input as its contract takes it (S-MODULE-04, DST findings 195): as written, where the record's `Ask`
+    /// is the contract's input type; or, where `Ask` is a sum of one variant per ask, the payload of the variant the call
+    /// names, where that payload is the contract's input type, since the variant only says which ask it is. Any other
+    /// input is refused, as no call of it could be given its declared input. A module no contract declares is the
+    /// loader's to refuse.
+    fn input_as_its_contract_takes(&self, module: usize, named: &Name, input: Ir, span: Span) -> Result<Ir, Refusal> {
+        let Some(wanted) = self.module_inputs.get(named) else {
+            return Ok(input);
+        };
+        let Some(indexed) = self.program().module(module) else {
+            return Ok(input);
+        };
+        let ask = self.named_alias(module, indexed, "Ask", span)?;
+        if ask == *wanted {
+            return Ok(input);
+        }
+        if let (
+            IrType::Sum(variants),
+            Ir::Variant {
+                name,
+                payload: Some(payload),
+            },
+        ) = (&ask, &input)
+            && variants.get(name).and_then(Option::as_ref) == Some(wanted)
+        {
+            return Ok((**payload).clone());
+        }
+        self.lowering
+            .refuse_named(module, span, Reason::ModuleInputNotItsContract, named.as_str())
+    }
+
     fn read_module_paths(&mut self, module: usize, expr: &'a Expr<'a>) -> Result<ModulePaths, Refusal> {
         let mut paths = ModulePaths::default();
-        let mut expr = expr;
-        if let ExprKind::Name(name) = &expr.kind {
-            if name.last().text == "no_module_paths" {
-                return Ok(paths);
-            }
-            let Some(Found::Definition {
-                module: behind,
-                definition,
-            }) = self.program().find_value(module, name)
-            else {
-                return self.not_literal(module, expr.span, "paths");
-            };
-            let Some(body) = &definition.body else {
-                return self.not_literal(module, expr.span, "paths");
-            };
-            self.lowering.used.insert((behind, name.last().text));
-            expr = body;
-        }
-        let ExprKind::Record { spread, fields } = &expr.kind else {
-            return self.not_literal(module, expr.span, "paths");
+        let Some(fields) = self.paths_written(module, expr, "no_module_paths")? else {
+            return Ok(paths);
         };
-        if let Some(spread) = spread
-            && !matches!(&spread.kind, ExprKind::Name(name) if name.last().text == "no_module_paths")
-        {
-            return self.not_literal(module, expr.span, "paths");
-        }
         for field in fields {
             let ExprKind::List(items) = &field.value.kind else {
                 return self.not_literal(module, field.value.span, "paths");

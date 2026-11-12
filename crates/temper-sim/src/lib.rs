@@ -527,7 +527,7 @@ pub struct Options {
     pub root_key: Option<temper_kernel::seal::KeyBytes>,
     /// Where each node keeps the key table and the vault, as a node's program is told (`--vault-store`). With it, each
     /// life of each node keeps the real vault over the world `VaultAt` names under `root_key` ([`Sim::vault`]), so a run
-    /// with it has a root key too. It turns no seam on: only `outside` does. None by default.
+    /// with it has a root key too. It turns no seam on. None by default.
     pub vault: Option<VaultAt>,
 }
 
@@ -1273,6 +1273,9 @@ pub struct World<'a> {
     root_key: Option<temper_kernel::seal::KeyBytes>,
     vaults: &'a vault::Vaults,
     seed: u64,
+    /// The nodes a written schedule's cut keeps one from opening a connection to the other now, if one does, and when on
+    /// the run's clock the cut ends.
+    connections_cut: Option<((u64, u64), u64)>,
 }
 impl World<'_> {
     /// Whether each node keeps a vault, as a node does that its program was told of one (`Options::vault`).
@@ -1386,6 +1389,13 @@ impl World<'_> {
     #[must_use]
     pub fn transition(&self) -> usize {
         self.cluster.transitions()
+    }
+    /// The nodes a written schedule's cut keeps one from opening a connection to the other now, `(from, to)`, if one
+    /// does (`Sim::cut_connections`), as an observer of the network sees those opens go unanswered, and when on the run's
+    /// clock that cut ends.
+    #[must_use]
+    pub const fn connections_cut(&self) -> Option<((u64, u64), u64)> {
+        self.connections_cut
     }
     /// Disk work of this kind that this node could run now.
     #[must_use]
@@ -1680,6 +1690,9 @@ pub struct Sim<M: MakesMachine> {
     kit: conformance::Kit,
     /// The partition in force, if one is.
     partition: Option<sustained::Partition>,
+    /// The nodes a written schedule has cut one from opening a connection to the other, if it has, and when on the run's
+    /// clock that cut ends (`Sim::cut_connections`).
+    outbound_cut: Option<((u64, u64), u64)>,
     /// How many more ordinary moves come before the next draw for a fault.
     moves_before_a_draw: usize,
     /// The kinds of partition this run has not had since it last had them all.
@@ -1966,6 +1979,7 @@ impl<M: MakesMachine> Sim<M> {
             nodes_that_ran: BTreeSet::new(),
             kit: conformance::Kit::new(seed),
             partition: None,
+            outbound_cut: None,
             moves_before_a_draw: 0,
             cut_shapes_left: vec![],
             pinging_again: BTreeSet::new(),
@@ -3348,6 +3362,7 @@ impl<M: MakesMachine> Sim<M> {
             root_key: self.options.root_key,
             vaults: &self.vaults,
             seed: self.seed,
+            connections_cut: self.cut_now(),
         }
     }
 
@@ -4580,12 +4595,14 @@ impl<M: MakesMachine> Sim<M> {
                         }
                         _ => None,
                     };
+                    let vault = self.vault(node);
                     let reach = node_work::Reach {
                         world: &outside.world,
                         apps: &self.outside_apps,
                         modules: &self.modules,
                         api_names: &self.api_hosts,
                         finding,
+                        vault,
                     };
                     self.outside_work.heard((node, self.seed), &reach, &actor, epoch);
                 }
@@ -5060,6 +5077,7 @@ impl<M: MakesMachine> Sim<M> {
             root_key: self.options.root_key,
             vaults: &self.vaults,
             seed: self.seed,
+            connections_cut: self.cut_now(),
         };
         // The library judges every event of every run, a damaged disk's included: it reads no rows from a node
         // whose disk was damaged, and the rest of what that node and every other does is held to every property.

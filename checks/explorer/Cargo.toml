@@ -1,6 +1,6 @@
 # The program behind checks/48-explorer-search, checks/48-explorer-follow-ons and checks/82-proof-budget: small step functions
 # of its own, each run through the explorer, Stateright and TLC on one instance. It stands outside the
-# workspace, since Stateright and TLC are for the gate and no crate of v2 may link them.
+# workspace, since Stateright and TLC are for the checks and no crate of v2 may link them.
 [package]
 name = "explorer-check"
 version = "0.1.0"

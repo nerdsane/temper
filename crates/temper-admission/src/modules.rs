@@ -6,7 +6,8 @@
 //!
 //! The author writes `pub fn call(input: Input) -> Option<Answer>` with the proofs it needs, and sees `Input`,
 //! `Answer`, `String`, `Vec` and `debug_message`, and, as opaque, each function of f64's and f32's its source calls
-//! (Sesh, decision 175; [`crate::opaque_std`]). It is `Input` and `Answer` that come from the contract. The author of a
+//! (Sesh, decision 175; [`crate::opaque_std`]) and each function and type of core's and alloc's it calls or uses, by the
+//! stand-in the pinned Verus declares for it (Sesh, decision 197 (a); [`crate::opaque_core`]). It is `Input` and `Answer` that come from the contract. The author of a
 //! calling module sees `door_call(request: DoorRequest) -> DoorReply` too, the door's one call function (S-MODULE-11),
 //! whose request names one of the destinations its contract declares as a `DoorDestination`, and whose reply, answered,
 //! failed, refused or unknown, Verus takes as any value of its type, so every arm is proved (S-MODULE-08).
@@ -17,7 +18,7 @@
 //! they would, and what keeps a module from I/O is that nothing outside it is given, as well as the rules its source is
 //! held to.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use temper_check::gate::{ModuleStepFailed, ModuleTools};
 use temper_check::obligation::module_spec::{rust_name, verus_spec_of};
@@ -28,11 +29,12 @@ use temper_ir::kinds::module::{ModuleContract, ModuleForm};
 use temper_ir::limits::{Count, DepthLeft, MODULE_FLAT_PARAMETERS, MODULE_TOOL_SAID_CHARACTERS, RECURSION};
 use temper_ir::values::{Name, Type};
 
+use crate::opaque_core::{StandIn, asked_in, stand_ins_text};
 use crate::opaque_std::{Opaque, named_by, proof_text};
 
 /// What an author's source may not name, whatever else it does: each is a way to have Verus trust what it did not prove,
-/// or to reach past the module's one import. The door's function and the stand-ins of f64's and f32's functions sit in
-/// generated text. So is any name that starts `assume_` or `external_`, as `checks/42-no-escapes` holds kernel code.
+/// or to reach past the module's one import. The door's function and the stand-ins of f64's and f32's functions, and of
+/// core's and alloc's, sit in generated text. So is any name that starts `assume_` or `external_`, as `checks/42-no-escapes` holds kernel code.
 const TRUST_ESCAPES: &[&str] = &[
     "assume",
     "admit",
@@ -203,9 +205,19 @@ pub fn module_source_refusal(source: &str) -> Option<ModuleStepFailed> {
         Ok(words) => words,
         Err(why) => return Some(why),
     };
-    let escape = TRUST_ESCAPES.iter().find(|word| words.contains(**word))?;
-    Some(ModuleStepFailed::Names(escape))
+    if let Some(escape) = TRUST_ESCAPES.iter().find(|word| words.contains(**word)) {
+        return Some(ModuleStepFailed::Names(escape));
+    }
+    let starts = TRUST_PREFIXES
+        .iter()
+        .find(|start| words.iter().any(|word| word.starts_with(**start)))?;
+    Some(ModuleStepFailed::Names(starts))
 }
+
+/// How a name an author's source may not hold starts: `assume_specification`, `external_body`,
+/// `external_type_specification` and the like, each a way to have Verus trust what it did not prove, as a stand-in with
+/// an `ensures` a source writes of a function of core's would be (the 197 (a) review).
+const TRUST_PREFIXES: &[&str] = &["assume_", "external_"];
 
 /// Each function of f64's and f32's this source calls, each as opaque (decision 175), or why the source is refused
 /// before anything runs.
@@ -494,6 +506,9 @@ fn door_types(destinations: &[Name]) -> Vec<Declared> {
                     Shape::List(Box::new(Shape::Pair(Box::new(Shape::Text), Box::new(Shape::Text)))),
                 ),
                 ("body".to_string(), Shape::Text),
+                // The key it goes with, by its handle, or none (decision 173): the door attaches it only where the bundle
+                // binds that handle to the call's destination, and refuses the call otherwise (S-DOOR-10).
+                ("key".to_string(), Shape::Optional(Box::new(Shape::Text))),
             ],
         },
         Declared::Record {
@@ -991,8 +1006,9 @@ pub fn door_call(request: DoorRequest) -> (reply: DoorReply) { DoorReply::Unknow
 "#;
 
 /// What every built calling module holds besides, outside module source: the door's one call function, as the canonical
-/// ABI lowers its request flat, eight values, and lifts its reply from where the host wrote it. A variant of no payload
-/// crosses as its case's byte, and a list as where its items are and how many.
+/// ABI lowers its request flat, eleven values, and lifts its reply from where the host wrote it. A variant of no payload
+/// crosses as its case's byte, a list as where its items are and how many, and an option of text as whether it holds one,
+/// then where that text is and how long, or nothing there.
 const CALLING_RUNTIME: &str = r#"#[link(wasm_import_module = "$root")]
 unsafe extern "C" {
     #[link_name = "door-call"]
@@ -1005,6 +1021,7 @@ unsafe extern "C" {
         headers_length: usize,
         body: *const u8,
         body_length: usize,
+        holds_key: i32, key: *const u8, key_length: usize,
         reply: *mut u8,
     );
 }
@@ -1013,13 +1030,15 @@ unsafe extern "C" {
 /// ends, and its reply as the run's journal holds it.
 pub fn door_call(request: DoorRequest) -> DoorReply {
     unsafe {
-        let DoorRequest { destination, method, path, headers, body } = request;
+        let DoorRequest { destination, method, path, headers, body, key } = request;
         let case = take_room(2, 1);
         destination.store(case);
         method.store(case.add(1));
         let items = take_room(8, 4);
         headers.store(items);
         let (path, body) = (core::mem::ManuallyDrop::new(path), core::mem::ManuallyDrop::new(body));
+        let key = core::mem::ManuallyDrop::new(key);
+        let (holds_key, key_at, key_length) = key.as_ref().map_or((0, core::ptr::null(), 0), |key| (1, key.as_ptr(), key.len()));
         let reply = take_room(<DoorReply as Crosses>::SIZE, <DoorReply as Crosses>::ALIGN);
         the_door_call(
             *case as i32,
@@ -1030,6 +1049,7 @@ pub fn door_call(request: DoorRequest) -> DoorReply {
             (items.add(4) as *const u32).read() as usize,
             body.as_ptr(),
             body.len(),
+            holds_key, key_at, key_length,
             reply,
         );
         <DoorReply as Crosses>::load(reply)
@@ -1066,13 +1086,24 @@ fn the_obligation(contract: &ModuleContract) -> Result<String, ModuleStepFailed>
 
 /// What Verus reads of this module: the types and the obligation generated from its contract, around its source.
 pub fn proof_file(contract: &ModuleContract, source: &str) -> Result<String, ModuleStepFailed> {
+    proof_file_given(contract, source, &[])
+}
+
+/// What Verus reads of this module with these stand-ins of core's and alloc's besides, each one Verus declared for a call
+/// of the source's (decision 197 (a), [`crate::opaque_core`]).
+pub fn proof_file_given(
+    contract: &ModuleContract,
+    source: &str,
+    given: &[StandIn],
+) -> Result<String, ModuleStepFailed> {
     let named = opaque_named(source)?;
     let interface = Interface::of(contract)?;
     let door = if interface.calls { DOOR_PRELUDE } else { "" };
     Ok(format!(
-        "#![allow(unused, non_camel_case_types, non_snake_case)]\nuse vstd::prelude::*;\nverus! {{\n{}{PROOF_PRELUDE}{door}{}{}{}}}\n",
+        "#![allow(unused, non_camel_case_types, non_snake_case)]\nuse vstd::prelude::*;\nverus! {{\n{}{PROOF_PRELUDE}{door}{}{}{}{}}}\n",
         interface.rust_types()?,
         proof_text(&named),
+        stand_ins_text(given),
         module_source_text(source),
         the_obligation(contract)?,
     ))
@@ -1161,20 +1192,66 @@ fn verus_proved_all(output: &str) -> bool {
 }
 
 /// Verus over a module's generated file. A run that failed, or could not run, or said anything but that it proved all it
-/// was given, is a refusal and never a warning.
-fn prove(tools: &ModuleToolPaths, file: &str, directory: &str) -> Result<(), ModuleStepFailed> {
+/// was given, is a refusal and never a warning: nothing where it proved all it was given, and otherwise its refusal, with
+/// all it said.
+fn verus_over(
+    tools: &ModuleToolPaths,
+    file: &str,
+    directory: &str,
+) -> Result<Option<(ModuleStepFailed, String)>, ModuleStepFailed> {
     let args = [file.to_string(), "--crate-type=lib".to_string()];
     // Verus's driver, with what the launcher would give it and nothing else (Sesh, decision 120: "yes, let Verus have
     // those two settings"), each from the lock's paths.
     let finished = run_verus_driver(&tools.rust_verify, &args, (&tools.toolchain_libraries, &tools.verus_z3))
         .map_err(|failure| could_not_run("verus", &failure))?;
     if finished.code == Some(0) && verus_proved_all(&finished.output) {
-        return Ok(());
+        return Ok(None);
+    }
+    let refused = ModuleStepFailed::Refused {
+        tool: "verus",
+        would_not: "prove it",
+        said: what_it_said(&finished.output, &finished.errors, directory),
+    };
+    Ok(Some((refused, format!("{}\n{}", finished.errors, finished.output))))
+}
+
+/// The most times Verus runs over one module: each run past the first gives it at least one more stand-in of core's or
+/// alloc's it declared, and a module's calls of theirs are all named by the first run but those of what the stand-ins
+/// themselves take and give.
+const MOST_VERUS_RUNS: usize = 8;
+
+/// Verus over a module's generated file, again with each stand-in of core's and alloc's it declares for a call of the
+/// source's, until it proves all it was given (decision 197 (a), [`crate::opaque_core`]): the stand-ins it was given, or
+/// its refusal. A run that names one admission gives no stand-in for, or that gives no stand-in it was not given before,
+/// or the last run, ends in a refusal.
+fn prove_given(
+    contract: &ModuleContract,
+    source: &str,
+    (tools, proof_at, directory): (&ModuleToolPaths, &str, &str),
+) -> Result<Vec<StandIn>, ModuleStepFailed> {
+    let mut given: BTreeSet<StandIn> = BTreeSet::new();
+    for _ in 0..MOST_VERUS_RUNS {
+        let held: Vec<StandIn> = given.iter().cloned().collect();
+        write_text(proof_at, &proof_file_given(contract, source, &held)?)
+            .map_err(|failure| could_not_run("admission", &failure))?;
+        let Some((refused, said)) = verus_over(tools, proof_at, directory)? else {
+            return Ok(held);
+        };
+        let asked = asked_in(&said).map_err(|why| ModuleStepFailed::Refused {
+            tool: "admission",
+            would_not: "give Verus a stand-in",
+            said: why,
+        })?;
+        let before = given.len();
+        given.extend(asked);
+        if given.len() == before {
+            return Err(refused);
+        }
     }
     Err(ModuleStepFailed::Refused {
         tool: "verus",
         would_not: "prove it",
-        said: what_it_said(&finished.output, &finished.errors, directory),
+        said: format!("it was given stand-ins of core's and alloc's {MOST_VERUS_RUNS} times and still asked for more"),
     })
 }
 
@@ -1247,6 +1324,9 @@ pub struct ModuleBuilder {
     pub store: String,
     /// Where what a node runs of each module goes, by its hash: beside the verdict that names it.
     pub artefacts: String,
+    /// The stand-ins of core's and alloc's Verus was given for each module it proved, by where its build goes, which its
+    /// verdict names (decision 197 (a)).
+    pub given: BTreeMap<String, Vec<StandIn>>,
 }
 
 fn on_one_line(text: &str) -> String {
@@ -1256,7 +1336,6 @@ fn on_one_line(text: &str) -> String {
 impl ModuleTools for ModuleBuilder {
     fn prove_and_build(&mut self, contract: &ModuleContract, source: &str) -> Result<(), ModuleStepFailed> {
         let tools = &self.tools;
-        let proved = proof_file(contract, source)?;
         let built = build_file(contract, source)?;
         let interface = interface_file(contract)?;
         let out = built_module_path(&self.store, contract);
@@ -1269,11 +1348,12 @@ impl ModuleTools for ModuleBuilder {
             format!("{scratch}/module.rs"),
             format!("{scratch}/module.wit"),
         );
-        write_text(&proof_at, &proved).map_err(could_not)?;
         write_text(&build_at, &built).map_err(could_not)?;
         write_text(&interface_at, &interface).map_err(could_not)?;
-        prove(tools, &proof_at, &scratch)?;
-        build(tools, &build_at, &interface_at, &out, &scratch)
+        let given = prove_given(contract, source, (tools, &proof_at, &scratch))?;
+        build(tools, &build_at, &interface_at, &out, &scratch)?;
+        self.given.insert(out, given);
+        Ok(())
     }
 
     /// The pinned compiler over what was built for this contract, for the engine a node runs it on. It writes what a node
@@ -1298,7 +1378,22 @@ impl ModuleTools for ModuleBuilder {
     }
 
     fn trusted_calls(&self, contract: &ModuleContract, source: &str) -> Vec<String> {
-        trusted_lines(contract, source)
+        let mut lines = trusted_lines(contract, source);
+        let module = contract.name.as_str();
+        let given = self.given.get(&built_module_path(&self.store, contract));
+        for one in given.into_iter().flatten() {
+            let (does, what) = if one.is_type {
+                ("uses", "the type ")
+            } else {
+                ("calls", "")
+            };
+            lines.push(format!(
+                "module {module} {does} {what}{}, opaque and not proved: {}",
+                one.path,
+                one.why()
+            ));
+        }
+        lines
     }
 }
 

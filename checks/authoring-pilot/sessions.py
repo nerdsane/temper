@@ -15,8 +15,8 @@ no rule and no module can come to today. With `--rules` the description also say
 verdicts from real solvers, and a try passes when admission stops it only at the step that hasn't landed, which is as far as a
 bundle with a rule can get. Its rows are named `<app>+rules`.
 
-This never runs on the gate: sessions cost money and differ from run to run. `report` is what the gate runs, on the rows they
-left, and it is never red over a number (B-15's default). What it says reaches the gate's output, and `SHOWN` says how.
+This never runs in the checks: sessions cost money and differ from run to run. `report` is what the checks run, on the rows they
+left, and it is never red over a number (B-15's default). What it says reaches the checks' output, and `SHOWN` says how.
 """
 
 import argparse
@@ -40,7 +40,7 @@ APPS = ["pages", "orders", "leave"]
 SKINS = ["quint", "toml"]
 # What the ratchet has a row for, in each skin: each app from the description alone, then with what must hold.
 ROWS = [*APPS, *(f"{app}+rules" for app in APPS)]
-# What `temper-v2` keeps of a check that passes is a line opening with these words, so this is how a number reaches the gate's
+# What `temper-v2` keeps of a check that passes is a line opening with these words, so this is how a number reaches the checks'
 # output: this check's numbers are Sesh's to judge, from sessions that ran elsewhere. No record keeps them.
 SHOWN = "judged elsewhere: authoring-pilot: "
 # How many tries a session gets, after which it counts as failed, at this many tries and one more.
@@ -459,7 +459,7 @@ def compared(app, kept, now, where, settings):
 
 
 def report(_options):
-    """What the gate shows beside its result, each line under the prefix it keeps of a check that passes: a rise past the margin
+    """What the checks show beside their result, each line under the prefix they keep of a check that passes: a rise past the margin
     goes to Sesh, and a number is never red. A row or a setting that is gone is, since nothing can be read against it."""
     if not RATCHET.exists():
         print(f"authoring-pilot: {RATCHET.name} is not there, so nothing has been measured")
@@ -489,7 +489,7 @@ def report(_options):
         now, where = latest.get((app, "quint"), (None, None))
         for line in compared(app, kept, now, where, settings) if now else []:
             print(f"{SHOWN}{line}")
-    print(f"{SHOWN}these numbers come from sessions run by hand, not from this gate, and none of them is red (B-15's default)")
+    print(f"{SHOWN}these numbers come from sessions run by hand, not from this run of the checks, and none of them is red (B-15's default)")
     return 0
 
 

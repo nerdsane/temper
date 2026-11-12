@@ -109,7 +109,7 @@ scenario=platform_names_stay_out_of_tenant_reach seed=0 commit=321957fea3caed5c4
 
 ## A message the pace lets by
 
-The gate's `60-dst` at a24e6008 failed `a_follow_on_acts_as_its_cause_stored` on seed 18, and it failed so on main from 81a1efcd, the push that brought B-10's pace (e2f2b16b), with d97cb46a before it passing. The note's overdue nudge started eight times in one millisecond, each attempt rolling back on a full disk. The ninth was turned away by its pace, and the message that went next was refused by the vendored turns audit, which predated the pace (DST-FINDINGS 72). The audit change came in d0103fb8, with this scenario's file unchanged. Seed 18 failed so at the commit below, which is an ancestor of it, through `ws-run`, and is named here so that every run of many seeds tries it.
+The background checks' `60-dst` at a24e6008 failed `a_follow_on_acts_as_its_cause_stored` on seed 18, and it failed so on main from 81a1efcd, the push that brought B-10's pace (e2f2b16b), with d97cb46a before it passing. The note's overdue nudge started eight times in one millisecond, each attempt rolling back on a full disk. The ninth was turned away by its pace, and the message that went next was refused by the vendored turns audit, which predated the pace (DST-FINDINGS 72). The audit change came in d0103fb8, with this scenario's file unchanged. Seed 18 failed so at the commit below, which is an ancestor of it, through `ws-run`, and is named here so that every run of many seeds tries it.
 
 scenario=a_follow_on_acts_as_its_cause_stored seed=18 commit=56a3ae8f6216a4ab36d4d1681765e6cda2c7e6e1 assertion=transition 4036: two messages ran in a row on t00000000000000000000000000000001-a00000000000000000000000000000001-nudged-note while a timer was due
 
@@ -117,8 +117,8 @@ scenario=a_follow_on_acts_as_its_cause_stored seed=18 commit=56a3ae8f6216a4ab36d
 
 With faults drawn in `Sim::pass` and in a revived node's recovery, and the fault kinds added that night (a request that
 outlives its sender, a disk failing reads for a handler's poll, a 409 on a timer entry, a handler holding its thread, a slow
-store and network, an answer lost at the I/O boundary), at the gate's seeds on `work/dstp-c-waits` 3363c84c8, these
-scenarios fail where main's own run does not. They stay in the gate, red where they fail; no scenario, assertion or bound
+store and network, an answer lost at the I/O boundary), at the checks' seeds on `work/dstp-c-waits` 3363c84c8, these
+scenarios fail where main's own run does not. They stay in the checks, red where they fail; no scenario, assertion or bound
 here changed for it. Each line says what it said and why, as far as that is known (routed in
 run/unit-notes/dst-pathologies.md):
 
@@ -131,8 +131,8 @@ run/unit-notes/dst-pathologies.md):
 
 Since a5a8b009a, a scenario's own `Sim::drive` draws the seed's faults between its steps, and every tick of a pass draws
 with its Advance and its Timer, both only while the run's faults are on. Before that, a drive drew none, and a pass drew
-one only after a work step. At the gate's seeds these scenarios fail at a5a8b009a, and they did not fail on main just
-before it (ba3c1e147). They stay in the gate, red where they fail; no scenario, assertion or bound here changed for it.
+one only after a work step. At the checks' seeds these scenarios fail at a5a8b009a, and they did not fail on main just
+before it (ba3c1e147). They stay in the checks, red where they fail; no scenario, assertion or bound here changed for it.
 Each line says what it said and why, as far as that is known:
 
 - `a_binding_keeps_what_it_was_bound_with` seeds 0,1,2: "create_tenant on cluster-platform was never answered". Cause: under faults in waits (F: reproduce and triage) (seeds 0,1); one ask under faults, none again under its key (B: the one client) (seeds 2).

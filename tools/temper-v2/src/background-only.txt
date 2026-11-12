@@ -1,4 +1,4 @@
-# The checks a push leaves to the gate whatever they cost (Sesh's decision 186, LANDING.md's rule 3). One list, read by
+# The checks a push leaves to the background checks whatever they cost (Sesh's decision 186, LANDING.md's rule 3). One list, read by
 # `temper-v2 check --touched-by` and by run/pre-push.sh, from this file in the tree being pushed. One glob a line, `*`
 # for any run of characters; a line that starts with `#` says why.
 10-build
