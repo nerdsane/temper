@@ -67,7 +67,6 @@ pub fn solver_input(question: &str, asks: &str) -> String {
     input
 }
 
-/// The first word of what a tool printed.
 /// A term as the proof's text writes it.
 fn sexp_text(sexp: &Sexp<'_>) -> Result<String, Why> {
     let mut out = String::new();
@@ -75,6 +74,7 @@ fn sexp_text(sexp: &Sexp<'_>) -> Result<String, Why> {
     Ok(out)
 }
 
+/// The first word of what a tool printed.
 fn first_word(text: &str) -> &str {
     text.split_whitespace().next().unwrap_or_default()
 }
