@@ -922,6 +922,13 @@ impl Run {
         let Some(asked) = move_of(&request.body) else {
             return Err(self.failed(format!("the storm's request of {} is no move", request.actor)));
         };
+        // A move asked again under its key, as the quiet phase asks one from what the kernel heard (whose principal is
+        // the door's, not the storm's), is asked by whoever first asked it under that key, or it would be another request
+        // under the same key.
+        let person = *self
+            .asked_as
+            .entry(asked.key.clone())
+            .or_insert_with(|| apps::person_in(&asked.principal));
         // Its record's app is the installed one whose actors its runtime name is among; its record and type are the
         // move's own.
         let place = self
@@ -938,13 +945,7 @@ impl Run {
             return Err(self.failed(format!("{}'s move has an input no request's body holds", request.actor)));
         };
         // Who asks, as the door will verify them: a person by a credential its tenant's issuer signs, an agent for one by
-        // the same given to a program, and no one by none. A move asked again under its key, as the quiet phase asks one
-        // from what the kernel heard (whose principal is the door's, not the storm's), is asked by whoever first asked
-        // it under that key, or it would be another request under the same key.
-        let person = *self
-            .asked_as
-            .entry(asked.key.clone())
-            .or_insert_with(|| apps::person_in(&asked.principal));
+        // the same given to a program, and no one by none.
         let subject = person_of(person, &made.tenant);
         let signer = Signer {
             issuer: made.issuer.clone(),
