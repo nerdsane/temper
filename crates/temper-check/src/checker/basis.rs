@@ -1,6 +1,3 @@
-//! What a verdict carries (S-VERIFY-03): its basis, its evidence and a fix. A verdict's reader can see
-//! what it rests on, so it can't claim more than its checks gave.
-
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -8,7 +5,6 @@ use super::Refusal;
 use super::table::CheckerId;
 use super::verdict::{Exploration, Facts, ProofOutcome, RefusedAs, Verdict, verdict_of};
 
-/// What the kernel's proofs, and so every proven verdict, rest on (C-12).
 pub const TRUSTED_BASE: [&str; 11] = [
     "every kernel crate outside the core, checked by simulation and QA",
     "the crates on C-02's list",
@@ -23,9 +19,6 @@ pub const TRUSTED_BASE: [&str; 11] = [
     "the small checker's Rust, until C-12's Verus proof of it lands",
 ];
 
-/// What of C-12 has not yet been proven, each line saying what is proved of that part, by which check, and what is
-/// left. This list only gets shorter, and a verdict says what is on it. That the table's rules are sound as Lean states
-/// them left it when `checks/49-lean-checker` proved it. What that rests on is in `TRUSTED_BASE`.
 pub const NOT_YET_PROVEN: [&str; 4] = [
     "that the checker's Rust applies exactly the rule table: checks/49-core-proofs proves one way, that a proof it \
      accepts Lean's checker accepts; left: that lean.rs says what Lean says, compared only by reading, that the reader \
@@ -44,15 +37,11 @@ pub const NOT_YET_PROVEN: [&str; 4] = [
      and explore_app, which tells the search what an app's moves, states and rules are",
 ];
 
-/// How strongly a kernel fact is known today.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Strength {
-    /// Assumed, with no running kernel yet checked against it.
     Assumed,
 }
 
-/// A fact about what the kernel does by itself, which a liveness proof may assume, as the one fairness
-/// predicate states them (S-VERIFY-04).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KernelFact {
     DueTimerFiresOrGiveUpIsJournaled,
@@ -60,18 +49,14 @@ pub enum KernelFact {
     EveryOutsideCallEndsInAnOutcome,
 }
 
-/// One bound of a finite result. A search is reported only as "explored to depth N".
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Bound {
     ExploredToDepth(u64),
-    /// Anything else with a limit, as the part that holds it prints it.
     Printed(String),
 }
 
-/// What a verdict rests on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Basis {
-    /// The solver's version, or empty if no solver wrote the proof.
     pub solver: String,
     pub checker: CheckerId,
     pub trusted_base: &'static [&'static str],
@@ -81,7 +66,6 @@ pub struct Basis {
 }
 
 impl Basis {
-    /// The basis of a verdict from this solver and this checker, with what C-12 stands on today.
     pub fn today(solver: String, checker: CheckerId, kernel_facts: Vec<KernelFact>, bounds: Vec<Bound>) -> Self {
         Basis {
             solver,
@@ -94,9 +78,6 @@ impl Basis {
     }
 }
 
-/// A verdict as admission gives it. There is no other way to have one with a basis, and no field for a
-/// warning. Its verdict is not held: `verdict_of`, which Verus proves, works it out from its facts each
-/// time it is asked, so nothing here can say more than those facts allow.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Issued {
     facts: Facts,
@@ -106,40 +87,30 @@ pub struct Issued {
 }
 
 impl Issued {
-    /// The one verdict its facts allow.
     pub fn verdict(&self) -> Verdict {
         verdict_of(&self.facts)
     }
 
-    /// What it rests on.
     pub fn basis(&self) -> &Basis {
         &self.basis
     }
 
-    /// The run that shows the rule false, as the explorer printed it, when the verdict says so.
     pub fn run(&self) -> Option<&str> {
         self.run.as_deref()
     }
 
-    /// Which command of the proof the checker refused, and why, when its facts say it refused one.
     pub fn refusal(&self) -> Option<Refusal> {
         self.refusal
     }
 
-    /// What would fix a refusal.
     pub fn suggested_fix(&self) -> Option<&'static str> {
         suggested_fix(self.verdict())
     }
 }
 
-/// Evidence handed in with facts that say there is none, or none with facts that say there is. A run goes
-/// with a verdict of false, whose facts say the explorer found it, and no other verdict has one. A
-/// checker's refusal goes with facts that say it refused. So this is a fault in what called `issue`, and no
-/// verdict.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EvidenceDoesNotFit;
 
-/// A rule's verdict, with what it rests on and the evidence for it.
 pub fn issue(
     facts: Facts,
     basis: Basis,
@@ -160,7 +131,6 @@ pub fn issue(
     })
 }
 
-/// What would fix a refusal of each kind.
 fn suggested_fix(verdict: Verdict) -> Option<&'static str> {
     match verdict {
         Verdict::Proven | Verdict::RuntimeEnforced => None,
