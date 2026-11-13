@@ -20,8 +20,8 @@
 //!   answer, which may then commit. A later ask told `Replayed` onto that commit is no such ask: the commit was there
 //!   before it, so the refused or failed answer is held to it.
 //! - **A read reflects only what is confirmed (S-LOG-02).** A read's or a page's answer that reflects a position
-//!   reflects one the rebuilt log holds. The storm sends only keyed moves today, so this judges nothing yet; it counts
-//!   what it judges.
+//!   reflects one the rebuilt log holds. The storm's read step (`Run::a_read`) asks reads through the nodes' fronts;
+//!   this counts what it judges, and the run's end says the counts.
 //!
 //! Each answer goes to the rule its request's form asks for, as the kernel reads the form (`Heard::is`, which the storm
 //! sets from `Asks::of(&request.body)`, storm.rs's `Run::ask`): a read's to the read rule, a write's to the write rules.
@@ -301,10 +301,9 @@ pub fn after_the_storm(run: &Run) -> Result<(), Failure> {
 /// the quiet phase hears is held to the bucket too, and a storm's receipt is held again after the quiet phase. As at
 /// the look after the storm, only the commit a later ask under a refused or failed write's key was told `Applied` at is
 /// not held against that write (the module's doc says why). It asks no floor of its own: the look after the storm
-/// holds that.
-pub fn after_the_quiet_phase(seen: &Snapshot) -> Result<(), String> {
+/// holds that. What it gives is how much it judged, by rule.
+pub fn after_the_quiet_phase(seen: &Snapshot) -> Result<Judged, String> {
     Audit::default()
         .look(Sees::heard(seen), |actor| seen.rebuilt(actor))
-        .map(drop)
         .map_err(|message| format!("the audit after the quiet phase ({}): {message}", COVERS.join(", ")))
 }
