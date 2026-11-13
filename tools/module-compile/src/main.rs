@@ -8,7 +8,7 @@ use wasmtime::Engine;
 use wasmtime::component::Component;
 
 fn engine() -> Result<Engine, String> {
-    let mut settings = engine_settings()?;
+    let mut settings = engine_settings().map_err(|refused| refused.0)?;
     settings.cranelift_nan_canonicalization(true);
     Engine::new(&settings).map_err(|error| error.to_string())
 }
