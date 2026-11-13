@@ -94,11 +94,21 @@ pub struct Served<'a> {
     pub log: &'a [CommitRecord],
 }
 
-/// The app an actor's commits name, as the storm loaded it, and its control actor's log, as some node serves it.
+/// The app an actor's commits name, as the storm loaded it, and its control actor's log, as some node serves it, or
+/// with `control_served` false, as none does now: then only its first state, no grants, is known.
 #[derive(Clone, Copy, Debug)]
 pub struct Its<'a> {
     pub app: &'a App,
     pub control_log: &'a [CommitRecord],
+    pub control_served: bool,
+}
+
+/// Why a walk of a log stopped short of its end: a write broke, or a write wants the grants of a control log no node
+/// serves now, so it waits, unread, for a look that reads that log (DST-FINDINGS 210).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Stopped {
+    Broke(String),
+    Unread(String),
 }
 
 /// How many writes a look judged, and how many it could not.
@@ -124,8 +134,9 @@ pub fn door_holds<'a>(
         impl Fn(&str, u64) -> Option<(MoveRequest, BTreeSet<String>)>,
     ),
     (judged_at, stood): (&mut BTreeMap<u64, CommitRecord>, &mut Stood),
-) -> Result<Judged, String> {
-    let RunningScope::Actor(actor) = mint_running(served.actor).map_err(|why| format!("{}: {why:?}", served.actor))?
+) -> Result<Judged, Stopped> {
+    let RunningScope::Actor(actor) =
+        mint_running(served.actor).map_err(|why| Stopped::Broke(format!("{}: {why:?}", served.actor)))?
     else {
         // A tenant's platform log runs no app's door.
         return Ok(Judged::default());
@@ -184,8 +195,24 @@ pub fn door_holds<'a>(
                 let under = door.under(held.authority_at(&commit.commit_time));
                 under.is_some_and(|under| under.authorize(&asked).is_ok())
             });
+            // A write no state it knows lets through, where no node serves the control log now, may be one a grant
+            // let through: its grants aren't known, so it waits for a look that reads them.
+            if !holds && !its.control_served {
+                return Err(Stopped::Unread(format!(
+                    "{} on node {} at position {}: {} by {:?} wrote {} {}, which the real door authorizes under no \
+                     grants, and no node serves its app's control log now, so the grants it may have been decided \
+                     under aren't known",
+                    served.actor,
+                    served.node,
+                    commit.position,
+                    commit.action.as_str(),
+                    commit.principal,
+                    written.record.as_str(),
+                    written.id.as_str(),
+                )));
+            }
             if !holds {
-                return Err(format!(
+                return Err(Stopped::Broke(format!(
                     "{} on node {} at position {}: {} by {:?} wrote {} {}, and the real door authorizes that write \
                      there under none of its control log's {} grant states it may have been decided under",
                     served.actor,
@@ -196,7 +223,7 @@ pub fn door_holds<'a>(
                     written.record.as_str(),
                     written.id.as_str(),
                     latest.saturating_add(1),
-                ));
+                )));
             }
             judged.writes = judged.writes.saturating_add(1);
             stood.insert(place, written.fields.clone());
@@ -289,8 +316,9 @@ impl DoorHolds {
                 continue;
             };
             // A read that fails, whatever failed, is no look at that log: it waits for a look that reads it.
-            let control_log = match control_log_of(seen, &handle, &controls, &mut decoded) {
-                Ok(log) => log,
+            let (control_log, control_served) = match control_log_of(seen, &handle, &controls, &mut decoded) {
+                Ok(Some(log)) => (log, true),
+                Ok(None) => (Arc::default(), false),
                 Err(why) => {
                     unread.insert((node, actor), why);
                     continue;
@@ -333,6 +361,7 @@ impl DoorHolds {
                 seen.app_of(bundle).map(|app| Its {
                     app,
                     control_log: &control_log,
+                    control_served,
                 })
             };
             // The move as the client first asked it under this key, and each key it first asked after it heard this
@@ -364,10 +393,18 @@ impl DoorHolds {
             } else {
                 std::mem::take(&mut walk.stood)
             };
-            if let Err(why) = door_holds(served, (app_of, sent_as), (at, &mut stood)) {
-                // A walk that broke came to no end: the next walks this log from its first row.
-                *walk = Walked::default();
-                return Err(why);
+            match door_holds(served, (app_of, sent_as), (at, &mut stood)) {
+                Ok(_) => {}
+                // A walk that stopped came to no end: the next walks this log from its first row.
+                Err(Stopped::Broke(why)) => {
+                    *walk = Walked::default();
+                    return Err(why);
+                }
+                Err(Stopped::Unread(why)) => {
+                    *walk = Walked::default();
+                    unread.insert((node, actor), why);
+                    continue;
+                }
             }
             walk.came_to(rows, on_from, &log, stood);
         }
@@ -543,15 +580,16 @@ fn controls_held(held: &[(u64, Vec<String>)]) -> BTreeMap<String, Vec<(u64, Stri
 
 /// The longest log of this actor's app's control actor that any node serves: a node decides under grants it heard from
 /// that log, as far as it had come. `Err` if one of them doesn't read now, or lies on a disk a fault damaged, so the
-/// longest isn't known. Each is read now, in the order `controls` holds them, and decoded only if its rows changed.
+/// longest isn't known; `None` if no node serves it now (DST-FINDINGS 210). Each is read now, in the order `controls`
+/// holds them, and decoded only if its rows changed.
 fn control_log_of(
     seen: &dyn Sees,
     actor: &ScopeHandle<ActorScope>,
     controls: &BTreeMap<String, Vec<(u64, String)>>,
     decoded: &mut BTreeMap<(u64, String), Decoded>,
-) -> Result<Arc<Vec<CommitRecord>>, String> {
+) -> Result<Option<Arc<Vec<CommitRecord>>>, String> {
     let app = actor.app().app_key_prefix();
-    let mut longest: Arc<Vec<CommitRecord>> = Arc::default();
+    let mut longest: Option<Arc<Vec<CommitRecord>>> = None;
     for (node, control) in controls.get(&app).map(Vec::as_slice).unwrap_or_default() {
         if seen.disk_damaged(*node) {
             return Err(damaged(*node));
@@ -561,8 +599,8 @@ fn control_log_of(
                 .entry((*node, control.clone()))
                 .or_default()
                 .of(*node, control, rows)?;
-            if log.len() > longest.len() {
-                longest = log;
+            if longest.as_ref().is_none_or(|longest| log.len() > longest.len()) {
+                longest = Some(log);
             }
         }
     }
