@@ -1,6 +1,6 @@
 # Results of policy-first-held
 
-Every run below ran on workspace-temper-v2-7 through `ws-run`, on 10 November 2026 between 08:13 and 08:17 UTC, at commit `7f92e6bbc` (this model as first committed; since then only the comments in `props.rs`, `plants.py`'s words, `README.md` and this file changed), under an address-space cap (`ulimit -v 12000000`), on a machine other work was sharing, so the seconds are only a guide. Every search ran to its end; none stopped. No check runs this model yet: its rows for `checks/models-of-the-rest/results.txt`, which would pin each word and state count, change a check, so they wait for Sesh's words (`run/LANDING.md` rule 7) on branch `work/models-held-d-sprt-pins`.
+Every run below ran on workspace-temper-v2-7 through `ws-run`, on 10 November 2026 between 08:13 and 08:17 UTC, at commit `7f92e6bbc` (this model as first committed; since then only the comments in `props.rs`, `plants.py`'s words, `README.md` and this file changed), under an address-space cap (`ulimit -v 12000000`), on a machine other work was sharing, so the seconds are only a guide. Every search ran to its end; none stopped. When these ran no check ran this model; `checks/79-models-of-the-rest` has run it since. At the time: its rows for `checks/models-of-the-rest/results.txt`, which would pin each word and state count, change a check, so they wait for Sesh's words (`run/LANDING.md` rule 7) on branch `work/models-held-d-sprt-pins`.
 
 ## With no plant, at `../policy-first`'s sizes
 

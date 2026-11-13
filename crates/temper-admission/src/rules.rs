@@ -235,6 +235,11 @@ pub fn judge_rules_under(
             reach: reach_of(app, rule),
             exploration,
             proof: outcome,
+            // Not read from the question: it is what every question asked today assumes, and nothing here computes it.
+            // A record's liveness rule is asked that what it leads to holds at once wherever its condition does, which
+            // assumes nothing of what the kernel does, and any other liveness rule is asked nothing (`obligations_of`),
+            // so the checker's clause on a proven liveness rule holds only as far as that does. A question that asks of
+            // a fair step, or of someone acting, must set this from what it asks.
             assumes: Assumes::OnlyWhatTheKernelDoes,
         };
         let basis = Basis::today(solver.clone(), this_checker(), Vec::new(), Vec::new());

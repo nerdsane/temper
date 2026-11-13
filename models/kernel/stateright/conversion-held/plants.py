@@ -1,5 +1,5 @@
 #!/usr/bin/env -S python3 -I
-"""The second plant round's plants on ../conversion (../plant-round-2/plants/conversion.py), each aimed at this model, run by the
+"""The second plant round's plants on conversion (../plant-round-2/plants/conversion.py), each aimed at this model, run by the
 round's own harness (../plant-round-2/plants.py): each plant is the same exact edit to a scratch copy of models/kernel/stateright, so
 no model's folder changes, and each property that fails is searched again for its shortest run. RESULTS.md says what each found. On a
 workspace, never on the laptop:
@@ -69,7 +69,7 @@ PLANTS = [
     Plant("version-drops-the-timers-action", "check --size=default", DROPS_TIMER_ACTION,
           "guard weakened: version 1 drops the timer's action (S-EVOLVE-02: 'a pending timer or intent names an action the new version lacks'). Here admission reads the timer's action at the deploy, so this is a version admission refuses"),
     Plant("version-drops-the-timers-action-unguarded", "check --size=default", DROPS_TIMER_ACTION + ADMISSION_MISSES_THE_TIMER,
-          "the same, with this model's admission weakened to read only the statuses, so admission lets it through, as the round's plant did on ../conversion"),
+          "the same, with this model's admission weakened to read only the statuses, so admission lets it through, as the round's plant did on conversion"),
     Plant("version-drops-the-timers-action-without-admission", f"check --size=default --without={CHECKED}", DROPS_TIMER_ACTION,
           "the same, with the admission rule out altogether"),
     Plant("a-fire-on-a-record-not-yet-converted", "check --size=default", FIRE_EARLY,
@@ -100,7 +100,7 @@ PLANTS = [
     Plant("a-move-writes-a-state-its-version-lacks", "check --size=default",
           [(M, "if from != Status::Quarantined && !(Self::holds(version, from) && Self::holds(version, to)) {",
             "if false && from != Status::Quarantined && !(Self::holds(version, from) && Self::holds(version, to)) {")],
-          "guard out: a move's table isn't drawn from its version's declared states, as in ../conversion, so version 1 ships and version 2 pays (S-EVOLVE-02, S-IR-01)"),
+          "guard out: a move's table isn't drawn from its version's declared states, as in conversion, so version 1 ships and version 2 pays (S-EVOLVE-02, S-IR-01)"),
     Plant("a-converter-lands-where-its-version-declares-nothing", "check --size=default",
           [(M, "            Conversion::To(status) => Self::holds(new, status),", "            Conversion::To(_) => true,"),
            (M, "paid: Conversion::To(Status::Paid), shipped: Conversion::To(Status::Paid), timer_action: Conversion::To(Status::Paid) },",
