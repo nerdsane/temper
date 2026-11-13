@@ -1146,6 +1146,15 @@ This record starts from what was written down by 9 November, so some details are
 
 # Part 2: bugs in the DST harness itself
 
+## 210. inv_door's door_holds judged a write under no grants when no node served its app's control log, so a write a grant let through broke it
+
+- **Scenario:** `a_grant_revoked_while_its_holder_is_cut_off` seed 1, at main with the grants-cut-off schedules (work/main-green-209-red @ a21807049): "transition 23681: door_holds () broke: …-Counter-cut-1-proof on node 4 at position 1: stop by Principal { kind: Person, … } wrote Counter cut-1-proof, and the real door authorizes that write there under none of its control log's 1 grant states".
+- **Found at:** a21807049, by main-green, which traced it (run/logs/main-green/210-trace-seed1-3fe056442.log, scratch/main-green-210-trace @ 3fe056442, never pushed).
+- **Found by:** (a) DST, the schedule's seed 1. The trace shows every look at that app finding no node holding its control actor ("controls held: None"), so `control_log_of` gave an empty log, and the write was judged under the one state it gives, no grants.
+- **Wrong:** the harness, not the node. `control_log_of` (`scenarios/suite/inv_door.rs`) said it returns `Err` when the longest control log isn't known, but returned an empty log when no node served one now. A write a grant let through then had only the no-grants state to be judged under, and door_holds broke on a correct run.
+- **Where:** the suite: `scenarios/suite/inv_door.rs` (`control_log_of`, `door_holds`, `DoorHolds::look`).
+- **Fixed:** in the push that adds this entry. `control_log_of` says when no node serves the control log now (`None`), and door_holds still judges each write under the states it knows, no grants among them. Only a write that no known state lets through, while no node serves its control log, waits unread (`Stopped::Unread`). The next look that reads that log judges it, and the run's end (`at_the_end`) breaks on one still unread after the quiet phase. A write that needs no grant is judged as before, so an app whose control actor no node ever loads breaks nothing. At a21807049 with this fix, seed 1 no longer breaks door_holds. At the same transition, policy_holds breaks on its guarded table's missing row for a Person's `stop` of a Counter from `Counting`: inv_policy's, not this entry's (run/logs/suite-refusal/210-red-a21807049.log, 210-green.log).
+
 ## 200. The simulator let the run's clock stand in for the wall clock of a node with no process
 
 - **Scenario:** `a_storm_holds_every_invariant` seed 37, trace step 8520: node 1's process is gone by the time its door would decide a caller's request, and the door read the run's clock (635185 ms) in its place.
