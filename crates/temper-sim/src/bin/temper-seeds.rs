@@ -26,9 +26,7 @@ mod watching;
 use temper_io::{ExitCode, arguments, read_text, say};
 use temper_ir::built_from;
 use temper_ir::seed_answer::{SeedAnswer, SeedInput, seed_set};
-use temper_sim::admission_seeds::{
-    CLIENTS, every_move_permitted, held, landed_over, modules_of, outside_of, run_seed,
-};
+use temper_sim::admission_seeds::{CLIENTS, every_move_permitted, held, landed_over, modules_of, outside_of, run_seed};
 use temper_sim::clients::Clients;
 use temper_step::interpret::reads_and_writes::calls_out;
 

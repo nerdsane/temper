@@ -234,7 +234,8 @@ impl SeedInput {
 
     /// The line one module of the app adds after it.
     pub fn module(one: &SeedModule) -> String {
-        format!("module {} {} {}\n", one.module.as_str(), one.named.hex(), hex_of(&one.bytes))
+        let (module, named) = (one.module.as_str(), one.named.hex());
+        format!("module {module} {named} {}\n", hex_of(&one.bytes))
     }
 
     /// The bundle's hash, its app and its modules, read back, or why they do not read.

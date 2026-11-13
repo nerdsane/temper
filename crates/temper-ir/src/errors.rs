@@ -67,7 +67,7 @@ pub enum SeedStepError {
     NoCanonicalBytes,
     /// What admission compiled of a module does not read back from beside the verdict as the hash the verdict names: the
     /// module and that hash, as its line names them.
-    ModuleNotReadBack { module: String },
+    ModuleNotReadBack(String),
     /// The seed program could not be started, or its output not read: what was being done, and the system's word for
     /// how it failed.
     CouldNotStart { doing: &'static str, kind: String },
@@ -132,7 +132,7 @@ impl fmt::Display for SeedStepError {
                 )
             }
             Self::NoCanonicalBytes => out.write_str("the app has no canonical bytes, so no seed could run it"),
-            Self::ModuleNotReadBack { module } => write!(
+            Self::ModuleNotReadBack(module) => write!(
                 out,
                 "what admission compiled of module {module} does not read back as that hash, so no seed could run it"
             ),

@@ -165,7 +165,7 @@ pub fn seeds_of(app: &App, bundle: &[u8], tools: &SeedTools, modules: &[String])
 /// What admission compiled of the module this line names, from beside the verdict, if it is what the line names by hash.
 /// Admission reads back only its own bytes, so the seeds run what a node that loads this verdict would.
 fn read_back(artefacts: &str, line: &str) -> Result<SeedModule, SeedStepError> {
-    let not_read = || SeedStepError::ModuleNotReadBack { module: line.to_string() };
+    let not_read = || SeedStepError::ModuleNotReadBack(line.to_string());
     let (module, hash) = line.split_once(' ').ok_or_else(not_read)?;
     let named = Hash::of_hex(hash).ok_or_else(not_read)?;
     let held = read_text(&format!("{artefacts}/{hash}.artefact")).map_err(|_| not_read())?;
