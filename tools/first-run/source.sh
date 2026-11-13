@@ -5,8 +5,9 @@
 # processes, and the node starts with no --app. Every key is made here, for this run, and nothing prints one.
 #
 # temper-source pins main of a bare git directory to its commit and says that commit's bundle; admission runs on those
-# bytes; main then moves to another commit. The bytes go to the one bundle route twice, with the hash the source claimed
-# for them in x-temper-claimed-bundle: first naming the moved main's hash, then the pinned one's.
+# bytes; main then moves to another commit, and a replace ref puts main's new tree in place of the pinned commit's. The
+# bytes go to the one bundle route twice, with the hash the source claimed for them in x-temper-claimed-bundle: first
+# naming the moved main's hash, then the pinned one's.
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 base=$1 endpoint=$2 bucket=$3 bucket_keys=$4
@@ -115,6 +116,11 @@ echo "\$ main moved to $(g -C "$base/git/notes.git" rev-parse main)"
 resolve main "$base/out/moved.bundle" | tee "$base/out/moved"
 resolve "${pinned:-none}" "$base/out/again.bundle" | tee "$base/out/again"
 resolve no-such-branch "$base/out/none.bundle"
+# A replace ref in the git directory puts main's new tree in place of the pinned commit's: git reads it in place of the
+# original unless told not to, so the source must not read it.
+g -C "$base/git/notes.git" replace "${pinned:-none}^{tree}" "main^{tree}"
+echo "\$ the pinned commit's tree replaced by main's: $(g -C "$base/git/notes.git" replace --list | tr '\n' ' ')"
+resolve "${pinned:-none}" "$base/out/replaced.bundle" | tee "$base/out/replaced"
 
 # ---- the pinned bytes, claiming the moved main's hash, then their own ----
 call platform GET "/status/$app"
