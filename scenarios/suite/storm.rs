@@ -1968,6 +1968,28 @@ impl Run {
             }
             None => (drawn, record),
         };
+        // A make names a record of its type no one made yet, so it isn't refused as one there already, which would starve
+        // the run of commits the other way; with every one of the run's records of that type made, it names a made one,
+        // which its app refuses.
+        let make_of = match drawn {
+            0 => tenant.counter.map(|place| (place, COUNTER_SET)),
+            3 => tenant.relay.map(|place| (place, DESK_SET)),
+            4 => tenant.relay.map(|place| (place, RUNNER_SET)),
+            5 => tenant.pager.map(|place| (place, PAGE_SET)),
+            7 => tenant.waits.map(|place| (place, WAIT_SET)),
+            _ => None,
+        };
+        let record = match make_of {
+            Some((place, set)) => {
+                let made = self.made_records(place, set);
+                let fresh: Vec<String> = (0..self.swarm.records.max(1))
+                    .map(|n| format!("r{n}"))
+                    .filter(|id| !made.contains(id))
+                    .collect();
+                fresh.get(self.draw.choose(fresh.len().max(1))).cloned().unwrap_or(record)
+            }
+            None => record,
+        };
         let (place, set, action, input) = match drawn {
             0 => (
                 tenant.counter?,
