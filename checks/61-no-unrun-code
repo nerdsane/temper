@@ -119,12 +119,15 @@ cp -al "$work/target" "$work/shared" && rm -f "$work/shared"/*/.cargo-lock || ca
 # sees the same, in any order.
 times="$parent/no-unrun-code.times"
 longest_first() {
-    local kind="$1" last="$times"
-    [ -r "$last" ] || last=/dev/null
-    awk -v kind="$kind" '
-        NR == FNR { if ($2 == kind) { took[substr($0, length($1 $2) + 3)] = $1 }; next }
+    awk -v kind="$1" -v last="$times" '
+        BEGIN {
+            while ((getline line <last) > 0) {
+                split(line, word, " ")
+                if (word[2] == kind) took[substr(line, length(word[1] word[2]) + 3)] = word[1]
+            }
+        }
         { print ($0 in took ? took[$0] : "inf"), $0 }
-    ' "$last" - | LC_ALL=C sort -s -k1,1gr | cut -d' ' -f2-
+    ' | LC_ALL=C sort -s -k1,1gr | cut -d' ' -f2-
 }
 
 # The scenarios as dst runs them: no environment, in an empty directory.
@@ -138,15 +141,15 @@ while read -r name; do
 done <"$work/scenarios" | longest_first run | awk '{ print NR, $0 }' >"$work/runs"
 # A run's profile is merged as it ends into one of its own that holds only what ran, which is all the merge below reads of
 # it, so the disk holds that and not each run's whole set of counters. One that doesn't merge is left for the merge
-# below, which says so. The last run to start says the scripts may start: a core is free from then on.
+# below, which says so. A run starts in the foreground, as from xargs before, and says its own number before it starts.
 cat >"$work/run-one" <<ONE
 #!/usr/bin/env bash
 [ "\$1" != "$(wc -l <"$work/runs")" ] || : >"$work/runs-started"
 shift
 began="\$(date +%s%N)"
-env -i "$scenarios" --run "\$@" >/dev/null 2>&1 &
-run=\$!
-wait "\$run"
+(echo "\$BASHPID" >"$work/pid-\$\$"; exec env -i "$scenarios" --run "\$@") >/dev/null 2>&1
+run="\$(cat "$work/pid-\$\$" 2>/dev/null)"
+rm -f "$work/pid-\$\$"
 for raw in "$work/profiles/\$run-"*.profraw; do
     [ -f "\$raw" ] || continue
     merged="\$(mktemp -p "$work/profiles" run-XXXXXXXX.profdata)" || continue
@@ -155,11 +158,10 @@ done
 echo "\$(((\$(date +%s%N) - began) / 1000000)) run \$*" >>"$work/took"
 ONE
 chmod +x "$work/run-one" || cannot_tell "no place to build"
-(cd "$work/empty" && xargs -P "$(nproc)" -L 1 "$work/run-one" <"$work/runs" >/dev/null 2>&1) &
-runs=$!
-until [ -e "$work/runs-started" ] || ! kill -0 "$runs" 2>/dev/null; do
-    sleep 1
-done
+run_scenarios() {
+    (cd "$work/empty" && xargs -P "$(nproc)" -L 1 "$work/run-one" <"$work/runs" >/dev/null 2>&1)
+    : >"$work/runs-ended"
+}
 
 # Whether each passes is its own result, and what it ran before it failed still ran. But what looks unrun
 # below may be what a failed one would have run.
@@ -168,7 +170,8 @@ done
 # directory of its own, a copy of this one of hard links, for the names above deps/: one script's build puts
 # its own files there, where another that has just finished building would read a library, a program or the
 # MIR beside it. What a script builds goes with its copy or into the build directory they share, and its
-# programs are kept.
+# programs are kept. They start once the last run has started, as a core is free from then on, beside the runs
+# still going: the two sides of one pipe, so each starts as it would alone.
 run_script() {
     local script="$(basename "$1")"
     local target="$work/scripts/$script" began
@@ -183,16 +186,21 @@ run_script() {
 }
 export -f run_script
 export work
-for path in checks/*; do
-    script="$(basename "$path")"
-    if [ ! -f "$path" ] || [ ! -x "$path" ] || [[ " ${run_no_kernel_code[*]} ${run_on_no_real_path[*]} " == *" $script "* ]]; then
-        continue
-    fi
-    echo "$script"
-done | longest_first script | while read -r script; do
-    printf '%s\0' "checks/$script"
-done | xargs -0 -n 1 -P "$(($(nproc) / 3 + 1))" bash -c 'run_script "$1"' _
-wait "$runs"
+scripts_in_order() {
+    until [ -e "$work/runs-started" ] || [ -e "$work/runs-ended" ]; do
+        sleep 1
+    done
+    for path in checks/*; do
+        script="$(basename "$path")"
+        if [ ! -f "$path" ] || [ ! -x "$path" ] || [[ " ${run_no_kernel_code[*]} ${run_on_no_real_path[*]} " == *" $script "* ]]; then
+            continue
+        fi
+        echo "$script"
+    done | longest_first script | while read -r script; do
+        printf '%s\0' "checks/$script"
+    done
+}
+run_scenarios | { scripts_in_order | xargs -0 -n 1 -P "$(($(nproc) / 3 + 1))" bash -c 'run_script "$1"' _; }
 rm -rf "$work/shared"
 if [ -s "$work/took" ]; then
     LC_ALL=C sort -k1,1nr "$work/took" >"$work/took-sorted" && mv "$work/took-sorted" "$times"
