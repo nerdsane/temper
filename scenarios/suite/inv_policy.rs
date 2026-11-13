@@ -1221,6 +1221,9 @@ struct Kept {
     /// Each finished ask, by its place among the client's, whose judging needs a log that didn't read: judged at a
     /// later look, and at the run's end it must have been.
     pending: BTreeMap<usize, String>,
+    /// For the seed's report (`judged`): how many times a commit, and an answer the client heard, was held to its
+    /// bundle's table, each a verdict of the table asked.
+    asked: (u64, u64),
 }
 
 /// Why a look couldn't hold something to its table.
@@ -1283,6 +1286,16 @@ impl Invariant for PolicyHolds {
             None => Ok(()),
         }
     }
+    fn judged(&self) -> Vec<(&'static str, u64)> {
+        let Ok(kept) = self.kept.try_borrow() else {
+            return vec![];
+        };
+        let (commits, answers) = kept.asked;
+        vec![
+            ("commits held to their bundle's table", commits),
+            ("answers held to it", answers),
+        ]
+    }
 }
 
 impl PolicyHolds {
@@ -1312,6 +1325,7 @@ impl PolicyHolds {
             lengths,
             floors,
             pending,
+            asked: (commits_asked, answers_asked),
         } = &mut *kept;
         let bundles = bundles.as_deref().unwrap_or_default();
         // How far each ask's actor's log had come by the last look before any look saw the ask.
@@ -1371,7 +1385,7 @@ impl PolicyHolds {
             *longest = (*longest).max(log.len());
             let log: Vec<CommitRecord> = log.into_iter().map(|(_, commit)| commit).collect();
             let at = judged.entry((node, actor.clone())).or_default();
-            match judge_log(seen, bundles, (node, &actor), &log, at) {
+            match judge_log(seen, bundles, (node, &actor), &log, (at, &mut *commits_asked)) {
                 Ok(()) => {}
                 Err(Unjudged::NotYet(why)) => {
                     unread.insert((node, actor), why);
@@ -1390,7 +1404,7 @@ impl PolicyHolds {
                     heard.len()
                 ));
             };
-            match judge_heard(seen, bundles, one, floor) {
+            match judge_heard(seen, bundles, one, (floor, &mut *answers_asked)) {
                 Ok(()) => {}
                 Err(Unjudged::NotYet(why)) => {
                     pending.insert(at, why);
@@ -1450,7 +1464,7 @@ fn judge_log(
     bundles: &[Bundle],
     (node, actor): (u64, &str),
     log: &[CommitRecord],
-    judged_at: &mut BTreeMap<u64, CommitRecord>,
+    (judged_at, asked): (&mut BTreeMap<u64, CommitRecord>, &mut u64),
 ) -> Result<(), Unjudged> {
     // The records as the commits before the first one not judged before left them, folded only once one is found,
     // and then kept up past each commit: a look that finds nothing new folds nothing.
@@ -1458,7 +1472,7 @@ fn judge_log(
     for (at, commit) in log.iter().enumerate() {
         if judged_at.get(&commit.position) != Some(commit) {
             let before = stood.get_or_insert_with(|| fold(log.get(..at).unwrap_or_default()));
-            judge_commit(seen, bundles, (node, actor), (commit, log), before)?;
+            judge_commit(seen, bundles, (node, actor), (commit, log), (before, &mut *asked))?;
             judged_at.insert(commit.position, commit.clone());
         }
         if let Some(stood) = stood.as_mut() {
@@ -1486,7 +1500,7 @@ fn judge_commit(
     bundles: &[Bundle],
     (node, actor): (u64, &str),
     (commit, log): (&CommitRecord, &[CommitRecord]),
-    stood: &Stood,
+    (stood, asked): (&Stood, &mut u64),
 ) -> Result<(), Unjudged> {
     // The kernel's own commit decides nothing of the app's policy (S-AUTH-04).
     let CommitCause::Move(cause) = commit.cause else {
@@ -1542,6 +1556,7 @@ fn judge_commit(
             let held = roles(&record)?;
             let states = states_of_type(&bundle.app, &record, stood)?;
             let said = table.verdicts(who, (&record, action), (&held, &states))?;
+            *asked = asked.saturating_add(1);
             if let (false, Some(row)) = (said.contains_key(&Says::Refuse), said.get(&Says::Permit)) {
                 return Err(Unjudged::Broken(format!(
                     "{}: a {cause:?} move, {who:?}'s {action} of a {record}, was refused {reason:?}, where the {} \
@@ -1582,6 +1597,7 @@ fn judge_commit(
             let held = roles(&record)?;
             let states = states_of_type(&bundle.app, &record, stood)?;
             let said = table.verdicts(who, (&record, action), (&held, &states))?;
+            *asked = asked.saturating_add(1);
             if let (false, Some(row)) = (said.contains_key(&Says::Permit), said.get(&Says::Refuse)) {
                 return Err(Unjudged::Broken(format!(
                     "{}: a {cause:?} move, {who:?}'s {action} of a {record}, committed writing nothing, where the {} \
@@ -1599,6 +1615,7 @@ fn judge_commit(
                 let found = stood.get(&(written.record.clone(), written.id.clone()));
                 let states = [state_of(&bundle.app, &written.record, found)?];
                 let said = table.verdicts(who, (record, action), (&held, &states))?;
+                *asked = asked.saturating_add(1);
                 if let (false, Some(row)) = (said.contains_key(&Says::Permit), said.get(&Says::Refuse)) {
                     return Err(Unjudged::Broken(format!(
                         "{}: a {cause:?} move, {who:?}'s {action}, wrote {record} {} from {:?}, where the {} table \
@@ -1745,7 +1762,12 @@ fn longest_log(seen: &dyn Sees, actor: &str) -> Result<Vec<CommitRecord>, String
 
 /// One ask the client finished, held to its bundle's table by what its client heard: an applied move the table
 /// refuses, a policy refusal of one it permits, and what a refusal names.
-fn judge_heard(seen: &dyn Sees, bundles: &[Bundle], heard: &Heard, floor: usize) -> Result<(), Unjudged> {
+fn judge_heard(
+    seen: &dyn Sees,
+    bundles: &[Bundle],
+    heard: &Heard,
+    (floor, asked): (usize, &mut u64),
+) -> Result<(), Unjudged> {
     let Some(Event::Answered { node, reply, .. }) = &heard.ended else {
         return Ok(());
     };
@@ -1818,6 +1840,7 @@ fn judge_heard(seen: &dyn Sees, bundles: &[Bundle], heard: &Heard, floor: usize)
         vec![State::Absent]
     };
     let said = table.verdicts(who, (&record, action), (&held, &states))?;
+    *asked = asked.saturating_add(1);
     let (permits, refuses) = (said.get(&Says::Permit), said.get(&Says::Refuse));
     let told = heard_refusal(CallEnded::Replied(reply));
     match &answer {

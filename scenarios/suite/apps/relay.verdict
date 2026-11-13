@@ -28,6 +28,7 @@ not-yet-proven that the checker's Rust applies exactly the rule table: checks/49
 not-yet-proven the translation from an app to its logic questions: checks/49-lean-translation proves valid questions mean the rule holds in Lean's model of the IR, checks/49-lean-link that an accepted proof makes a question valid, and checks/49-core-proofs which moves each question asks about and what it asks; left: that sorted_terms.rs writes each operation's meaning as its text, and that Lean's model is the Rust step, which checks/49-lean-meaning only samples
 not-yet-proven the step function: checks/49-core-proofs proves what one action decides and what each check reads, in terms of its operations, and integers.rs's arithmetic; left: what each other operation gives, in on_values.rs, on_terms.rs and sorted_terms.rs
 not-yet-proven the explorer's search: checks/49-lean-explorer proves the search and its shortcuts for any step function, and checks/49-core-proofs that the Rust does it as far as its reported runs, what it covers, what its reports hold, what a liveness search that finds no run has missed, what one search runs over, what each is left of the app's budget and that it renames only by renamings; left: how a report prints what it holds, Setting::of and OnThisApp, and explore_app, which tells the search what an app's moves, states and rules are
+bound the sends of Desk, Runner: nothing new was left
 bound the evolution check against stored records: a first version, its proposal's parent none: compared with no earlier version, since a move commits only under a deployed pointer, so no record, timer or intent is stored; read at no log position
 bound vacuity: each of 0 rules reads what some move writes, and each of 5 actions is enabled
 bound vacuity: one value tried of each input nothing reads but to copy it where nothing reads it: from of take
@@ -70,7 +71,6 @@ bound seeds: landed SlowStore 1
 bound seeds: landed SlowNetwork 3
 bound seeds: seeds end
 bound seeds: a fault not run: nodes adopting a deploy at different moments: no seed's workload deploys a second version yet
-step-not-run a verdict for every rule: the search over sends, which runs beside the search of each rule, and this app has none
 sheet # Policy sheet of bundle 4b22e3e24a4a3e10292668f8fd4e60652bce4f32be32a37a92b6890cfff93add
 sheet Rendered from this bundle's IR by admission. Nothing here is written by hand.
 sheet Admission admitted this bundle.
@@ -144,9 +144,7 @@ sheet ## Rules, each by its sentence and with its verdict
 sheet None.
 sheet 
 sheet ## Steps not run
-sheet | Steps not run |
-sheet | --- |
-sheet | a verdict for every rule: the search over sends, which runs beside the search of each rule, and this app has none |
+sheet None.
 sheet 
 sheet ## Pinned tools
 sheet | Pinned tools |
@@ -189,6 +187,7 @@ sheet
 sheet ## Bounds
 sheet | Bounds |
 sheet | --- |
+sheet | the sends of Desk, Runner: nothing new was left |
 sheet | the evolution check against stored records: a first version, its proposal's parent none: compared with no earlier version, since a move commits only under a deployed pointer, so no record, timer or intent is stored; read at no log position |
 sheet | vacuity: each of 0 rules reads what some move writes, and each of 5 actions is enabled |
 sheet | vacuity: one value tried of each input nothing reads but to copy it where nothing reads it: from of take |

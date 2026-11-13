@@ -1347,8 +1347,8 @@ fn reach_of_tables(app: &App, tables: &[Name], over: &[&Expr]) -> Reach {
         return Reach::OneActor;
     };
     let root = app.group_root(first);
-    // A childless root's records are each one actor's, but a rule bound once over its keys may still reach another
-    // through a field that holds its id, which counting keys does not see (DST findings 206), so it stays across.
+    // A childless root's rules stay across actors, as before DST findings 205 and 206: with every lookup now keyed by
+    // the bound id they could be one actor's, which is not yet decided.
     let has_children = app
         .records
         .iter()
@@ -1356,14 +1356,37 @@ fn reach_of_tables(app: &App, tables: &[Name], over: &[&Expr]) -> Reach {
     if !has_children || rest.iter().any(|table| app.group_root(table) != root) {
         return Reach::AcrossActorsUncovered;
     }
-    // One actor holds one record of the root and its group's children of it, so a rule is one actor's when it ranges
-    // over the root's keys by one binder and reads no table's keys otherwise: a count, a sum, or a binder over a child's
-    // keys alone, reads every actor's records (DST findings 205).
-    let mut counts = (0_u64, 0_u64);
-    over.iter().for_each(|expr| count_binders_over(root, expr, &mut counts));
-    match counts {
-        (1, 1) => Reach::OneActor,
-        _ => Reach::AcrossActorsUncovered,
+    // One actor holds one record of the root and its group's children of it, so a rule is one actor's only where one
+    // binder ranges over the root's keys and every other read of a table is a lookup that actor holds: of a table as
+    // many parents below the root as its key is ChildId steps over that bound id, the root's by the id itself. A count,
+    // a sum, a lookup by any other key or of a table not written in place reads every actor's records, or may (DST
+    // findings 205, 206).
+    let mut read = (0_u64, None, Vec::new(), false);
+    over.iter().for_each(|expr| count_binders_over(root, expr, &mut read));
+    let (binders, named, lookups, stray) = read;
+    let below = |table: &Name| {
+        let (mut at, mut parents) = (table, 0_usize);
+        for _ in &app.records {
+            let Some(parent) = app.record(at).and_then(|record| record.parent.as_ref()) else {
+                break;
+            };
+            (at, parents) = (parent, parents.saturating_add(1));
+        }
+        parents
+    };
+    let from = |key: &Expr, bound: &Name, steps: usize| {
+        let (mut key, mut taken) = (key, 0_usize);
+        while let Expr::Binary(BinaryOp::ChildId, parent, _) = key {
+            (key, taken) = (parent, taken.saturating_add(1));
+        }
+        taken == steps && matches!(key, Expr::Bound(name) if name == bound)
+    };
+    if let (1, Some(bound), false) = (binders, named, stray)
+        && lookups.iter().all(|(table, key)| from(key, bound, below(table)))
+    {
+        Reach::OneActor
+    } else {
+        Reach::AcrossActorsUncovered
     }
 }
 
@@ -1379,26 +1402,37 @@ fn tables_read(expr: &Expr, tables: &mut Vec<Name>) {
     }
 }
 
-/// How many binders range over the root's keys, and how many times any table's keys are read, the binders' own
-/// included: a count or a sum reads them too.
-fn count_binders_over(root: &Name, expr: &Expr, (binders, keys_read): &mut (u64, u64)) {
+/// What a rule over a group's tables reads of them: how many binders range over the root's keys and the name the last
+/// binds, each lookup of a table written in place with its key, and whether a table is read anywhere else.
+type GroupReads<'e> = (u64, Option<&'e Name>, Vec<(&'e Name, &'e Expr)>, bool);
+
+fn count_binders_over<'e>(root: &Name, expr: &'e Expr, (binders, named, lookups, stray): &mut GroupReads<'e>) {
     let mut pending = alloc::vec![expr];
     while let Some(current) = pending.pop() {
         if let Expr::Bind {
             op: BindOp::ForAll | BindOp::Exists,
             over,
-            ..
+            bound,
+            body,
         } = current
             && let Expr::Unary(UnaryOp::Keys, table) = over.as_ref()
             && let Expr::Table(record) = table.as_ref()
             && record == root
         {
             *binders = binders.saturating_add(1);
+            *named = Some(bound);
+            pending.push(body);
+            continue;
         }
-        if let Expr::Unary(UnaryOp::Keys, table) = current
-            && let Expr::Table(_) | Expr::NextTable(_) = table.as_ref()
+        if let Expr::Binary(BinaryOp::Get, table, key) = current
+            && let Expr::Table(record) | Expr::NextTable(record) = table.as_ref()
         {
-            *keys_read = keys_read.saturating_add(1);
+            lookups.push((record, key.as_ref()));
+            pending.push(key);
+            continue;
+        }
+        if let Expr::Table(_) | Expr::NextTable(_) = current {
+            *stray = true;
         }
         pending.extend(current.parts());
     }
