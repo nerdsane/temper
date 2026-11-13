@@ -265,8 +265,8 @@ pub struct Judge {
     ends: Vec<(u64, Event, usize)>,
     /// How many sends and ends the client has had, each its own moment.
     moments: usize,
-    /// The node each ask in `asking` was sent from, by its id: an end comes back to the node its ask was sent from, as
-    /// a connection's answer comes back on it.
+    /// The node each ask in `asking` was sent from, by its id, on whose monotonic clock its end's coming is read
+    /// (`ends_heard_at`).
     sent_from: BTreeMap<u64, u64>,
     /// When on its asking node's monotonic clock each end in `ends` came, by the ask's id, for the front.
     ends_heard_at: BTreeMap<u64, u64>,
@@ -333,9 +333,12 @@ impl Judge {
         }
     }
 
-    /// This is the end heard of this ask's call, at this moment, and when on its asking node's clock, if it was up.
+    /// This is the end heard of this ask's call, at this moment, and when on its asking node's clock, if it was up. It
+    /// goes among the ends of this transition by its moment, so the heard log keeps the order the ends were heard in,
+    /// one held while its ask was being sent among them.
     fn ended(&mut self, id: u64, event: Event, at: usize, mono_ms: Option<u64>) {
-        self.ends.push((id, event, at));
+        let place = self.ends.partition_point(|(_, _, heard_at)| *heard_at < at);
+        self.ends.insert(place, (id, event, at));
         if let Some(mono_ms) = mono_ms {
             self.ends_heard_at.insert(id, mono_ms);
         }
@@ -387,8 +390,9 @@ impl Scenario for Judge {
     /// An end of an ask the client is making, by the call it went as (`sent_as`), as a client hears its own call's end on
     /// its own connection: several shells can ask one actor the same bytes at once (a control actor's grants, say), from
     /// one node or several, and each hears its own call's end. An end heard while its ask is being sent, before the
-    /// call's id has come back, is that ask's once the id says so. The end of a call no ask in `asking` went as (one
-    /// whose time ran out, say) is no one's.
+    /// call's id has come back, is that ask's once the id says so, in its place among the ends by when it was heard.
+    /// The end of a call no ask in `asking` went as is no one's: a late end of an ask whose time ran out, or the end of
+    /// an ask a node's outside work made, whose asker is a caller too (`Sim`'s outside turns).
     fn heard(&mut self, event: &Event, world: &World<'_>) -> Result<(), String> {
         if let Some(moved) = front::moved_by(event) {
             self.moves.push(moved);
@@ -2350,10 +2354,12 @@ impl Run {
             &judge.actors,
             (&judge.apps, &judge.served),
         );
-        // Each actor a client asked of, as the bucket's files rebuild it, for the audit's look after the quiet phase.
+        // Each actor a client asked of, and each app's control actor, as the bucket's files rebuild it, for the audit's
+        // look after the quiet phase and grants_reach_in_time's at the end.
         let rebuilt = judge
             .actors
             .iter()
+            .chain(judge.served.iter().map(|(control, _)| control))
             .map(|actor| (actor.clone(), self.sim.rebuilt_rows(actor)))
             .collect();
         Snapshot::of(&seen, (self.sim.seed(), world.transition(), self.sim.trace_hash())).holding_the_bucket(rebuilt)

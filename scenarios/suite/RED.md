@@ -205,3 +205,10 @@ seeds, at main 029f2f542, it failed on four (run/logs/call-id-pairing/row16-redg
 tested", and 145d963159ede393, the audit's "no receipt to the bucket"). Seed 1 passes at main (dc02c6d65100dd21) and
 with the fix (a27390af0fb3fbf9). Seed 2 fails the audit's floor at main (e645aa884212e2f1, transition 32078) and with the
 fix (ac3e435fd1a81750, transition 33341). The other 11 seeds give the same trace at 002d824c9 and 924825f34.
+
+The rule-11 review of 80e06f572 (run/reviews/work-call-id-pairing-80e06f572.md, must-fix 1) found by reading that an
+end heard while its own ask was being sent went onto the transition's ends only once the call's id came back, behind
+ends heard after it, so the heard log could leave the order its ends were heard in, which inv_durable holds. 80e144136
+failed the run where that happened; on the same 15 seeds, with main 942707b50 merged, it happened on none
+(run/logs/call-id-pairing/row16-order-redgreen-8fb3d1f7d.log in the records), so no run here shows it. From 8fb3d1f7d an
+end goes in by the moment it was heard, and the 15 seeds give the same trace there as at 80e144136.
