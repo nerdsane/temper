@@ -40,19 +40,20 @@
 //!   judged:`) counts the settle as a move out of the timed status before its timer.
 //!
 //! - A fire on the rows a new holder inherited. On the waits again: a person opens a wait, which arms its lapse, and
-//!   pokes it `POKES` times, each poke a commit that changes the record the lapse writes, so its log holds more rows
-//!   than a fold that reads too few would stop at; the holder, as the owner record names it, pauses or crashes, as the
-//!   seed draws, while the lapse is not yet due on any clock, and the clock moves past its lease; another poke, asked
-//!   at another node, is the next holder's first move, on the rows it inherited; then the seed's own steps run the
-//!   clock past the lapse's due time by a lease and the widest skew. The race is placed when the open and every poke
-//!   are told committed, the holder stops before the lapse is due, a later epoch's holder, another node, takes the wait
-//!   over, and a fire of the open's arming is in a log of the wait past its last poke before the stop. What it can
-//!   break is the suite's invariants' to say at each step: `every_move_checked_at_its_position` holds each poke and
-//!   the fire to the step on the rows before it, and each row to its place, so a fire decided on an older state than
-//!   the position it fills, or a fold that reads too few rows, breaks there (S-LOG-01;
-//!   checks/49-log-checked-at-its-position runs this). A try that doesn't place it says which step wasn't placed, "the
-//!   takeover wasn't placed" or "the fire on the inherited rows wasn't placed", and the next try goes on a fresh wait;
-//!   with none of `MOVED_TRIES` placed, the run fails with the last try's words. It never passes on a race not placed.
+//!   pokes it `POKES` times, each poke a commit that changes the record the lapse writes; the holder, as the owner
+//!   record names it, pauses or crashes, as the seed draws, while the lapse is not yet due on any clock, and the clock
+//!   moves past its lease; another poke, asked at another node, is the next holder's first move, on the rows it
+//!   inherited; then the seed's own steps run the clock past the lapse's due time by a lease and the widest skew. The
+//!   open, the pokes, the next holder's poke and the fire come to more rows than a fold that reads only the first two
+//!   stops at, each changing the wait. The race is placed when the open and every poke are told committed, the holder
+//!   stops before the lapse is due, a later epoch's holder, another node, takes the wait over, and a fire of the open's
+//!   arming is in a log of the wait past its last poke before the stop. What it can break is the suite's invariants' to
+//!   say at each step: `every_move_checked_at_its_position` holds each poke and the fire to the step on the rows before
+//!   it, and each row to its place, so a fire decided on an older state than the position it fills, or a fold that
+//!   reads too few rows, breaks there (S-LOG-01; checks/49-log-checked-at-its-position runs this). A try that doesn't
+//!   place it says which step wasn't placed, "the takeover wasn't placed" or "the fire on the inherited rows wasn't
+//!   placed", and the next try goes on a fresh wait; with none of `MOVED_TRIES` placed, the run fails with the last
+//!   try's words. It never passes on a race not placed.
 //!
 //! It names no SPEC promise until a plant registered for it shows it can fail (run/unit-notes/new-dst-design.md); what
 //! each of the counter's holds is S-COMMIT-03's, and what the wait's holds is S-WORK-02's.
@@ -698,13 +699,16 @@ fn settled_before_its_timer(run: &mut Run, seed: u64, at: usize) -> Tried {
     Ok(())
 }
 
-/// How many pokes the inherited-fire schedule's wait takes before its holder stops: more than the two rows a fold that
-/// reads too few would stop at, so each later one fills a position over a row that stands. A count, not a bound.
-const POKES: usize = 3;
+/// How many pokes the inherited-fire schedule's wait takes before its holder stops: one, so the fire's record has moved
+/// since the open, and the open, it, the next holder's poke and the fire are four rows, past the two a fold that reads
+/// too few stops at, in as few asks as the seed's faults, which answer most asks unavailable, let through before the
+/// lapse is due. A count, not a bound.
+const POKES: usize = 1;
 
 /// How many fresh waits the inherited-fire schedule places its race on before it fails, as many as
-/// tools/first-run/outside.sh tries the race checks/44-serve-outside judges: its race takes five asks through the front,
-/// any of which the seed's faults may keep from an answer, where the counter's take two or three. A count, not a bound.
+/// tools/first-run/outside.sh tries the race checks/44-serve-outside judges: a try needs three asks through the front
+/// told committed, the first two before its lapse is due, and the seed's faults answer most asks unavailable. A count,
+/// not a bound.
 const MOVED_TRIES: usize = 12;
 
 /// The two steps of the inherited-fire schedule's race, by the words a try that didn't place one says.
