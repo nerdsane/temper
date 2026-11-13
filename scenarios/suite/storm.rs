@@ -664,8 +664,8 @@ pub struct Run {
     /// leave more than one status. What the client never hears can have moved it on since: a timer's fire, a follow-on,
     /// another caller's move, or a move in flight beside this one, which is kept in the order its answer came.
     heard_status: BTreeMap<String, Name>,
-    /// How many moves were drawn among those their record's heard status takes, for the seed's note.
-    by_status: u64,
+    /// How many moves were drawn among those their record's heard status takes, by record type, for the seed's note.
+    by_status: BTreeMap<String, u64>,
     /// Each tenant's installed apps, which the storm's callers ask of.
     pub places: Vec<Tenant>,
     /// Where each app a written schedule installs beyond the storm's own was installed, in the first tenant made, by
@@ -822,7 +822,7 @@ impl Run {
             written: vec![],
             committed_on: BTreeSet::new(),
             heard_status: BTreeMap::new(),
-            by_status: 0,
+            by_status: BTreeMap::new(),
             places: vec![],
             more: vec![None; more.len()],
             more_names,
@@ -1807,10 +1807,10 @@ impl Run {
         for _ in 0..self.swarm.steps {
             self.a_step()?;
         }
-        // How many of its moves the storm drew by a record's heard status: one line on stderr, which `temper-v2 dst`
-        // reads past as a note, and which the trace holds nothing of.
+        // How many of its moves, its setup's among them, the storm drew by a record's heard status, by record type:
+        // one line on stderr, which `temper-v2 dst` reads past as a note, and which the trace holds nothing of.
         eprintln!(
-            "note: seed {} storm: {} moves drawn among those their record's heard status takes",
+            "note: seed {} storm: moves drawn among those their record's heard status takes, by type: {:?}",
             self.sim.seed(),
             self.by_status
         );
@@ -2030,12 +2030,16 @@ impl Run {
                         Some(id) => {
                             // Now and then, among the moves the record's status, as the client heard it, takes.
                             let status = self.heard_status.get(&place.record(set, id)).cloned();
-                            let by_status = status.filter(|_| self.draw.choose(BY_STATUS_ONE_IN) == 0);
-                            let takes = by_status.map(|status| self.moves_its_status_takes(place, set, &status));
+                            let drawn_by = status.filter(|_| self.draw.choose(BY_STATUS_ONE_IN) == 0);
+                            let takes = drawn_by.map(|status| self.moves_its_status_takes(place, set, &status));
                             match takes.as_deref() {
                                 Some(takes) if !takes.is_empty() => {
-                                    self.by_status = self.by_status.saturating_add(1);
-                                    (takes.get(self.draw.choose(takes.len())).copied().unwrap_or(drawn), id.clone())
+                                    let count = self.by_status.entry(set.to_owned()).or_default();
+                                    *count = count.saturating_add(1);
+                                    (
+                                        takes.get(self.draw.choose(takes.len())).copied().unwrap_or(drawn),
+                                        id.clone(),
+                                    )
                                 }
                                 _ => (drawn, id.clone()),
                             }
