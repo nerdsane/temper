@@ -28,12 +28,12 @@
 //!   one attempt starts there, the outside world hears at most one, and a transient end there is the outcome failed.
 //! - "up to a stated bound that ends inside the dedup window ... and inside the time the destination declares its
 //!   target keeps keys": on the simulator's own clock, which no node's skew moves (`Sees::wall_ms`), never on a
-//!   commit's time, two ways. Each start a holder's log shows that it did not at the look before, when the same node held
-//!   the actor, began after that look, so if that look is already past the shorter of the two after the first look that
-//!   saw its asking commit, it breaks, whether or not its request is ever heard. And the outside world hears no attempt
+//!   commit's time, two ways. Each start a holder's log shows that it did not at the last look that read it there, the
+//!   same node holding the actor at every look since, began after that look, so if that look is already past the shorter
+//!   of the two after the first look that saw its asking commit, it breaks, whether or not its request is ever heard. And the outside world hears no attempt
 //!   later than that bound and the destination's deadline together after that first look: an attempt reaches its target
-//!   within its deadline of its start, or not at all. A start first shown on another node, or after a look that read no
-//!   log of the actor on its holder, is held only by the second.
+//!   within its deadline of its start, or not at all. A start first shown on another node, or once its holder changed,
+//!   is held only by the second.
 //! - "at most one effect per record is in flight ... a second effect waiting as a durable intent in log order": no
 //!   attempt of an effect starts while an effect its record asked before it has no outcome, each effect's record read
 //!   from its asking commit, the one record the move wrote of the type its action is declared on, and the record its
@@ -167,9 +167,9 @@ struct HeardSoFar {
     /// When, on the simulator's clock, which no node's skew moves, a look first saw each key's asking commit in some log
     /// or the bucket: no earlier than that commit, and as soon after it as a look could read a log that holds it.
     asked_seen: BTreeMap<String, u64>,
-    /// How many looks this invariant has taken, and for each actor whose log a look read on the node that holds it, that
-    /// node, the look and its time, and how many attempts of each effect that log showed started then.
-    looks: u64,
+    /// For each actor whose log a look read on the node that holds it, that node, the look's time, and how many attempts
+    /// of each effect that log showed started then: kept while that node holds the actor at every look, and dropped at the
+    /// first look where it does not.
     held: BTreeMap<String, Holder>,
     /// Requests whose key no log read so far shows, to be judged once one does.
     waiting: Vec<Waiting>,
@@ -180,7 +180,6 @@ struct HeardSoFar {
 #[derive(Debug)]
 struct Holder {
     node: u64,
-    look: u64,
     wall: u64,
     started: BTreeMap<String, u32>,
 }
@@ -193,8 +192,8 @@ struct Counts {
     queries: usize,
     outcomes: usize,
     rebuilds: usize,
-    /// Starts whose time a look could bound from below: each first shown by its holder's log at the look after one
-    /// where that same node held the actor and its log showed it not yet begun.
+    /// Starts whose time a look could bound from below: each first shown by its holder's log after an earlier look where
+    /// that same node, holding the actor at every look since, showed it not yet begun.
     starts_timed: usize,
 }
 
@@ -779,15 +778,16 @@ fn keep_effects(known: &mut BTreeMap<String, Effect>, folded: &Folded, clause: C
     Ok(())
 }
 
-/// Each start this holder's log shows that it did not at the look before, when the same node held the actor, held to
-/// the retry bound on the simulator's clock: such a start began after that earlier look, and its asking commit no later
-/// than the first look that saw it, so one that earlier look already puts past the bound is past it. A start first shown
-/// on another node, or after a look that read no log of the actor there, is judged by its attempt as heard alone.
+/// Each start this holder's log shows that it did not at the last look that read it there, the same node holding the
+/// actor at every look since, held to the retry bound on the simulator's clock: such a start was journaled by that
+/// holder after that look, and its asking commit no later than the first look that saw it, so one that earlier look
+/// already puts past the bound is past it. A start first shown on another node, or once its holder changed, is judged
+/// by its attempt as heard alone.
 fn judge_starts(
     so_far: &mut HeardSoFar,
     (node, actor): (u64, &str),
     folded: &Folded,
-    (look, now): (u64, u64),
+    now: u64,
 ) -> Result<(), String> {
     let started: BTreeMap<String, u32> = folded
         .journaled
@@ -796,7 +796,6 @@ fn judge_starts(
         .collect();
     if let Some(before) = so_far.held.get(actor)
         && before.node == node
-        && before.look.saturating_add(1) == look
     {
         for (key, started_now) in &started {
             let was = before.started.get(key).copied().unwrap_or(0);
@@ -827,7 +826,6 @@ fn judge_starts(
         actor.to_owned(),
         Holder {
             node,
-            look,
             wall: now,
             started,
         },
@@ -899,10 +897,9 @@ impl Invariant for EffectsRunAfterTheCommit {
         let logs = served(seen, &self.unread).map_err(|what| broken(name, what))?;
         let mut so_far = self.heard.try_borrow_mut().map_err(|_| broken(name, in_use()))?;
         let now = seen.wall_ms();
-        so_far.looks = so_far.looks.saturating_add(1);
-        let look = so_far.looks;
-        // Which node holds each actor now, read only when a log of an actor asking effects was read.
-        let holders: BTreeSet<(u64, String)> = if logs.is_empty() {
+        // Which node holds each actor now, read at every look once a log of an actor asking effects has been read; a
+        // holder that no longer holds its actor loses what was kept of its log.
+        let holders: BTreeSet<(u64, String)> = if logs.is_empty() && so_far.held.is_empty() {
             BTreeSet::new()
         } else {
             seen.nodes()
@@ -910,6 +907,9 @@ impl Invariant for EffectsRunAfterTheCommit {
                 .flat_map(|node| seen.holding(node).into_iter().map(move |actor| (node, actor)))
                 .collect()
         };
+        so_far
+            .held
+            .retain(|actor, holder| holders.contains(&(holder.node, actor.clone())));
         for (log, app) in &logs {
             let folded = fold(log, app, Clause::Work07).map_err(|what| broken(name, what))?;
             keep_effects(&mut so_far.effects, &folded, Clause::Work07).map_err(|what| broken(name, what))?;
@@ -917,7 +917,8 @@ impl Invariant for EffectsRunAfterTheCommit {
             if let Some(node) = log.node
                 && holders.contains(&(node, log.actor.clone()))
             {
-                judge_starts(&mut so_far, (node, &log.actor), &folded, (look, now)).map_err(|what| broken(name, what))?;
+                judge_starts(&mut so_far, (node, &log.actor), &folded, now)
+                    .map_err(|what| broken(name, what))?;
             }
         }
         so_far.counts.effects = so_far.effects.len();
@@ -1043,7 +1044,12 @@ impl Invariant for EffectsRunAfterTheCommit {
             };
             let rows = seen
                 .rebuilt(actor)
-                .map_err(|why| broken(name, format!("{actor}: the bucket's files do not rebuild at the end: {why}")))?
+                .map_err(|why| {
+                    broken(
+                        name,
+                        format!("{actor}: the bucket's files do not rebuild at the end: {why}"),
+                    )
+                })?
                 .unwrap_or_default();
             let log = decode(None, actor, &rows).map_err(|what| broken(name, what))?;
             let folded = fold(&log, app, Clause::Work07).map_err(|what| broken(name, what))?;
