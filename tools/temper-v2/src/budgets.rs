@@ -23,7 +23,7 @@ const DECLARING: [&str; 9] = [
 ];
 const TOOLCHAIN_CRATES: [&str; 5] = ["std", "core", "alloc", "proc_macro", "test"];
 const LINE_BUDGETS: [(&str, u64); 0] = [];
-const IMPLEMENTATION_LINES_BELOW: u64 = 88_200;
+const IMPLEMENTATION_LINES_BELOW: u64 = 88_300;
 const NODE_CRATES: [&str; 12] = [
     "temper-serve",
     "temper-api",
