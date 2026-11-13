@@ -85,7 +85,7 @@ use temperd_dst::{Bitten, Cluster, Harm, Tuning, stream_seed};
 pub use temperd_dst::{HandlerPanic, IoId, ReadFailed, Schedule, Step};
 use temperd_execution::core::View;
 use temperd_execution::engine::{Engine, Output as EngineOutput, Work};
-use temperd_execution::facts::NodeReads;
+use temperd_execution::facts::{NodeReads, WithFiles};
 use temperd_messaging::router::Output;
 use temperd_messaging::wire::answer::Kind as AnswerKind;
 use temperd_messaging::{NeverRan, SendError};
@@ -562,8 +562,10 @@ impl Default for Options {
         Self {
             nodes: vec![1, 2, 3],
             steps: 1_500,
-            // Damage to a node's disk has a scenario of its own, since the pinned runtime does not
-            // keep its facts under it.
+            // `DiskCorrupted` is left out of these defaults, and so out of the storm: the pinned runtime lets a
+            // changed byte on a node's disk go unnoticed, and its next snapshot carries the byte to the bucket
+            // (DST-FINDINGS 6, open in the runtime). Until this kind is turned on, C-09's simulator, which "injects
+            // every fault at that boundary", torn writes and other disk faults among them, is not met for it.
             faults: FaultKind::ALL
                 .into_iter()
                 .filter(|kind| *kind != FaultKind::DiskCorrupted)
@@ -1673,6 +1675,10 @@ pub struct Sim<M: MakesMachine> {
     door_asks: u64,
     /// The listings a node made for itself, its start's, which are no caller's door ask whatever came of them.
     own_listings: BTreeSet<IoId>,
+    /// What each node has seen a file of, by production's rule (`WithFiles`, which `Node::has_files` keeps), in the
+    /// life of the process that saw it: its door's listings and its program's add to it, and each asks it before
+    /// listing.
+    seen_files: BTreeMap<u64, (Process, WithFiles)>,
     /// A scenario has said the next ask of the bucket a door makes is dropped on its way.
     drop_a_doors_next_ask: bool,
     /// How many of the doors' asks of the bucket were dropped on their way, or had their answer lost.
@@ -1850,8 +1856,8 @@ pub struct Sim<M: MakesMachine> {
     /// Each node's program as it starts, as `temper-serve` runs it (`temper_host::program`), for the life of it named.
     programs: BTreeMap<u64, node_work::ProgramOfALife>,
     /// Each listing of an actor's files a node's program asked for, out now, by its id at the bucket: the node, its life,
-    /// and the program's ticket.
-    program_listings: BTreeMap<IoId, (u64, u64, u64)>,
+    /// the program's ticket and the actor.
+    program_listings: BTreeMap<IoId, (u64, u64, u64, String)>,
     /// Each ask a node's program made, out now, by call: the node, its life, and the program's ticket.
     program_calls: BTreeMap<u64, (u64, u64, u64)>,
     /// The operator's configuration each node's latest life booted on, which its program begins with.
@@ -1986,6 +1992,7 @@ impl<M: MakesMachine> Sim<M> {
             next_call: 0,
             door_asks: 0,
             own_listings: BTreeSet::new(),
+            seen_files: BTreeMap::new(),
             drop_a_doors_next_ask: false,
             door_asks_lost: 0,
             calls: BTreeMap::new(),
@@ -2647,9 +2654,9 @@ impl<M: MakesMachine> Sim<M> {
 
     /// A caller's request as a node's door takes it, through what a real node's door runs: `temperd_storage::names::Listing`
     /// asks the bucket and [`at_the_door`] says what comes of that (S-CLUSTER-02). Only the bucket is the simulator's, so
-    /// whatever the seed does to a request it does to a listing. A real node keeps which actors it has seen a file of, to
-    /// pay for no second listing, and this lists every time, which only costs more. A caller of a node that is down hears
-    /// what a connection refused says, and so does one whose node died with its listing out.
+    /// whatever the seed does to a request it does to a listing. As production's `Node::has_files`, it lists no actor
+    /// this life of the node has seen a file of (`door_has_files`). A caller of a node that is down hears what a
+    /// connection refused says, and so does one whose node died with its listing out.
     ///
     /// Says whose door took the call. That is the node asked, unless it is lost for good and a node is up: then the
     /// first node up takes it, as a caller whose node's machine is gone asks another, and what the caller hears is that
@@ -2669,7 +2676,7 @@ impl<M: MakesMachine> Sim<M> {
             }
         }
         let name = runtime_name(actor);
-        let has_files = self.door_lists(from, &name, scenario)?;
+        let has_files = self.door_has_files(from, &name, scenario)?;
         // The door reads its node's own clock, as a real node's reads `Node::now_ms` and a handler here reads its node's. A
         // node whose process is gone by now decides nothing: its caller hears the connection go, as one whose node died
         // with its listing out does.
@@ -2716,9 +2723,14 @@ impl<M: MakesMachine> Sim<M> {
         Ok(from)
     }
 
-    /// What this node's door finds of this actor's files, each page a real request of the bucket while the seed's schedule
-    /// goes on: `None` if the listing failed, or if the process that asked is gone before it ended.
-    fn door_lists(&mut self, node: u64, actor: &str, scenario: &mut impl Scenario) -> Result<Option<bool>, Failure> {
+    /// What this node's door finds of this actor's files, by `Node::has_files`'s rule: files, with no listing, if this
+    /// life of the node has seen a file of it (`WithFiles`), and else what a listing finds, which that life keeps.
+    fn door_has_files(
+        &mut self,
+        node: u64,
+        actor: &str,
+        scenario: &mut impl Scenario,
+    ) -> Result<Option<bool>, Failure> {
         // A stalled node asks nothing until it runs again, as any code on it.
         for _ in 0..DRIVE_STEPS {
             if !self.cluster.paused(node) {
@@ -2729,6 +2741,49 @@ impl<M: MakesMachine> Sim<M> {
         let Some(process) = self.cluster.engine(node).map(|engine| engine.node().process()) else {
             return Ok(None);
         };
+        if self.seen_files_of(process, actor) {
+            return Ok(Some(true));
+        }
+        let listed = self.door_lists(process, actor, scenario)?;
+        if let Some(any) = listed {
+            self.listed_on(process, actor, any);
+        }
+        Ok(listed)
+    }
+
+    /// This life of a node has seen a file of this actor, by its door's listing or its program's.
+    fn seen_files_of(&self, process: Process, actor: &str) -> bool {
+        self.seen_files
+            .get(&process.node)
+            .is_some_and(|(life, seen)| *life == process && seen.seen(actor))
+    }
+
+    /// A listing this life of a node made of this actor ended, finding a file of it or none, which that life keeps, if
+    /// its process still runs: a node's memory goes with its process.
+    fn listed_on(&mut self, process: Process, actor: &str, any: bool) {
+        let running = self.cluster.engine(process.node).map(|engine| engine.node().process());
+        if running != Some(process) {
+            return;
+        }
+        let kept = self
+            .seen_files
+            .entry(process.node)
+            .or_insert_with(|| (process, WithFiles::default()));
+        if kept.0 != process {
+            *kept = (process, WithFiles::default());
+        }
+        kept.1.listed(actor, any);
+    }
+
+    /// What this node's door finds of this actor's files, each page a request of the bucket while the seed's schedule
+    /// goes on: `None` if the listing failed, or if the process that asked is gone before it ended.
+    fn door_lists(
+        &mut self,
+        process: Process,
+        actor: &str,
+        scenario: &mut impl Scenario,
+    ) -> Result<Option<bool>, Failure> {
+        let node = process.node;
         self.door_asks += 1;
         let sequence = self.door_asks;
         let actor = actor.to_owned();
@@ -4819,14 +4874,18 @@ impl<M: MakesMachine> Sim<M> {
         went
     }
     fn a_program_turn_on_each_node(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
-        let out: Vec<(IoId, (u64, u64, u64))> = self.program_listings.iter().map(|(id, on)| (*id, *on)).collect();
-        for (id, (node, life, ticket)) in out {
+        let out: Vec<(IoId, (u64, u64, u64, String))> =
+            self.program_listings.iter().map(|(id, on)| (*id, on.clone())).collect();
+        for (id, (node, life, ticket, actor)) in out {
             if !self.cluster.booted(node) || self.cluster.boots(node) != life {
                 self.program_listings.remove(&id);
                 continue;
             }
             if let Some(has_files) = self.cluster.listing_ended(id) {
                 self.program_listings.remove(&id);
+                if let Some(any) = has_files {
+                    self.listed_on(id.process(), &actor, any);
+                }
                 if let Some(program) = self.programs.get(&node) {
                     program.listed(ticket, has_files);
                 }
@@ -4857,10 +4916,18 @@ impl<M: MakesMachine> Sim<M> {
                 let Some(process) = self.cluster.engine(node).map(|engine| engine.node().process()) else {
                     continue;
                 };
+                // As a node's program asks `Node::has_files` in production, which lists no actor its life has seen a
+                // file of.
+                if self.seen_files_of(process, &actor) {
+                    if let Some(program) = self.programs.get(&node) {
+                        program.listed(ticket, Some(true));
+                    }
+                    continue;
+                }
                 self.door_asks += 1;
                 let sequence = self.door_asks;
                 let id = IoId::Door(RequestId { process, sequence });
-                self.program_listings.insert(id, (node, boots, ticket));
+                self.program_listings.insert(id, (node, boots, ticket, actor.clone()));
                 self.own_listings.insert(id);
                 self.take(Step::ListFiles { node, sequence, actor }, scenario)?;
             }

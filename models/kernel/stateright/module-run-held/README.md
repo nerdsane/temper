@@ -1,5 +1,7 @@
 # The module-run-held model
 
+> The first `module-run`, which this copy began beside, was retired on 13 November (decision 204 (b)): its Send never checked for an ended run or a removed destination, so a call could leave after the end. Where this file names `module-run` or `../module-run`, it means that copy as it stood at main `12d937200`.
+
 `../module-run` with what the second independent plant round (`../plant-round-2/RESULTS-2.md`, `## module-run`, MR-1 to MR-5) found it doesn't read, beside it as C-11's default puts anything new. `../module-run` is unchanged. What it holds: what `calls` leaves out of a calling module's run and its journal, S-MODULE-11 with S-MODULE-06, S-MODULE-09, S-POLICY-04, S-WORK-17 and S-EVOLVE-10. It is checked to a stated size and proves nothing for any size.
 
 ## What it is
