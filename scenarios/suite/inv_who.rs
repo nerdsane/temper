@@ -7,8 +7,9 @@
 //! platform for the platform's own issuer, or no one.
 //!
 //! It reads each node's log of each actor as that node serves it, and what the one client saw of each try at a node's
-//! front: the asks that try's shell made, each with the reply it heard (`Heard::front_try`). Every commit of every log
-//! read is judged once, at the first look that reads it, by what its cause says it is:
+//! front: the HTTP request its caller sent and the answer it was shown (`Sees::tried`), and the asks that try's shell
+//! made, each with the reply it heard (`Heard::front_try`). Every commit of every log read is judged once, at the first
+//! look that reads it, by what its cause says it is:
 //!
 //! - (a) A request's principal is of a kind a verified credential gives, and acts for no one but whom that kind does: a
 //!   person for no one else (no `acting_for`, or itself), an agent for a person other than itself, and the platform and
@@ -17,8 +18,12 @@
 //!   move, under its key, of this actor shows what its shell asked to verify its caller: the tenant's log asked the
 //!   standing of a person (`ReadStanding`), or the cluster's log answered the platform issuer's keys. The commit's person
 //!   (`Principal::person`, the one a person is, or an agent acts for) is that person, in an actor of that log's tenant;
-//!   or, for the platform's issuer, the commit is the platform's. A try whose shell asked no such thing this judge could
-//!   see, an answer its node kept (decision 200) or an anonymous caller, is counted, not judged.
+//!   or, for the platform's issuer, the commit is the platform's. Where no try of it shows its verifying, as a node that
+//!   answered from what it kept within decision 200's window shows none, its person is one that a try presenting the
+//!   same issuer, audience and subject was verified as. One with neither, an anonymous caller's among them, is counted,
+//!   not judged.
+//! - (b') What a person was told of who they are (`POST /api/authorize`, the answer's `caller`) is the id their
+//!   credential's subject was verified as.
 //! - (c) A follow-on in one of an app's record actors (a fire, a module's or an effect's answer, an intent, a message, a
 //!   message's outcome) acts as the commit that caused it stored: the commit at the position its row names (`caused_by`,
 //!   or a message's outcome's `sent_at`) in its own log, or else the commit, in any log read, whose follow-on keys hold
@@ -29,13 +34,11 @@
 //!   holds only claims and writes no record (S-AUTH-07's bookkeeping class).
 //!
 //! What it doesn't judge yet, and why: the id itself, a keyed digest under the tenant's identity key, which a judge
-//! could only work out again with production's own function; which subject a try's credential names, since nothing an
-//! observer reads here carries the try's HTTP request, so an agent whose acting_for names a person that its try's
-//! verification asked no standing of is caught only through (b); a request to a platform log, whose rows are the
-//! platform machine's (an app's maker is S-TENANT-09's); and a follow-on of a control actor or a platform log. That the
-//! id a caller was shown (`POST /api/authorize`) is the one its moves commit under waits for the record of each front
-//! try. S-AUTH-01's planted defect, an `X-Acting-For` header or a record field named `acting_for` copied into the move's
-//! acting_for, needs a request that carries one: the storm sends none yet.
+//! could only work out again with production's own function; whether a node gave out an id past decision 200's window
+//! after the person's erasure, since the storm erases no one; a request to a platform log, whose rows are the platform
+//! machine's (an app's maker is S-TENANT-09's); and a follow-on of a control actor or a platform log. S-AUTH-01's planted
+//! defect, an `X-Acting-For` header or a record field named `acting_for` copied into the move's acting_for, is reached
+//! by callers_across.rs's header; no storm app has a field named `acting_for`.
 //!
 //! It names no SPEC promise in `covers()` until another hand's plant of S-AUTH-01's own defect is caught against it.
 //!
@@ -56,7 +59,9 @@ use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformReply, Platfo
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_sim::Event;
 
-use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId, decoded_row};
+use super::front;
+use super::inv_acts_in::shown_in;
+use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId, Tried, decoded_row};
 use super::unread::Unread;
 
 #[derive(Debug, Default)]
@@ -80,6 +85,15 @@ struct Kept {
     tries_of: BTreeMap<(String, String), BTreeSet<u64>>,
     /// What each try's shell asked to verify its caller, by the try, from the finished asks.
     verifying: BTreeMap<u64, Verifying>,
+    /// Each try whose shell has verified a person since the last look, to be learned from (`persons`).
+    newly_verified: Vec<u64>,
+    /// Where each try is among the tries at the nodes' fronts (`Sees::tried`), by the try, and how many are indexed.
+    tries: BTreeMap<u64, usize>,
+    tries_read: usize,
+    /// Each person's id a try's shell verified, by the issuer, audience and subject that try's credential presents.
+    persons: BTreeMap<(String, String, String), BTreeSet<OpaqueId>>,
+    /// Each try that asks who its person is (`POST /api/authorize`) not judged yet, by its place among the tries.
+    told: Vec<usize>,
     counts: Counts,
 }
 
@@ -108,8 +122,10 @@ struct Counts {
     requests: u64,
     /// Of those, held to the caller their try verified, (b).
     verified: u64,
-    /// Of those, with no try whose verification this saw.
+    /// Of those, with no try whose verification this saw, nor any of a try whose credential presented the same.
     unverified: u64,
+    /// Persons told who they are, held to the person their credential was verified as.
+    told: u64,
     /// Follow-ons held to their cause, (c).
     follow_ons: u64,
     /// Moves the kernel made on its own, (d).
@@ -138,14 +154,15 @@ impl Invariant for MovesRecordTheirCaller {
             requests,
             verified,
             unverified,
+            told,
             follow_ons,
             kernel,
         } = kept.counts;
         Some(format!(
             "a_move_records_its_caller judged {requests} request(s) as each node serves them ({verified} held to the \
-             caller their try verified, {unverified} whose try's verification it could not see), {follow_ons} \
-             follow-on(s) held to their cause ({} whose cause no log it read held), and {kernel} move(s) the kernel \
-             made on its own",
+             caller their try verified, {unverified} whose caller's verification it could not see), {told} person(s) \
+             told who they are, {follow_ons} follow-on(s) held to their cause ({} whose cause no log it read held), and \
+             {kernel} move(s) the kernel made on its own",
             kept.waiting.len()
         ))
     }
@@ -164,6 +181,8 @@ impl MovesRecordTheirCaller {
     fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
         let mut kept = self.kept.try_borrow_mut().map_err(|_| self.broken(in_use()))?;
         kept.hear(seen.heard());
+        kept.learn(seen.tried());
+        kept.were_told(seen.tried()).map_err(|what| self.broken(what))?;
         let no_look = |node| seen.disk_damaged(node).then(|| damaged(node));
         let read = self.unread.look(seen, no_look).map_err(|what| self.broken(what))?;
         let mut new = vec![];
@@ -184,7 +203,7 @@ impl MovesRecordTheirCaller {
             }
             kept.logs.insert((node, actor), log);
         }
-        let asking = seen.asking();
+        let asking = (seen.asking(), seen.tried());
         for (node, actor, position) in new {
             self.judge(&mut kept, asking, (node, &actor, position))?;
         }
@@ -195,7 +214,12 @@ impl MovesRecordTheirCaller {
     }
 
     /// One commit, at its first look, by what its cause says it is.
-    fn judge(&self, kept: &mut Kept, asking: &[Heard], (node, actor, position): (u64, &str, u64)) -> Result<(), Broken> {
+    fn judge(
+        &self,
+        kept: &mut Kept,
+        asking: (&[Heard], &[Tried]),
+        (node, actor, position): (u64, &str, u64),
+    ) -> Result<(), Broken> {
         let Some(commit) = kept.commit(node, actor, position).cloned() else {
             return Ok(());
         };
@@ -288,7 +312,7 @@ impl Kept {
     }
 
     /// (a) and (b), for a request's commit in this actor's log.
-    fn request(&mut self, asking: &[Heard], actor: &str, commit: &CommitRecord) -> Result<(), String> {
+    fn request(&mut self, (asking, tried): (&[Heard], &[Tried]), actor: &str, commit: &CommitRecord) -> Result<(), String> {
         self.counts.requests = self.counts.requests.saturating_add(1);
         let principal = &commit.principal;
         let acting_for = principal.acting_for();
@@ -323,7 +347,26 @@ impl Kept {
             .filter_map(|one| self.verifying.get(one)?.verified.as_ref())
             .collect();
         if verified.is_empty() {
-            self.counts.unverified = self.counts.unverified.saturating_add(1);
+            // No try of it shows its shell's verifying, as a node that answered from what it kept shows none (decision
+            // 200): its person is one a try of the same credential's subject was verified as.
+            let shown: Vec<(String, String, String)> = tries
+                .iter()
+                .filter_map(|one| tried.get(*self.tries.get(one)?))
+                .filter_map(|one| shown_in(&one.request))
+                .map(|shown| (shown.issuer, shown.audience, shown.subject))
+                .collect();
+            let Some(ids) = shown.iter().find_map(|one| self.persons.get(one)) else {
+                self.counts.unverified = self.counts.unverified.saturating_add(1);
+                return Ok(());
+            };
+            self.counts.verified = self.counts.verified.saturating_add(1);
+            if !principal.person().is_some_and(|person| ids.contains(person)) {
+                return Err(format!(
+                    "is a request under {key}, whose credential's subject {:?} was verified as {ids:?}, and acts as \
+                     {principal:?}",
+                    shown.first()
+                ));
+            }
             return Ok(());
         }
         self.counts.verified = self.counts.verified.saturating_add(1);
@@ -368,6 +411,9 @@ impl Kept {
             match verifying_ask(one) {
                 Some(Some(verified)) => {
                     verifying.over = verified == Verified::Platform;
+                    if verified != Verified::Platform {
+                        self.newly_verified.push(at);
+                    }
                     verifying.verified = Some(verified);
                 }
                 Some(None) => {}
@@ -375,6 +421,77 @@ impl Kept {
             }
         }
         self.heard_read = heard.len();
+    }
+
+    /// Each try at the nodes' fronts begun since the last look, indexed; and each person a try's shell verified since,
+    /// kept by what that try's credential presents. Its verifying may end before the try is indexed, in the same
+    /// transition, so one not indexed yet is learned from at a later look.
+    fn learn(&mut self, tried: &[Tried]) {
+        for (at, one) in tried.iter().enumerate().skip(self.tries_read) {
+            self.tries.insert(one.try_of, at);
+            if one.request.method == "POST" && one.request.path == "/api/authorize" {
+                self.told.push(at);
+            }
+        }
+        self.tries_read = tried.len();
+        let mut later = vec![];
+        for at in std::mem::take(&mut self.newly_verified) {
+            let Some(one) = self.tries.get(&at).and_then(|place| tried.get(*place)) else {
+                later.push(at);
+                continue;
+            };
+            let (Some(shown), Some(Verifying {
+                verified: Some(Verified::Person { user, .. }),
+                over: true,
+            })) = (shown_in(&one.request), self.verifying.get(&at))
+            else {
+                // Its verifying goes on: the last standing it asks is whom it verified.
+                if self.verifying.get(&at).is_some_and(|verifying| !verifying.over) {
+                    later.push(at);
+                }
+                continue;
+            };
+            let subject = (shown.issuer, shown.audience, shown.subject);
+            self.persons.entry(subject).or_default().insert(user.clone());
+        }
+        self.newly_verified = later;
+    }
+
+    /// Each person told who they are (`POST /api/authorize`, done) is the person their credential was verified as: what
+    /// the front showed them names the id its verifying of that credential's subject found. A person's credential only;
+    /// an agent is told its own id. One whose subject no try's verifying has shown yet waits for a later look.
+    fn were_told(&mut self, tried: &[Tried]) -> Result<(), String> {
+        let mut later = vec![];
+        for at in std::mem::take(&mut self.told) {
+            let Some(one) = tried.get(at) else { continue };
+            let Some(answer) = one.answer.as_ref() else {
+                if one.ended_ms.is_none() {
+                    later.push(at);
+                }
+                continue;
+            };
+            let Some(shown) = shown_in(&one.request).filter(|shown| shown.program.is_none() && answer.status == 200) else {
+                continue;
+            };
+            let Some(ids) = self
+                .persons
+                .get(&(shown.issuer.clone(), shown.audience.clone(), shown.subject.clone()))
+            else {
+                later.push(at);
+                continue;
+            };
+            let caller = front::said(answer, "caller");
+            if !caller.as_deref().is_some_and(|caller| ids.iter().any(|id| id.as_str() == caller)) {
+                return Err(format!(
+                    "try {} at node {}'s front told {} they are {caller:?}, where their credential was verified as \
+                     {ids:?}",
+                    one.try_of, one.node, shown.subject
+                ));
+            }
+            self.counts.told = self.counts.told.saturating_add(1);
+        }
+        self.told = later;
+        Ok(())
     }
 }
 
