@@ -45,10 +45,10 @@
 //! the one holding it now, and from no other node's copy, which a replaced holder's never-confirmed commit can make
 //! differ at the same position. The run's end (`at_the_end`) judges once more, and a move still kept then breaks this,
 //! but for the one class below. At the end, a log no node holds while the bucket holds some of it, its actor's or its
-//! app's control log, is read as the bucket's files rebuilt it (`Snapshot::rebuilt`), the confirmed log a node that
-//! takes the actor up restores, as the audit's look after the quiet phase reads it; a move judged so is counted. A read
-//! that fails on a lock a handler's panic poisoned breaks it at once. A control log no node holds and the bucket holds
-//! none of is empty, as an app's whose control actor never committed.
+//! app's control log, is read as the bucket's files rebuilt it (`Snapshot::rebuilt`): by temperd's own harness reader
+//! (`restorable_rows`), the one the audit's look after the quiet phase reads, not production's restore path; a move
+//! judged so is counted. A read that fails on a lock a handler's panic poisoned breaks it at once. A control log no node
+//! holds and the bucket holds none of is empty, as an app's whose control actor never committed.
 //!
 //! It fails closed (the lead's ruling, 11 November): a move it takes up and can never judge breaks it. Each of these
 //! signals something wrong: a reply that doesn't read as a move's, an actor in no scope, an actor of no app the storm
@@ -91,7 +91,11 @@
 //! Known gaps, beside inv_door's own (its fold of a log, `now` taken at the look): a change whose ask was never
 //! answered, committed and adopted by the deciding node, and not yet in the log its holder serves when the move is
 //! judged (a holder that took it over and has not restored it yet, or lost it with its disk), is judged as if it never
-//! was; and a change written again otherwise after such a loss is judged by what was written later.
+//! was; and a change written again otherwise after such a loss is judged by what was written later. At the run's end, a
+//! move whose deciding node no longer shows its log that far is judged under the bucket's commit at the position its
+//! reply names: if the deciding node's own commit there never reached the bucket and a later holder's commit took that
+//! position, that is not the state the move was decided on, and the reply names only the position, so nothing here can
+//! tell the two apart.
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -572,9 +576,9 @@ fn held_log(seen: &dyn Sees, held_now: &HeldAt, actor: &str, bucket: Option<&Sna
     }
 }
 
-/// This actor's log as the bucket's files rebuilt it for the run's end (`Snapshot::rebuilt`), its commits only: what a
-/// node that takes it up restores, read as the audit's look after the quiet phase reads it. Why not, where the files
-/// rebuild no log yet or don't read; `Err` where a row doesn't decode.
+/// This actor's log as the bucket's files rebuilt it for the run's end (`Snapshot::rebuilt`), its commits only: by
+/// temperd's own harness reader (`restorable_rows`), as the audit's look after the quiet phase reads it. Why not, where
+/// the files rebuild no log yet or don't read; `Err` where a row doesn't decode.
 fn confirmed(bucket: &Snapshot, actor: &str) -> Read {
     let rows = match bucket.rebuilt(actor) {
         Ok(Some(rows)) => rows,
@@ -607,8 +611,8 @@ fn unheld(seen: &dyn Sees, held_now: &HeldAt, decided: &Decided) -> bool {
 
 /// The move's actor's log through the last position it was decided on, from the node that decided it, where that is
 /// known, or else the one holding it now: no other node's copy, which a replaced holder's never-confirmed commit can
-/// make differ at that position. At the run's end, with no node holding it, as the bucket's files rebuilt it, which a
-/// node that takes it up restores (`confirmed`). Why not now, where none of those serves it that far.
+/// make differ at that position. At the run's end, with no node holding it, as the bucket's files rebuilt it
+/// (`confirmed`). Why not now, where none of those serves it that far.
 fn record_log(seen: &dyn Sees, decided: &Decided, held_now: &HeldAt, last: u64, bucket: Option<&Snapshot>) -> Read {
     let mut nodes: Vec<u64> = vec![];
     if decided.decided_here {
