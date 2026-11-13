@@ -43,7 +43,7 @@ use super::{
     Carried, CommitCause, CommitKey, CommitRecord, KernelCause, LogSoFar, MessageEnded, MessageOutcome, MoveMachine,
     MoveReply, MoveRequest, RefusedFor, Slot, Stored, kernel_request, seam_ms, set_wake,
 };
-use crate::claims::{ClaimFact, name_to_send_to};
+use crate::claims::{ClaimFact, give_up_message, give_ups_in, name_to_send_to};
 use crate::dedup::{Settled, minted_id, outcome_key};
 use crate::log::{Reader, put_bytes, put_text, read_value, write_value};
 use crate::{MachineError, Txn};
@@ -348,8 +348,13 @@ impl LogSoFar {
         if commit.cause == CommitCause::Move(Cause::IntentDelivery) {
             self.pending.retain(|_, one| one.key != commit.key);
         }
-        for ((step, follow_on), key) in (0_u64..).zip(&commit.follow_ons).zip(&commit.follow_on_keys) {
-            if !is_work(follow_on) {
+        let steps = (0_u64..).zip(&commit.follow_ons).zip(&commit.follow_on_keys);
+        let steps = steps.map(|((step, follow_on), key)| (step, follow_on.clone(), key.clone()));
+        // The kernel's own messages, which give values up, at their places after the step's follow-ons (S-WORK-05).
+        let give_ups = give_ups_in(commit)
+            .filter_map(|(step, fact)| give_up_message(fact).map(|(follow_on, key)| (step, follow_on, key)));
+        for (step, follow_on, key) in steps.chain(give_ups) {
+            if !is_work(&follow_on) {
                 continue;
             }
             // A move writes its own record first, whatever else it writes.
@@ -364,8 +369,8 @@ impl LogSoFar {
                 Pending {
                     position: commit.position,
                     step,
-                    key: key.clone(),
-                    follow_on: as_it_goes(follow_on, key)?,
+                    follow_on: as_it_goes(&follow_on, &key)?,
+                    key,
                     record: own.id.clone(),
                     of_type: own.record.clone(),
                     at: commit.commit_time.clone(),

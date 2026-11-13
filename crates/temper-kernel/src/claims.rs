@@ -946,6 +946,17 @@ pub enum ClaimFact {
     Carried { claim: ClaimId },
     /// In a claiming actor's log: no record may carry this claim from here on.
     Abandoned { claim: ClaimId },
+    /// In a claiming actor's log: the record of this id, of this type, gives up this slot of this holder actor. It is
+    /// the kernel's own message, which no action declares and no step plans, so it stands beside the step's follow-ons
+    /// and never among them, under this key, at the place after them, sent again from this commit until applied
+    /// (S-WORK-05), and its end journaled by the sender as any message's is.
+    GivesUp {
+        holder: String,
+        record: Name,
+        id: OpaqueId,
+        slot: Slot,
+        key: CommitKey,
+    },
 }
 
 /*@ } @*/
@@ -986,6 +997,20 @@ impl ClaimFact {
                 out.push(b'a');
                 put_text(claim.as_str(), out)?;
             }
+            Self::GivesUp {
+                holder,
+                record,
+                id,
+                slot,
+                key,
+            } => {
+                out.push(b'u');
+                put_text(holder, out)?;
+                write(record, out)?;
+                write(id, out)?;
+                put_bytes(&slot.0, out)?;
+                key.put(out)?;
+            }
         }
         Ok(())
     }
@@ -1014,6 +1039,13 @@ impl ClaimFact {
             b'a' => Self::Abandoned {
                 claim: ClaimId::of_digest(reader.text()?),
             },
+            b'u' => Self::GivesUp {
+                holder: reader.text()?,
+                record: reader.name()?,
+                id: reader.id()?,
+                slot: Slot(reader.bytes()?),
+                key: CommitKey::read(reader)?,
+            },
             _ => {
                 return Err(InputError::Malformed {
                     reading: "what a commit says of a claim",
@@ -1026,6 +1058,16 @@ impl ClaimFact {
 /// What this commit says of claims.
 pub fn claims_in(commit: &CommitRecord) -> Vec<ClaimFact> {
     commit.claims.clone()
+}
+
+/// The values a commit's facts give up, in the order they stand, each with its place after the step's follow-ons.
+pub fn give_ups_in(commit: &CommitRecord) -> impl Iterator<Item = (u64, &ClaimFact)> {
+    let after = u64::try_from(commit.follow_ons.len()).unwrap_or(u64::MAX);
+    let give_ups = commit
+        .claims
+        .iter()
+        .filter(|fact| matches!(fact, ClaimFact::GivesUp { .. }));
+    (after..).zip(give_ups)
 }
 
 /// The claim that holds one slot.
@@ -1169,6 +1211,8 @@ impl ClaimsSoFar {
                 ClaimFact::Abandoned { claim } => {
                     self.abandoned.insert(claim.clone());
                 }
+                // A value given up goes by the kernel's own message, which this log's pending work holds.
+                ClaimFact::GivesUp { .. } => {}
             }
         }
     }
@@ -1258,16 +1302,38 @@ fn slot_of(alternate: &AlternateId, fields: &BTreeMap<Name, Value>) -> Result<Op
     Ok(Some(Slot(sha256(&fed).hex().into_bytes())))
 }
 
-/// What a commit that gives up this value carries to its holder actor (S-WORK-05): the kernel's own follow-on, no
-/// action of an app's, so it has no path to take and no app can send one.
-pub(crate) fn give_up_message(given: &KeyedSlot) -> Planned<Value> {
-    Planned::GiveUp {
-        to: Value::Id {
-            record: given.record.clone(),
-            id: OpaqueId::new(given.holder.clone()),
-        },
-        slot: given.slot.0.clone(),
+/// What a commit that gives up this value says of it, under the key of its place after the step's follow-ons: the
+/// kernel's own message, no action of an app's, so it has no path to take and no app can send one (S-WORK-05).
+pub(crate) fn gives_up(given: &KeyedSlot, key: CommitKey) -> ClaimFact {
+    ClaimFact::GivesUp {
+        holder: given.holder.clone(),
+        record: given.record.clone(),
+        id: given.id.clone(),
+        slot: given.slot.clone(),
+        key,
     }
+}
+
+/// The message a fact that gives up a value goes as, and its key: to its holder actor, which frees the value.
+pub(crate) fn give_up_message(fact: &ClaimFact) -> Option<(Planned<Value>, CommitKey)> {
+    let ClaimFact::GivesUp {
+        holder,
+        record,
+        slot,
+        key,
+        ..
+    } = fact
+    else {
+        return None;
+    };
+    let message = Planned::GiveUp {
+        to: Value::Id {
+            record: record.clone(),
+            id: OpaqueId::new(holder.clone()),
+        },
+        slot: slot.0.clone(),
+    };
+    Some((message, key.clone()))
 }
 
 /// What these writes, as a move left them, do to the unique keys of the records as they were, each read from the

@@ -380,7 +380,7 @@ pub fn registry_holds(actor: &str, commits: &[CommitRecord]) -> Result<Holds, St
                         holds.remove(&slot);
                     }
                 }
-                ClaimFact::Carried { .. } | ClaimFact::Abandoned { .. } => {
+                ClaimFact::Carried { .. } | ClaimFact::Abandoned { .. } | ClaimFact::GivesUp { .. } => {
                     return Err(format!("{actor} at {at}: a holder actor's log says {fact:?}"));
                 }
             }
