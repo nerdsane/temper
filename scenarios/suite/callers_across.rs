@@ -170,7 +170,8 @@ pub fn now_and_then(run: &mut Run, request: &Request) -> Result<(), Failure> {
             let Some(theirs) = other.and_then(|at| run.made.get(at)).cloned() else {
                 return Ok(());
             };
-            let named = (kind == CrossKind::AnotherTenantsPersonNamingThis).then(|| (TENANT_HEADER, made.tenant.clone()));
+            let named =
+                (kind == CrossKind::AnotherTenantsPersonNamingThis).then(|| (TENANT_HEADER, made.tenant.clone()));
             ((theirs.clone(), storm::person_of(person, &theirs.tenant)), named)
         }
         CrossKind::NamingAnotherTenant => {
