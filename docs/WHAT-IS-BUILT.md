@@ -1,10 +1,12 @@
 # What is built
 
-What Temper v2 does today, and the evidence behind each claim, for the Temper v1 team. As of main `12d937200`, 13 November 2026.
+What Temper v2 does today, and the evidence behind each claim, for the Temper v1 team. As of 13 November 2026.
+
+The check answers cited are from main `12d937200` and the heavy run at `28ad08a22`, both before the older scenarios were retired at `96ad8e0bf`. That change made `49-a-fire-applies-once`, `49-messages-between-actors`, `49-log-checked-at-its-position` and `72` run the storm, and took `71`'s 50 canaries. Their answers since then are not in yet. Below, "at main" means at `12d937200`.
 
 **Reading the evidence.**
 - An unmarked check passed in the background checks at main; "red" marks a failure. Most passes ran at `6d354b0b5`, the landing before, and were kept because nothing they read changed. Older passes give their commit.
-- **heavy** is the slow checks' machine. Its newest run is at `28ad08a22` (12 November), from before the older scenarios were retired.
+- **heavy** is the slow checks' machine. Its newest run is at `28ad08a22` (12 November), so its reds ran the retired scenarios.
 - docs/DST-CLAIMS.md says, promise by promise, what the simulator's suite holds.
 - **UniKon** counts ran on the laptop that holds UniKon's apps.
 - **Read, not run**: found by reading code. **Not shown**: nothing ran.
@@ -117,7 +119,7 @@ The platform makes tenants, and each binds the issuers it accepts. A caller sign
 | A Verus proof of the protocol's safety core, for any size | In part | `74`, `77`, `78` (ran `46ecfd584`, 9 November), over a hand-written model, not the Rust. Not the barrier, message order (M-2) or liveness |
 | Verus in the core crates | In part | `49-core-proofs` (heavy): 2,551 verified, 0 errors; it fails on a missing TRUSTED-BASE row. About 36 of about 1,100 kernel functions are in Verus (a scan), and the commit path isn't proved. No planted bug has yet made a core proof fail |
 | Lean | In part | `49-lean-checker`: the checker's rules. `49-lean-explorer` (ran `29edc7402`, 12 November): the safety search only. `49-lean-translation` (heavy, ran `23179cd67`, 9 November): 4 rule forms, not tied to the Rust question builder |
-| The program checked against the protocol | In part | `72-trace-check-against-the-model`: the simulator's host steps only; its QA half replays two hand-written logs. Red (`028beb1fd`): `71-trace-check-canaries` |
+| The program checked against the protocol | In part | `72-trace-check-against-the-model`: the simulator's host steps only; its QA half replays two hand-written logs. Red (`028beb1fd`): `71-trace-check-canaries`. Since the retirement, nothing shows that each of the trace check's guards can fail |
 | Liveness over whole runs | Not built | Read, not run: checked only where nothing is left to do. App liveness proofs assume the kernel's own (timers fire, follow-ons and outside calls end), and no check holds that over runs |
 
 ## 11. UniKon
