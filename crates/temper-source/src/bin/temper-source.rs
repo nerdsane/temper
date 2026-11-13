@@ -19,7 +19,8 @@ fn not_resolved(why: String) -> NotResolved {
 
 impl GitDirectory {
     fn ran(&self, args: &[&str]) -> Result<FinishedBytes, NotResolved> {
-        let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+        // A replace ref would give another object's bytes under the id asked for, so git reads none.
+        let args: Vec<String> = ["--no-replace-objects"].iter().chain(args).map(|arg| (*arg).to_owned()).collect();
         run_for_bytes(&self.git, &args)
             .map_err(|failure| not_resolved(format!("git did not run: {} ({})", failure.doing, failure.kind)))
     }
