@@ -793,7 +793,7 @@ impl<'p, 'a> Checker<'p, 'a> {
                 env.truncate(bound);
                 found
             }
-            ExprKind::Lambda { parameters, body } => {
+            ExprKind::Lambda { parameters, body } | ExprKind::TupleLambda { parameters, body } => {
                 let bound = env.len();
                 let mut types = Vec::new();
                 for parameter in parameters {
@@ -805,21 +805,13 @@ impl<'p, 'a> Checker<'p, 'a> {
                 }
                 let found = self.infer(module, body, env, below.child());
                 env.truncate(bound);
-                Ok(Ty::Oper(types, Box::new(found?)))
-            }
-            ExprKind::TupleLambda { parameters, body } => {
-                let bound = env.len();
-                let mut types = Vec::new();
-                for parameter in parameters {
-                    let ty = self.unifier.fresh();
-                    if let Binder::Named(name) = parameter {
-                        env.push(Bound::plain(name.last().text, ty.clone()));
-                    }
-                    types.push(ty);
-                }
-                let found = self.infer(module, body, env, below.child());
-                env.truncate(bound);
-                Ok(Ty::Oper(vec![Ty::Tuple(types)], Box::new(found?)))
+                // A tuple lambda takes its parameters as one tuple.
+                let takes = if matches!(expr.kind, ExprKind::TupleLambda { .. }) {
+                    vec![Ty::Tuple(types)]
+                } else {
+                    types
+                };
+                Ok(Ty::Oper(takes, Box::new(found?)))
             }
         }
     }
