@@ -102,8 +102,9 @@ const KEYED_DESTINATION: (&str, [u8; 4]) = (super::inv_keys::KEYED_HOST, [93, 18
 /// The teller's record type.
 const TELL_SET: &str = "Tell";
 /// The teller's four destinations, where each answers in the run's one outside world, as teller.qnt declares them: names,
-/// not bounds. Each tell asks one effect of each, in this order: `queried` honours keys and has a status query, `once` is
-/// at most once, `bare` honours no keys, and `brief` keeps keys for ten seconds.
+/// not bounds. Each tell asks one effect of `brief`, which keeps keys for ten seconds, then one of `queried`, which honours
+/// keys and has a status query, `once`, which is at most once, and `bare`, which honours no keys, and then one more of
+/// `brief` (teller.qnt).
 const TELLER_DESTINATIONS: [(&str, [u8; 4]); 4] = [
     ("queried.teller.example", [93, 184, 216, 70]),
     ("once.teller.example", [93, 184, 216, 71]),
@@ -585,16 +586,8 @@ impl Judge {
                 trace: seen.trace.clone(),
             })
         });
-        // The seed's report of how much each invariant that counts judged, once each has had its last look, broken or
-        // not: one line on stderr, which `temper-v2 dst` reads past as a note, and which the trace holds nothing of.
-        let counted: Vec<String> = self
-            .invariants
-            .iter()
-            .filter_map(|invariant| invariant.counted())
-            .collect();
-        if !counted.is_empty() {
-            eprintln!("note: seed {} judged: {}", seen.seed, counted.join("; "));
-        }
+        // The seed's report, once each invariant has had its last look, broken or not.
+        self.report(seen.seed);
         last_looks?;
         // The audit looks again, by its same rules, at every answer the client heard, the quiet phase's among them, and
         // says how much it judged by each rule, as the invariants that count do: a line on stderr the trace holds
@@ -607,6 +600,19 @@ impl Judge {
         })?;
         eprintln!("note: seed {} audit judged: {judged:?}", seen.seed);
         Ok(())
+    }
+
+    /// The seed's report of how much each invariant that counts judged, at the run's end: a line on stderr for each,
+    /// which `temper-v2 dst` reads past as a note, and which the trace holds nothing of. One that judged nothing says so
+    /// (`invariant::said_of`). A run that fails before its end look reports nothing, as it passes nothing.
+    fn report(&self, seed: u64) {
+        for said in self
+            .invariants
+            .iter()
+            .filter_map(|invariant| invariant::said_of(invariant.as_ref()))
+        {
+            eprintln!("note: seed {seed} judged: {said}");
+        }
     }
 }
 

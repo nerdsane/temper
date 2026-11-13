@@ -1,5 +1,9 @@
 # The module-review model, held to what the second plant round found
 
+> The first `module-review`, which this copy began beside, was retired on 13 November (decision 204 (b)): this copy holds all it held. Where this file names `module-review` or `../module-review`, it means that copy as it stood at main `12d937200`.
+
+> On 13 November (decision 204 (b)), a reading found that `each_answer_is_stored_under_the_version_it_was_asked_of` holds with every rule in or out: it compares a value with the one the same step has just written. It stays: it is the only catch of a plant of the fourth round (`RESULTS-round-4.md`). It is caught by planted bugs (round 4), not by a race. `a_start_with_no_end_ends_unknown`'s race is judged now by `at_rest_every_proposal_has_ended` alone, in place of `an_admission_ends_under_the_holder_that_began_it`, whose ghost is the guard's own test.
+
 `module-review-held` is `../module-review` with what the second independent plant round (`../plant-round-2/RESULTS.md`, R-1 to R-3) found that model doesn't read, added as C-11's default puts anything new: in a new model beside it, whose other logic is that model's. `../module-review` is unchanged.
 
 - **R-1, the deadline made necessary.** The reviewer can go for good (`ReviewerGone`, once a run), and after that only the deadline answers an ask, with nothing heard. So `at_rest_every_proposal_has_ended` needs the deadline: without it, an ask to a reviewer that has gone waits for ever. `an_ask_ends_at_its_deadline` is that rule.
@@ -80,7 +84,7 @@ Nothing on `main` runs module review, so no check walks this model and no scenar
 - `crates/temper-check/src/gate.rs` names `module review` among its `STEPS`, and `judge_loaded` refuses every bundle naming a module at the step before it (`NO_MODULE_STEPS`). So on `main` no reviewer is asked and nothing with a module is admitted, and the rules about what admits hold there with nothing to hold.
 - `crates/temper-ir/src/verdict_record.rs` keys each verdict by the reviewer's version, 0 until review lands, and stores no answer.
 - `crates/temper-kernel/src/admitted.rs` stands for the serving side of `a_stored_answer_stands_whatever_reviewer_is_configured`: `is_own_version` counts a verdict under an earlier reviewer as this release's, and `release` leaves the reviewer out, so a new reviewer is no new release. `checks/44-admission-out-of-serve` holds that with its fixtures in `checks/admission-binary/fixtures.rs` ("a stored review stands ..."). It is a structure check and asks no reviewer.
-- `a_start_with_no_end_ends_unknown` is the control actor's own rule, as in `board`. `scenarios/kernel/deploy-one-node/a_start_with_no_end_ends_unknown.rs` holds it on a bundle with no module: a proposal whose admission's holder died ends unknown and is refused, and so is its deploy. `checks/models-of-the-rest/ties.txt` names it. It doesn't send the replaced run's end after the new holder has journaled unknown, so that half is held by nothing on `main`.
+- `a_start_with_no_end_ends_unknown` is the control actor's own rule, as in `board`. The scenario that held it on a bundle with no module (`scenarios/kernel/deploy-one-node/a_start_with_no_end_ends_unknown.rs`: a proposal whose admission's holder died ends unknown and is refused, and so is its deploy) was retired by decision 204 (a), with its row in `checks/models-of-the-rest/ties.txt`, so nothing on `main` holds the program to this rule.
 
 The rest comes with the unit `module-build-and-review` (S-MODULE-03, S-MODULE-08, S-VERIFY-08, with `crates/temper-admission/src/review.rs` among its paths). Its scenarios must hold each rule above, and a walk of this model against its review step is what would tie the rest.
 

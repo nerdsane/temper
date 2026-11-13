@@ -18,7 +18,7 @@ On this host a store can't refuse a late writer. A node may store a file in its 
 - A reply or a send leaves only after one read of the actor's owner record, begun after the write was stored, finds the writer still named there. This is the **reply check**.
 - A new owner stores a snapshot as the first record of its epoch, before its first reply. A restore takes the newest epoch that has a snapshot, so once that snapshot is stored, every older area is out of every restore.
 
-The barrier model ran the protocol under this choice (`../barrier/RESULTS.md`, P4, and 4.9). It found two ways to break BR-1:
+The barrier model ran the protocol under this choice (`../barrier/RESULTS.md` at main `12d937200`, P4, and 4.9; that model, of the store that fences at the append, was retired on 13 November). It found two ways to break BR-1:
 
 1. **A change can drop out of history after nodes acted on it.** A replaced control holder stores a change while the next holder's snapshot is on its way. Nodes adopt it and ack it, the snapshot lands without it, and a later change is answered from those old acks.
 2. **A replaced owner's late record can come back.** If the next owner fails before storing its snapshot, a restore still reads the old area, late record included.
@@ -42,7 +42,7 @@ The two simpler answers are both wrong on this host:
 - **"Committed when written."** A later snapshot can drop it.
 - **"Committed when replied to."** A restore can carry a move with no reply, and later replies build on it.
 
-The first promise therefore reads: **no move written after the answer under the old rules ever commits.** It is the same as `../barrier`'s BR-1 stated over `restore(a)`, and as the SPEC's reason line "must not land after a change that replaced its rules is answered" (S-LOG-01).
+The first promise therefore reads: **no move written after the answer under the old rules ever commits.** It is the same as the retired `barrier` model's BR-1 stated over `restore(a)`, and as the SPEC's reason line "must not land after a change that replaced its rules is answered" (S-LOG-01).
 
 **One stricter reading is left for Sesh.** S-CLUSTER-01 says no such move "becomes visible after the answer". A move written before the answer, never replied to and carried by a snapshot after the answer does become visible after it. No reader can tell the difference, for the reason above, so the pick doesn't pay for it. If Sesh wants the strict form, it costs one rule: an ack also waits until a later snapshot has settled each of that node's fenced writes, which adds one read of the actor's epochs per fenced write, repeated until a later snapshot shows up. The model checks that form (`SETTLE_FENCED_WRITES`, section 7). The witness above is then never reached, and all the other properties still hold.
 
