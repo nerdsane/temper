@@ -26,7 +26,7 @@
 #   proven, which is what a vacuous rule is.
 # - the suite's pager (scenarios/suite/apps/pager.qnt and its module's source, pager.rs, read where they are), a spec with
 #   a module, bundled as an author's tooling writes it (checks/serve-modules/bundle.rs) and its module passed by the
-#   stand-in by its source's hash: admitted, every seed of the set passing with the module calls its nodes ran, one at
+#   stand-in module reviewer, for our own test module only (decision 115 (1)), handed its source's hash: admitted, every seed of the set passing with the module calls its nodes ran, one at
 #   least across them, and no step left not run. A module app's seeds run its module (S-VERIFY-10), as a node would.
 # - the seed program alone, on lamp.qnt: the same lines on a second run, and one seed run alone gives that seed's line,
 #   as anyone replaying a run gets.
