@@ -222,10 +222,11 @@ impl SeedAnswer {
             return Some(SeedStepError::NoModuleCall);
         }
         let calling_out = FAULTS_TO_REACH_CALLING_OUT.iter().filter(|_| calls_out);
+        let reached = |kind: &str| self.landed.iter().any(|(name, times)| name == kind && *times > 0);
         let missed: Vec<(&'static str, &'static str)> = FAULTS_TO_REACH
             .iter()
             .chain(calling_out)
-            .filter(|&&(_, kind)| !self.landed.iter().any(|(name, times)| name.as_str() == kind && *times > 0))
+            .filter(|&&(_, kind)| !reached(kind))
             .map(|&(fault, kind)| (kind, fault))
             .collect();
         (!missed.is_empty()).then_some(SeedStepError::FaultNotReached { missed, ran })

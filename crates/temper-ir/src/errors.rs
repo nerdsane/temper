@@ -166,9 +166,11 @@ impl fmt::Display for SeedStepError {
             ),
             Self::FaultNotReached { missed, ran } => {
                 let named: Vec<String> = missed.iter().map(|(kind, fault)| format!("{kind} ({fault})")).collect();
-                let those = if missed.len() == 1 { "that fault" } else { "those faults" };
                 let named = named.join(" nor ");
-                write!(out, "the seed set's runs reached no {named} in seeds 1 to {ran}, so they say nothing of {those}")
+                write!(
+                    out,
+                    "the seed set's runs reached no {named} in seeds 1 to {ran}, so they say nothing of a fault they missed"
+                )
             }
             Self::FailedUnnamed => out.write_str("the seed program said a seed failed, and its answer names none"),
             Self::NoModuleCall => {
