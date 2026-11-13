@@ -283,8 +283,14 @@ impl<'a, 'tcx> Reach<'a, 'tcx> {
                 ExprKind::Closure(closure) if tcx.closure_captures(closure.def_id).is_empty() => {
                     self.reach(Reached::Code(closure.def_id));
                 }
+                // A function named as the initialiser is walked as the expression it is, so the types its path names, the
+                // `Self` of a trait's method and a generic's arguments, are read with their impls.
                 ExprKind::Path(ref qpath) => match results.qpath_res(qpath, initialiser.hir_id) {
-                    Res::Def(DefKind::Fn | DefKind::AssocFn, function) => self.definition(function),
+                    Res::Def(DefKind::Fn | DefKind::AssocFn, _) => Walk {
+                        reach: self,
+                        results,
+                    }
+                    .visit_expr(initialiser),
                     _ => self.refuse(),
                 },
                 _ => self.refuse(),
@@ -318,14 +324,15 @@ impl<'a, 'tcx> Reach<'a, 'tcx> {
     }
 
     /// What `core` and `alloc` call back into of a local type they are handed: its trait impls, its `Drop` among them,
-    /// and those of the local types it holds.
+    /// and those of the local types it holds. An impl counts when its trait reference names the type anywhere, its
+    /// `Self` or the trait's own arguments, so `impl From<Local> for String` is read as `impl Default for Local` is.
     fn local_type(&mut self, local: LocalDefId) {
         let tcx = self.cx.tcx;
         let local = local.to_def_id();
         for impls in tcx.all_local_trait_impls(()).values() {
             for implementation in impls {
-                let of = tcx.type_of(*implementation).instantiate_identity();
-                let mentions = of.walk().any(|part| {
+                let named = tcx.impl_trait_ref(*implementation).instantiate_identity().args;
+                let mentions = named.iter().flat_map(|arg| arg.walk()).any(|part| {
                     matches!(part.as_type().map(Ty::kind), Some(ty::Adt(adt, _)) if adt.did() == local)
                 });
                 if mentions {
