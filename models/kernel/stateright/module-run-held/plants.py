@@ -1,5 +1,5 @@
 #!/usr/bin/env -S python3 -I
-"""The second plant round's plants on ../module-run (../plant-round-2/plants/module-run.py), each aimed at this model, run by
+"""The second plant round's plants on module-run (../plant-round-2/plants/module-run.py), each aimed at this model, run by
 the round's own harness (../plant-round-2/plants.py): each plant is the same exact edit to a scratch copy of
 models/kernel/stateright, so no model's folder changes, and each property that fails is searched again for its shortest run.
 RESULTS.md says what each found. On a workspace, never on the laptop:
@@ -36,7 +36,7 @@ TAKE_EARLY = (M, '                if Self::final_of(s).is_none() && (self.has("a
               "                if Self::final_of(s).is_none() && !matches!(self.next_of(s), Next::Finish(_)) {")
 DROP_LAST = (M, "                next.journal.push(Entry::End { place, reply });",
              "                if reply != Reply::Last {\n                    next.journal.push(Entry::End { place, reply });\n                }")
-# What ../module-run does where this model changed it.
+# What module-run does where this model changed it.
 SENDS_AFTER_THE_END = (M, '                if Self::final_of(s).is_some() && self.has("nothing_is_sent_once_the_run_ended") {\n                    return None;\n                }\n',
                        "")
 SENDS_TO_THE_REMOVED = (M, '                if s.destination_removed && self.has("the_door_decides_each_send_under_what_its_node_adopted") {',
@@ -102,13 +102,13 @@ PLANTS = [
           [(M, "                let guard_holds = s.status == Status::Waiting;",
             "                let guard_holds = !s.journal.iter().take_while(|entry| !matches!(entry, Entry::Ended(_))).any(|entry| *entry == Entry::MovedOn);")],
           "reorder: the spec's guard is read on the record as it stood when the run ended, not as it stands at the take (S-MODULE-06: 'the current state')"),
-    # What this model changed, taken out again: each is ../module-run's behaviour there.
+    # What this model changed, taken out again: each is module-run's behaviour there.
     Plant("sends-after-the-run-ended-as-in-module-run", "check --size=cancel", [SENDS_AFTER_THE_END],
-          "MR-3 as ../module-run has it: a call journaled before a cancel or an erasure is sent after the run ended (S-WORK-17, S-MODULE-11)"),
+          "MR-3 as module-run has it: a call journaled before a cancel or an erasure is sent after the run ended (S-WORK-17, S-MODULE-11)"),
     Plant("sends-to-a-removed-destination-as-in-module-run", "check --size=removal", [SENDS_TO_THE_REMOVED],
-          "MR-4 as ../module-run has it: the door decides only at the start, so a call journaled before the removal is sent after it (S-EVOLVE-10, S-DOOR-10)"),
+          "MR-4 as module-run has it: the door decides only at the start, so a call journaled before the removal is sent after it (S-EVOLVE-10, S-DOOR-10)"),
     Plant("a-reply-is-dropped-by-the-runner-answered-again-as-in-module-run", "check --size=default", [ANSWERS_AGAIN, DROP_LAST],
-          "MR-5 as ../module-run has it: the destination answers as often as asked, so a second answer makes good the dropped reply"),
+          "MR-5 as module-run has it: the destination answers as often as asked, so a second answer makes good the dropped reply"),
     # Plants of this round's own, on the new guards.
     Plant("only-a-cancel-stops-a-send", "check --size=cancel",
           [(M, '                if Self::final_of(s).is_some() && self.has("nothing_is_sent_once_the_run_ended") {',

@@ -11,15 +11,15 @@
 //! loader made of it as the IR's canonical bytes, so it links no loader and reads nothing else of the machine.
 //! `checks/vacuity-and-seeds/seed_input.rs` writes that input from a bundle, for anyone replaying a run. It prints the answer
 //! `temper_ir::seed_answer::SeedAnswer` decodes on its first line, then the same in words, one line each, and exits 0 when every seed passed, 1 when one failed, and
-//! 2 when it could not run. The checks each run holds are the quint-apps scenarios', compiled here from their own files,
-//! so there is one copy of them.
+//! 2 when it could not run. The checks each run holds are compiled here from scenarios/suite/seeds/, their one copy, which
+//! decision 204 (a) moved there unchanged from the old quint-apps scenarios.
 #![forbid(unsafe_code)]
 
 #[allow(dead_code, clippy::type_complexity)]
-#[path = "../../../../scenarios/kernel/quint-apps/table_workload.rs"]
+#[path = "../../../../scenarios/suite/seeds/table_workload.rs"]
 mod table_workload;
 #[allow(dead_code)]
-#[path = "../../../../scenarios/kernel/quint-apps/watching.rs"]
+#[path = "../../../../scenarios/suite/seeds/watching.rs"]
 mod watching;
 
 use temper_io::{ExitCode, arguments, read_text, say};

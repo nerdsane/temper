@@ -270,7 +270,6 @@ impl Front {
             );
             let sent = Ask {
                 way: ask.way,
-                is,
                 actor: &ask.actor,
                 body: &ask.body,
             };

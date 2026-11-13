@@ -1,5 +1,7 @@
 # The erasure-held model
 
+> The first `erasure`, which this copy began beside, was retired on 13 November (decision 204 (b)): it held while ER-1 breaks S-LOG-08, since its restore was judged only at the Restore step. Where this file names `erasure` or `../erasure`, it means that copy as it stood at main `12d937200`.
+
 `../erasure` with what the second independent plant round (`../plant-round-2/RESULTS-2.md`, `## erasure`, ER-1 and ER-2) found, beside it as C-11's default puts anything new. `../erasure` is unchanged. What it holds: destroying a key across nodes, by S-LOG-08's default line and S-TENANT-09's delete. The holder deletes the key's object, journals that, and answers once every node that may hold the key has dropped it or can no longer reply; a restore destroys every listed key first. It is checked to a stated size and proves nothing for any size.
 
 ## What it is
