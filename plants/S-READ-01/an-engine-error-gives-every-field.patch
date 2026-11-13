@@ -1,4 +1,5 @@
 check: 49-read-door
+line: read-door: a read under a statement that errors heard Found { fields:
 why: S-READ-01: an engine error on a read gives every field, where it must withhold everything, so a statement the engine could not decide opens the record.
 
 diff --git a/crates/temper-kernel/src/read.rs b/crates/temper-kernel/src/read.rs

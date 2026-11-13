@@ -1,4 +1,5 @@
 check: 49-moves-by-type-and-name
+line: moves-by-type: Shelf o1's open, under the Order's id wrote
 why: S-IR-05: the step finds the move's action by its name alone, so a move on a record type whose action name another type also declares runs whichever of the two is declared first, which may be the other type's.
 
 diff --git a/crates/temper-step/src/one_move.rs b/crates/temper-step/src/one_move.rs
