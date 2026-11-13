@@ -3,7 +3,7 @@
 //! changing, and the properties look for a record stuck: unable to move again although its state has an outgoing action. This is L2-045's shape.
 //! S-AUTH-06 is admission's proof of each real bundle, which no check covers yet, so this holds what that proof has to say and not that it says it.
 //!
-//! Beside `../permitted-follow-ons`, as C-11's default puts anything new, with what the second plant round found it doesn't read
+//! Beside `permitted-follow-ons`, as C-11's default puts anything new, with what the second plant round found it doesn't read
 //! (P-1 to P-4): the door at fire is read through what the fire met, a record stuck is read by its shape and not by a label, an
 //! owner's grant can be taken back as a member's can, and a grant taken back can be given back.
 

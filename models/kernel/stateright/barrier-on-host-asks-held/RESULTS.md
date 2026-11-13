@@ -1,5 +1,7 @@
 # barrier-on-host-asks-held: runs
 
+> The first `barrier-on-host-asks`, which this copy began beside, was retired on 13 November (decision 204 (b)): this copy holds all it held. Where this file names `barrier-on-host-asks` or `../barrier-on-host-asks`, it means that copy as it stood at main `12d937200`.
+
 10 November 2026, on workspace-temper-v2-5 through `run/ws-run`, under a 12 to 14 GB address-space cap: the searches, `cycles` and `races` at `35a45c890` (08:15 to 08:22 UTC), the plants at `11cf88283` (08:27 to 09:01 UTC; the two commits differ only in README files and `docs/MODELS.md`). Nothing here is a proof. "holds" means the search finished with the property holding at that size. Every search below ran to its end, and every witness was reached unless its row says not. No check runs this model until its `79` rows land, which wait on Sesh's words (branch `work/models-held-c-pins`).
 
 ## The checks' size

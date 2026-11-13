@@ -43,4 +43,4 @@ As `../quint`'s. The timers workload is `../quint`'s: a client arms `first` (due
 
 ## In the checks
 
-No check runs this folder yet. `checks/85-quint-models-on-tlc` reads `../quint` only; a change to it, and its rows, change a check, so they wait for Sesh's words (`run/LANDING.md`, rule 7) on branch `work/models-held-d-q-pins`: check 85 runs this folder's `check.py` on `checks/quint-models/held-results.txt`, which holds the rows of `results.txt` here, C-11's two among them.
+`checks/85-quint-models-on-tlc` runs this folder, with `check.py` and `held-results.txt`.

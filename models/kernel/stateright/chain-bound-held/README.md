@@ -1,5 +1,7 @@
 # The chain-bound model, held to what the second plant round found
 
+> The first `chain-bound`, which this copy began beside, was retired on 13 November (decision 204 (b)): this copy holds all it held. Where this file names `chain-bound` or `../chain-bound`, it means that copy as it stood at main `12d937200`.
+
 S-WORK-16, with S-WORK-09's journaled outcome: the length of a chain of follow-ons and the fan-out of each move stay within a bound between one outside call's outcome and the next, counted from the logs. `../chain-bound` is this model as it stood when the second independent plant round (`../plant-round-2/RESULTS-2.md`, 10 November, on main) found three things it doesn't read. C-11's default keeps that model as it is and puts anything new beside it, so this is a copy with those findings in. It is checked to a stated size and proves nothing for any size.
 
 ## What it is
