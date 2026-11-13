@@ -102,8 +102,9 @@ const KEYED_DESTINATION: (&str, [u8; 4]) = (super::inv_keys::KEYED_HOST, [93, 18
 /// The teller's record type.
 const TELL_SET: &str = "Tell";
 /// The teller's four destinations, where each answers in the run's one outside world, as teller.qnt declares them: names,
-/// not bounds. Each tell asks one effect of each, in this order: `queried` honours keys and has a status query, `once` is
-/// at most once, `bare` honours no keys, and `brief` keeps keys for ten seconds.
+/// not bounds. Each tell asks one effect of `brief`, which keeps keys for ten seconds, then one of `queried`, which honours
+/// keys and has a status query, `once`, which is at most once, and `bare`, which honours no keys, and then one more of
+/// `brief` (teller.qnt).
 const TELLER_DESTINATIONS: [(&str, [u8; 4]); 4] = [
     ("queried.teller.example", [93, 184, 216, 70]),
     ("once.teller.example", [93, 184, 216, 71]),
