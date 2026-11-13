@@ -33,7 +33,7 @@ const SAMPLES: [(&str, &[&str]); 9] = [
     ("checks/quint-skin/apps/parcels.qnt", &[]),
     ("checks/quint-skin/apps/shelves.qnt", &[]),
     ("checks/quint-skin/apps/pagers.qnt", &[]),
-    // The frozen sample's makes take ids from its fields, which a typed make refuses (decision 191 (p)), so this walks
+    // The retired sample's makes took ids from its fields, which a typed make refuses (decision 191 (p)), so this walks
     // the same app with each make under the tour's own id.
     ("checks/quint-skin/apps/tours.qnt", &[]),
     ("checks/quint-skin/apps/watchers.qnt", &[]),

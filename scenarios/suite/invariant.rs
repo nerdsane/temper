@@ -164,6 +164,8 @@ pub fn every() -> Vec<Box<dyn Invariant>> {
         // First, so a handler's panic is named as the cause of what it breaks next, a poisoned lock's read among them.
         Box::new(super::inv_no_panic::NoHandlerPanicked),
         Box::new(super::inv_no_gap::NoGap::default()),
+        Box::new(super::inv_commit::CommitTimeMovesOnlyForward::default()),
+        Box::new(super::inv_commit::RecordsBeginWithTheirFirstMove::default()),
         Box::new(super::inv_holder::OneHolderAtAPosition::default()),
         Box::new(super::inv_timers_messages::EachArmingEndsOnce::default()),
         Box::new(super::inv_timers_messages::MessagesInTheirSendersOrder::default()),
@@ -173,7 +175,7 @@ pub fn every() -> Vec<Box<dyn Invariant>> {
         Box::new(super::inv_tenant::NoTenantCrossed::default()),
         Box::new(super::inv_policy::PolicyHolds::default()),
         Box::new(super::inv_durable::LaterAnswersSeeAReceipt::default()),
-        Box::new(super::inv_deploy::ADeployAsksOnce),
+        Box::new(super::inv_deploy::ADeployAsksOnce::default()),
         Box::new(super::inv_modules::DoorCallsJournaledOnce::default()),
         Box::new(super::inv_modules::EachCallEndsOnce::default()),
         Box::new(super::inv_modules::SendsOnceAJournaledStart::default()),
