@@ -277,6 +277,8 @@ pub struct Judge {
     /// Each end heard while an ask was being sent, of a call whose id had not come back, by that id, with the moment it
     /// was heard and when on the asking node's clock: it is that ask's if the ask went as that call.
     heard_while_sending: Vec<(u64, Event, usize, Option<u64>)>,
+    /// An end `sent_as` put on `ends` behind one heard after it, said.
+    out_of_order: Option<String>,
     /// Each actor a caller has asked of.
     pub actors: Vec<String>,
     /// Each app the storm loaded, by the hash of the bundle it is served under.
@@ -328,6 +330,14 @@ impl Judge {
         self.calls.insert(call, id);
         for (one, event, at, mono_ms) in heard {
             if one == call {
+                if let Some((_, _, later)) = self.ends.last().filter(|(_, _, later)| *later > at)
+                    && self.out_of_order.is_none()
+                {
+                    self.out_of_order = Some(format!(
+                        "the end of call {call}, heard at moment {at} while its ask was being sent, went in behind an \
+                         end heard at moment {later}"
+                    ));
+                }
                 self.ended(id, event, at, mono_ms);
             }
         }
@@ -426,6 +436,9 @@ impl Scenario for Judge {
     }
 
     fn across_nodes(&mut self, world: &World<'_>) -> Result<(), String> {
+        if let Some(why) = self.out_of_order.take() {
+            return Err(why);
+        }
         if let Some(watch) = self.watch.as_mut() {
             watch.look(world, &self.asking);
         }
@@ -827,6 +840,7 @@ impl Run {
             calls: BTreeMap::new(),
             sending_now: None,
             heard_while_sending: vec![],
+            out_of_order: None,
             actors: vec![],
             apps: [&counter, &relay, &pager, &waits, &keyed, &teller]
                 .into_iter()
