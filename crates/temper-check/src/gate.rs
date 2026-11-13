@@ -201,21 +201,16 @@ pub struct Judged {
 }
 
 impl Judged {
+    /// Refused at this step, which and every step after it not run, and otherwise as a verdict past no rules.
     pub fn stopped_at(step: &str, why: String) -> Self {
         Judged {
             refused_at: Some(why),
-            rules: Vec::new(),
-            bounds: Vec::new(),
             steps_not_run: STEPS
                 .iter()
                 .skip_while(|listed| **listed != step)
                 .map(ToString::to_string)
                 .collect(),
-            admitted: None,
-            review: ModuleReviews::default(),
-            modules: Vec::new(),
-            trusted: Vec::new(),
-            compared_with: None,
+            ..Self::past_the_rules(Vec::new(), Vec::new())
         }
     }
 
