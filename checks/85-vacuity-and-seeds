@@ -82,7 +82,8 @@ grep -q "^bound vacuity: each of 0 rules reads what some move writes, and each o
     fail "lamp.qnt's basis does not say every action is enabled"
 grep -qE "^bound vacuity: the actions of Lamp: .*bounds: " <<<"$said" || fail "lamp.qnt's basis does not print the search's bounds"
 for seed in 1 2 3 4 5 6 7 8; do
-    grep -qE "^bound seeds: seed $seed passed trace [0-9a-f]+ commits [1-9][0-9]*$" <<<"$said" ||
+    # Each seed's line names the module calls its nodes' module hosts ran, by their own count: none, for an app with none.
+    grep -qE "^bound seeds: seed $seed passed trace [0-9a-f]+ commits [1-9][0-9]* module calls 0$" <<<"$said" ||
         fail "lamp.qnt's basis does not name seed $seed passing with commits"
 done
 for kind in CrashRestart Takeover MessageDelayed MessageDuplicated; do
