@@ -1,4 +1,5 @@
 check: full_disk_stays_full_through_a_restart
+line: no plain file write met a full disk
 why: A full disk stops SQLite, but plain file writes go on as if it had room.
 
 diff --git a/vendor/temperd/crates/dst/src/disk.rs b/vendor/temperd/crates/dst/src/disk.rs

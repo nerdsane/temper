@@ -1,4 +1,5 @@
 check: partition_holds_through_a_restart
+line: a partition ended before its time
 why: A partition ends a millisecond after a node it cuts off boots, so no recovery ever meets it.
 
 diff --git a/crates/temper-sim/src/sustained.rs b/crates/temper-sim/src/sustained.rs
