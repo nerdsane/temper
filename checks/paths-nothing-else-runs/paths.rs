@@ -9,7 +9,7 @@ use temper_admission::store::{JournalFailure, journal};
 use temper_api::refusal::of_control;
 use temper_api::{Api, ApiRequest, Turn};
 use temper_check::checker::text::{TermReader, read_sexps};
-use temper_check::checker::verdict::Reach;
+use temper_check::checker::verdict::{Assumes, Exploration, Facts, ProofOutcome, Reach, RefusedAs, RuleKind, Verdict, verdict_of};
 use temper_check::loader::{BundleFile, load};
 use temper_check::loader_checks::Ceilings;
 use temper_check::obligation::{Asking, NoQuestion, obligations_of, reach_of};
@@ -368,6 +368,32 @@ fn main() -> ExitCode {
             Box::new(Expr::Literal(Value::Int(Int::from_i128(0)))),
         )
     };
+    // Order bound once as o, and its total read through a lookup of Order: by o itself, by a field of o's, or Item's
+    // looked up by a child's id made from o.
+    let order_of = |key: Expr| Expr::Binary(BinaryOp::Get, Box::new(Expr::Table(name("Order"))), Box::new(key));
+    let field_of = |of: Expr, record: &str, field: &str| Expr::Field {
+        of: Box::new(of),
+        record: name(record),
+        field: name(field),
+    };
+    let every_order = |body: Expr| Expr::Bind {
+        op: BindOp::ForAll,
+        over: keys_of("Order"),
+        bound: name("o"),
+        body: Box::new(Expr::Binary(
+            BinaryOp::GreaterOrEqual,
+            Box::new(body),
+            Box::new(Expr::Literal(Value::Int(Int::from_i128(0)))),
+        )),
+    };
+    let own = || order_of(Expr::Bound(name("o")));
+    let through_a_field = order_of(field_of(own(), "Order", "total"));
+    let child_of_o = Expr::Binary(
+        BinaryOp::ChildId,
+        Box::new(Expr::Bound(name("o"))),
+        Box::new(Expr::Literal(Value::Text("first".to_string().into()))),
+    );
+    let item_of_o = Expr::Binary(BinaryOp::Get, Box::new(Expr::Table(name("Item"))), Box::new(child_of_o));
     let childless_name = childless.as_ref().map_or("none", Name::as_str).to_string();
     let like = reaches.rules.first().cloned();
     for (called, holds) in [
@@ -375,6 +401,9 @@ fn main() -> ExitCode {
         ("childless_counted", count_of(&childless_name)),
         ("orders_bound_once", every_of("Order")),
         ("items_bound_alone", every_of("Item")),
+        ("orders_by_their_own_id", every_order(field_of(own(), "Order", "total"))),
+        ("orders_through_a_field", every_order(field_of(through_a_field, "Order", "total"))),
+        ("items_by_a_child_id", every_order(field_of(item_of_o, "Item", "quantity"))),
     ] {
         reaches.rules.extend(like.clone().map(|mut rule| {
             rule.name = name(called);
@@ -393,10 +422,27 @@ fn main() -> ExitCode {
         ("childless_counted", Reach::AcrossActorsUncovered),
         ("orders_bound_once", Reach::OneActor),
         ("items_bound_alone", Reach::AcrossActorsUncovered),
+        ("orders_by_their_own_id", Reach::OneActor),
+        ("orders_through_a_field", Reach::AcrossActorsUncovered),
+        ("items_by_a_child_id", Reach::OneActor),
     ] {
         let reach = reaches.rules.iter().find(|rule| rule.name.as_str() == called).map(|rule| reach_of(&reaches, rule));
         expect(called, reach == Some(wanted), format!("{reach:?}"));
     }
+    // A rule that reaches another order through a field holding its id is not proven here, and so would be
+    // runtime-enforced on one actor's records, where the other order is not, were it one actor's (DST findings 206).
+    let through = reaches.rules.iter().find(|rule| rule.name.as_str() == "orders_through_a_field");
+    let verdict = through.map(|rule| {
+        verdict_of(&Facts {
+            kind: RuleKind::Safety,
+            reach: reach_of(&reaches, rule),
+            exploration: Exploration::NoRunWithinItsBounds,
+            proof: ProofOutcome::NotTried,
+            assumes: Assumes::OnlyWhatTheKernelDoes,
+        })
+    });
+    let refused = Verdict::Rejected(RefusedAs::NeedsCoordination);
+    expect("a rule reaching another order through a field needs coordination", verdict == Some(refused), format!("{verdict:?}"));
 
     // A move's guard that asks of the caller is in the question it comes to, and a person of what no principal is
     // written as is still someone.
