@@ -77,8 +77,8 @@ impl SeedAnswer {
     pub fn lines(&self) -> Vec<String> {
         let mut lines = Vec::from([format!("seeds bundle {}", self.bundle)]);
         for run in &self.runs {
-            let (seed, calls, takeovers) = (run.seed, run.module_calls, run.takeovers);
-            let ran = format!("trace {} commits {} module calls {calls} takeovers {takeovers}", run.trace, run.commits);
+            let (seed, trace, commits, calls, takeovers) = (run.seed, &run.trace, run.commits, run.module_calls, run.takeovers);
+            let ran = format!("trace {trace} commits {commits} module calls {calls} takeovers {takeovers}");
             lines.push(match &run.failed {
                 None => format!("seed {seed} passed {ran}"),
                 Some((at, why)) => format!("seed {seed} failed {ran} transition {at}: {}", one_line(why)),
@@ -101,7 +101,12 @@ impl SeedAnswer {
         let (failed_at, failed_why): (Vec<Option<u64>>, Vec<Option<Text>>) = self
             .runs
             .iter()
-            .map(|run| run.failed.as_ref().map(|(at, why)| (*at, Text::from(why.as_str()))).unzip())
+            .map(|run| {
+                run.failed
+                    .as_ref()
+                    .map(|(at, why)| (*at, Text::from(why.as_str())))
+                    .unzip()
+            })
             .unzip();
         let kinds: Vec<Text> = self.landed.iter().map(|(kind, _)| Text::from(kind.as_str())).collect();
         let times: Vec<u64> = self.landed.iter().map(|(_, times)| *times).collect();
