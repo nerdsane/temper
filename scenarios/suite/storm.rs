@@ -594,16 +594,8 @@ impl Judge {
                 trace: seen.trace.clone(),
             })
         });
-        // The seed's report of how much each invariant that counts judged, once each has had its last look, broken or
-        // not: one line on stderr, which `temper-v2 dst` reads past as a note, and which the trace holds nothing of.
-        let counted: Vec<String> = self
-            .invariants
-            .iter()
-            .filter_map(|invariant| invariant.counted())
-            .collect();
-        if !counted.is_empty() {
-            eprintln!("note: seed {} judged: {}", seen.seed, counted.join("; "));
-        }
+        // The seed's report, once each invariant has had its last look, broken or not.
+        self.report(seen.seed);
         last_looks?;
         // The audit looks again, by its same rules, at every answer the client heard, the quiet phase's among them, and
         // says how much it judged by each rule, as the invariants that count do: a line on stderr the trace holds
@@ -616,6 +608,19 @@ impl Judge {
         })?;
         eprintln!("note: seed {} audit judged: {judged:?}", seen.seed);
         Ok(())
+    }
+
+    /// The seed's report of how much each invariant that counts judged, at the run's end: a line on stderr for each,
+    /// which `temper-v2 dst` reads past as a note, and which the trace holds nothing of. One that judged nothing says so
+    /// (`invariant::said_of`). A run that fails before its end look reports nothing, as it passes nothing.
+    fn report(&self, seed: u64) {
+        for said in self
+            .invariants
+            .iter()
+            .filter_map(|invariant| invariant::said_of(invariant.as_ref()))
+        {
+            eprintln!("note: seed {seed} judged: {said}");
+        }
     }
 }
 

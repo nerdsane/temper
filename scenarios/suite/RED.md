@@ -168,3 +168,24 @@ ws-3) saw 24 of 26 of the waits' asks at seeds 7 and 12 answered `503 {"code":"u
 60 s of the clock, against a lapse due 30 s after its open: the "first ask after a reboot" class of DST-FINDINGS 202. No
 red line of it is here: no `temper-v2 dst` run of it is recorded, and its race not placed is no broken promise. Its
 seeds wait on the waits answering in the suite (B's made-ids fix, or a2-placement's placement).
+
+## What the door listing costs two seeds (sim-honesty's)
+
+From work/sim-door-listing (f8bd81ddf) on, a simulated node's door keeps production's `WithFiles` (`Node::has_files`'s
+rule, now in `temperd_execution::facts`), so it lists no actor its life has seen a file of, where it listed on every
+ask before. Each listing it no longer makes is a bucket request the seed's faults no longer meet, and the draws move
+with them, so a seed's run is another run. On the storm's 15 background seeds at 12d937200, nothing installed went from
+12 seeds to 9 (VENDORED.md's facts row has the numbers). Two seeds do worse, and nothing that judges changed for it:
+- `a_storm_holds_every_invariant` seed 27: before, at 12d937200 with stderr-only measure prints (ca0f6ce06, never
+  landed; its trace is the background's at 6d354b0b5), it installed one app and ended at transition 63732 on the
+  audit's "held no receipt to the bucket", trace 32dfa4461334afe0. After (1f2ca4ff3, the same prints on f8bd81ddf) it
+  installs nothing: trace fc9f143912327c70, transition 126888, "nothing tested: nothing installed under its faults:
+  seed 27's setup made 1 tries at the install path, each of up to 160 requests".
+- `a_wait_settled_before_its_timer` seed 1: before, at ca0f6ce06, it passes, trace bb81acab36d75e11. After, it
+  installs no waits: trace 38ae0a656bf54513, transition 309631, "nothing tested: nothing installed under its faults:
+  seed 1's setup made 1 tries at the install path, each of up to 80 requests, and installed no waits through the
+  front", at 1f2ca4ff3, and the same at 4b854e94b, b87060c43 and 4cff306fb, the three items after it.
+  `a_fire_on_the_rows_a_new_holder_inherited` seed 1 sets up the same waits by the same draws, so it ends the same
+  way after (38ae0a656bf54513), where before it installed them and ended "in 12 tries, none placed its race"
+  (91fc1b8e4c6d8393, transition 197201).
+Both are red as "Nothing installed under the seed's faults" above is red: the run tested nothing, and says so.

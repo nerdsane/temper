@@ -1,5 +1,7 @@
 # The conversion-held model
 
+> The first `conversion`, which this copy began beside, was retired on 13 November (decision 204 (b)): this copy holds all it held. Where this file names `conversion` or `../conversion`, it means that copy as it stood at main `12d937200`.
+
 `../conversion` with what the second plant round (`../plant-round-2/RESULTS-2.md`, its CV-1 to CV-5) found it doesn't read, beside it as C-11's default puts anything new. `../conversion` is unchanged. How a record, a timer, an intent and an outcome cross a deploy: converters, Quarantine, and the shape of what S-EVOLVE-02 must refuse. That's S-EVOLVE-02, 03, 10 and 15, with S-COMMIT-05 and S-IR-01's status field. It is checked to a stated size and proves nothing for any size. S-EVOLVE-02's route is admission's proof of each bundle, which no check covers yet, and a model can't stand for that: this holds what that proof has to keep.
 
 ## What it is

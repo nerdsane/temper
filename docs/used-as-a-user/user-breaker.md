@@ -1,5 +1,7 @@
 # user-breaker: Temper used by someone whose machines and network are bad
 
+Recorded on 9 November 2026, at the commits named below. "Today" and "now" here mean then, and main has moved since: see `README.md` in this folder.
+
 One agent, using Temper as a person would, learning from `docs/FIRST-RUN.md`, `docs/first-run/spec.qnt` and `tools/first-run/run.sh`, and reading code only once something had failed, to say why. Everything below is real HTTP from a separate process to a real `temper-serve`, on a real SeaweedFS bucket in docker (`chrislusf/seaweedfs@sha256:ccad23e1...`), real disk and real admission with its pinned tools. Keys were made for the run, in files, and never printed. The apps are invented: `tally` (a counter whose `bump` adds exactly one, so "done twice" shows as a number) and `seat` (a seat only one person can book). Their text, and the driver that made every request below, are in `user-breaker/`.
 
 Findings are numbered as in `docs/DST-FINDINGS.md`.
