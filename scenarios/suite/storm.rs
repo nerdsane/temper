@@ -19,9 +19,9 @@
 use core::net::{IpAddr, Ipv4Addr};
 use std::collections::{BTreeMap, BTreeSet};
 
+use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Effect, Sources, Target};
 use temper_ir::kinds::expr::Expr;
-use temper_ir::kinds::App;
 use temper_ir::values::{Name, Value};
 use temper_kernel::commit::MoveReply;
 use temper_kernel::control::{ControlReply, ControlRequest};
@@ -2003,7 +2003,11 @@ impl Run {
                 } else {
                     let at = self.draw.choose(made.len().saturating_add(1));
                     // A tell's id is its own, `t<asked>`, as its make names it, not a `r<n>`.
-                    let fresh = if set == TELL_SET { format!("t{}", self.asked) } else { record };
+                    let fresh = if set == TELL_SET {
+                        format!("t{}", self.asked)
+                    } else {
+                        record
+                    };
                     match made.get(at) {
                         Some(id) => {
                             // Now and then, among the moves the record's status, as the client heard it, takes.
@@ -2011,9 +2015,10 @@ impl Run {
                             let by_status = status.filter(|_| self.draw.choose(BY_STATUS_ONE_IN) == 0);
                             let takes = by_status.map(|status| self.moves_its_status_takes(place, set, &status));
                             match takes.as_deref() {
-                                Some(takes) if !takes.is_empty() => {
-                                    (takes.get(self.draw.choose(takes.len())).copied().unwrap_or(drawn), id.clone())
-                                }
+                                Some(takes) if !takes.is_empty() => (
+                                    takes.get(self.draw.choose(takes.len())).copied().unwrap_or(drawn),
+                                    id.clone(),
+                                ),
                                 _ => (drawn, id.clone()),
                             }
                         }
@@ -2041,13 +2046,21 @@ impl Run {
                     .map(|n| format!("r{n}"))
                     .filter(|id| !made.contains(id))
                     .collect();
-                fresh.get(self.draw.choose(fresh.len().max(1))).cloned().unwrap_or(record)
+                fresh
+                    .get(self.draw.choose(fresh.len().max(1)))
+                    .cloned()
+                    .unwrap_or(record)
             }
             None => record,
         };
         let &(set, action) = STORM_MOVES.get(drawn)?;
         let (place, set, action, input) = match drawn {
-            0 => (tenant.counter?, set, action, vec![("from_count".to_owned(), apps::int(0))]),
+            0 => (
+                tenant.counter?,
+                set,
+                action,
+                vec![("from_count".to_owned(), apps::int(0))],
+            ),
             1 => (tenant.counter?, set, action, vec![("amount".to_owned(), apps::int(1))]),
             2 => (tenant.counter?, set, action, vec![]),
             3 => (tenant.relay?, set, action, vec![]),
@@ -2101,7 +2114,11 @@ impl Run {
                 // A tell no caller asked yet, the slot's fresh one, has its targets follow their destinations' scripts as a
                 // first tell's do, so the quiet phase's first tell of it, and any effect it asks, meets the far side's
                 // faults and is not answered at once.
-                if !self.written.iter().any(|(_, (at, of, id))| *at == place && of == TELL_SET && *id == tell) {
+                if !self
+                    .written
+                    .iter()
+                    .any(|(_, (at, of, id))| *at == place && of == TELL_SET && *id == tell)
+                {
                     let path = format!("tell/{tell}");
                     for (at, (_, [a, b, c, d])) in TELLER_DESTINATIONS.into_iter().enumerate() {
                         let address = IpAddr::V4(Ipv4Addr::new(a, b, c, d));
@@ -2123,9 +2140,12 @@ impl Run {
                 } else {
                     let at = self.draw.choose(desks.len().saturating_add(1));
                     let fresh = format!("r{}", self.draw.choose(self.swarm.records.max(1)));
-                    Some(desks.get(at).cloned().unwrap_or_else(|| {
-                        self.one_not_heard_made(relay, DESK_SET).unwrap_or(fresh)
-                    }))
+                    Some(
+                        desks
+                            .get(at)
+                            .cloned()
+                            .unwrap_or_else(|| self.one_not_heard_made(relay, DESK_SET).unwrap_or(fresh)),
+                    )
                 };
                 match desk {
                     // A desk's open, its type's first move in the table.
@@ -2140,7 +2160,12 @@ impl Run {
                             None
                         };
                         let desk = other.map_or_else(|| desk.clone(), |other| other.record(DESK_SET, &desk));
-                        (relay, set, action, vec![("desk".to_owned(), apps::id(DESK_SET, &desk)?)])
+                        (
+                            relay,
+                            set,
+                            action,
+                            vec![("desk".to_owned(), apps::id(DESK_SET, &desk)?)],
+                        )
                     }
                 }
             }
@@ -2379,7 +2404,16 @@ impl Run {
         let place = self
             .places
             .iter()
-            .flat_map(|tenant| [tenant.counter, tenant.relay, tenant.pager, tenant.waits, tenant.keyed, tenant.teller])
+            .flat_map(|tenant| {
+                [
+                    tenant.counter,
+                    tenant.relay,
+                    tenant.pager,
+                    tenant.waits,
+                    tenant.keyed,
+                    tenant.teller,
+                ]
+            })
             .flatten()
             .find(|place| request.actor.starts_with(&place.actor("")))?;
         let app = self.app_at(place)?;
@@ -2387,7 +2421,11 @@ impl Run {
         let action = app.action(&asked.set, &asked.action)?;
         let mut left = None;
         for effect in &action.effects {
-            if let Effect::Set { on: Target::This, field, value } = effect
+            if let Effect::Set {
+                on: Target::This,
+                field,
+                value,
+            } = effect
                 && *field == record.status
             {
                 let Expr::Literal(Value::Sum { variant, .. }) = value else {
