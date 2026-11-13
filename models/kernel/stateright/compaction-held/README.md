@@ -2,6 +2,8 @@
 
 > The first `compaction`, which this copy began beside, was retired on 13 November (decision 204 (b)): this copy holds all it held. Where this file names `compaction` or `../compaction`, it means that copy as it stood at main `12d937200`.
 
+> On 13 November (decision 204 (b)), CR3-1's two properties, `a_stored_snapshot_holds_what_it_names` and `the_sealed_copy_holds_what_it_names`, went: each pair of fields they compare is written with the same value and cleared together, so neither could fail. A snapshot or copy that names more than it holds is not stated by this model now. `docs/MODELS.md` lists this model's remaining races that only show a rule's switch exists.
+
 S-LOG-10's order among its steps: an entry leaves the log only behind a durable snapshot and the columnar copy, after its window, with a wake-up to bring an idle actor back and a load that compacts too. `../compaction` is this model as it stood when the second independent plant round (`../plant-round-2/RESULTS.md`, 10 November, on `work/plant-round-2` until it lands) found three things it can't read. C-11's default keeps that model's logic as it is and puts anything new beside it, so this is a copy with those three added. The route is a proof, and `checks/77-proof-on-host-keeps-compaction` holds that every move stays readable for any size. That proof's host has one area and no columnar copy or window, so this holds those, checked to a stated size. It proves nothing for any size.
 
 ## What is new here

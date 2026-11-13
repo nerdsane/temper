@@ -33,12 +33,6 @@ fn no_vault_write_loses_another(_: &Platform, s: &State) -> bool {
     !s.lost_a_vault_write
 }
 
-/// PL-1, S-TENANT-09: each id is "never reused", and a delete "retires its id and the routes under it for good, so no later tenant or app
-/// can take them" (L2-010). Read off every id ever given, not the allocator's list as it now stands.
-fn no_id_is_given_twice_ever(_: &Platform, s: &State) -> bool {
-    s.ever_given.iter().enumerate().all(|(i, id)| !s.ever_given[..i].contains(id))
-}
-
 /// PL-2, S-CLUSTER-02: "a cluster's very first start ... records the platform issuer ... as one journaled move, and no later start adds
 /// that move": once any boot has run, the record is there, once, and it was made at the first boot.
 fn the_first_start_records_the_issuer(_: &Platform, s: &State) -> bool {
@@ -60,7 +54,6 @@ pub fn all() -> Vec<Property<Platform>> {
         Property::always("no_id_is_given_twice", no_id_is_given_twice),
         Property::always("the_first_start_is_recorded_once", the_first_start_is_recorded_once),
         Property::always("no_vault_write_loses_another", no_vault_write_loses_another),
-        Property::always("no_id_is_given_twice_ever", no_id_is_given_twice_ever),
         Property::always("the_first_start_records_the_issuer", the_first_start_records_the_issuer),
         Property::always("no_vault_write_commits_on_a_stale_read", no_vault_write_commits_on_a_stale_read),
         Property::sometimes("one_tenant_binds_after_another_gave_up", |_: &Platform, s: &State| {

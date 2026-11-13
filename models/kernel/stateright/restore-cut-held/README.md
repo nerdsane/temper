@@ -2,6 +2,8 @@
 
 > The first `restore-cut`, which this copy began beside, was retired on 13 November (decision 204 (b)): this copy holds all it held. Where this file names `restore-cut` or `../restore-cut`, it means that copy as it stood at main `12d937200`.
 
+> On 13 November (decision 204 (b)), two properties that held by construction with every rule in, and their rules, were taken out (the README's own paragraph below says which), and `copies_go_out_at_the_stated_interval`'s race is judged by `a_loss_loses_only_the_moves_of_the_last_interval`, read off the logs, in place of `a_loss_costs_at_most_one_interval_of_moves`, which restates the Tick guard. `docs/MODELS.md` lists this model's remaining races that only show a rule's switch exists.
+
 `../restore-cut` with what the second independent plant round (`../plant-round-2/RESULTS-2.md`, `## restore-cut`, RX-1) found, beside it as C-11's default puts anything new. `../restore-cut` is unchanged. What it holds: S-LOG-12's move-back. A restore across an app's actors takes each at the latest it committed by then, moved back as far as needed so that no actor keeps a move resting on what another actor's restored log never sent, granted or reached. It is checked to a stated size and proves nothing for any size.
 
 ## What it is
@@ -24,11 +26,9 @@ What changed, for RX-1. In `../restore-cut`, what a copy holds was measured only
 | `a_restore_moves_each_actor_back_as_far_as_it_must` | S-LOG-12 | `no_restored_move_rests_on_what_was_not_restored` |
 | `a_restore_moves_each_actor_back_no_further` | S-LOG-12 | `a_restore_keeps_all_that_the_move_back_allows` |
 | `copies_go_out_at_the_stated_interval` | S-LOG-12 | `a_loss_costs_at_most_one_interval_of_moves` |
-| `a_restore_destroys_each_listed_key_first` | S-LOG-12, S-LOG-08 | `no_restore_brings_back_an_erased_value` |
-| `a_restore_builds_a_new_app` | S-LOG-12, B-01 | `the_live_log_only_grows` |
 | `a_copy_holds_its_actors_whole_log` (new, RX-1) | S-LOG-12 | `each_copy_holds_its_actors_log_as_it_stood_when_taken` |
 
-The first six are the author's. One witness is new, `a_copy_holds_a_commit_of_its_own_tick`: a copy that holds what only the stronger property reads.
+The first four are the author's. Two more were taken out on 13 November (decision 204 (b)), with their properties: `a_restore_destroys_each_listed_key_first`, whose `no_restore_brings_back_an_erased_value` read the rule's own switch and not the state, and `a_restore_builds_a_new_app`, whose `the_live_log_only_grows` read a flag only the rule-out step set. Each held by construction with its rule in. The model has no destroyed-key list and no restore in place, so it states neither promise; `docs/MODELS.md` lists S-LOG-08's restore as not yet built. The `erasure` size, its sealed commits and its Erase step, which only the first of those read, went with it. One witness is new, `a_copy_holds_a_commit_of_its_own_tick`: a copy that holds what only the stronger property reads.
 
 ## What it leaves out
 
@@ -42,7 +42,6 @@ Nothing on `main` restores (`docs/NOT-WIRED.md`, unit `restore-and-export`), so 
 
 ```sh
 cargo run --release --offline --locked -- check             # three actors, four commits
-cargo run --release --offline --locked -- check --size=erasure
 cargo run --release --offline --locked -- check --size=small
 cargo run --release --offline --locked -- races
 python3 -I plants.py   # the round's plants; on a workspace

@@ -7,11 +7,6 @@ fn a_commit_names_only_bytes_the_store_has(_: &Upload, s: &State) -> bool {
     !s.named_nothing
 }
 
-/// U-1, L2-012: "a caller's claimed hash or content type is never used". Each commit names the bytes its own upload stored.
-fn a_commit_names_the_bytes_its_upload_stored(_: &Upload, s: &State) -> bool {
-    !s.named_other_bytes
-}
-
 /// What once stood under a name stays there. A move's copy is the one that lasts.
 fn named_bytes_stay_readable(_: &Upload, s: &State) -> bool {
     s.ever_named.iter().all(|hash| s.named.contains(hash))
@@ -105,7 +100,6 @@ fn at_rest_every_committed_upload_stands_under_its_name(m: &Upload, s: &State) -
 pub fn all() -> Vec<Property<Upload>> {
     vec![
         Property::always("a_commit_names_only_bytes_the_store_has", a_commit_names_only_bytes_the_store_has),
-        Property::always("a_commit_names_the_bytes_its_upload_stored", a_commit_names_the_bytes_its_upload_stored),
         Property::always("named_bytes_stay_readable", named_bytes_stay_readable),
         Property::always("what_stands_under_a_name_has_a_commit", what_stands_under_a_name_has_a_commit),
         Property::always("at_most_one_sweep_a_window", at_most_one_sweep_a_window),

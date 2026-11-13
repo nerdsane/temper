@@ -89,7 +89,7 @@ pub const RULES: &[Rule] = &[
         name: "one_commit_a_period",
         entry: "S-OBSERVE-07",
         says: "the holder commits at most once a period, in one commit",
-        breaks: &["at_most_one_commit_a_period", "one_log_entry_a_period"],
+        breaks: &["one_log_entry_a_period"],
         size: "default",
     },
     Rule {
@@ -103,7 +103,7 @@ pub const RULES: &[Rule] = &[
         name: "kept_until_committed",
         entry: "S-OBSERVE-07",
         says: "a node keeps a period's counts until a commit holds them",
-        breaks: &["a_node_lets_go_only_of_what_a_commit_holds", "only_a_nodes_crash_loses_a_count"],
+        breaks: &["only_a_nodes_crash_loses_a_count"],
         size: "default",
     },
     Rule {

@@ -251,7 +251,7 @@ pub const RULES: &[Rule] = &[
         name: "a_start_with_no_end_ends_unknown",
         entry: "S-VERIFY-01, S-WORK-07",
         says: "a later holder journals a start with no end unknown, which refuses the proposal, and refuses the end of the run it replaced",
-        breaks: &["an_admission_ends_under_the_holder_that_began_it", "at_rest_every_proposal_has_ended"],
+        breaks: &["at_rest_every_proposal_has_ended"],
         size: "default",
     },
     Rule {

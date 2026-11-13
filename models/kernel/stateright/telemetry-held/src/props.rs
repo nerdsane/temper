@@ -1,8 +1,8 @@
 //! What S-OBSERVE-03 promises, read off what the collector holds.
 //!
-//! The last three are telemetry-held's (T-1 to T-3). `no_answer_waited_on_the_collector` is telemetry's, kept as it was: its ghost
-//! was set only by the rule's own branch, which now holds the move back instead, so nothing sets it and
-//! `telemetry_never_holds_a_commit` is what reads the promise.
+//! The last three are telemetry-held's (T-1 to T-3). Telemetry's `no_answer_waited_on_the_collector` went on 13 November
+//! (decision 204 (b)): its ghost was set only by the rule's own branch, which here holds the move back instead, so nothing
+//! set it and it could not fail. `telemetry_never_holds_a_commit` is what reads the promise.
 
 use crate::model::*;
 use stateright::Property;
@@ -18,10 +18,6 @@ fn each_event_has_one_id(_: &Telemetry, s: &State) -> bool {
 
 fn exporting_made_no_commit(_: &Telemetry, s: &State) -> bool {
     s.commits_by_export == 0
-}
-
-fn no_answer_waited_on_the_collector(_: &Telemetry, s: &State) -> bool {
-    !s.answer_waited_on_export
 }
 
 /// With nothing left to do, each confirmed commit's event is at the collector, a collector outage and a restart included.
@@ -60,7 +56,6 @@ pub fn all() -> Vec<Property<Telemetry>> {
         Property::always("no_event_is_of_a_commit_not_confirmed", no_event_is_of_a_commit_not_confirmed),
         Property::always("each_event_has_one_id", each_event_has_one_id),
         Property::always("exporting_made_no_commit", exporting_made_no_commit),
-        Property::always("no_answer_waited_on_the_collector", no_answer_waited_on_the_collector),
         Property::always("at_rest_every_confirmed_commit_has_its_event", at_rest_every_confirmed_commit_has_its_event),
         Property::always("an_outage_leaves_an_actor_free_to_unload", an_outage_leaves_an_actor_free_to_unload),
         Property::always("telemetry_never_holds_a_commit", telemetry_never_holds_a_commit),

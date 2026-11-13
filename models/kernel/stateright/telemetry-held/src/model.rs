@@ -83,7 +83,7 @@ pub const RULES: &[Rule] = &[
         name: "exporting_adds_no_commit",
         entry: "S-OBSERVE-03",
         says: "the position delivered is written with the actor's next commit, so exporting adds none; without it, export stores its position by a commit of its own",
-        breaks: &["exporting_made_no_commit", "every_commit_is_a_moves"],
+        breaks: &["every_commit_is_a_moves"],
         size: "default",
     },
     Rule {

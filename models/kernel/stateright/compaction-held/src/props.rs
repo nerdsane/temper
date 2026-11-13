@@ -40,19 +40,6 @@ fn at_rest_nothing_outlasts_the_window_in_the_log(m: &Compaction, s: &State) -> 
     !m.at_rest(s) || s.truth[s.compacted_to as usize..].iter().all(|entry| s.now < entry.at + m.size.window)
 }
 
-/// CR3-1 (plant round 3), S-LOG-10 and section 4 (every snapshot "names, for each actor it holds, the log position it
-/// reflects"): the stored snapshot names no more than its fold read, by a ghost of the log's length when its write began. Without
-/// it a snapshot that names the log's length at its finish is the same state as one begun later, and compaction behind it loses
-/// the entries between.
-fn a_stored_snapshot_holds_what_it_names(_: &Compaction, s: &State) -> bool {
-    s.snapshot_stored_to <= s.snapshot_holds_to
-}
-
-/// CR3-1, S-LOG-10: the sealed columnar copy names no more than it copied, by a ghost of the log's length when its write began.
-fn the_sealed_copy_holds_what_it_names(_: &Compaction, s: &State) -> bool {
-    s.columnar_sealed_to <= s.columnar_holds_to
-}
-
 pub fn all() -> Vec<Property<Compaction>> {
     vec![
         Property::always("every_confirmed_move_reads_from_the_log_or_a_snapshot", every_confirmed_move_reads_from_the_log_or_a_snapshot),
@@ -62,8 +49,6 @@ pub fn all() -> Vec<Property<Compaction>> {
         Property::always("a_repeat_past_the_window_is_treated_as_new", a_repeat_past_the_window_is_treated_as_new),
         Property::always("a_load_compacts_what_may_go", a_load_compacts_what_may_go),
         Property::always("at_rest_nothing_outlasts_the_window_in_the_log", at_rest_nothing_outlasts_the_window_in_the_log),
-        Property::always("a_stored_snapshot_holds_what_it_names", a_stored_snapshot_holds_what_it_names),
-        Property::always("the_sealed_copy_holds_what_it_names", the_sealed_copy_holds_what_it_names),
         Property::sometimes("an_entry_goes_behind_both", |_: &Compaction, s: &State| s.compacted_to > 0),
         Property::sometimes("a_crash_loses_a_snapshot_on_its_way", |_: &Compaction, s: &State| {
             s.crashes > 0 && s.snapshot_stored_to == 0 && !s.truth.is_empty()
