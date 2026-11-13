@@ -74,6 +74,40 @@ const fn described(path: &'static str, operation: &'static str) -> KernelRoute {
     }
 }
 
+/// A grant given or taken: by whom the policy of the version the app serves permits, or by the platform.
+const fn granting(path: &'static str, operation: &'static str, by_the_platform: bool) -> KernelRoute {
+    KernelRoute {
+        method: POST,
+        path,
+        operation,
+        principal: if by_the_platform {
+            "the platform, which the library's built-in statements permit"
+        } else {
+            "whom the policy of the version the app serves permits"
+        },
+        takes_key: true,
+        body: RouteBody::Json,
+        options: &[],
+        headers: &[],
+        outcomes: GRANT_OUTCOMES,
+    }
+}
+
+/// One of the kernel's own descriptions, which any verified caller reads: its routes, OpenAPI document or client.
+const fn the_kernels(path: &'static str, operation: &'static str, outcomes: &'static [&'static str]) -> KernelRoute {
+    KernelRoute {
+        method: GET,
+        path,
+        operation,
+        principal: "any verified caller",
+        takes_key: false,
+        body: RouteBody::Nothing,
+        options: &[],
+        headers: &[],
+        outcomes,
+    }
+}
+
 pub const KERNEL_ROUTES: &[KernelRoute] = &[
     KernelRoute {
         method: POST,
@@ -232,50 +266,10 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         headers: &[],
         outcomes: &["redirect", "no_such", "gone", "unavailable"],
     },
-    KernelRoute {
-        method: POST,
-        path: "/apps/{app}/grants",
-        operation: "give_grant",
-        principal: "whom the policy of the version the app serves permits",
-        takes_key: true,
-        body: RouteBody::Json,
-        options: &[],
-        headers: &[],
-        outcomes: GRANT_OUTCOMES,
-    },
-    KernelRoute {
-        method: POST,
-        path: "/apps/{app}/grants/take",
-        operation: "take_grant",
-        principal: "whom the policy of the version the app serves permits",
-        takes_key: true,
-        body: RouteBody::Json,
-        options: &[],
-        headers: &[],
-        outcomes: GRANT_OUTCOMES,
-    },
-    KernelRoute {
-        method: POST,
-        path: "/tenants/{tenant}/apps/{app}/grants",
-        operation: "platform_give_grant",
-        principal: "the platform, which the library's built-in statements permit",
-        takes_key: true,
-        body: RouteBody::Json,
-        options: &[],
-        headers: &[],
-        outcomes: GRANT_OUTCOMES,
-    },
-    KernelRoute {
-        method: POST,
-        path: "/tenants/{tenant}/apps/{app}/grants/take",
-        operation: "platform_take_grant",
-        principal: "the platform, which the library's built-in statements permit",
-        takes_key: true,
-        body: RouteBody::Json,
-        options: &[],
-        headers: &[],
-        outcomes: GRANT_OUTCOMES,
-    },
+    granting("/apps/{app}/grants", "give_grant", false),
+    granting("/apps/{app}/grants/take", "take_grant", false),
+    granting("/tenants/{tenant}/apps/{app}/grants", "platform_give_grant", true),
+    granting("/tenants/{tenant}/apps/{app}/grants/take", "platform_take_grant", true),
     KernelRoute {
         method: POST,
         path: "/apps/{app}/decisions",
@@ -327,37 +321,7 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         headers: &[],
         outcomes: &["status", "not_allowed", "no_such", "gone", "unavailable"],
     },
-    KernelRoute {
-        method: GET,
-        path: "/api/routes",
-        operation: "read_routes",
-        principal: "any verified caller",
-        takes_key: false,
-        body: RouteBody::Nothing,
-        options: &[],
-        headers: &[],
-        outcomes: &["routes"],
-    },
-    KernelRoute {
-        method: GET,
-        path: "/api/openapi.json",
-        operation: "read_kernel_openapi",
-        principal: "any verified caller",
-        takes_key: false,
-        body: RouteBody::Nothing,
-        options: &[],
-        headers: &[],
-        outcomes: &["document"],
-    },
-    KernelRoute {
-        method: GET,
-        path: "/api/client.py",
-        operation: "read_kernel_client",
-        principal: "any verified caller",
-        takes_key: false,
-        body: RouteBody::Nothing,
-        options: &[],
-        headers: &[],
-        outcomes: &["client"],
-    },
+    the_kernels("/api/routes", "read_routes", &["routes"]),
+    the_kernels("/api/openapi.json", "read_kernel_openapi", &["document"]),
+    the_kernels("/api/client.py", "read_kernel_client", &["client"]),
 ];
