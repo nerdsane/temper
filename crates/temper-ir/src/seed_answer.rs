@@ -153,8 +153,8 @@ impl SeedAnswer {
             return Err(SeedStepError::AnswerPastItsEnd);
         }
         let runs = seeds.len();
-        let paired = [traces.len(), commits.len(), calls.len()];
-        let paired = paired.into_iter().chain([takeovers.len(), failed_at.len(), failed_why.len()]);
+        let paired = [traces.len(), commits.len(), calls.len(), takeovers.len()];
+        let paired = paired.into_iter().chain([failed_at.len(), failed_why.len()]);
         if paired.into_iter().any(|count| count != runs) || kinds.len() != times.len() {
             return Err(SeedStepError::AnswerUnpaired);
         }
