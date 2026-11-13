@@ -165,7 +165,9 @@ impl fmt::Display for SeedStepError {
                 "the seed set's runs reached no {kind}, {fault}, so they say nothing of that fault"
             ),
             Self::FailedUnnamed => out.write_str("the seed program said a seed failed, and its answer names none"),
-            Self::NoModuleCall => out.write_str("the seed set's runs ran no module call, so they say nothing of its modules"),
+            Self::NoModuleCall => {
+                out.write_str("the seed set's runs ran no module call, so they say nothing of its modules")
+            }
             Self::InputNoHash => write!(out, "{NO_INPUT}: no bundle hash"),
             Self::InputNoApp => write!(out, "{NO_INPUT}: no app"),
             Self::InputPastTheApp => write!(out, "{NO_INPUT}: a line past the app is no module of it"),
