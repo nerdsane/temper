@@ -1,5 +1,5 @@
 check: 49-module-proofs
-line: TO-BE-SET
+line: let through line! renamed here! by
 by: plantwriter
 why: S-MODULE-08 (no trust escape in module source): admission refuses a call of line!, column!, file!, module_path! or cfg! by its own name but not one renamed by a use item, so `use core::line as here;` and `here!()` read where the source is built, which Verus reads for the host and rustc builds for wasm32 elsewhere, and a proved module can answer otherwise on a node.
 

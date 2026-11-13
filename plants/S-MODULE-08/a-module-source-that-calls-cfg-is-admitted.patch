@@ -1,5 +1,5 @@
 check: 49-module-proofs
-line: TO-BE-SET
+line: let through a branch on the target it is built for
 by: plantwriter
 why: S-MODULE-08 (Verus proves every module against its contract, with no trust escape in module source): admission admits a module source that calls cfg!, so a module that branches on it has Verus prove the host's branch while its wasm32 build runs the other, and a module proved against its contract can answer what the contract forbids on a node.
 
