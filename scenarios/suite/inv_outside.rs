@@ -47,17 +47,20 @@
 //!   body does not decode).
 //! - "a destination may instead declare at most once, which wins where it also declares a status query ... the query
 //!   is not asked": no query is journaled for, nor heard of, an effect there, and its unknown is its final outcome.
-//! - "a query ... settle[s] an unknown outcome": a status query the outside world hears follows an attempt that some
-//!   log shows ended unknown; one whose attempt's end no log shows yet is judged at a later look, and at the run's end.
+//!
+//! A request whose effect no log shows at the step it is heard is held until one does; at the run's end the bucket's
+//! rebuilt logs are read too, and one still unknown breaks it.
 //!
 //! What neither judges: that every effect reaches the door at least once, and ends (liveness: the quiet phase has no
-//! bound for an effect's resends, which may last days); that an answer is typed as transient, unknown or failed by its
-//! status (the outside world's log holds what it read, not what it answered); a calling module's run counting as one
-//! effect of its record; the policy sheet's label; the backoff and its jitter; the deadline each destination declares.
+//! bound for an effect's resends, which may last days); which attempt a status query the outside world heard was asked
+//! of (the journal holds each query to the unknown it settles, and one whose node never journaled its end is tied to
+//! no attempt, since a slow request may reach the far side after a later attempt began); that an answer is typed
+//! transient, unknown or failed by its status (the outside world's log holds what it read, not what it answered); a
+//! calling module's run counting as one effect of its record; the policy sheet's label; the backoff and its jitter;
+//! the deadline each destination declares.
 //!
 //! A log a look can't read is kept and read again, never skipped (unread.rs), and every log still kept at the run's end
-//! breaks the invariant that kept it. A request whose key no log a look read shows is held until one does, and at the
-//! run's end breaks the invariant. A row that does not decode, or a bucket that does not rebuild at a step that needs
+//! breaks the invariant that kept it. A row that does not decode, or a bucket that does not rebuild at a step that needs
 //! it, breaks the run. Neither names a SPEC promise in `covers` until another hand's plant is caught by its name
 //! (run/unit-notes/suite-coverage.md).
 use std::collections::{BTreeMap, BTreeSet};
@@ -101,13 +104,10 @@ pub struct EffectsThatMayRepeatSaySo {
 struct HeardSoFar {
     judged: usize,
     effects: BTreeMap<String, Effect>,
-    /// How many attempts and queries the outside world heard under each key.
+    /// How many attempts the outside world heard under each key.
     attempts: BTreeMap<String, u32>,
-    queries: BTreeMap<String, u32>,
-    /// Requests whose key no log read so far shows, with what they need judged once one does.
+    /// Requests whose key no log read so far shows, to be judged once one does.
     waiting: Vec<Waiting>,
-    /// Status queries heard after an attempt whose end no log showed then: the key, and that attempt.
-    queries_waiting: Vec<(String, u32)>,
     counts: Counts,
 }
 
@@ -917,23 +917,11 @@ impl Invariant for EffectsThatMayRepeatSaySo {
         let name = self.name();
         let logs = served(seen, &self.unread).map_err(|what| broken(name, what))?;
         let mut so_far = self.heard.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut folds = vec![];
         for (log, app) in &logs {
             let folded = fold(log, app, Clause::Door12).map_err(|what| broken(name, what))?;
             keep_effects(&mut so_far.effects, &folded, Clause::Door12).map_err(|what| broken(name, what))?;
-            folds.push(folded);
         }
         so_far.counts.effects = so_far.effects.len();
-        // A status query heard after an attempt whose end no log showed then: judged once one does.
-        let mut still = vec![];
-        for (key, attempt) in std::mem::take(&mut so_far.queries_waiting) {
-            match ended_as(&folds, &key, attempt) {
-                Some(AttemptEnd::Unknown) => {}
-                Some(end) => return Err(broken(name, queried_after(&key, attempt, end))),
-                None => still.push((key, attempt)),
-            }
-        }
-        so_far.queries_waiting = still;
         let heard = seen.outside_heard();
         let mut new: Vec<Waiting> = std::mem::take(&mut so_far.waiting);
         let fresh = heard.get(so_far.judged..).unwrap_or_default();
@@ -956,90 +944,49 @@ impl Invariant for EffectsThatMayRepeatSaySo {
             }
         }
         for waiting in new {
-            let Some(effect) = so_far.effects.get(&waiting.key).cloned() else {
+            if let Some(waiting) = judge_heard(&mut so_far, waiting).map_err(|what| broken(name, what))? {
                 so_far.waiting.push(waiting);
-                continue;
-            };
-            let Ok(attempt) = shape_of(&effect, &waiting.request) else {
-                // A request that is neither its attempt nor its query is S-WORK-07's to name.
-                continue;
-            };
-            if attempt {
-                let attempts = {
-                    let heard = so_far.attempts.entry(waiting.key.clone()).or_default();
-                    *heard = heard.saturating_add(1);
-                    *heard
-                };
-                so_far.counts.attempts = so_far.counts.attempts.saturating_add(1);
-                if attempts > 1 && !effect.destination.honours_keys && !effect.labelled {
-                    return Err(broken(
-                        name,
-                        format!(
-                            "the outside world heard {attempts} attempts of {}'s effect {} to {}, which honours no keys, \
-                             and its commit at position {} stores no \"may repeat\" label on it",
-                            effect.actor, waiting.key, effect.to, effect.position
-                        ),
-                    ));
-                }
-                continue;
-            }
-            let queries = so_far.queries.entry(waiting.key.clone()).or_default();
-            *queries = queries.saturating_add(1);
-            so_far.counts.queries = so_far.counts.queries.saturating_add(1);
-            if effect.destination.at_most_once {
-                return Err(broken(
-                    name,
-                    format!(
-                        "the outside world heard a status query of {}'s effect {} to {}, which declares at most once, \
-                         so its query is not asked",
-                        effect.actor, waiting.key, effect.to
-                    ),
-                ));
-            }
-            let attempt = started_in(&folds, &waiting.key);
-            match ended_as(&folds, &waiting.key, attempt) {
-                Some(AttemptEnd::Unknown) => {}
-                Some(end) => return Err(broken(name, queried_after(&waiting.key, attempt, end))),
-                None => so_far.queries_waiting.push((waiting.key.clone(), attempt)),
             }
         }
         Ok(())
     }
+    /// The logs once more, and each actor a caller asked of as the bucket's files rebuild it at the end, so a request
+    /// whose effect no log a look read showed is judged by the commit the bucket holds.
     fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
         let name = self.name();
         let logs = served(seen, &self.unread).map_err(|what| broken(name, what))?;
+        let mut so_far = self.heard.lock().unwrap_or_else(PoisonError::into_inner);
         let mut folds = vec![];
         for (log, app) in &logs {
             folds.push(fold(log, app, Clause::Door12).map_err(|what| broken(name, what))?);
         }
-        let so_far = self.heard.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(waiting) = so_far.waiting.first() {
-            return Err(broken(
-                name,
-                format!(
-                    "the outside world heard {} {} to {:?} under key {}, which no log read by the run's end asks ({} \
-                     such request(s))",
-                    waiting.request.method,
-                    target_of(&waiting.request),
-                    waiting.request.tls_name,
-                    waiting.key,
-                    so_far.waiting.len()
-                ),
-            ));
+        for actor in seen.actors() {
+            let Some(app) = seen.app_served(actor).filter(|app| !effect_hosts(app).is_empty()) else {
+                continue;
+            };
+            let rows = seen
+                .rebuilt(actor)
+                .map_err(|why| broken(name, format!("{actor}: the bucket's files do not rebuild at the end: {why}")))?
+                .unwrap_or_default();
+            let log = decode(None, actor, &rows).map_err(|what| broken(name, what))?;
+            folds.push(fold(&log, app, Clause::Door12).map_err(|what| broken(name, what))?);
         }
-        for (key, attempt) in &so_far.queries_waiting {
-            match ended_as(&folds, key, *attempt) {
-                Some(AttemptEnd::Unknown) => {}
-                Some(end) => return Err(broken(name, queried_after(key, *attempt, end))),
-                None => {
-                    return Err(broken(
-                        name,
-                        format!(
-                            "the outside world heard a status query of effect {key} after attempt {attempt}, whose end \
-                             no log read by the run's end shows, so nothing shows it settled an unknown"
-                        ),
-                    ));
-                }
+        for folded in &folds {
+            keep_effects(&mut so_far.effects, folded, Clause::Door12).map_err(|what| broken(name, what))?;
+        }
+        for waiting in std::mem::take(&mut so_far.waiting) {
+            if let Some(waiting) = judge_heard(&mut so_far, waiting).map_err(|what| broken(name, what))? {
+                return Err(broken(
+                    name,
+                    format!(
+                        "the outside world heard {} {} to {:?} under key {}, which no log read by the run's end, nor \
+                         the bucket, asks",
+                        waiting.request.method,
+                        target_of(&waiting.request),
+                        waiting.request.tls_name,
+                        waiting.key
+                    ),
+                ));
             }
         }
         for folded in &folds {
@@ -1072,33 +1019,40 @@ impl Invariant for EffectsThatMayRepeatSaySo {
     }
 }
 
-/// The last attempt of this effect any of these logs shows started.
-fn started_in(folds: &[Folded], key: &str) -> u32 {
-    folds
-        .iter()
-        .filter_map(|folded| folded.journaled.get(key))
-        .map(|one| one.started)
-        .max()
-        .unwrap_or(0)
-}
-
-/// How this attempt of this effect ended, as some log shows it: an end other than unknown wins, as one log showing
-/// one is enough to break the rule.
-fn ended_as(folds: &[Folded], key: &str, attempt: u32) -> Option<AttemptEnd> {
-    let ends: Vec<AttemptEnd> = folds
-        .iter()
-        .filter_map(|folded| folded.journaled.get(key)?.ended.get(&attempt).copied())
-        .collect();
-    ends.iter()
-        .copied()
-        .find(|end| *end != AttemptEnd::Unknown)
-        .or_else(|| ends.first().copied())
-}
-
-/// What a status query after an attempt that did not end unknown breaks.
-fn queried_after(key: &str, attempt: u32, end: AttemptEnd) -> String {
-    format!(
-        "the outside world heard a status query of effect {key} after its attempt {attempt}, which a log shows ended \
-         {end:?}, not unknown: a query settles an unknown outcome"
-    )
+/// One request the outside world heard under an effect's key, held to S-DOOR-12 once its effect is known: an effect
+/// heard attempted twice at a destination that honours no keys carries the "may repeat" label, and no status query is
+/// heard of an effect at a destination that declares at most once. One whose effect no log shows yet comes back, to be
+/// judged at a later look; one that is neither its effect's attempt nor its query is S-WORK-07's to name.
+fn judge_heard(so_far: &mut HeardSoFar, waiting: Waiting) -> Result<Option<Waiting>, String> {
+    let Some(effect) = so_far.effects.get(&waiting.key).cloned() else {
+        return Ok(Some(waiting));
+    };
+    let Ok(attempt) = shape_of(&effect, &waiting.request) else {
+        return Ok(None);
+    };
+    if attempt {
+        let attempts = {
+            let heard = so_far.attempts.entry(waiting.key.clone()).or_default();
+            *heard = heard.saturating_add(1);
+            *heard
+        };
+        so_far.counts.attempts = so_far.counts.attempts.saturating_add(1);
+        if attempts > 1 && !effect.destination.honours_keys && !effect.labelled {
+            return Err(format!(
+                "the outside world heard {attempts} attempts of {}'s effect {} to {}, which honours no keys, and its \
+                 commit at position {} stores no \"may repeat\" label on it",
+                effect.actor, waiting.key, effect.to, effect.position
+            ));
+        }
+        return Ok(None);
+    }
+    so_far.counts.queries = so_far.counts.queries.saturating_add(1);
+    if effect.destination.at_most_once {
+        return Err(format!(
+            "the outside world heard a status query of {}'s effect {} to {}, which declares at most once, so its query \
+             is not asked",
+            effect.actor, waiting.key, effect.to
+        ));
+    }
+    Ok(None)
 }
