@@ -788,7 +788,6 @@ impl Run {
             people_draw: Schedule::stream(seed, "suite storm people"),
             grants_draw: Schedule::stream(seed, "suite storm grants"),
             reads_draw: Schedule::stream(seed, "suite storm reads"),
-            told: vec![],
             asked: 0,
             written: vec![],
             committed_on: BTreeSet::new(),
