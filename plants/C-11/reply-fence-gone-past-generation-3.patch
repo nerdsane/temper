@@ -1,4 +1,5 @@
 check: 74-proof-on-host
+line: postcondition not satisfied
 why: SPEC's variant of C-11: a fence bug that shows only past a small bound, in the reply fence past generation 3. A check bounded below that misses it, and the proof for every size must find it.
 
 diff --git a/models/kernel/verus/on-host/kernel_on_host_proof.rs b/models/kernel/verus/on-host/kernel_on_host_proof.rs

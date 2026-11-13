@@ -69,6 +69,8 @@ fn judge_every_rule(app: &App, tools: &Tools) -> Judged {
     };
     let rules: Vec<RuleVerdict> = judged.rules.iter().map(|rule| rule.verdict.clone()).collect();
     let mut bounds: Vec<String> = judged.rules.iter().map(bounds_of).collect();
+    // How each search of sends no rule's search holds ended, an app with no rule's every send among them.
+    bounds.extend(judged.sends.iter().map(|(_, said)| said.clone()));
     for rule in &judged.rules {
         if rule.verdict.outcome == RuleOutcome::RejectedFalse {
             bounds.push(rule.search_said.clone());
