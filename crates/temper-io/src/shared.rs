@@ -4,6 +4,14 @@ use std::time::Duration;
 #[derive(Debug, Default)]
 pub struct Shared<T>(Mutex<T>);
 
+// A copy starts empty: temper-admission's Held derives Clone through its `renamed` cache, which a copy works out again
+// (S-VERIFY-04's copies are derived, so 45-app-input reads no hand-written clone of theirs). Nothing else clones one.
+impl<T: Default> Clone for Shared<T> {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
 impl<T> Shared<T> {
     pub const fn new(value: T) -> Self {
         Self(Mutex::new(value))
