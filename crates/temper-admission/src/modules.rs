@@ -35,8 +35,9 @@ use crate::opaque_core::{StandIn, asked_in, stand_ins_text};
 use crate::opaque_std::{Opaque, named_by, proof_text};
 
 /// What an author's source may not name, whatever else it does: each is a way to have Verus trust what it did not prove,
-/// or to reach past the module's one import. The door's function and the stand-ins of f64's and f32's functions, and of
-/// core's and alloc's, sit in generated text. So is any name that starts `assume_` or `external_`, as `checks/42-no-escapes` holds kernel code.
+/// or to reach past the module's one import. `cfg` is a third way: Verus runs for the host and rustc builds for wasm32,
+/// so a branch on `cfg!` has Verus prove a branch no node runs. The door's function and the stand-ins of f64's and
+/// f32's functions, and of core's and alloc's, sit in generated text. So is any name that starts `assume_` or `external_`, as `checks/42-no-escapes` holds kernel code.
 const TRUST_ESCAPES: &[&str] = &[
     "assume",
     "admit",
@@ -55,6 +56,7 @@ const TRUST_ESCAPES: &[&str] = &[
     "env",
     "option_env",
     "concat_idents",
+    "cfg",
 ];
 
 /// The name of each word of Rust an author wrote, past its comments and its literals, or why it does not read as Rust's
@@ -1059,7 +1061,10 @@ pub fn door_call(request: DoorRequest) -> DoorReply {
 }
 "#;
 
-/// The source's own place, the same in both files, so what Verus proved is what rustc builds.
+/// The source's own place, the same in both files. Verus reads it for the host and rustc builds it for wasm32, so what
+/// Verus proved is what rustc builds only where the two read it alike: a source may not name `cfg` (`TRUST_ESCAPES`),
+/// Verus takes `usize` to be either width unless a source says which, and a source's `global size_of usize == 8`, which
+/// Verus takes, stops rustc's build for wasm32.
 fn module_source_text(source: &str) -> String {
     format!("pub mod module_source {{\nuse super::*;\n{source}\n}}\n")
 }
