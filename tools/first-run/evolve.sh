@@ -136,7 +136,7 @@ record="/apps/$app/tdata/Note('kept')"
 admit spec.qnt "$first"
 call ann POST "/apps/$app/bundles" "$first"
 first_hash=$(said bundle) first_at=$(number position)
-# The platform gives the app's maker its `owner` role, as a control plane may give each installer, through the
+# The platform gives the app's maker its `owner` role, as UniKon's control plane gives each installer, through the
 # platform's grant route, which the library's built-in statements permit (S-POLICY-09, decision 192 (d)).
 call platform POST "/tenants/$tenant/apps/$app/grants" "$(body "{\"issuer\":\"$site\",\"subject\":\"subject-ann\",\"role\":\"owner\"}")"
 follow "/status/$app" "${first_at:-0}"

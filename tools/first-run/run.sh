@@ -118,7 +118,7 @@ for _ in $(seq 1 40); do
         -H "Idempotency-Key: first-run-$n" --data-binary "@$spec" "$url/apps/$app/bundles")
     echo "again, under the same key: $code $(cat "$base/out/said")"
 done
-# The platform gives the app's maker its `owner` role, as a control plane may give each installer, through the
+# The platform gives the app's maker its `owner` role, as UniKon's control plane gives each installer, through the
 # platform's grant route, which the library's built-in statements permit (S-POLICY-09, decision 192 (d)).
 call platform POST "/tenants/$tenant/apps/$app/grants" "$(body "{\"issuer\":\"$site\",\"subject\":\"subject-ann\",\"role\":\"owner\"}")"
 call ann POST "$record/App.write" "$(body '{"says":"written over real http"}')"
