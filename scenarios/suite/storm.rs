@@ -1533,9 +1533,6 @@ impl Run {
             let unknown = matches!(outcome, Some(WriteOutcome::Unknown { .. }))
                 || last.is_some_and(|heard| heard.ended.is_none());
             let told_at = front::done(answer).then(|| position_told(answer));
-            if committed_at.is_some() {
-                self.committed_on.insert(request.actor.clone());
-            }
             if unknown || told_at != committed_at.map(Some) {
                 return Err(self.failed(format!(
                     "{}'s move was told {} {} by the front, where its shell heard {}",
@@ -1548,6 +1545,9 @@ impl Run {
                         committed_at.map_or_else(|| "no receipt".to_owned(), |at| format!("a receipt at {at}"))
                     }
                 )));
+            }
+            if committed_at.is_some() {
+                self.committed_on.insert(request.actor.clone());
             }
         }
         let mut ended = None;
@@ -1946,10 +1946,12 @@ impl Run {
         .flat_map(|(_, moves)| moves.iter().copied())
         .collect();
         let drawn = moves.get(self.draw.choose(moves.len().max(1))).copied()?;
-        // A move but a make names a record of its type its tenant's callers made, one the client heard a move of commit,
-        // so it moves a record that is there. Drawn on a fresh id, nearly every such move was refused as of no such record
-        // (storm seed 1 at 642b58a63: 4 moves, each a page's ask_again on a page no one asked, each refused NoSuchRecord).
-        // With none of its type made yet, that type's make is asked instead, on the fresh id.
+        // A move but a make names, as likely as each record of its type its tenant's callers made (one the client heard a
+        // move of commit), one more: a record of the type they asked of and heard no commit on, which may be one whose make
+        // is still in flight or was told nothing, or the fresh id when there is none, so a move racing its record's make,
+        // or on one never made, is still asked. Drawn on a fresh id every time, nearly every such move was refused as of no
+        // such record (storm seed 1 at 642b58a63: 4 moves, each a page's ask_again on a page no one asked, each refused
+        // NoSuchRecord). With none of its type made yet, that type's make is asked instead, on the fresh id.
         let made_of = |place: Option<Place>, set: &'static str, make: usize| place.map(|place| (place, set, make));
         let needs = match drawn {
             1 | 2 => made_of(tenant.counter, COUNTER_SET, 0),
@@ -1961,9 +1963,15 @@ impl Run {
         let (drawn, record) = match needs {
             Some((place, set, make)) => {
                 let made = self.made_records(place, set);
-                match made.get(self.draw.choose(made.len().max(1))) {
-                    Some(id) => (drawn, id.clone()),
-                    None => (make, record),
+                if made.is_empty() {
+                    (make, record)
+                } else {
+                    let at = self.draw.choose(made.len().saturating_add(1));
+                    let id = match made.get(at) {
+                        Some(id) => id.clone(),
+                        None => self.one_not_heard_made(place, set).unwrap_or(record),
+                    };
+                    (drawn, id)
                 }
             }
             None => (drawn, record),
@@ -2047,8 +2055,8 @@ impl Run {
                 self.wrote(&request.actor, (place, TELL_SET, &tell));
                 return Some(request);
             }
-            // An again asks a second effect of a tell its tenant's callers made, which waits behind any of its record's still in
-            // flight.
+            // An again asks a second effect of a tell its tenant's callers made, which waits behind any of its record's
+            // still in flight.
             14 => {
                 let place = tenant.teller?;
                 let tell = record.clone();
@@ -2057,12 +2065,21 @@ impl Run {
                 return Some(request);
             }
             _ => {
-                // A runner's desk is one its own app's callers made, or now and then another tenant's, by its whole name;
-                // with no desk made yet, a desk's open is asked instead, so a send is never drawn on a desk that is not
-                // there.
+                // A runner's desk is one its own app's callers made, or as likely one more, a desk they asked of and heard
+                // no commit on or a fresh one, or now and then another tenant's, by its whole name; with no desk made yet,
+                // a desk's open is asked instead.
                 let relay = tenant.relay?;
                 let desks = self.made_records(relay, DESK_SET);
-                match desks.get(self.draw.choose(desks.len().max(1))).cloned() {
+                let desk = if desks.is_empty() {
+                    None
+                } else {
+                    let at = self.draw.choose(desks.len().saturating_add(1));
+                    let fresh = format!("r{}", self.draw.choose(self.swarm.records.max(1)));
+                    Some(desks.get(at).cloned().unwrap_or_else(|| {
+                        self.one_not_heard_made(relay, DESK_SET).unwrap_or(fresh)
+                    }))
+                };
+                match desk {
                     None => (relay, DESK_SET, "open_desk", vec![]),
                     Some(desk) => {
                         let other = if self.draw.choose(ONE_IN) == 0 {
@@ -2284,6 +2301,15 @@ impl Run {
             self.written
                 .push((actor.to_owned(), (place, set.to_owned(), record.to_owned())));
         }
+    }
+
+    /// A record of this type in this app a caller asked of and the client heard no move of commit on, if there is one:
+    /// the first such, so the draw that chose this slot is the only one.
+    fn one_not_heard_made(&self, place: Place, set: &str) -> Option<String> {
+        self.written
+            .iter()
+            .find(|(actor, (at, of, _))| *at == place && of == set && !self.committed_on.contains(actor))
+            .map(|(_, (_, _, id))| id.clone())
     }
 
     /// The records of this type in this app that a move of the client's was heard to commit on, each once, by id.
