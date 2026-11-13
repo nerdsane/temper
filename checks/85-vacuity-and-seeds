@@ -24,6 +24,10 @@
 #   more and a text from a named set: admitted, the search's values holding both.
 # - unaffected-rule.qnt, whose rule reads only a field no move changes (L2-160): refused as vacuous, though its rule is
 #   proven, which is what a vacuous rule is.
+# - the suite's pager (scenarios/suite/apps/pager.qnt and its module's source, pager.rs, read where they are), a spec with
+#   a module, bundled as an author's tooling writes it (checks/serve-modules/bundle.rs) and its module passed by the
+#   stand-in by its source's hash: admitted, every seed of the set passing with the module calls its nodes ran, one at
+#   least across them, and no step left not run. A module app's seeds run its module (S-VERIFY-10), as a node would.
 # - the seed program alone, on lamp.qnt: the same lines on a second run, and one seed run alone gives that seed's line,
 #   as anyone replaying a run gets.
 #
@@ -31,7 +35,7 @@
 # covers = ["S-VERIFY-10"]
 # route = "qa"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["checks/vacuity-and-seeds", "checks/authoring-pilot", "crate:temper-admission", "crate:temper-check", "crate:temper-ir", "crate:temper-sim", "version:verus", ".cargo", "outside:$TEMPER_V2_SOLVERS", "scenarios/kernel/quint-apps/table_workload.rs", "scenarios/kernel/quint-apps/watching.rs"]
+# reads = ["checks/vacuity-and-seeds", "checks/authoring-pilot", "crate:temper-admission", "crate:temper-check", "crate:temper-ir", "crate:temper-sim", "version:verus", ".cargo", "outside:$TEMPER_V2_SOLVERS", "scenarios/kernel/quint-apps/table_workload.rs", "scenarios/kernel/quint-apps/watching.rs", "scenarios/suite/apps/pager.qnt", "scenarios/suite/apps/pager.rs", "checks/serve-modules/bundle.rs", "tools/module-compile"]
 set -uo pipefail
 dir=checks/vacuity-and-seeds
 # Kept between runs, in a directory of this check's own, so that what is linked here is what was built here.
@@ -50,6 +54,11 @@ if [ ! -x "$built/seed_input" ] || [ "$target/debug/libtemper_check.rlib" -nt "$
         --extern "temper_check=$target/debug/libtemper_check.rlib" \
         --extern "temper_ir=$target/debug/libtemper_ir.rlib" \
         "$dir/seed_input.rs" || exit 2
+fi
+if [ ! -x "$built/bundle" ] || [ "$target/debug/libtemper_check.rlib" -nt "$built/bundle" ] || [ checks/serve-modules/bundle.rs -nt "$built/bundle" ]; then
+    rustc --edition 2024 -o "$built/bundle" -L "dependency=$target/debug/deps" \
+        --extern "temper_check=$target/debug/libtemper_check.rlib" \
+        checks/serve-modules/bundle.rs || exit 2
 fi
 scratch="$(mktemp -d)" || exit 2
 trap 'rm -rf "$scratch"' EXIT
@@ -166,6 +175,26 @@ case "$first" in
         echo "vacuity-and-seeds: unaffected-rule.qnt: refused as vacuous" ;;
     *) fail "unaffected-rule.qnt was not refused as vacuous: $first" ;;
 esac
+
+# A spec with a module, the suite's pager where it is: its seeds run its module, so each names the module calls its nodes
+# ran, one at least across the eight, and a seed set that ran none is refused by name, which is what admission then said.
+pager=scenarios/suite/apps
+"$built/bundle" "$pager/pager.qnt" "$scratch/pager.bundle" "$pager/pager.rs" >/dev/null || exit 2
+sha256sum "$pager/pager.rs" | cut -d' ' -f1 >"$scratch/pager.passes" || exit 2
+said="$(PATH="$tools" "$target/debug/temper-admission" --bundle "$scratch/pager.bundle" --store "$scratch/store-pager" \
+    --stand-in-passes "$scratch/pager.passes")"
+first="${said##*$'\n'}"
+case "$first" in
+    "admission: will not run"*) echo "vacuity-and-seeds: pager.qnt: $first"; exit 2 ;;
+esac
+basis="$(find "$scratch/store-pager" -type f -name '*.verdict' -exec grep -hE '^(bound|step-not-run) ' {} +)"
+calls="$(grep -E '^bound seeds: seed [0-9]+ passed trace [0-9a-f]+ commits [1-9][0-9]* module calls [0-9]+ takeovers [0-9]+$' <<<"$basis" |
+    awk '{ seeds++; calls += $(NF - 2) } END { print seeds + 0, calls + 0 }')"
+if [ "${calls%% *}" = 8 ] && [ "${calls##* }" != 0 ] && ! grep -q '^step-not-run ' <<<"$basis"; then
+    echo "vacuity-and-seeds: pager.qnt: admitted, its eight seeds running ${calls##* } module calls"
+else
+    fail "pager.qnt's basis does not name eight seeds passing with commits and the module calls they ran, one at least ($calls): $first"
+fi
 
 # The seed program alone, as anyone replays it: handed what admission hands it, the bundle's hash and the app the one
 # loader made of it.
