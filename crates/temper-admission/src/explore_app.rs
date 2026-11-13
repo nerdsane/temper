@@ -343,6 +343,27 @@ pub struct AnswerRow {
     pub may_end_here: bool,
 }
 
+/// A record's row and its id as values, for what reads it as `Expr::This` and what reads its table.
+fn this_and_id(record: &Name, id: &OpaqueId, row: &Row) -> (Value, Value) {
+    let id = Value::Id {
+        record: record.clone(),
+        id: id.clone(),
+    };
+    (Value::Record(row.fields.clone().into()), id)
+}
+
+/// What a state says of a liveness rule: answered where its target holds, waiting where only its condition does, and
+/// the condition read only where the target is not.
+fn asks(answered: impl FnOnce() -> bool, waiting: impl FnOnce() -> bool) -> RuleAt {
+    if answered() {
+        RuleAt::Answered
+    } else if waiting() {
+        RuleAt::Waiting
+    } else {
+        RuleAt::Holds
+    }
+}
+
 /// One record's fields with the bytes they write as, worked out once, for the many states that hold one row. A search
 /// sees few rows in very many states, so a state is little more than which rows it holds.
 #[derive(PartialEq, Eq)]
@@ -1016,7 +1037,7 @@ fn rule_exprs(rule: &Rule) -> Vec<&Expr> {
         RuleForm::SingleRecord { holds, .. } | RuleForm::CrossRecord { holds } | RuleForm::Step { holds, .. } => {
             vec![holds]
         }
-        RuleForm::Liveness { when, leads_to } => vec![when, leads_to],
+        RuleForm::Liveness { when, leads_to } | RuleForm::RecordLiveness { when, leads_to, .. } => vec![when, leads_to],
         // It says who may do what in the policy's own terms, and reads no record.
         RuleForm::Policy { .. } => Vec::new(),
     }
@@ -1034,7 +1055,7 @@ fn rule_facts(app: &App, rule: &Rule) -> RuleFacts {
         | RuleForm::CrossRecord { .. }
         | RuleForm::Step { .. }
         | RuleForm::Policy { .. } => RuleKind::Safety,
-        RuleForm::Liveness { .. } => RuleKind::Liveness,
+        RuleForm::Liveness { .. } | RuleForm::RecordLiveness { .. } => RuleKind::Liveness,
     };
     let mut named = Vec::new();
     let mut about_one = None;
@@ -1044,6 +1065,10 @@ fn rule_facts(app: &App, rule: &Rule) -> RuleFacts {
             about_one = Some(record.clone());
         }
         RuleForm::Step { record, .. } => named.push(record.clone()),
+        RuleForm::RecordLiveness { record, .. } => {
+            named.push(record.clone());
+            about_one = Some(record.clone());
+        }
         RuleForm::CrossRecord { .. } | RuleForm::Liveness { .. } | RuleForm::Policy { .. } => {}
     }
     let mut compared = Vec::new();
@@ -2528,12 +2553,8 @@ impl AppOnTheStep {
             RuleForm::SingleRecord { record, holds } => {
                 let rows = state.records.get(record).into_iter().flatten();
                 let mut all_hold = true;
-                for (id, fields) in rows {
-                    let this = Value::Record(fields.fields.clone().into());
-                    let id = Value::Id {
-                        record: record.clone(),
-                        id: id.clone(),
-                    };
+                for (id, row) in rows {
+                    let (this, id) = this_and_id(record, id, row);
                     all_hold = all_hold && self.reads_true(holds, &tables, Some((&this, &id)));
                 }
                 safe(all_hold)
@@ -2543,14 +2564,18 @@ impl AppOnTheStep {
             RuleForm::Step { .. } => RuleAt::Holds,
             // It reads no record, so no state of them can change whether it holds.
             RuleForm::Policy { .. } => RuleAt::Holds,
-            RuleForm::Liveness { when, leads_to } => {
-                if reads(leads_to) {
-                    RuleAt::Answered
-                } else if reads(when) {
-                    RuleAt::Waiting
-                } else {
-                    RuleAt::Holds
-                }
+            RuleForm::Liveness { when, leads_to } => asks(|| reads(leads_to), || reads(when)),
+            // Read on the one record of its type a state holds. No record is ever removed, so the states of a run that
+            // each hold one hold the same one, and a run the search reports is one in which that record waits for good.
+            // A state that holds two is read as answered, so no run passes through it: the search follows one record.
+            RuleForm::RecordLiveness { record, when, leads_to } => {
+                let mut rows = state.records.get(record).into_iter().flatten();
+                let (Some((id, row)), None) = (rows.next(), rows.next()) else {
+                    return RuleAt::Answered;
+                };
+                let (this, id) = this_and_id(record, id, row);
+                let reads = |expr: &Expr| self.reads_true(expr, &tables, Some((&this, &id)));
+                asks(|| reads(leads_to), || reads(when))
             }
         }
     }
@@ -2560,12 +2585,9 @@ impl AppOnTheStep {
         let mut tables = Tables::new();
         for declared in &self.app().records {
             let mut rows = BTreeMap::new();
-            for (id, fields) in state.records.get(&declared.name).into_iter().flatten() {
-                let id = Value::Id {
-                    record: declared.name.clone(),
-                    id: id.clone(),
-                };
-                rows.insert(id, Value::Record(fields.fields.clone().into()));
+            for (id, row) in state.records.get(&declared.name).into_iter().flatten() {
+                let (this, id) = this_and_id(&declared.name, id, row);
+                rows.insert(id, this);
             }
             tables.insert(declared.name.clone(), Value::Map(rows.into()));
         }

@@ -931,7 +931,7 @@ pub open spec fn gets_a_check(app: App, form: RuleForm, levels: nat) -> bool {
     match form {
         RuleForm::SingleRecord { .. } | RuleForm::Step { .. } => true,
         RuleForm::CrossRecord { holds } => stays_in_one_group(app, holds, levels),
-        RuleForm::Liveness { .. } | RuleForm::Policy { .. } => false,
+        RuleForm::Liveness { .. } | RuleForm::RecordLiveness { .. } | RuleForm::Policy { .. } => false,
     }
 }
 
@@ -953,7 +953,7 @@ pub open spec fn checks_it(app: App, form: RuleForm, levels: nat, over: CheckOve
         RuleForm::Step { record, holds: said } => {
             holds == said && (over matches CheckOver::BeforeAndAfter { group } && group@ == group_top(app, record)@)
         },
-        RuleForm::Liveness { .. } | RuleForm::Policy { .. } => false,
+        RuleForm::Liveness { .. } | RuleForm::RecordLiveness { .. } | RuleForm::Policy { .. } => false,
     }
 }
 
@@ -1166,7 +1166,7 @@ fn plan_of<'a>(app: &App, rule: &'a Rule, depth: &Below) -> Option<CheckPlan<'a>
             holds,
             reads: Reads::within(holds, depth.child()),
         }),
-        RuleForm::Liveness { .. } | RuleForm::Policy { .. } => None,
+        RuleForm::Liveness { .. } | RuleForm::RecordLiveness { .. } | RuleForm::Policy { .. } => None,
     }
 }
 
