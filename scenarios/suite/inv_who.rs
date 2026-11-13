@@ -146,14 +146,6 @@ enum LogAnswer {
     Ended { at: u64, at_ms: u64 },
 }
 
-impl LogAnswer {
-    const fn at_ms(&self) -> u64 {
-        match self {
-            Self::Found { at_ms, .. } | Self::Refused { at_ms, .. } | Self::Ended { at_ms, .. } => *at_ms,
-        }
-    }
-}
-
 /// How a move was held to its caller's verifying, (b).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Held {
