@@ -1,5 +1,6 @@
-// A note told outside only on one code in twelve, so no seed of 1 to 16 fails its outside call. For checks/85-vacuity-and-seeds:
-// its set misses OutsideStepFailed, so admission runs seeds 9 to 16 past it (decision 202), and refuses it after them.
+// A note told outside only on one code in twelve, so no seed of 1 to 16 fails its outside call. For
+// checks/85-vacuity-and-seeds: its set misses OutsideStepFailed, so admission runs seeds 9 to 16 past it (decision 202),
+// and refuses it after them.
 module note_record {
   import temper.* from "./temper"
 
