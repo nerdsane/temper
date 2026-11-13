@@ -1,5 +1,6 @@
 check: 43-small-checker
-why: S-VERIFY-03: a map keyed by a map is read again, which Lean's values can't hold, so a proof over one is accepted with no theorem behind it.
+line: marked Term, and the checker says reads
+why: S-VERIFY-03: the checker reads a sort keyed by a map, which Lean's values can't hold, where it must refuse it as Term, so signatures and steps over such a key read and pass with no Lean value behind them.
 
 diff --git a/crates/temper-step/src/terms.rs b/crates/temper-step/src/terms.rs
 index 81387afe..2dfbce5b 100644

@@ -177,7 +177,7 @@ pub fn every() -> Vec<Box<dyn Invariant>> {
         Box::new(super::inv_tenant::NoTenantCrossed::default()),
         Box::new(super::inv_policy::PolicyHolds::default()),
         Box::new(super::inv_durable::LaterAnswersSeeAReceipt::default()),
-        Box::new(super::inv_deploy::ADeployAsksOnce),
+        Box::new(super::inv_deploy::ADeployAsksOnce::default()),
         Box::new(super::inv_modules::DoorCallsJournaledOnce::default()),
         Box::new(super::inv_modules::EachCallEndsOnce::default()),
         Box::new(super::inv_modules::SendsOnceAJournaledStart::default()),
@@ -685,8 +685,8 @@ pub struct Snapshot {
     served: Vec<(String, String)>,
     /// Each actor it can name whose change files the bucket holds some of.
     stored: BTreeSet<String>,
-    /// Each actor a client asked of, with its rows as the bucket's files rebuilt them when this was taken, for the
-    /// audit's look after the quiet phase (audit.rs).
+    /// Each actor a client asked of, and each app's control actor, with its rows as the bucket's files rebuilt them when
+    /// this was taken, for the audit's look after the quiet phase (audit.rs) and grants_reach_in_time's at the end.
     rebuilt: BTreeMap<String, BucketRows>,
     /// What the operator's object store held, by each object's target, and the vault's configuration, if any.
     objects: BTreeMap<String, Vec<u8>>,

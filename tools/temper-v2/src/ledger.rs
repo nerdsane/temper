@@ -1086,6 +1086,22 @@ impl RedCases {
         Ok(())
     }
 
+    /// A suite invariant of the scenario `it`, as its covers line declares one, counts as the rules say.
+    fn expect_invariant(&mut self, what: &str, counts: bool) -> Result<()> {
+        self.at_tip()?;
+        let decl = Decl {
+            file: OWN_FILE.to_string(),
+            check: "it".to_string(),
+            route: "dst".to_string(),
+            ids: vec!["S-X-01".to_string()],
+            invariant: Some("it_judges".to_string()),
+            owner: Some("t2".to_string()),
+        };
+        let covering = self.history.scenario(&decl);
+        self.expect_answer(what, (covering.counts, covering.stale), (counts, false));
+        Ok(())
+    }
+
     fn expect_plant(&mut self, what: &str, caught: bool, stale: bool) -> Result<()> {
         self.expect_plant_of(what, Some("its line"), (caught, stale))
     }
@@ -1277,6 +1293,68 @@ fn answer_cases() -> Result<(usize, Vec<String>)> {
     let again = cases.commit(&[(UNREAD, "again\n")])?;
     cases.seeds_ran(&again, "seeds=3 also=150 twice=true fresh=true");
     cases.expect_scenario("that further seed passes at a newer commit", true, false)?;
+
+    // A suite invariant's seeds count for its covers only where it said it judged one or more events.
+    for (what, judged, counts) in [
+        (
+            "a suite invariant judged on each of its seeds",
+            " judged=it_judges:1,2,3",
+            true,
+        ),
+        ("a suite invariant judged on one of them", " judged=it_judges:2", true),
+        (
+            "a suite invariant judged nothing on its seeds",
+            " judged=it_judges:",
+            false,
+        ),
+        ("a suite invariant said nothing of what it judged", "", false),
+        (
+            "only another invariant judged on its seeds",
+            " judged=another:1,2,3",
+            false,
+        ),
+        (
+            "a suite invariant judged only on a seed not its line's own",
+            " judged=it_judges:7",
+            false,
+        ),
+        (
+            "a suite invariant judged only on a seed that failed",
+            " judged=it_judges:2 assertion=2",
+            false,
+        ),
+    ] {
+        cases.back_to(&base)?;
+        let ran = cases.commit(&[(UNREAD, "judged\n")])?;
+        cases.seeds_ran(&ran, &format!("seeds=3 also= twice=true fresh=true{judged}"));
+        cases.expect_invariant(what, counts)?;
+    }
+    // Where 60-dst asks for three seeds, each of the three must be judged on, each once however often it is named.
+    let needed = cases.history.seeds_needed;
+    cases.history.seeds_needed = 3;
+    for (what, judged, counts) in [
+        (
+            "a suite invariant judged on 1 of 3 seeds needed",
+            " judged=it_judges:2",
+            false,
+        ),
+        (
+            "a suite invariant judged on 1 of 3 seeds needed, named thrice",
+            " judged=it_judges:2,2,2",
+            false,
+        ),
+        (
+            "a suite invariant judged on 3 of 3 seeds needed",
+            " judged=it_judges:1,2,3",
+            true,
+        ),
+    ] {
+        cases.back_to(&base)?;
+        let ran = cases.commit(&[(UNREAD, "judged of three\n")])?;
+        cases.seeds_ran(&ran, &format!("seeds=3 also= twice=true fresh=true{judged}"));
+        cases.expect_invariant(what, counts)?;
+    }
+    cases.history.seeds_needed = needed;
 
     cases.history.twice_first = Some(1);
     cases.back_to(&base)?;
@@ -1682,6 +1760,9 @@ struct Covering {
     stale: bool,
     seed_red: Option<(u64, String)>,
     seeds: Option<u64>,
+    /// For a suite invariant, how many of its answer's seeds passed with it saying it judged one or more events: only
+    /// those count for its covers (`DstLine::judged_on`).
+    judged_on: Option<u64>,
     twice_only_on: Option<u64>,
     red: Option<String>,
     green: Option<String>,
@@ -1890,6 +1971,7 @@ impl History {
             stale,
             seed_red: None,
             seeds: None,
+            judged_on: None,
             twice_only_on: None,
             red: None,
             green: None,
@@ -1959,6 +2041,13 @@ impl History {
         let passes_now = |seed: u64| seed_answer(seed).is_some_and(fresh_pass);
         let red = green.and_then(|green| self.red_before(name, &decl.file, green, passes_now));
         let shown = decl.invariant.is_some() || red.is_some();
+        // A suite invariant counts for its covers only on the seeds where it said it judged one or more events: a pass
+        // on which it judged nothing is no evidence of what it covers.
+        let judged_on = decl
+            .invariant
+            .as_ref()
+            .map(|invariant| answers.map_or(0, |l| l.judged_on(invariant)));
+        let enough = |n: u64| n >= self.seeds_needed;
         Covering {
             name: name.to_string(),
             invariant: decl.invariant.clone(),
@@ -1966,12 +2055,13 @@ impl History {
             route: decl.route.clone(),
             ran,
             failing: seed_red.is_some(),
-            counts: ran && !stale && shown && seeds.is_some_and(|n| n >= self.seeds_needed),
+            counts: ran && !stale && shown && seeds.is_some_and(enough) && judged_on.is_none_or(enough),
             last_pass: self.commits.iter().find(|c| self.passed_at(name, c)).cloned(),
             answer: answer.cloned(),
             stale,
             seed_red,
             seeds,
+            judged_on,
             twice_only_on: answers.filter(|l| !l.twice).map(|l| l.repeated),
             red,
             green: green.cloned(),
@@ -2135,6 +2225,7 @@ fn suite_cases() -> (usize, Vec<String>) {
         stale: false,
         seed_red: None,
         seeds: None,
+        judged_on: None,
         twice_only_on: None,
         red: None,
         green: None,
@@ -2381,6 +2472,9 @@ impl Ledger {
                 if let Some(seeds) = check.seeds {
                     line.push_str(&format!(" on {seeds} seeds"));
                 }
+                if let Some(judged) = check.judged_on {
+                    line.push_str(&format!(", judging one or more events on {judged} of them"));
+                }
                 if let Some(repeated) = check.twice_only_on {
                     line.push_str(&format!(", each once and {repeated} of them twice"));
                 }
@@ -2431,7 +2525,7 @@ impl Ledger {
                     .iter()
                     .map(|c| {
                         format!(
-                            "{{\"check\":{},\"invariant\":{},\"route\":{},\"ran\":{},\"failing\":{},\"counts\":{},\"answer\":{},\"stale\":{},\"red_seed\":{},\"last_pass\":{},\"seeds\":{},\"twice_only_on\":{},\"red\":{},\"green\":{}}}",
+                            "{{\"check\":{},\"invariant\":{},\"route\":{},\"ran\":{},\"failing\":{},\"counts\":{},\"answer\":{},\"stale\":{},\"red_seed\":{},\"last_pass\":{},\"seeds\":{},\"judged_on\":{},\"twice_only_on\":{},\"red\":{},\"green\":{}}}",
                             quote(&c.name),
                             or_null(&c.invariant),
                             quote(&c.route),
@@ -2443,6 +2537,7 @@ impl Ledger {
                             red_seed(c.seed_red.as_ref()),
                             or_null(&c.last_pass),
                             c.seeds.map_or("null".to_string(), |n| n.to_string()),
+                            c.judged_on.map_or("null".to_string(), |n| n.to_string()),
                             c.twice_only_on.map_or("null".to_string(), |n| n.to_string()),
                             or_null(&c.red),
                             or_null(&c.green),
