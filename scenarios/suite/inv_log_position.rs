@@ -159,8 +159,10 @@ struct Walk {
     commits: Vec<CommitRecord>,
     /// The records its rows leave, as the fold here stores them.
     records: ActorRecords,
-    /// Whether that node has held the actor at every look since this walk began, this one too.
+    /// Whether that node held the actor at the look that last walked these rows, and at every look since.
     held: bool,
+    /// How many of its rows are counted as shown again in place.
+    kept: usize,
 }
 
 /// What became of one commit of a move.
@@ -293,8 +295,10 @@ impl Walks {
             return Err(moved_or_vanished((node, actor), &walk, &rows));
         }
         if unmoved && walk.held && held {
+            let shown_again = walk.commits.get(walk.kept..).unwrap_or_default();
             self.kept
-                .extend(walk.commits.iter().map(|commit| (actor.to_owned(), commit.position)));
+                .extend(shown_again.iter().map(|commit| (actor.to_owned(), commit.position)));
+            walk.kept = walk.commits.len();
         }
         if !unmoved {
             walk = Walk::default();
