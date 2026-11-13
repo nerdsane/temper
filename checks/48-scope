@@ -498,9 +498,33 @@ const CLUSTER_FNS: [(&str, &str); 5] = [
 /// `ResolveIssuer` body; the shell's ask says so by the door's; and the shell hands that on to `NodeClaims` as it asks
 /// and as it hears. So the claim ask is in text this check holds, with no name in it.
 const CLAIM_ASK_FNS: [(&str, &str, &str); 3] = [
-    (CALLER_FILE, "VerifyingAsk", "pending"),
-    ("crates/temper-api/src/lib.rs", "Asking", "pending"),
-    ("crates/temper-api/src/shell.rs", "", "async fn asked_or_kept pending"),
+    (
+        CALLER_FILE,
+        "VerifyingAsk",
+        concat!(
+            "pub fn asks_whose_issuer ( & self ) - > bool { matches ! ( * self . stage , Stage :: WhoseIssuer ",
+            ") }",
+        ),
+    ),
+    (
+        "crates/temper-api/src/lib.rs",
+        "Asking",
+        concat!(
+            "pub fn asks_whose_issuer ( & self ) - > bool { matches ! ( self . at . as_ref ( ) , At :: ",
+            "Verifying { door , . . } if door . asks_whose_issuer ( ) ) }",
+        ),
+    ),
+    (
+        "crates/temper-api/src/shell.rs",
+        "",
+        concat!(
+            "async fn asked_or_kept ( node : & impl ShellsNode , asking : & Asking ) - > AskEnded { if let ",
+            "Some ( reply ) = node . kept ( & asking . actor , & asking . body , asking . asks_whose_issuer ( ",
+            ") ) { return AskEnded :: Replied ( reply ) ; } let asked = node . ask ( & asking . actor , & ",
+            "asking . body ) . await ; if let AskEnded :: Replied ( reply ) = & asked { node . heard_reply ( ",
+            "& asking . actor , & asking . body , reply , asking . asks_whose_issuer ( ) ) ; } asked }",
+        ),
+    ),
 ];
 /// The trait impls what keeps the claims may have, besides what they derive: which scope keeps each kind.
 const CLUSTER_IMPLS: [&str; 2] = ["Scoped for HeardClaims", "Scoped for HeardOfTheTenant"];
