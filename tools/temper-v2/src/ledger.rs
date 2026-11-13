@@ -2097,12 +2097,18 @@ impl History {
         let is_it = |l: &&PlantLine| l.key == key && l.check == plant.check;
         let mut line = self.line.iter();
         let found = line.find_map(|commit| Some((commit, self.plants.get(commit)?.iter().rev().find(is_it)?)));
+        // A record from before UNCONFIRMED said "caught" of such a plant on any exit 1.
+        let unconfirmed = plant.line.is_none() && plant.invariant.is_none();
+        let said = |line: &PlantLine| match line.verdict.as_str() {
+            "caught" if unconfirmed => plant::UNCONFIRMED.to_string(),
+            verdict => verdict.to_string(),
+        };
         PlantState {
             name: plant.name.clone(),
             check: plant.check.clone(),
             invariant: plant.invariant.clone(),
             by: plant.by.clone(),
-            verdict: found.map_or("not run".to_string(), |(_, line)| line.verdict.clone()),
+            verdict: found.map_or("not run".to_string(), |(_, line)| said(line)),
             commit: found.map(|(commit, _)| commit.clone()),
             stale: found.is_some_and(|(commit, _)| self.stale_since("70-plants", commit)),
         }

@@ -387,7 +387,10 @@ pub fn judged(
         }
     };
     match (code, invariant, line) {
-        (1, None, None) => ("caught", format!("on exit 1 alone, as it names no line: {detail}")),
+        (1, None, None) => (
+            UNCONFIRMED,
+            format!("it exits 1, but names no line, so nothing shows its bug is what failed it: {detail}"),
+        ),
         (1, Some(invariant), _) if lines.iter().any(|l| broke(l, check, invariant)) => ("caught", detail),
         (1, Some(invariant), _) => (
             "missed",
@@ -1001,7 +1004,7 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
             if plant.check.is_empty() { "-" } else { &plant.check },
             now()
         ));
-        ok &= *verdict == "caught";
+        ok &= *verdict == "caught" || *verdict == UNCONFIRMED;
     }
     record(&state, &head, &lines)?;
     Ok(ok)
