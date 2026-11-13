@@ -19,6 +19,7 @@
 //! takes no stand-in for ("does not currently support `assume_specification` for a provided method"), and the trait
 //! itself is vstd's to declare. So a call of one is refused, naming it, and saying to call the type's own method.
 
+use temper_check::gate::ModuleStepFailed;
 use temper_ir::limits::STAND_IN_LINES;
 
 /// Where a function or type a module may call opaque comes from.
@@ -104,7 +105,7 @@ const NEVER: &[&str] = &[
 /// stand-in Verus declares for it; or why admission gives Verus none, and so refuses the module: an item of neither,
 /// one of core::arch, a trait's inherited method, or one Verus declares no stand-in for, or one that promises
 /// something.
-pub fn asked_in(said: &str) -> Result<Vec<StandIn>, String> {
+pub fn asked_in(said: &str) -> Result<Vec<StandIn>, ModuleStepFailed> {
     let lines: Vec<&str> = said.lines().collect();
     // Each item once, in the order Verus first names it, with a stand-in Verus declares for it where any of its errors
     // declares one: Verus names one item at each place it is used, and declares a stand-in at no more than one.
@@ -159,21 +160,21 @@ fn declared_in(said: &[&str]) -> Option<String> {
 /// The stand-in for one item Verus named, or why there is none. A type Verus declares none for is declared as Verus declares
 /// one, by its own path: one with parameters, or under a module of its home's own, rustc refuses, so Verus does not prove
 /// the module.
-fn stand_in(item: &str, declared: Option<String>, is_type: bool) -> Result<StandIn, String> {
+fn stand_in(item: &str, declared: Option<String>, is_type: bool) -> Result<StandIn, ModuleStepFailed> {
     let home = if item.starts_with("core::") {
         CoreHome::Core
     } else if item.starts_with("alloc::") {
         CoreHome::Alloc
     } else {
-        return Err(format!(
+        return Err(no_stand_in(format!(
             "{item} is neither core's nor alloc's, and only theirs may a module call without proof (decision 197 (a))"
-        ));
+        )));
     };
     // Verus names an item by where it is defined, and core::arch's are defined under core::core_arch.
     if item.starts_with("core::arch::") || item.starts_with("core::core_arch::") {
-        return Err(format!(
+        return Err(no_stand_in(format!(
             "{item} is core::arch's, whose target intrinsics no module may call (decision 197 (a))"
-        ));
+        )));
     }
     if let Some((owner, method)) = item.split_once("%default%") {
         let module = owner
@@ -181,15 +182,15 @@ fn stand_in(item: &str, declared: Option<String>, is_type: bool) -> Result<Stand
             .and_then(|at| owner.get(..at))
             .unwrap_or(owner)
             .trim_end_matches(':');
-        return Err(format!(
+        return Err(no_stand_in(format!(
             "{method}, which a type of {module} inherits from its trait, is a trait's inherited method the pinned Verus \
              can't take a stand-in for (decision 197 (a)): call the type's own method"
-        ));
+        )));
     }
     let declared = match declared {
         Some(declared) => declared,
         None if is_type => format!("#[verifier::external_type_specification]\npub struct Ex({item});"),
-        None => return Err(format!("the pinned Verus declares no stand-in for {item}")),
+        None => return Err(no_stand_in(format!("the pinned Verus declares no stand-in for {item}"))),
     };
     let shaped = if declared.starts_with("pub assume_specification") {
         function_stand_in(&declared)
@@ -197,10 +198,10 @@ fn stand_in(item: &str, declared: Option<String>, is_type: bool) -> Result<Stand
         type_stand_in(&declared)
     };
     let Some((declaration, path, is_type)) = shaped else {
-        return Err(format!(
+        return Err(no_stand_in(format!(
             "the stand-in the pinned Verus declares for {item} is not one that promises nothing: {}",
             declared.replace('\n', " ")
-        ));
+        )));
     };
     Ok(StandIn {
         declaration,
@@ -208,6 +209,15 @@ fn stand_in(item: &str, declared: Option<String>, is_type: bool) -> Result<Stand
         home,
         is_type,
     })
+}
+
+/// Admission's refusal to give Verus a stand-in for an item, saying why.
+fn no_stand_in(said: String) -> ModuleStepFailed {
+    ModuleStepFailed::Refused {
+        tool: "admission",
+        would_not: "give Verus a stand-in",
+        said,
+    }
 }
 
 /// Whether this text holds none of [`NEVER`] as a word, no mark that opens a body, an attribute, a macro, a comment or a
@@ -226,7 +236,7 @@ fn promises_nothing(text: &str) -> bool {
 fn function_stand_in(declared: &str) -> Option<(String, String, bool)> {
     let text = declared.replace('\n', " ");
     let rest = text.strip_prefix("pub assume_specification")?;
-    let (generics, from_open) = rest.split_at(rest.find('[')?);
+    let (generics, from_open) = rest.split_at_checked(rest.find('[')?)?;
     let (path, after) = enclosed(from_open, '[', ']')?;
     let named = as_source_names(path.trim())?;
     let declaration = format!(
@@ -272,7 +282,7 @@ fn type_stand_in(declared: &str) -> Option<(String, String, bool)> {
         .collect::<Vec<&str>>()
         .join(" ");
     let after_name = struct_text.strip_prefix("pub struct Ex")?;
-    let (named, from_open) = after_name.split_at(after_name.find('(')?);
+    let (named, from_open) = after_name.split_at_checked(after_name.find('(')?)?;
     let (wrapped, tail) = enclosed(from_open, '(', ')')?;
     let wrapped = from_alloc(wrapped.trim());
     let path = wrapped.split('<').next().unwrap_or_default().trim().to_string();
@@ -308,7 +318,7 @@ fn enclosed(text: &str, opens: char, closes: char) -> Option<(&str, &str)> {
         } else if c == closes {
             depth = depth.checked_sub(1)?;
             if depth == 0 {
-                let (inside, after) = text.split_at(at);
+                let (inside, after) = text.split_at_checked(at)?;
                 return Some((inside.get(opens.len_utf8()..)?, after.get(closes.len_utf8()..)?));
             }
         }
@@ -323,7 +333,7 @@ fn as_source_names(path: &str) -> Option<String> {
     let Some(at) = path.find("<impl ") else {
         return Some(from_alloc(path));
     };
-    let (_, from_impl) = path.split_at(at);
+    let (_, from_impl) = path.split_at_checked(at)?;
     let (owner, method) = enclosed(from_impl, '<', '>')?;
     let owner = owner.strip_prefix("impl ")?.trim();
     Some(from_alloc(&format!("<{owner}>{method}")))
@@ -332,10 +342,9 @@ fn as_source_names(path: &str) -> Option<String> {
 /// What names alloc's, by the path the standard library gives each of its modules, as a module's file names it: a
 /// module's file declares no `extern crate alloc`.
 fn from_alloc(text: &str) -> String {
-    let mut named = String::with_capacity(text.len());
+    let mut named = String::new();
     let mut rest = text;
-    while let Some(at) = rest.find("alloc::") {
-        let (before, after) = rest.split_at(at);
+    while let Some((before, after)) = rest.find("alloc::").and_then(|at| rest.split_at_checked(at)) {
         named.push_str(before);
         let follows_a_word = before
             .chars()

@@ -1235,11 +1235,7 @@ fn prove_given(
         let Some((refused, said)) = verus_over(tools, proof_at, directory)? else {
             return Ok(held);
         };
-        let asked = asked_in(&said).map_err(|why| ModuleStepFailed::Refused {
-            tool: "admission",
-            would_not: "give Verus a stand-in",
-            said: why,
-        })?;
+        let asked = asked_in(&said)?;
         let before = given.len();
         given.extend(asked);
         if given.len() == before {

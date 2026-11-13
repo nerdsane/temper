@@ -4113,8 +4113,8 @@ fn tuple_item(bytes: &[u8], start: usize, end: usize) -> Option<u32> /*@ named i
         return None;
     }
     /*@ proof { let word = bytes@.subrange(start as int, end as int); assert(word[0] == bytes@[start as int]); assert(word[1] == bytes@[start + 1]); if end != ones_at { assert(word[2] == bytes@[start + 2]); } } @*/
-    let mark = bytes[start];
-    let first = bytes[first_at];
+    let mark = *bytes.get(start)?;
+    let first = *bytes.get(first_at)?;
     if mark != b'_' || !in_range(first, b'1', b'9') {
         return None;
     }
@@ -4122,7 +4122,7 @@ fn tuple_item(bytes: &[u8], start: usize, end: usize) -> Option<u32> /*@ named i
     if end == ones_at {
         return Some(first);
     }
-    let ones = bytes[ones_at];
+    let ones = *bytes.get(ones_at)?;
     if !in_range(ones, b'0', b'9') {
         return None;
     }
@@ -4143,7 +4143,10 @@ fn starts_lower_case(bytes: &[u8], start: usize, end: usize) -> bool /*@ named l
         return false;
     }
     /*@ proof { assert(bytes@.subrange(start as int, end as int)[0] == bytes@[start as int]); } @*/
-    in_range(bytes[start], b'a', b'z')
+    match bytes.get(start) {
+        Some(first) => in_range(*first, b'a', b'z'),
+        None => false,
+    }
 }
 
 fn after(index: usize) -> usize /*@ named next @*/
