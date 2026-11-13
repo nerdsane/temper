@@ -36,12 +36,11 @@
 //!   file (before that, a deposed holder's upload may show there until the new holder's first file lands, and a match
 //!   against it can only set the time early, a red, never a pass), and a commit a holder journaled and lost
 //!   before its upload may carry the very key a retry of its move later confirms at the same position. The time is the
-//!   first readable look of its holder's log that showed the asking commit's row, once the bucket shows those very
-//!   bytes at that position (a retried move commits with another time, so another row), and otherwise the first look
-//!   that found it in the bucket, which is read for an actor at each look its holder's log asks an effect not yet seen
-//!   there; a holder's row there that changes, a lost commit's retry with other bytes, is kept afresh. The run's report
-//!   says how much later the bucket was than the holder's look, and that look than some node's log's first showing the
-//!   effect, each at most and at the median. Two ways: each
+//!   first readable look of any node's log that showed the very row the bucket later holds at the asking commit's
+//!   position (a retried move commits with another time, so another row, and each row a log shows is kept with its own
+//!   first look), and otherwise the first look that found it in the bucket, which is read for an actor at each look its
+//!   holder's log asks an effect not yet seen there. The run's report says how much later the bucket was than that
+//!   look, and that look than some node's log's first showing the effect, each at most and at the median. Two ways: each
 //!   start a holder's log shows that it did not at the last look that read it there, the same node holding the actor at
 //!   every look since, began after that look (a holder's first look as holder takes the bucket's start counts then,
 //!   since it journals nothing before it holds), so a resend that look already puts past the bound breaks, heard or
@@ -196,10 +195,11 @@ struct HeardSoFar {
     /// commit a holder journaled and lost before its upload may carry the very key a retry of the same move later
     /// confirms at the same position, and would set the time too early.
     asked_seen: BTreeMap<String, u64>,
-    /// For each effect whose asking commit a readable look of its holder's log showed before the bucket did, that row's
-    /// bytes and that look's time: once the bucket shows the very same bytes at that position, the commit it holds is
-    /// the one that look saw, so it was there by then. A retried move commits with another time, so another row.
-    asked_on_holder: BTreeMap<String, (Vec<u8>, u64)>,
+    /// For each effect whose asking commit some node's readable log showed before the bucket did, each distinct row it
+    /// showed there and the first look's time that showed it: once the bucket shows one of those very rows at that
+    /// position, the commit it holds is the one that look saw (or a twin of it, whose match can only set the time early,
+    /// a red), so it was there by then. A retried move commits with another time, so another row.
+    asked_rows: BTreeMap<String, Vec<(Vec<u8>, u64)>>,
     /// How much later than its holder's look the bucket first showed each asking commit that matched, in ms.
     anchor_slack: Vec<u64>,
     /// When some node's log first showed each effect, on the simulator's clock, and for each matched start point, how
@@ -971,23 +971,30 @@ fn first_seen(so_far: &mut HeardSoFar, (log, folded): (&Log, &Folded), now: u64)
             continue;
         }
         let in_bucket = log.row_at(effect.position);
-        let when = match (so_far.asked_on_holder.get(key), in_bucket) {
-            (Some((row, at)), Some(bucket)) if row.as_slice() == bucket => {
-                so_far.anchor_slack.push(now.saturating_sub(*at));
-                let first = so_far.asked_in_any_log.get(key).copied().unwrap_or(*at);
+        let seen_at = in_bucket.and_then(|bucket| {
+            so_far
+                .asked_rows
+                .get(key)?
+                .iter()
+                .find(|(row, _)| row.as_slice() == bucket)
+                .map(|(_, at)| *at)
+        });
+        let when = match seen_at {
+            Some(at) => {
+                so_far.anchor_slack.push(now.saturating_sub(at));
+                let first = so_far.asked_in_any_log.get(key).copied().unwrap_or(at);
                 so_far.holder_lag.push(at.saturating_sub(first));
-                *at
+                at
             }
-            _ => now,
+            None => now,
         };
         so_far.asked_seen.insert(key.clone(), when);
     }
 }
 
-/// Each effect this holder's readable log asks whose asking commit the bucket has not been seen holding yet: that row,
-/// and this look's time, the first look that showed this row; a holder's row at that position that differs from the
-/// one kept, a lost commit's retry with other bytes, replaces it, from this look.
-fn seen_on_holder(so_far: &mut HeardSoFar, (log, folded): (&Log, &Folded), now: u64) {
+/// Each effect this readable log asks whose asking commit the bucket has not been seen holding yet: the row this log
+/// holds at its position, with this look's time if no look showed that row before, whichever node's log it is.
+fn seen_in_a_log(so_far: &mut HeardSoFar, (log, folded): (&Log, &Folded), now: u64) {
     for (key, effect) in &folded.effects {
         if so_far.asked_seen.contains_key(key) {
             continue;
@@ -995,12 +1002,9 @@ fn seen_on_holder(so_far: &mut HeardSoFar, (log, folded): (&Log, &Folded), now: 
         let Some(row) = log.row_at(effect.position) else {
             continue;
         };
-        let kept_is_this = so_far
-            .asked_on_holder
-            .get(key)
-            .is_some_and(|(kept, _)| kept.as_slice() == row);
-        if !kept_is_this {
-            so_far.asked_on_holder.insert(key.clone(), (row.to_vec(), now));
+        let rows = so_far.asked_rows.entry(key.clone()).or_default();
+        if !rows.iter().any(|(kept, _)| kept.as_slice() == row) {
+            rows.push((row.to_vec(), now));
         }
     }
 }
@@ -1084,12 +1088,12 @@ impl Invariant for EffectsRunAfterTheCommit {
             for (key, _) in &folded.effects {
                 so_far.asked_in_any_log.entry(key.clone()).or_insert(now);
             }
+            seen_in_a_log(&mut so_far, (log, &folded), now);
             if let Some(node) = log.node
                 && holders.contains(&(node, log.actor.clone()))
             {
                 // An effect its holder's log asks that no look has seen in the bucket yet: the bucket is read for it at
                 // each such look, so the bound's time is the first look its asking commit is there.
-                seen_on_holder(&mut so_far, (log, &folded), now);
                 if folded
                     .effects
                     .iter()
@@ -1270,7 +1274,7 @@ impl Invariant for EffectsRunAfterTheCommit {
             "effects_run_after_the_commit judged {effects} effect(s), {outcomes} outcome(s) in one log at the end, \
              {starts_timed} of {starts_seen} start(s) seen timed on their holder ({opened_from_the_bucket} \
              holder(s) opened from the bucket), and {attempts} attempt(s) and {queries} query(ies) the outside world \
-             heard, each against the bucket ({rebuilds} rebuild(s)); {matched} bound time(s) taken from the holder's look \
+             heard, each against the bucket ({rebuilds} rebuild(s)); {matched} bound time(s) taken from a log's look \
              at the row the bucket later held, the bucket {most} ms later at most, {middle} ms at the median, and that \
              look {lag_most} ms at most, {lag_middle} ms at the median, after some node's log first showed the effect"
         ))
