@@ -106,9 +106,6 @@ use temper_kernel::scope::{RunningScope, mint_running};
 use temper_sim::Event;
 use temper_step::{ActorRecords, Moved, Planned, StepOutcome, TransitionTable, step};
 
-/// The invariant's name, by which checks/49-log-checked-at-its-position reads a storm's failure.
-const NAME: &str = "every_move_checked_at_its_position";
-
 #[derive(Debug, Default)]
 pub struct CheckedAtItsPosition {
     unread: Unread,
@@ -180,8 +177,9 @@ enum Verdict {
 }
 
 impl Invariant for CheckedAtItsPosition {
+    /// By this name checks/49-log-checked-at-its-position reads a storm's failure.
     fn name(&self) -> &'static str {
-        NAME
+        "every_move_checked_at_its_position"
     }
     fn covers(&self) -> &'static [SpecId] {
         &[]
@@ -231,9 +229,10 @@ impl Invariant for CheckedAtItsPosition {
         }
         let other: Vec<String> = other.iter().map(|(what, count)| format!("{what}: {count}")).collect();
         Some(format!(
-            "{NAME} judged {} request(s) and {} fire(s) made at their positions, {refused_fires} fire(s) refused \
+            "{} judged {} request(s) and {} fire(s) made at their positions, {refused_fires} fire(s) refused \
              there and {} request(s) heard refused there, and {} row(s) a holder showed again in place; counted, not \
              judged: {}",
+            self.name(),
             made.0,
             made.1,
             state.refusals.get(REFUSAL_JUDGED).copied().unwrap_or_default(),
