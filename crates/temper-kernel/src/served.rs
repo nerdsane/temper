@@ -259,6 +259,10 @@ impl<G: FindsTables> FindsTables for WithItsOwn<'_, G> {
     fn grants_of(&self, app: &ScopeHandle<AppScope>, wants: bool) -> Option<Option<AdoptedGrants>> {
         self.given.grants_of(app, wants)
     }
+
+    fn grants_in_their_window(&self, app: &ScopeHandle<AppScope>) -> bool {
+        self.given.grants_in_their_window(app)
+    }
 }
 
 impl FindsTables for NodeBundles {
