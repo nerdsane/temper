@@ -131,8 +131,11 @@ struct Counts {
     requests: u64,
     /// Of those, held to the caller their try verified, (b).
     verified: u64,
-    /// Of those, with no try whose verification this saw, nor any of a try whose credential presented the same.
+    /// Of those, in an app's records, with no try whose verification this saw, nor any of a try whose credential
+    /// presented the same.
     unverified: u64,
+    /// Of those, of a control actor or a platform log, held to (a) alone.
+    elsewhere: u64,
     /// Persons told who they are, held to the person their credential was verified as.
     told: u64,
     /// Moves a try's shell asked, held to whom that try verified, and those whose verifying it could not see.
@@ -166,6 +169,7 @@ impl Invariant for MovesRecordTheirCaller {
             requests,
             verified,
             unverified,
+            elsewhere,
             told,
             asks,
             asks_unverified,
@@ -174,7 +178,8 @@ impl Invariant for MovesRecordTheirCaller {
         } = kept.counts;
         Some(format!(
             "a_move_records_its_caller judged {requests} request(s) as each node serves them ({verified} held to the \
-             caller their try verified, {unverified} whose caller's verification it could not see), {asks} move(s) a \
+             caller their try verified, {unverified} of an app's records whose caller's verification it could not see, \
+             {elsewhere} of a control actor or platform log held to their kind alone), {asks} move(s) a \
              shell asked held to whom its try verified ({asks_unverified} it could not see so), {told} person(s) told \
              who they are, {follow_ons} follow-on(s) held to their cause ({} whose cause no log it read held), and \
              {kernel} move(s) the kernel made on its own",
@@ -357,8 +362,12 @@ impl Kept {
             .map_err(|what| format!("is a request under {key}, {what}"))?;
         if judged {
             self.counts.verified = self.counts.verified.saturating_add(1);
-        } else {
+        } else if is_an_apps_record(actor) {
             self.counts.unverified = self.counts.unverified.saturating_add(1);
+        } else {
+            // A request of a control actor or a platform log is no move a shell asks (`asked_move`), so no try is matched
+            // to it: it is held to (a) alone.
+            self.counts.elsewhere = self.counts.elsewhere.saturating_add(1);
         }
         Ok(())
     }
