@@ -19,10 +19,9 @@
 //! that does will read the log's `KeyDestroyed` here. A vault value's own seal is `values_sealed_at_their_version`'s,
 //! below.
 //!
-//! check = "a_storm_holds_every_invariant"
-//! invariant = "made_keys_in_the_table"
-//! covers = ["S-DOOR-03"] owner = "sim-vault"
-//! route = "dst"
+//! It names no SPEC promise in `covers` yet: an ID it names counts only on a plant of that ID filed against it, by
+//! another hand, that it caught (AGENTS.md, "Suite invariants"), and the four plants under plants/S-DOOR-03 name
+//! `values_sealed_at_their_version`, none this. It names S-DOOR-03 again once such a plant is caught by it.
 //!
 //! What it passes: a key on the store that no node then reads back right, which the keyed outside call judges (S-DOOR-10,
 //! outside-door's), and an app's key made under the right name and root but never used to seal anything.
@@ -115,7 +114,7 @@ impl Invariant for MadeKeysInTheTable {
         "made_keys_in_the_table"
     }
     fn covers(&self) -> &'static [SpecId] {
-        &["S-DOOR-03"]
+        &[]
     }
     /// Nothing while the run goes on: an app's key is the store's only once its make has been answered.
     fn check(&self, _seen: &Observed<'_>) -> Result<(), Broken> {

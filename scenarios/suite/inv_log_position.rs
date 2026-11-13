@@ -50,7 +50,11 @@
 //! among the rows before it or arms no such timer, a commit under a bundle the storm did not load, a row that does not
 //! decode.
 //!
-//! What this doesn't judge, each counted by name in the seed's report (`counted`), never passed over:
+//! What this doesn't judge, never passed over. The seed's report counts by name (`counted`) the moves of the other
+//! causes, the fires whose arming's record it can't name, the commits refused outside the step, the moves on a record
+//! that lacks a started field, and the refusals it can't place; the other four, what the kernel adds beside the step,
+//! the kernel's own commits, the control and platform actors' moves, and rows across a change of holder, it counts not
+//! at all, and says only here:
 //! - **Moves of the other causes**: a message's, an intent's delivery, a module's answer and an effect's answer. Their
 //!   move is built by the kernel's delivery and journal code from what another log or the journal holds, which this
 //!   does not copy. Their rows still fold into what every later move is judged on, and they stay in place like any row.
