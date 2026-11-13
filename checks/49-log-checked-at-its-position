@@ -66,7 +66,8 @@ fi
 # Only the invariant's own word counts: a seed's failure that names it is a broken promise, and any other failure
 # of a seed leaves that seed unjudged. Each seed runs alone, so no seed RED.md names runs here. 60-dst runs the storm
 # too, on its own seeds and judging it by every invariant's word; this runs its own seeds so that S-LOG-01's row
-# rests on this invariant's word alone, and `dst` takes a pass the same scenarios binary already had on a seed.
+# rests on this invariant's word alone. `dst` keeps each seed's pass by the scenarios binary's bytes, so a later run
+# of this check on the same binary runs no seed again.
 cd "$root" || exit 2
 scenario=a_storm_holds_every_invariant
 invariant=every_move_checked_at_its_position
