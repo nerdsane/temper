@@ -60,8 +60,9 @@
 //! is the commit there that a walk from the first row would find and pass over, writing what it wrote. Any other log, and
 //! one whose last walk broke, is walked from its first row, as before. Each control log keeps the rows it decoded and
 //! what they hold, and is decoded again only when its rows are not the same.
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId, decoded_row, plain_move};
 
@@ -238,16 +239,16 @@ pub fn door_holds<'a>(
 /// door once on each node that serves it.
 #[derive(Debug, Default)]
 pub struct DoorHolds {
-    judged: Mutex<BTreeMap<(u64, String), BTreeMap<u64, CommitRecord>>>,
+    judged: RefCell<BTreeMap<(u64, String), BTreeMap<u64, CommitRecord>>>,
     /// Each node's log of an actor that a look could not read, with why: read again at every later look until it reads,
     /// and at the run's end it must have.
-    unread: Mutex<BTreeMap<(u64, String), String>>,
+    unread: RefCell<BTreeMap<(u64, String), String>>,
     /// Each ask the client has finished, in the order their ends were heard, read once.
-    asks: Mutex<Vec<AskRead>>,
+    asks: RefCell<Vec<AskRead>>,
     /// How far a walk of each node's log of an actor came (`Walked`).
-    walked: Mutex<BTreeMap<(u64, String), Walked>>,
+    walked: RefCell<BTreeMap<(u64, String), Walked>>,
     /// Each node's log of an app's control actor, as last decoded.
-    controls: Mutex<BTreeMap<(u64, String), Decoded>>,
+    controls: RefCell<BTreeMap<(u64, String), Decoded>>,
 }
 
 impl Invariant for DoorHolds {
@@ -264,8 +265,8 @@ impl Invariant for DoorHolds {
         self.look(seen).map_err(|what| self.broken(what))?;
         let unread = self
             .unread
-            .lock()
-            .map_err(|_| self.broken("a check before this one panicked".to_owned()))?;
+            .try_borrow_mut()
+            .map_err(|_| self.broken("this check's state is already in use by another look".to_owned()))?;
         match unread.iter().next() {
             Some(((node, actor), why)) => Err(self.broken(format!(
                 "{actor} on node {node}: its log never read again before the run's end, so the writes it holds were \
@@ -287,18 +288,18 @@ impl DoorHolds {
 
     /// One look: each log each node holds, and each one a look could not read before, read now and judged where it reads.
     fn look(&self, seen: &dyn Sees) -> Result<(), String> {
-        let poisoned = || "a check before this one panicked".to_owned();
+        let in_use = || "this check's state is already in use by another look".to_owned();
         // Each ask the client made, read once: those it finished, past those read before, and those it is making now.
-        let mut asks = self.asks.lock().map_err(|_| poisoned())?;
+        let mut asks = self.asks.try_borrow_mut().map_err(|_| in_use())?;
         let heard = seen.heard();
         let from = asks.len();
         asks.extend(heard.get(from..).unwrap_or_default().iter().map(AskRead::of));
         let going: Vec<AskRead> = seen.asking().iter().map(AskRead::of).collect();
         let every_ask = || asks.iter().chain(&going);
-        let mut judged = self.judged.lock().map_err(|_| poisoned())?;
-        let mut unread = self.unread.lock().map_err(|_| poisoned())?;
-        let mut walked = self.walked.lock().map_err(|_| poisoned())?;
-        let mut decoded = self.controls.lock().map_err(|_| poisoned())?;
+        let mut judged = self.judged.try_borrow_mut().map_err(|_| in_use())?;
+        let mut unread = self.unread.try_borrow_mut().map_err(|_| in_use())?;
+        let mut walked = self.walked.try_borrow_mut().map_err(|_| in_use())?;
+        let mut decoded = self.controls.try_borrow_mut().map_err(|_| in_use())?;
         let mut to_read: BTreeSet<(u64, String)> = unread.keys().cloned().collect();
         // Each node, and each actor it has a place for, read once for the look.
         let held: Vec<(u64, Vec<String>)> = seen.nodes().into_iter().map(|node| (node, seen.held(node))).collect();

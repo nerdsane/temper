@@ -78,8 +78,8 @@
 //!   every transition, so only a transition that both wrote it and dropped the log could do that.
 //! - A version a deploy serves is judged only once its table is here. No storm deploys a second version yet, since
 //!   production refuses one over a deployed bundle until evolution lands.
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Mutex;
 
 use super::apps::{self, Loaded};
 use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId};
@@ -713,6 +713,85 @@ const KEYED: Table = Table {
     ],
 };
 
+/// The teller's tell's moves.
+const TELL_MOVES: &[&str] = &[
+    "tell",
+    "tell_again",
+    "told",
+    "tell_failed",
+    "tell_unknown",
+    "tell_refused",
+];
+/// The teller's one statement of moves, in `scenarios/suite/apps/teller.qnt`'s module `teller` (its other is of reads).
+const TELLER_STATEMENT: &str = "teller's first statement: Permit CallerPerson MovesOf Tell [tell, tell_again, told, \
+                                tell_failed, tell_unknown, tell_refused] when Always";
+/// What each of the teller's outcome moves' guards says: only an outside call's answer makes it.
+const ONLY_THE_EFFECTS_ANSWER: &str = "Only an outside call's answer ends it.";
+
+/// The teller (`scenarios/suite/apps/teller.qnt`).
+const TELLER: Table = Table {
+    name: "teller",
+    loaded: apps::teller,
+    rows: &[
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Any,
+            actions: TELL_MOVES,
+            record: "Tell",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: TELLER_STATEMENT,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Any,
+            actions: TELL_MOVES,
+            record: "Tell",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_AGENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Any,
+            actions: TELL_MOVES,
+            record: "Tell",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_APP,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Any,
+            actions: TELL_MOVES,
+            record: "Tell",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_PLATFORM,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Any,
+            actions: TELL_MOVES,
+            record: "Tell",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_ONE,
+        },
+    ],
+    passes: &[Passes {
+        actions: TELL_MOVES,
+        by: PassBy::Kind(CallerKind::Person),
+        on_condition: false,
+    }],
+    guards: &[
+        ("told", ONLY_THE_EFFECTS_ANSWER),
+        ("tell_failed", ONLY_THE_EFFECTS_ANSWER),
+        ("tell_unknown", ONLY_THE_EFFECTS_ANSWER),
+        ("tell_refused", ONLY_THE_EFFECTS_ANSWER),
+    ],
+};
+
 /// The ledger's moves.
 const OPEN_ENTRY: &[&str] = &["open_entry"];
 const AMEND: &[&str] = &["amend"];
@@ -1013,7 +1092,7 @@ const WAITS: Table = Table {
 };
 
 /// Every fixture bundle's table.
-const TABLES: [&Table; 7] = [&COUNTER, &RELAY, &PAGER, &LEDGER, &GUARDED, &WAITS, &KEYED];
+const TABLES: [&Table; 8] = [&COUNTER, &RELAY, &PAGER, &LEDGER, &GUARDED, &WAITS, &KEYED, &TELLER];
 
 /// A table, with the bundle the storm loads it as.
 struct Bundle {
@@ -1162,7 +1241,7 @@ impl From<String> for Unjudged {
 /// says, by its table here.
 #[derive(Default)]
 pub struct PolicyHolds {
-    kept: Mutex<Kept>,
+    kept: RefCell<Kept>,
 }
 
 impl Invariant for PolicyHolds {
@@ -1179,8 +1258,8 @@ impl Invariant for PolicyHolds {
         self.look(seen).map_err(|what| self.broken(what))?;
         let kept = self
             .kept
-            .lock()
-            .map_err(|_| self.broken("a check before this one panicked".to_owned()))?;
+            .try_borrow_mut()
+            .map_err(|_| self.broken("this check's state is already in use by another look".to_owned()))?;
         if let Some(((node, actor), why)) = kept.unread.iter().next() {
             return Err(self.broken(format!(
                 "{actor} on node {node}: its log never read again before the run's end, so what it holds was never \
@@ -1219,8 +1298,8 @@ impl PolicyHolds {
     fn look(&self, seen: &dyn Sees) -> Result<(), String> {
         let mut kept = self
             .kept
-            .lock()
-            .map_err(|_| "a check before this one panicked".to_owned())?;
+            .try_borrow_mut()
+            .map_err(|_| "this check's state is already in use by another look".to_owned())?;
         if kept.bundles.is_none() {
             kept.bundles = Some(bundles()?);
         }
