@@ -39,6 +39,7 @@ Trusting a part means: if it is wrong, a proof here can be wrong with it, and no
 | temper-serve | The serving binary, which wires the others together and links no solver or verifier. QA runs it. |
 | temper-admission | The install gate's binary. It pipes text to solvers and translates what they write, and the small checker judges all of that, so a bug here can refuse a rule and can't prove one. It does choose what the checker is asked, and that is what the translation's proof is for. |
 | temper-bundle | What an author runs on a bundle's files before proposing it. The install gate reads the result again, so a bug here can't get past admission. |
+| temper-source | Decision 190's app source: it resolves a ref in a local git directory and writes that commit's bundle bytes with the hash it claims for them. It runs outside the node, and the bundle route refuses any bytes that are not what they claim (`claimed_hash_differs`, `checks/44-serve-app-source`), so the node trusts nothing it says. |
 
 ## What these proofs say and how they read the code
 
