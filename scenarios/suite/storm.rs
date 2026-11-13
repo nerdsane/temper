@@ -527,7 +527,7 @@ fn a_kernel_commit(seed: u64) -> String {
 }
 
 /// The audience a tenant's people's credentials are for.
-const AUDIENCE: &str = "records";
+pub const AUDIENCE: &str = "records";
 /// The apps the storm makes in each tenant, by readable name.
 const APP_NAMES: [&str; 6] = ["counter", "relay", "pager", "waits", "keyed", "teller"];
 /// The pager, among `APP_NAMES`: each tenant's requests to make and deploy it go after the counter's, the relay's and
@@ -678,6 +678,8 @@ pub struct Run {
     pagers_after_the_first_pass: Vec<usize>,
     /// Whether the start's first pass at the install path is over.
     first_pass_over: bool,
+    /// The draws of callers who ask across what they may (callers_across.rs).
+    pub across: super::callers_across::Draws,
 }
 
 impl Run {
@@ -819,6 +821,7 @@ impl Run {
             asked_as: BTreeMap::new(),
             pagers_after_the_first_pass: vec![],
             first_pass_over: false,
+            across: super::callers_across::Draws::of(seed),
             swarm,
         };
         for _ in 0..run.swarm.tenants {
@@ -1330,6 +1333,20 @@ impl Run {
         let request = Box::new(move |now_ms: u64| front::get(&path, Some(&signer.signed(now_ms))));
         let now_ms = self.sim.world().elapsed_ms();
         self.front.begin_tries(first, None, request, now_ms)
+    }
+
+    /// One caller's request at the fronts, each try made by `request` at that moment of the run's clock, its first at the
+    /// node `first` names, driven until it is over: its last try's answer, or none. For callers_across.rs, whose
+    /// callers sign and name what the storm's own don't.
+    pub fn at_a_front(
+        &mut self,
+        first: To,
+        moves: Option<&str>,
+        request: Box<dyn Fn(u64) -> temper_api::ApiRequest>,
+    ) -> Result<Option<temper_api::ApiAnswer>, Failure> {
+        let now_ms = self.sim.world().elapsed_ms();
+        let caller = self.front.begin_tries(first, moves, request, now_ms);
+        self.until_over(caller)
     }
 
     /// The run driven until this caller is over: its last try's answer.
@@ -1885,13 +1902,13 @@ impl Run {
                 let to = nodes
                     .get(self.draw.choose(nodes.len().max(1)))
                     .map_or(To::Any, |node| To::Prefer(*node));
-                match request {
+                match &request {
                     // A seed's callers that ask one at a time wait for each answer, as the storm always asked.
-                    Some(request) if self.swarm.flying == 1 => drop(self.ask(to, &request)?),
+                    Some(request) if self.swarm.flying == 1 => drop(self.ask(to, request)?),
                     // Others ask at once, each request left in flight, until as many are as the seed draws: then the run
                     // goes on until one is over.
                     Some(request) => {
-                        self.begin(to, &request)?;
+                        self.begin(to, request)?;
                         while self.front.in_flight() >= self.swarm.flying {
                             if let Some(over) = self.drive()?.0.first() {
                                 return Err(self.unawaited(over));
@@ -1899,6 +1916,10 @@ impl Run {
                         }
                     }
                     None => {}
+                }
+                // Now and then a caller asks across what it may, from this request's move (callers_across.rs).
+                if let Some(request) = &request {
+                    super::callers_across::now_and_then(self, request)?;
                 }
             }
             Kind::Schedule => self.steps(1)?,
@@ -2331,7 +2352,7 @@ pub fn move_of(body: &[u8]) -> Option<MoveRequest> {
 }
 
 /// The subject a tenant's person signs in as, the tenant by the id the API named it by: person 0 is its apps' maker.
-fn person_of(person: usize, tenant: &str) -> String {
+pub fn person_of(person: usize, tenant: &str) -> String {
     format!("person-{person}-of-{tenant}")
 }
 
