@@ -1351,8 +1351,10 @@ impl ModuleTools for ModuleBuilder {
     }
 
     /// The pinned compiler over what was built for this contract, for the engine a node runs it on. It writes what a node
-    /// runs beside the verdict under its own hash and prints that hash, which the verdict names, and a node loads nothing
-    /// that does not come to it (C-15), so admission reads nothing back.
+    /// runs beside the verdict under its own hash and prints that hash, which the verdict names. A node loads nothing that
+    /// does not come to it (C-15). Admission reads it back once, for the seed checks (`crate::vacuity::seeds_of`): only
+    /// these bytes, checked against the hash the verdict names, and only to pipe them to the seed program, so the seeds
+    /// run the module a node that loads this verdict would, and no other copy of it.
     fn compile_for_a_node(&mut self, contract: &ModuleContract) -> Result<String, ModuleStepFailed> {
         let built = built_module_path(&self.store, contract);
         make_directories(&self.artefacts).map_err(|failure| could_not_run("admission", &failure))?;

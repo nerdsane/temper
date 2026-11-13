@@ -122,6 +122,7 @@ fn run(args: &[String]) -> Result<bool, WillNotRun> {
     };
     let seeds = SeedTools {
         seeds: path_of("seeds"),
+        artefacts: module_tools.artefacts.clone(),
     };
     let modules: &mut dyn ModuleTools = &mut module_tools;
     let judges = (modules, reviewer, Some(&seeds));

@@ -10,10 +10,10 @@ use alloc::vec::Vec;
 
 use crate::encoding::{Canonical, from_ir_bytes, value_to_ir_bytes};
 use crate::errors::SeedStepError;
-use crate::hash::{bytes_of_hex, hex_of};
+use crate::hash::{Hash, bytes_of_hex, hex_of};
 use crate::kinds::App;
 use crate::limits::{DepthLeft, RECURSION, SEEDS_AT_ADMISSION};
-use crate::values::Text;
+use crate::values::{Name, Text};
 
 /// The fixed seeds every bundle runs on, each on the kernel's own simulator with its faults on: from one, as many as
 /// `SEEDS_AT_ADMISSION` says.
@@ -212,8 +212,17 @@ impl SeedAnswer {
 }
 
 /// What admission hands the seed program: the bundle's hash, then the app the one loader made, as the IR's canonical
-/// bytes in hex, a line each.
+/// bytes in hex, a line each, then a line `module <name> <hash> <hex>` for each module admission compiled of it.
 pub struct SeedInput;
+
+/// One module of the app as admission compiled it for a node: its name, the hash its verdict names, and the bytes held
+/// under that hash, which the engine that loads them checks against it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SeedModule {
+    pub module: Name,
+    pub named: Hash,
+    pub bytes: Vec<u8>,
+}
 
 impl SeedInput {
     /// The input for this app of this bundle, or `None` if the app has no canonical bytes.
@@ -223,19 +232,34 @@ impl SeedInput {
         Some(format!("{bundle}\n{}\n", hex_of(bytes.as_slice())))
     }
 
-    /// The bundle's hash and its app, read back, or why they do not read.
-    pub fn read(text: &str) -> Result<(String, App), SeedStepError> {
+    /// The line one module of the app adds after it.
+    pub fn module(one: &SeedModule) -> String {
+        format!("module {} {} {}\n", one.module.as_str(), one.named.hex(), hex_of(&one.bytes))
+    }
+
+    /// The bundle's hash, its app and its modules, read back, or why they do not read.
+    pub fn read(text: &str) -> Result<(String, App, Vec<SeedModule>), SeedStepError> {
         let mut lines = text.lines();
         let bundle = lines
             .next()
             .filter(|hash| !hash.is_empty())
             .ok_or(SeedStepError::InputNoHash)?;
         let hex = lines.next().ok_or(SeedStepError::InputNoApp)?;
-        if lines.next().is_some() {
-            return Err(SeedStepError::InputPastTheApp);
-        }
+        let modules: Option<Vec<SeedModule>> = lines.map(module_of).collect();
+        let modules = modules.ok_or(SeedStepError::InputPastTheApp)?;
         let bytes = bytes_of_hex(hex).ok_or(SeedStepError::InputAppNotHex)?;
         let app = from_ir_bytes::<App>(&bytes, DepthLeft::of(RECURSION)).map_err(SeedStepError::InputApp)?;
-        Ok((bundle.to_string(), app))
+        Ok((bundle.to_string(), app, modules))
     }
+}
+
+/// A module line of the seed program's input, or nothing if the line is not one.
+fn module_of(line: &str) -> Option<SeedModule> {
+    let (module, rest) = line.strip_prefix("module ")?.split_once(' ')?;
+    let (named, hex) = rest.split_once(' ')?;
+    Some(SeedModule {
+        module: Name::parse(module).ok()?,
+        named: Hash::of_hex(named)?,
+        bytes: bytes_of_hex(hex)?,
+    })
 }

@@ -280,7 +280,7 @@ fn judge_loaded(
     (app, parent): (&App, Option<&Parent<'_>>),
     sources: &[BundleFile],
     rule_step: impl FnOnce(&App) -> Judged,
-    (steps, last_step): (ModuleSteps<'_>, impl FnOnce(&App) -> LastStep),
+    (steps, last_step): (ModuleSteps<'_>, impl FnOnce(&App, &[String]) -> LastStep),
 ) -> Judged {
     if let Some(raises) = a_move_that_raises(app) {
         return Judged::stopped_at(RULE_VERDICTS, format!("{RULE_VERDICTS}: the raising proof: {raises:?}"));
@@ -324,7 +324,8 @@ fn judge_loaded(
     if judged.refused_at.is_some() {
         return judged;
     }
-    after_the_last(judged, last_step(app))
+    let last = last_step(app, &judged.modules);
+    after_the_last(judged, last)
 }
 
 /// Why a version does not go over the records stored under the version it replaces, in words.
@@ -956,11 +957,12 @@ impl ModuleTools for NoModuleTools {
     }
 }
 
+/// The last step is told the module lines the module step wrote, `<name> <hash>` each, so it can run what was compiled.
 pub fn judge_with_modules(
     bundle: &[u8],
     rule_step: impl FnOnce(&App) -> Judged,
     steps: ModuleSteps<'_>,
-    last_step: impl FnOnce(&App) -> LastStep,
+    last_step: impl FnOnce(&App, &[String]) -> LastStep,
 ) -> Judged {
     let Split { bundle, replaced } = split(bundle);
     let Ok(text) = core::str::from_utf8(&bundle) else {
@@ -996,7 +998,7 @@ pub fn judge_with_modules(
 pub fn judge(
     bundle: &[u8],
     rule_step: impl FnOnce(&App) -> Judged,
-    last_step: impl FnOnce(&App) -> LastStep,
+    last_step: impl FnOnce(&App, &[String]) -> LastStep,
 ) -> Judged {
     let steps = ModuleSteps {
         tools: &mut NoModuleTools,
@@ -1010,7 +1012,7 @@ pub fn verdict_on(bundle: &[u8], pinned_tools: Vec<PinnedTool>) -> VerdictRecord
     let judged = judge(
         bundle,
         |_| Judged::stopped_at(RULE_VERDICTS, NO_SOLVER.to_string()),
-        |_| LastStep::not_run(),
+        |_, _| LastStep::not_run(),
     );
     verdict_record_of(bundle, judged, pinned_tools)
 }
@@ -1146,7 +1148,7 @@ pub fn verdict_with_modules(bundle: &[u8], pinned_tools: Vec<PinnedTool>, steps:
         bundle,
         |_| Judged::stopped_at(RULE_VERDICTS, NO_SOLVER.to_string()),
         steps,
-        |_| LastStep::not_run(),
+        |_, _| LastStep::not_run(),
     );
     verdict_record_of(bundle, judged, pinned_tools)
 }

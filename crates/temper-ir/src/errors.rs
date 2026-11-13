@@ -65,6 +65,9 @@ pub enum SeedStepError {
     },
     /// The app has no canonical bytes to hand the seed program.
     NoCanonicalBytes,
+    /// What admission compiled of a module does not read back from beside the verdict as the hash the verdict names: the
+    /// module and that hash, as its line names them.
+    ModuleNotReadBack { module: String },
     /// The seed program could not be started, or its output not read: what was being done, and the system's word for
     /// how it failed.
     CouldNotStart { doing: &'static str, kind: String },
@@ -100,7 +103,7 @@ pub enum SeedStepError {
     InputNoHash,
     /// The seed program's input has no app after the hash.
     InputNoApp,
-    /// The seed program's input goes on past the hash and the app.
+    /// A line of the seed program's input past the hash and the app is no module of the app.
     InputPastTheApp,
     /// The app in the seed program's input is not hex.
     InputAppNotHex,
@@ -129,6 +132,10 @@ impl fmt::Display for SeedStepError {
                 )
             }
             Self::NoCanonicalBytes => out.write_str("the app has no canonical bytes, so no seed could run it"),
+            Self::ModuleNotReadBack { module } => write!(
+                out,
+                "what admission compiled of module {module} does not read back as that hash, so no seed could run it"
+            ),
             Self::CouldNotStart { doing, kind } => write!(out, "the seed program could not run: {doing} ({kind})"),
             Self::EndedOtherwise { code, said } => {
                 write!(out, "the seed program could not run: it ended with {code:?}: {said}")
@@ -158,7 +165,7 @@ impl fmt::Display for SeedStepError {
             Self::FailedUnnamed => out.write_str("the seed program said a seed failed, and its answer names none"),
             Self::InputNoHash => write!(out, "{NO_INPUT}: no bundle hash"),
             Self::InputNoApp => write!(out, "{NO_INPUT}: no app"),
-            Self::InputPastTheApp => write!(out, "{NO_INPUT}: more than a hash and an app"),
+            Self::InputPastTheApp => write!(out, "{NO_INPUT}: a line past the app is no module of it"),
             Self::InputAppNotHex => write!(out, "{NO_INPUT}: the app is not hex"),
             Self::InputApp(why) => write!(out, "{NO_INPUT}: {why:?}"),
         }
