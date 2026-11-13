@@ -39,7 +39,8 @@ pub const STORED_RECORDS: &str = temper_ir::verdict_record::STORED_RECORDS;
 pub const MODULES: &str = "the modules the spec names, each proved and built from its own source";
 pub const REVIEW: &str = "module review";
 pub const VACUITY: &str = "the vacuity and seed checks";
-const SENDS_NOT_SEARCHED: &str = "a verdict for every rule: the search over sends, which runs beside the rules' own, and this app has none";
+const SENDS_NOT_SEARCHED: &str =
+    "a verdict for every rule: the search over sends, which runs beside the search of each rule, and this app has none";
 
 pub const STEPS: &[&str] = &[PARSE, RULE_VERDICTS, STORED_RECORDS, MODULES, REVIEW, VACUITY];
 
@@ -965,8 +966,9 @@ pub fn judge_with_modules(
             let parent = replaced.as_ref().map(|(app, hash)| Parent { app, hash });
             let mut judged = judge_loaded((&admitted.ir, parent.as_ref()), &sources, rule_step, (steps, last_step));
             // The rules' step searches the sends beside its rules, so an app with none has had no search of its sends.
-            let sends = admitted.ir.actions.iter().any(|action| !actions_it_sends_to(action).is_empty());
-            if admitted.ir.rules.is_empty() && sends && !judged.steps_not_run.iter().any(|step| step == RULE_VERDICTS) {
+            let app = &admitted.ir;
+            let sends = app.actions.iter().any(|action| !actions_it_sends_to(action).is_empty());
+            if app.rules.is_empty() && sends && !judged.steps_not_run.iter().any(|step| step == RULE_VERDICTS) {
                 judged.steps_not_run.insert(0, SENDS_NOT_SEARCHED.to_string());
             }
             Judged {
