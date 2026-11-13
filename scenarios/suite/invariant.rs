@@ -98,6 +98,8 @@ pub trait Sees {
     /// The asks the one client is making now, with nothing heard of them yet, in the order sent: what `sent` holds past
     /// `heard`.
     fn asking(&self) -> &[Heard];
+    /// Each try at a node's front so far, in the order begun: the HTTP request its caller sent and the answer it was shown.
+    fn tried(&self) -> &[Tried];
     /// The app a bundle of this hash is, as the storm loaded it.
     fn app_of(&self, bundle: &str) -> Option<&App>;
     /// The app this actor is one of, as the storm loaded it at its app's place.
@@ -171,6 +173,24 @@ pub struct Heard {
     /// The try of that caller's request it was asked for, each try an HTTP request at a node's front, by the front's
     /// count of them, or none.
     pub front_try: Option<u64>,
+}
+
+/// One try at a node's front, each an HTTP request, as its caller sees it: the request it sent, as it sent it, its
+/// credential and every header among it, and the answer it was shown, if one came. Its asks are those whose
+/// `Heard::front_try` is its `try_of`.
+#[derive(Clone, Debug)]
+pub struct Tried {
+    /// The caller it is a try of (`Heard::front_request`), and which try of the run's it is (`Heard::front_try`).
+    pub caller: u64,
+    pub try_of: u64,
+    /// The node whose front it went to.
+    pub node: u64,
+    pub request: temper_api::ApiRequest,
+    /// The answer its caller was shown: `None` while it goes on, or once its node's life ended under it with none.
+    pub answer: Option<temper_api::ApiAnswer>,
+    /// When it began, and when it ended, on the run's clock.
+    pub began_ms: u64,
+    pub ended_ms: Option<u64>,
 }
 
 /// Each ask the one client has finished, in the order their ends were heard, each as it was when it finished: rows are
@@ -302,6 +322,7 @@ pub struct Observed<'a> {
     actors: &'a [String],
     apps: &'a Loaded,
     served: &'a ServedAt,
+    tried: &'a [Tried],
 }
 
 impl<'a> Observed<'a> {
@@ -319,7 +340,14 @@ impl<'a> Observed<'a> {
             actors,
             apps,
             served,
+            tried: &[],
         }
+    }
+
+    /// The same, seeing these tries at the nodes' fronts.
+    #[must_use]
+    pub const fn trying(self, tried: &'a [Tried]) -> Self {
+        Self { tried, ..self }
     }
 
     /// The run's clock.
@@ -557,6 +585,9 @@ impl Sees for Observed<'_> {
     fn asking(&self) -> &[Heard] {
         self.asking
     }
+    fn tried(&self) -> &[Tried] {
+        self.tried
+    }
     fn app_of(&self, bundle: &str) -> Option<&App> {
         Observed::app_of(self, bundle)
     }
@@ -635,6 +666,7 @@ pub struct Snapshot {
     actors: Vec<String>,
     heard: HeardLog,
     asking: Vec<Heard>,
+    tried: Vec<Tried>,
     apps: Vec<(String, App)>,
     served: Vec<(String, String)>,
     /// Each actor it can name whose change files the bucket holds some of.
@@ -736,6 +768,7 @@ impl Snapshot {
             actors: seen.actors().to_vec(),
             heard: seen.heard.clone(),
             asking: seen.asking.to_vec(),
+            tried: seen.tried.to_vec(),
             apps: seen.apps.to_vec(),
             served: seen.served.to_vec(),
             objects: Sees::store_objects(seen),
@@ -801,6 +834,9 @@ impl Sees for Snapshot {
     }
     fn asking(&self) -> &[Heard] {
         &self.asking
+    }
+    fn tried(&self) -> &[Tried] {
+        &self.tried
     }
     fn app_of(&self, bundle: &str) -> Option<&App> {
         app_of(&self.apps, bundle)

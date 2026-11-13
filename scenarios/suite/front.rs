@@ -34,7 +34,7 @@ use temper_kernel::status::{ActorReport, AppServed, KernelCommit, NodeReport};
 use temper_sim::{ASK_HEAR_ITS_END_MS, ASK_WITHIN_MS, Event, Failure, NodeVault, Schedule, Sim};
 
 use super::apps;
-use super::invariant::Heard;
+use super::invariant::{Heard, Tried};
 use super::storm::Judge;
 use crate::client::{self, Ask, Asks, To, Tries, Turn, Way};
 
@@ -116,6 +116,7 @@ impl Front {
             moves: moves.map(|actor| (actor.to_owned(), to)),
             shell: None,
             reads_a_status_at: None,
+            tried: None,
         })
     }
 
@@ -130,6 +131,7 @@ impl Front {
             moves: moves.map(|actor| (actor.to_owned(), To::Prefer(node))),
             shell: None,
             reads_a_status_at: None,
+            tried: None,
         })
     }
 
@@ -197,7 +199,7 @@ impl Front {
                     0
                 };
                 let mut calling = waiting.remove(next);
-                let (moved, ended) = self.turn(&mut calling, &world);
+                let (moved, ended) = self.turn(&mut calling, &world, &mut judge.tried);
                 went_on = went_on || moved;
                 match ended {
                     Some(answer) => over.push(Over {
@@ -343,7 +345,13 @@ impl Front {
 
     /// One caller goes on as far as it can without the run moving: whether it did anything, and its last try's answer
     /// if it is over.
-    fn turn(&mut self, calling: &mut Calling, world: &temper_sim::World<'_>) -> (bool, Option<Option<ApiAnswer>>) {
+    /// Each try it begins, and the answer each was shown, goes in `tried`, as its caller sees it.
+    fn turn(
+        &mut self,
+        calling: &mut Calling,
+        world: &temper_sim::World<'_>,
+        tried: &mut Vec<Tried>,
+    ) -> (bool, Option<Option<ApiAnswer>>) {
         let mut context = Context::from_waker(Waker::noop());
         let mut moved = false;
         loop {
@@ -357,6 +365,9 @@ impl Front {
                     calling.shell = None;
                     calling.reads_a_status_at = None;
                     moved = true;
+                    if let Some(one) = calling.tried.take().and_then(|at| tried.get_mut(at)) {
+                        one.ended_ms = Some(world.elapsed_ms());
+                    }
                     match calling.tries.as_mut() {
                         Some(tries) => tries.heard_nothing(world.elapsed_ms()),
                         None => return (true, Some(None)),
@@ -366,6 +377,10 @@ impl Front {
                 calling.shell = None;
                 calling.reads_a_status_at = None;
                 moved = true;
+                if let Some(one) = calling.tried.take().and_then(|at| tried.get_mut(at)) {
+                    one.answer = Some(answer.clone());
+                    one.ended_ms = Some(world.elapsed_ms());
+                }
                 match calling.tries.as_mut() {
                     Some(tries) => tries.heard(answer.clone(), unavailable(&answer), world.elapsed_ms()),
                     None => return (true, Some(Some(answer))),
@@ -397,6 +412,16 @@ impl Front {
                 claims: Rc::clone(&self.claims),
             };
             let request = (calling.request)(world.elapsed_ms());
+            calling.tried = Some(tried.len());
+            tried.push(Tried {
+                caller: calling.id,
+                try_of: self.tries_begun,
+                node,
+                request: request.clone(),
+                answer: None,
+                began_ms: world.elapsed_ms(),
+                ended_ms: None,
+            });
             let reads_a_status = matches!(
                 route_of(&request.method, &request.path),
                 Some(Route::Status { .. } | Route::AppStatus { .. })
@@ -440,6 +465,8 @@ struct Calling {
     shell: Option<Pin<Box<dyn Future<Output = ApiAnswer>>>>,
     /// The node its try's shell reads a status at, while it goes on.
     reads_a_status_at: Option<u64>,
+    /// Where its try going on is in the judge's record of the tries (`Judge::tried`).
+    tried: Option<usize>,
 }
 
 /// What the shells in flight ask of their nodes, shared between each shell (`OnNode`), the front that sends their asks

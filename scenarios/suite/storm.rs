@@ -289,6 +289,8 @@ pub struct Judge {
     /// What each node heard in the transitions since the front last took them that may move a status, for the front to
     /// take once a transition is over (`settle`), as a held status wait hears it.
     moves: Vec<(u64, temper_api::StatusMoved)>,
+    /// Each try at a node's front, as its caller sees it (front.rs).
+    pub tried: Vec<invariant::Tried>,
 }
 
 impl Judge {
@@ -389,7 +391,8 @@ impl Scenario for Judge {
             (&self.heard, &self.asking),
             &self.actors,
             (&self.apps, &self.served),
-        );
+        )
+        .trying(&self.tried);
         for invariant in &self.invariants {
             let covers = invariant.covers().join(", ");
             invariant
@@ -773,6 +776,7 @@ impl Run {
             listened: None,
             watch: None,
             moves: vec![],
+            tried: vec![],
         };
         let mut sim = Sim::<PlatformMachine>::start(seed, options, &mut judge)
             .map_err(|failure| Ending::failed(failure.trace, failure.message))?;
@@ -2282,7 +2286,8 @@ impl Run {
             (&judge.heard, &judge.asking),
             &judge.actors,
             (&judge.apps, &judge.served),
-        );
+        )
+        .trying(&judge.tried);
         // Each actor a client asked of, as the bucket's files rebuild it, for the audit's look after the quiet phase.
         let rebuilt = judge
             .actors
