@@ -345,11 +345,11 @@ impl Judge {
 }
 
 impl Scenario for Judge {
-    /// An end of an ask the client is making, by its actor and what it was asked, at the node it came back to: of those
-    /// still waiting, the earliest sent from that node, or else the earliest sent, since a node lost meanwhile sends from
-    /// another; or, where every one has an end this transition, the last of them, whose end this replaces. Several
-    /// shells can ask one actor the same bytes at once (a control actor's grants, say), each from its own node, and each
-    /// hears its own node's answer.
+    /// An end of an ask the client is making, by its actor and what it was asked, at the node it came back to: of
+    /// those still waiting, the earliest sent from that node, or else the earliest sent, since a node lost meanwhile
+    /// sends from another; or, where every one has an end this transition, the last of them, whose end this replaces.
+    /// Several shells can ask one actor the same bytes at once (a control actor's grants, say), each from its own node,
+    /// and each hears its own node's answer.
     fn heard(&mut self, event: &Event, world: &World<'_>) -> Result<(), String> {
         if let Some(moved) = front::moved_by(event) {
             self.moves.push(moved);
