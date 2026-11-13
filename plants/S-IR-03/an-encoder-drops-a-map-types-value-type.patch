@@ -1,5 +1,5 @@
 check: 47-ir-encoding-proof
-line: TO-BE-SET
+line: crate/encoding/values.rs:1364:12
 by: plantwriter
 why: S-IR-03's planted defect, the encoder drops one field of one IR kind: a map type is written with its key type and not its value type, so decoding gives back a different type, or none, and a map of text to numbers and one of text to text share one form; the Verus proof of the encoding must fail.
 
