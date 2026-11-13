@@ -144,6 +144,10 @@ pub enum ControlRequest {
     },
     /// What the pointer names now.
     Pointer,
+    /// What the node holding this control actor has adopted of the app's pointer, as its board holds it: the pointer it
+    /// adopted, or none deployed (position zero) if it has adopted none. Like every request of a control actor, it tells
+    /// that node of a position it has not adopted, so it adopts it on a later turn.
+    Adopted,
     /// Each grant this log holds, for a node to decide under (S-POLICY-04) and for who reads an app's whole sheet
     /// (S-POLICY-08). It writes nothing.
     Grants,
@@ -224,6 +228,7 @@ impl ControlRequest {
         matches!(
             self,
             Self::Pointer
+                | Self::Adopted
                 | Self::Grants
                 | Self::AdmissionOf { .. }
                 | Self::AnswerOf { .. }
@@ -265,6 +270,7 @@ impl ControlRequest {
             Self::EndAdmission { .. }
             | Self::AskDecision { .. }
             | Self::Pointer
+            | Self::Adopted
             | Self::Grants
             | Self::AdmissionOf { .. }
             | Self::AnswerOf { .. }
@@ -324,6 +330,7 @@ impl ControlRequest {
                 write_u64(*deploy, &mut out);
             }
             Self::Pointer => out.push(b'n'),
+            Self::Adopted => out.push(b'b'),
             Self::Grants => out.push(b'h'),
             Self::RecordMaker { maker, principal, key } => {
                 out.push(b'o');
@@ -423,6 +430,7 @@ impl ControlRequest {
                 deploy: reader.number()?,
             },
             b'n' => Self::Pointer,
+            b'b' => Self::Adopted,
             b'h' => Self::Grants,
             b'o' => Self::RecordMaker {
                 maker: user(&mut reader)?,
@@ -1948,6 +1956,7 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
                 principal,
             } => self.ask_decision(position, asked, record, principal, txn),
             ControlRequest::Pointer
+            | ControlRequest::Adopted
             | ControlRequest::Grants
             | ControlRequest::AdmissionOf { .. }
             | ControlRequest::AnswerOf { .. }
@@ -1971,6 +1980,7 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
             ),
             ControlRequest::AnswerOf { deploy } => Ok(self.answer_of(*deploy, txn)),
             ControlRequest::Pointer => Ok(self.pointer(txn)),
+            ControlRequest::Adopted => Ok(adopted_here(txn)),
             ControlRequest::Grants => Ok(ControlReply::Grants {
                 position: self.log.next_position,
                 grants: Held::of(&self.log.commits).live(),
@@ -2041,6 +2051,21 @@ fn adopted_position(txn: &impl OnNode) -> Option<u64> {
         return None;
     };
     Some(position)
+}
+
+/// What this node has adopted of its app's pointer, as the reply that named it, or none deployed if it has adopted none.
+fn adopted_here(txn: &impl OnNode) -> ControlReply {
+    let row = txn.on_node(NodeRow::Pointer);
+    match row.as_deref().map(serving_of_row) {
+        Some(Ok(serving)) => ControlReply::Pointer {
+            bundle: serving.bundle,
+            position: serving.control_position,
+        },
+        Some(Err(_)) | None => ControlReply::Pointer {
+            bundle: String::new(),
+            position: 0,
+        },
+    }
 }
 
 /// What a row of a node's board says the pointer names, as the reply that named it.
