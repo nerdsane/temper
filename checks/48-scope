@@ -493,8 +493,10 @@ const CLUSTER_FNS: [(&str, &str); 5] = [
         ". and_then ( tenant_in ) . filter ( | _ | names ) . map ( mint_claimed_tenant ) } ) }",
     )),
 ];
-/// What says which ask's answer a node keeps for its life, each fn whole in its file (the review of 8e32dc21a, M2, and
-/// its second and third passes): the door's first ask says so by its stage, which only `CallerDoor::begin` gives it,
+/// What says which ask a node answers from the cluster's claims it kept, each fn whole in its file (the review of
+/// 8e32dc21a, M2, and its second and third passes). What it keeps for its life `keeps` reads from the ask itself, an
+/// ask of `ResolveIssuer`, whatever these say (the fourth pass, option (a)); these hold which asks are answered from
+/// it, so a node's answers stay its kept claim's, under the window and the node's life: the door's first ask says so by its stage, which only `CallerDoor::begin` gives it,
 /// with the cluster's log and its one `ResolveIssuer` body (`WHOSE_STAGE_NAMED`); the shell's ask says so by the door's,
 /// which only `go_on_from` hands it, with the door's own log and body (`THE_DOORS_ASK`, `DOORS_ASK_NAMED`); the shell
 /// hands that on as it asks and as it hears, its one caller of each (`CLAIM_ASK_CALLERS`); and serve's shell hands it to
@@ -1941,7 +1943,7 @@ fn the_claim_ask_held(sources: &[Source], on_the_api: &BTreeSet<String>) -> Vec<
     for (file, header, whole) in CLAIM_ASK_FNS {
         let name = whole.split(' ').skip_while(|word| *word != "fn").nth(1).unwrap_or("asks_whose_issuer");
         let Some(source) = sources.iter().find(|source| source.file == file) else {
-            broken.push(format!("{file}: it is gone, and its fn {name} says which ask's answer a node keeps for its life"));
+            broken.push(format!("{file}: it is gone, and its fn {name} says which ask a node answers from its kept claims"));
             continue;
         };
         let found: Vec<String> = functions(&source.tokens)
@@ -1951,8 +1953,8 @@ fn the_claim_ask_held(sources: &[Source], on_the_api: &BTreeSet<String>) -> Vec<
             .collect();
         if found != [whole.to_string()] {
             broken.push(format!(
-                "{file}: fn {name} in `impl {header}` says which ask's answer a node keeps for its life, so \
-                 CLAIM_ASK_FNS holds it whole, once, and here it is written {found:?}"
+                "{file}: fn {name} in `impl {header}` says which ask a node answers from the cluster's claims it kept, \
+                 so CLAIM_ASK_FNS holds it whole, once, and here it is written {found:?}"
             ));
         }
     }
@@ -2006,7 +2008,7 @@ fn the_claim_ask_held(sources: &[Source], on_the_api: &BTreeSet<String>) -> Vec<
         if held != times {
             broken.push(format!(
                 "{file}: {what} is named {held} times, and {times} may be: only the fns CLAIM_ASK_FNS holds, and the \
-                 door's one making of its first ask, reach what says which ask's answer a node keeps for its life. A \
+                 door's one making of its first ask, reach what says which ask a node answers from the claims it kept. A \
                  change that only moves or renames one of those keeps the count; one that adds a place must say which \
                  and why, in CLAIMS_REACHED_IN_SERVE or WHOSE_STAGE_NAMED and in CLAIM_ASK_FNS, under a rule-11 review"
             ));
@@ -2827,6 +2829,16 @@ fn found_claims_tried(say: &mut dyn FnMut(String)) -> Result<(), String> {
     kept.heard(&first.log, &first.body, &claimed, false, 0);
     if kept.reply_to(&first.log, &first.body, true, ever).is_some() {
         say("a node keeps the cluster log's claim heard for an ask that is not the door's first".to_string());
+    }
+    // And heard as the door's first ask for a body that asks no ResolveIssuer, it keeps nothing either: what a node
+    // keeps for its life the kernel reads from the ask itself, whatever its caller says the ask is (the review's fourth
+    // pass, option (a)).
+    let not_whose = platform_read(PlatformAction::ReadBinding, Vec::new()).ok_or("a read that won't encode")?;
+    let mut kept = NodeClaims::default();
+    kept.heard(&first.log, &not_whose, &claimed, true, 0);
+    if kept.reply_to(&first.log, &not_whose, true, ever).is_some() {
+        let what = "the cluster log's claim heard for an ask of no ResolveIssuer that its caller says is the claim ask";
+        say(format!("a node keeps {what}"));
     }
     let mut kept = NodeClaims::default();
     kept.heard(&first.log, &first.body, &claimed, whose, 0);
