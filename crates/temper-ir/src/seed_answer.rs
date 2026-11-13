@@ -211,9 +211,9 @@ impl SeedAnswer {
         }
         let seeds: Vec<u64> = self.runs.iter().map(|run| run.seed).collect();
         let set = seed_set();
-        let ran = u64::try_from(seeds.len()).unwrap_or(u64::MAX);
-        let most = SEEDS_AT_ADMISSION.value().0.saturating_add(SEEDS_PAST_THE_SET.value().0);
-        if ran < SEEDS_AT_ADMISSION.value().0 || ran > most || seeds != (1..=ran).collect::<Vec<u64>>() {
+        let (ran, least) = (u64::try_from(seeds.len()).unwrap_or(u64::MAX), SEEDS_AT_ADMISSION.value().0);
+        let in_turn = seeds == (1..=ran).collect::<Vec<u64>>();
+        if !in_turn || ran < least || ran > least.saturating_add(SEEDS_PAST_THE_SET.value().0) {
             return Some(SeedStepError::OtherSeeds { ran: seeds, set });
         }
         if let Some(run) = self.runs.iter().find(|run| run.failed.is_some()) {
