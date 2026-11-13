@@ -32,6 +32,11 @@
 # - the seed program alone, on lamp.qnt: the same lines on a second run, and one seed run alone gives that seed's line,
 #   as anyone replaying a run gets.
 #
+# Not checked here: a set that misses a kind of fault and the seeds past it that admission then runs (decision 202).
+# The code is there, but no small app found misses a fault kind in seeds 1 to 8: of about 20 shapes tried, each reached
+# every kind by seed 8 (kernel-names' trials of 13 November). The path is shown on one app outside the
+# repo, and docs/WHAT-IS-BUILT.md names the gap.
+#
 # Exit 1 means one of those did not hold, and exit 2 means this could not run.
 # It is a script, not agents using a live v2 as users, which is what SPEC's route for S-VERIFY-10, qa, is, so it
 # can't meet that row.
@@ -93,6 +98,8 @@ esac
 grep -q "^bound vacuity: each of 0 rules reads what some move writes, and each of 4 actions is enabled" <<<"$said" ||
     fail "lamp.qnt's basis does not say every action is enabled"
 grep -qE "^bound vacuity: the actions of Lamp: .*bounds: " <<<"$said" || fail "lamp.qnt's basis does not print the search's bounds"
+# A set that reaches every kind of fault runs exactly its eight seeds, with none past it (decision 202).
+grep -qE "^bound seeds: (seed (9|1[0-9]) |seeds 9 to )" <<<"$said" && fail "lamp.qnt ran seeds past the set, though its eight reached every kind of fault"
 for seed in 1 2 3 4 5 6 7 8; do
     # Each seed's line names the module calls its nodes' module hosts ran, by their own count: none, for an app with none;
     # and the takeovers that seed reached, so a seed that reached none says so.
