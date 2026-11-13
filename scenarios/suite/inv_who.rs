@@ -242,7 +242,10 @@ impl Invariant for MovesRecordTheirCaller {
                 counts.kept,
             ),
             ("moves a shell asked held to whom its try verified", counts.asks),
-            ("moves a shell asked held to a kept answer within the window", counts.asks_kept),
+            (
+                "moves a shell asked held to a kept answer within the window",
+                counts.asks_kept,
+            ),
             ("persons told who they are", counts.told),
             ("follow-ons held to their cause", counts.follow_ons),
             ("moves the kernel made on its own", counts.kernel),
@@ -606,7 +609,8 @@ impl WhoSoFar {
             .map_or(&[][..], Vec::as_slice);
         let (mut ended_at, mut kept) = (0_u64, None);
         for answer in answers {
-            let (LogAnswer::Found { when, .. } | LogAnswer::Refused { when, .. } | LogAnswer::Ended { when, .. }) = answer;
+            let (LogAnswer::Found { when, .. } | LogAnswer::Refused { when, .. } | LogAnswer::Ended { when, .. }) =
+                answer;
             if when.1 >= decided_in {
                 break;
             }
