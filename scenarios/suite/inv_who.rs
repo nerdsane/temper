@@ -230,31 +230,40 @@ impl Invariant for MovesRecordTheirCaller {
         self.look(seen)?;
         self.unread.none_left().map_err(|what| self.broken(what))
     }
+    fn judged(&self) -> Vec<(&'static str, u64)> {
+        let Ok(kept) = self.kept.try_borrow() else {
+            return vec![];
+        };
+        let counts = kept.counts;
+        vec![
+            ("requests held to the caller their try verified", counts.verified),
+            (
+                "requests held to an answer their try's node kept within decision 200's window",
+                counts.kept,
+            ),
+            ("moves a shell asked held to whom its try verified", counts.asks),
+            ("moves a shell asked held to a kept answer within the window", counts.asks_kept),
+            ("persons told who they are", counts.told),
+            ("follow-ons held to their cause", counts.follow_ons),
+            ("moves the kernel made on its own", counts.kernel),
+        ]
+    }
     fn counted(&self) -> Option<String> {
         let Ok(kept) = self.kept.try_borrow() else {
             return Some(format!("{}: {}", self.name(), in_use()));
         };
         let WhoCounts {
             requests,
-            verified,
-            kept: kept_answers,
             unverified,
             elsewhere,
-            told,
-            asks,
-            asks_kept,
             asks_unverified,
-            follow_ons,
-            kernel,
+            ..
         } = kept.counts;
         Some(format!(
-            "a_move_records_its_caller judged {requests} request(s) as each node serves them ({verified} held to the \
-             caller their try verified, {kept_answers} to an answer their try's node kept within decision 200's window, \
-             {unverified} of an app's records whose caller's verification it could not see, {elsewhere} of a control \
-             actor or platform log held to their kind alone), {asks} move(s) a shell asked held to whom its try \
-             verified ({asks_kept} to a kept answer within the window, {asks_unverified} it could not see so), {told} person(s) told \
-             who they are, {follow_ons} follow-on(s) held to their cause ({} whose cause no log it read held), and \
-             {kernel} move(s) the kernel made on its own",
+            "of {requests} request(s) as each node serves them, {unverified} of an app's records whose caller's \
+             verifying it could not see and {elsewhere} of a control actor or platform log held to their kind alone; \
+             {asks_unverified} move(s) a shell asked whose verifying it could not see; {} follow-on(s) whose cause no \
+             log it read held",
             kept.waiting.len()
         ))
     }

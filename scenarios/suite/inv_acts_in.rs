@@ -145,23 +145,28 @@ impl Invariant for ActsInItsTenant {
             None => Ok(()),
         }
     }
+    fn judged(&self) -> Vec<(&'static str, u64)> {
+        let Ok(kept) = self.kept.try_borrow() else {
+            return vec![];
+        };
+        let counts = kept.counts;
+        vec![
+            ("asks of a tenant's caller's tries", counts.asks),
+            ("tries of a tenant's caller ended", counts.tenants),
+            ("tries naming another tenant", counts.naming_another),
+            ("bindings done", counts.bindings),
+        ]
+    }
     fn counted(&self) -> Option<String> {
         let Ok(kept) = self.kept.try_borrow() else {
             return Some(format!("{}: {}", self.name(), in_use()));
         };
         let ActsCounts {
-            asks,
-            tenants,
-            naming_another,
-            bindings,
-            platform,
-            anonymous,
+            platform, anonymous, ..
         } = kept.counts;
         Some(format!(
-            "a_caller_acts_in_its_issuers_tenant judged {asks} ask(s) of {tenants} try(ies) of a tenant's caller \
-             ({naming_another} of them naming another tenant) and {bindings} binding(s) done; {platform} of the \
-             platform's and {anonymous} with no credential it doesn't judge; {} try(ies) and {} ask(s) whose \
-             credential's pair no answer resolved",
+            "{platform} try(ies) of the platform's and {anonymous} with no credential it doesn't judge; {} try(ies) and \
+             {} ask(s) whose credential's pair no answer resolved",
             kept.unresolved.len(),
             kept.asks_waiting.len()
         ))
