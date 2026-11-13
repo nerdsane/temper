@@ -222,7 +222,7 @@ impl Hearing {
 
     /// What the state of the app under this prefix is held to: what no node says isn't said of it.
     fn hold_state(&mut self, prefix: &str, reports: &[NodeReport], world: &SimWorld<'_>) -> Result<(), String> {
-        let reading = reading_of(prefix, reports);
+        let reading = reading_of(prefix, reports, None);
         self.seen.insert(reading.state.word());
         let control = format!("{prefix}{CONTROL_ACTOR}");
         let nodes = world.nodes();
