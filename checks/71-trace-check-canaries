@@ -1,17 +1,22 @@
 #!/usr/bin/env bash
 # The program taking a step the protocol forbids must fail the run through the trace check, and the
-# trace check going soft must fail its own scenarios. C-11's route is proven, and this proves nothing,
-# so this cannot meet C-11's row. It shows that the trace check is awake and has no soft spot:
+# trace check going soft must fail a check. C-11's route is proven, and this proves nothing, so this
+# cannot meet C-11's row. It shows that what it runs is awake:
 #
 # - Each patch in guard-canaries/trace-check/ goes into a worktree of HEAD kept for this, and the check
 #   its header names must fail, saying what its header says. A patch with no `check:` or no `must-say:`
 #   line, one that does not apply or one that does not build has shown nothing, and fails this. Patches
 #   run side by side in slots, each with a worktree and a build of its own. They stay at one path
 #   between runs, so that a patch rebuilds only what it and the last one touched.
-# - Every guard in protocol.rs is switched off in turn, in one build, and planted_step_fails_the_run
-#   must then fail. A guard added later is in this sweep with nothing to write.
-# - Every fact the recording brings is taken away in turn, in the same build, and a scenario must then
-#   fail. So no rule rests on a fact that may stop arriving.
+#
+# What this no longer shows (decision 204 (a)): the trace check's own four scenarios ran a sample actor
+# machine in place of the machine temper-serve runs, so they went with the old scenarios, and with them
+# the guard sweep (each guard in protocol.rs switched off in turn must fail planted_step_fails_the_run),
+# the fact sweep (each fact the recording brings taken away in turn must fail a scenario), and the 50
+# canaries whose check was one of those scenarios or a host conformance scenario. The trace check still
+# judges every step of every run, the storm's included, but nothing now shows that each of its guards
+# can fail, or that each fact it judges arrives. The two canaries left are 72's, on the copy's walk
+# against the log model.
 # covers = ["C-11"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
@@ -114,50 +119,4 @@ export -f miss header reset scenario_says try_patch
 printf '%s\0' "$PWD"/guard-canaries/trace-check/*.patch |
     xargs -0 -n 1 -P "$slots" --process-slot-var=SLOT bash -euo pipefail -c 'try_patch "$1"' _ || missed=1
 
-work="$state/trace-canary-worktree-0"
-export CARGO_TARGET_DIR="$state/trace-canary-target-0"
-binary="$CARGO_TARGET_DIR/debug/temper-scenarios"
-reset
-git -C "$work" apply --whitespace=nowarn "$PWD/guard-canaries/trace-check/switches/guards-and-facts.switches"
-(cd "$work" && cargo build -q --locked -p temper-scenarios)
-protocol="$work/crates/temper-sim/src/protocol.rs"
-
-guard_off() {
-    local line="$1" said
-    code=0
-    said="$(env -i TRACE_GUARD_OFF="$line" "$binary" --run planted_step_fails_the_run --seed 0 2>&1)" || code=$?
-    if [ "$code" -ne 1 ]; then
-        echo "the guard at line $line of protocol.rs: MISSED: planted_step_fails_the_run exited $code with it off"
-        sed -n "${line}p;$((line + 1))p" "$protocol" | cut -c1-200
-        return 1
-    fi
-}
-guards="$(grep -nE '\b(when|refuse)!\(' "$protocol" | cut -d: -f1)"
-if [ "$(wc -w <<<"$guards")" -lt 40 ]; then
-    miss "the guard sweep" "it found only $(wc -w <<<"$guards") guards in protocol.rs"
-fi
-export binary protocol
-export -f guard_off
-printf '%s\n' $guards | xargs -P "$(nproc)" -I{} bash -uo pipefail -c 'guard_off "$1"' _ {} || missed=1
-echo "guards switched off in turn: $(wc -w <<<"$guards")"
-
-# A fact that a step brings by what it is. The two heard inside a rule have no step of their own to take away.
-facts="$(sed -n '/pub const FACTS_OF_THE_LOAD/,/^];/p;/pub const FACTS_OF_THE_SCRIPT/,/^];/p' "$protocol" |
-    sed -n 's/^    "\(.*\)",$/\1/p' | grep -vE '^(Stage/with sends|StoreReceive/after its epoch moved on)$')"
-if [ "$(wc -l <<<"$facts")" -lt 25 ]; then
-    miss "the fact sweep" "it found only $(wc -l <<<"$facts") facts in protocol.rs"
-fi
-fact_off() {
-    local fact="$1" scenario
-    for scenario in every_protocol_step_is_judged rare_steps_are_judged; do
-        if ! env -i TRACE_FACT_OFF="$fact" "$binary" --run "$scenario" --seed 0 >/dev/null 2>&1; then
-            return 0
-        fi
-    done
-    echo "the fact $fact: MISSED: with it gone, every scenario passes"
-    return 1
-}
-export -f fact_off
-xargs -d '\n' -P "$(nproc)" -I{} bash -uo pipefail -c 'fact_off "$1"' _ {} <<<"$facts" || missed=1
-echo "facts taken away in turn: $(wc -l <<<"$facts")"
 exit "$missed"
