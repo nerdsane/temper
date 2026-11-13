@@ -429,6 +429,30 @@ const SAMPLE_FOLDERS: &[&str] = &[
     "crates/temper-scenarios/src/sample.rs",
     "crates/temper-sim/src/assertions/report.rs",
 ];
+/// What each of the suite's judges may reach past its package's row, file by file from the workspace root, and no other
+/// file (v2's own patch, decision 188): an invariant holds a run to the truth the runtime and the vault record, read
+/// with their own types (decision 189's independent audit), so these three files may name exactly these paths.
+const JUDGE_REACH: &[(&str, &[&str])] = &[
+    (
+        "scenarios/suite/invariant.rs",
+        &[
+            "temperd_dst::HandlerPanic",
+            "temperd_dst::ReadFailed",
+            "temperd_storage::failure::Failure",
+            "temperd_storage::failure::FailureKind",
+        ],
+    ),
+    ("scenarios/suite/inv_no_panic.rs", &["temperd_dst::HandlerPanic"]),
+    (
+        "scenarios/suite/inv_vault.rs",
+        &[
+            "temper_egress::vault::object_named",
+            "temper_egress::vault::opened",
+            "temper_egress::vault::VaultFailed",
+            "temper_egress::secret::value::Secret",
+        ],
+    ),
+];
 /// The traits only production code implements, and the crate that defines them.
 const SEAM: (&str, &[&str]) = ("temper_kernel", &["ActorMachine", "Txn"]);
 
@@ -585,9 +609,9 @@ fn may_reach_of_the_world() -> Option<&'static [&'static str]> {
     })
 }
 
-/// Whether the code at `span` was written in a sample folder. Where the file really is,
-/// so neither `..` in a `#[path]` nor a symlink can place it there.
-fn in_a_sample_folder(cx: &LateContext<'_>, span: Span) -> bool {
+/// Where the code at `span` was written, from the workspace root. Where the file really is,
+/// so neither `..` in a `#[path]` nor a symlink can place it somewhere else.
+fn written_in(cx: &LateContext<'_>, span: Span) -> Option<std::path::PathBuf> {
     let written_in = cx
         .sess()
         .source_map()
@@ -599,13 +623,30 @@ fn in_a_sample_folder(cx: &LateContext<'_>, span: Span) -> bool {
         None
     };
     let root = env::current_dir().and_then(fs::canonicalize).ok();
-    file.zip(root).is_some_and(|(at, from)| {
-        at.strip_prefix(from).is_ok_and(|inside| {
-            SAMPLE_FOLDERS
-                .iter()
-                .any(|folder| inside.starts_with(folder))
-        })
+    file.zip(root)
+        .and_then(|(at, from)| at.strip_prefix(from).ok().map(std::path::Path::to_path_buf))
+}
+
+/// Whether the code at `span` was written in a sample folder.
+fn in_a_sample_folder(cx: &LateContext<'_>, span: Span) -> bool {
+    written_in(cx, span).is_some_and(|inside| {
+        SAMPLE_FOLDERS
+            .iter()
+            .any(|folder| inside.starts_with(folder))
     })
+}
+
+/// What the code at `span` may reach past its package's row because it was written in one of the suite's judges
+/// ([`JUDGE_REACH`]), and nothing for any other file.
+fn judge_may_reach(cx: &LateContext<'_>, span: Span) -> &'static [&'static str] {
+    written_in(cx, span)
+        .and_then(|inside| {
+            JUDGE_REACH
+                .iter()
+                .find(|(file, _)| inside == std::path::Path::new(file))
+                .map(|(_, paths)| *paths)
+        })
+        .unwrap_or_default()
 }
 
 /// Where a definition really lives, whichever path or re-export named it.
