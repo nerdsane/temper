@@ -6,7 +6,7 @@
 # compare-and-set; an agent is kept out by the kernel's rule alone, which no policy changes (S-DOOR-03); the platform's
 # route and another tenant's person are kept out; a handle no key can have is the route's no_such and no undeclared
 # route; and the value is in no file the run left and no line the node said, in plain text, hex or base64. No fault runs
-# here, and the simulator is where the faults are (scenarios/door/vault). Exit 1 means a promise is broken, and exit 2
+# here, and the simulator is where the faults are (scenarios/suite/inv_vault.rs). Exit 1 means a promise is broken, and exit 2
 # that this could not run.
 # covers = ["S-DOOR-03"]
 # route = "runtime"
