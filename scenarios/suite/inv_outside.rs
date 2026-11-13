@@ -84,16 +84,17 @@
 //! it, breaks the run.
 //!
 //! Each names its SPEC promise on another hand's plant it catches by its name (run/unit-notes/suite-coverage.md), each
-//! by the plant writer, from SPEC's own planted defects, run at storm seed 6 on cbd4663fa (work/inv-outside a299ee9d5
-//! with the plants merged), where seed 6 passes without them and judges one tell's four effects in the quiet phase:
+//! by the plant writer from SPEC's own planted defects (first caught at seed 6 on its cbd4663fa), and run again here
+//! red then green in one run at storm seed 6 on 6e9dcbaff, where seed 6 passes without them (trace 6f6b6293a87416dd)
+//! and judges 28 effects, with 20 attempts and 5 status queries heard:
 //! - plants/S-WORK-07/an-at-most-once-call-is-sent-again-after-a-transient-answer.patch, a transient answer at an
-//!   at-most-once destination tried again: effects_run_after_the_commit broke first, at transition 31911 ("... to
+//!   at-most-once destination tried again: effects_run_after_the_commit broke first, at transition 23083 ("... to
 //!   once, which declares at most once, starts attempt 2");
 //! - plants/S-DOOR-12/an-unknown-is-sent-again-without-its-status-query.patch, the query held due after a transient end
-//!   and not an unknown one: effects_that_may_repeat_say_so broke first, at transition 31611 ("... to queried starts
+//!   and not an unknown one: effects_that_may_repeat_say_so broke first, at transition 22184 ("... to queried starts
 //!   attempt 2 after attempt 1 ended unknown, and no status query of it is journaled before");
 //! - plants/S-DOOR-12/may-repeat-only-when-sent-without-a-key.patch, an effect labelled "may repeat" only when sent with
-//!   no key, which the door never does: effects_that_may_repeat_say_so broke first, at transition 31435 ("... to bare is
+//!   no key, which the door never does: effects_that_may_repeat_say_so broke first, at transition 22087 ("... to bare is
 //!   labelled may repeat false, where its destination honours no keys").
 //!
 //! Its S-WORK-07 claim is partial: it rests on SPEC's at-most-once variant alone. SPEC's retry-past-the-window, fixed
