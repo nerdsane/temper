@@ -189,7 +189,8 @@ impl SeedAnswer {
 
     /// Why this answer refuses the bundle with this hash, or `None` if it admits it: it must be of this bundle and of
     /// every seed of the set, in order, with each passing, and its runs must have reached each kind of fault listed, and
-    /// for an app that makes an outside call, an outside call failing too; and for an app with modules, a module call run.
+    /// for an app that makes an outside call, an outside call failing too; and for an app with modules, a module call run,
+    /// asked before the faults.
     pub fn refusal(&self, bundle: &str, calls_out: bool, has_modules: bool) -> Option<SeedStepError> {
         if self.bundle != bundle {
             return Some(SeedStepError::OtherBundle {
@@ -210,6 +211,11 @@ impl SeedAnswer {
                 why,
             });
         }
+        // A module app whose seeds ran none of its modules, as one whose modules no node loaded, is refused for that
+        // first, before any fault it then never reached.
+        if has_modules && self.runs.iter().all(|run| run.module_calls == 0) {
+            return Some(SeedStepError::NoModuleCall);
+        }
         let calling_out = FAULTS_TO_REACH_CALLING_OUT.iter().filter(|_| calls_out);
         for &(fault, kind) in FAULTS_TO_REACH.iter().chain(calling_out) {
             let reached = self
@@ -220,8 +226,7 @@ impl SeedAnswer {
                 return Some(SeedStepError::FaultNotReached { kind, fault });
             }
         }
-        let no_call = has_modules && self.runs.iter().all(|run| run.module_calls == 0);
-        no_call.then_some(SeedStepError::NoModuleCall)
+        None
     }
 }
 
