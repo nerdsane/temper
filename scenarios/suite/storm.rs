@@ -1968,7 +1968,11 @@ impl Run {
                 } else {
                     let at = self.draw.choose(made.len().saturating_add(1));
                     // A tell's id is its own, `t<asked>`, as its make names it, not a `r<n>`.
-                    let fresh = if set == TELL_SET { format!("t{}", self.asked) } else { record };
+                    let fresh = if set == TELL_SET {
+                        format!("t{}", self.asked)
+                    } else {
+                        record
+                    };
                     let id = match made.get(at) {
                         Some(id) => id.clone(),
                         None => self.one_not_heard_made(place, set).unwrap_or(fresh),
@@ -1996,7 +2000,10 @@ impl Run {
                     .map(|n| format!("r{n}"))
                     .filter(|id| !made.contains(id))
                     .collect();
-                fresh.get(self.draw.choose(fresh.len().max(1))).cloned().unwrap_or(record)
+                fresh
+                    .get(self.draw.choose(fresh.len().max(1)))
+                    .cloned()
+                    .unwrap_or(record)
             }
             None => record,
         };
@@ -2065,7 +2072,11 @@ impl Run {
                 // A tell no caller asked yet, the slot's fresh one, has its targets follow their destinations' scripts as a
                 // first tell's do, so the quiet phase's first tell of it, and any effect it asks, meets the far side's
                 // faults and is not answered at once.
-                if !self.written.iter().any(|(_, (at, of, id))| *at == place && of == TELL_SET && *id == tell) {
+                if !self
+                    .written
+                    .iter()
+                    .any(|(_, (at, of, id))| *at == place && of == TELL_SET && *id == tell)
+                {
                     let path = format!("tell/{tell}");
                     for (at, (_, [a, b, c, d])) in TELLER_DESTINATIONS.into_iter().enumerate() {
                         let address = IpAddr::V4(Ipv4Addr::new(a, b, c, d));
@@ -2087,9 +2098,12 @@ impl Run {
                 } else {
                     let at = self.draw.choose(desks.len().saturating_add(1));
                     let fresh = format!("r{}", self.draw.choose(self.swarm.records.max(1)));
-                    Some(desks.get(at).cloned().unwrap_or_else(|| {
-                        self.one_not_heard_made(relay, DESK_SET).unwrap_or(fresh)
-                    }))
+                    Some(
+                        desks
+                            .get(at)
+                            .cloned()
+                            .unwrap_or_else(|| self.one_not_heard_made(relay, DESK_SET).unwrap_or(fresh)),
+                    )
                 };
                 match desk {
                     None => (relay, DESK_SET, "open_desk", vec![]),
