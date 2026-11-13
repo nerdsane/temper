@@ -1,4 +1,4 @@
-//! What one commit holds of its move, read from every log a node serves, after every step. Two judges, each written
+//! What one commit holds of its move, read from every log a node serves, after every step. Three judges, each written
 //! from its SPEC entry's words and naming that entry once another hand's plant of it is caught here (run/unit-notes/
 //! suite-coverage.md); until then each names none.
 //!
@@ -48,6 +48,24 @@
 //! id, and a record of each of two types under one id each standing in its own actor; a log whose start compaction
 //! took, and a commit under a bundle the storm did not load.
 //!
+//! [`ARepeatGetsItsFirstReceipt`], written for S-COMMIT-03: "Every write carries an idempotency key ... kept in its
+//! commit record with its action, a digest of its resolved params and its principal ... a repeat that matches all three
+//! returns the first receipt ... the same key with a different action, params or principal is a typed conflict;
+//! duplicates are decided from the dedup index of the log of the actor the write reaches ... a key is scoped to that
+//! actor"; follow-on keys "stored in the commit that creates its work ... never derived again". In each log a look reads,
+//! no key, a caller's or the kernel's, is in two commits; and of the answers the client heard, each receipt (`Applied`
+//! or `Replayed`) under one key on one actor names one position, for one write (its record type, action, record,
+//! principal and input, as its asker sent them), the first receipt's; and the commit a log shows at that position under
+//! that key is that write's, by its action, its principal and the record it writes first. SPEC lets a key apply again
+//! once its 30-day window has passed; no storm runs a day of its clock, so a key twice is broken here with no exception,
+//! which would have to trust the times production stored.
+//!
+//! The storm asks a key again only for the same write (a front's tries, the quiet phase's repeat), so a write asked under
+//! another write's key, which must be a typed conflict, is not drawn yet (B's key-reuse draw, queued); until then this
+//! holds repeats of one write, and the keys of every commit. What it doesn't judge: the params' digest a commit keeps
+//! (the kernel's own, which a judge would have to compute again), a repeat refused where it should have its receipt, a
+//! repeat past If-Match or a pin, and a caller's key that equals a follow-on's.
+//!
 //! Each judges each log from the first row no earlier look judged in it, when its rows begin with the rows judged
 //! before, with what judging those left; any other log is judged again from its first row. A log a look can't read, and
 //! every log of a node whose disk a fault changed where it lay, is kept and read again, never skipped (unread.rs), and
@@ -60,11 +78,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Effect, Sources};
+use temper_ir::kinds::principal::Principal;
 use temper_ir::kinds::record::STAMP_NAMES;
 use temper_ir::values::{Name, OpaqueId, Time, Value};
-use temper_kernel::commit::{CommitRecord, WrittenRecord};
+use temper_kernel::claims::GrantedMove;
+use temper_kernel::commit::{AskedOfASet, CommitKey, CommitRecord, Conditional, MoveReply, MoveRequest, WrittenRecord};
+use temper_sim::Event;
 
-use super::invariant::{Broken, Invariant, Observed, Sees, Snapshot, SpecId};
+use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId};
 use super::unread::Unread;
 
 /// One commit, by its actor and position.
@@ -82,6 +103,8 @@ struct SoFar {
     last_time: Option<Time>,
     /// Each record a commit judged so far wrote, with the time of the first of them that wrote it.
     written: BTreeMap<RecordAt, Time>,
+    /// Each key a commit judged so far holds, with the position of the first that holds it.
+    keys: BTreeMap<CommitKey, u64>,
 }
 
 /// One log's rows as a look read them, each a key and a value, as `temper_kernel::Row` is, spelled out:
@@ -136,6 +159,7 @@ impl LogWalk {
                         .entry((record.record.clone(), record.id.clone()))
                         .or_insert_with(|| commit.commit_time.clone());
                 }
+                so_far.keys.entry(commit.key.clone()).or_insert(commit.position);
             }
             logs.insert((node, actor), (rows, so_far));
         }
@@ -425,6 +449,203 @@ impl RecordsBeginWithTheirFirstMove {
             })
             .map_err(|what| self.broken(what))
     }
+}
+
+/// A key commits once, and every repeat of a write under it gets that write's first receipt (S-COMMIT-03): see the
+/// file's head.
+#[derive(Debug, Default)]
+pub struct ARepeatGetsItsFirstReceipt {
+    walked: LogWalk,
+    judged: RefCell<RepeatsJudged>,
+}
+
+/// A caller's write, as S-COMMIT-03 compares a repeat with it: its action, by its record type and name, the record it
+/// moves, its principal and its input.
+#[derive(Clone, Debug, PartialEq)]
+struct KeyedWrite {
+    set: Name,
+    action: Name,
+    record: OpaqueId,
+    principal: Principal,
+    input: Vec<(String, temper_ir::values::Value)>,
+}
+
+/// A receipt the client heard, by its actor, the key its write was sent under and the position it names.
+type ReceiptAt = (String, String, u64);
+
+/// What `ARepeatGetsItsFirstReceipt` has judged, and what it holds for later looks.
+#[derive(Debug, Default)]
+struct RepeatsJudged {
+    /// How many of the client's finished asks it has read, from the first.
+    heard: usize,
+    /// Each commit whose key was held to no earlier commit of its log.
+    keys: BTreeSet<CommitAt>,
+    /// The first receipt heard under each key on each actor, by the position it names and the write it was for.
+    first: BTreeMap<(String, String), (u64, KeyedWrite)>,
+    /// Each receipt after the first under its key on its actor, held to that first one.
+    repeats: usize,
+    /// Each commit a log a look read holds under a caller's key, by its actor, key and position: what it was the write
+    /// of, its own record (the one it writes first) by its type and id.
+    commits: BTreeMap<ReceiptAt, (Name, Principal, Option<RecordAt>)>,
+    /// Each receipt not yet held to the commit it names, with the write it was for.
+    waiting: BTreeMap<ReceiptAt, KeyedWrite>,
+    /// Each receipt held to the commit it names.
+    matched: BTreeSet<ReceiptAt>,
+}
+
+impl Invariant for ARepeatGetsItsFirstReceipt {
+    fn name(&self) -> &'static str {
+        "a_repeat_gets_its_first_receipt"
+    }
+    fn covers(&self) -> &'static [SpecId] {
+        &[]
+    }
+    fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
+        self.look(seen)
+    }
+    fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
+        self.look(seen)?;
+        self.walked.none_left().map_err(|what| self.broken(what))
+    }
+    fn counted(&self) -> Option<String> {
+        let judged = self.judged.try_borrow().ok()?;
+        Some(format!(
+            "{}: {} commits' keys held to their logs, {} repeats held to their key's first receipt, {} receipts held \
+             to the commit they name, {} receipts whose commit no look read",
+            self.name(),
+            judged.keys.len(),
+            judged.repeats,
+            judged.matched.len(),
+            judged.waiting.len()
+        ))
+    }
+}
+
+impl ARepeatGetsItsFirstReceipt {
+    fn broken(&self, what: String) -> Broken {
+        Broken {
+            invariant: self.name(),
+            what,
+        }
+    }
+
+    fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
+        let mut judged = self.judged.try_borrow_mut().map_err(|_| self.broken(in_use()))?;
+        // Each log: no key in two of its commits, and what each commit under a caller's key was the write of.
+        self.walked
+            .look(seen, |one| {
+                let commit = one.commit;
+                if let Some(earlier) = one.before.keys.get(&commit.key) {
+                    return Err(format!(
+                        "{} on node {}: its log holds the key {:?} at {earlier} and at {}",
+                        one.actor, one.node, commit.key, commit.position
+                    ));
+                }
+                judged.keys.insert((one.actor.to_owned(), commit.position));
+                if let CommitKey::Caller(key) = &commit.key {
+                    let own = commit
+                        .written
+                        .first()
+                        .map(|own| (own.record.clone(), own.id.clone()));
+                    judged
+                        .commits
+                        .entry((one.actor.to_owned(), key.clone(), commit.position))
+                        .or_insert_with(|| (commit.action.clone(), commit.principal.clone(), own));
+                }
+                Ok(())
+            })
+            .map_err(|what| self.broken(what))?;
+        // Each receipt heard since the last look: one position for one write under its key, its first's.
+        let heard = seen.heard();
+        for one in heard.get(judged.heard..).unwrap_or_default() {
+            let Some((position, write, key)) = receipt_of(one) else {
+                continue;
+            };
+            let under = (one.actor.clone(), key.clone());
+            match judged.first.get(&under) {
+                None => {
+                    judged.first.insert(under, (position, write.clone()));
+                }
+                Some((first, written)) if *first == position && *written == write => {
+                    judged.repeats = judged.repeats.saturating_add(1);
+                }
+                Some((first, written)) => {
+                    return Err(self.broken(format!(
+                        "under the key {key:?} on {}, a receipt at {first} for {written:?}, and one at {position} for \
+                         {write:?}",
+                        one.actor
+                    )));
+                }
+            }
+            judged.waiting.insert((one.actor.clone(), key, position), write);
+        }
+        judged.heard = heard.len();
+        // Each receipt whose commit a log has shown: that commit is its write's, by its action, principal and record.
+        let shown: Vec<ReceiptAt> = judged
+            .waiting
+            .keys()
+            .filter(|at| judged.commits.contains_key(*at))
+            .cloned()
+            .collect();
+        for at in shown {
+            let (Some(write), Some((action, principal, own))) = (judged.waiting.remove(&at), judged.commits.get(&at)) else {
+                continue;
+            };
+            let its_own = own
+                .as_ref()
+                .is_none_or(|(set, record)| *set == write.set && *record == write.record);
+            if *action != write.action || *principal != write.principal || !its_own {
+                return Err(self.broken(format!(
+                    "{}: a receipt at {} under the key {:?} for {write:?}, where the commit there under that key is \
+                     {} by {principal:?}, of {own:?}",
+                    at.0,
+                    at.2,
+                    at.1,
+                    action.as_str()
+                )));
+            }
+            judged.matched.insert(at);
+        }
+        Ok(())
+    }
+}
+
+/// The receipt this ask heard, if it asked a caller's write and was told it committed: the position it names, the
+/// write and its key.
+fn receipt_of(heard: &Heard) -> Option<(u64, KeyedWrite, String)> {
+    let asked = request_of(&heard.body)?;
+    let Some(Event::Answered { reply, .. }) = heard.ended.as_ref() else {
+        return None;
+    };
+    let position = match MoveReply::from_bytes(reply).ok()? {
+        MoveReply::Applied { position } | MoveReply::Replayed { position } => position,
+        MoveReply::Refused { .. } | MoveReply::BeforeItsKey { .. } => return None,
+    };
+    let write = KeyedWrite {
+        set: asked.set,
+        action: asked.action,
+        record: asked.record,
+        principal: asked.principal,
+        input: asked.input,
+    };
+    Some((position, write, asked.key))
+}
+
+/// The caller's move this body asks, in each of the kernel's forms for one: as it came, under a condition, with the
+/// grants of its claims, or asked of its record's set.
+fn request_of(body: &[u8]) -> Option<MoveRequest> {
+    if let Ok(asked) = MoveRequest::from_bytes(body) {
+        return Some(asked);
+    }
+    if let Ok(asked) = Conditional::from_bytes(body) {
+        return Some(asked.request);
+    }
+    if let Ok(asked) = GrantedMove::from_bytes(body) {
+        return Some(asked.request);
+    }
+    AskedOfASet::from_bytes(body)
+        .ok()
+        .and_then(|asked| request_of(&asked.asked))
 }
 
 /// The bundle declares a record type of this name.

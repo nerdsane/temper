@@ -166,6 +166,8 @@ pub fn every() -> Vec<Box<dyn Invariant>> {
         Box::new(super::inv_no_gap::NoGap::default()),
         Box::new(super::inv_commit::CommitTimeMovesOnlyForward::default()),
         Box::new(super::inv_commit::RecordsBeginWithTheirFirstMove::default()),
+        Box::new(super::inv_commit::ARepeatGetsItsFirstReceipt::default()),
+        Box::new(super::inv_reads::AReadHoldsItsLogAtItsPosition::default()),
         Box::new(super::inv_holder::OneHolderAtAPosition::default()),
         Box::new(super::inv_timers_messages::EachArmingEndsOnce::default()),
         Box::new(super::inv_timers_messages::MessagesInTheirSendersOrder::default()),
