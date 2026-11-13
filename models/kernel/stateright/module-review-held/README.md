@@ -1,5 +1,7 @@
 # The module-review model, held to what the second plant round found
 
+> The first `module-review`, which this copy began beside, was retired on 13 November (decision 204 (b)): this copy holds all it held. Where this file names `module-review` or `../module-review`, it means that copy as it stood at main `12d937200`.
+
 `module-review-held` is `../module-review` with what the second independent plant round (`../plant-round-2/RESULTS.md`, R-1 to R-3) found that model doesn't read, added as C-11's default puts anything new: in a new model beside it, whose other logic is that model's. `../module-review` is unchanged.
 
 - **R-1, the deadline made necessary.** The reviewer can go for good (`ReviewerGone`, once a run), and after that only the deadline answers an ask, with nothing heard. So `at_rest_every_proposal_has_ended` needs the deadline: without it, an ask to a reviewer that has gone waits for ever. `an_ask_ends_at_its_deadline` is that rule.

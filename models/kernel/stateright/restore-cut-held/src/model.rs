@@ -3,7 +3,7 @@
 //! a time, so they aren't one moment. At any state the store can be lost, and a restore builds a new app from the copies. `restore` here
 //! is what's under test, and `props.rs` asks of each state what a restore then would hold.
 //!
-//! restore-cut-held is `../restore-cut` with what the second plant round (`../plant-round-2/RESULTS-2.md`, RX-1) found: what a copy
+//! restore-cut-held is `restore-cut` with what the second plant round (`../plant-round-2/RESULTS-2.md`, RX-1) found: what a copy
 //! holds was measured only against the copy's own record of itself. Here `observe` keeps, for each actor, how long its log was
 //! when its copy was last taken, from what each step changed in the copies, whatever branch it took.
 

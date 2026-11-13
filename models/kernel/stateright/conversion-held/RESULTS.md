@@ -1,5 +1,7 @@
 # Results of conversion-held
 
+> The first `conversion`, which this copy began beside, was retired on 13 November (decision 204 (b)): this copy holds all it held. Where this file names `conversion` or `../conversion`, it means that copy as it stood at main `12d937200`.
+
 Every run below ran on workspace-temper-v2-2 through `ws-run`, on 10 November 2026 at about 08:14 to 08:18 UTC, at commit `d7be12827` (this model as committed then; only `README.md` and this file have changed in this folder since), with an address-space cap (`ulimit -v 12000000`) on a machine other work was sharing, so the seconds are only a guide. Every search ran to its end; none stopped. No check runs this model yet: its rows for `checks/models-of-the-rest/results.txt`, which would pin each word and state count of both sizes and the races, change a check, so they wait for Sesh's words (`run/LANDING.md` rule 7) on branch `work/models-held-d-cop-pins`.
 
 ## With no plant, at `../conversion`'s sizes

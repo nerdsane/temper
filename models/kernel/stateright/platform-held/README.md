@@ -1,5 +1,7 @@
 # The platform-held model
 
+> The first `platform`, which this copy began beside, was retired on 13 November (decision 204 (b)): this copy has its states with PL-1 to PL-3 added, so it stays in its place and `models/platform-tie` walks it. Where this file names `platform` or `../platform`, it means that copy as it stood at main `12d937200`.
+
 `../platform` with what the second plant round (`../plant-round-2/RESULTS-2.md`, its PL-1 to PL-3) found it doesn't read, beside it as C-11's default puts anything new. `../platform` is unchanged. What's particular to the platform logs: a pair claimed across tenants, a rotation decided after its barrier, ids that never come back, a vault's compare-and-set and a cluster's one first start. That's S-LOG-11, S-AUTH-02, S-TENANT-09, S-DOOR-03 and S-CLUSTER-02. It is small, checked to a stated size, and proves nothing for any size.
 
 `claims` holds what a fence does to a claim's steps, on a registry actor, and platform logs use those steps. Each commit here lands in one step.

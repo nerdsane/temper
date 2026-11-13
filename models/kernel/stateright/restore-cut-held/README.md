@@ -1,5 +1,7 @@
 # The restore-cut-held model
 
+> The first `restore-cut`, which this copy began beside, was retired on 13 November (decision 204 (b)): this copy holds all it held. Where this file names `restore-cut` or `../restore-cut`, it means that copy as it stood at main `12d937200`.
+
 `../restore-cut` with what the second independent plant round (`../plant-round-2/RESULTS-2.md`, `## restore-cut`, RX-1) found, beside it as C-11's default puts anything new. `../restore-cut` is unchanged. What it holds: S-LOG-12's move-back. A restore across an app's actors takes each at the latest it committed by then, moved back as far as needed so that no actor keeps a move resting on what another actor's restored log never sent, granted or reached. It is checked to a stated size and proves nothing for any size.
 
 ## What it is

@@ -1,5 +1,7 @@
 # Results of refusal-counts-held
 
+> The first `refusal-counts`, which this copy began beside, was retired on 13 November (decision 204 (b)): this copy holds all it held. Where this file names `refusal-counts` or `../refusal-counts`, it means that copy as it stood at main `12d937200`.
+
 Every run below ran on workspace-temper-v2-7 through `ws-run`, on 10 November 2026 between 08:17 and 08:37 UTC, at commit `51f771289` (this model as first committed; since then only `README.md` and this file changed), under an address-space cap (`ulimit -v 12000000`; the plants harness's own cap is 10 GB), on a machine other work was sharing, so the seconds are only a guide. A search marked no result stopped at the memory cap and says nothing. No check runs this model yet: its rows for `checks/models-of-the-rest/results.txt`, which would pin each word and state count, change a check, so they wait for Sesh's words (`run/LANDING.md` rule 7) on branch `work/models-held-d-sprt-pins`.
 
 ## With no plant

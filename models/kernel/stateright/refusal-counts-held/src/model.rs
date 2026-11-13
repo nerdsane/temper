@@ -2,7 +2,7 @@
 //! committed. The control actor's holder commits what reached it, at most once a period. A node can crash and lose what it
 //! holds, the holder can be replaced and lose what reached it, and a send can be lost or come twice.
 //!
-//! refusal-counts-held: ../refusal-counts with what the second plant round (../plant-round-2, its RC-1 and RC-2) found it doesn't
+//! refusal-counts-held: refusal-counts with what the second plant round (../plant-round-2, its RC-1 and RC-2) found it doesn't
 //! read. "Once per period and in one commit" is read off the log, against how long it was at the period's start, not off the
 //! holder's own flag; and a period's send is due before the next period ends, so what a crash can lose unsent is only the period
 //! in progress or the one just ended, which a ghost of every send made reads.

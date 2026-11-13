@@ -1,5 +1,7 @@
 # The upload model, held to what the second plant round found, with the sweep chosen
 
+> The first `upload`, which this copy began beside, was retired on 13 November (decision 204 (b)): it modelled the sweep from before decision 164 (f). Where this file names `upload` or `../upload`, it means that copy as it stood at main `12d937200`.
+
 S-READ-08: a file's bytes go first under an unnamed prefix with their upload time, a move names them by hash, the holder moves them to their name as pending work, and a sweep removes what has outlasted the dedup window. `../upload` is this model as it stood when the second independent plant round (`../plant-round-2/RESULTS.md`, 10 November, on `work/plant-round-2` until it lands) found three things it can't read, and while its finding F-1 waited for Sesh. C-11's default keeps that model's logic as it is and puts anything new beside it, so this is a copy with those findings, and with both answers to F-1: Sesh's pause and the sweep that was built. It is checked to a stated size and proves nothing for any size.
 
 ## What it is

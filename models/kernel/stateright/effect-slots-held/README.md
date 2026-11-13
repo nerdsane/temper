@@ -1,5 +1,7 @@
 # The effect-slots model, held to what its plants found
 
+> The first `effect-slots`, which this copy began beside, was retired on 13 November (decision 204 (b)): this copy holds all it held. Where this file names `effect-slots` or `../effect-slots`, it means that copy as it stood at main `12d937200`.
+
 `../effect-slots` with what the second independent plant round (`../plant-round-2/RESULTS-2.md`, its findings ES-1 to ES-4) found that model doesn't read. It stands beside `../effect-slots`, as C-11's default puts anything new: `../effect-slots` is as it was, and its rows in `checks/models-of-the-rest/results.txt` are unchanged. It is checked to a stated size and proves nothing for any size.
 
 What it models is `../effect-slots`'s: one actor holding a parent record and a child, whose effects are asked by commits, begin, may hang, and end, and a crash that leaves a start with no end for a later holder to journal unknown (S-WORK-07). That README says what it answers about `EffectsSoFar` and `calls`' F3, and what it leaves out; all of it holds here. This one says what is new.

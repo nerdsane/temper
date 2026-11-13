@@ -1,5 +1,7 @@
 # The refusal-counts model, held to what its plants found
 
+> The first `refusal-counts`, which this copy began beside, was retired on 13 November (decision 204 (b)): this copy holds all it held. Where this file names `refusal-counts` or `../refusal-counts`, it means that copy as it stood at main `12d937200`.
+
 `../refusal-counts` with what the second independent plant round (`../plant-round-2/RESULTS-2.md`, its findings RC-1 and RC-2) found that model doesn't read. It stands beside `../refusal-counts`, as C-11's default puts anything new: `../refusal-counts` is as it was, and its rows in `checks/models-of-the-rest/results.txt` are unchanged. It is checked to a stated size and proves nothing for any size.
 
 What it models is `../refusal-counts`'s: S-OBSERVE-07, nodes that count what they refused each period, send it once the period ends and keep it until it is committed, and the app's control actor's holder, which commits what reached it once a period, in one commit, each key once; a crash, a replaced holder, a lost and a repeated send. That README says what it leaves out; all of it holds here. This one says what is new.

@@ -4,7 +4,7 @@
 //! owner or an agent can approve a refused proposal, anyone can replay a verdict, and after a verifier change each admitted
 //! bundle is re-admitted in the background. `docs/MODELS.md` said S-VERIFY-08 had no model: this is it.
 //!
-//! `module-review-held` is `../module-review` with what the second plant round found it doesn't read (R-1 to R-3): a reviewer
+//! `module-review-held` is `module-review` with what the second plant round found it doesn't read (R-1 to R-3): a reviewer
 //! that goes for good, after which only the deadline answers; a size where the new verifier's steps refuse what the old passed,
 //! and a re-admission held to them; and a start journaled unknown only once its holder changed. Its other logic is that model's.
 

@@ -1,6 +1,6 @@
 //! What S-OBSERVE-03 promises, read off what the collector holds.
 //!
-//! The last three are telemetry-held's (T-1 to T-3). `no_answer_waited_on_the_collector` is ../telemetry's, kept as it was: its ghost
+//! The last three are telemetry-held's (T-1 to T-3). `no_answer_waited_on_the_collector` is telemetry's, kept as it was: its ghost
 //! was set only by the rule's own branch, which now holds the move back instead, so nothing sets it and
 //! `telemetry_never_holds_a_commit` is what reads the promise.
 

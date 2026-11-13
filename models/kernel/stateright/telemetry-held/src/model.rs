@@ -2,7 +2,7 @@
 //! delivered lives in the node's memory and in the actor's database, written with its next commit, so exporting adds no commit of its own.
 //! Events that haven't gone don't keep an actor loaded: they go the next time it loads, with the same ids.
 //!
-//! telemetry-held: ../telemetry with what the second plant round (../plant-round-2, its T-1 to T-3) found it doesn't read. A move held
+//! telemetry-held: telemetry with what the second plant round (../plant-round-2, its T-1 to T-3) found it doesn't read. A move held
 //! back for telemetry is read through the step, not off a ghost the rule's own branch sets; the log's commits are counted against the
 //! moves made, by a ghost only `Commit` writes; and the collector holds each copy as its id and the record it was made from.
 

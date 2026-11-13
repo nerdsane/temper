@@ -1,5 +1,7 @@
 # The board model, held
 
+> The first `board`, which this copy began beside, was retired on 13 November (decision 204 (b)): it failed two properties at RESTARTS=2 with no plant, and the ties now walk this copy. Where this file names `board` or `../board`, it means that copy as it stood at main `12d937200`.
+
 `../board` with what the second plant round (`../plant-round-2/RESULTS.md`, board's section) found it needs, beside it as C-11's default puts anything new: `../board`'s logic is unchanged. One node's pointer, the row its handlers read on `ctx.board()`, the drain, what older lives of the process may still land, and what a deploy's answer waits for. That is S-VERIFY-02, S-EVOLVE-03 and S-EVOLVE-10 on one node, with S-CLUSTER-02's start and S-CLUSTER-01's one-node form. It is checked to a stated size and proves nothing for any size.
 
 `../board/README.md` says what the model is, step by step, its findings F-1 to F-4, what it leaves out and how the code is tied to it. All of that holds here, but for the three changes below. No tie walks this model yet: `models/board-tie` and `models/board-row-tie` compile `../board`'s source.

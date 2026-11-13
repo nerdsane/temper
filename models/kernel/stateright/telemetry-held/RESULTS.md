@@ -1,5 +1,7 @@
 # Results of telemetry-held
 
+> The first `telemetry`, which this copy began beside, was retired on 13 November (decision 204 (b)): this copy holds all it held. Where this file names `telemetry` or `../telemetry`, it means that copy as it stood at main `12d937200`.
+
 Every run below ran on workspace-temper-v2-7 through `ws-run`, on 10 November 2026 between 08:07 and 08:13 UTC, at commit `f5976f604` (races and plants) and `9a103eea2` (the two searches; this model's files are the same at both), under an address-space cap (`ulimit -v 12000000`), on a machine other work was sharing, so the seconds are only a guide. Every search ran to its end; none stopped. No check runs this model yet: its rows for `checks/models-of-the-rest/results.txt`, which would pin each word and state count, change a check, so they wait for Sesh's words (`run/LANDING.md` rule 7) on branch `work/models-held-d-sprt-pins`.
 
 ## With no plant, at `../telemetry`'s sizes

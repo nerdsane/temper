@@ -1,5 +1,7 @@
 # The telemetry model, held to what its plants found
 
+> The first `telemetry`, which this copy began beside, was retired on 13 November (decision 204 (b)): this copy holds all it held. Where this file names `telemetry` or `../telemetry`, it means that copy as it stood at main `12d937200`.
+
 `../telemetry` with what the second independent plant round (`../plant-round-2/RESULTS-2.md`, its findings T-1 to T-3) found that model doesn't read. It stands beside `../telemetry`, as C-11's default puts anything new: `../telemetry` is as it was, and its rows in `checks/models-of-the-rest/results.txt` are unchanged. It is checked to a stated size and proves nothing for any size.
 
 What it models is `../telemetry`'s: S-OBSERVE-03's export from the log, one actor, its holder and one collector that can go away, a restart and an unload. That README says what it leaves out; all of it holds here. This one says what is new.
