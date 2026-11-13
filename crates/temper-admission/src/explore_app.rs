@@ -607,7 +607,7 @@ struct Part<T> {
     held: Arc<Held<T>>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Held<T> {
     value: T,
     plain: Once<Vec<u8>>,
@@ -617,13 +617,6 @@ struct Held<T> {
     number: Once<u64>,
     /// What it writes as under each renaming asked for, by that renaming's number (`renaming_number`).
     renamed: Shared<Vec<(usize, Vec<u8>)>>,
-}
-
-/// A copy holds the same value, and works out its bytes again, as a part a move changes does (`Part::write`).
-impl<T: Clone> Clone for Held<T> {
-    fn clone(&self) -> Self {
-        Self::around(self.value.clone())
-    }
 }
 
 impl<T> Held<T> {
