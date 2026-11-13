@@ -165,7 +165,9 @@ pub fn seeds_of(
         .collect();
     if let Some(kind) = missed {
         let first = set.saturating_add(1);
-        lines.push(format!("seeds: seeds {first} to {ran} ran past the set, since by seed {set} its runs reached no {kind}"));
+        lines.push(format!(
+            "seeds: seeds {first} to {ran} ran past the set, since by seed {set} its runs reached no {kind}"
+        ));
     }
     lines.extend(
         FAULTS_NOT_RUN

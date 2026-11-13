@@ -6,7 +6,7 @@ module tag_record {
   import temper.* from "./temper"
 
   type TagId = Id
-  type Phase = Made
+  type Phase = | Made
   type Row = { phase: Phase, mark: int }
   type Msg = NoMsgs
   type Ask = NoAsks
