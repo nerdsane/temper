@@ -14,22 +14,23 @@ use temper_ir::kinds::App;
 use temper_ir::kinds::door::{Door, Reach};
 use temper_ir::kinds::policy::{ActionRef, Decision, RecordRef, Statement, What, Who};
 use temper_ir::kinds::principal::CallerKind;
-use temper_ir::seed_answer::SeedRun;
+use temper_ir::seed_answer::{SeedModule, SeedRun};
 use temper_kernel::commit::Serving;
 use temper_kernel::served::{HeldBundle, ServedMachine};
+use temper_wasm::NamedArtefact;
 
 use crate::clients::{Asks, Clients, Shape};
 use crate::outside::Outside;
-use crate::{FaultKind, Options, OutsideWork, Scenario, Sim};
+use crate::{FaultKind, ModulesOfApp, Options, OutsideWork, Scenario, Sim, runtime_name};
 
 /// What the faults' count calls a step of an outside call that failed by the outside world's seed: a name, a
 /// connection or a read, so that the call failed, timed out or came back unknown.
 pub const OUTSIDE_STEP_FAILED: &str = "OutsideStepFailed";
 
-/// The outside world a seed's run reaches, if its app declares a destination: each endpoint's host named to an
-/// address of its own, which answers every request with a plain 200, and the world's own faults from the seed left on.
-/// A destination reached through a connection service is named nowhere, so a call to it fails as one to a name no
-/// resolver knows.
+/// The outside world a seed's run reaches, if its app declares a destination or has a module, whose calls a node's
+/// outside work runs: each endpoint's host named to an address of its own, which answers every request with a plain
+/// 200, and the world's own faults from the seed left on. A destination reached through a connection service is named
+/// nowhere, so a call to it fails as one to a name no resolver knows.
 pub fn outside_of(app: &App, seed: u64) -> Option<OutsideWork> {
     let destinations: Vec<&Reach> = app
         .doors
@@ -39,7 +40,7 @@ pub fn outside_of(app: &App, seed: u64) -> Option<OutsideWork> {
             Door::Route(_) | Door::KeyHandle(_) | Door::Mark(_) => None,
         })
         .collect();
-    if destinations.is_empty() {
+    if destinations.is_empty() && app.module_contracts.is_empty() {
         return None;
     }
     let world = Outside::new(seed);
@@ -107,10 +108,30 @@ pub fn held(app: App, bundle: &str) -> HeldBundle {
     )
 }
 
-/// One seed's run of what these clients ask and check, its nodes holding this, with each fault kind's landings.
+/// What a seed's nodes find of the app's modules: for an app with modules, what admission compiled of each, as its
+/// verdict names it, which each node loads through production's `AppModules::load` and refuses the app over if they are
+/// not what its contracts take. An app with modules and nothing compiled of them is one no node serves.
+pub fn modules_of(app: &App, compiled: &[SeedModule]) -> Vec<ModulesOfApp> {
+    if app.module_contracts.is_empty() {
+        return vec![];
+    }
+    let artefacts = compiled.iter().map(|one| NamedArtefact {
+        module: one.module.clone(),
+        named: one.named.0,
+        bytes: one.bytes.clone(),
+    });
+    vec![ModulesOfApp {
+        of: runtime_name("the-one-app"),
+        app: app.clone(),
+        artefacts: artefacts.collect(),
+    }]
+}
+
+/// One seed's run of what these clients ask and check, its nodes holding this and these modules, with each fault kind's
+/// landings.
 pub fn run_seed<A: Asks + Debug, C: Scenario>(
     seed: u64,
-    bundle: HeldBundle,
+    (bundle, modules): (HeldBundle, Vec<ModulesOfApp>),
     outside: Option<OutsideWork>,
     run: &mut Clients<A, C>,
     commits: impl Fn(&C) -> u64,
@@ -120,6 +141,7 @@ pub fn run_seed<A: Asks + Debug, C: Scenario>(
         steps: STEPS_PER_SEED,
         work_between_faults: WORK_BETWEEN_FAULTS,
         bundle: Some(bundle),
+        modules,
         outside,
         ..Options::default()
     };
@@ -134,13 +156,15 @@ pub fn run_seed<A: Asks + Debug, C: Scenario>(
                 seed,
                 trace: failure.trace,
                 commits: 0,
+                module_calls: 0,
+                takeovers: 0,
                 failed,
             };
             return (run, BTreeMap::new(), 0);
         }
     };
     let ended = sim.run(run).err();
-    let landed = sim
+    let landed: BTreeMap<FaultKind, u64> = sim
         .landed()
         .into_iter()
         .map(|(kind, landings)| (kind, landings.times))
@@ -153,6 +177,8 @@ pub fn run_seed<A: Asks + Debug, C: Scenario>(
         seed,
         trace,
         commits: commits(&run.checks),
+        module_calls: sim.module_calls_of("the-one-app"),
+        takeovers: landed.get(&FaultKind::Takeover).copied().unwrap_or(0),
         failed,
     };
     let outside_faults = world.map_or(0, |world| world.faults());
