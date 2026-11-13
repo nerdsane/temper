@@ -1,4 +1,5 @@
 check: node_lost_with_its_disk_restores_from_the_bucket
+line: no node was lost while it held an actor with answered writes
 why: Only nodes holding no actors are ever lost with their disks.
 
 diff --git a/crates/temper-sim/src/lib.rs b/crates/temper-sim/src/lib.rs

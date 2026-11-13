@@ -1,4 +1,5 @@
 check: 45-app-input
+line: temper-kernel: store_rows_of drops a store failure by never reading it
 why: C-03: `let _ =` over the store's answer to the read-model row a commit adds, so a failed write is dropped and the commit goes on without it.
 
 diff --git a/crates/temper-kernel/src/read_models.rs b/crates/temper-kernel/src/read_models.rs

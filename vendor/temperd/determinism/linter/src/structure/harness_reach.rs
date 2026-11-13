@@ -14,8 +14,8 @@ use rustc_span::{FileName, RemapPathScopeComponents, Span};
 
 use super::pure_cache::fixed_once_made;
 use super::{
-    held_in_body, held_to_no_std, holds, may_reach, named_by_path, real_path, report, resolved,
-    within, Rule, CRATES, IO_CRATE, RUNTIME,
+    held_in_body, held_to_no_std, holds, judge_may_reach, may_reach, named_by_path, real_path,
+    report, resolved, within, Rule, CRATES, IO_CRATE, RUNTIME,
 };
 
 /// What any crate may call: the standard library, and what `--test` generates.
@@ -54,7 +54,8 @@ impl HarnessReach {
             return;
         }
         let real = real_path(cx, definition);
-        if !listed.iter().any(|path| within(&real, path)) {
+        let judges = judge_may_reach(cx, span);
+        if !listed.iter().any(|path| within(&real, path)) && !judges.iter().any(|path| within(&real, path)) {
             let message = format!(
                 "reaches `{real}`: this crate calls only production crates and what the list names"
             );

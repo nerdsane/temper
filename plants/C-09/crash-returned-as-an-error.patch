@@ -1,4 +1,5 @@
 check: every_fault_kind_fires
+line: these did no harm: [CrashRestart, CrashInCommit, CrashBetweenWrites, TornWrite, LostFsync]
 why: A crash is no crash: nothing dies, as with faults returned as errors, and the run goes on as if one had happened.
 
 diff --git a/crates/temper-sim/src/lib.rs b/crates/temper-sim/src/lib.rs

@@ -1,4 +1,5 @@
 check: 47-determinism
+line: crates/temper-step/src/lib.rs:6:13: nondeterministic_instant_now: call to nondeterministic `std::time::Instant::now`
 why: with std renamed, rustc prints os::time::Instant::now, and a list compared by that text
 matches nothing. The definition is the same clock.
 
