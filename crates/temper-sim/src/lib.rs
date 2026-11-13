@@ -1098,6 +1098,8 @@ pub struct NodeView<'a> {
     /// This life's program has begun its outside work and its hearing of the commits it confirms.
     hears_its_commits: bool,
     kernel_commit: Option<&'a KernelCommit>,
+    /// This life's wall clock when its program began.
+    boot_ms: Option<u64>,
 }
 impl NodeView<'_> {
     /// The kernel commit this node says it runs, as a real node's status says it (S-CLUSTER-07): what a release stamped
@@ -1110,6 +1112,13 @@ impl NodeView<'_> {
     #[must_use]
     pub const fn id(&self) -> u64 {
         self.id
+    }
+    /// This life of the node's own wall clock when its program began, as serve reads `Node::now_ms` once `Node::start`
+    /// returns: the boot its shell's nonces are derived under (`temper_host::request_nonce`). `None` until this life's
+    /// program has begun.
+    #[must_use]
+    pub const fn boot_ms(&self) -> Option<u64> {
+        self.boot_ms
     }
     /// How many processes this node has had, so this one's life is told from an earlier one's, as whatever a process
     /// holds goes with it.
@@ -1385,6 +1394,11 @@ impl World<'_> {
                 .get(&id)
                 .is_some_and(node_work::ProgramOfALife::runs_off_handlers),
             kernel_commit: self.kernel_commit,
+            boot_ms: self
+                .programs
+                .get(&id)
+                .filter(|program| program.boots == self.cluster.boots(id))
+                .and_then(|program| program.boot_ms),
         })
     }
     /// The epoch the bucket's owner record names, which a claim moves.
@@ -2477,7 +2491,9 @@ impl<M: MakesMachine> Sim<M> {
         Err(self.failure(format!("a task was still going after {DRIVE_STEPS} steps")))
     }
 
-    /// Send a message now, from this node. A node that has stalled takes it once it runs again, as a stalled process's
+    /// Send a message now, from this node, straight to its actor, as a node's shell asks a log past its door (serve's
+    /// `ask_the_log`, `Node::ask`): nothing is asked of the node's grants first, as serve's shell asks them once for the
+    /// whole request (`before_a_request`). A node that has stalled takes it once it runs again, as a stalled process's
     /// listener does, and the seed's schedule goes on meanwhile. A node lost for good has no callers left, so they call
     /// from the first node up. Says the call's id, which its end carries (`Event::Answered`'s `call`), so its caller
     /// knows its own end from another caller's of the same bytes.
@@ -2492,10 +2508,25 @@ impl<M: MakesMachine> Sim<M> {
         if held != Some(Held::Goes) {
             return self.told_while_held(from, (actor, body), held, scenario);
         }
-        if !self.asks_before_a_request(from, actor, scenario)? {
-            return self.told_while_held(from, (actor, body), None, scenario);
-        }
         self.handed_to_the_actor(from, actor, body, scenario)
+    }
+
+    /// What a node's shell does once for each request, before it answers it, as serve's does: the request waits at its
+    /// node's listener until that node's program has ended its start (`held_at_its_node`), and then the node asks what
+    /// `temper_host::grants::NodeGrants::before_a_request` says (serve's `Shell::answer`, S-POLICY-04). How the hold
+    /// ended, `Held::Goes` once those asks have ended too; or `None` if the node was down, or its life ended first and
+    /// took the request's connection with it.
+    pub fn before_a_request(&mut self, node: u64, scenario: &mut impl Scenario) -> Result<Option<Held>, Failure> {
+        self.until_it_runs(node, scenario)?;
+        if !self.cluster.booted(node) {
+            return Ok(None);
+        }
+        let held = self.held_at_its_node(node, scenario)?;
+        if held != Some(Held::Goes) {
+            return Ok(held);
+        }
+        let asked = self.asks_of_the_grants(node, |grants, now_ms| grants.before_a_request(now_ms), scenario)?;
+        Ok(asked.then_some(Held::Goes))
     }
 
     /// What a node's shell hands its actor once it has done what it does before a request: the request, sent as the
@@ -2521,23 +2552,26 @@ impl<M: MakesMachine> Sim<M> {
         self.take(step, scenario).map(|()| call)
     }
 
-    /// What a node's shell asks before it answers a request, as serve's does (`temper_host::grants::NodeGrants::before_a_request`,
-    /// S-POLICY-04): each ask a node's own, a step under the seed's faults, its reply adopted as any grants reply is, and
-    /// the request waits for their ends, the seed's schedule going on meanwhile. Says whether the node's life lasted
-    /// through it: one that ended took the request and its connection with it.
-    fn asks_before_a_request(&mut self, node: u64, actor: &str, scenario: &mut impl Scenario) -> Result<bool, Failure> {
+    /// What a node's shell asks of its grants, as serve's does (`temper_host::grants::NodeGrants`, S-POLICY-04), by what
+    /// `which` says this node's following asks now: once before a request (`before_a_request`), or before an ask of one
+    /// actor through the door (`before_asking`). Each ask is a node's own, a step under the seed's faults, its reply
+    /// adopted as any grants reply is, and the request waits for their ends, the seed's schedule going on meanwhile. Says
+    /// whether the node's life lasted through it: one that ended took the request and its connection with it.
+    fn asks_of_the_grants(
+        &mut self,
+        node: u64,
+        which: impl Fn(&NodeGrants, u64) -> Vec<GrantsAsk>,
+        scenario: &mut impl Scenario,
+    ) -> Result<bool, Failure> {
         let life = self.cluster.boots(node);
         // A node with no process by now has ended the life that took the request, and the request went with it.
         let Some(now_ms) = self.wall_on(node) else {
             return Ok(false);
         };
-        let asks = self.grants.get(&node).map_or_else(Vec::new, |grants| {
-            let mut asks = grants.before_a_request(now_ms);
-            if let Ok(running) = mint_running(&runtime_name(actor)) {
-                asks.extend(grants.before_asking(&running, now_ms));
-            }
-            asks
-        });
+        let asks = self
+            .grants
+            .get(&node)
+            .map_or_else(Vec::new, |grants| which(grants, now_ms));
         let mut out = vec![];
         for ask in asks {
             self.next_call += 1;
@@ -2683,7 +2717,15 @@ impl<M: MakesMachine> Sim<M> {
             if held != Some(Held::Goes) {
                 return self.told_while_held(from, (actor, body), held, scenario);
             }
-            if !self.asks_before_a_request(from, actor, scenario)? {
+            // As serve's `Shell::ask`: this actor's app's grants first, if this life's following says to.
+            let running = mint_running(&runtime_name(actor)).ok();
+            let before_asking = |grants: &NodeGrants, now_ms| {
+                let ask = running
+                    .as_ref()
+                    .and_then(|running| grants.before_asking(running, now_ms));
+                ask.into_iter().collect::<Vec<_>>()
+            };
+            if !self.asks_of_the_grants(from, before_asking, scenario)? {
                 return self.told_while_held(from, (actor, body), None, scenario);
             }
         }
@@ -4971,7 +5013,9 @@ impl<M: MakesMachine> Sim<M> {
         if self.programs.get(&node).is_none_or(|program| program.boots != boots) {
             let followed = self.grants.get(&node).map(NodeGrants::started).unwrap_or_default();
             let config = self.booted_on.get(&node).unwrap_or(&self.options.operator).clone();
-            let program = node_work::ProgramOfALife::begins(boots, config, followed);
+            // Its node's clock as its program begins, as serve reads `Node::now_ms` once `Node::start` returns.
+            let boot_ms = self.wall_on(node);
+            let program = node_work::ProgramOfALife::begins((boots, boot_ms), config, followed);
             self.programs.insert(node, program);
         }
     }
@@ -5072,7 +5116,7 @@ impl<M: MakesMachine> Sim<M> {
     /// Each node's turn at following its apps' grants, as a real node's program does (`temper_host::grants::NodeGrants`):
     /// what came of each ask; what each commit of a control actor it confirms asks again, as serve's `hear_grants` asks;
     /// what a machine left wanting, asked something with none adopted; each by the same steps as a caller's. Nothing asks on a clock alone (S-WORK-04, decision 177): what a caller asks
-    /// is asked before at the shell (`asks_before_a_request`).
+    /// is asked before at the shell (`before_a_request`, and `asks_of_the_grants` before a door's ask).
     fn a_grants_turn_on_each_node(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
         if self.grants.is_empty() {
             self.grants_commits.clear();

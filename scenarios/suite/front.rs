@@ -1,6 +1,8 @@
 //! The HTTP front of each node, as temper-serve runs production's API: production's own shell loop
 //! (`temper_api::shell::answer`) on one node, its asks through that node's door by the one client, once each, as a
-//! node's shell asks. The verdicts it reads of a bundle are what the real admission program journaled on it in that
+//! node's shell asks. Each request begins as serve's does, once: held at its node until the node is ready, then past
+//! what the node asks of its grants before a request (`Sim::before_a_request`). Its nonces are serve's derivation
+//! (`temper_host::request_nonce`). The listener and the HTTP framing are not run here (AGENTS.md, docs/DST-CLAIMS.md). The verdicts it reads of a bundle are what the real admission program journaled on it in that
 //! app's place in the storm's store (apps.rs), as temper-serve's program reads its store: nothing of the route, of the
 //! shell's loop or of admission's verdict is the suite's.
 //!
@@ -16,22 +18,25 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
+use temper_api::refusal::failed;
 use temper_api::shell::{self, AskEnded, ShellsNode};
 use temper_api::{
     Admitting, Api, ApiAnswer, ApiRequest, NodeHeard, Route, StatusHeard, StatusMoved, newly_served, route_of,
 };
 use temper_host::grants::heard_within_the_window;
+use temper_host::request_nonce;
 use temper_host::status::{node_report, served_on_board};
 use temper_ir::limits::{Milliseconds, STATUS_WAIT_HELD};
 use temper_ir::verdict_record::VerdictRecord;
 use temper_kernel::Row;
 use temper_kernel::admitted::verdicts_among;
 use temper_kernel::caller::NodeClaims;
-use temper_kernel::outcome::CallEnded;
+use temper_kernel::outcome::{CallEnded, FailureCode};
 use temper_kernel::outside::Journaled;
 use temper_kernel::platform::PlatformMachine;
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce};
 use temper_kernel::status::{ActorReport, AppServed, KernelCommit, NodeReport};
+use temper_sim::doorway::Held;
 use temper_sim::{ASK_HEAR_ITS_END_MS, ASK_WITHIN_MS, Event, Failure, NodeVault, Schedule, Sim};
 
 use super::apps;
@@ -43,7 +48,8 @@ use crate::client::{self, Ask, Asks, To, Tries, Turn, Way};
 /// journals what its operator admits; and every request in flight at the nodes' fronts.
 pub struct Front {
     api: Rc<Api>,
-    nonces: Schedule,
+    /// The cluster's root key, which each node's shell derives its nonces under, as serve's under its `--root-key`.
+    root: KeyBytes,
     /// The name of the storm's store of admission's verdicts, which its nodes also read (`temper_sim::BundleStore::at`).
     pub store: String,
     /// What the shells in flight ask of their nodes, and what came of it.
@@ -78,7 +84,7 @@ impl Front {
     pub fn of(seed: u64, root: KeyBytes, store: &str) -> Self {
         Self {
             api: Rc::new(Api::new(KeyMaterial::from_bytes(root))),
-            nonces: Schedule::stream(seed, "suite front nonces"),
+            root,
             store: store.to_owned(),
             book: Rc::new(RefCell::new(Book::default())),
             claims: Rc::default(),
@@ -87,14 +93,6 @@ impl Front {
             next_caller: 0,
             tries_begun: 0,
         }
-    }
-
-    fn nonce(&mut self) -> Nonce {
-        let mut bytes = [0; 12];
-        for byte in &mut bytes {
-            *byte = u8::try_from(self.nonces.choose(256)).unwrap_or(0);
-        }
-        Nonce(bytes)
     }
 
     /// A caller's request, by the one client's tries (`client::Tries`): its first try at the node `to` names if that
@@ -208,7 +206,11 @@ impl Front {
                     None => self.callers.push(calling),
                 }
             }
-            if !went_on && self.book.borrow().queued.is_empty() {
+            let idle = {
+                let book = self.book.borrow();
+                book.queued.is_empty() && book.beginning.is_empty()
+            };
+            if !went_on && idle {
                 return Ok(over);
             }
         }
@@ -234,8 +236,20 @@ impl Front {
         book.until.retain(|id, _| judge.is_asking(*id));
     }
 
-    /// Each ask the shells made, sent once, in the order they made them.
+    /// Each request whose shell is to begin, begun at its node as serve's begins one, once (`Sim::before_a_request`: its
+    /// listener's hold, and the node's asks of its grants before a request); then each ask the shells made, sent once, in
+    /// the order they made them.
     fn send(&self, (sim, judge): (&mut Sim<PlatformMachine>, &mut Judge)) -> Result<(), Failure> {
+        loop {
+            let Some((try_of, node)) = ({
+                let mut book = self.book.borrow_mut();
+                (!book.beginning.is_empty()).then(|| book.beginning.remove(0))
+            }) else {
+                break;
+            };
+            let held = sim.before_a_request(node, judge)?;
+            self.book.borrow_mut().begun.insert(try_of, held);
+        }
         loop {
             let Some(ask) = ({
                 let mut book = self.book.borrow_mut();
@@ -303,6 +317,7 @@ impl Front {
                 node: view.id(),
                 boots: view.boots(),
                 mono_ms: view.mono_ms().unwrap_or_default(),
+                boot_ms: view.boot_ms(),
             })
             .collect();
         let lives = book.lives.clone();
@@ -388,7 +403,7 @@ impl Front {
                 caller: calling.id,
                 try_of: self.tries_begun,
                 moves: calling.moves.clone(),
-                nonce: self.nonce(),
+                root: self.root,
                 store: self.store.clone(),
                 keeps_a_vault: world.keeps_vaults(),
                 vault: world.vault(node),
@@ -403,7 +418,14 @@ impl Front {
             );
             calling.reads_a_status_at = reads_a_status.then_some(node);
             let api = Rc::clone(&self.api);
-            calling.shell = Some(Box::pin(async move { shell::answer(&api, &on, &request).await }));
+            // As serve's listener hands a whole request to its shell, which asks its grants before it answers
+            // (`Shell::answer`); one its listener held to its deadline is told so (`temper_api::http::not_ready`).
+            calling.shell = Some(Box::pin(async move {
+                match on.begun().await {
+                    Held::Goes => shell::answer(&api, &on, &request).await,
+                    Held::NeverRuns => failed(FailureCode::Runtime),
+                }
+            }));
             moved = true;
         }
     }
@@ -479,6 +501,14 @@ pub struct Book {
     heard_mono: BTreeMap<u64, u64>,
     /// The ask a shell has just taken the end of, and when that end was heard, for its `heard_reply`.
     just_heard: Option<(u64, u64)>,
+    /// Each try whose shell is to begin, by the front's count of tries, at its node, in the order they came.
+    beginning: Vec<(u64, u64)>,
+    /// How each try's beginning ended, by the front's count of tries, until its shell takes it: `None` if its node's life
+    /// ended first.
+    begun: BTreeMap<u64, Option<Held>>,
+    /// How many nonces each life of each node has made, by the node and its count of processes, as serve's shell counts
+    /// its requests.
+    nonces_made: BTreeMap<(u64, u64), u64>,
 }
 
 /// A node up, how many processes it has had, which tells its life from an earlier one's, and its monotonic clock, which
@@ -488,6 +518,8 @@ struct Life {
     node: u64,
     boots: u64,
     mono_ms: u64,
+    /// Its wall clock when its program began (`NodeView::boot_ms`).
+    boot_ms: Option<u64>,
 }
 
 /// What one life of a node keeps of the cluster log's claims of pairs, with which of the node's processes it is.
@@ -602,7 +634,8 @@ struct OnNode {
     try_of: u64,
     /// The actor of its caller's own move, if it asks one, and where its caller's first try went.
     moves: Option<(String, To)>,
-    nonce: Nonce,
+    /// The cluster's root key, which its nonces are derived under.
+    root: KeyBytes,
     /// Where admission journals its verdicts.
     store: String,
     /// Whether the node was told of a vault, and the vault its life kept when the try began, which dies with that life
@@ -619,6 +652,17 @@ struct OnNode {
 }
 
 impl OnNode {
+    /// Its request begins at its node, once, as serve's listener hands it on and its shell asks its grants: the front
+    /// begins it (`Front::send`), and this awaits how that ended.
+    fn begun(&self) -> Beginning {
+        self.book.borrow_mut().beginning.push((self.try_of, self.node));
+        Beginning {
+            book: Rc::clone(&self.book),
+            try_of: self.try_of,
+            caller: self.caller,
+        }
+    }
+
     /// One ask, once, by this way in: the front sends it, and this awaits its end.
     fn once(&self, way: Way, actor: &str, body: &[u8]) -> Awaiting {
         let mut book = self.book.borrow_mut();
@@ -643,6 +687,29 @@ impl OnNode {
         Awaiting {
             book: Rc::clone(&self.book),
             id,
+        }
+    }
+}
+
+/// How a request's beginning at its node ended, which the front tells and this takes. One whose node's life ended
+/// first is never over, and its caller hears nothing, as a dropped connection tells it nothing.
+struct Beginning {
+    book: Rc<RefCell<Book>>,
+    try_of: u64,
+    caller: u64,
+}
+
+impl Future for Beginning {
+    type Output = Held;
+    fn poll(self: Pin<&mut Self>, _context: &mut Context<'_>) -> Poll<Held> {
+        let mut book = self.book.borrow_mut();
+        match book.begun.remove(&self.try_of) {
+            Some(Some(held)) => Poll::Ready(held),
+            Some(None) => {
+                book.dropped.insert(self.caller);
+                Poll::Pending
+            }
+            None => Poll::Pending,
         }
     }
 }
@@ -772,8 +839,16 @@ impl ShellsNode for OnNode {
     fn now_ms(&self) -> u64 {
         self.book.borrow().clock_of(self.node)
     }
+    /// As serve's shell takes each nonce (`temper_host::request_nonce`): under the cluster's root key, for this node,
+    /// the boot of the life it is in, and how many nonces that life made before.
     fn nonce(&self) -> Nonce {
-        self.nonce
+        let mut book = self.book.borrow_mut();
+        let life = book.lives.iter().find(|life| life.node == self.node).copied();
+        let (boots, boot_ms) = life.map_or((0, None), |life| (life.boots, life.boot_ms));
+        let made = book.nonces_made.entry((self.node, boots)).or_default();
+        let count = *made;
+        *made = made.saturating_add(1);
+        request_nonce(&self.root, self.node, boot_ms.unwrap_or_default(), count)
     }
     fn wait_ms(&self, ms: u64) -> impl Future<Output = ()> {
         let book = self.book.borrow();
