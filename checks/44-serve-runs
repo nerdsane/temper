@@ -9,7 +9,7 @@
 # covers = ["C-15"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["crate:temper-serve", "crate:temper-admission", "crate:temper-sim", "tools/first-run", "docs/first-run", "version:python3", ".cargo", "outside:/home/user/opt/solvers", "scenarios/kernel/quint-apps/table_workload.rs", "scenarios/kernel/quint-apps/watching.rs"]
+# reads = ["crate:temper-serve", "crate:temper-admission", "crate:temper-sim", "tools/first-run", "docs/first-run", "version:python3", ".cargo", "outside:/home/user/opt/solvers", "scenarios/suite/seeds/table_workload.rs", "scenarios/suite/seeds/watching.rs"]
 set -uo pipefail
 # Beside other checks, what it builds goes to a target directory of its own, compiled in the tree's shared build
 # directory when the runner names one, so no other check's build of these crates with other features replaces
