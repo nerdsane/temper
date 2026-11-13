@@ -618,7 +618,14 @@ const KEYED: Table = Table {
 };
 
 /// The teller's tell's moves.
-const TELL_MOVES: &[&str] = &["tell", "tell_again", "told", "tell_failed", "tell_unknown", "tell_refused"];
+const TELL_MOVES: &[&str] = &[
+    "tell",
+    "tell_again",
+    "told",
+    "tell_failed",
+    "tell_unknown",
+    "tell_refused",
+];
 /// The teller's one statement of moves, in `scenarios/suite/apps/teller.qnt`'s module `teller` (its other is of reads).
 const TELLER_STATEMENT: &str = "teller's first statement: Permit CallerPerson MovesOf Tell [tell, tell_again, told, \
                                 tell_failed, tell_unknown, tell_refused] when Always";

@@ -966,7 +966,12 @@ impl Invariant for EffectsThatMayRepeatSaySo {
             };
             let rows = seen
                 .rebuilt(actor)
-                .map_err(|why| broken(name, format!("{actor}: the bucket's files do not rebuild at the end: {why}")))?
+                .map_err(|why| {
+                    broken(
+                        name,
+                        format!("{actor}: the bucket's files do not rebuild at the end: {why}"),
+                    )
+                })?
                 .unwrap_or_default();
             let log = decode(None, actor, &rows).map_err(|what| broken(name, what))?;
             folds.push(fold(&log, app, Clause::Door12).map_err(|what| broken(name, what))?);

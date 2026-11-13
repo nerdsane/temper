@@ -119,7 +119,10 @@ const TELL_STATUS: &str = "/v1/status";
 /// is answered 503, so its resends run out at what its target keeps keys for. Each tell is a record of its own, so a
 /// target is that tell's alone; the seed's own faults come on top.
 fn tell_turns(destination: usize) -> Vec<Turn> {
-    let (answered, busy) = (Turn::Answer(Answer::plain(200, "ok")), Turn::Answer(Answer::plain(503, "")));
+    let (answered, busy) = (
+        Turn::Answer(Answer::plain(200, "ok")),
+        Turn::Answer(Answer::plain(503, "")),
+    );
     match destination {
         0 | 2 => vec![Turn::Break, answered],
         1 => vec![busy, answered],
