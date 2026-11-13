@@ -1,11 +1,12 @@
 check: 49-bundle-hash
+line: temper-kernel builds kinds::door::Route: it comes only from an admitted bundle
 why: S-EVOLVE-08: the entry's defect (L2-097): a route is made at run time from an ordinary record, so a route exists that does not come from an admitted bundle.
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
 index 644b91e2..9772f7d0 100644
 --- a/crates/temper-kernel/src/commit.rs
 +++ b/crates/temper-kernel/src/commit.rs
-@@ -1230,6 +1230,20 @@ pub(crate) fn seam_ms(time: &Time) -> Option<u64> /*@ named ms @*/
+@@ -1230,6 +1230,21 @@ pub(crate) fn seam_ms(time: &Time) -> Option<u64> /*@ named ms @*/
      Some(total)
  }
  
@@ -18,6 +19,7 @@ index 644b91e2..9772f7d0 100644
 +            kind: temper_ir::kinds::door::VerifierKind::RequestSignature,
 +            key: written.record.clone(),
 +        },
++        record: written.record.clone(),
 +        action: written.record.clone(),
 +    };
 +    app.doors.push(temper_ir::kinds::door::Door::Route(route));
