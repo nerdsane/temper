@@ -1,0 +1,18 @@
+check: 43-rule-reach
+line: a rule reaching another order through a field needs coordination
+by: plantwriter
+why: S-VERIFY-03's planted variant, a cross-record rule installed that no entity group, claim or proof covers, and S-VERIFY-06, a rule is checked on every move only where its reads stay inside one actor (DST findings 206): a lookup of the group root's table is taken as inside the one actor whatever its key, so a rule that looks up another root record through a field holding that record's id reads as one actor's, and would be runtime-checked on records that are not all there, rather than refused as needing coordination.
+
+diff --git a/crates/temper-check/src/obligation/questions.rs b/crates/temper-check/src/obligation/questions.rs
+index 1045411..8d25151 100644
+--- a/crates/temper-check/src/obligation/questions.rs
++++ b/crates/temper-check/src/obligation/questions.rs
+@@ -1382,7 +1382,7 @@ fn reach_of_tables(app: &App, tables: &[Name], over: &[&Expr]) -> Reach {
+         taken == steps && matches!(key, Expr::Bound(name) if name == bound)
+     };
+     if let (1, Some(bound), false) = (binders, named, stray)
+-        && lookups.iter().all(|(table, key)| from(key, bound, below(table)))
++        && lookups.iter().all(|(table, key)| *table == root || from(key, bound, below(table)))
+     {
+         Reach::OneActor
+     } else {

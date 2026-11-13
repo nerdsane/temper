@@ -2354,10 +2354,12 @@ impl Run {
             &judge.actors,
             (&judge.apps, &judge.served),
         );
-        // Each actor a client asked of, as the bucket's files rebuild it, for the audit's look after the quiet phase.
+        // Each actor a client asked of, and each app's control actor, as the bucket's files rebuild it, for the audit's
+        // look after the quiet phase and grants_reach_in_time's at the end.
         let rebuilt = judge
             .actors
             .iter()
+            .chain(judge.served.iter().map(|(control, _)| control))
             .map(|actor| (actor.clone(), self.sim.rebuilt_rows(actor)))
             .collect();
         Snapshot::of(&seen, (self.sim.seed(), world.transition(), self.sim.trace_hash())).holding_the_bucket(rebuilt)
