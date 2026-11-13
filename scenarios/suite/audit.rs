@@ -69,7 +69,7 @@ pub type Rebuilt = temper_sim::Rows;
 
 /// How much a look judged, by rule, and how much it could not.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Judged {
+pub struct AuditCounts {
     /// Receipts held to a commit the bucket holds.
     pub receipts: u64,
     /// Refused or failed writes held to no applied commit.
@@ -155,8 +155,8 @@ impl Audit {
     /// One look: every answer the client has heard and this has not looked at is held to the bucket as it stands now.
     /// `heard` is each ask the client finished, in order; `rebuilt` gives an actor's rows as the bucket's files rebuild
     /// them.
-    pub fn look(&mut self, heard: &[Heard], rebuilt: impl Fn(&str) -> Rebuilt) -> Result<Judged, String> {
-        let mut judged = Judged::default();
+    pub fn look(&mut self, heard: &[Heard], rebuilt: impl Fn(&str) -> Rebuilt) -> Result<AuditCounts, String> {
+        let mut judged = AuditCounts::default();
         let mut now: BTreeMap<String, Option<BTreeMap<u64, Vec<u8>>>> = BTreeMap::new();
         let mut log_now = |actor: &str| -> Result<Option<BTreeMap<u64, Vec<u8>>>, String> {
             if let Some(log) = now.get(actor) {
@@ -373,7 +373,7 @@ pub fn after_the_storm(run: &Run) -> Result<(), Failure> {
 /// the look after the storm, only the commit a later ask under a refused or failed write's key was told `Applied` at is
 /// not held against that write (the module's doc says why). It asks no floor of its own: the look after the storm
 /// holds that. What it gives is how much it judged, by rule.
-pub fn after_the_quiet_phase(seen: &Snapshot) -> Result<Judged, String> {
+pub fn after_the_quiet_phase(seen: &Snapshot) -> Result<AuditCounts, String> {
     Audit::default()
         .look(Sees::heard(seen), |actor| seen.rebuilt(actor))
         .map_err(|message| format!("the audit after the quiet phase ({}): {message}", COVERS.join(", ")))
