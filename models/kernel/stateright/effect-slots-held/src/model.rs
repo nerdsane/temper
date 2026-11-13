@@ -3,7 +3,7 @@
 //! `docs/NOT-WIRED.md` names what this answers: `EffectsSoFar` keeps one in flight per log, where S-WORK-07's default gives a child its own slot
 //! "so a record's stuck call delays only its own", and it says "the calls model has not grown to it". `calls` has one record. This has two.
 //!
-//! The held copy (C-11's default: `../effect-slots` stays as it is) adds what the second plant round found nothing reads
+//! The held copy (C-11's default: `effect-slots` retired on 13 November) adds what the second plant round found nothing reads
 //! (`../plant-round-2/RESULTS-2.md`, ES-1 to ES-4): that an effect ended had begun, began only once asked, began at most once, and
 //! that an unknown is journaled only by a later holder and an end heard only by the life that began it. The journal keeps an
 //! unknown apart from an end heard, and each ending carries, as a ghost of what happened, the life that began the attempt and the
@@ -104,7 +104,7 @@ pub const RULES: &[Rule] = &[
         breaks: &["at_rest_every_effect_has_ended"],
         size: "crash",
     },
-    // The three below are guards ../effect-slots has and names no rule for, so its races never took them out (ES-2 to ES-4).
+    // The three below are guards effect-slots has and names no rule for, so its races never took them out (ES-2 to ES-4).
     Rule {
         name: "an_effect_begins_only_from_its_waiting_intent",
         entry: "S-WORK-07",

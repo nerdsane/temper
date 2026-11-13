@@ -1,9 +1,12 @@
 //! Each node's vault in a run, as `temper-serve`'s `vault_of` makes one when its node is told of a store
 //! (`--vault-store`): the real [`Vault`] over the run's one outside world, where the store is an object-store peer off
 //! every node that takes the seed's faults like any peer, under the cluster's key table, which the root key the run is
-//! configured with wraps. Only the shell's randomness is stood in for, at the I/O boundary: here the seed's, a stream of
-//! its own for each life of each node, as serve's draws fold in its node and its boot, so no life draws the keys or nonces
-//! another drew. A vault is made for one life of its node and dies with it, as serve's dies with its process.
+//! configured with wraps. Its draws are not serve's: serve's are no I/O but a derivation of its own (`ShellDraws` in
+//! temper-serve.rs, a SHA-256 of the root key's seed, the node, its boot and a count), which no run here makes. Here they
+//! are the seed's, a stream of its own for each life of each node, folding in its node and its boot as serve's do, so no
+//! life draws the keys or nonces another drew. That is short of C-09, which substitutes only the I/O boundary: DST runs
+//! none of serve's derivation until it is production code both call. A vault is made for one life of its node and dies
+//! with it, as serve's dies with its process.
 
 use std::collections::BTreeMap;
 use std::fmt::{self, Debug};
@@ -42,8 +45,8 @@ impl Debug for VaultAt {
     }
 }
 
-/// The randomness one life of one node's vault draws its keys and nonces from: the seed's, as a node's shell gives its
-/// own (section 0).
+/// The randomness one life of one node's vault draws its keys and nonces from in a run: the seed's, a stream of its
+/// own, as the module doc says, where serve's shell gives its vault `ShellDraws`.
 pub struct VaultDraws(Mutex<Schedule>);
 
 impl VaultDraws {

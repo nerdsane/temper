@@ -1,5 +1,5 @@
 #!/usr/bin/env -S python3 -I
-"""The second plant round's plants on ../timers (../../plant-round-2/plants/on-host-timers.py), each aimed at this model, run
+"""The second plant round's plants on timers (../../plant-round-2/plants/on-host-timers.py), each aimed at this model, run
 by the round's own harness (../../plant-round-2/plants.py) with the round's judge for the on-host log and timers models
 (../../plant-round-2/plants/judge_log_timers.py): each plant is the same exact edit to a scratch copy of
 models/kernel/stateright/on-host, so no model's folder changes; each property that fails is searched again with this model's
@@ -106,7 +106,7 @@ PLANTS = [
 # shortest-run search to each property, as the round ran it.
 PLANTS += [
     Plant(f"a-request-while-a-write-is-in-flight-unguarded-{p.lower()}", f"check --size=small-two --mode=shortest --stop={p}", [SECOND, G_POS],
-          f"a-request-while-a-write-is-in-flight with this model's G-POS out (the round's plant on ../timers), shortest run to {p} only")
+          f"a-request-while-a-write-is-in-flight with this model's G-POS out (the round's plant on timers), shortest run to {p} only")
     for p in ["SC-4", "NX-1", "NX-2", "L-3q", "SC-5t"]
 ]
 

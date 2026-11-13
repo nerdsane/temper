@@ -9,6 +9,8 @@ A failure counts here when a scenario fails on code that already exists. A red b
 - **Found by** (Part 1, 10 November, read from each entry as written, not rerun): (a) DST, with the fault it needed, drawn from the seed or scripted as a fault step; (b) DST, with no fault needed; (c) the model checker; (d) real use or a real-socket test, which DST only reproduced, if at all; (e) reading, an audit or a check that is not DST, with any scenario written after.
 - **Where:** our code, the pinned runtime (`vendor/temperd`), or the simulator (`crates/temper-sim`, and the harness and simulated disk under `vendor/temperd/crates/dst` and `simdisk`).
 - **Fixed:** the commit, or "open". A fix on a branch is named as one, because it is not on main until it lands.
+- **Counts:** a count of seeds or runs is what the run behind it printed, as its entry's author wrote it down. Those runs' logs are kept outside this repo, in the build records, or were scratch runs never kept, so no count here can be reproduced from the repo alone. Where an entry names the commit and the seeds, a rerun there is the way to check it.
+- **Numbers:** seven numbers were each given to two findings: 34, 40, 41, 44, 48, 49 and 56. On 13 November the later of each pair, by its place in this file, took a new number, and its heading says which it had.
 
 Part 1 is what we want from DST: bugs it found in the implementation. Part 2 is the opposite: bugs in DST's own harness. A harness bug can hide real bugs or report false ones, so it's recorded, but never counted as DST finding a bug.
 
@@ -23,7 +25,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found by:** (b) DST, with no fault needed: it failed with no fault at all.
 - **Wrong:** a wake went back to the scanner's node and was refused, so a timer ran only if the scanner's node held the actor. This happened with no fault at all.
 - **Where:** the pinned runtime.
-- **Fixed:** 5df16549.
+- **Fixed:** 5df16549. Its wake routing went when the vendored copy took upstream's own fix of the same thing, 0a12561183, whose design stands (`vendor/temperd/VENDORED.md`, "Dropped, because upstream has the same fix"). Not rerun for this line.
 
 ## 2. A timer out of retries left no record
 
@@ -67,7 +69,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** 5adc6e27.
 - **Found by:** (a) DST, with the fault it needed: a changed byte on a node's disk.
 - **Wrong:** the next snapshot carries the bad byte to the bucket, which then holds what its owner never committed. Before the audit compared every row, a later restore lacked a write that was answered. A byte changed in the log file has no scenario of its own: the capture runs again and again with no time passing, so a reply waiting on it never leaves.
-- **Seen again:** `a_fire_is_decided_under_every_fault` with this fault on, 4 of 160 seeds (seed 2 first), each ending "a drive was still going after 20000 steps". On seed 2 each step was node 2's capture of `fire-forbidden` at txid 11, run again under a new job with no time passing. With every other fault on and a full disk among them, 120 of 120 seeds passed, and a full disk landed on 33 of 40 counted. So that scenario takes a full disk in and says in its name that it leaves this out.
+- **Seen again:** as 24b5b52b1 (9 November) wrote it down, from a run whose log is not in this repo: `a_fire_is_decided_under_every_fault` with this fault on, 4 of 160 seeds (seed 2 first), each ending "a drive was still going after 20000 steps". On seed 2 each step was node 2's capture of `fire-forbidden` at txid 11, run again under a new job with no time passing. With every other fault on and a full disk among them, 120 of 120 seeds passed, and a full disk landed on 33 of 40 counted. So that scenario takes a full disk in and says in its name that it leaves this out.
 - **Seed 115:** this same failure. A timer branch pinned it there when seed 35 stopped showing the old message, and a merge replaced that with a pin on every seed.
 - **Where:** the pinned runtime.
 - **Fixed:** open.
@@ -88,11 +90,11 @@ This record starts from what was written down by 9 November, so some details are
 - **Found by:** (e) reading, an audit or a check that is not DST: an audit found it; the scenario was written red after.
 - **Wrong:** a stopped owner with its process up answered every wake before Execution looked at it. The scanner kept its route, so every later scan went to the same node and the timer never ran.
 - **Where:** the pinned runtime, in our own patch to it.
-- **Fixed:** e8a84f44.
+- **Fixed:** e8a84f44. That patch went when the vendored copy took upstream's own fix of the same thing, 0a12561183, whose design stands (`vendor/temperd/VENDORED.md`, "Dropped, because upstream has the same fix": "a node that admits nothing refuses a wake"). Not rerun for this line.
 
 ## 9. A wake past a peer's limit starved a timer
 
-- **Scenario:** `wake_past_a_peers_limit_goes_on_the_next_scan` seed 2, on the timer branch, after a soak of 5,000 storm seeds.
+- **Scenario:** `wake_past_a_peers_limit_goes_on_the_next_scan` seed 2, on the timer branch, after a soak of the storm over Messaging (979dc5cbd's message).
 - **Found at:** 979dc5cb.
 - **Found by:** (b) DST, with no fault needed: a soak's wake storm with a poison actor and one slot; no fault is named.
 - **Wrong:** a wake that never left still took a backoff. With one slot and a poison actor first in key order, the timer behind it never ran.
@@ -151,7 +153,7 @@ This record starts from what was written down by 9 November, so some details are
 
 ## 22. A rule that compared two rows whole refused every move once the clock had moved
 
-- **Scenario:** `a_quint_rule_compares_rows_by_their_fields` seed 1. First seen in 6 of 280 runs of private ports through the same path, on 3 apps, whose ids are in `work/`.
+- **Scenario:** `a_quint_rule_compares_rows_by_their_fields` seed 1. First seen in 6 of 280 runs of private ports through the same path, on 3 apps, whose ids are kept outside this repo.
 - **Found at:** 581e7bcf for the public scenario. What first said so was `scenarios/kernel/quint-apps/watching.rs`, comparing a refusal with the one step.
 - **Found by:** (b) DST, with no fault needed: a rule over two rows once the clock moved.
 - **Wrong:** a step rule such as `a.status == Retired implies a == { ...b, status: Retired }` is true to Quint, whose rows hold only what `Row` declares. A row in the kernel also holds `created` and `updated`, and the move sets `updated`, so the equality read false as soon as a commit's time differed from the last, and the move was refused as `RuleBroken`. A grep finds such a rule in 12 of the private ports, so a real app could never make those moves.
@@ -172,7 +174,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found by:** (b) DST, with no fault needed: every first move through the door.
 - **Wrong:** a machine with no door refuses every move, as it must, and `at_the_door` makes one to decide a request on an actor with no files. So a first move the step let through came back `PolicyEngine` from the door, and no first move through a node's door could make an actor.
 - **Where:** our code.
-- **Fixed:** b17fdc54, on this unit's checkout until it lands: what the step lets through goes to the actor, whose machine a host has handed its door.
+- **Fixed:** b17fdc54, now on main: what the step lets through goes to the actor, whose machine a host has handed its door.
 
 ## 28. A real person read as no person in a policy statement
 
@@ -245,7 +247,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `ServedMachine::recovered`.
 - **Fixed:** 5ee99345. The control actor's start loads what its node holds of the bundle first, so the failure stays that app's and shows as its status.
 
-## 40. A disk that failed was reported as a corrupt record
+## 212. A disk that failed was reported as a corrupt record (numbered 40 until 13 November, when two findings held it)
 
 - **Scenario:** `a_read_of_nothing_claims_nothing` seed 0, `ready_means_recovered` seed 1, `a_full_store_reports_failed_and_delays_no_one` seed 0, `a_start_that_panics_stays_in_its_app` seed 0.
 - **Found at:** d6cd195c.
@@ -254,7 +256,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, with what it read from the pinned runtime.
 - **Fixed:** this push. The runtime now says of a stored file that does not read, and of a hook that panicked. Only the first is `CorruptRecord` and only the second `Panicked`. Anything else is `StoreCannotWrite` or `RecoveryFailed`, which say nothing of what the actor holds.
 
-## 41. A door claimed an actor for anything a node's own machine ran
+## 213. A door claimed an actor for anything a node's own machine ran (numbered 41 until 13 November, when two findings held it)
 
 - **Scenario:** `the_door_answers_under_the_apps_own_bundle` seed 0, `a_read_of_no_platform_log_claims_nothing` seed 0.
 - **Found at:** d6cd195c.
@@ -309,23 +311,23 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the pinned runtime (`vendor/temperd/crates/execution/src/actor.rs`, `crates/storage/src/db.rs`).
 - **Fixed:** in this push. An activation's hook lets go of what its connection has cached before its first read, so it reads the disk.
 
-## 48. A bundle's repeated statements spent none of its budget
+## 214. A bundle's repeated statements spent none of its budget (numbered 48 until 13 November, when two findings held it)
 
 - **Scenario:** `a_request_is_weighed_before_it_is_read` seed 1.
 - **Found at:** 7740bb82, on a checkout not on main, with statements named by what they say.
 - **Found by:** (b) DST, with no fault needed: a bundle's repeated statements.
 - **Wrong:** two statements that say the same thing are one (S-POLICY-01's default), and the door dropped a repeat before it weighed it. So a bundle past the ceiling only by its repeats decided a move that must end as an engine error (S-AUTH-11).
 - **Where:** our code.
-- **Fixed:** 1365ff13, on this unit's checkout until it lands: Cedar holds one, and each still weighs what it would.
+- **Fixed:** 1365ff13, now on main: Cedar holds one, and each still weighs what it would.
 
-## 49. The machine a node hosts handed nobody its door
+## 215. The machine a node hosts handed nobody its door (numbered 49 until 13 November, when two findings held it)
 
 - **Scenario:** `no_statement_permits_no_move` seed 1, and every scenario that moves a record through `MachineFrom`.
 - **Found at:** 7740bb82, on a checkout not on main, once main's `PlatformMachine` wrapped the `MoveMachine` a host hands its door to.
 - **Found by:** (b) DST, with no fault needed: every move through MachineFrom.
 - **Wrong:** `PlatformMachine` took the trait's empty `answers_through`, so the door stopped there, and every move on a node was refused with an engine error. It refused, so nothing moved that shouldn't have, and nothing moved that should.
 - **Where:** our code.
-- **Fixed:** 1365ff13, on this unit's checkout until it lands.
+- **Fixed:** 1365ff13, now on main.
 
 ## 56. A caller the policy refused heard a record's state, a guard's sentence and how far its log was
 
@@ -403,18 +405,18 @@ This record starts from what was written down by 9 November, so some details are
 - **Scenario:** `a_machine_no_one_handed_a_door_reads_nothing` seed 1.
 - **Found at:** 16987a98.
 - **Found by:** (b) DST, with no fault needed: seed 1, a machine with no door.
-- **Wrong:** a machine with no door refuses every move, and `AuthorizedRead::mint` with no door let every field through to any caller. So a node whose machine lost its door, as finding 49's did, would have moved nothing and read everything. No scenario read through it, and nothing reached it on the paths that run today.
+- **Wrong:** a machine with no door refuses every move, and `AuthorizedRead::mint` with no door let every field through to any caller. So a node whose machine lost its door, as finding 215's did, would have moved nothing and read everything. No scenario read through it, and nothing reached it on the paths that run today.
 - **Where:** our code.
 - **Fixed:** d5ca7360a, on policy first: no door to ask ends a read as an engine error, as it ends a move. Policy first's `read_of_nothing` already said nothing to a caller where no door can be asked; this is the read of a record that is there.
 
-## 56. A create-app's first answer and its repeat differed
+## 216. A create-app's first answer and its repeat differed (numbered 56 until 13 November, when two findings held it)
 
 - **Scenario:** `one_request_delivered_twice_is_one_move` seeds 0, 1 and 2, with `marks_say_who_makes_an_app` and the rest of `scenarios/read/first-path` answering 503 on the same seeds.
 - **Found at:** 266147ac on the branch `work/grants-and-owners-red`, a commit that did not reach main. The seeds may have moved since.
 - **Found by:** (b) DST, with no fault needed: a request sent twice by the script, not a duplicated frame.
 - **Wrong:** a repeat of a create-app read what it made from the commit, and had been told to say where the app's actors are. Its first delivery wrote its answer by hand and left that out, so the two answers differed, and the route that tells a new app's control actor its first owner had no name to send to.
 - **Where:** our code.
-- **Fixed:** c900235f, on that branch: the first answer says it too.
+- **Fixed:** c900235f, on that branch, and on main since: the first answer says it too.
 
 ## 99. A commit kept a caller's key and trace context as whatever came
 
@@ -479,7 +481,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code: admission, `crates/temper-admission` and `temper_check::gate`'s steps; and the read routes, which show no refused fire.
 - **What should happen:** refused at admission. S-AUTH-06 says admission proves every follow-on that runs inside the app is permitted for the identity it acts as, "and rejects the bundle when a case is refused or undecided", and S-AUTH-07 says a fire acts as its armer and no app's follow-on ever acts as the platform. At fire time it still meets the door, and a refusal there is journaled, which the commit row does today; S-AUTH-06's own denial event, and a refused fire on a read route, aren't built.
 - **Fixed:** held on `work/finding-63`. The fix is one step of the gate beside the raising proof, `loader_checks/follow_ons.rs`: whoever a permit lets make a move must be permitted each follow-on it runs, with no condition and no forbid that could reach them, or the bundle is refused. With it in, at be4b48d28, the scenario passes three seeds twice beside `an_admitting_verdict_holds_what_a_node_serves`, `a_proposal_may_only_check` and `read_route_answers_what_the_door_minted`, and `checks/49-no-raising` is ok, and `checks/83-authoring-pilot` exits 1: it refuses all three bundles in `checks/authoring-pilot/apps/`, leave's `submit` arming `lapse`, which nothing permits, and orders' `place` and pages' `raise`, whose fires `expire` and `escalate` only `CallerPlatform` may make. That check holds that those bundles are admitted. They have this finding's bug: under S-AUTH-07 none of their timers' fires would ever move. Whether those bundles change, which changes what the pilot's sessions wrote, is Sesh's.
-- **A second case, a message's outcome path (12 November):** unikon-count-2 ran a bundle on a real node (the session's scratchpad, own-actor-message/run1-out) whose statements permit `ping` and `nudge` but none of the moves their messages' outcome paths name (`ping_applied`, `ping_failed`, `ping_unknown`, `ping_refused`, and `nudge`'s four). Admission admitted it (5b50286f…). Each message was applied, and its sender's path move then took a log position and wrote nothing: `last_end` stayed empty, and the node's log named only the two guard refusals of the run. Read from main's code, not run: `end_message` (crates/temper-kernel/src/commit/delivery.rs) runs the path as a move caused by the message, as the sender's principal, and `commit_journaling` appends a refused move whose cause is no request with `refused` set, so that entry holds the path's action, its `message_outcome` (`sent_at`, `step`, `Applied`), `caused_by` (the sending commit's position) and `refused` (the typed `RefusedFor`), with nothing written. No route lets a person read why: `$history` lists only commits that wrote the record (`AuthorizedRead::as_left_by`), `$commits` is the owner-only read of each row's stored bytes for a verifying tool, and `$events` is not served yet. The held fix's `follow_ons_of` (`loader_checks/follow_ons.rs` on `work/finding-63`) adds every outcome path of a message, so it refuses this bundle at admission too.
+- **A second case, a message's outcome path (12 November):** unikon-count-2 ran a bundle on a running node (its output stayed in a session scratchpad, outside this repo) whose statements permit `ping` and `nudge` but none of the moves their messages' outcome paths name (`ping_applied`, `ping_failed`, `ping_unknown`, `ping_refused`, and `nudge`'s four). Admission admitted it (5b50286f…). Each message was applied, and its sender's path move then took a log position and wrote nothing: `last_end` stayed empty, and the node's log named only the two guard refusals of the run. Read from main's code, not run: `end_message` (crates/temper-kernel/src/commit/delivery.rs) runs the path as a move caused by the message, as the sender's principal, and `commit_journaling` appends a refused move whose cause is no request with `refused` set, so that entry holds the path's action, its `message_outcome` (`sent_at`, `step`, `Applied`), `caused_by` (the sending commit's position) and `refused` (the typed `RefusedFor`), with nothing written. No route lets a person read why: `$history` lists only commits that wrote the record (`AuthorizedRead::as_left_by`), `$commits` is the owner-only read of each row's stored bytes for a verifying tool, and `$events` is not served yet. The held fix's `follow_ons_of` (`loader_checks/follow_ons.rs` on `work/finding-63`) adds every outcome path of a message, so it refuses this bundle at admission too.
 
 ## 64. Admission refused every bundle again: the checker's table moved and the key did not
 
@@ -574,7 +576,7 @@ This record starts from what was written down by 9 November, so some details are
 ## 79. 1,024 connections that send nothing shut every other caller out for 30 s, with no answer
 
 - **Scenario:** `a_caller_past_the_cap_is_told_the_node_is_busy`, seeds 0 to 3 at f7cbab3b, the first commit where the simulator runs the listener a node runs, `take_connections`, on its own connections, with real nodes behind it. Until then it was the listener's real sockets, which the simulator didn't run. DST reproduced this and did not find it. Used as a user, `docs/used-as-a-user/user-breaker.md`, `user-breaker/e_idle.py`. On real sockets, a case of `checks/44-listener` on the branch `work/realuse-red` (1,024 silent connections, then a caller with a request) was red at 5723d6ffc on its own assertion: `listener: with 1024 silent connections open, a caller with a request was answered 000:`.
-- **Found at:** 8fafb5b8, whose `temper-serve` is main's b57684ea, on `workspace-temper-v2-4`.
+- **Found at:** 8fafb5b8, whose `temper-serve` is main's b57684eea, on `workspace-temper-v2-4`.
 - **Found by:** (d) real use or a real-socket test; DST only reproduced it: used as a user, on real sockets.
 - **Wrong:** with 1,023 connections open and silent, other callers' reads answered 200. With 1,024, which is `REQUESTS_AT_ONCE`, or 1,100, every other caller's connection was closed with nothing written: `ConnectionResetError` or `RemoteDisconnected`, 4 of 4 tries at 1 s and again at 21 s. At 33 s the node had closed all 1,024, past `REQUEST_READ_WITHIN`'s 30 s, and calls answered 200 again. So one client on a bad network that leaves sockets open, or one that opens 1,024 every 30 s, keeps a node from everyone, and a caller can't tell a full node from a dead one. `take_connections` drops a connection past the cap at accept with no answer, and a connection that has sent no byte holds its place as long as one halfway through a request.
 - **Where:** our code: `take_connections` in `crates/temper-io/src/listen.rs`, with `REQUESTS_AT_ONCE` and `REQUEST_READ_WITHIN` in `crates/temper-ir/src/limits.rs`.
@@ -614,7 +616,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found by:** (b) DST, with no fault needed: seed 0 of a scenario an audit wrote.
 - **Wrong:** a retry after another move under its key ran again, since a log's fold kept the last commit under a key, and made a second app. The same key, caller and move with other input was told the first receipt and did nothing, since `handle` committed no input and so a commit's digest covered nothing: a rotation read as done while the old keys stayed. S-LOG-11 puts a platform log under the commit rules of any other actor, where either is a typed conflict.
 - **Where:** our code, `PlatformMachine::handle`.
-- **Fixed:** f0593ea2 on the branch `work/platform-logs-and-apps`. A commit's digest covers its input, a log's fold keeps the first commit under a key, its own write again is told that commit's receipt, and every other write under that key is `KeyConflict`, before anything else is looked at. A read writes nothing and stays out of it.
+- **Fixed:** f0593ea2, on the branch `work/platform-logs-and-apps` and on main since. A commit's digest covers its input, a log's fold keeps the first commit under a key, its own write again is told that commit's receipt, and every other write under that key is `KeyConflict`, before anything else is looked at. A read writes nothing and stays out of it.
 
 ## 88. A move with input its action doesn't take, at another actor's record, was refused as no record there
 
@@ -677,7 +679,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found by:** (d) real use or a real-socket test; DST only reproduced it: checks/44-listener, on real sockets, first.
 - **Wrong:** a request whose head declares a body past `REQUEST_BODY` is refused as soon as its head is read, with its caller still sending. The listener wrote the 413 and closed at once. A close with the caller's bytes unread, or with more of them on the way, resets the connection, and a caller that hadn't yet read the answer lost it. A real client would see this too, so the bug was the listener's, and not the check's. The busy line decision 155 gives a connection past `REQUESTS_AT_ONCE` was lost the same way, since it was written with the caller's request unread.
 - **Where:** our code, `take_connections` and `one_request` in `crates/temper-io/src/listen.rs`.
-- **Fixed:** 345e24e9, on `work/listen-seam` until it lands. After a refusal, the listener ends its writing, and reads and drops what keeps coming until the caller closes or the request's deadline passes, and only then closes. Past the cap, it reads without waiting what has already come before it closes. A caller still sending at that moment can still be reset, which `docs/NOT-WIRED.md` says.
+- **Fixed:** 345e24e9, from `work/listen-seam`, now on main. After a refusal, the listener ends its writing, and reads and drops what keeps coming until the caller closes or the request's deadline passes, and only then closes. Past the cap, it reads without waiting what has already come before it closes. A caller still sending at that moment can still be reset, which `docs/NOT-WIRED.md` says.
 
 ## 114. A door gave up on one failed request of the bucket
 
@@ -713,7 +715,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found by:** (b) DST, with no fault needed: a scenario of the agent-runs builder, then its own.
 - **Wrong:** a person's identity record, which links the opaque principal id a commit names to that person (S-AUTH-01), was made only after their first app (`heard_owner`, after `create_app`). A person who moved on an app another had made committed under an id no record in their tenant's log linked to anyone, and an agent run they started named no person. By the code, a grant of ownership to them by their subject was refused too (`heard_holder` reads `NoSuch` as `bad_grant`); the scenario stops before that on main.
 - **Where:** our code, `crates/temper-api/src/lib.rs` (`heard_app`, `heard_owner`), with the door's standing read in `crates/temper-kernel/src/caller.rs` and `crates/temper-kernel/src/platform.rs`.
-- **Fixed:** on the branch `work/caller-identity` (decision 163), held for Sesh since the scenario's registration line modifies a protected `mod.rs`. The tenant's log says, in the standing the door reads anyway, whether it holds the person's record. A person it doesn't hold has the record made the first time the door verifies them there, before anything they asked goes on: one more ask of that log, once, and none after. Two first requests at once each ask, and the log, deciding one at a time, makes one and refuses the other `already_recorded`, which the door takes as made. A new app keeps its maker's record after it, as before, so a make-app the log refuses still writes nothing (`marks_say_who_makes_an_app`), and it no longer asks when the standing said the record is held.
+- **Fixed:** on the branch `work/caller-identity` (decision 163), landed on main at 67396d1f3 (10 November). The tenant's log says, in the standing the door reads anyway, whether it holds the person's record. A person it doesn't hold has the record made the first time the door verifies them there, before anything they asked goes on: one more ask of that log, once, and none after. Two first requests at once each ask, and the log, deciding one at a time, makes one and refuses the other `already_recorded`, which the door takes as made. A new app keeps its maker's record after it, as before, so a make-app the log refuses still writes nothing (`marks_say_who_makes_an_app`), and it no longer asks when the standing said the record is held.
 
 ## 125. A request no machine can read was told the store had failed
 
@@ -787,7 +789,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** `work/dstp-a1-sim-core` fa07480f3 (decision 183, A1's landing 1), once that landing took out the simulator's `Step::Pin` and `Step::Unpin`, which carried a seam's `keep_loaded` to the engine as no real node does.
 - **Found by:** (b) DST, with no fault needed: the measure runs with faults off, its far side answering 503 for a few turns, and the actor whose effect waits to be asked again unloads at its idle period.
 - **Wrong:** `temper-serve`'s seam does nothing with `NodeSeam::keep_loaded`, since temperd's `Node` offers no pin, so a node unloads an actor while its outside work is pending. `models/kernel/kernel-protocol.md`'s OPEN-2 says a node unloads an actor only when it has nothing pending but its armings (S-CLUSTER-06, S-WORK-03). `docs/NOT-WIRED.md`'s `NodeSeam::keep_loaded` row already listed serve's seam as doing nothing, so the gap was known as not wired; it failed no check until the simulator's stand-in came out.
-- **Where:** our code, by temperd's: `temperd_runtime::node::Node` had no call that keeps an actor loaded. Decision 169 said temperd was not v2's to change; decision 188 lets v2 add the call as a patch of its own, offered to Arun in `run/for-arun.md`.
+- **Where:** our code, by temperd's: `temperd_runtime::node::Node` had no call that keeps an actor loaded. Decision 169 said temperd was not v2's to change; decision 188 lets v2 add the call as a patch of its own, offered to Arun in a note kept in the build records.
 - **Fixed:** this push, by a patch of v2's own in its pinned runtime (decision 188): `temperd_runtime::node::Node::keep_loaded` sends the engine's own `Input::Pin` or `Input::Unpin`, `temper-serve`'s `NodeSeam::keep_loaded` calls it, and the simulator's seam hands what its node's work said to the engine as the harness's `Step::Pin` and `Step::Unpin`, the same input. `checks/83-start-read-idle` at seeds 11 and 12 was red on the commit before.
 
 ## 169. A node that came back took no connection until its start had ended
@@ -864,7 +866,7 @@ This record starts from what was written down by 9 November, so some details are
 ## 180. The runtime's timers core sent a second scanner write while one was out, when an election read was answered past its deadline
 
 - **Scenario:** start-path's `first_start_records_the_platform_issuer_once` seed 102. On main 1b1dc1a13 it fails with "transition 867: node 1 broke a core rule: 2 scanner writes at once", trace 899c745fba3c6f5b, the same trace as at f2592f90d. temperd's harness checks each core's rules after every step (`validate_cores`).
-- **Found at:** f2592f90d, where stream A1 saw it. The scenario is frozen under decision 189, but the rule it broke is the runtime's own. It is the bug `run/for-arun.md` holds as its bug 8. v2's patch 946240320 (8 November) fixed it by skipping that election round, and decision 169 dropped that patch with no scenario or seed on record; this is the first run on record that shows it.
+- **Found at:** f2592f90d, where stream A1 saw it. The scenario is frozen under decision 189, but the rule it broke is the runtime's own. It is the bug Arun's note in the build records holds as its bug 8. v2's patch 946240320 (8 November) fixed it by skipping that election round, and decision 169 dropped that patch with no scenario or seed on record; this is the first run on record that shows it.
 - **Found by:** (a) DST, with the fault it needed: node 1's stalls, whose timers the simulator wakes late after each resume. Traced with scratch prints (4f7a1a6d2 and the commit after it, never pushed) on node 1, boot 6:
   - its election read went out at mono 3058, deadline 5058;
   - the node stalled at 44931 ms on the cluster's clock and again at 76961 ms, and each time it resumed its timers woke 77 and then 58 transitions late;
@@ -872,7 +874,7 @@ This record starts from what was written down by 9 November, so some details are
   - the timer turn at mono 27410 found the next election due (at 23058), sent a read, heard it found at 27785, and sent a second write while the first was still out.
 - **Wrong:** the timers core's own rule, in `crates/timers/src/core/validate.rs`: at most one scanner write at once. A real process stalled past a request's deadline can hear that request's answer before its timer turn, as the simulated one does, so the order of events is one a node can meet.
 - **Where:** the pinned runtime: `Timers::timer` in `vendor/temperd/crates/timers/src/core.rs`.
-- **Fixed:** this push, as v2's own patch under decision 188 (`vendor/temperd/VENDORED.md`), and offered to Arun in `run/for-arun.md`. When the election falls due while a scanner write is out, its read waits until that write's deadline, which that turn's time-outs reach first, so no second write goes out beside one. At the fix, seed 102 passes, and temperd's own timers tests (`cargo test -p temperd-timers`) pass, 76 and 8.
+- **Fixed:** this push, as v2's own patch under decision 188 (`vendor/temperd/VENDORED.md`), and offered to Arun in a note kept in the build records. When the election falls due while a scanner write is out, its read waits until that write's deadline, which that turn's time-outs reach first, so no second write goes out beside one. At the fix, seed 102 passes, and temperd's own timers tests (`cargo test -p temperd-timers`) pass, 76 and 8.
 
 ## 181. A node that doesn't hold an app's control actor never asked its grants again after its start
 
@@ -1070,11 +1072,11 @@ This record starts from what was written down by 9 November, so some details are
 - **Found by:** (e) a check that is not DST: `checks/49-quint-skin`'s cross-check with the pinned Quint, then probes on ws-3 (made-ids-2's probe2 and probe3; made-ids-3's probe4).
 - **Wrong:** our code, the skin's generator. Quint 0.33.0 types the constructor of a sum of one variant as a sum of more variants with that label and payload declared before it, in a module it doesn't import (probe4: `type N = X(int) | Z(bool)` before `type M = X(int)` and `v: M = X(1)` is refused; with M's payload `str`, with M first, or with both of more variants, it passes). The generator names each of a record's moves `Do<Action>` in the `Do` it writes, and a sender's `Msg` names the move it sends by that label with the move's input, so a `Msg` of one variant after its receiver's `Do` of two or more was refused, and two records that message each other were refused whichever came first. v2 read each whole, so the skin took files its cross-check fails (S-IR-02: Quint's tools read the file as it stands).
 - **Where:** `write_record_part` in `crates/temper-quint/src/generate.rs`.
-- **Fixed:** in the push that adds this entry. Where a label of a record's `Do` is one another module's sum declares too, in its authored part or as the `Do` the generator writes for it, and one of the two sums has one variant and the other more, that `Do`'s variants are `<module>_Do<Action>`, and a `pure def Do<Action>` makes each, so the authored part reads as before; either module order counts. Over the 438 tracked `.qnt` files, the generator's text at the fix is byte for byte what it was at c4dcfa794 for 423 (344 texts and all 79 refusals), and each of the 15 that change has such a label: the three fixtures, `scenarios/suite/apps/relay.qnt`, `checks/one-meaning/bells.qnt`, `checks/authoring-pilot/apps/leave/spec.qnt`, `checks/moves-by-type/three_types.qnt`, `checks/quint-skin/forms/sender.qnt`, three `checks/quint-skin/refused/own_id_*` files, `checks/vacuity-and-seeds/two-fits-past-budget.qnt`, and `scenarios/kernel/quint-apps/texts/` errands, messengers and tallies. Every file reads, or is refused, as it stands the same at both. `quint typecheck` (0.33.0, ws-3, scratchpad/made-ids-3/quint-changed) refused the old text of 9 of the 15, `Couldn't unify row and empty`: the three fixtures, relay, the leave app, errands, messengers, tallies and `own_id_in_a_message.qnt`; it takes the new text of all 15, and took both texts of the other 6. Each of those tree apps carries no marked part, or one v2 refuses as it stands (`GeneratedPartDiffers`), so 49-quint-skin never gave Quint the text the generator writes for it. Not reached: two authored sums of that shape (probe4's q4 is one), as the generator writes neither.
+- **Fixed:** in the push that adds this entry. Where a label of a record's `Do` is one another module's sum declares too, in its authored part or as the `Do` the generator writes for it, and one of the two sums has one variant and the other more, that `Do`'s variants are `<module>_Do<Action>`, and a `pure def Do<Action>` makes each, so the authored part reads as before; either module order counts. Over the 438 tracked `.qnt` files, the generator's text at the fix is byte for byte what it was at c4dcfa794 for 423 (344 texts and all 79 refusals), and each of the 15 that change has such a label: the three fixtures, `scenarios/suite/apps/relay.qnt`, `checks/one-meaning/bells.qnt`, `checks/authoring-pilot/apps/leave/spec.qnt`, `checks/moves-by-type/three_types.qnt`, `checks/quint-skin/forms/sender.qnt`, three `checks/quint-skin/refused/own_id_*` files, `checks/vacuity-and-seeds/two-fits-past-budget.qnt`, and `scenarios/kernel/quint-apps/texts/` errands, messengers and tallies. Every file reads, or is refused, as it stands the same at both. `quint typecheck` (0.33.0, ws-3, in a scratch run not kept in this repo) refused the old text of 9 of the 15, `Couldn't unify row and empty`: the three fixtures, relay, the leave app, errands, messengers, tallies and `own_id_in_a_message.qnt`; it takes the new text of all 15, and took both texts of the other 6. Each of those tree apps carries no marked part, or one v2 refuses as it stands (`GeneratedPartDiffers`), so 49-quint-skin never gave Quint the text the generator writes for it. Not reached: two authored sums of that shape (probe4's q4 is one), as the generator writes neither.
 
 ## 199. The explorer reported a make if missing with no applied path that finds its record there as a refused send
 
-- **Scenario:** none; shown by a probe (scratchpad/made-ids-3/probe-b, never pushed): the real loader and the explorer's search (`explore_rules`) on two apps. In `there3.qnt` a box makes its item if missing with no path for any outcome and may ask again; in `there4.qnt` the make names only a refused path, `on_miss`, the item takes every make, and a rule says a box never misses. At main 980f3e53c on ws-3, `there3.qnt`'s search of the sends of Item and Box ended `SendRefused`, its run start, make, make, then the two makes delivered, the second finding the item there; `there4.qnt`'s `a_box_never_misses` ended `Broken`.
+- **Scenario:** none; shown by a probe (a scratch run, never pushed): the production loader and the explorer's search (`explore_rules`) on two apps. In `there3.qnt` a box makes its item if missing with no path for any outcome and may ask again; in `there4.qnt` the make names only a refused path, `on_miss`, the item takes every make, and a rule says a box never misses. At main 980f3e53c on ws-3, `there3.qnt`'s search of the sends of Item and Box ended `SendRefused`, its run start, make, make, then the two makes delivered, the second finding the item there; `there4.qnt`'s `a_box_never_misses` ended `Broken`.
 - **Found at:** work/made-ids-stand-in b3533ff48, whose probe log (made-ids-2's probe-there2: a refused send after start, make_ok, make_ok and both makes delivered) the review of 1563dfcdb read as this; shown on its own at main 980f3e53c. The flaw is older.
 - **Found by:** (e) reading: the review of 1563dfcdb's cache-key fix (run/reviews/work-made-ids-finds-there-1563dfcdb.md), then the probe.
 - **Wrong:** our code. The made-records model (decision 146, `models/kernel/stateright/made-records`) says a make if missing on a record that is there is told it is there and writes nothing; it is no refusal, and it goes back by its applied path. The explorer's queued row held a make if missing only as `on_there`, the applied path it names, so `finds_its_record` (`on_there.is_some()`) took a make if missing that names no applied path for a plain message. When it found its record there, the step marked a refused send where the make has no refused path (S-WORK-12: a send with no path claims none), and where it names a refused path, it went back by that path, so a rule that holds was found false.
@@ -1102,7 +1104,7 @@ This record starts from what was written down by 9 November, so some details are
 ## 206. A rule bound once over a group's root reads as one actor's though it reaches another root record through a field that holds its id
 
 - **Scenario:** none yet; by reading. A rule such as `every o: Order.get(Order.get(o).other).total >= 0` binds Order once and reads Order's keys once, so `reach_of_tables` gives `OneActor`, though `Order.get(o).other` names another order, another actor.
-- **Found at:** main e93126f26, by the rule-11 review of 205's fix (run/reviews/work-unikon-features-liveness-dde92b19e.md), 12 November. The code is older.
+- **Found at:** main e93126f26, by the rule-11 review of 205's fix (a review kept in the build records), 12 November. The code is older.
 - **Found by:** (b) reading.
 - **Wrong:** S-VERIFY-03 and S-VERIFY-06, as in 205: unproven, such a rule would be runtime-enforced on one actor's tables, where the other order is not there to read.
 - **Where:** our code: `crates/temper-check/src/obligation/questions.rs`, `reach_of_tables`, which counts binders and keys read but not what a lookup's key comes from.
@@ -1115,7 +1117,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found by:** (b) reading; then shown by the check.
 - **Wrong:** S-VERIFY-03: a safety rule is runtime-enforced only where its reads stay inside one actor, and a cross-record rule covered by nothing is refused. `reach_of_tables` read a rule over one group's tables as one actor's whenever no more than one binder ranged over the root's keys, so a count, a sum, or a binder over a child's keys alone, with no binder at all, came to `OneActor`. Unproven, such a rule would be runtime-enforced, and the runtime checks a cross-record rule on one actor's tables (S-VERIFY-06, `gets_a_check`), so each order would hold only its own items to the count. The fixture's counts are true and proved, so no verdict on main was wrong; a false or unproven count would have been.
 - **Where:** our code: `crates/temper-check/src/obligation/questions.rs`, `reach_of_tables`.
-- **Fixed:** in the push that adds this entry. A rule over one group's tables is one actor's only where one binder ranges over the root's keys and no table's keys are read otherwise (`count_binders_over` counts both); anything else is across actors. The check holds the shop's three counts across actors, Order bound once one actor's, and Item's keys bound alone across. A childless root bound once stays across actors, as on main: making it one actor's would let a rule that reaches another of its records through a field holding that record's id read as one actor's (the review, run/reviews/work-unikon-features-liveness-dde92b19e.md), which is DST findings 206 for a root with children already.
+- **Fixed:** in the push that adds this entry. A rule over one group's tables is one actor's only where one binder ranges over the root's keys and no table's keys are read otherwise (`count_binders_over` counts both); anything else is across actors. The check holds the shop's three counts across actors, Order bound once one actor's, and Item's keys bound alone across. A childless root bound once stays across actors, as on main: making it one actor's would let a rule that reaches another of its records through a field holding that record's id read as one actor's (the review, kept in the build records), which is DST findings 206 for a root with children already.
 
 ## 202. With requests in flight together, every move's shell asks the one cluster log first, so a fault on it answers all of them 503 and none reaches its record
 
@@ -1125,7 +1127,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Wrong:** nothing that SPEC states, so it is held for Sesh as a property, not a bug. Each answer is true: a 503 says to try again, and each caller does, under its key, by the one client's rule for 60 s. The quiet phase would ask each again once the faults stop, but it does not run on a seed whose audit floor failed (`a_storm` in scenarios/suite/mod.rs), so that these moves go through once the faults stop is not shown here. But every request needs the cluster log's holder before anything of its own, so a fault on that one actor, or a node holding its callers, fails every request in flight there at once, and a storm whose moves are in flight together under such a fault commits nothing. On the seeds 0-63 of 619cd9364, 25 of the 37 seeds with two or more requests in flight held no receipt after the storm, against 3 of the 17 that drew one (8, 20 and 43, which fail so on main too, with the same traces).
 - **Where:** production's shell (`crates/temper-api`), which asks the cluster log and the tenant's platform log before a move's record; and how a node's listener holds its callers while it isn't ready (`Sim::held_at_its_node`, after temper-api's `not_ready`).
 - **Not fixed:** for Sesh to judge (the lead, 12 November): whether a node may answer a move from what it last heard of the cluster log, or the storm's callers should spread their requests. The storm keeps the seeds it fails, in `scenarios/suite/RED.md`'s "The storm committed nothing"; nothing in the storm steps around them.
-- **In part (step 1, the lead's call; ClusterScope by the lead's reading of decision 198 (b)):** `work/cluster-pairs` @ 918c1b220. A node keeps, for its life, the cluster log's found claim of a tenant's pair, at the position it was read at (`caller::NodeClaims`, under a cluster scope that checks/48-scope holds to it), so once a node's process has heard a pair's claim found, its door no longer asks the cluster's log of that pair (a first ask that fails is asked again, and a pair no tenant claimed is asked every time). Nothing of a tenant's log is kept: the binding, the standing and the app are still read live on every request, so that log is still each tenant's one point of failure. Design and its safety trade-off: run/unit-notes/finding-202-design.md in the records; review run/reviews/work-cluster-pairs-918c1b220.md. No red is shown yet: the written schedule that cuts off only `cluster-platform`'s holder while moves are in flight is another author's, and not on main.
+- **In part (step 1, the lead's call; ClusterScope by the lead's reading of decision 198 (b)):** `work/cluster-pairs` @ 918c1b220, on main since. A node keeps, for its life, the cluster log's found claim of a tenant's pair, at the position it was read at (`caller::NodeClaims`, under a cluster scope that checks/48-scope holds to it), so once a node's process has heard a pair's claim found, its door no longer asks the cluster's log of that pair (a first ask that fails is asked again, and a pair no tenant claimed is asked every time). Nothing of a tenant's log is kept: the binding, the standing and the app are still read live on every request, so that log is still each tenant's one point of failure. Design and its safety trade-off: run/unit-notes/finding-202-design.md in the records; review run/reviews/work-cluster-pairs-918c1b220.md. No red is shown yet: the written schedule that cuts off only `cluster-platform`'s holder while moves are in flight is another author's, and not on main.
 
 ## 204. A give of a grant its holder already holds was written as a second row and answered 200, where SPEC's reading says it changes nothing and is refused
 
@@ -1162,6 +1164,16 @@ This record starts from what was written down by 9 November, so some details are
 - **Wrong:** `temper_kernel::asks::Asks::of` is the kernel's own statement of what a request asks of its actor (finding 177). The `$commits` route's ask of the actor is a `CommitRange` (b'G', crates/temper-kernel/src/chain.rs: an owner's read of a range of the actor's commits, S-LOG-07, S-READ-03), which changes nothing, and `Asks::of` had no arm for it, so it read as `UnderNoKey`, a write. So production's shell took it for a move (`is_of_a_move`, crates/temper-api/src/shell.rs) and told its node it heard one, which temper-serve only logs; the suite's audit sent it to its write rules, which count it unjudged as naming no key; and grants_reach_in_time, which fails closed on a write in a form it doesn't judge, broke on a read (inv_policy's `judge_heard` fails closed the same way by its code; no run here shows it).
 - **Where:** our code: `Asks::of` in `crates/temper-kernel/src/asks.rs`.
 - **Fixed:** this push. A commit range asks nothing, as a read of a record and a page of its history do. Red then green: at 0dfe204f6 seeds 3 and 4 break as above; with only this line added (scratch dd3366f0f, which also prints each read's answer on stderr; run/logs/dstp-B/reads-208-fix-dd3366f0f.log), seed 4 passes (trace 67269acf387655bf), and seed 3 runs past the step it broke at to the audit's floor at transition 59015 (finding 202's class), so grants_reach_in_time's last look did not run there.
+
+## 122. A move that changed a unique key's value committed a follow-on its step never made
+
+- **Status:** open. The fix waits on a branch for room in the implementation line budget; it is not on main.
+- **Scenario:** admission's seed check (`temper-seeds`, run through `fill` and `seed_input`), which holds each commit's follow-ons to the step's own. A sample app of the same shape, an account whose email is a unique key (`checks/vacuity-and-seeds/accounts-122.qnt` on scratch branches that never land), fails seed 23 of seeds 1-30 on main's code (scratch/claims-land-122-repro at 1d6760b38): "trace 3f3e45fab7bb9444 commits 21 transition 5127: Account-account-7 on node 1, at 2: rename committed follow-ons that differ from the step's: [GiveUp { to: Id { record: Account, id: registry-Account-by_email } ...". The shape is a record whose first move leaves its key's field at its default, and a later move that gives the field a new value.
+- **Found at:** a port's run of its own seeds outside this repo. The UniKon app xecca2c5ad0b fails admission's seed check on it, so it can't be admitted.
+- **Found by:** (b) DST, through the seed check's step comparison.
+- **Wrong:** when a move changes a unique key's value, the kernel puts the message that gives the old value back to the key's registry actor among the commit's follow-ons, beside the ones the step planned. A commit's follow-ons are then no longer the step's own, so a check that holds them to the step refuses the commit (S-COMMIT-04, S-WORK-05).
+- **Where:** our code: `commit_journaling` in crates/temper-kernel/src/commit.rs pushes `give_up_message` (crates/temper-kernel/src/claims.rs) onto `stored.follow_ons`.
+- **Fix, not landed:** the give-up becomes a claim fact, `GivesUp`, in the same commit. It sits after the step's follow-ons and under its own key, and is sent again from there until applied (S-WORK-05), so the commit's follow-ons are the step's alone. It moves the log schema to its next version. On the claims tip (scratch/claims-land-122-on-claims at 536ba0583), the same sample app passes all of seeds 1-30, seed 23 among them. The fix lands from a branch of that change alone once the line budget has room.
 
 # Part 2: bugs in the DST harness itself
 
@@ -1271,7 +1283,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** b5e932b4, on `work/deploy-board`.
 - **Wrong:** `temper-serve`'s `follow_grants` asks an app's control actor for its grants again on each commit of it that the node confirms. The simulator's grants turn (`a_grants_turn_on_each_node`) asks only on `FollowedGrants::next_ask`, once `GRANTS_ASK_AGAIN` has passed, so at the door a role given since is read under the grants from before it. The simulator's start and grants turns are a copy of what serve does, as are `LearnedGrants` in both, which follow the grants of an app a node found in its store as it ran.
 - **Where:** the simulator, `crates/temper-sim/src/lib.rs`. A fix that asks again on each confirmed control commit was written (e5c89821, on `work/deploy-board`) and not landed, since it grows the copy. dst-fix-prod is replacing the copy with serve's own shell, and this goes with it.
-- **Fixed:** open, until the simulator's node runs serve's grants code.
+- **Fixed:** 48289031d (11 November): `temper_host::grants::NodeGrants`, one following of a node's grants that serve and the simulator both run, asks again on each control commit the node confirms (`NodeGrants::on_commit`), and the simulator's own grants turn is gone. Not rerun for this line: whether `a_role_given_lets_its_first_move_through` passes is its newest answer on main's to say.
 
 ## 66. The scenarios of unique keys and of the route never went through a node's door
 
@@ -1287,7 +1299,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** real use on main b57684eea.
 - **Wrong:** the scenarios of a door on an actor with no files (`start-path`, `a_nodes_door_asks_policy_first`) serve apps whose policy reads no grant. Every scenario with grants gave its machine a constant `Authority` by `MoveTable::policy`, which a node never does. So the path that runs in production, a node following its app's control actor and its door deciding under that, was never run with a grant in it.
 - **Where:** the scenarios, not the simulator, which does follow an app's grants on a node.
-- **Fixed:** `a_role_given_lets_its_first_move_through` gives the role through the app's real control actor and moves at a node's door. That scenarios build their own door and grants at all is DST finding 3, which dst-fix-prod has.
+- **Fixed:** `a_role_given_lets_its_first_move_through` gives the role through the app's own control actor and moves at a node's door. That scenarios build their own door and grants at all is the DST audit's finding 3, an audit kept in the build records and not this file's finding 3, which dst-fix-prod has.
 
 ## 61. The simulated disk takes a file name of any length
 
@@ -1344,15 +1356,15 @@ This record starts from what was written down by 9 November, so some details are
 - **Wrong:** a platform request is not a move on its own actor, so 855f8714 doesn't cover it. An answer could come from another tenant's log, which gave a false "a deleted tenant's binding was read". A relay in `fault_list` hit the same thing, in 12a1b097.
 - **Where:** the simulator.
 - **Fixed:** in the first-path push: a request that names its actor whole is never re-aimed. Before it, `two_tenants_race_for_one_pair` seeds 108 and 134 saw one tenant's binding request committed in another tenant's log. 028b845d worked around it: the workload reads an answer only from the log it asked.
-- **Also fixed:** for a platform request, 07ce9d8b on the branch `work/platform-logs-and-apps`, which keeps it on the log it names. The workload's way around it, 028b845d, is gone, and an answer from any other log now fails its run. Any other request a move's check doesn't recognise, like the relay in `fault_list`, is still re-aimed, so that part is open.
+- **Also fixed:** for a platform request, 07ce9d8b, on the branch `work/platform-logs-and-apps` and on main since, which keeps it on the log it names. The workload's way around it, 028b845d, is gone, and an answer from any other log now fails its run. Any other request a move's check doesn't recognise, like the relay in `fault_list`, is still re-aimed, so that part is open.
 
 ## 16. A timer storm's third node had nobody looking after it
 
-- **Scenario:** the timer storm over Messaging, 4 of 5,000 seeds, on the timer branch. Seeds not recorded.
+- **Scenario:** the timer storm over Messaging, on the timer branch: 4 of a soak's 5,000 seeds, as e3fd89f44's message says. Seeds not recorded.
 - **Found at:** not recorded. 11000f90 is the commit before the fix.
 - **Wrong:** a storm on two nodes booted a third that nothing looked after, so one left shutting down kept the scanner's record and its actors for good.
 - **Where:** the simulator, in the harness's storm.
-- **Fixed:** e3fd89f4.
+- **Fixed:** e3fd89f4. The storm over Messaging and this fix in it both went at 868853bea, with upstream's main as it is (decision 169; `vendor/temperd/VENDORED.md`, "Dropped, because they fix temperd"), so nothing in the tree runs that storm now.
 
 ## 17. A simulated disk kept shared memory after its directory was removed
 
@@ -1360,7 +1372,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** 855f8714, which moved that seed's schedule onto it.
 - **Wrong:** a connection that couldn't finish closing on a full disk left its `-shm` behind, keyed by path. Every database later restored under that name on that node read it and failed with a disk I/O error, so the actor could not load there again. A real disk removes `-shm` with the directory.
 - **Where:** the simulator, in the simulated disk.
-- **Fixed:** ec833cf7. Its regression scenario is `holder_serves_again_once_its_disk_has_room`, which fails on any seed at e681db7e, before the fix.
+- **Fixed:** ec833cf7, then dropped at 868853bea with upstream's main as it is (decision 169; `vendor/temperd/VENDORED.md`, "Dropped, because they fix temperd"), so `SimDisk::remove_all` leaves a file's shared memory behind again: open upstream. Its regression scenario is `holder_serves_again_once_its_disk_has_room`, which fails on any seed at e681db7e, before the fix. Not rerun for this line.
 
 ## 18. The assertion library credited a repeat with a write that a lost tail had named
 
@@ -1420,7 +1432,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the simulator.
 - **Fixed:** in the push that holds this line: `quiet` replaces what has stopped again after that time passes, as `deploy-one-node`'s simulator does.
 
-## 34. A scenario's "nothing tested" line fails by chance on a run of seeds
+## 217. A scenario's "nothing tested" line fails by chance on a run of seeds (numbered 34 until 13 November, when two findings held it)
 
 - **Scenario:** `full_disk_stays_full_through_a_restart` seeds 107 and 108.
 - **Found at:** the gate at 29baab93, and again at 229d3186. Which seeds it meets moves with the schedule.
@@ -1439,7 +1451,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Fixed:** on Sesh's ruling, a look of this scenario runs at most 5 seeds, every floor as it stands, under a new red at ee220399. The 20-minute watch stays, and with finding 50's ceiling no seed of 1,000 comes near it. Its floors, which 3dd5cb99 and ce22a7db had lowered to fit bad seeds, are back at ANSWERED 320, RECEIPTS 160 and KILLED_IN_RECOVERY 11 at 141ddbbe, and none of 1,000 seeds fails on them.
 - **Also met:** `answers_hold_under_heavy_load` seeds 114 and 115 at 982abebf, the same way: their three seeds answered 167 and 186 a run, against a floor of 190. Its looks stay at 3 seeds as ruled, and its floors stand. The gates at 7be71e1a and a24e6008 failed on seeds 39, 114 and 115 of it, both before the ceiling: at 7be71e1a they answered about 187, 142 and 160 a run over 3 seeds, under the floor of 190, and nothing in a log was lost. It now runs 4 times the bucket's ceiling (finding 50), 28,000 steps and 128 last asks, and at 7410524e none of 1,000 seeds fails, those three among them.
 
-## 44. An image read in one run changed what the next run wrote to disk
+## 218. An image read in one run changed what the next run wrote to disk (numbered 44 until 13 November, when two findings held it)
 
 - **Scenario:** none of v2's: each of its scenarios runs in a process of its own. temperd's own `a_seed_reproduces_the_same_run` and `a_saved_schedule_replays_exactly_after_a_json_round_trip`, and the same pair for the execution, messaging and timer storms, under `vendor/temperd/scripts/run_tests.py`.
 - **Found at:** a9623912, by an audit of temperd's own tests. 109c8e2c brought it in: `a_seed_reproduces_the_same_run` passes on its parent, 700285c8, and fails on it.
@@ -1610,7 +1622,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** the live-updates unit's trial on main's harness, 10 November.
 - **Wrong:** `Step::SkewWall` counted what it moved a clock by as `skewed as i64 - wall as i64`. A wall clock past `i64::MAX` milliseconds turns negative under `as`, so the subtraction overflowed and the run stopped where a node's clock had been asked to read past the calendar. The skew a restart keeps was added with a wrapping `fetch_add`, and `Cluster::advance` moved every wall clock with one too, so a clock a skew had put at the top of its range wrapped round to zero as time passed. No seed's own faults reach it: `temper-sim` draws a skew of at most `WIDEST_SKEW_MS` either way.
 - **Where:** the simulator, in the vendored harness, `vendor/temperd/crates/dst/src/lib.rs` and `crates/dst/src/conditions.rs`.
-- **Fixed:** this push. What a skew moved by is counted as an `i128` and saturates into an `i64`, the skew a restart keeps saturates, and time passing stops a wall clock at `u64::MAX`. A run whose clocks never came near the top goes as it did.
+- **Fixed:** 15b39d419, then dropped at 868853bea with upstream's main as it is (decision 169; `vendor/temperd/VENDORED.md`, "Dropped, because they fix temperd"), so it is open upstream: `Step::SkewWall` subtracts `as i64` again (`vendor/temperd/crates/dst/src/lib.rs`), and the two cases above went with it. What the fix did: what a skew moved by is counted as an `i128` and saturates into an `i64`, the skew a restart keeps saturates, and time passing stops a wall clock at `u64::MAX`. A run whose clocks never came near the top goes as it did.
 
 ## 149. The simulator dropped a door's ask of the bucket while its node was stalled
 
@@ -1645,7 +1657,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** cd977ac11, by reading (150's "also seen"). Red at afa242140: 30 ms past the deadline, with no timer step since, the timers core read 14,970 ms to its next wakeup and the engine 2,270 ms.
 - **Wrong:** `Timers::next_wakeup_ms` left out every actor whose earliest deadline had passed, on the reading that a step had told it. Only a timer step (an `Effect::Due` for each due actor) or a load, commit or empty run of that actor tells it. The runtime's `core_thread` steps the timers when the wait it read before the deadline runs out, and while results keep coming it looks every `BUSY_TIMER_LOOK_MS` (50 ms) but steps only on a next wakeup of 0. A result that ended that wait before the deadline, with the core thread still at work when it passed, left both reading the wakeup after it, where the due actor was missing: its timer waited for the node's next other wakeup (a lease renewal, the scan, a request's limit), unless the actor committed meanwhile.
 - **Where:** the vendored timers core, `vendor/temperd/crates/timers/src/core.rs` (`Timers::next_wakeup_ms`), which `vendor/temperd/crates/runtime/src/lib.rs` (`core_thread`) reads through `Engine::next_wakeup_ms`.
-- **Fixed:** each loaded actor carries `told`, set where a `Due` goes out for it and cleared where its earliest deadline is set, and an overdue actor not told is a wakeup of 0, so the core thread's look and its wait both take it. A told one still asks for nothing, so no timer step ends with a timer due at once. VENDORED.md has its row.
+- **Fixed:** c7b6549fa, then dropped at 868853bea with upstream's main as it is (decision 169; `vendor/temperd/VENDORED.md`, "Dropped, because they fix temperd"), so it is open upstream, and the two tests above went with it. What the fix did: each loaded actor carries `told`, set where a `Due` goes out for it and cleared where its earliest deadline is set, and an overdue actor not told is a wakeup of 0, so the core thread's look and its wait both take it. A told one still asks for nothing, so no timer step ends with a timer due at once.
 
 ## Not sure
 

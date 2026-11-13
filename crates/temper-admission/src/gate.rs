@@ -40,7 +40,7 @@ fn bounds_of(judged: &RuleJudgement) -> String {
     } = judged;
     let ran_out = ran_out.as_deref().unwrap_or("nothing");
     let follows = follows.as_ref().map_or(String::new(), |one| {
-        format!("; it follows one {one}, and reads a state that holds two as answered")
+        format!("; it follows one {one}, and reads a state that holds two as answered; its proof asks that what it leads to holds at once wherever its condition does, which assumes nothing of what the kernel does")
     });
     format!(
         "{} explored to depth {depth}: {states} states, {tried} moves tried; cvc5 {} z3 {} checker {}; ran out of {ran_out}{follows}",
@@ -89,19 +89,9 @@ fn judge_every_rule(app: &App, tools: &Tools) -> Judged {
         return Judged::past_the_rules(rules, bounds);
     };
     Judged {
-        refused_at: Some(refused_at),
         rules,
         bounds,
-        steps_not_run: STEPS
-            .iter()
-            .skip_while(|step| **step != STORED_RECORDS)
-            .map(ToString::to_string)
-            .collect(),
-        admitted: None,
-        review: Default::default(),
-        modules: Vec::new(),
-        trusted: Vec::new(),
-        compared_with: None,
+        ..Judged::stopped_at(STORED_RECORDS, refused_at)
     }
 }
 
