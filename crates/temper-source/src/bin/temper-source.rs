@@ -19,8 +19,8 @@ fn not_resolved(why: String) -> NotResolved {
 
 impl GitDirectory {
     fn ran(&self, args: &[&str]) -> Result<FinishedBytes, NotResolved> {
-        // A replace ref would give another object's bytes under the id asked for, so git reads none, and a git before
-        // 2.42 would read them again under core.useReplaceRefs, so that is set off too.
+        // A replace ref would give another object's bytes under the id asked for, so git reads none; by git 2.41's
+        // source, a git before 2.42 reads them again under core.useReplaceRefs, so that is set off too.
         let mut asked = Vec::from(["--no-replace-objects", "-c", "core.useReplaceRefs=false"].map(str::to_owned));
         asked.extend(args.iter().map(|arg| (*arg).to_owned()));
         run_for_bytes(&self.git, &asked)
