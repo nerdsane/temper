@@ -4,15 +4,16 @@ by: plantwriter
 why: S-TENANT-01 and S-AUTH-02 (finding 202 step 1's kept claims): the door keeps the cluster log's refusal of a pair as well as its found claim, so a pair refused once is refused for the rest of the node's life, though a tenant may claim it later.
 
 diff --git a/crates/temper-kernel/src/caller.rs b/crates/temper-kernel/src/caller.rs
-index c89a0a8ba..044c3038e 100644
+index fe034d4f2..15ed2f508 100644
 --- a/crates/temper-kernel/src/caller.rs
 +++ b/crates/temper-kernel/src/caller.rs
-@@ -191,7 +191,7 @@ impl VerifyingAsk {
- /// first).
- fn keeps(actor: &str, reply: &[u8]) -> bool {
+@@ -192,7 +192,8 @@ impl VerifyingAsk {
+ /// request asked this first).
+ fn keeps(actor: &str, body: &[u8], reply: &[u8]) -> bool {
      let Ok(PlatformReply::Found { fact, read }) = PlatformReply::from_bytes(reply) else {
 -        return false;
-+        return matches!(PlatformReply::from_bytes(reply), Ok(PlatformReply::Refused { .. }));
++        return PlatformRequest::from_bytes(body).is_ok_and(|asked| asked.action == PlatformAction::ResolveIssuer)
++            && matches!(PlatformReply::from_bytes(reply), Ok(PlatformReply::Refused { .. }));
      };
-     read.iter().any(|one| one.log == actor)
-         && field_in(&fact, field::KEYS).is_none()
+     PlatformRequest::from_bytes(body).is_ok_and(|asked| asked.action == PlatformAction::ResolveIssuer)
+         && read.iter().any(|one| one.log == actor)

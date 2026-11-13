@@ -4,13 +4,13 @@ by: plantwriter
 why: S-TENANT-01 and S-AUTH-02 (finding 202 step 1's kept claims): the door keeps the cluster log's answer that names the platform issuer's keys as though it were a tenant's claim of a pair, so the node answers that pair's ask from what it kept for the rest of its life, and a tenant's later claim of the pair is one it never hears.
 
 diff --git a/crates/temper-kernel/src/caller.rs b/crates/temper-kernel/src/caller.rs
-index c89a0a8ba..88a056c61 100644
+index fe034d4f2..782a31a79 100644
 --- a/crates/temper-kernel/src/caller.rs
 +++ b/crates/temper-kernel/src/caller.rs
-@@ -194,9 +194,9 @@ fn keeps(actor: &str, reply: &[u8]) -> bool {
-         return false;
+@@ -196,9 +196,9 @@ fn keeps(actor: &str, body: &[u8], reply: &[u8]) -> bool {
      };
-     read.iter().any(|one| one.log == actor)
+     PlatformRequest::from_bytes(body).is_ok_and(|asked| asked.action == PlatformAction::ResolveIssuer)
+         && read.iter().any(|one| one.log == actor)
 -        && field_in(&fact, field::KEYS).is_none()
 -        && field_in(&fact, field::TENANT).and_then(tenant_in).is_some()
 -        && matches!(field_in(&fact, field::LOG), Some(Value::Text(_)))
