@@ -1,5 +1,7 @@
 # wire-door: what an author and an owner hear, from outside
 
+Recorded on 9 November 2026, at the commits named below. "Today" and "now" here mean then, and main has moved since: see `README.md` in this folder.
+
 One agent, as an author and an owner would, after wiring two rows of `docs/NOT-WIRED.md`: what a refused bundle says to do instead (S-VERIFY-03), and the chain head in what a platform log and a control actor answer (S-LOG-07). Everything below is real HTTP from `curl`, a separate process, to a real `target/debug/temper-serve`, with `target/debug/temper-admission` as its own process, on a real SeaweedFS bucket in docker (`chrislusf/seaweedfs@sha256:ccad23e1...`, as `checks/44-serve-runs` pins it) and real disk. Keys were made for the run, in files, and none was printed.
 
 | | |

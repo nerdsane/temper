@@ -1,5 +1,7 @@
 # The entity-groups model, held to what the second plant round found
 
+> The first `entity-groups`, which this copy began beside, was retired on 13 November (decision 204 (b)): this copy holds all it held. Where this file names `entity-groups` or `../entity-groups`, it means that copy as it stood at main `12d937200`.
+
 S-COMMIT-04's default and S-LOG-01: a child's id says which group's actor holds it, and the step, the door and a send have to read that id as one, and a unique value is held by one record. `../entity-groups` is this model as it stood when the second independent plant round (`../plant-round-2/RESULTS.md`, 10 November, on `work/plant-round-2` until it lands) found three things it can't read. C-11's default keeps that model's logic as it is and puts anything new beside it, so this is a copy with those three added. It is checked to a stated size and proves nothing for any size.
 
 ## What it is

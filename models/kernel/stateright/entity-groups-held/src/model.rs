@@ -4,7 +4,7 @@
 //! record in two logs, a record no request can reach, or a message refused beside a record that exists. A child gives a value
 //! of a unique key, and a second child's move under that value hears who holds it.
 //!
-//! `../entity-groups` is this model before the second plant round. What is new here: what records hold a value is read over every
+//! `entity-groups` is this model before the second plant round. What is new here: what records hold a value is read over every
 //! log (E-1), a move that meets a held value is read for leaving every record untouched (E-2), and a caller may name an id nobody
 //! made, which is refused as not found (E-3). From the third round (EG3-1 to EG3-5): a child made only by a parent that exists, a
 //! move changing only the record it names, a create or spawn onto a held id offered and refused with nothing written, a part `y`
