@@ -2480,7 +2480,7 @@ fn base64url(bytes: &[u8]) -> String {
     text
 }
 
-/// A platform reply's bytes, found or refused, as having read these logs.
+/// A platform reply's bytes, as a platform log writes them.
 fn reply_of(reply: PlatformReply) -> Vec<u8> {
     reply.to_bytes().unwrap_or_default()
 }
