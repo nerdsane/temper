@@ -135,7 +135,7 @@ struct Walks {
     /// walked showed its position.
     told: Vec<Told>,
     /// How many refusals were judged at their position, and how many were counted, by why.
-    refusals: BTreeMap<&'static str, u64>,
+    refusals: BTreeMap<String, u64>,
 }
 
 /// A request the client heard refused for a reason only the step gives, with the position its reply says it was decided
@@ -164,17 +164,28 @@ struct Walk {
     kept: usize,
 }
 
-/// What became of one commit of a move.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What became of one commit of a move. It holds owned text, as what the look after the quiet phase holds takes no
+/// reference (checks/60-no-phase-without-faults).
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Verdict {
     /// The step at its position made it, as its commit holds.
     Made,
     /// The step at its position refused it, for the reason its commit holds.
     Refused,
     /// Its commit is refused for something the kernel decides outside the step, named.
-    Outside(&'static str),
+    Outside(String),
     /// It was not run, for the reason named.
-    Counted(&'static str),
+    Counted(String),
+}
+
+/// A commit not run again, for this.
+fn not_run(why: &str) -> Verdict {
+    Verdict::Counted(why.to_owned())
+}
+
+/// A commit refused for this, which the kernel decides outside the step.
+fn beside_the_step(why: &str) -> Verdict {
+    Verdict::Outside(why.to_owned())
 }
 
 impl Invariant for CheckedAtItsPosition {
@@ -212,13 +223,13 @@ impl Invariant for CheckedAtItsPosition {
                     continue;
                 }
                 Verdict::Made | Verdict::Refused => format!("{cause:?} run"),
-                Verdict::Outside(why) | Verdict::Counted(why) => (*why).to_owned(),
+                Verdict::Outside(why) | Verdict::Counted(why) => why.clone(),
             };
             let count = other.entry(what).or_default();
             *count = count.saturating_add(1);
         }
         for (why, count) in &state.refusals {
-            if *why != REFUSAL_JUDGED {
+            if why.as_str() != REFUSAL_JUDGED {
                 other.insert(format!("{why}: refused"), *count);
             }
         }
@@ -366,12 +377,12 @@ impl Walks {
             }
             Cause::TimerFire => match self.fire_of(seen, actor, &walk.commits, commit)? {
                 Some(fire) => vec![fire],
-                None => return Ok(Verdict::Counted("a fire whose arming move's record this can't name")),
+                None => return Ok(not_run("a fire whose arming move's record this can't name")),
             },
-            Cause::IntentDelivery => return Ok(Verdict::Counted("an intent's delivery")),
-            Cause::Message => return Ok(Verdict::Counted("a message")),
-            Cause::ModuleAnswer => return Ok(Verdict::Counted("a module's answer")),
-            Cause::EffectAnswer => return Ok(Verdict::Counted("an effect's answer")),
+            Cause::IntentDelivery => return Ok(not_run("an intent's delivery")),
+            Cause::Message => return Ok(not_run("a message")),
+            Cause::ModuleAnswer => return Ok(not_run("a module's answer")),
+            Cause::EffectAnswer => return Ok(not_run("an effect's answer")),
         };
         let table = self
             .tables
@@ -472,7 +483,7 @@ impl Walks {
                 (true, None) => "a refusal whose reply names no position",
                 (false, _) => "a refusal the kernel decides outside the step",
             };
-            let count = self.refusals.entry(counted).or_default();
+            let count = self.refusals.entry(counted.to_owned()).or_default();
             *count = count.saturating_add(1);
         }
         self.answers_read = heard.len();
@@ -523,7 +534,7 @@ impl Walks {
                     told.at
                 )
             })?;
-            let count = self.refusals.entry(judged).or_default();
+            let count = self.refusals.entry(judged.to_owned()).or_default();
             *count = count.saturating_add(1);
         }
         self.told = left;
@@ -646,7 +657,7 @@ fn decided_at(
         }
     };
     if lacks_a_started_field(app, declared, before, request) {
-        return Ok(Verdict::Counted(
+        return Ok(not_run(
             "a move on a record that lacks a field its bundle starts with a value",
         ));
     }
@@ -730,14 +741,14 @@ fn refused_beside_the_step(
             request.record,
             step_said()
         )),
-        RefusedFor::NoSuchRecord => Ok(Verdict::Outside("refused for a record its actor may not hold")),
+        RefusedFor::NoSuchRecord => Ok(beside_the_step("refused for a record its actor may not hold")),
         RefusedFor::ChildOfAnother { .. }
         | RefusedFor::KeyHeld { .. }
         | RefusedFor::NeedsClaims { .. }
         | RefusedFor::EffectCannotApply { .. }
             if made =>
         {
-            Ok(Verdict::Outside(
+            Ok(beside_the_step(
                 "refused past its step for a key, a claim, a child of another's or a timer",
             ))
         }
@@ -748,7 +759,7 @@ fn refused_beside_the_step(
             "its commit says it was refused for {reason:?}, past a step that made it, and at its position the step {}",
             step_said()
         )),
-        RefusedFor::PolicyRefused | RefusedFor::EngineError { .. } => Ok(Verdict::Outside("refused by the policy")),
+        RefusedFor::PolicyRefused | RefusedFor::EngineError { .. } => Ok(beside_the_step("refused by the policy")),
         RefusedFor::InvalidId
         | RefusedFor::DispatchTransient
         | RefusedFor::NoKey
