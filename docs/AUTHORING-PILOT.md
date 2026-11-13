@@ -1,5 +1,7 @@
 # The authoring pilot (B-15)
 
+Recorded on 9 November 2026, at the commits named below. "Today" and "now" here mean then, and main has moved since: an app with rules is admitted since `df51d385`, and admission's last step, the vacuity and seed checks, runs (`docs/used-as-a-user/README.md`). The sessions have not run again: `checks/authoring-pilot/ratchet.txt` is as it was on 9 November.
+
 Can a fresh agent write a v2 app from a plain description? What follows is what ran, on what, and what did not. The numbers are in `checks/authoring-pilot/ratchet.txt`, and `checks/83-authoring-pilot` prints them as `judged elsewhere: ` lines, the one kind of line `temper-v2` shows of a check that passes, so they are in the checks' output. They are in no record the ledger counts, and `temper-v2 status` does not show them.
 
 ## What it found
