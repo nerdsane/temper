@@ -262,7 +262,7 @@ pub struct Judge {
     /// The end heard of each of `asking` in the transition going on, by its id, with the moment it was heard, for the
     /// front to take once the transition is over (`settle`), as the one client hears an ask's end once the transition
     /// that brought it is over: the last end a transition brings an ask is the one it heard.
-    ends: Vec<(u64, Event, usize, (u64, usize))>,
+    ends: Vec<(u64, Event, usize)>,
     /// How many sends and ends the client has had, each its own moment.
     moments: usize,
     /// The node each ask in `asking` was sent from, by its id: an end comes back to the node its ask was sent from, as
@@ -292,8 +292,10 @@ pub struct Judge {
     /// What each node heard in the transitions since the front last took them that may move a status, for the front to
     /// take once a transition is over (`settle`), as a held status wait hears it.
     moves: Vec<(u64, temper_api::StatusMoved)>,
-    /// Each try at a node's front, as its caller sees it (front.rs).
+    /// Each try at a node's front, as its caller sees it, and each ask whose end its shell has taken, with the shells'
+    /// moment it was taken at (front.rs).
     pub tried: Vec<invariant::FrontTry>,
+    pub taken: Vec<(u64, u64)>,
 }
 
 impl Judge {
@@ -322,7 +324,7 @@ impl Judge {
     /// told how it ended.
     pub fn settle(&mut self, book: &mut Book) {
         book.heard_by_nodes(std::mem::take(&mut self.moves));
-        for (id, event, at, (at_ms, in_transition)) in std::mem::take(&mut self.ends) {
+        for (id, event, at) in std::mem::take(&mut self.ends) {
             let Some(place) = self.asking.iter().position(|heard| heard.id == id) else {
                 continue;
             };
@@ -331,27 +333,23 @@ impl Judge {
             book.ended(id, front::ask_ended(Some(&event)));
             if let Some(mono_ms) = self.ends_heard_at.remove(&id) {
                 book.heard_at(id, mono_ms);
+                heard.ended_mono = Some(mono_ms);
             }
             heard.ended = Some(event);
             heard.ended_at = Some(at);
-            heard.ended_ms = Some(at_ms);
-            heard.ended_transition = Some(in_transition);
             self.by_a_shell.push(self.heard.len());
             self.heard.push(heard);
         }
     }
 
-    /// This ask's end was never heard, in all the time a node promises it: it is finished, with nothing heard, at this
-    /// time on the run's clock and this count of its transitions.
-    pub fn heard_no_end(&mut self, id: u64, (now_ms, transition): (u64, usize)) {
+    /// This ask's end was never heard, in all the time a node promises it: it is finished, with nothing heard.
+    pub fn heard_no_end(&mut self, id: u64) {
         let Some(place) = self.asking.iter().position(|heard| heard.id == id) else {
             return;
         };
         let mut heard = self.asking.remove(place);
         self.sent_from.remove(&id);
         heard.ended_at = Some(self.a_moment());
-        heard.ended_ms = Some(now_ms);
-        heard.ended_transition = Some(transition);
         self.by_a_shell.push(self.heard.len());
         self.heard.push(heard);
     }
@@ -389,8 +387,7 @@ impl Scenario for Judge {
         };
         self.ends.retain(|(one, ..)| *one != id);
         let at = self.a_moment();
-        self.ends
-            .push((id, event.clone(), at, (world.elapsed_ms(), world.transition())));
+        self.ends.push((id, event.clone(), at));
         // When on the asking node's monotonic clock this end came, as serve's shell stamps the answer it hears: a held
         // send or a wait for the next poll moves the run on, and the window counts from here (finding 202, decision 200).
         let asking_node = self.sent_from.get(&id).copied();
@@ -415,7 +412,7 @@ impl Scenario for Judge {
             &self.actors,
             (&self.apps, &self.served),
         )
-        .trying(&self.tried);
+        .trying(&self.tried, &self.taken);
         for invariant in &self.invariants {
             let covers = invariant.covers().join(", ");
             invariant
@@ -808,6 +805,7 @@ impl Run {
             watch: None,
             moves: vec![],
             tried: vec![],
+            taken: vec![],
         };
         let mut sim = Sim::<PlatformMachine>::start(seed, options, &mut judge)
             .map_err(|failure| Ending::failed(failure.trace, failure.message))?;
@@ -2339,7 +2337,7 @@ impl Run {
             &judge.actors,
             (&judge.apps, &judge.served),
         )
-        .trying(&judge.tried);
+        .trying(&judge.tried, &judge.taken);
         // Each actor a client asked of, as the bucket's files rebuild it, for the audit's look after the quiet phase.
         let rebuilt = judge
             .actors

@@ -143,6 +143,9 @@ pub trait Sees {
     fn asking(&self) -> &[Heard];
     /// Each try at a node's front so far, in the order begun: the HTTP request its caller sent and the answer it was shown.
     fn tried(&self) -> &[FrontTry];
+    /// Each ask whose end its shell has taken, by the ask's id, with the shells' moment it was taken at
+    /// (`Heard::made_at`), in that order.
+    fn taken(&self) -> &[(u64, u64)];
     /// The app a bundle of this hash is, as the storm loaded it.
     fn app_of(&self, bundle: &str) -> Option<&App>;
     /// The app this actor is one of, as the storm loaded it at its app's place.
@@ -214,14 +217,13 @@ pub struct Heard {
     pub sent_at: usize,
     /// The moment its end was heard, or its time ran out with none heard; `None` while it goes on.
     pub ended_at: Option<usize>,
-    /// When it was sent, and when its end was heard or its time ran out, on the run's clock.
-    pub sent_ms: u64,
-    pub ended_ms: Option<u64>,
-    /// The run's transition count when it was sent, between transitions, and when its end was heard: an end heard in
-    /// a transition reads that transition, which the front's turn after it reads too, so an end and a send that read one
-    /// count can't be told apart in time, and an end that reads a count below a send's came before it.
-    pub sent_transition: usize,
-    pub ended_transition: Option<usize>,
+    /// The moment its shell made it, among the shells' own moments, each the making of an ask or the taking of an
+    /// ask's end by its shell (`Sees::taken`), in the order they happened; and its node's monotonic clock then, as the
+    /// front last read it, and when its end came, as the shell stamps what it hears (none while the node is down, or
+    /// for an end not heard).
+    pub made_at: u64,
+    pub made_mono: Option<u64>,
+    pub ended_mono: Option<u64>,
     /// The caller at a node's front it was asked for, by that caller's number (`Front::begin_tries`), or none.
     pub front_request: Option<u64>,
     /// The try of that caller's request it was asked for, each try an HTTP request at a node's front, by the front's
@@ -379,6 +381,7 @@ pub struct Observed<'a> {
     apps: &'a Loaded,
     served: &'a ServedAt,
     tried: &'a [FrontTry],
+    taken: &'a [(u64, u64)],
 }
 
 impl<'a> Observed<'a> {
@@ -397,13 +400,14 @@ impl<'a> Observed<'a> {
             apps,
             served,
             tried: &[],
+            taken: &[],
         }
     }
 
-    /// The same, seeing these tries at the nodes' fronts.
+    /// The same, seeing these tries at the nodes' fronts, and when each shell took each ask's end.
     #[must_use]
-    pub const fn trying(self, tried: &'a [FrontTry]) -> Self {
-        Self { tried, ..self }
+    pub const fn trying(self, tried: &'a [FrontTry], taken: &'a [(u64, u64)]) -> Self {
+        Self { tried, taken, ..self }
     }
 
     /// The run's clock.
@@ -644,6 +648,9 @@ impl Sees for Observed<'_> {
     fn tried(&self) -> &[FrontTry] {
         self.tried
     }
+    fn taken(&self) -> &[(u64, u64)] {
+        self.taken
+    }
     fn app_of(&self, bundle: &str) -> Option<&App> {
         Observed::app_of(self, bundle)
     }
@@ -723,6 +730,7 @@ pub struct Snapshot {
     heard: HeardLog,
     asking: Vec<Heard>,
     tried: Vec<FrontTry>,
+    taken: Vec<(u64, u64)>,
     apps: Vec<(String, App)>,
     served: Vec<(String, String)>,
     /// Each actor it can name whose change files the bucket holds some of.
@@ -825,6 +833,7 @@ impl Snapshot {
             heard: seen.heard.clone(),
             asking: seen.asking.to_vec(),
             tried: seen.tried.to_vec(),
+            taken: seen.taken.to_vec(),
             apps: seen.apps.to_vec(),
             served: seen.served.to_vec(),
             objects: Sees::store_objects(seen),
@@ -893,6 +902,9 @@ impl Sees for Snapshot {
     }
     fn tried(&self) -> &[FrontTry] {
         &self.tried
+    }
+    fn taken(&self) -> &[(u64, u64)] {
+        &self.taken
     }
     fn app_of(&self, bundle: &str) -> Option<&App> {
         app_of(&self.apps, bundle)

@@ -21,14 +21,15 @@
 //!   or, for the platform's issuer, the commit is the platform's.
 //! - (b, kept) Where no try of it shows its verifying, its node decided under an answer it kept, which decision 200
 //!   allows for 10 s and no more, so that is held: its person is one a try presenting the same issuer, audience and
-//!   subject was verified as, in that tenant's log; and the try's node, in the same life (`FrontTry::life`), heard that log
-//!   answer that person's standing found at most 10 s on the run's clock before the try went on past its verifying (its
-//!   first other ask's `Heard::sent_ms`), read at or past the last write or Gone of that log the node heard, with no
-//!   refusal of that standing, and no write or Gone past what it read, heard since; and that person's log is of the
-//!   actor's tenant. What came before the decision is told by the transition each answer was heard in
-//!   (`Heard::ended_transition` against the first other ask's `sent_transition`): one heard in the transition the
-//!   decision's count reads counts as after it. Each such match is counted apart from those held to their own try's
-//!   verifying. One with no credential, or whose subject no try's verifying has shown, is counted, not judged.
+//!   subject was verified as, in that tenant's log, which is of the actor's tenant; and the try's node, in the same life
+//!   (`FrontTry::life`), had taken that log's answer of that person's standing, found, before its shell made its first
+//!   ask past verifying, no more than 10 s before on the node's own monotonic clock (`Heard::ended_mono` of that answer
+//!   against `made_mono` of that ask), read at or past the last write or Gone of that log it took, with no refusal of
+//!   that standing, and no write or Gone of that log, taken since. What came before the decision is told by the
+//!   shells' own moments (`Heard::made_at`, `Sees::taken`): an answer counts only if a shell of that node took it
+//!   before the deciding shell made its ask, as production keeps what a shell takes when it takes it. Each such match
+//!   is counted apart from those held to their own try's verifying. One with no credential, or whose subject no try's
+//!   verifying has shown, is counted, not judged.
 //! - (b') What a person was told of who they are (`POST /api/authorize`, the answer's `caller`) is the id their
 //!   credential's subject was verified as.
 //! - (b'') Each move a try's shell asks is asked as (a) and (b) hold a request's commit, before any commit holds it and
@@ -53,9 +54,8 @@
 //! - a write or a Gone of a tenant's log that a node's own program heard, not a try's shell (an app's rename or delete
 //!   carried as the platform, say): it reads only what a shell asked, so a node that went on deciding under an answer it
 //!   kept past such an end is not seen;
-//! - the 10 s on the node's own monotonic clock, which the simulator does not show yet: it counts them on the run's
-//!   clock, which a node's monotonic clock trails by any pause of that node, so it is stricter than decision 200 by a
-//!   pause between the answer and the decision (no skew applies: a monotonic clock is no wall clock);
+//! - a decision under a kept binding (`ReadBinding`) or a kept app (`ReadApp`), which production keeps within the same
+//!   window: (b, kept) holds only a person's standing;
 //! - a request to a control actor (a deploy, a grant, a key's write) or to a platform log, held to (a) alone and counted
 //!   apart, since neither is a move a shell asks (`asked_move`); an app's maker is S-TENANT-09's;
 //! - a follow-on of a control actor or a platform log.
@@ -120,13 +120,16 @@ struct WhoSoFar {
     /// Each person's id a try's shell verified, with the tenant's log that answered it, by the issuer, audience and
     /// subject that try's credential presents.
     persons: BTreeMap<(String, String, String), BTreeSet<(String, OpaqueId)>>,
-    /// What each of a node's lives heard each tenant's log answer that bears on deciding under a kept answer, in the
-    /// order heard, by the node, its life and the log; and how many finished asks have been read for it.
-    log_answers: BTreeMap<(u64, Option<u64>, String), Vec<LogAnswer>>,
+    /// What each of a node's lives took of each tenant's log's answers that bears on deciding under a kept answer, in
+    /// the order its shells took them, by the node, its life and the log; each finished ask by its id, for when its end
+    /// is taken; and how many finished asks and takes have been read.
+    log_answers: BTreeMap<(u64, u64, String), Vec<LogAnswer>>,
+    finished: BTreeMap<u64, usize>,
     log_answers_read: usize,
-    /// When each try's shell made its first ask past its verifying, on the run's clock, by the try: the moment it went
-    /// on from whom it verified.
-    went_on: BTreeMap<u64, (u64, usize)>,
+    takes_read: usize,
+    /// When each try's shell made its first ask past its verifying, by the try: the shells' moment, and its node's
+    /// monotonic clock then, as the front last read it.
+    went_on: BTreeMap<u64, (u64, Option<u64>)>,
     /// Each try that asks who its person is (`POST /api/authorize`) not judged yet, by its place among the tries.
     told: Vec<usize>,
     /// Each issuer a credential of which a try's shell verified as the platform's.
@@ -148,24 +151,26 @@ struct Verifying {
     over: bool,
 }
 
-/// What a node heard a tenant's log answer, when on the run's clock and in which of its transitions: a person's
-/// standing found, read at this position of that log; a refusal of that standing; or a write of that log's (Applied) or
-/// a Gone from it, at this position, which ends what it kept of that log read below it (the lead's reading of decision
-/// 200: a kept answer counts only if it was read at or past the last such position; a Gone, at no position, ends all).
+/// What a node's shell took of a tenant's log's answers, at the shells' moment it took it: a person's standing found,
+/// read at this position of that log, with its node's monotonic clock when that end came; a refusal of that standing,
+/// read at this position; or a write of that log's (Applied) or a Gone from it, which ends all the node kept of that
+/// log, and before whose position no later answer is kept (decision 200, as production on main keeps answers).
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum LogAnswer {
     Found {
         user: OpaqueId,
-        read_at: u64,
-        when: (u64, usize),
+        read_at: Option<u64>,
+        heard_mono: u64,
+        taken_at: u64,
     },
     Refused {
-        user: OpaqueId,
-        when: (u64, usize),
+        user: Option<OpaqueId>,
+        read_at: Option<u64>,
+        taken_at: u64,
     },
     Ended {
         at: u64,
-        when: (u64, usize),
+        taken_at: u64,
     },
 }
 
@@ -286,7 +291,7 @@ impl MovesRecordTheirCaller {
         let mut kept = self.kept.try_borrow_mut().map_err(|_| self.broken(in_use()))?;
         kept.hear(seen.heard());
         kept.learn(seen.tried());
-        kept.hear_logs(seen.heard(), seen.tried());
+        kept.hear_logs((seen.heard(), seen.taken()), seen.tried());
         kept.asks(seen.heard(), seen.tried())
             .map_err(|what| self.broken(what))?;
         kept.were_told(seen.tried()).map_err(|what| self.broken(what))?;
@@ -565,8 +570,8 @@ impl WhoSoFar {
                 asking
                     .iter()
                     .filter(|heard| heard.front_try == Some(*at) && verifying_ask(heard).is_none())
-                    .map(|heard| (heard.sent_ms, heard.sent_transition))
-                    .min_by_key(|(_, transition)| *transition)
+                    .map(|heard| (heard.made_at, heard.made_mono))
+                    .min_by_key(|(made_at, _)| *made_at)
             });
             let Some(went_on) = went_on else {
                 continue;
@@ -591,86 +596,103 @@ impl WhoSoFar {
         Ok(held)
     }
 
-    /// Whether this node, in this life, could decide at this moment (on the run's clock, in its count of transitions)
-    /// under an answer of this tenant's log of this person's standing that it kept: one it heard found, read at or past
-    /// the last write or Gone of that log it heard, at most `KEPT_FOR_MS` before, with no refusal of that standing, and no
-    /// write or Gone at or past its read position, heard since. Answers are ordered against the decision by the
-    /// transition each was heard in: one heard in the transition the decision's count reads, which the front's turn after
-    /// it shares, counts as after the decision; only one heard in an earlier transition counts as before.
+    /// Whether this node, in this life, could decide when its shell made its first ask past verifying (the shells'
+    /// moment, and its monotonic clock then) under an answer of this tenant's log of this person's standing that it
+    /// kept, as production on main keeps one: the last such answer its shells took before that moment, found, read at or
+    /// past the last write or Gone of that log they took, and no more than `KEPT_FOR_MS` before on the node's monotonic
+    /// clock, with no refusal of that standing, nor any write or Gone of that log, taken since.
     fn within_the_window(
         &self,
         (node, life, log): (u64, u64, &str),
         user: &OpaqueId,
-        (decided_ms, decided_in): (u64, usize),
+        (decided_at, decided_mono): (u64, Option<u64>),
     ) -> Result<(), String> {
         let answers = self
             .log_answers
-            .get(&(node, Some(life), log.to_owned()))
+            .get(&(node, life, log.to_owned()))
             .map_or(&[][..], Vec::as_slice);
         let (mut ended_at, mut kept) = (0_u64, None);
         for answer in answers {
-            let (LogAnswer::Found { when, .. } | LogAnswer::Refused { when, .. } | LogAnswer::Ended { when, .. }) =
+            let (LogAnswer::Found { taken_at, .. } | LogAnswer::Refused { taken_at, .. } | LogAnswer::Ended { taken_at, .. }) =
                 answer;
-            if when.1 >= decided_in {
+            if *taken_at > decided_at {
                 break;
             }
             match answer {
                 LogAnswer::Found {
                     user: found,
                     read_at,
-                    when,
+                    heard_mono,
+                    ..
                 } => {
-                    if found == user && *read_at >= ended_at {
-                        kept = Some((when.0, *read_at));
+                    // As production keeps one: a found standing read at or past the last end it took is kept from now, and
+                    // one read before it, or at no position of the log, ends what it kept of that standing.
+                    if found == user {
+                        kept = read_at.filter(|at| *at >= ended_at).map(|_| *heard_mono);
                     }
                 }
-                LogAnswer::Refused { user: refused, .. } => {
-                    if refused == user {
+                LogAnswer::Refused {
+                    user: refused, read_at, ..
+                } => {
+                    ended_at = ended_at.max(read_at.unwrap_or_default());
+                    if refused.as_ref() == Some(user) {
                         kept = None;
                     }
                 }
                 LogAnswer::Ended { at, .. } => {
                     ended_at = ended_at.max(*at);
-                    if kept.is_some_and(|(_, read_at)| read_at < *at) {
-                        kept = None;
-                    }
+                    kept = None;
                 }
             }
         }
-        let Some((heard_ms, _)) = kept else {
+        let Some(heard_mono) = kept else {
             return Err(
-                "its node, in that life, had not heard found in an earlier transition, or had heard a refusal of it, or a \
-                 write or Gone past what it read, since"
+                "its node, in that life, had not taken it found before it decided, or had taken a refusal of it, or a \
+                 write or Gone of that log, since"
                     .to_owned(),
             );
         };
-        let age = decided_ms.saturating_sub(heard_ms);
+        let Some(decided_mono) = decided_mono else {
+            return Err("its node's monotonic clock could not be read when it decided".to_owned());
+        };
+        let age = decided_mono.saturating_sub(heard_mono);
         if age > KEPT_FOR_MS {
             return Err(format!(
-                "its node last heard {age} ms before on the run's clock, past decision 200's {KEPT_FOR_MS} ms"
+                "its node heard it {age} ms before on its own monotonic clock, past decision 200's {KEPT_FOR_MS} ms"
             ));
         }
         Ok(())
     }
 
-    /// Each finished ask of a tenant's log, by a try's shell, read since the last look: what its node, in that try's
-    /// life, heard that log answer that bears on deciding under a kept answer (`LogAnswer`). An ask whose try is not
-    /// indexed yet is read at a later look.
-    fn hear_logs(&mut self, heard: &[Heard], tried: &[FrontTry]) {
-        for one in heard.get(self.log_answers_read..).unwrap_or_default() {
-            let Some(at) = one.front_try else {
-                self.log_answers_read = self.log_answers_read.saturating_add(1);
+    /// Each finished ask indexed by its id, and each end a shell took since the last look read for what its node, in
+    /// that try's life, took of a tenant's log's answers (`LogAnswer`), in the order taken: production keeps what a
+    /// shell takes, when it takes it.
+    fn hear_logs(&mut self, (heard, taken): (&[Heard], &[(u64, u64)]), tried: &[FrontTry]) {
+        for (at, one) in heard.iter().enumerate().skip(self.log_answers_read) {
+            self.finished.insert(one.id, at);
+        }
+        self.log_answers_read = heard.len();
+        for (id, taken_at) in taken.get(self.takes_read..).unwrap_or_default() {
+            let Some(one) = self.finished.get(id).and_then(|at| heard.get(*at)) else {
+                // An end its shell took before the judge heard it finished, which can't come, or of an ask not sent.
+                self.takes_read = self.takes_read.saturating_add(1);
                 continue;
             };
-            let Some(the_try) = self.tries.get(&at).and_then(|place| tried.get(*place)) else {
+            let the_try = one
+                .front_try
+                .and_then(|try_of| self.tries.get(&try_of))
+                .and_then(|place| tried.get(*place));
+            let Some(the_try) = the_try else {
                 return;
             };
-            self.log_answers_read = self.log_answers_read.saturating_add(1);
-            let (Some(answer), Ok(RunningScope::PlatformLog(_))) = (log_answer(one), mint_running(&one.actor)) else {
+            self.takes_read = self.takes_read.saturating_add(1);
+            let (Some(life), Some(answer), Ok(RunningScope::PlatformLog(_))) =
+                (the_try.life, log_answer(one, *taken_at), mint_running(&one.actor))
+            else {
                 continue;
             };
             self.log_answers
-                .entry((the_try.node, the_try.life, one.actor.clone()))
+                .entry((the_try.node, life, one.actor.clone()))
                 .or_default()
                 .push(answer);
         }
@@ -720,7 +742,7 @@ impl WhoSoFar {
                 self.tries_of.entry((one.actor.clone(), key)).or_default().insert(at);
             }
             if verifying_ask(one).is_none() && !self.went_on.contains_key(&at) {
-                self.went_on.insert(at, (one.sent_ms, one.sent_transition));
+                self.went_on.insert(at, (one.made_at, one.made_mono));
             }
             let verifying = self.verifying.entry(at).or_default();
             if verifying.over {
@@ -943,13 +965,15 @@ fn a_callers_kind(principal: &Principal) -> Result<(), String> {
 /// tenant's platform log for at most 10 s since it last heard that log's answer.
 const KEPT_FOR_MS: u64 = 10_000;
 
-/// What this finished ask of a platform log heard it answer that bears on deciding under a kept answer: a person's
-/// standing found or refused, or a write of that log's or a Gone from it, at the time its end was heard.
-fn log_answer(heard: &Heard) -> Option<LogAnswer> {
+/// What this finished ask of a platform log, whose end its shell took at this moment, took of the log's answer that
+/// bears on deciding under a kept answer: a person's standing found or refused, or a write of that log's or a Gone from
+/// it. A found standing whose end came with no clock read is no answer production keeps.
+fn log_answer(heard: &Heard, taken_at: u64) -> Option<LogAnswer> {
     let Some(Event::Answered { reply, .. }) = &heard.ended else {
         return None;
     };
-    let when = (heard.ended_ms?, heard.ended_transition?);
+    // An end that came with no clock read is one the node's shell keeps nothing of, and clears nothing by.
+    let heard_mono = heard.ended_mono?;
     let asked = PlatformRequest::from_bytes(&heard.body).ok()?;
     let at_this = |read: &[LogPosition]| read.iter().find(|one| one.log == heard.actor).map(|one| one.position);
     let user = asked.input.iter().find_map(|(name, value)| match value {
@@ -957,22 +981,37 @@ fn log_answer(heard: &Heard) -> Option<LogAnswer> {
         _ => None,
     });
     let standing = asked.action == PlatformAction::ReadStanding;
-    match PlatformReply::from_bytes(reply).ok()? {
-        PlatformReply::Applied { position, .. } => Some(LogAnswer::Ended { at: position, when }),
-        PlatformReply::Refused {
+    let fact = matches!(
+        asked.action,
+        PlatformAction::ReadBinding | PlatformAction::ReadStanding | PlatformAction::ReadApp
+    );
+    let user_of_a_standing = || user.clone().filter(|_| standing);
+    match PlatformReply::from_bytes(reply) {
+        Ok(PlatformReply::Applied { position, .. }) => Some(LogAnswer::Ended { at: position, taken_at }),
+        Ok(PlatformReply::Refused {
             reason: PlatformRefusal::Gone,
             read,
-        } => Some(LogAnswer::Ended {
+        }) => Some(LogAnswer::Ended {
             at: at_this(&read).unwrap_or(u64::MAX),
-            when,
+            taken_at,
         }),
-        PlatformReply::Found { read, .. } if standing => Some(LogAnswer::Found {
+        Ok(PlatformReply::Refused { read, .. }) if fact => Some(LogAnswer::Refused {
+            user: user_of_a_standing(),
+            read_at: at_this(&read),
+            taken_at,
+        }),
+        Ok(PlatformReply::Found { read, .. }) if standing => Some(LogAnswer::Found {
             user: user?,
-            read_at: at_this(&read)?,
-            when,
+            read_at: at_this(&read),
+            heard_mono,
+            taken_at,
         }),
-        PlatformReply::Refused { .. } if standing => Some(LogAnswer::Refused { user: user?, when }),
-        PlatformReply::Found { .. } | PlatformReply::Refused { .. } => None,
+        Err(_) if standing => Some(LogAnswer::Refused {
+            user: user_of_a_standing(),
+            read_at: None,
+            taken_at,
+        }),
+        Ok(PlatformReply::Found { .. } | PlatformReply::Refused { .. }) | Err(_) => None,
     }
 }
 

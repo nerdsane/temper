@@ -159,6 +159,7 @@ impl Front {
         if !over.is_empty() || self.callers.is_empty() {
             return Ok(Driven { over, stepped: false });
         }
+        self.hand_over_takes(judge);
         let before = sim.world().transition();
         sim.run_for(1, judge)?;
         let world = sim.world();
@@ -168,7 +169,7 @@ impl Front {
             let mut book = self.book.borrow_mut();
             book.stalls = book.stalls.saturating_add(1);
         }
-        self.unheard(judge, (world.elapsed_ms(), world.transition()), moved);
+        self.unheard(judge, world.elapsed_ms(), moved);
         for calling in &mut self.callers {
             if let Some(tries) = calling.tries.as_mut() {
                 tries.stepped(moved);
@@ -185,10 +186,11 @@ impl Front {
     fn go_on(&mut self, (sim, judge): (&mut Sim<PlatformMachine>, &mut Judge)) -> Result<Vec<Over>, Failure> {
         let mut over = vec![];
         loop {
+            self.hand_over_takes(judge);
             self.send((sim, judge))?;
             judge.settle(&mut self.book.borrow_mut());
             // A send can take the run on, its node's listener holding it or the node stopped, past an ask's time.
-            self.unheard(judge, (sim.world().elapsed_ms(), sim.world().transition()), true);
+            self.unheard(judge, sim.world().elapsed_ms(), true);
             self.read_clocks(sim);
             let world = sim.world();
             let mut waiting = std::mem::take(&mut self.callers);
@@ -220,7 +222,7 @@ impl Front {
     /// took none (`moved` false), every ask going on, ended unheard, as the one client's own wait for an end ends
     /// (`client::ask_to`): it looks before each transition it would wait on, so an ask whose time ran out while it was
     /// being sent waits on no transition more.
-    fn unheard(&self, judge: &mut Judge, (now_ms, transition): (u64, usize), moved: bool) {
+    fn unheard(&self, judge: &mut Judge, now_ms: u64, moved: bool) {
         let mut book = self.book.borrow_mut();
         let unheard: Vec<u64> = book
             .until
@@ -230,10 +232,16 @@ impl Front {
             .collect();
         for id in unheard {
             book.until.remove(&id);
-            judge.heard_no_end(id, (now_ms, transition));
+            judge.heard_no_end(id);
             book.ended.insert(id, AskEnded::MayHaveRun);
         }
         book.until.retain(|id, _| judge.is_asking(*id));
+    }
+
+    /// Each end a shell has taken since the last time, handed to the judge, as it was taken (`Judge::taken`): before each
+    /// send, and before each transition, so every look sees each one its shells have taken.
+    fn hand_over_takes(&self, judge: &mut Judge) {
+        judge.taken.append(&mut self.book.borrow_mut().taken);
     }
 
     /// Each ask the shells made, sent once, in the order they made them.
@@ -265,10 +273,9 @@ impl Front {
                     id: ask.id,
                     sent_at: 0,
                     ended_at: None,
-                    sent_ms: sim.world().elapsed_ms(),
-                    ended_ms: None,
-                    sent_transition: sim.world().transition(),
-                    ended_transition: None,
+                    made_at: ask.made_at,
+                    made_mono: ask.made_mono,
+                    ended_mono: None,
                     front_request: Some(ask.caller),
                     front_try: Some(ask.try_of),
                 },
@@ -510,6 +517,10 @@ pub struct Book {
     heard_mono: BTreeMap<u64, u64>,
     /// The ask a shell has just taken the end of, and when that end was heard, for its `heard_reply`.
     just_heard: Option<(u64, u64)>,
+    /// How many of the shells' moments there have been, each the making of an ask or the taking of an end
+    /// (`Heard::made_at`), and each end taken since the judge was last handed them, by its ask's id, with its moment.
+    shell_moments: u64,
+    taken: Vec<(u64, u64)>,
 }
 
 /// A node up, how many processes it has had, which tells its life from an earlier one's, and its monotonic clock, which
@@ -608,6 +619,9 @@ struct Queued {
     actor: String,
     body: Vec<u8>,
     to: To,
+    /// The shells' moment it was made at, and its node's monotonic clock then (`Heard::made_at`).
+    made_at: u64,
+    made_mono: Option<u64>,
 }
 
 /// How an ask's end, as the client heard it, reads to the shell that made it.
@@ -656,6 +670,8 @@ impl OnNode {
         book.last_ask = book.last_ask.saturating_add(1);
         let id = book.last_ask;
         self.asked_last.set(id);
+        book.shell_moments = book.shell_moments.saturating_add(1);
+        let (made_at, made_mono) = (book.shell_moments, book.mono_of(self.node));
         // The asks of its caller's own move are its caller's, and go where its first try went.
         let to = match &self.moves {
             Some((moved, to)) if moved == actor => *to,
@@ -670,6 +686,8 @@ impl OnNode {
             actor: actor.to_owned(),
             body: body.to_vec(),
             to,
+            made_at,
+            made_mono,
         });
         Awaiting {
             book: Rc::clone(&self.book),
@@ -691,6 +709,9 @@ impl Future for Awaiting {
         match book.ended.remove(&self.id) {
             Some(ended) => {
                 book.just_heard = book.heard_mono.remove(&self.id).map(|mono_ms| (self.id, mono_ms));
+                book.shell_moments = book.shell_moments.saturating_add(1);
+                let at = book.shell_moments;
+                book.taken.push((self.id, at));
                 Poll::Ready(ended)
             }
             None => Poll::Pending,
