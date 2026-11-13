@@ -241,14 +241,16 @@ production code run in DST, and none copies temperd's logic into v2. Each is dro
 - **The suite's three judges may reach the truth they read, file by file**
   (determinism/linter/src/structure.rs: `JUDGE_REACH`, `written_in`, `judge_may_reach`; structure/harness_reach.rs:
   `HarnessReach::check`). Three files of temper-scenarios, and no other, may reach exactly these paths past the
-  package's row: scenarios/suite/invariant.rs `temperd_dst::HandlerPanic`, `temperd_dst::ReadFailed` and
-  `temperd_storage::failure::{Failure, FailureKind}`; scenarios/suite/inv_no_panic.rs `temperd_dst::HandlerPanic`;
-  scenarios/suite/inv_vault.rs `temper_egress::vault::{object_named, opened, VaultFailed}` and
-  `temper_egress::secret::value::Secret`. A judge holds a run to what the runtime and the vault record, read with their
-  own types (decision 189's independent audit), so the reach is by design; a row for the whole package would let any
-  scenario drive a run by hand. Red first: `checks/47-determinism` at main reported those 26 `structure_harness_reach`
-  findings in the three files. The rows are this project's, and the match by file is the lint's own, so nothing here
-  goes to Arun.
+  package's row, each item alone (the `$` form): scenarios/suite/invariant.rs `temperd_dst::HandlerPanic`,
+  `temperd_dst::ReadFailed` and its `Poisoned` and `Storage`, `temperd_storage::failure::Failure`, and
+  `temperd_storage::failure::FailureKind` and its `DiskRefused`; scenarios/suite/inv_no_panic.rs
+  `temperd_dst::HandlerPanic`; scenarios/suite/inv_vault.rs `temper_egress::vault::object_named`, `opened` and
+  `VaultFailed`, and `temper_egress::secret::value::Secret`. A judge holds a run to what the runtime and the vault
+  record, read with their own types (decision 189's independent audit), so the reach is by design; a row for the whole
+  package would let any scenario drive a run by hand. Red first: `checks/47-determinism` at nerdsane/temper-v2
+  bfdaccfb3 reported those 26 `structure_harness_reach` findings in the three files (run/logs/dstp-B/47-after-f276135fe.log
+  in Temper v2's records, after the suite's RefCell sweep); with this patch they are gone and none is new
+  (47-gone-judge-reach.log). Offered to Arun in `run/for-arun.md`'s decision 188 section.
 
 ### Kept, frozen, because Temper v2 can't build or run without them
 

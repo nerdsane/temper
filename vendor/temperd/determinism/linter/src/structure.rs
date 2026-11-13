@@ -436,20 +436,23 @@ const JUDGE_REACH: &[(&str, &[&str])] = &[
     (
         "scenarios/suite/invariant.rs",
         &[
-            "temperd_dst::HandlerPanic",
-            "temperd_dst::ReadFailed",
-            "temperd_storage::failure::Failure",
-            "temperd_storage::failure::FailureKind",
+            "temperd_dst::HandlerPanic$",
+            "temperd_dst::ReadFailed$",
+            "temperd_dst::ReadFailed::Poisoned$",
+            "temperd_dst::ReadFailed::Storage$",
+            "temperd_storage::failure::Failure$",
+            "temperd_storage::failure::FailureKind$",
+            "temperd_storage::failure::FailureKind::DiskRefused$",
         ],
     ),
-    ("scenarios/suite/inv_no_panic.rs", &["temperd_dst::HandlerPanic"]),
+    ("scenarios/suite/inv_no_panic.rs", &["temperd_dst::HandlerPanic$"]),
     (
         "scenarios/suite/inv_vault.rs",
         &[
-            "temper_egress::vault::object_named",
-            "temper_egress::vault::opened",
-            "temper_egress::vault::VaultFailed",
-            "temper_egress::secret::value::Secret",
+            "temper_egress::vault::object_named$",
+            "temper_egress::vault::opened$",
+            "temper_egress::vault::VaultFailed$",
+            "temper_egress::secret::value::Secret$",
         ],
     ),
 ];
