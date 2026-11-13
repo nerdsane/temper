@@ -49,7 +49,7 @@ use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformReply, Platfo
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_sim::Event;
 
-use super::invariant::{Broken, Heard, Invariant, LogUnread, Observed, Sees, Snapshot, SpecId, FrontTry};
+use super::invariant::{Broken, FrontTry, Heard, Invariant, LogUnread, Observed, Sees, Snapshot, SpecId};
 
 #[derive(Debug, Default)]
 pub struct ActsInItsTenant {

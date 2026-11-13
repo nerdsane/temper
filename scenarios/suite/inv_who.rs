@@ -77,7 +77,7 @@ use temper_sim::Event;
 
 use super::front;
 use super::inv_acts_in::{Shown, shown_in};
-use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId, FrontTry, decoded_row};
+use super::invariant::{Broken, FrontTry, Heard, Invariant, Observed, Sees, Snapshot, SpecId, decoded_row};
 use super::unread::Unread;
 
 #[derive(Debug, Default)]

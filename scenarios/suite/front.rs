@@ -34,7 +34,7 @@ use temper_kernel::status::{ActorReport, AppServed, KernelCommit, NodeReport};
 use temper_sim::{ASK_HEAR_ITS_END_MS, ASK_WITHIN_MS, Event, Failure, NodeVault, Schedule, Sim};
 
 use super::apps;
-use super::invariant::{Heard, FrontTry};
+use super::invariant::{FrontTry, Heard};
 use super::storm::Judge;
 use crate::client::{self, Ask, Asks, To, Tries, Turn, Way};
 
