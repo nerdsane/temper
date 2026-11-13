@@ -1208,6 +1208,15 @@ This record starts from what was written down by 9 November, so some details are
 
 # Part 2: bugs in the DST harness itself
 
+## 223. The seed check took the record a commit moved only for a request or a fire, so a timer an intent's commit armed failed its seed
+
+- **Scenario:** admission's seed run of `checks/vacuity-and-seeds/intent-arms.qnt`, a chime whose pull asks for an intent whose move, `wind`, arms the `spring` timer, seed 1, at 9e0d3eebf (main 14d8963e0 with the fixture): "seed 1 failed at transition 275, trace 7b95cd9fb4fa5597: Chime-chime-1 on node 2, at 3: spring names an arming at 2 that no commit there made". Position 2 is the wind, the intent's commit.
+- **Found at:** main 14d8963e0. The arm of `moved_by` that gave no record has been there since 3f412a5f7.
+- **Found by:** (e) reading, once admission refused an app the ports stream ported (kept outside this repo), which it had admitted before, with the same line at its seed 1, where an intent after a failed run arms the timer. Then shown on the fixture above.
+- **Wrong:** the harness, not the node. `Watching::moved_by` (`scenarios/suite/seeds/watching.rs`) gave the record a commit moved only for a request (what the workload sent) or a timer's fire (what its arming moved), and none for any other commit. `fire_behind` takes the record a fire moves from its arming commit's, so a fire whose arming was an intent's commit found none there, and the seed failed. The kernel arms that timer on the record the intent's move moved (`fire_of`, `armed_by.record`), the one the step writes first. So admission refused an app for the seed check's own fault.
+- **Where:** the suite's seed check, `scenarios/suite/seeds/watching.rs` (`moved_by`), which the seed program (`crates/temper-sim/src/bin/temper-seeds.rs`) compiles in.
+- **Fixed:** in the push that adds this entry. A commit that is neither a request nor a fire takes the record it writes first, as the kernel reads a log (`follow_work` in `crates/temper-kernel/src/commit/delivery.rs`: a move writes its own record first); a request and a fire take theirs as before. `checks/85-vacuity-and-seeds` holds the fixture admitted. At c84dde8a6 that check passes, the fixture admitted and every other fixture's line as at 9e0d3eebf (build records: run/logs/seed-intent-arming-red-9e0d3eebf.log, run/logs/seed-intent-arming-green-c84dde8a6.log). Not shown: a timer armed by a message's, a module's or an effect's answer, which the fixture has none of, and the ported app itself, which was not run here.
+
 ## 210. inv_door's door_holds judged a write under no grants when no node served its app's control log, so a write a grant let through broke it
 
 - **Scenario:** `a_grant_revoked_while_its_holder_is_cut_off` seed 1, at main with the grants-cut-off schedules (work/main-green-209-red @ a21807049): "transition 23681: door_holds () broke: …-Counter-cut-1-proof on node 4 at position 1: stop by Principal { kind: Person, … } wrote Counter cut-1-proof, and the real door authorizes that write there under none of its control log's 1 grant states".
