@@ -250,7 +250,7 @@ fn placed(run: &mut Run, (place, at): (Place, usize), clock: Clock) -> Result<Re
     }
     let pauses = run.sim.took(|step| matches!(step, Step::Pause(on) if *on == node));
     let stepped_back = match clock {
-        Clock::AsItRuns => None,
+        Clock::AsItRuns | Clock::AtTheEdge | Clock::AfterAPause => None,
         Clock::SteppedBack => match wall_stepped_back(run, node)? {
             Ok(by) => Some(by),
             Err(why) => return Ok(Err(why)),
