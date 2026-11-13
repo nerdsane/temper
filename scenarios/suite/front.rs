@@ -12,7 +12,7 @@
 use core::future::Future;
 use core::pin::Pin;
 use core::task::{Context, Poll, Waker};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -20,6 +20,7 @@ use temper_api::shell::{self, AskEnded, ShellsNode};
 use temper_api::{
     Admitting, Api, ApiAnswer, ApiRequest, NodeHeard, Route, StatusHeard, StatusMoved, newly_served, route_of,
 };
+use temper_host::grants::heard_within_the_window;
 use temper_host::status::{node_report, served_on_board};
 use temper_ir::limits::{Milliseconds, STATUS_WAIT_HELD};
 use temper_ir::verdict_record::VerdictRecord;
@@ -31,9 +32,7 @@ use temper_kernel::outside::Journaled;
 use temper_kernel::platform::PlatformMachine;
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce};
 use temper_kernel::status::{ActorReport, AppServed, KernelCommit, NodeReport};
-use temper_sim::{
-    ASK_HEAR_ITS_END_MS, ASK_WITHIN_MS, Event, Failure, NodeVault, Schedule, Sim, heard_within_the_window,
-};
+use temper_sim::{ASK_HEAR_ITS_END_MS, ASK_WITHIN_MS, Event, Failure, NodeVault, NodeView, Schedule, Sim};
 
 use super::apps;
 use super::invariant::Heard;
@@ -49,8 +48,8 @@ pub struct Front {
     pub store: String,
     /// What the shells in flight ask of their nodes, and what came of it.
     book: Rc<RefCell<Book>>,
-    /// What each node's life keeps of the cluster log's claims of pairs, with that life, as serve's process keeps its
-    /// own: a node's later life, or a node that is down, keeps none of an earlier one's.
+    /// What each node's life keeps of what the cluster's log and its claimed tenants' logs answered, with that life, as
+    /// serve's process keeps its own: a node's later life, or a node that is down, keeps none of an earlier one's.
     claims: Rc<RefCell<BTreeMap<u64, LifesClaims>>>,
     /// Each caller with a request in flight, its shell going on or its next try to come.
     callers: Vec<Calling>,
@@ -163,6 +162,7 @@ impl Front {
         let world = sim.world();
         let moved = world.transition() != before;
         judge.settle(&mut self.book.borrow_mut());
+        self.stamp_ends(sim);
         if !moved {
             let mut book = self.book.borrow_mut();
             book.stalls = book.stalls.saturating_add(1);
@@ -186,6 +186,7 @@ impl Front {
         loop {
             self.send((sim, judge))?;
             judge.settle(&mut self.book.borrow_mut());
+            self.stamp_ends(sim);
             // A send can take the run on, its node's listener holding it or the node stopped, past an ask's time.
             self.unheard(judge, sim.world().elapsed_ms(), true);
             self.read_clocks(sim);
@@ -253,7 +254,10 @@ impl Front {
                 .elapsed_ms()
                 .saturating_add(ASK_WITHIN_MS)
                 .saturating_add(ASK_HEAR_ITS_END_MS);
-            self.book.borrow_mut().until.insert(ask.id, until_ms);
+            let mut book = self.book.borrow_mut();
+            book.until.insert(ask.id, until_ms);
+            book.sent_by.insert(ask.id, ask.node);
+            drop(book);
             judge.sending(
                 Heard {
                     actor: ask.actor.clone(),
@@ -279,11 +283,11 @@ impl Front {
         }
     }
 
-    /// The clocks each shell reads, and the vault each node's life keeps, as the run has them now. Once each transition,
-    /// each node's board is read as serve's pointer turns read it, so each app it newly says it serves is told to its
-    /// status waits. And what each node a shell reads a status at says of itself, as a status reads it there
-    /// (`OnNode::reports`): only those nodes, since a read of every node after every transition would read each of its
-    /// actors for nothing.
+    /// The clocks each shell reads, and the vault each node's life keeps, as the run has them now. Once each
+    /// transition, each node's board is read as serve's pointer turns read it, so each app it newly says it serves is
+    /// told to its status waits. And what each node a shell reads a status at says of itself, as a status reads it
+    /// there (`OnNode::reports`): only those nodes, since a read of every node after every transition would read each
+    /// of its actors for nothing.
     fn read_clocks(&self, sim: &Sim<PlatformMachine>) {
         let world = sim.world();
         let mut book = self.book.borrow_mut();
@@ -341,6 +345,21 @@ impl Front {
         book.said = said;
     }
 
+    /// When on its node's monotonic clock each ask's end that the judge just settled was heard, as serve's shell stamps
+    /// the answer it hears: the run moves while a shell waits for its next poll, so the stamp is taken here, not then.
+    fn stamp_ends(&self, sim: &Sim<PlatformMachine>) {
+        let world = sim.world();
+        let nodes = world.nodes();
+        let mono_of = |node: &u64| nodes.iter().find(|view| view.id() == *node).and_then(NodeView::mono_ms);
+        let mut book = self.book.borrow_mut();
+        let ended: Vec<u64> = book.ended.keys().copied().collect();
+        for id in ended {
+            if let Some(mono_ms) = book.sent_by.remove(&id).and_then(|node| mono_of(&node)) {
+                book.heard_mono.insert(id, mono_ms);
+            }
+        }
+    }
+
     /// One caller goes on as far as it can without the run moving: whether it did anything, and its last try's answer
     /// if it is over.
     fn turn(&mut self, calling: &mut Calling, world: &temper_sim::World<'_>) -> (bool, Option<Option<ApiAnswer>>) {
@@ -395,6 +414,7 @@ impl Front {
                 vault: world.vault(node),
                 life: self.book.borrow().life_of(node),
                 claims: Rc::clone(&self.claims),
+                asked_last: Cell::new(0),
             };
             let request = (calling.request)(world.elapsed_ms());
             let reads_a_status = matches!(
@@ -474,6 +494,12 @@ pub struct Book {
     dropped: BTreeSet<u64>,
     /// Each node up and how many processes it has had, as the front last read them, so one life is told from the next.
     lives: Vec<Life>,
+    /// The node each ask sent went to, until its end is stamped.
+    sent_by: BTreeMap<u64, u64>,
+    /// When on its node's monotonic clock each ask's end was heard, by the ask's id, until its shell takes it.
+    heard_mono: BTreeMap<u64, u64>,
+    /// The ask a shell has just taken the end of, and when that end was heard, for its `heard_reply`.
+    just_heard: Option<(u64, u64)>,
 }
 
 /// A node up, how many processes it has had, which tells its life from an earlier one's, and its monotonic clock, which
@@ -602,8 +628,10 @@ struct OnNode {
     /// The life of the node when the try began, whose claims its shell reads and keeps to: a reply its shell hears after
     /// that life ended is not kept, as serve's shell ends with its process.
     life: Option<u64>,
-    /// What each node's life keeps of the cluster log's claims (`Front::claims`).
+    /// What each node's life keeps of what the cluster's log and its claimed tenants' logs answered (`Front::claims`).
     claims: Rc<RefCell<BTreeMap<u64, LifesClaims>>>,
+    /// The id of the ask its shell made last, whose end `heard_reply` is told of.
+    asked_last: Cell<u64>,
 }
 
 impl OnNode {
@@ -612,6 +640,7 @@ impl OnNode {
         let mut book = self.book.borrow_mut();
         book.last_ask = book.last_ask.saturating_add(1);
         let id = book.last_ask;
+        self.asked_last.set(id);
         // The asks of its caller's own move are its caller's, and go where its first try went.
         let to = match &self.moves {
             Some((moved, to)) if moved == actor => *to,
@@ -643,8 +672,13 @@ struct Awaiting {
 impl Future for Awaiting {
     type Output = AskEnded;
     fn poll(self: Pin<&mut Self>, _context: &mut Context<'_>) -> Poll<AskEnded> {
-        match self.book.borrow_mut().ended.remove(&self.id) {
-            Some(ended) => Poll::Ready(ended),
+        let mut book = self.book.borrow_mut();
+        match book.ended.remove(&self.id) {
+            Some(ended) => {
+                book.just_heard = book.heard_mono.remove(&self.id).map(|mono_ms| (self.id, mono_ms));
+                book.sent_by.remove(&self.id);
+                Poll::Ready(ended)
+            }
             None => Poll::Pending,
         }
     }
@@ -707,10 +741,10 @@ impl Future for Carrying {
 }
 
 /// A status wait a shell holds (`?after=`), as serve's holds one: until what its node has heard since the wait last
-/// looked may have moved what it reads, by production's rule (`temper_api::StatusHeard::still_holds`), or the longest a wait
-/// is held passes on the node's own clock (`STATUS_WAIT_HELD`), or the run, asked for a transition, takes none, as the
-/// one client's wait ends then (`client::wait`). If the node's life that kept its vault ends while it holds, its caller
-/// hears nothing, as serve's held thread dies with its process.
+/// looked may have moved what it reads, by production's rule (`temper_api::StatusHeard::still_holds`), or the longest a
+/// wait is held passes on the node's own clock (`STATUS_WAIT_HELD`), or the run, asked for a transition, takes none, as
+/// the one client's wait ends then (`client::wait`). If the node's life that kept its vault ends while it holds, its
+/// caller hears nothing, as serve's held thread dies with its process.
 struct HeldWait<'a> {
     book: Rc<RefCell<Book>>,
     node: u64,
@@ -838,10 +872,12 @@ impl ShellsNode for OnNode {
             .then(|| lifes.claims.reply_to(actor, body, fresh))
             .flatten()
     }
+    /// Stamped with when its end was heard, at the transition that brought it (`Front::stamp_ends`).
     fn heard_reply(&self, actor: &str, body: &[u8], reply: &[u8]) {
         let (now, mono_ms) = {
-            let book = self.book.borrow();
-            (book.life_of(self.node), book.mono_of(self.node))
+            let mut book = self.book.borrow_mut();
+            let heard = book.just_heard.take().filter(|(id, _)| *id == self.asked_last.get());
+            (book.life_of(self.node), heard.map(|(_, mono_ms)| mono_ms))
         };
         let (Some(life), Some(mono_ms)) = (self.life.filter(|life| now == Some(*life)), mono_ms) else {
             return;

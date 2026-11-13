@@ -39,9 +39,10 @@ use crate::FollowsGrants;
 use crate::program::{asks_before_a_request, asks_on_a_commit};
 
 /// Whether what a node heard at `heard_ms` on its monotonic clock still counts at `mono_ms` on it: S-POLICY-04's window
-/// until the barrier lands, for the grants a node last heard (decision 178) and for what it last heard a tenant's
-/// platform log answer (decision 200). Counted from the answer heard, never the ask sent, and on the monotonic clock,
-/// which no wall clock's step moves (DST-FINDINGS 209). The kernel holds no period, so its keeping is handed this.
+/// until the barrier lands, for what a node last heard a tenant's platform log answer (decision 200), and the rule the
+/// grants' window (decision 178) is to share once DST-FINDINGS 209 lands. Counted from the answer heard, never the ask
+/// sent, and on the monotonic clock, which no wall clock's step moves. The kernel holds no period, so its keeping is
+/// handed this.
 #[must_use]
 pub fn heard_within_the_window(heard_ms: u64, mono_ms: u64) -> bool {
     mono_ms.saturating_sub(heard_ms) <= GRANTS_ASK_AGAIN.value().0

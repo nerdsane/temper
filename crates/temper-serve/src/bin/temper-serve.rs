@@ -493,8 +493,8 @@ struct Shell {
     node_number: u64,
     boot: u64,
     requests: AtomicU64,
-    /// What this life of the node keeps of the cluster log's claims of pairs, for the door's first ask: this process's,
-    /// so it goes when the process does.
+    /// What this life of the node keeps of what the cluster's log and its claimed tenants' logs answered (`NodeClaims`):
+    /// this process's, so it goes when the process does.
     claims: Mutex<NodeClaims>,
 }
 
@@ -693,11 +693,12 @@ impl ShellsNode for Shell {
     fn heard_a_move(&self, actor: &str, ended: CallEnded<'_>) {
         tell_a_moves_end(actor, ended);
     }
-    /// A lock some other thread's panic poisoned keeps nothing: the door's ask is asked again.
+    /// A lock some other thread's panic poisoned keeps nothing: the ask is asked again. The clock is read once the lock
+    /// is held, so a wait for the lock can't age the window's check.
     fn kept(&self, actor: &str, body: &[u8]) -> Option<Vec<u8>> {
+        let claims = self.claims.lock().ok()?;
         let mono_ms = temper_host::mono_ms();
-        let fresh = |heard_ms| heard_within_the_window(heard_ms, mono_ms);
-        self.claims.lock().ok()?.reply_to(actor, body, fresh)
+        claims.reply_to(actor, body, |heard_ms| heard_within_the_window(heard_ms, mono_ms))
     }
     fn heard_reply(&self, actor: &str, body: &[u8], reply: &[u8]) {
         if let Ok(mut claims) = self.claims.lock() {

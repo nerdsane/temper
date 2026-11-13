@@ -45,7 +45,6 @@ pub use temper_host::BundleStore;
 use temper_host::Given;
 pub use temper_host::Hosted;
 use temper_host::door::{AtTheDoor, at_the_door};
-pub use temper_host::grants::heard_within_the_window;
 use temper_host::grants::{GrantsAsk, NodeGrants};
 pub use temper_host::modules::{BesideABundle, ModulesStore};
 use temper_host::modules::{FoundBundles, FoundIn};

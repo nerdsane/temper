@@ -52,8 +52,8 @@ pub trait ShellsNode {
     /// The reply this life of the node kept to this ask of this actor, from its `NodeClaims` (`temper_kernel::caller`),
     /// which says what may be answered so, under the node's own window. A new life keeps nothing.
     fn kept(&self, actor: &str, body: &[u8]) -> Option<Vec<u8>>;
-    /// This reply was heard to this ask of this actor, for this life of the node's `NodeClaims` to keep, or to end what it
-    /// kept, as it says.
+    /// This reply was heard to this ask of this actor, for this life of the node's `NodeClaims` to keep, or to end what
+    /// it kept, as it says.
     fn heard_reply(&self, actor: &str, body: &[u8], reply: &[u8]);
 }
 

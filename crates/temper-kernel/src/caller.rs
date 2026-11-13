@@ -220,22 +220,31 @@ impl Scoped for HeardClaims {
     type Scope = ClusterScope;
 }
 
-/// What a claimed tenant's log answered of the facts `is_a_fact_ask` names, as one life of a node heard each, by the ask,
-/// with when on the node's monotonic clock it was heard: that tenant's own state, kept under its scope.
+/// What a claimed tenant's log answered of the facts `is_a_fact_ask` names, as one life of a node heard each, by the
+/// ask, with when on the node's monotonic clock it was heard: that tenant's own state, kept under its scope. And the
+/// furthest position of that log a write it applied or a Gone from it was heard at, before which no answer is kept,
+/// so an older answer heard after the end can't be kept again.
 #[derive(Default)]
 struct HeardOfTheTenant {
-    replies: BTreeMap<Vec<u8>, (Vec<u8>, u64)>,
+    replies: BTreeMap<Vec<u8>, HeardFact>,
+    ended_at: u64,
+}
+
+/// A tenant's log's answer of a fact, and when on the node's monotonic clock it was heard.
+struct HeardFact {
+    reply: Vec<u8>,
+    heard_ms: u64,
 }
 
 impl Scoped for HeardOfTheTenant {
     type Scope = TenantScope;
 }
 
-/// What one life of a node keeps of what it heard the cluster's log and its claimed tenants' logs answer, so that a fault
-/// on one of those logs' holders doesn't fail every request in flight (DST-FINDINGS 202). The cluster log's claims never
-/// change, so they are kept for the life. A tenant's log's facts are answered from only while the node's own window says
-/// they were heard recently enough (decision 200), which the kernel is handed, holding no period of its own. A new life
-/// keeps nothing, as a process starts with nothing.
+/// What one life of a node keeps of what it heard the cluster's log and its claimed tenants' logs answer, so that a
+/// fault on one of those logs' holders doesn't fail every request in flight (DST-FINDINGS 202). The cluster log's
+/// claims never change, so they are kept for the life. A tenant's log's facts are answered from only while the node's
+/// own window says they were heard recently enough (decision 200), which the kernel is handed, holding no period of its
+/// own. A new life keeps nothing, as a process starts with nothing.
 #[derive(Default)]
 pub struct NodeClaims {
     heard: ScopedMap<HeardClaims>,
@@ -243,20 +252,21 @@ pub struct NodeClaims {
 }
 
 impl NodeClaims {
-    /// The reply kept to this ask of this actor: the cluster log's claim of a pair, or a claimed tenant's log's answer of
-    /// a fact, if `fresh` says the time it was heard is within its window.
+    /// The reply kept to this ask of this actor: the cluster log's claim of a pair, or a claimed tenant's log's answer
+    /// of a fact, if `fresh` says the time it was heard is within its window.
     pub fn reply_to(&self, actor: &str, body: &[u8], fresh: impl Fn(u64) -> bool) -> Option<Vec<u8>> {
         if is_a_claim_ask(actor, body) {
             return self.heard.get(&mint_cluster())?.replies.get(body).cloned();
         }
         let tenant = is_a_fact_ask(body).then(|| self.tenant_of(actor)).flatten()?;
-        let (reply, heard_ms) = self.tenants.get(&tenant)?.replies.get(body)?;
-        fresh(*heard_ms).then(|| reply.clone())
+        let heard = self.tenants.get(&tenant)?.replies.get(body)?;
+        fresh(heard.heard_ms).then(|| heard.reply.clone())
     }
 
     /// What this ask of this actor was answered, heard at `heard_ms` on the node's monotonic clock. A claim `keeps`
-    /// takes is kept for the life. Of a claimed tenant's log, a fact found there is kept from now, a refusal of it ends
-    /// it, and a write that log applied, or a Gone from it, ends all it kept of that tenant at once.
+    /// takes is kept for the life. Of a claimed tenant's log, a fact found there, read at or past the last end heard of
+    /// that log, is kept from now; a refusal of it ends it; and a write that log applied, or a Gone from it, ends all it
+    /// kept of that tenant at once.
     pub fn heard(&mut self, actor: &str, body: &[u8], reply: &[u8], heard_ms: u64) {
         if keeps(actor, body, reply) {
             let mut heard = self.heard.remove(&mint_cluster()).unwrap_or_default();
@@ -272,15 +282,23 @@ impl NodeClaims {
         };
         let mut kept = self.tenants.remove(&tenant).unwrap_or_default();
         let fact = is_a_fact_ask(body);
+        let at = |read: &[PlatformPosition]| read.iter().find(|one| one.log == actor).map(|one| one.position);
         match PlatformReply::from_bytes(reply) {
-            Ok(PlatformReply::Found { read, .. }) if fact && read.iter().any(|one| one.log == actor) => {
-                kept.replies.insert(body.to_vec(), (reply.to_vec(), heard_ms));
+            Ok(PlatformReply::Found { read, .. }) if fact && at(&read).is_some_and(|at| at >= kept.ended_at) => {
+                let reply = reply.to_vec();
+                kept.replies.insert(body.to_vec(), HeardFact { reply, heard_ms });
             }
-            Ok(PlatformReply::Applied { .. }) => kept.replies.clear(),
+            Ok(PlatformReply::Applied { position, .. }) => {
+                kept.ended_at = kept.ended_at.max(position);
+                kept.replies.clear();
+            }
             Ok(PlatformReply::Refused {
                 reason: PlatformRefusal::Gone,
-                ..
-            }) => kept.replies.clear(),
+                read,
+            }) => {
+                kept.ended_at = kept.ended_at.max(at(&read).unwrap_or(u64::MAX));
+                kept.replies.clear();
+            }
             Ok(PlatformReply::Found { .. } | PlatformReply::Refused { .. }) | Err(_) if fact => {
                 kept.replies.remove(body);
             }

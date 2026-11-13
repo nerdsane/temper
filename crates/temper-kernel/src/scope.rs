@@ -17,7 +17,10 @@
 //!
 //! The cluster's own state, what its platform log holds, belongs to no tenant (S-LOG-11) and writes no key here. Its
 //! handle comes from `mint_cluster`, which takes nothing, so no request or record picks it, and which only a node's
-//! keeping of what that log said of claimed pairs calls (`caller::NodeClaims`).
+//! keeping of what that log said of claimed pairs calls (`caller::NodeClaims`). That keeping also keys what a claimed
+//! tenant's log answered under that tenant's handle, from `mint_claimed_tenant`: the one mint whose scope a record
+//! picks, the cluster log's own committed claim, which the door already asks that tenant's log by (the lead's reading
+//! of decision 200), and which only `NodeClaims` calls, its handle going no further.
 //!
 //! Tenant and app ids are written at one width, so one tenant's or app's prefix never starts another's.
 
