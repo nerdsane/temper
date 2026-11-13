@@ -1285,13 +1285,33 @@ fn answer_cases() -> Result<(usize, Vec<String>)> {
 
     // A suite invariant's seeds count for its covers only where it said it judged one or more events.
     for (what, judged, counts) in [
-        ("a suite invariant judged on each of its seeds", " judged=it_judges:1,2,3", true),
+        (
+            "a suite invariant judged on each of its seeds",
+            " judged=it_judges:1,2,3",
+            true,
+        ),
         ("a suite invariant judged on one of them", " judged=it_judges:2", true),
-        ("a suite invariant judged nothing on its seeds", " judged=it_judges:", false),
+        (
+            "a suite invariant judged nothing on its seeds",
+            " judged=it_judges:",
+            false,
+        ),
         ("a suite invariant said nothing of what it judged", "", false),
-        ("only another invariant judged on its seeds", " judged=another:1,2,3", false),
-        ("a suite invariant judged only on a seed not its line's own", " judged=it_judges:7", false),
-        ("a suite invariant judged only on a seed that failed", " judged=it_judges:2 assertion=2", false),
+        (
+            "only another invariant judged on its seeds",
+            " judged=another:1,2,3",
+            false,
+        ),
+        (
+            "a suite invariant judged only on a seed not its line's own",
+            " judged=it_judges:7",
+            false,
+        ),
+        (
+            "a suite invariant judged only on a seed that failed",
+            " judged=it_judges:2 assertion=2",
+            false,
+        ),
     ] {
         cases.back_to(&base)?;
         let ran = cases.commit(&[(UNREAD, "judged\n")])?;
@@ -1986,7 +2006,10 @@ impl History {
         let shown = decl.invariant.is_some() || red.is_some();
         // A suite invariant counts for its covers only on the seeds where it said it judged one or more events: a pass
         // on which it judged nothing is no evidence of what it covers.
-        let judged_on = decl.invariant.as_ref().map(|invariant| answers.map_or(0, |l| l.judged_on(invariant)));
+        let judged_on = decl
+            .invariant
+            .as_ref()
+            .map(|invariant| answers.map_or(0, |l| l.judged_on(invariant)));
         let enough = |n: u64| n >= self.seeds_needed;
         Covering {
             name: name.to_string(),

@@ -955,9 +955,7 @@ impl Invariant for EffectsRunAfterTheCommit {
         let Ok(so_far) = self.heard.try_borrow() else {
             return vec![];
         };
-        let Counts {
-            effects, attempts, ..
-        } = so_far.counts;
+        let Counts { effects, attempts, .. } = so_far.counts;
         vec![
             ("effects", len_of(effects)),
             ("attempts the outside world heard", len_of(attempts)),
@@ -1158,7 +1156,10 @@ impl Invariant for EffectsThatMayRepeatSaySo {
         } = so_far.counts;
         vec![
             ("effects' labels and journals", len_of(effects)),
-            ("attempts and status queries the outside world heard", len_of(attempts.saturating_add(queries))),
+            (
+                "attempts and status queries the outside world heard",
+                len_of(attempts.saturating_add(queries)),
+            ),
         ]
     }
 }

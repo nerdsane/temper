@@ -614,8 +614,15 @@ impl Judge {
         {
             eprintln!("note: seed {seed} judged: {said}");
         }
-        for invariant in self.invariants.iter().filter(|invariant| !invariant.covers().is_empty()) {
-            let judged = invariant.judged().iter().fold(0_u64, |all, (_, count)| all.saturating_add(*count));
+        for invariant in self
+            .invariants
+            .iter()
+            .filter(|invariant| !invariant.covers().is_empty())
+        {
+            let judged = invariant
+                .judged()
+                .iter()
+                .fold(0_u64, |all, (_, count)| all.saturating_add(*count));
             eprintln!("judged: {} {judged}", invariant.name());
         }
     }

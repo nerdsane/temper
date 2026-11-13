@@ -70,7 +70,9 @@ impl DstLine {
     pub fn judged_on(&self, invariant: &str) -> u64 {
         let range = self.first..self.first.saturating_add(self.seeds);
         let on = self.judged.get(invariant).into_iter().flatten();
-        let judged = on.filter(|seed| range.contains(*seed) && !failed_on(self, **seed)).count();
+        let judged = on
+            .filter(|seed| range.contains(*seed) && !failed_on(self, **seed))
+            .count();
         u64::try_from(judged).unwrap_or(u64::MAX)
     }
 
@@ -635,11 +637,16 @@ pub fn invariant_cases() -> (usize, Vec<String>) {
     }
     let said = judged_said("note: seed 3 judged: first judged nothing\njudged: first 0\njudged: second 4\njudged: x\n");
     if said != [("first".to_string(), 0), ("second".to_string(), 4)] {
-        broken.push(format!("a seed's judged lines must read as each invariant's count, and read as {said:?}"));
+        broken.push(format!(
+            "a seed's judged lines must read as each invariant's count, and read as {said:?}"
+        ));
     }
     let judged = BTreeMap::from([("first".to_string(), vec![]), ("second".to_string(), vec![1, 2])]);
     if judged_of(&judged_text(&judged)) != judged {
-        broken.push(format!("a line's judged field must read back as written: {}", judged_text(&judged)));
+        broken.push(format!(
+            "a line's judged field must read back as written: {}",
+            judged_text(&judged)
+        ));
     }
     let names = |names: &[&str]| -> Vec<String> { names.iter().map(|name| (*name).to_string()).collect() };
     if listed_twice(&names(&["first", "second"])).is_some() {

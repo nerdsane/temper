@@ -49,7 +49,10 @@ impl Invariant for ADeployAsksOnce {
         Ok(())
     }
     fn judged(&self) -> Vec<(&'static str, u64)> {
-        vec![("requests that asked whether the barrier answered a deploy", self.judged.get())]
+        vec![(
+            "requests that asked whether the barrier answered a deploy",
+            self.judged.get(),
+        )]
     }
 }
 
