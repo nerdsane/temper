@@ -68,9 +68,10 @@ pub trait Invariant {
     fn counted(&self) -> Option<String> {
         None
     }
-    /// How many events of each kind it judges it has judged so far, for its line of the run's report whatever ended the
-    /// run (`Judge::report`): a kind with none says "judged nothing", and one all of whose kinds judged nothing says it
-    /// judged nothing, and that it backs none of its covers on that run. Empty for one that doesn't count so yet.
+    /// How many events of each kind it judges it has judged so far, for its line of the run's report at the end look,
+    /// broken or not (`Judge::report`); a run that fails before its end look reports nothing. A kind with none says
+    /// "judged nothing", and one all of whose kinds judged nothing says it judged nothing, and that it backs none of its
+    /// covers on that run. Empty for one that doesn't count so yet.
     fn judged(&self) -> Vec<(&'static str, u64)> {
         vec![]
     }
