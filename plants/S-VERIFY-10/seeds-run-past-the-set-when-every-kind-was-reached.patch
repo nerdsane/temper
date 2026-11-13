@@ -1,5 +1,5 @@
 check: 85-vacuity-and-seeds
-line: TO-BE-SET
+line: lamp.qnt ran seeds past the set, though its eight reached every kind of fault
 by: plantwriter
 why: S-VERIFY-10 (a fixed simulator seed set) and decision 202 (seeds past the set only while a kind of fault the set must reach is unreached): admission runs seeds past the set whenever the set passes, up to its bound, so a bundle whose eight seeds reached every kind is judged on sixteen, and its verdict names seeds the fixed set does not hold.
 
