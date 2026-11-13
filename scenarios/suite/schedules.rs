@@ -39,6 +39,21 @@
 //!   run's end, 28 waits opened and none was settled before its timer), and the seed's report line (`note: ...
 //!   judged:`) counts the settle as a move out of the timed status before its timer.
 //!
+//! - A fire on the rows a new holder inherited. On the waits again: a person opens a wait, which arms its lapse, and
+//!   pokes it `POKES` times, each poke a commit that changes the record the lapse writes, so its log holds more rows
+//!   than a fold that reads too few would stop at; the holder, as the owner record names it, pauses or crashes, as the
+//!   seed draws, while the lapse is not yet due on any clock, and the clock moves past its lease; another poke, asked
+//!   at another node, is the next holder's first move, on the rows it inherited; then the seed's own steps run the
+//!   clock past the lapse's due time by a lease and the widest skew. The race is placed when the open and every poke
+//!   are told committed, the holder stops before the lapse is due, a later epoch's holder, another node, takes the wait
+//!   over, and a fire of the open's arming is in a log of the wait past its last poke before the stop. What it can
+//!   break is the suite's invariants' to say at each step: `every_move_checked_at_its_position` holds each poke and
+//!   the fire to the step on the rows before it, and each row to its place, so a fire decided on an older state than
+//!   the position it fills, or a fold that reads too few rows, breaks there (S-LOG-01;
+//!   checks/49-log-checked-at-its-position runs this). A try that doesn't place it says which step wasn't placed, "the
+//!   takeover wasn't placed" or "the fire on the inherited rows wasn't placed", and the next try goes on a fresh wait;
+//!   with none of `TRIES` placed, the run fails with the last try's words. It never passes on a race not placed.
+//!
 //! It names no SPEC promise until a plant registered for it shows it can fail (run/unit-notes/new-dst-design.md); what
 //! each of the counter's holds is S-COMMIT-03's, and what the wait's holds is S-WORK-02's.
 use super::apps::{self, Place};
@@ -681,6 +696,184 @@ fn settled_before_its_timer(run: &mut Run, seed: u64, at: usize) -> Tried {
         }
     }
     Ok(())
+}
+
+/// How many pokes the inherited-fire schedule's wait takes before its holder stops: more than the two rows a fold that
+/// reads too few would stop at, so each later one fills a position over a row that stands. A count, not a bound.
+const POKES: usize = 3;
+
+/// The two steps of the inherited-fire schedule's race, by the words a try that didn't place one says.
+const TAKEOVER: &str = "the takeover";
+const FIRE: &str = "the fire on the inherited rows";
+
+/// Each wait a try of the inherited-fire schedule moved, by the try.
+fn wait_moved(at: usize) -> String {
+    format!("w-moved-{at}")
+}
+
+/// The race of the inherited-fire schedule not placed at this step, said by name: the next try goes on a fresh wait.
+fn not_placed_at(run: &Run, seed: u64, step: &str, said: String) -> Missed {
+    Missed::Placing(failed(run, seed, format!("{step} wasn't placed: {said}")))
+}
+
+/// This wait's move under this key, asked first at the node `to` names, told committed: the position its receipt names.
+/// Told anything else, the step it was for wasn't placed.
+fn moved(
+    run: &mut Run,
+    seed: u64,
+    wait: &str,
+    (action, key): (&str, &str),
+    (to, step): (To, &str),
+) -> Result<u64, Missed> {
+    let asked = wait_move(run, seed, wait, action, key)?;
+    let said = told(&run.ask(to, &asked)?);
+    committed(said.as_ref()).ok_or_else(|| {
+        not_placed_at(
+            run,
+            seed,
+            step,
+            format!("{wait}'s {action} under {key} was told {said:?}"),
+        )
+    })
+}
+
+/// When the arming of the lapse the open at this position made is due, as the log that holds the open serves it.
+fn lapse_due(logs: &[(u64, ServedLog)], (key, armed_at): (&str, u64), lapsing: &Name) -> Option<u64> {
+    committed_at(logs, key, armed_at).and_then(|commit| {
+        commit.follow_ons.iter().find_map(|one| match one {
+            Planned::ArmTimer {
+                timer,
+                at: Value::Time(at),
+                ..
+            } if timer == lapsing => ms_of(at),
+            _ => None,
+        })
+    })
+}
+
+fn fire_on_the_rows_a_new_holder_inherited(run: &mut Run, seed: u64, at: usize) -> Tried {
+    let wait = wait_moved(at);
+    let wait = wait.as_str();
+    let Some(place) = waits_place(run) else {
+        let said = "the storm's setup installed no waits".to_owned();
+        return Err(not_placed_at(run, seed, TAKEOVER, said));
+    };
+    let actor = place.record(WAIT, wait);
+    let lapsing = Name::parse(LAPSING).map_err(|why| failed(run, seed, format!("{LAPSING}: {why:?}")))?;
+    // The open, which arms the lapse, and the pokes, each a row the lapse's record has changed in.
+    let open_key = format!("{wait}-open");
+    let armed_at = moved(run, seed, wait, ("open", &open_key), (To::Any, TAKEOVER))?;
+    let logs = logs_of(run, seed, &actor)?;
+    let Some(due) = lapse_due(&logs, (&open_key, armed_at), &lapsing) else {
+        let said = format!("no log of {wait} holds its open at {armed_at} arming {LAPSING}");
+        return Err(not_placed_at(run, seed, TAKEOVER, said));
+    };
+    let mut last = armed_at;
+    for poke in 0..POKES {
+        let key = format!("{wait}-poke-{poke}");
+        last = moved(run, seed, wait, ("poke", &key), (To::Any, TAKEOVER))?;
+    }
+    // The holder stops while the lapse is due on no clock, so it can't have fired it, and the clock moves past its
+    // lease.
+    let (old, epoch) = match run.sim.world().owner(&actor) {
+        Some((Some(old), epoch)) => (old, epoch),
+        owner => {
+            let said = format!("{wait}'s owner record says {owner:?} after its last poke at {last}");
+            return Err(not_placed_at(run, seed, TAKEOVER, said));
+        }
+    };
+    let Some(other) = nodes(run).into_iter().find(|node| *node != old) else {
+        let said = format!("no node but {wait}'s holder, node {old}, to take it over");
+        return Err(not_placed_at(run, seed, TAKEOVER, said));
+    };
+    let wall = run.sim.world().wall_ms();
+    if wall.saturating_add(WIDEST_SKEW_MS) >= due {
+        let said = format!("{wait}'s last poke ended at {wall}, within the widest skew of its lapse, due at {due}");
+        return Err(not_placed_at(run, seed, TAKEOVER, said));
+    }
+    let stop = STOPS[Schedule::stream(seed, "how the wait's holder stops").choose(STOPS.len())];
+    run.apply(match stop {
+        Stop::Pause => Step::Pause(old),
+        Stop::Crash => Step::Crash(old),
+    })?;
+    let placed = taken_over_then_fired(
+        run,
+        seed,
+        (wait, actor.as_str()),
+        (old, other, epoch),
+        (armed_at, last, due),
+    );
+    if stop == Stop::Pause {
+        run.apply(Step::Resume(old))?;
+    }
+    placed
+}
+
+/// Past the old holder's stop: the clock past its lease, another node's poke the next holder's first move, and the
+/// seed's own steps until the lapse is past due; then a fire of the open's arming, past the last poke, in a log of the
+/// wait.
+fn taken_over_then_fired(
+    run: &mut Run,
+    seed: u64,
+    (wait, actor): (&str, &str),
+    (old, other, epoch): (u64, u64, u64),
+    (armed_at, last, due): (u64, u64, u64),
+) -> Tried {
+    run.apply(Step::Advance(past_the_lease(run)))?;
+    let key = format!("{wait}-poke-after");
+    let after = moved(run, seed, wait, ("poke", &key), (To::Prefer(other), TAKEOVER))?;
+    match run.sim.world().owner(actor) {
+        Some((Some(holder), later)) if later > epoch && holder != old => {}
+        owner => {
+            let said = format!(
+                "{wait}'s owner record says {owner:?} after the poke at {after}, where node {old} held it at epoch \
+                 {epoch}"
+            );
+            return Err(not_placed_at(run, seed, TAKEOVER, said));
+        }
+    }
+    let past = due.saturating_add(WIDEST_SKEW_MS).saturating_add(run.sim.lease_ms());
+    for _ in 0..DRIVE_STEPS {
+        if run.sim.world().wall_ms() >= past {
+            break;
+        }
+        run.steps(1)?;
+    }
+    if run.sim.world().wall_ms() < past {
+        let said = format!("the run's clock was not past {past} after {DRIVE_STEPS} of the seed's steps");
+        return Err(not_placed_at(run, seed, FIRE, said));
+    }
+    let lapsing = Name::parse(LAPSING).map_err(|why| failed(run, seed, format!("{LAPSING}: {why:?}")))?;
+    let logs = logs_of(run, seed, actor)?;
+    let fired = logs.iter().any(|(_, log)| {
+        log.iter().any(|(_, commit)| {
+            commit.fired.as_ref() == Some(&lapsing) && commit.caused_by == Some(armed_at) && commit.position > last
+        })
+    });
+    if !fired {
+        let said = format!(
+            "no node's log of {wait} holds a fire of the arming its open made at {armed_at} past its last poke before \
+             the takeover, at {last}"
+        );
+        return Err(not_placed_at(run, seed, FIRE, said));
+    }
+    Ok(())
+}
+
+// check = "a_fire_on_the_rows_a_new_holder_inherited"
+// covers = ["S-LOG-01"]
+// route = "dst"
+
+pub fn a_fire_on_the_rows_a_new_holder_inherited(seed: u64) -> Ending {
+    let mut run = match Run::start(seed) {
+        Ok(run) => run,
+        Err(ending) => return ending,
+    };
+    // Its apps come in through the front, as the storm's do, under the same faults, until it has waits to race on.
+    if let Err(failure) = run.set_up_the_waits() {
+        return run.ended(Some(failure));
+    }
+    tried(run, |run, at| fire_on_the_rows_a_new_holder_inherited(run, seed, at))
 }
 
 pub fn a_wait_settled_before_its_timer(seed: u64) -> Ending {

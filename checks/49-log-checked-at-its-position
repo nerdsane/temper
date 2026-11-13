@@ -12,8 +12,11 @@
 # after every step, on every node's view of every app actor's log, on what the rows before each request and each
 # fire leave, the fire's input from its arming commit, and holds that a row, once written, stays where it is while one
 # node holds the actor. So a request or a fire decided on an older state shows, and so does a fold that reads too few
-# rows and fills a position over them. It runs on the storm seeds below, each of which installs the storm's apps,
-# passes at the commit this list was last set at, and has the invariant judge requests and fires there.
+# rows and fills a position over them. It runs on storm seeds that pass at the commit this list was last set at, whose
+# requests and refusals it judges, and on seeds of the suite's written schedule
+# a_fire_on_the_rows_a_new_holder_inherited (scenarios/suite/schedules.rs), which at each of them moves one wait over
+# more rows than such a fold reads, has it taken over, and has its lapse fire on the rows the next holder inherited:
+# the storm's own mix reaches no timed status on its passing seeds. Every suite invariant judges both.
 #
 # Exit 1 means the proof failed or that invariant found a broken promise on a seed. Anything else that stops this
 # is no finding, and exits 2: a seed that broke another of the storm's invariants first, or failed some other way,
@@ -69,10 +72,10 @@ fi
 # rests on this invariant's word alone. `dst` keeps each seed's pass by the scenarios binary's bytes, so a later run
 # of this check on the same binary runs no seed again.
 cd "$root" || exit 2
-scenario=a_storm_holds_every_invariant
 invariant=every_move_checked_at_its_position
 unjudged=0
-for seed in SEEDS; do
+for run in a_storm_holds_every_invariant:6 a_storm_holds_every_invariant:35 SCHEDULE_SEEDS; do
+    scenario="${run%%:*}" seed="${run##*:}"
     code=0
     said="$(cargo run -q --locked -p temper-v2 -- dst "$scenario" --seed "$seed" 2>&1)" || code=$?
     if [ "$code" -eq 0 ]; then
