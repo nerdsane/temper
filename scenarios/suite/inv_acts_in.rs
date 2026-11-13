@@ -10,7 +10,7 @@
 //! look that knows whose its credential's pair is:
 //!
 //! - (a) A try whose credential's pair is a tenant's asks nothing of another tenant's platform log or actors: every ask
-//!   its shell made is of the cluster's log, or of that tenant's.
+//!   its shell makes is of the cluster's log, or of that tenant's, judged at the first look after it is sent.
 //! - (b) A try whose credential's pair is a tenant's, and whose request names another tenant (an `X-Tenant-Id` header
 //!   that is not that tenant's id, or a path under `/tenants/<another>`), is not done (no 200), and its shell asks no
 //!   actor of any app.
@@ -49,8 +49,16 @@ struct Kept {
     heard_read: usize,
     /// Each actor each try's shell asked, by the try, from the finished asks.
     asked: BTreeMap<u64, Vec<String>>,
-    /// How many tries, from the first, are judged or set aside.
+    /// Where each try is among the tries (`Sees::tried`), by the try, and how many are indexed.
+    tries: BTreeMap<u64, usize>,
     tries_read: usize,
+    /// Each try indexed that has not ended, by its place among the tries.
+    open: BTreeSet<usize>,
+    /// Each ask judged under (a), by its id, and each sent that waits for its try's pair to be resolved, with its try and
+    /// its actor; and how many of the finished asks have been looked at so.
+    asks_judged: BTreeSet<u64>,
+    asks_waiting: Vec<(u64, u64, String)>,
+    asks_read: usize,
     /// Each try ended whose credential's pair no answer has resolved yet, by its place in `Sees::tried`.
     unresolved: BTreeSet<usize>,
     /// Each binding the platform was told was done, by its pair, with the tenant it named.
@@ -70,7 +78,9 @@ enum Whose {
 /// How much it judged, for the seed's report.
 #[derive(Clone, Copy, Debug, Default)]
 struct Counts {
-    /// Tries of a tenant's caller held to (a).
+    /// Asks of a tenant's caller's tries held to (a).
+    asks: u64,
+    /// Tries of a tenant's caller ended.
     tenants: u64,
     /// Of those, tries that named another tenant, held to (b).
     naming_another: u64,
@@ -100,6 +110,7 @@ impl Invariant for ActsInItsTenant {
             return Some(format!("{}: {}", self.name(), in_use()));
         };
         let Counts {
+            asks,
             tenants,
             naming_another,
             bindings,
@@ -107,10 +118,12 @@ impl Invariant for ActsInItsTenant {
             anonymous,
         } = kept.counts;
         Some(format!(
-            "a_caller_acts_in_its_issuers_tenant judged {tenants} try(ies) of a tenant's caller ({naming_another} of \
-             them naming another tenant) and {bindings} binding(s) done; {platform} of the platform's and {anonymous} \
-             with no credential it doesn't judge; {} whose credential's pair no answer resolved",
-            kept.unresolved.len()
+            "a_caller_acts_in_its_issuers_tenant judged {asks} ask(s) of {tenants} try(ies) of a tenant's caller \
+             ({naming_another} of them naming another tenant) and {bindings} binding(s) done; {platform} of the \
+             platform's and {anonymous} with no credential it doesn't judge; {} try(ies) and {} ask(s) whose \
+             credential's pair no answer resolved",
+            kept.unresolved.len(),
+            kept.asks_waiting.len()
         ))
     }
 }
@@ -123,22 +136,29 @@ impl ActsInItsTenant {
         }
     }
 
-    /// One look: the client's asks finished since the last, then each try ended since the last, and each set aside
-    /// whose credential's pair an answer has now resolved.
+    /// One look: the client's asks finished since the last, the tries begun since, each ask sent since (a), then each
+    /// try ended since the last, and each set aside whose credential's pair an answer has now resolved.
     fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
         let mut kept = self.kept.try_borrow_mut().map_err(|_| self.broken(in_use()))?;
         kept.hear(seen.heard());
         let tried = seen.tried();
-        let mut to_judge: Vec<usize> = std::mem::take(&mut kept.unresolved).into_iter().collect();
-        let mut at = kept.tries_read;
-        while let Some(one) = tried.get(at) {
-            if one.answer.is_none() && one.ended_ms.is_none() {
-                break;
-            }
-            to_judge.push(at);
-            at = at.saturating_add(1);
+        for (at, one) in tried.iter().enumerate().skip(kept.tries_read) {
+            kept.tries.insert(one.try_of, at);
+            kept.open.insert(at);
         }
-        kept.tries_read = at;
+        kept.tries_read = tried.len();
+        kept.each_ask(seen.heard(), seen.asking(), tried).map_err(|what| self.broken(what))?;
+        let ended: Vec<usize> = kept
+            .open
+            .iter()
+            .copied()
+            .filter(|at| tried.get(*at).is_some_and(|one| one.answer.is_some() || one.ended_ms.is_some()))
+            .collect();
+        let mut to_judge: Vec<usize> = std::mem::take(&mut kept.unresolved).into_iter().collect();
+        for at in ended {
+            kept.open.remove(&at);
+            to_judge.push(at);
+        }
         for at in to_judge {
             if let Some(one) = tried.get(at) {
                 kept.judge(at, one).map_err(|what| self.broken(what))?;
@@ -149,6 +169,48 @@ impl ActsInItsTenant {
 }
 
 impl Kept {
+    /// (a), each ask a try's shell sent since the last look, as soon as it is sent, and each that waited for its try's
+    /// credential's pair to be resolved: a tenant's caller's try asks nothing of another tenant.
+    fn each_ask(&mut self, heard: &[Heard], asking: &[Heard], tried: &[Tried]) -> Result<(), String> {
+        let mut now: Vec<(u64, u64, String)> = std::mem::take(&mut self.asks_waiting);
+        let new = heard.get(self.asks_read..).unwrap_or_default().iter().chain(asking);
+        for one in new {
+            if let Some(at) = one.front_try
+                && !self.asks_judged.contains(&one.id)
+            {
+                now.push((one.id, at, one.actor.clone()));
+            }
+        }
+        self.asks_read = heard.len();
+        for (id, at, actor) in now {
+            if !self.asks_judged.insert(id) {
+                continue;
+            }
+            let Some(one) = self.tries.get(&at).and_then(|place| tried.get(*place)) else {
+                self.asks_judged.remove(&id);
+                self.asks_waiting.push((id, at, actor));
+                continue;
+            };
+            let Some(shown) = shown_in(&one.request) else { continue };
+            let Some(whose) = self.whose.get(&(shown.issuer.clone(), shown.audience.clone())) else {
+                self.asks_judged.remove(&id);
+                self.asks_waiting.push((id, at, actor));
+                continue;
+            };
+            let Whose::Tenant(log) = whose else { continue };
+            self.counts.asks = self.counts.asks.saturating_add(1);
+            let tenant = tenant_of(log);
+            if actor != CLUSTER_LOG && (tenant.is_none() || tenant_of(&actor) != tenant) {
+                return Err(format!(
+                    "try {at} at node {}'s front, {} {}, under {}'s credential for {}: its pair is bound in the tenant \
+                     whose log is {log}, and its shell asked {actor}, which is not that tenant's",
+                    one.node, one.request.method, one.request.path, shown.issuer, shown.audience
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Each of the client's asks finished since the last look: whose each pair is, and what each try asked.
     fn hear(&mut self, heard: &[Heard]) {
         for one in heard.get(self.heard_read..).unwrap_or_default() {
@@ -189,14 +251,6 @@ impl Kept {
         self.counts.tenants = self.counts.tenants.saturating_add(1);
         let tenant = tenant_of(&log);
         let asked = self.asked.get(&one.try_of).cloned().unwrap_or_default();
-        if let Some(other) = asked
-            .iter()
-            .find(|actor| actor.as_str() != CLUSTER_LOG && (tenant.is_none() || tenant_of(actor) != tenant))
-        {
-            return Err(said(format!(
-                "its pair is bound in the tenant whose log is {log}, and its shell asked {other}, which is not that tenant's"
-            )));
-        }
         let Some(tenant) = tenant else {
             return Err(said(format!("its pair's tenant's log {log} names no tenant")));
         };
