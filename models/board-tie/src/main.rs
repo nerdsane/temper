@@ -1,9 +1,9 @@
 //! `board-tie walk`: seeded walks of the board model's control steps, each asked of the real control actor too, on the one machine a host
 //! makes (`ServedMachine`), over rows in memory. The model and the machine must agree at each step on whether it wrote a row, what the pointer
 //! names and how each admission stands. `README.md` says what this reaches and what it doesn't.
-#[path = "../../kernel/stateright/board/src/model.rs"]
+#[path = "../../kernel/stateright/board-held/src/model.rs"]
 mod model;
-#[path = "../../kernel/stateright/board/src/props.rs"]
+#[path = "../../kernel/stateright/board-held/src/props.rs"]
 mod props;
 
 use model::{Board, Entry, State, Step};
@@ -145,8 +145,8 @@ struct Real {
     rows: Rows,
     /// A handler's write, not landed.
     tail: Option<Rows>,
-    /// What a dead holder left on the wire.
-    late: Option<Rows>,
+    /// What dead holders left on the wire, oldest first, as board-held keeps a late write for each older life.
+    late: Vec<Rows>,
     /// The position each proposal's move got, by the model's number.
     proposals: BTreeMap<u8, u64>,
 }
@@ -162,7 +162,7 @@ impl Real {
         given.hold(&actor.app(), held());
         let rows = Rows { rows: BTreeMap::new(), epoch: 1, running: Some(running) };
         let machine = Self::started(&rows, &given)?;
-        Ok(Self { machine, given, rows, tail: None, late: None, proposals: BTreeMap::new() })
+        Ok(Self { machine, given, rows, tail: None, late: Vec::new(), proposals: BTreeMap::new() })
     }
 
     /// A holder's machine, as a host makes one and starts it: on what its restore holds.
@@ -248,14 +248,17 @@ fn step_both(m: &Board, s: &State, step: Step, real: &mut Real) -> Result<Option
         }
         Step::ControlLateLands if next.is_some() => {
             let landed = next.as_ref().is_some_and(|t| t.control.log.len() > s.control.log.len());
-            if let (Some(late), true) = (real.late.take(), landed) {
+            let late = (!real.late.is_empty()).then(|| real.late.remove(0));
+            if let (Some(late), true) = (late, landed) {
                 let epoch = real.rows.epoch;
                 real.rows = late;
                 real.rows.epoch = epoch;
             }
         }
         Step::Restart if next.is_some() => {
-            real.late = real.tail.take();
+            if let Some(tail) = real.tail.take() {
+                real.late.push(tail);
+            }
             real.rows.epoch += 1;
             real.machine = Real::started(&real.rows, &real.given).map_err(failed)?;
         }

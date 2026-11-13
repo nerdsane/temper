@@ -21,8 +21,6 @@ const UNSAFE_LINT: &str = "unsafe_code";
 const ENTRY_LINT: &str = "nondeterministic_program_entry";
 const FROM_A_MACRO: &str = "change the macro argument to use a deterministic value";
 const PROFILES: [&[&str]; 2] = [&[], &["--release"]];
-const KEPT_FILE: &str = "scenarios/sim/foundation/plant_hashmap_decision_changes_the_trace.rs";
-const KEPT_LINT: &str = "nondeterministic_hash_map_type";
 const STRUCTURE_GATE: &str = "DETERMINISM_STRUCTURE";
 
 struct Linter {
@@ -246,8 +244,6 @@ fn lint(root: &Path, crates: &BTreeSet<String>, profiles: &[&[&str]]) -> Result<
 
     let mut broken: BTreeSet<String> = left_out(root)?.into_iter().chain(build_time_code(root)?).collect();
     let linter = Linter::build(root, &target.join("driver"))?;
-    let kept_file = real_path(&root.join(KEPT_FILE));
-    let reads_the_kept_one = crates.contains("temper-scenarios");
     let one_call_file = real_path(&root.join(ONE_UNSAFE_FILE));
 
     for profile in profiles {
@@ -257,10 +253,7 @@ fn lint(root: &Path, crates: &BTreeSet<String>, profiles: &[&[&str]]) -> Result<
             .into_iter()
             .filter(|f| dirs.contains(&f.dir));
         let found = found.filter(|f| !(f.lint == ENTRY_LINT && (f.in_a_program || program_dirs.contains(&f.dir))));
-        let (kept, others): (Vec<Finding>, Vec<Finding>) =
-            found.partition(|f| f.lint == KEPT_LINT && !f.from_a_macro && real_path(&root.join(&f.file)) == kept_file);
-        let (one_call, others): (Vec<Finding>, Vec<Finding>) = others
-            .into_iter()
+        let (one_call, others): (Vec<Finding>, Vec<Finding>) = found
             .partition(|f| f.lint == UNSAFE_LINT && !f.from_a_macro && real_path(&root.join(&f.file)) == one_call_file);
         if one_call.len() > 1 {
             broken.extend(one_call.into_iter().map(|f| f.shown));
@@ -276,12 +269,6 @@ fn lint(root: &Path, crates: &BTreeSet<String>, profiles: &[&[&str]]) -> Result<
             continue;
         }
         broken.extend(reads_beyond(root, &judged, &out.stdout)?);
-        if reads_the_kept_one && kept.len() != 1 {
-            let found = kept.len();
-            broken.insert(format!(
-                "{KEPT_FILE}: {KEPT_LINT} is kept at one place, and the linter under {profile:?} found {found}"
-            ));
-        }
     }
     verdict("determinism", &broken.into_iter().collect::<Vec<_>>())
 }

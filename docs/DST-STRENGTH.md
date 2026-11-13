@@ -8,7 +8,7 @@ Wrong changes tried: 271. Passed every scenario before: 105. Still passing now: 
 - **Now** is what catches it with this table's new scenarios in, on six seeds. A row caught before was not run again.
 - The scenarios a row names are the ones that failed first, up to two of them. Many rows failed more.
 
-This table is kept by hand from the runs. No check reads it.
+This table is kept by hand from the runs. No check reads it. That holds of every table and count in this file: the runs' logs are kept outside this repo, in the build records, or were scratch runs never kept, so no number here can be reproduced from the repo alone. A row's commit and seeds are what a rerun needs.
 
 | Wrong change | Code | Before | Now |
 |---|---|---|---|
@@ -429,7 +429,7 @@ Each heavy scenario's `enough` runs seeds until they have shown what it looks fo
 
 `timers_fire_once_under_heavy_load` passed 12 seeds with a fire's checks, the give-up record and the wake's way out together, since it asked and read in ways that hid all three. A client's ask woke what the wake's way should have, no delivery was ever early or spent, and no ticket ever ran out of retries. So it now has doomed tickets whose every delivery fails, a host that chooses deliveries between rounds as `a_delivery_fires_only_a_live_due_arming` does, 20 minutes with nothing asking, and real logs in which nothing may be newer than the asking.
 
-Each row is one wrong change in a scratch tree. "Before" is the scenario as it first landed. "Now" is the scenario as it stands, on 12 seeds, for the first five rows. The rest ran on 8 seeds, against the scenarios as they first landed, whose checks of them have not changed. A number under 12 means the rest of those seeds passed, and a run of the checks on 200 seeds is red on any one that fails.
+Each row is one wrong change in a scratch tree. "Before" is the scenario as it first landed. "Now" is the scenario as it stands, on 12 seeds, for the first five rows. The rest ran on 8 seeds, against the scenarios as they first landed, whose checks of them have not changed. A number under 12 means the rest of those seeds passed. `checks/60-dst` runs each scenario on 3 seeds a commit, the first run twice (decision 138), so a wrong change caught on few seeds can pass it. Only the background checks' continuous machine runs 200 seeds and more, and it is red on any one that fails.
 
 | Wrong change | Code | Before | Now |
 |---|---|---|---|
@@ -866,7 +866,7 @@ Plants that wait on a check going green, and read as errors or stay off main unt
 
 The lead, 9 November: attack the policy door that just landed, by someone who didn't write it. It landed at 16987a98. The form is the rounds' above: each row is one wrong change in a scratch copy, and one that passes is a gap in the scenarios and not a bug.
 
-Wrong changes tried: 68. Passed every scenario before: 20. Still passing now: 2, each with its reason in its row. Three bugs came of it, in Part 1 of `docs/DST-FINDINGS.md`: findings 117, 118 and 119. Policy first (finding 56) found 117 and 118 on the same code while this ran, and its fix is the one on main; 119 is fixed here. The round ran again on policy first, in "Again, on policy first" below.
+Wrong changes tried: 68, the table's first 68 rows. Its last three rows are main's own code, findings 117, 118 and 119, so the table has 71. Passed every scenario before: 20. Still passing now: 2, each with its reason in its row. Three bugs came of it, in Part 1 of `docs/DST-FINDINGS.md`: findings 117, 118 and 119. Policy first (finding 56) found 117 and 118 on the same code while this ran, and its fix is the one on main; 119 is fixed here. The round ran again on policy first, in "Again, on policy first" below.
 
 - **Before** is the scenarios on main as they stood when the row ran, with none of this round's. Rows from `a first move asks no door` to `a machine with no door lets its moves through` ran at ed6e6ea9, and the rest at 29f88c24 with finding 117's fix and 3fc7cf7e's in, each main with the door. A wrong change ran on two or three seeds of the eight scenarios nearest the door (`no_statement_permits_no_move`, the three beside it, `a_read_is_decided_for_who_asks`, `reads_and_guards_go_through_the_door`, `a_request_is_weighed_before_it_is_read`, `a_fire_is_decided_under_every_fault`), then two seeds of every other, stopping at the second scenario that failed. So a row caught names the first two and not all of them, and **passed** is two seeds, on 664 to 674 runs.
 - **Now** is this round's scenarios on six seeds. A row caught before was not run again.

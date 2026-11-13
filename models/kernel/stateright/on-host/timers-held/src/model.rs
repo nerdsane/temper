@@ -13,7 +13,7 @@
 //! README.md names what is left out. Each step's doc comment names the protocol step it
 //! implements, and each named check (G-...) is marked where it is made.
 //!
-//! timers-held, beside ../timers (C-11's default: new beside old), adds what the second plant round
+//! timers-held, beside timers (C-11's default: new beside old), adds what the second plant round
 //! found the model does not read (../../plant-round-2/RESULTS-2.md, on-host/timers): the ghost
 //! `confirmed`, every write whose reply the gate released, set in Recheck where the confirmation
 //! happens (TM-1); StoreReceive's G-POS, which its doc comment always named (TM-2). The property
@@ -347,7 +347,7 @@ impl TimersModel {
 
     /// StoreReceive, 4.9: accepted at its own area's next spot (G-POS), with no epoch check. A
     /// write may wait on the wire for any number of steps; the log model covers its loss.
-    /// ../timers named G-POS here and did not check it (TM-2); this is the log model's check. With
+    /// timers named G-POS here and did not check it (TM-2); this is the log model's check. With
     /// one write in flight per holder it refuses nothing, so no size's count moves; a plant of the
     /// host's one handler at a time now has a bounded space.
     fn store_receive(&self, s: &State, epoch: Epoch, spot: Spot) -> Option<State> {

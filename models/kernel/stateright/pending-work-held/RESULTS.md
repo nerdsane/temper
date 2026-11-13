@@ -1,5 +1,7 @@
 # Results of the pending-work model, held
 
+> The first `pending-work`, which this copy began beside, was retired on 13 November (decision 204 (b)): this copy holds all it held. Where this file names `pending-work` or `../pending-work`, it means that copy as it stood at main `12d937200`.
+
 Run on workspace-temper-v2-5 through `run/ws-run`, 10 November 2026, under a 12 to 14 GB address-space cap: the searches and races at `35a45c890` (08:15 to 08:22 UTC), the plants at `11cf88283` (08:22 to 08:27 UTC; the two commits differ only in README files and `docs/MODELS.md`). Every search below ran to its end. The seconds are a shared machine's, only a guide. Nothing here is a proof, and no check runs this model until its `79` rows land, which wait on Sesh's words (branch `work/models-held-c-pins`).
 
 ## Searches

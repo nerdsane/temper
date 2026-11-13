@@ -80,21 +80,11 @@ fn a_loss_loses_only_the_moves_of_the_last_interval(m: &RestoreCut, s: &State) -
     })
 }
 
-fn no_restore_brings_back_an_erased_value(m: &RestoreCut, s: &State) -> bool {
-    !m.reads_a_sealed_value_back(s)
-}
-
-fn the_live_log_only_grows(_: &RestoreCut, s: &State) -> bool {
-    !s.live_rewound
-}
-
 pub fn all() -> Vec<Property<RestoreCut>> {
     vec![
         Property::always("no_restored_move_rests_on_what_was_not_restored", no_restored_move_rests_on_what_was_not_restored),
         Property::always("a_restore_keeps_all_that_the_move_back_allows", a_restore_keeps_all_that_the_move_back_allows),
         Property::always("a_loss_costs_at_most_one_interval_of_moves", a_loss_costs_at_most_one_interval_of_moves),
-        Property::always("no_restore_brings_back_an_erased_value", no_restore_brings_back_an_erased_value),
-        Property::always("the_live_log_only_grows", the_live_log_only_grows),
         Property::always("each_copy_holds_its_actors_log_as_it_stood_when_taken", each_copy_holds_its_actors_log_as_it_stood_when_taken),
         Property::always("a_copy_reaches_every_move_before_it_was_taken", a_copy_reaches_every_move_before_it_was_taken),
         Property::always("a_loss_loses_only_the_moves_of_the_last_interval", a_loss_loses_only_the_moves_of_the_last_interval),

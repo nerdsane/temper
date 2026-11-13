@@ -1,5 +1,5 @@
 #!/usr/bin/env -S python3 -I
-"""The second plant round's plants on ../other-apps (../plant-round-2/plants/other-apps.py), each aimed at this model, run by the
+"""The second plant round's plants on other-apps (../plant-round-2/plants/other-apps.py), each aimed at this model, run by the
 round's own harness (../plant-round-2/plants.py): each plant is the same exact edit to a scratch copy of models/kernel/stateright, so
 no model's folder changes, and each property that fails is searched again for its shortest run. RESULTS.md says what each found. On a
 workspace, never on the laptop:
