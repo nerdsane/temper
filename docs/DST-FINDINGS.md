@@ -836,7 +836,7 @@ This record starts from what was written down by 9 November, so some details are
 
   serve runs the same two functions: `Shell::answer` on each request thread, and `hear_grants` on its commit thread.
 - **Fixed:** this push, for a caller's requests on an app the node was started with.
-  - When a following's control actor confirms a commit on this node, the following learns that this life of the node holds that actor. Only the holder hears that actor's commits confirmed, and every copy that `FollowedGrants::again` makes shares what was learned.
+  - When a following's control actor confirms a commit on this node, the following learns that this life of the node holds that actor. Only the holder hears that actor's commits confirmed, and every clone of a `FollowedGrants` shares what was learned.
   - From then on, the shell asks that control actor before every request, whatever the time, and the request waits for the answer, as it waits for any ask before a request.
   - A caller who heard the commit answered asks only after it was confirmed, so the answer holds that commit. That needs three things: the mark was set before the request (case 4 below), the ask was answered (case 2), and no older answer was adopted over it (case 8).
   - A node that hasn't confirmed one asks as before. For most such nodes that means never again after its start (case 5).
