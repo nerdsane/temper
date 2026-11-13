@@ -1,4 +1,4 @@
-check: 49-paths-nothing-else-runs
+check: 43-rule-reach
 line: items_by_the_root_id: Some(OneActor)
 by: plantwriter
 why: S-VERIFY-03 and S-VERIFY-06 (DST findings 206, gap B): a lookup counts as inside the group whenever its key is no more ChildId steps over the bound root id than its table is parents below the root, so a child's table looked up by the root's own id, or a grandchild's by a child's id, reads as one actor's, though neither key is that table's own.

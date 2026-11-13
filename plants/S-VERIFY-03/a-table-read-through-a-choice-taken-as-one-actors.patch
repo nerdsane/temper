@@ -1,4 +1,4 @@
-check: 49-paths-nothing-else-runs
+check: 43-rule-reach
 line: orders_through_a_choice: Some(OneActor)
 by: plantwriter
 why: S-VERIFY-03 and S-VERIFY-06 (DST findings 206, gap A): a read of a group's table that is not a lookup written in place, such as one reached through an if or a put, is let through as inside the one actor, though the table it reads may be keyed by another actor's record, so such a rule reads as one actor's and would be runtime-checked where its records are not all there.
