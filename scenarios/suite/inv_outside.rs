@@ -92,18 +92,19 @@
 //! it, breaks the run.
 //!
 //! Each names its SPEC promise on another hand's plant it catches by its name (run/unit-notes/suite-coverage.md), each
-//! by the plant writer from SPEC's own planted defects, and run again here red then green in one run at storm seed 6 on
-//! f9d744e95, where seed 6 passes without them (trace 6f6b6293a87416dd) and judges 28 effects, 27 starts timed on their
-//! holder, and 20 attempts and 5 status queries heard:
+//! by the plant writer from SPEC's own planted defects, and run here in one run at storm seed 6 on 26fd30045 (outputs in
+//! run/logs/inv-outside/ in the records). Without a plant, seed 6 breaks at transition 24164 on DST-FINDINGS 211
+//! (effects_that_may_repeat_say_so: a tell's last `brief` comes to unknown with no attempt begun), which is open; each
+//! plant below breaks first, before that:
 //! - plants/S-WORK-07/an-at-most-once-call-is-sent-again-after-a-transient-answer.patch, a transient answer at an
-//!   at-most-once destination tried again: effects_run_after_the_commit broke first, at transition 23083 ("... to
+//!   at-most-once destination tried again: effects_run_after_the_commit broke first, at transition 22892 ("... to
 //!   once, which declares at most once, starts attempt 2");
 //! - plants/S-WORK-07/resends-go-on-past-what-the-target-keeps-keys-for.patch, the resend window the longer of what the
 //!   target keeps keys for and the effects' own window, not the shorter: effects_run_after_the_commit broke first, at
-//!   transition 23636 ("... to brief begins attempt 1 no earlier than 68441 ms, on a clock with no skew, after a look
-//!   first saw its asking commit: past the 10000 ms its target keeps keys");
+//!   transition 22396 ("... to brief begins attempt 4 no earlier than 15154 ms, on a clock with no skew, after its first
+//!   attempt had begun: past the 10000 ms its target keeps keys");
 //! - plants/S-DOOR-12/an-unknown-is-sent-again-without-its-status-query.patch, the query held due after a transient end
-//!   and not an unknown one: effects_that_may_repeat_say_so broke first, at transition 22184 ("... to queried starts
+//!   and not an unknown one: effects_that_may_repeat_say_so broke first, at transition 22412 ("... to queried starts
 //!   attempt 2 after attempt 1 ended unknown, and no status query of it is journaled before");
 //! - plants/S-DOOR-12/may-repeat-only-when-sent-without-a-key.patch, an effect labelled "may repeat" only when sent with
 //!   no key, which the door never does: effects_that_may_repeat_say_so broke first, at transition 22087 ("... to bare is
