@@ -28,7 +28,7 @@ use rustc_hir::intravisit::{self, Visitor};
 use rustc_hir::{BodyId, Expr, ExprKind, HirId, Node, Pat, QPath};
 use rustc_lint::LateContext;
 use rustc_middle::hir::nested_filter;
-use rustc_middle::ty::{self, Ty, TyCtxt, TypeckResults};
+use rustc_middle::ty::{self, GenericArg, Ty, TyCtxt, TypeckResults};
 
 use super::harness_reach::from_where_it_says;
 use super::world_reach::{CORE_WORLD, PURE_STD};
@@ -367,8 +367,13 @@ impl<'a, 'tcx> Reach<'a, 'tcx> {
         }
     }
 
-    /// Everything a type names.
+    /// Everything a type names. The walk fails closed: a type it can't pin down to what runs, a parameter, an alias or
+    /// a projection, an associated type among them, or a trait object of a trait not this crate's, whose impls it can't
+    /// all read, could be anything at run time, so it makes the static a finding.
     fn types(&mut self, held: Ty<'tcx>) {
+        if held.walk().filter_map(GenericArg::as_type).any(unpinned) {
+            return self.refuse();
+        }
         for definition in definitions_in(held) {
             self.definition(definition);
         }
@@ -401,9 +406,20 @@ impl<'a, 'tcx> Reach<'a, 'tcx> {
             DefKind::Static { .. } => self.reach(Reached::Static(local)),
             DefKind::Struct | DefKind::Enum | DefKind::Union => self.reach(Reached::Type(local)),
             DefKind::Trait => self.reach(Reached::Trait(local)),
-            DefKind::ForeignTy => self.refuse(),
-            _ => {}
+            // A constructor, a variant or a field reads nothing: the type it is of is held where it is, and walked there.
+            DefKind::Ctor(..) | DefKind::Variant | DefKind::Field => {}
+            // Anything else the walk can't follow, an associated type, an alias or a generic's parameter, is a finding.
+            _ => self.refuse(),
         }
+    }
+}
+
+/// A type the walk can't pin down to the code that runs for it.
+fn unpinned(part: Ty<'_>) -> bool {
+    match *part.kind() {
+        ty::Param(_) | ty::Alias(..) | ty::Bound(..) | ty::Placeholder(_) | ty::Infer(_) | ty::Error(_) => true,
+        ty::Dynamic(bounds, ..) => !bounds.principal_def_id().is_some_and(|principal| principal.is_local()),
+        _ => false,
     }
 }
 
