@@ -197,7 +197,8 @@ impl MovesRecordTheirCaller {
         let mut kept = self.kept.try_borrow_mut().map_err(|_| self.broken(in_use()))?;
         kept.hear(seen.heard());
         kept.learn(seen.tried());
-        kept.asks(seen.heard(), seen.tried()).map_err(|what| self.broken(what))?;
+        kept.asks(seen.heard(), seen.tried())
+            .map_err(|what| self.broken(what))?;
         kept.were_told(seen.tried()).map_err(|what| self.broken(what))?;
         let no_look = |node| seen.disk_damaged(node).then(|| damaged(node));
         let read = self.unread.look(seen, no_look).map_err(|what| self.broken(what))?;
@@ -328,7 +329,12 @@ impl Kept {
     }
 
     /// (a) and (b), for a request's commit in this actor's log.
-    fn request(&mut self, (asking, tried): (&[Heard], &[Tried]), actor: &str, commit: &CommitRecord) -> Result<(), String> {
+    fn request(
+        &mut self,
+        (asking, tried): (&[Heard], &[Tried]),
+        actor: &str,
+        commit: &CommitRecord,
+    ) -> Result<(), String> {
         self.counts.requests = self.counts.requests.saturating_add(1);
         let principal = &commit.principal;
         a_callers_kind(principal).map_err(|what| format!("is a request whose principal {what}"))?;
@@ -405,7 +411,9 @@ impl Kept {
         for one in verified {
             match one {
                 Verified::Platform if principal.kind() != CallerKind::Platform => {
-                    return Err(format!("whose try verified the platform's issuer, acts as {principal:?}"));
+                    return Err(format!(
+                        "whose try verified the platform's issuer, acts as {principal:?}"
+                    ));
                 }
                 Verified::Person { log, user } if principal.person() != Some(user) => {
                     return Err(format!(
@@ -442,7 +450,13 @@ impl Kept {
             if asked.key.is_empty() {
                 continue;
             }
-            let said = |what: String| format!("try {at}'s shell asked {} of {} as {what}", asked.action.as_str(), one.actor);
+            let said = |what: String| {
+                format!(
+                    "try {at}'s shell asked {} of {} as {what}",
+                    asked.action.as_str(),
+                    one.actor
+                )
+            };
             a_callers_kind(&asked.principal).map_err(|what| said(format!("a principal {what}")))?;
             let tries = BTreeSet::from([at]);
             let judged = self
@@ -518,10 +532,13 @@ impl Kept {
                 later.push(at);
                 continue;
             };
-            let (Some(shown), Some(Verifying {
-                verified: Some(Verified::Person { user, .. }),
-                over: true,
-            })) = (shown_in(&one.request), self.verifying.get(&at))
+            let (
+                Some(shown),
+                Some(Verifying {
+                    verified: Some(Verified::Person { user, .. }),
+                    over: true,
+                }),
+            ) = (shown_in(&one.request), self.verifying.get(&at))
             else {
                 // Its verifying goes on: the last standing it asks is whom it verified.
                 if self.verifying.get(&at).is_some_and(|verifying| !verifying.over) {
@@ -548,7 +565,8 @@ impl Kept {
                 }
                 continue;
             };
-            let Some(shown) = shown_in(&one.request).filter(|shown| shown.program.is_none() && answer.status == 200) else {
+            let Some(shown) = shown_in(&one.request).filter(|shown| shown.program.is_none() && answer.status == 200)
+            else {
                 continue;
             };
             let Some(ids) = self
@@ -559,7 +577,10 @@ impl Kept {
                 continue;
             };
             let caller = front::said(answer, "caller");
-            if !caller.as_deref().is_some_and(|caller| ids.iter().any(|id| id.as_str() == caller)) {
+            if !caller
+                .as_deref()
+                .is_some_and(|caller| ids.iter().any(|id| id.as_str() == caller))
+            {
                 return Err(format!(
                     "try {} at node {}'s front told {} they are {caller:?}, where their credential was verified as \
                      {ids:?}",

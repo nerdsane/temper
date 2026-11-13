@@ -106,12 +106,22 @@ impl Draws {
             .answered
             .iter()
             .map(|(kind, answers)| {
-                let answers: Vec<String> = answers.iter().map(|(status, count)| format!("{count}x {status}")).collect();
+                let answers: Vec<String> = answers
+                    .iter()
+                    .map(|(status, count)| format!("{count}x {status}"))
+                    .collect();
                 format!("{kind:?} {}", answers.join(" "))
             })
             .collect();
         let sent: u64 = self.answered.values().flat_map(BTreeMap::values).sum();
-        format!("{sent} sent: {}", if each.is_empty() { "none".to_owned() } else { each.join(", ") })
+        format!(
+            "{sent} sent: {}",
+            if each.is_empty() {
+                "none".to_owned()
+            } else {
+                each.join(", ")
+            }
+        )
     }
 
     /// One more request across of this kind, answered so.
@@ -128,7 +138,11 @@ pub fn now_and_then(run: &mut Run, request: &Request) -> Result<(), Failure> {
         return Ok(());
     }
     let kind = KINDS[run.across.draw.choose(KINDS.len())];
-    let node = run.swarm.nodes.get(run.across.draw.choose(run.swarm.nodes.len().max(1))).copied();
+    let node = run
+        .swarm
+        .nodes
+        .get(run.across.draw.choose(run.swarm.nodes.len().max(1)))
+        .copied();
     let first = node.map_or(To::Any, To::Prefer);
     let other = run.across.draw.choose(run.made.len().max(1));
     run.across.asked = run.across.asked.saturating_add(1);
@@ -137,7 +151,9 @@ pub fn now_and_then(run: &mut Run, request: &Request) -> Result<(), Failure> {
         return Ok(());
     };
     // Another made tenant than the move's own, if there is one.
-    let other = (other != own).then_some(other).or_else(|| (0..run.made.len()).find(|at| *at != own));
+    let other = (other != own)
+        .then_some(other)
+        .or_else(|| (0..run.made.len()).find(|at| *at != own));
     if kind == Across::BindingAnothersIssuer {
         return bind_anothers(run, (first, &key), own, other);
     }
@@ -168,7 +184,9 @@ pub fn now_and_then(run: &mut Run, request: &Request) -> Result<(), Failure> {
             // Another person than the one who asks: person 0, the apps' maker, by the id the front told them, if the one
             // who asks is someone else; or else another tenant's.
             let theirs = if person == 0 {
-                other.and_then(|at| run.made.get(at)).and_then(|made| made.person.clone())
+                other
+                    .and_then(|at| run.made.get(at))
+                    .and_then(|made| made.person.clone())
             } else {
                 made.person.clone()
             };
@@ -233,7 +251,9 @@ fn made_of(run: &Run, actor: &str) -> Option<(usize, String)> {
     let hex = |id: &str| u128::from_str_radix(id, 16).ok();
     run.made.iter().enumerate().find_map(|(at, made): (usize, &Made)| {
         let (_, id) = made.apps.iter().find(|(_, id)| {
-            let place = hex(&made.tenant).zip(hex(id)).map(|(tenant, app)| apps::Place { tenant, app });
+            let place = hex(&made.tenant)
+                .zip(hex(id))
+                .map(|(tenant, app)| apps::Place { tenant, app });
             place.is_some_and(|place| actor.starts_with(&place.actor("")))
         })?;
         Some((at, id.clone()))

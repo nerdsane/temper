@@ -147,12 +147,17 @@ impl ActsInItsTenant {
             kept.open.insert(at);
         }
         kept.tries_read = tried.len();
-        kept.each_ask(seen.heard(), seen.asking(), tried).map_err(|what| self.broken(what))?;
+        kept.each_ask(seen.heard(), seen.asking(), tried)
+            .map_err(|what| self.broken(what))?;
         let ended: Vec<usize> = kept
             .open
             .iter()
             .copied()
-            .filter(|at| tried.get(*at).is_some_and(|one| one.answer.is_some() || one.ended_ms.is_some()))
+            .filter(|at| {
+                tried
+                    .get(*at)
+                    .is_some_and(|one| one.answer.is_some() || one.ended_ms.is_some())
+            })
             .collect();
         let mut to_judge: Vec<usize> = std::mem::take(&mut kept.unresolved).into_iter().collect();
         for at in ended {
@@ -263,9 +268,10 @@ impl Kept {
             if done || of_an_app.is_some() {
                 return Err(said(format!(
                     "it names {named}, another tenant than its pair's {tenant:x}, and was {} and asked {}",
-                    one.answer
-                        .as_ref()
-                        .map_or_else(|| "answered nothing".to_owned(), |answer| format!("answered {}", answer.status)),
+                    one.answer.as_ref().map_or_else(
+                        || "answered nothing".to_owned(),
+                        |answer| format!("answered {}", answer.status)
+                    ),
                     of_an_app.map_or("no actor of an app", String::as_str)
                 )));
             }
@@ -331,7 +337,11 @@ fn resolved(heard: &Heard) -> Option<((String, String), Whose)> {
     let PlatformReply::Found { fact, .. } = PlatformReply::from_bytes(reply).ok()? else {
         return None;
     };
-    let at = |word: &str| fact.iter().find(|(name, _)| name.as_str() == word).map(|(_, value)| value);
+    let at = |word: &str| {
+        fact.iter()
+            .find(|(name, _)| name.as_str() == word)
+            .map(|(_, value)| value)
+    };
     if at(field::KEYS).is_some() {
         return Some((pair, Whose::Platform));
     }
