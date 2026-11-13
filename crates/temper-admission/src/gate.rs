@@ -106,14 +106,14 @@ fn last_step(app: &App, bundle: &[u8], seeds: Option<&SeedTools>) -> LastStep {
         Err(why) => {
             return LastStep {
                 refused: Some(why.to_string()),
-                ..LastStep::not_run()
+                ..LastStep::default()
             };
         }
     };
     let Some(seeds) = seeds else {
         return LastStep {
             bounds,
-            ..LastStep::not_run()
+            ..LastStep::default()
         };
     };
     // A module's run on the simulator needs its answers, which the seed program does not get yet, so a bundle with
@@ -122,7 +122,7 @@ fn last_step(app: &App, bundle: &[u8], seeds: Option<&SeedTools>) -> LastStep {
         bounds.push(SEEDS_NOT_RUN_ON_MODULES.to_string());
         return LastStep {
             bounds,
-            ..LastStep::not_run()
+            ..LastStep::default()
         };
     }
     match seeds_of(app, bundle, seeds) {

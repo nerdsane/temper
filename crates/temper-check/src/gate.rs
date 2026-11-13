@@ -239,20 +239,10 @@ pub struct LastStep {
     pub whole: bool,
 }
 
-impl LastStep {
-    pub fn not_run() -> Self {
-        Self::default()
-    }
-}
-
-fn all_but(steps: Vec<String>, gone: &str) -> Vec<String> {
-    steps.into_iter().filter(|step| step != gone).collect()
-}
-
 fn after_the_last(mut judged: Judged, last: LastStep) -> Judged {
     judged.bounds.extend(last.bounds);
     if last.refused.is_some() || last.whole {
-        judged.steps_not_run = all_but(judged.steps_not_run, VACUITY);
+        judged.steps_not_run.retain(|step| step != VACUITY);
     }
     if let Some(why) = last.refused {
         judged.refused_at = Some(format!("{VACUITY}: {why}"));
@@ -996,7 +986,7 @@ pub fn verdict_on(bundle: &[u8], pinned_tools: Vec<PinnedTool>) -> VerdictRecord
     let judged = judge(
         bundle,
         |_| Judged::stopped_at(RULE_VERDICTS, NO_SOLVER.to_string()),
-        |_| LastStep::not_run(),
+        |_| LastStep::default(),
     );
     verdict_record_of(bundle, judged, pinned_tools)
 }
@@ -1133,7 +1123,7 @@ pub fn verdict_with_modules(bundle: &[u8], pinned_tools: Vec<PinnedTool>, steps:
         bundle,
         |_| Judged::stopped_at(RULE_VERDICTS, NO_SOLVER.to_string()),
         steps,
-        |_| LastStep::not_run(),
+        |_| LastStep::default(),
     );
     verdict_record_of(bundle, judged, pinned_tools)
 }
