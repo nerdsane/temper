@@ -1,12 +1,13 @@
 // A chime, one move of which asks for a later move of its own, and that move, which only an intent makes, arms a timer
 // whose fire strikes the chime: so a timer's arming is an intent's commit. Admission takes it past the vacuity checks,
 // and the seed program holds each fire to what its arming commit moved, an intent's commit among them. For
-// checks/85-vacuity-and-seeds. It says nothing of any chime.
+// checks/85-vacuity-and-seeds. A pull leaves the chime pulled, which nothing but its wind moves on from, so its wind is
+// never refused, and the spring's fire finds it wound. It says nothing of any chime.
 module chime_record {
   import temper.* from "./temper"
 
   type ChimeId = Id
-  type ChimeStatus = Still | Wound | Struck
+  type ChimeStatus = Still | Pulled | Wound | Struck
   type Row = { status: ChimeStatus, pulls: int, strikes: int }
   type Msg = NoMsgs
   type Ask = NoAsks
@@ -15,7 +16,7 @@ module chime_record {
   pure val moves: List[MoveDecl[ChimeStatus]] = [
     { name: "hang", from: FirstMove },
     { name: "pull", from: Statuses([Still, Struck]) },
-    { name: "wind", from: Statuses([Still, Struck]) },
+    { name: "wind", from: Statuses([Pulled]) },
     { name: "strike", from: Statuses([Wound]) },
   ]
   pure val timers: List[TimerDecl] = [
@@ -30,7 +31,7 @@ module chime_record {
   /// What it asks for is a later move of the same chime, which the kernel delivers.
   pure def pull_guard(t: Row, i: NoInput, c: Ctx): bool = true
   pure def pull_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = {
-    next: { ...t, pulls: t.pulls + 1 },
+    next: { ...t, status: Pulled, pulls: t.pulls + 1 },
     follow: [Intent(DoWind(Nothing))],
   }
   /// Only a pull's intent winds a chime, and winding it arms its spring.
