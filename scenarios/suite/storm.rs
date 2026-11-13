@@ -635,7 +635,7 @@ pub struct Run {
     written: Vec<(String, (Place, String, String))>,
     /// Each actor the client heard one of its moves commit on, so a record that is there: what a move but a make is drawn
     /// on.
-    made: BTreeSet<String>,
+    committed_on: BTreeSet<String>,
     /// Each tenant's installed apps, which the storm's callers ask of.
     pub places: Vec<Tenant>,
     /// Where each app a written schedule installs beyond the storm's own was installed, in the first tenant made, by
@@ -791,7 +791,7 @@ impl Run {
             told: vec![],
             asked: 0,
             written: vec![],
-            made: BTreeSet::new(),
+            committed_on: BTreeSet::new(),
             places: vec![],
             more: vec![None; more.len()],
             more_names,
@@ -1535,7 +1535,7 @@ impl Run {
                 || last.is_some_and(|heard| heard.ended.is_none());
             let told_at = front::done(answer).then(|| position_told(answer));
             if committed_at.is_some() {
-                self.made.insert(request.actor.clone());
+                self.committed_on.insert(request.actor.clone());
             }
             if unknown || told_at != committed_at.map(Some) {
                 return Err(self.failed(format!(
@@ -2269,7 +2269,7 @@ impl Run {
     fn made_records(&self, place: Place, set: &str) -> Vec<String> {
         let mut ids: Vec<String> = vec![];
         for (actor, (at, of, id)) in &self.written {
-            if *at == place && of == set && self.made.contains(actor) && !ids.contains(id) {
+            if *at == place && of == set && self.committed_on.contains(actor) && !ids.contains(id) {
                 ids.push(id.clone());
             }
         }
