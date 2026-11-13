@@ -783,12 +783,7 @@ fn keep_effects(known: &mut BTreeMap<String, Effect>, folded: &Folded, clause: C
 /// holder after that look, and its asking commit no later than the first look that saw it, so one that earlier look
 /// already puts past the bound is past it. A start first shown on another node, or once its holder changed, is judged
 /// by its attempt as heard alone.
-fn judge_starts(
-    so_far: &mut HeardSoFar,
-    (node, actor): (u64, &str),
-    folded: &Folded,
-    now: u64,
-) -> Result<(), String> {
+fn judge_starts(so_far: &mut HeardSoFar, (node, actor): (u64, &str), folded: &Folded, now: u64) -> Result<(), String> {
     let started: BTreeMap<String, u32> = folded
         .journaled
         .iter()
@@ -917,8 +912,7 @@ impl Invariant for EffectsRunAfterTheCommit {
             if let Some(node) = log.node
                 && holders.contains(&(node, log.actor.clone()))
             {
-                judge_starts(&mut so_far, (node, &log.actor), &folded, now)
-                    .map_err(|what| broken(name, what))?;
+                judge_starts(&mut so_far, (node, &log.actor), &folded, now).map_err(|what| broken(name, what))?;
             }
         }
         so_far.counts.effects = so_far.effects.len();
