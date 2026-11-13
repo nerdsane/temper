@@ -273,7 +273,8 @@ impl Front {
                 actor: &ask.actor,
                 body: &ask.body,
             };
-            client::send_now(sim, judge, ask.node, sent)?;
+            let call = client::send_now(sim, judge, ask.node, sent)?;
+            judge.sent_as(call);
         }
     }
 

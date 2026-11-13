@@ -2479,8 +2479,9 @@ impl<M: MakesMachine> Sim<M> {
 
     /// Send a message now, from this node. A node that has stalled takes it once it runs again, as a stalled process's
     /// listener does, and the seed's schedule goes on meanwhile. A node lost for good has no callers left, so they call
-    /// from the first node up.
-    pub fn send(&mut self, from: u64, actor: &str, body: &[u8], scenario: &mut impl Scenario) -> Result<(), Failure> {
+    /// from the first node up. Says the call's id, which its end carries (`Event::Answered`'s `call`), so its caller
+    /// knows its own end from another caller's of the same bytes.
+    pub fn send(&mut self, from: u64, actor: &str, body: &[u8], scenario: &mut impl Scenario) -> Result<u64, Failure> {
         let up = self.up().first().copied();
         let from = up.filter(|_| self.gone.contains(&from)).unwrap_or(from);
         self.until_it_runs(from, scenario)?;
@@ -2498,14 +2499,15 @@ impl<M: MakesMachine> Sim<M> {
     }
 
     /// What a node's shell hands its actor once it has done what it does before a request: the request, sent as the
-    /// node's door sends it to the actor. A node whose life ended meanwhile has no connection left to answer on.
+    /// node's door sends it to the actor. A node whose life ended meanwhile has no connection left to answer on. Says
+    /// the call's id.
     fn handed_to_the_actor(
         &mut self,
         from: u64,
         actor: &str,
         body: &[u8],
         scenario: &mut impl Scenario,
-    ) -> Result<(), Failure> {
+    ) -> Result<u64, Failure> {
         self.until_it_runs(from, scenario)?;
         if !self.cluster.booted(from) {
             return self.refused(from, actor, body, scenario);
@@ -2514,8 +2516,9 @@ impl<M: MakesMachine> Sim<M> {
             actor: actor.to_owned(),
             body: body.to_vec(),
         };
-        let step = self.send_step(from, self.next_call + 1, request);
-        self.take(step, scenario)
+        let call = self.next_call + 1;
+        let step = self.send_step(from, call, request);
+        self.take(step, scenario).map(|()| call)
     }
 
     /// What a node's shell asks before it answers a request, as serve's does (`temper_host::grants::NodeGrants::before_a_request`,
@@ -2601,16 +2604,18 @@ impl<M: MakesMachine> Sim<M> {
     }
     /// What a caller whose request its node's listener held, and did not hand on, hears: what a caller of a node that
     /// died hears, if its node's life ended (`None`), or that it never ran, as a real listener's caller hears
-    /// `temper_api::http::not_ready` at its deadline, and may ask again.
+    /// `temper_api::http::not_ready` at its deadline, and may ask again. Says the call's id.
     fn told_while_held(
         &mut self,
         node: u64,
         (actor, body): (&str, &[u8]),
         held: Option<Held>,
         scenario: &mut impl Scenario,
-    ) -> Result<(), Failure> {
+    ) -> Result<u64, Failure> {
         self.next_call += 1;
-        self.told_while_held_as(self.next_call, node, (actor, body), held, scenario)
+        let call = self.next_call;
+        self.told_while_held_as(call, node, (actor, body), held, scenario)
+            .map(|()| call)
     }
     /// The same, for a request that took its client ID as it was drawn.
     fn told_while_held_as(
@@ -2639,13 +2644,14 @@ impl<M: MakesMachine> Sim<M> {
         said.map_err(|message| self.failure(message))
     }
 
-    /// A caller of a node that is down hears what a connection refused says. Nothing ran.
-    fn refused(&mut self, from: u64, actor: &str, body: &[u8], scenario: &mut impl Scenario) -> Result<(), Failure> {
+    /// A caller of a node that is down hears what a connection refused says. Nothing ran. Says the call's id.
+    fn refused(&mut self, from: u64, actor: &str, body: &[u8], scenario: &mut impl Scenario) -> Result<u64, Failure> {
         self.next_call += 1;
+        let call = self.next_call;
         let told = SendError::NeverRan(NeverRan::NoConnection);
         let event = Event::NotAnswered {
             node: from,
-            call: self.next_call,
+            call,
             actor: actor.to_owned(),
             body: body.to_vec(),
             may_have_run: false,
@@ -2654,7 +2660,7 @@ impl<M: MakesMachine> Sim<M> {
         };
         self.trace.absorb(&event);
         let said = scenario.heard(&event, &self.world());
-        said.map_err(|message| self.failure(message))
+        said.map_err(|message| self.failure(message)).map(|()| call)
     }
 
     /// A caller's request as a node's door takes it, through what a real node's door runs: `temperd_storage::names::Listing`
@@ -2663,9 +2669,10 @@ impl<M: MakesMachine> Sim<M> {
     /// this life of the node has seen a file of (`door_has_files`). A caller of a node that is down hears what a
     /// connection refused says, and so does one whose node died with its listing out.
     ///
-    /// Says whose door took the call. That is the node asked, unless it is lost for good and a node is up: then the
-    /// first node up takes it, as a caller whose node's machine is gone asks another, and what the caller hears is that
-    /// node's door's.
+    /// The node asked takes the call, unless it is lost for good and a node is up: then the first node up takes it, as
+    /// a caller whose node's machine is gone asks another, and what the caller hears is that node's door's. Says the
+    /// call's id, which its end carries (`Event::Answered`'s `call`), so its caller knows its own end from another
+    /// caller's of the same bytes.
     pub fn call(&mut self, from: u64, actor: &str, body: &[u8], scenario: &mut impl Scenario) -> Result<u64, Failure> {
         let up = self.up().first().copied();
         let lost = self.gone.contains(&from) || self.options.stay_dead.contains(&from);
@@ -2674,10 +2681,10 @@ impl<M: MakesMachine> Sim<M> {
         if self.cluster.booted(from) {
             let held = self.held_at_its_node(from, scenario)?;
             if held != Some(Held::Goes) {
-                return self.told_while_held(from, (actor, body), held, scenario).map(|()| from);
+                return self.told_while_held(from, (actor, body), held, scenario);
             }
             if !self.asks_before_a_request(from, actor, scenario)? {
-                return self.told_while_held(from, (actor, body), None, scenario).map(|()| from);
+                return self.told_while_held(from, (actor, body), None, scenario);
             }
         }
         let name = runtime_name(actor);
@@ -2693,7 +2700,7 @@ impl<M: MakesMachine> Sim<M> {
                 let given = self.cluster.given_of(from);
                 match at_the_door::<M>(given.as_ref(), mint_running(&name), (has_files, on_board), body, now_ms) {
                     AtTheDoor::ToTheActor => {
-                        return self.handed_to_the_actor(from, actor, body, scenario).map(|()| from);
+                        return self.handed_to_the_actor(from, actor, body, scenario);
                     }
                     AtTheDoor::Answered(reply) => Ok(reply),
                     AtTheDoor::ListingFailed => Err(SendError::NeverRan(NeverRan::NoConnection)),
@@ -2725,7 +2732,7 @@ impl<M: MakesMachine> Sim<M> {
         self.trace.absorb(&event);
         let said = scenario.heard(&event, &self.world());
         said.map_err(|message| self.failure(message))?;
-        Ok(from)
+        Ok(call)
     }
 
     /// What this node's door finds of this actor's files, by `Node::has_files`'s rule: files, with no listing, if this
