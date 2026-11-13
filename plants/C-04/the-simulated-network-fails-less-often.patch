@@ -1,4 +1,5 @@
 check: 46-dst-numbers-pinned
+line: FAULT_ODDS is 960 and its pin says 96
 why: C-04: the simulated network fails ten times less often, a fault rate lowered with no decision row, so seeds that met its faults pass without them.
 
 diff --git a/crates/temper-sim/src/outside.rs b/crates/temper-sim/src/outside.rs

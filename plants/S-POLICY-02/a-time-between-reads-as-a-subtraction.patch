@@ -1,4 +1,5 @@
 check: 49-policy-typed
+line: policy-typed fixtures: the form a time between, the earlier first does not hold: Refuse
 why: S-POLICY-02: a time between two times is Cedar's subtraction, so between(this.created, now) is the time since in a guard and that time below zero in a statement: a permit on it never holds, and a forbid on it never fires. As before finding 33.
 
 diff --git a/crates/temper-step/src/interpret/cedar_form.rs b/crates/temper-step/src/interpret/cedar_form.rs

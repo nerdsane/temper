@@ -105,9 +105,19 @@ echo "exit ${PIPESTATUS[0]}"
 hash=$(sed -n 's/^admission: admitted \([0-9a-f]*\):.*/\1/p' "$base/out/admission")
 [ -n "$hash" ] || exit 1
 
-# ---- no restart: the same running node takes the app's deploy, and its answer says when it has it ----
+# ---- no restart: the same running node takes the app's deploy. A deploy answers at once (decision 191 (o)), so its
+# caller sends it again under the same key, which is answered from the first, until it hears the node has it. A caller
+# that may read its app's status waits on that instead (checks/44-serve-status) ----
 call ann POST "$record/App.write" "$(body '{"says":"before any bundle"}')"
 call ann POST "/apps/$app/bundles" "$spec"
+for _ in $(seq 1 40); do
+    grep -q '"nodes_confirmed":true' "$base/out/said" && break
+    sleep 0.25
+    printf 'header = "Authorization: Bearer %s"\n' "$(cat "$keys/ann.token")" >"$keys/curl.conf"
+    code=$(curl -sS --max-time 120 --config "$keys/curl.conf" -o "$base/out/said" -w '%{http_code}' -X POST \
+        -H "Idempotency-Key: first-run-$n" --data-binary "@$spec" "$url/apps/$app/bundles")
+    echo "again, under the same key: $code $(cat "$base/out/said")"
+done
 # The platform gives the app's maker its `owner` role, as UniKon's control plane gives each installer, through the
 # platform's grant route, which the library's built-in statements permit (S-POLICY-09, decision 192 (d)).
 call platform POST "/tenants/$tenant/apps/$app/grants" "$(body "{\"issuer\":\"$site\",\"subject\":\"subject-ann\",\"role\":\"owner\"}")"

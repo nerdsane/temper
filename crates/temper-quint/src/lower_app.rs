@@ -2030,7 +2030,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                 let taken = match self.reading_own_id(|reading| value_of_field(reading, "input")) {
                     Ok(input) => {
                         let span = self.literal_field(module, payload, "input")?.span;
-                        let taken = self.input_as_its_contract_takes(module, &named, input.expr, span)?;
+                        let taken =
+                            self.input_as_its_contract_takes(module, &named, input.expr, span, below.child())?;
                         Ok(taken)
                     }
                     Err(refused) => Err(refused),
@@ -2313,14 +2314,21 @@ impl<'p, 'a> Reading<'p, 'a> {
     /// names, where that payload is the contract's input type, since the variant only says which ask it is. Any other
     /// input is refused, as no call of it could be given its declared input. A module no contract declares is the
     /// loader's to refuse.
-    fn input_as_its_contract_takes(&self, module: usize, named: &Name, input: Ir, span: Span) -> Result<Ir, Refusal> {
+    fn input_as_its_contract_takes(
+        &self,
+        module: usize,
+        named: &Name,
+        input: Ir,
+        span: Span,
+        depth: DepthLeft,
+    ) -> Result<Ir, Refusal> {
         let Some(wanted) = self.module_inputs.get(named) else {
             return Ok(input);
         };
         let Some(indexed) = self.program().module(module) else {
             return Ok(input);
         };
-        let ask = self.named_alias(module, indexed, "Ask", span)?;
+        let ask = self.named_alias(module, indexed, "Ask", span, depth)?;
         if ask == *wanted {
             return Ok(input);
         }
@@ -2348,7 +2356,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             let ExprKind::List(items) = &field.value.kind else {
                 return self.not_literal(module, field.value.span, "paths");
             };
-            let mut candidates = Vec::with_capacity(items.len());
+            let mut candidates = Vec::new();
             for item in items {
                 match text_of(item) {
                     Some(text) => candidates.push(self.move_named(module, text, item.span)?),
@@ -2834,7 +2842,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 let personal = self.literal_field(index, input, "personal")?;
                 let personal = self.literal_names(index, personal)?;
                 let shape = self.literal_text(index, input, "shape")?;
-                let lowered = self.named_alias(index, module, shape, input.span)?;
+                let lowered = self.named_alias(index, module, shape, input.span, DepthLeft::of(RECURSION))?;
                 let IrType::Record(fields) = lowered else {
                     return self
                         .lowering
@@ -2863,11 +2871,18 @@ impl<'p, 'a> Reading<'p, 'a> {
         Ok(made)
     }
 
-    fn named_alias(&self, index: usize, module: &Indexed<'a>, shape: &str, span: Span) -> Result<IrType, Refusal> {
+    fn named_alias(
+        &self,
+        index: usize,
+        module: &Indexed<'a>,
+        shape: &str,
+        span: Span,
+        depth: DepthLeft,
+    ) -> Result<IrType, Refusal> {
         let Some((name, declared)) = module.types.get_key_value(shape) else {
             return self.lowering.refuse_named(index, span, Reason::UnknownType, shape);
         };
-        self.declared_ir_type((index, span), index, name, *declared, &[], DepthLeft::of(RECURSION))
+        self.declared_ir_type((index, span), index, name, *declared, &[], depth)
     }
 
     fn read_doors(&mut self, index: usize) -> Result<Vec<Door>, Refusal> {
@@ -3120,8 +3135,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                 name: self.literal_name(index, item, "name")?,
                 source_hash,
                 form,
-                input: self.named_alias(index, module, input, item.span)?,
-                answer: self.named_alias(index, module, answer, item.span)?,
+                input: self.named_alias(index, module, input, item.span, DepthLeft::of(RECURSION))?,
+                answer: self.named_alias(index, module, answer, item.span, DepthLeft::of(RECURSION))?,
                 constraints: kept,
             });
         }

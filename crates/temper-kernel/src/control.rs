@@ -144,6 +144,10 @@ pub enum ControlRequest {
     },
     /// What the pointer names now.
     Pointer,
+    /// What the node holding this control actor has adopted of the app's pointer, as its board holds it: the pointer it
+    /// adopted, or none deployed (position zero) if it has adopted none. Like every request of a control actor, it tells
+    /// that node of a position it has not adopted, so it adopts it on a later turn.
+    Adopted,
     /// Each grant this log holds, for a node to decide under (S-POLICY-04) and for who reads an app's whole sheet
     /// (S-POLICY-08). It writes nothing.
     Grants,
@@ -224,6 +228,7 @@ impl ControlRequest {
         matches!(
             self,
             Self::Pointer
+                | Self::Adopted
                 | Self::Grants
                 | Self::AdmissionOf { .. }
                 | Self::AnswerOf { .. }
@@ -265,6 +270,7 @@ impl ControlRequest {
             Self::EndAdmission { .. }
             | Self::AskDecision { .. }
             | Self::Pointer
+            | Self::Adopted
             | Self::Grants
             | Self::AdmissionOf { .. }
             | Self::AnswerOf { .. }
@@ -324,6 +330,7 @@ impl ControlRequest {
                 write_u64(*deploy, &mut out);
             }
             Self::Pointer => out.push(b'n'),
+            Self::Adopted => out.push(b'b'),
             Self::Grants => out.push(b'h'),
             Self::RecordMaker { maker, principal, key } => {
                 out.push(b'o');
@@ -423,6 +430,7 @@ impl ControlRequest {
                 deploy: reader.number()?,
             },
             b'n' => Self::Pointer,
+            b'b' => Self::Adopted,
             b'h' => Self::Grants,
             b'o' => Self::RecordMaker {
                 maker: user(&mut reader)?,
@@ -1725,53 +1733,35 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
             .collect())
     }
 
-    /// A caller the policy of the version the pointer names permits gives this grant (S-POLICY-03, S-POLICY-09).
-    fn give(
+    /// A caller the policy of the version the pointer names permits gives this grant, or takes it away, as `change`
+    /// says (S-POLICY-03, S-POLICY-09).
+    fn change_grant(
         &self,
         position: u64,
-        grant: &GrantAsked,
+        (grant, change): (&GrantAsked, AppChange),
         principal: &Principal,
         key: &str,
         txn: &mut impl Txn,
     ) -> Result<ControlReply, MachineError> {
+        let takes = change == AppChange::TakeGrant;
         let refused = |reason| Ok(ControlReply::Refused { reason });
-        let Some(row) = grant_row(position, grant, false) else {
+        let Some(row) = grant_row(position, grant, takes) else {
             return refused(ControlRefusal::BadGrant);
         };
-        let request = Self::asked(name(GIVE)?, Self::grant_params(&row)?, principal, key)?;
+        let moved = name(if takes { TAKE } else { GIVE })?;
+        let request = Self::asked(moved, Self::grant_params(&row)?, principal, key)?;
         if let Some(known) = self.known_key(&request)? {
             return Ok(known);
         }
-        if let Err(reason) = self.may_change(AppChange::GiveGrant, principal, &self.decided_at(txn)) {
+        if let Err(reason) = self.may_change(change, principal, &self.decided_at(txn)) {
             return refused(reason);
         }
-        if let Some(reason) = self.refuses_giving(grant) {
-            return refused(reason);
-        }
-        self.grant_move(position, &request, row, txn)
-    }
-
-    /// A caller the policy permits takes this grant away (S-POLICY-03, S-POLICY-09).
-    fn take(
-        &self,
-        position: u64,
-        grant: &GrantAsked,
-        principal: &Principal,
-        key: &str,
-        txn: &mut impl Txn,
-    ) -> Result<ControlReply, MachineError> {
-        let refused = |reason| Ok(ControlReply::Refused { reason });
-        let Some(row) = grant_row(position, grant, true) else {
-            return refused(ControlRefusal::BadGrant);
+        let refuses = if takes {
+            self.refuses_taking(grant)
+        } else {
+            self.refuses_giving(grant)
         };
-        let request = Self::asked(name(TAKE)?, Self::grant_params(&row)?, principal, key)?;
-        if let Some(known) = self.known_key(&request)? {
-            return Ok(known);
-        }
-        if let Err(reason) = self.may_change(AppChange::TakeGrant, principal, &self.decided_at(txn)) {
-            return refused(reason);
-        }
-        if let Some(reason) = self.refuses_taking(grant) {
+        if let Some(reason) = refuses {
             return refused(reason);
         }
         self.grant_move(position, &request, row, txn)
@@ -1934,20 +1924,25 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
             ControlRequest::RecordMaker { maker, principal, .. } => {
                 self.record_maker(position, maker, principal, key, txn)
             }
-            ControlRequest::Give { grant, principal, .. } => self.give(position, grant, principal, key, txn),
+            ControlRequest::Give { grant, principal, .. } => {
+                self.change_grant(position, (grant, AppChange::GiveGrant), principal, key, txn)
+            }
             ControlRequest::Change {
                 change,
                 principal,
                 user,
                 ..
             } => self.change(position, (*change, user.as_ref()), principal, key, txn),
-            ControlRequest::Take { grant, principal, .. } => self.take(position, grant, principal, key, txn),
+            ControlRequest::Take { grant, principal, .. } => {
+                self.change_grant(position, (grant, AppChange::TakeGrant), principal, key, txn)
+            }
             ControlRequest::AskDecision {
                 asked,
                 record,
                 principal,
             } => self.ask_decision(position, asked, record, principal, txn),
             ControlRequest::Pointer
+            | ControlRequest::Adopted
             | ControlRequest::Grants
             | ControlRequest::AdmissionOf { .. }
             | ControlRequest::AnswerOf { .. }
@@ -1971,6 +1966,7 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
             ),
             ControlRequest::AnswerOf { deploy } => Ok(self.answer_of(*deploy, txn)),
             ControlRequest::Pointer => Ok(self.pointer(txn)),
+            ControlRequest::Adopted => Ok(adopted_here(txn)),
             ControlRequest::Grants => Ok(ControlReply::Grants {
                 position: self.log.next_position,
                 grants: Held::of(&self.log.commits).live(),
@@ -2041,6 +2037,21 @@ fn adopted_position(txn: &impl OnNode) -> Option<u64> {
         return None;
     };
     Some(position)
+}
+
+/// What this node has adopted of its app's pointer, as the reply that named it, or none deployed if it has adopted none.
+fn adopted_here(txn: &impl OnNode) -> ControlReply {
+    let row = txn.on_node(NodeRow::Pointer);
+    match row.as_deref().map(serving_of_row) {
+        Some(Ok(serving)) => ControlReply::Pointer {
+            bundle: serving.bundle,
+            position: serving.control_position,
+        },
+        Some(Err(_)) | None => ControlReply::Pointer {
+            bundle: String::new(),
+            position: 0,
+        },
+    }
 }
 
 /// What a row of a node's board says the pointer names, as the reply that named it.
