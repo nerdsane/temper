@@ -97,7 +97,10 @@ impl SeedAnswer {
     pub fn encoded(&self) -> Option<String> {
         let depth = || DepthLeft::of(RECURSION);
         let mut out = Vec::new();
-        let counts = |of: fn(&SeedRun) -> u64| self.runs.iter().map(of).collect::<Vec<u64>>();
+        let seeds: Vec<u64> = self.runs.iter().map(|run| run.seed).collect();
+        let commits: Vec<u64> = self.runs.iter().map(|run| run.commits).collect();
+        let calls: Vec<u64> = self.runs.iter().map(|run| run.module_calls).collect();
+        let takeovers: Vec<u64> = self.runs.iter().map(|run| run.takeovers).collect();
         let traces: Vec<Text> = self.runs.iter().map(|run| Text::from(run.trace.as_str())).collect();
         let (failed_at, failed_why): (Vec<Option<u64>>, Vec<Option<Text>>) = self
             .runs
@@ -112,11 +115,11 @@ impl SeedAnswer {
         let kinds: Vec<Text> = self.landed.iter().map(|(kind, _)| Text::from(kind.as_str())).collect();
         let times: Vec<u64> = self.landed.iter().map(|(_, times)| *times).collect();
         Text::from(self.bundle.as_str()).encode(&mut out, depth()).ok()?;
-        counts(|run| run.seed).encode(&mut out, depth()).ok()?;
+        seeds.encode(&mut out, depth()).ok()?;
         traces.encode(&mut out, depth()).ok()?;
-        counts(|run| run.commits).encode(&mut out, depth()).ok()?;
-        counts(|run| run.module_calls).encode(&mut out, depth()).ok()?;
-        counts(|run| run.takeovers).encode(&mut out, depth()).ok()?;
+        commits.encode(&mut out, depth()).ok()?;
+        calls.encode(&mut out, depth()).ok()?;
+        takeovers.encode(&mut out, depth()).ok()?;
         failed_at.encode(&mut out, depth()).ok()?;
         failed_why.encode(&mut out, depth()).ok()?;
         kinds.encode(&mut out, depth()).ok()?;
