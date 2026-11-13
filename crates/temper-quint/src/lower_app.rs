@@ -1995,7 +1995,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 } else {
                     let own = self.reading_own_id(|reading| value_of_field(reading, "id"))?;
                     if !matches!(own.expr, Ir::OwnId) {
-                        return self.refuse(module, given.span, Reason::MadeIdNotOwnOrMinted);
+                        return self.lowering.refuse(module, given.span, Reason::MadeIdNotOwnOrMinted);
                     }
                     Some(own.expr)
                 };
