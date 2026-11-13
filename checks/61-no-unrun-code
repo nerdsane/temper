@@ -141,7 +141,9 @@ while read -r name; do
 done <"$work/scenarios" | longest_first run | awk '{ print NR, $0 }' >"$work/runs"
 # A run's profile is merged as it ends into one of its own that holds only what ran, which is all the merge below reads of
 # it, so the disk holds that and not each run's whole set of counters. One that doesn't merge is left for the merge
-# below, which says so. A run starts in the foreground, as from xargs before, and says its own number before it starts.
+# below, which says so. It is moved to a name of its own first, and read under the lock the profile runtime takes to
+# write one, so a later process given the same pid writes a file of its own and none into this one. A run starts in
+# the foreground, as from xargs before, and says its own number before it starts.
 cat >"$work/run-one" <<ONE
 #!/usr/bin/env bash
 [ "\$1" != "$(wc -l <"$work/runs")" ] || : >"$work/runs-started"
@@ -152,8 +154,10 @@ run="\$(cat "$work/pid-\$\$" 2>/dev/null)"
 rm -f "$work/pid-\$\$"
 for raw in "$work/profiles/\$run-"*.profraw; do
     [ -f "\$raw" ] || continue
+    own="\$(mktemp -p "$work/profiles" run-XXXXXXXX.profraw)" || continue
+    mv -f "\$raw" "\$own" || { rm -f "\$own"; continue; }
     merged="\$(mktemp -p "$work/profiles" run-XXXXXXXX.profdata)" || continue
-    "$tools/llvm-profdata" merge -sparse "\$raw" -o "\$merged" 2>/dev/null && rm -f "\$raw" || rm -f "\$merged"
+    flock "\$own" "$tools/llvm-profdata" merge -sparse "\$own" -o "\$merged" 2>/dev/null && rm -f "\$own" || rm -f "\$merged"
 done
 echo "\$(((\$(date +%s%N) - began) / 1000000)) run \$*" >>"$work/took"
 ONE

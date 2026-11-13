@@ -65,6 +65,9 @@ pub enum SeedStepError {
     },
     /// The app has no canonical bytes to hand the seed program.
     NoCanonicalBytes,
+    /// Admission holds nothing it compiled of a module under the hash the verdict names: the module and that hash, as its
+    /// line names them.
+    ModuleNotHeld(String),
     /// The seed program could not be started, or its output not read: what was being done, and the system's word for
     /// how it failed.
     CouldNotStart { doing: &'static str, kind: String },
@@ -96,11 +99,13 @@ pub enum SeedStepError {
     FaultNotReached { kind: &'static str, fault: &'static str },
     /// The seed program said a seed failed, and its answer names none.
     FailedUnnamed,
+    /// The seed set's runs of an app with modules ran no call of one, so they say nothing of its modules.
+    NoModuleCall,
     /// The seed program's input has no bundle hash on its first line.
     InputNoHash,
     /// The seed program's input has no app after the hash.
     InputNoApp,
-    /// The seed program's input goes on past the hash and the app.
+    /// A line of the seed program's input past the hash and the app is no `module <name> <hash> <hex>` line.
     InputPastTheApp,
     /// The app in the seed program's input is not hex.
     InputAppNotHex,
@@ -129,6 +134,10 @@ impl fmt::Display for SeedStepError {
                 )
             }
             Self::NoCanonicalBytes => out.write_str("the app has no canonical bytes, so no seed could run it"),
+            Self::ModuleNotHeld(module) => write!(
+                out,
+                "admission holds nothing it compiled of module {module} under that hash, so no seed could run it"
+            ),
             Self::CouldNotStart { doing, kind } => write!(out, "the seed program could not run: {doing} ({kind})"),
             Self::EndedOtherwise { code, said } => {
                 write!(out, "the seed program could not run: it ended with {code:?}: {said}")
@@ -156,9 +165,12 @@ impl fmt::Display for SeedStepError {
                 "the seed set's runs reached no {kind}, {fault}, so they say nothing of that fault"
             ),
             Self::FailedUnnamed => out.write_str("the seed program said a seed failed, and its answer names none"),
+            Self::NoModuleCall => {
+                out.write_str("the seed set's runs ran no module call, so they say nothing of its modules")
+            }
             Self::InputNoHash => write!(out, "{NO_INPUT}: no bundle hash"),
             Self::InputNoApp => write!(out, "{NO_INPUT}: no app"),
-            Self::InputPastTheApp => write!(out, "{NO_INPUT}: more than a hash and an app"),
+            Self::InputPastTheApp => write!(out, "{NO_INPUT}: a line past the app is no module line"),
             Self::InputAppNotHex => write!(out, "{NO_INPUT}: the app is not hex"),
             Self::InputApp(why) => write!(out, "{NO_INPUT}: {why:?}"),
         }
