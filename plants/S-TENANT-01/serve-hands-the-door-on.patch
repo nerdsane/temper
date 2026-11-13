@@ -1,4 +1,5 @@
 check: 48-scope
+line: crates/temper-serve/src/bin/temper-serve.rs: mint_running here
 why: S-TENANT-01: decision 99 lets the serving program call the door for each app its operator names, and that is all it gained: the door named as a value, which can be handed anywhere, must still fail.
 
 diff --git a/crates/temper-serve/src/bin/temper-serve.rs b/crates/temper-serve/src/bin/temper-serve.rs

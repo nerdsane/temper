@@ -150,6 +150,9 @@ const FORMAT_ARGUMENTS: [(&str, &str); 9] = [
 const ONLY_THE_FAILURE: [(&str, &str); 2] = [("Result", "map_err"), ("Option", "ok_or_else")];
 const TYPED_FORM_CRATE: &str = "temper_ir";
 const DEPTH: &str = "DepthLeft";
+const BELOW_ON_TEMPER_IR: [&str; 2] = ["Below", "temper_ir::limits::Below"];
+const BELOW_IN_TEMPER_IR: [&str; 2] = ["Below", "limits::Below"];
+const BELOW_BY_PATH: [&str; 1] = ["temper_ir::limits::Below"];
 const WITH_MIR: &str = "tools/temper-v2/src/structure/rustc-with-mir";
 const ONE_UNSAFE_CALL: &str = "one-unsafe-call";
 const UNSAFE_FOUND: &str = "unsafe code: kernel crates forbid it";
@@ -173,6 +176,7 @@ fn main() -> ExitCode {
 }
 
 fn check() -> Result<Vec<String>> {
+    cases()?;
     let workspace = workspace()?;
     let root = &workspace.root;
     let kernel: Vec<&Crate> = workspace.crates.iter().filter(|member| member.is_kernel()).collect();
@@ -213,9 +217,21 @@ fn check() -> Result<Vec<String>> {
     let mut crossing = Crossing::default();
     for (name, mir) in in_dependency_order(&kernel, compile_to_mir(root, &kernel)?) {
         let text = fs::read_to_string(&mir).map_err(|e| format!("{}: {e}", mir.display()))?;
-        let functions = read_functions(root, &text)?;
+        let mut functions = read_functions(Texts::Tree(root), &text)?;
         functions_read += functions.len();
-        let mut found = judge_functions(&name, &functions);
+        if let Some(member) = kernel.iter().find(|member| member.name == name && member.is_core()) {
+            let of_this_crate = sources.iter().filter(|(other, ..)| other.name == name);
+            let files: Vec<(String, Vec<Defined>)> = of_this_crate
+                .map(|(_, file, _, source)| {
+                    let module = file_module(&member.dir, &real_path(&root.join(file)));
+                    (file.clone(), defined(module.as_deref(), source))
+                })
+                .collect();
+            for function in &mut functions {
+                function.proved = proved(function, &files);
+            }
+        }
+        let mut found = judge_functions(&name, &functions, &below_forms(&kernel, &name));
         found.extend(dropped_store_failures(&name, &functions, &mut crossing.store_failures));
         found.extend(text_to_the_store(&name, &functions, &mut crossing));
         broken.extend(found.into_iter().map(|line| format!("{name}: {line}")));
@@ -732,6 +748,8 @@ struct Function {
     indexes: bool,
     shifts: bool,
     bodies: Vec<Body>,
+    proved: Proved,
+    wrapped: BTreeSet<usize>,
 }
 
 #[derive(Default)]
@@ -742,6 +760,24 @@ struct Body {
     types: BTreeMap<usize, String>,
     statements: Vec<Statement>,
     switches: BTreeSet<usize>,
+    blocks: Vec<Block>,
+    reading: usize,
+    selves: Vec<String>,
+    call_of: BTreeMap<usize, usize>,
+}
+
+#[derive(Default)]
+struct Block {
+    statements: Vec<usize>,
+    switch: Option<usize>,
+    next: Vec<(usize, Arm)>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Arm {
+    Any,
+    Value(u128),
+    Otherwise,
 }
 
 struct Statement {
@@ -771,7 +807,13 @@ enum Callee {
     },
 }
 
-fn read_functions(root: &Path, mir: &str) -> Result<Vec<Function>> {
+#[derive(Clone, Copy)]
+enum Texts<'a> {
+    Tree(&'a Path),
+    Case { file: &'a str, text: &'a str },
+}
+
+fn read_functions(root: Texts, mir: &str) -> Result<Vec<Function>> {
     let mut functions: BTreeMap<String, Function> = BTreeMap::new();
     let mut current: Option<String> = None;
     for line in mir.lines() {
@@ -810,21 +852,34 @@ fn read_functions(root: &Path, mir: &str) -> Result<Vec<Function>> {
             if line.starts_with("assert(") && line.contains("attempt to shift") && !amount.starts_with("const ") {
                 function.shifts = true;
             }
-            if let Some(callee) = callee_of(line) {
+            let call_at = callee_of(line).map(|callee| {
                 if matches!(&callee, Callee::Through { trait_name, .. } if trait_name == "Index" || trait_name == "IndexMut")
                 {
                     function.indexes = true;
                 }
                 function.calls.push(callee);
-            }
+                function.calls.len() - 1
+            });
             function.named.extend(named_as_values(line));
             if let Some(body) = function.bodies.last_mut() {
                 function.formats.extend(formatted(line, body));
+                let before = body.statements.len();
                 read_line(body, line);
+                if let Some(at) = call_at.filter(|_| body.statements.len() > before) {
+                    body.call_of.insert(before, at);
+                }
             }
         }
     }
-    Ok(functions.into_values().collect())
+    let mut functions: Vec<Function> = functions.into_values().collect();
+    for function in &mut functions {
+        let wraps = |body: &Body| -> Vec<usize> {
+            let calls = body.call_of.iter().filter(|(statement, _)| calls_what_it_wraps(body, &body.statements[**statement]));
+            calls.map(|(_, at)| *at).collect()
+        };
+        function.wrapped = function.bodies.iter().flat_map(wraps).collect();
+    }
+    Ok(functions)
 }
 
 fn read_signature(parameters: &str, is_closure: bool) -> Body {
@@ -856,8 +911,24 @@ fn closure_type(parameters: &str) -> Option<String> {
 }
 
 fn read_line(body: &mut Body, line: &str) {
+    if let Some(own) = line.strip_prefix("debug self => ") {
+        body.selves.push(own.trim_end_matches(';').to_string());
+        return;
+    }
+    if let Some(number) = block_start(line) {
+        if body.blocks.len() <= number {
+            body.blocks.resize_with(number + 1, Block::default);
+        }
+        body.reading = number;
+        return;
+    }
     if let Some(branch) = line.strip_prefix("switchInt(") {
-        body.switches.extend(locals_in(branch.split(')').next().unwrap_or_default()));
+        let on = locals_in(branch.split(')').next().unwrap_or_default());
+        if let Some(block) = body.blocks.get_mut(body.reading) {
+            block.switch = on.first().copied();
+            block.next = successors(line);
+        }
+        body.switches.extend(on);
         return;
     }
     if let Some(declared) = line.strip_prefix("let ") {
@@ -868,6 +939,10 @@ fn read_line(body: &mut Body, line: &str) {
             body.types.insert(local, kind.trim_end_matches(';').to_string());
         }
         return;
+    }
+    let next = successors(line);
+    if let Some(block) = body.blocks.get_mut(body.reading).filter(|_| !next.is_empty()) {
+        block.next = next;
     }
     let Some((place, value)) = line.split_once(" = ") else {
         return;
@@ -891,6 +966,9 @@ fn read_line(body: &mut Body, line: &str) {
     } else {
         vec![locals_in(value)]
     };
+    if let Some(block) = body.blocks.get_mut(body.reading) {
+        block.statements.push(body.statements.len());
+    }
     body.statements.push(Statement {
         target,
         value: value.to_string(),
@@ -899,6 +977,30 @@ fn read_line(body: &mut Body, line: &str) {
         named,
         reaches: OnceCell::new(),
     });
+}
+
+fn block_start(line: &str) -> Option<usize> {
+    let rest = line.strip_prefix("bb")?;
+    let digits = rest.find(|c: char| !c.is_ascii_digit())?;
+    let after = &rest[digits..];
+    (after == ": {" || after == " (cleanup): {").then(|| rest[..digits].parse().ok()).flatten()
+}
+
+fn successors(line: &str) -> Vec<(usize, Arm)> {
+    let Some((_, after)) = line.rsplit_once(" -> ") else { return Vec::new() };
+    let after = after.trim_end_matches(';');
+    let block = |text: &str| text.strip_prefix("bb")?.parse::<usize>().ok();
+    if let Some(to) = block(after) {
+        return vec![(to, Arm::Any)];
+    }
+    let Some(list) = after.strip_prefix('[').and_then(|list| list.strip_suffix(']')) else { return Vec::new() };
+    let arm = |label: &str| match label {
+        "otherwise" => Some(Arm::Otherwise),
+        "unwind" => None,
+        _ => Some(label.parse().map_or(Arm::Any, Arm::Value)),
+    };
+    let next = list.split(", ").filter_map(|item| item.split_once(": ")).filter_map(|(label, to)| Some((block(to)?, arm(label)?)));
+    next.collect()
 }
 
 fn local_number(word: &str) -> Option<usize> {
@@ -911,7 +1013,7 @@ fn locals_in(text: &str) -> Vec<usize> {
     words.filter_map(local_number).collect()
 }
 
-fn identify(root: &Path, name: &str, parameters: &str) -> Result<Option<Identity>> {
+fn identify(root: Texts, name: &str, parameters: &str) -> Result<Option<Identity>> {
     let Some(start) = name.find("<impl at ") else {
         return Ok(Some(Identity {
             path: split_path(name),
@@ -962,7 +1064,7 @@ fn identify(root: &Path, name: &str, parameters: &str) -> Result<Option<Identity
     }))
 }
 
-fn read_span(root: &Path, span: &str) -> Result<String> {
+fn read_span(texts: Texts, span: &str) -> Result<String> {
     let cannot = || format!("can't read the span {span}");
     let (start, end) = span.rsplit_once(": ").ok_or_else(cannot)?;
     let mut start_parts = start.rsplitn(3, ':');
@@ -972,10 +1074,12 @@ fn read_span(root: &Path, span: &str) -> Result<String> {
     let (end_line, end_column) = end.split_once(':').ok_or_else(cannot)?;
     let end_line: usize = end_line.parse().map_err(|_| cannot())?;
     let end_column: usize = end_column.parse().map_err(|_| cannot())?;
-    if !root.join(file).starts_with(root) {
-        return Ok(String::new());
-    }
-    let text = fs::read_to_string(root.join(file)).map_err(|e| format!("{file}: {e}"))?;
+    let text = match texts {
+        Texts::Tree(root) if !root.join(file).starts_with(root) => return Ok(String::new()),
+        Texts::Tree(root) => fs::read_to_string(root.join(file)).map_err(|e| format!("{file}: {e}"))?,
+        Texts::Case { file: own, text } if own == file => text.to_string(),
+        Texts::Case { .. } => return Ok(String::new()),
+    };
     let mut found = String::new();
     for (index, line) in text.lines().enumerate() {
         let number = index + 1;
@@ -1260,13 +1364,17 @@ fn is_plain_text_by_count(krate: &str, function: &Function, call: &Callee) -> bo
         .any(|row| row.0 == krate && row.1 == owner && row.2 == type_text.trim_start_matches('&').trim())
 }
 
-fn judge_functions(krate: &str, functions: &[Function]) -> Vec<String> {
+fn judge_functions(krate: &str, functions: &[Function], below: &[&str]) -> Vec<String> {
     let edges: Vec<Vec<usize>> = functions
         .iter()
         .map(|function| {
-            let reached = function.calls.iter().chain(&function.named);
-            let reached = reached.filter(|call| !is_plain_text_by_count(krate, function, call));
-            let called = reached.flat_map(|call| targets(functions, call));
+            let calls = function.calls.iter().enumerate().map(|(at, call)| (function.wrapped.contains(&at), call));
+            let reached = calls.chain(function.named.iter().map(|call| (false, call)));
+            let reached = reached.filter(|(_, call)| !is_plain_text_by_count(krate, function, call));
+            let called = reached.flat_map(|(wraps, call)| {
+                let targets = targets(functions, call).into_iter();
+                targets.filter(move |target| !(wraps && reaches_what_it_wraps(function, call, &functions[*target])))
+            });
             let formatted = function.formats.iter();
             let formatted = formatted.flat_map(|(trait_name, kind)| format_targets(functions, trait_name, kind));
             called.chain(formatted).collect()
@@ -1286,8 +1394,10 @@ fn judge_functions(krate: &str, functions: &[Function]) -> Vec<String> {
                 function.name
             ));
         }
+        let mut behind_their_test = splits_behind_their_test(function);
         for call in &function.calls {
             match call {
+                Callee::Path(path) if behind_its_test(path, &mut behind_their_test) => {}
                 Callee::Path(path) => {
                     found.extend(crash_in_a_call(path, functions).map(|what| format!("{}: {what}", function.name)));
                 }
@@ -1308,16 +1418,15 @@ fn judge_functions(krate: &str, functions: &[Function]) -> Vec<String> {
         if !reached[index] {
             continue;
         }
-        let takes_depth = function
-            .parameters
-            .split(|c: char| !c.is_alphanumeric())
-            .any(|word| word == DEPTH);
+        let takes_depth = takes_a_depth(function);
         let spends_depth = calls_depth(function, "deeper");
         if !takes_depth {
-            found.push(format!(
-                "{} is recursive and takes no {DEPTH}: give it the typed depth limit",
-                function.name
-            ));
+            if !spends_what_is_below(functions, &edges, index, below) {
+                found.push(format!(
+                    "{} is recursive and takes no {DEPTH}: give it the typed depth limit",
+                    function.name
+                ));
+            }
         } else if !spends_depth {
             found.push(format!(
                 "{} is recursive and never calls {DEPTH}::deeper, so its limit limits nothing",
@@ -1371,6 +1480,7 @@ fn flows(
     starts: BTreeSet<usize>,
     through_buffers: bool,
     stops: &dyn Fn(&Statement) -> bool,
+    holds_none: &dyn Fn(usize) -> bool,
 ) -> BTreeSet<usize> {
     let mut held = starts;
     loop {
@@ -1381,7 +1491,9 @@ fn flows(
             }
             let reads = statement.reads.iter().flatten();
             if reads.clone().any(|local| held.contains(local)) {
-                held.insert(statement.target);
+                if !holds_none(statement.target) {
+                    held.insert(statement.target);
+                }
                 if through_buffers && statement.call.is_some() {
                     held.extend(reads.clone().filter(|local| is_buffer(body, **local)));
                 }
@@ -1416,7 +1528,7 @@ fn depth_handed_on(functions: &[Function], edges: &[Vec<usize>], index: usize) -
             let captured = body.statements.iter().filter(|s| s.value.contains(&format!("{DEPTH})")));
             starts.extend(captured.map(|s| s.target));
         }
-        let held = flows(body, starts, false, &spends);
+        let held = flows(body, starts, false, &spends, &|_| false);
         for statement in &body.statements {
             let Some(call) = &statement.call else { continue };
             let gets_it = statement.reads.iter().flatten().any(|local| held.contains(local));
@@ -1435,6 +1547,68 @@ fn depth_handed_on(functions: &[Function], edges: &[Vec<usize>], index: usize) -
         }
     }
     found
+}
+
+fn spends_what_is_below(functions: &[Function], edges: &[Vec<usize>], index: usize, below: &[&str]) -> bool {
+    let function = &functions[index];
+    let below_parameters = |body: &Body| -> BTreeSet<usize> {
+        let is_below = |kind: &String| below.contains(&referent(kind));
+        body.parameters.iter().copied().filter(|p| body.types.get(p).is_some_and(is_below)).collect()
+    };
+    let takes_below = |other: &Function| other.bodies.iter().any(|body| !body.is_closure && !below_parameters(body).is_empty());
+    if !takes_below(function) || !function.proved.ends {
+        return false;
+    }
+    let reached = reached_from(edges, index);
+    let in_its_cycle = |other: usize| other == index || (reached[other] && reached_from(edges, other)[index]);
+    let spender = |other: &Function| takes_a_depth(other) && !takes_below(other) && calls_depth(other, "deeper");
+    let cycle_calls_deeper = (0..functions.len()).any(|other| reached[other] && in_its_cycle(other) && calls_depth(&functions[other], "deeper"));
+    let makes_anew = functions.iter().zip(&reached).any(|(other, seen)| *seen && (calls_depth(other, "whole") || calls_depth(other, "of")));
+    if !cycle_calls_deeper || makes_anew {
+        return false;
+    }
+    let spends = |statement: &Statement| {
+        matches!(&statement.call, Some(Callee::Path(path)) if path.len() >= 2 && path[path.len() - 2] == DEPTH && path[path.len() - 1] == "deeper")
+    };
+    function.bodies.iter().all(|body| {
+        let held = flows(body, below_parameters(body), false, &spends, &|_| false);
+        body.statements.iter().all(|statement| {
+            let Some(call) = &statement.call else { return true };
+            let gets_it = body.is_closure || statement.reads.iter().flatten().any(|local| held.contains(local));
+            let comes_back = |target: &usize| in_its_cycle(*target) && !spender(&functions[*target]);
+            !gets_it || spends(statement) || !targets(functions, call).iter().any(comes_back)
+        })
+    })
+}
+
+fn below_forms(kernel: &[&Crate], name: &str) -> Vec<&'static str> {
+    if name == "temper-ir" {
+        return BELOW_IN_TEMPER_IR.to_vec();
+    }
+    let mut seen = BTreeSet::new();
+    let mut pending = vec![name.to_string()];
+    while let Some(next) = pending.pop() {
+        if seen.insert(next.clone()) {
+            let member = kernel.iter().find(|member| member.name == next);
+            pending.extend(member.iter().flat_map(|member| member.dependencies.iter().cloned()));
+        }
+    }
+    if seen.contains("temper-ir") { BELOW_ON_TEMPER_IR.to_vec() } else { BELOW_BY_PATH.to_vec() }
+}
+
+fn referent(text: &str) -> &str {
+    let mut text = text.trim();
+    loop {
+        let before = text;
+        text = text.trim_start_matches('&').trim_start();
+        if text.starts_with('\'') {
+            text = text.split_once(' ').map_or("", |(_, rest)| rest);
+        }
+        text = text.strip_prefix("mut ").unwrap_or(text);
+        if text == before {
+            return text;
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -1496,7 +1670,7 @@ fn dropped_store_failures(name: &str, functions: &[Function], below: &mut Vec<Ex
         for (index, function) in functions.iter().enumerate() {
             for body in function.bodies.iter().filter(|body| !body.is_closure) {
                 let failing = body.statements.iter().filter(|s| fails(body, s, &returns_failure));
-                let held = flows(body, failing.map(|s| s.target).collect(), false, &|_| false);
+                let held = flows(body, failing.map(|s| s.target).collect(), false, &|_| false, &|_| false);
                 if !returns_failure[index] && is_result(body, 0) && held.contains(&0) {
                     returns_failure[index] = true;
                     changed = true;
@@ -1732,6 +1906,7 @@ fn text_at_a_door(
     let typed = |statement: &Statement, lets_text_out: &[bool]| {
         part == DoorPart::Value && writes_typed_form(krate, functions, statement, lets_text_out)
     };
+    let a_number = |body: &Body, local: usize| part == DoorPart::Key && is_a_number(body, local);
     let text_in = |function: &Function,
                    body: &Body,
                    handed: BTreeSet<usize>,
@@ -1743,7 +1918,8 @@ fn text_at_a_door(
             starts.retain(|local| !body.parameters.contains(local));
         }
         starts.extend(handed);
-        let mut held = flows(body, starts, true, &|s| typed(s, lets_text_out));
+        starts.retain(|local| !a_number(body, *local));
+        let mut held = flows(body, starts, true, &|s| typed(s, lets_text_out), &|local| a_number(body, local));
         let mut returned = BTreeSet::new();
         for s in body.statements.iter().filter(|s| !typed(s, lets_text_out)) {
             let from_here = s.reaches(functions).iter().any(|target| returns_text[*target]);
@@ -1757,7 +1933,9 @@ fn text_at_a_door(
                 returned.extend(s.reads.iter().flatten().filter(|local| is_buffer(body, **local)));
             }
         }
-        held.extend(flows(body, returned, true, &|s| typed(s, lets_text_out) || is_number_field(s)));
+        returned.retain(|local| !a_number(body, *local));
+        let stops = |s: &Statement| typed(s, lets_text_out) || is_number_field(s);
+        held.extend(flows(body, returned, true, &stops, &|local| a_number(body, local)));
         held
     };
     let reaches_a_door = |function: &Function, held: &[BTreeSet<usize>], door_parameters: &[BTreeSet<usize>]| {
@@ -1807,10 +1985,14 @@ fn text_at_a_door(
             let own_bodies_at = function.bodies.iter().enumerate().filter(|(_, body)| reach_a_door && !body.is_closure);
             for (body_at, body) in own_bodies_at {
                 for (at, parameter) in body.parameters.iter().enumerate() {
+                    if a_number(body, *parameter) {
+                        continue;
+                    }
                     let mut starts = nothing.clone();
                     starts[body_at].insert(*parameter);
                     let held = across_closures(function, starts, &|body, start| {
-                        flows(body, start, true, &|s| typed(s, &lets_text_out))
+                        let start = start.into_iter().filter(|local| !a_number(body, *local)).collect();
+                        flows(body, start, true, &|s| typed(s, &lets_text_out), &|local| a_number(body, local))
                     });
                     if reaches_a_door(function, &held, &door_parameters) && door_parameters[index].insert(at) {
                         changed = true;
@@ -1985,6 +2167,10 @@ fn takes_capture(statement: &Statement, field: usize) -> bool {
     value.contains(&format!("(*_1).{field}: ")) || value.contains(&format!("(_1.{field}: "))
 }
 
+fn is_a_number(body: &Body, local: usize) -> bool {
+    body.types.get(&local).is_some_and(|kind| NUMBERS.contains(&referent(kind)))
+}
+
 fn is_number_field(statement: &Statement) -> bool {
     let value = statement.value.trim_end_matches(';');
     let place = value.strip_prefix("copy ").or_else(|| value.strip_prefix("move "));
@@ -2071,6 +2257,87 @@ fn formats_one_number(body: &Body, local: usize) -> bool {
         }
     }
     numbers == 1
+}
+
+fn reaches_what_it_wraps(function: &Function, call: &Callee, target: &Function) -> bool {
+    let (Some(own), Callee::Through { type_text, .. }) = (type_of_method(function), call) else { return false };
+    type_of_method(target) == Some(own) && !type_words(type_text).any(|word| word == own)
+}
+
+fn type_of_method(function: &Function) -> Option<&str> {
+    let identity = &function.identity;
+    if identity.any_type || identity.over_a_parameter || identity.derived {
+        return None;
+    }
+    match &identity.implements {
+        Some((_, of_type)) => Some(of_type.as_str()),
+        None if function.name.contains("<impl at ") => identity.path.iter().rev().nth(1).map(String::as_str),
+        None => None,
+    }
+}
+
+fn calls_what_it_wraps(body: &Body, statement: &Statement) -> bool {
+    let receiver = statement.reads.first().map_or(&[][..], |reads| &reads[..]);
+    let [start] = receiver else { return false };
+    if !matches!(statement.call, Some(Callee::Through { .. })) || body.selves.is_empty() {
+        return false;
+    }
+    let mut selves = body.selves.clone();
+    loop {
+        let copies_self = |value: &str| {
+            let value = value.trim_end_matches(';');
+            let value = value.strip_prefix("no_retag ").unwrap_or(value);
+            let value = value.strip_prefix("copy ").or_else(|| value.strip_prefix("move ")).unwrap_or(value);
+            selves.iter().any(|own| own == value)
+        };
+        let writes_of = |local: usize| body.statements.iter().filter(move |s| s.target == local);
+        let copies: BTreeSet<usize> = body.statements.iter().map(|s| s.target).collect();
+        let more: Vec<String> = copies
+            .into_iter()
+            .filter(|local| writes_of(*local).all(|s| s.call.is_none() && copies_self(&s.value)))
+            .map(|local| format!("_{local}"))
+            .filter(|local| !selves.contains(local))
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        selves.extend(more);
+    }
+    let field_of_self = |value: &str| {
+        let mut selves = selves.iter();
+        selves.any(|own| value.contains(&format!("(*{own}).")) || value.contains(&format!("({own}.")))
+    };
+    let mut pending = vec![*start];
+    let mut seen = BTreeSet::new();
+    let mut from_a_field = false;
+    while let Some(at) = pending.pop() {
+        if !seen.insert(at) {
+            continue;
+        }
+        let writes: Vec<&Statement> = body.statements.iter().filter(|s| s.target == at).collect();
+        if writes.is_empty() {
+            return false;
+        }
+        for write in writes {
+            if write.call.is_some() {
+                return false;
+            }
+            if field_of_self(&write.value) {
+                from_a_field = true;
+                continue;
+            }
+            let reads: Vec<usize> = write.reads.iter().flatten().copied().collect();
+            if reads.is_empty() {
+                return false;
+            }
+            pending.extend(reads);
+        }
+    }
+    from_a_field
+}
+
+fn takes_a_depth(function: &Function) -> bool {
+    function.parameters.split(|c: char| !c.is_alphanumeric()).any(|word| word == DEPTH)
 }
 
 fn calls_depth(function: &Function, method: &str) -> bool {
@@ -2221,4 +2488,1296 @@ fn names_function(path: &[String], function: &Function) -> bool {
 fn mir_target(root: &std::path::Path) -> std::path::PathBuf {
     let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), std::path::PathBuf::from);
     root.join(target).join("mir")
+}
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Split {
+    owner: &'static str,
+    whole: String,
+    index: String,
+}
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Known {
+    Test { local: usize, split: Split, when: bool },
+    Length { local: usize, slice: String },
+    Holds(Split),
+}
+
+impl Known {
+    fn locals(&self) -> Vec<usize> {
+        let split_locals = |split: &Split| locals_in(&split.whole).into_iter().chain(locals_in(&split.index));
+        match self {
+            Self::Test { local, split, .. } => std::iter::once(*local).chain(split_locals(split)).collect(),
+            Self::Length { local, slice } => std::iter::once(*local).chain(locals_in(slice)).collect(),
+            Self::Holds(split) => split_locals(split).collect(),
+        }
+    }
+}
+
+fn arguments(value: &str) -> Vec<String> {
+    let open = opening_paren(value).map_or(0, |at| at + 1);
+    let close = value.rfind(") -> ").or_else(|| value.rfind(')')).unwrap_or(value.len());
+    let mut rest = value.get(open..close).unwrap_or_default();
+    let mut found = Vec::new();
+    while !rest.is_empty() {
+        let end = at_top_level(rest, ", ").unwrap_or(rest.len());
+        let argument = rest[..end].trim();
+        let argument = argument.strip_prefix("copy ").or_else(|| argument.strip_prefix("move ")).unwrap_or(argument);
+        found.push(argument.to_string());
+        rest = rest.get(end + ", ".len()..).unwrap_or_default();
+    }
+    found
+}
+
+fn std_method(statement: &Statement) -> Option<(&'static str, &str)> {
+    let Some(Callee::Path(path)) = &statement.call else { return None };
+    let [.., owner, method] = &path[..] else { return None };
+    let owner = match owner.as_str() {
+        "str" => "str",
+        "slice" => "slice",
+        _ => return None,
+    };
+    Some((owner, method.as_str()))
+}
+
+fn learned(statement: &Statement, known: &BTreeSet<Known>) -> Option<Known> {
+    let target = statement.target;
+    let named = arguments(&statement.value);
+    let made = match std_method(statement) {
+        Some(("str", "is_char_boundary")) => {
+            let [whole, index] = &named[..] else { return None };
+            let split = Split { owner: "str", whole: whole.clone(), index: index.clone() };
+            Known::Test { local: target, split, when: true }
+        }
+        Some(("slice", "len")) => {
+            let [slice] = &named[..] else { return None };
+            Known::Length { local: target, slice: slice.clone() }
+        }
+        _ => {
+            let value = statement.value.trim_end_matches(';');
+            let copied = value.strip_prefix("copy ").or_else(|| value.strip_prefix("move ")).and_then(local_number);
+            if let Some(from) = copied.filter(|_| statement.call.is_none()) {
+                let made = known.iter().find_map(|fact| match fact {
+                    Known::Test { local, split, when } if *local == from => {
+                        Some(Known::Test { local: target, split: split.clone(), when: *when })
+                    }
+                    Known::Length { local, slice } if *local == from => Some(Known::Length { local: target, slice: slice.clone() }),
+                    Known::Test { .. } | Known::Length { .. } | Known::Holds(_) => None,
+                })?;
+                return (!made.locals()[1..].contains(&target)).then_some(made);
+            }
+            let (operator, rest) = value.split_once('(')?;
+            let inside = rest.strip_suffix(')')?;
+            let operands: Vec<String> = arguments(&format!("({inside})"));
+            let local_of = |operand: &str| local_number(operand).filter(|_| statement.call.is_none());
+            match (operator, &operands[..]) {
+                ("PtrMetadata", [slice]) if statement.call.is_none() => Known::Length { local: target, slice: slice.clone() },
+                ("Not", [operand]) => {
+                    let of = local_of(operand)?;
+                    known.iter().find_map(|fact| match fact {
+                        Known::Test { local, split, when } if *local == of => {
+                            Some(Known::Test { local: target, split: split.clone(), when: !when })
+                        }
+                        Known::Test { .. } | Known::Length { .. } | Known::Holds(_) => None,
+                    })?
+                }
+                ("Le" | "Lt" | "Ge" | "Gt", [left, right]) => known.iter().find_map(|fact| {
+                    let Known::Length { local, slice } = fact else { return None };
+                    let length = format!("_{local}");
+                    let (index, when) = match operator {
+                        "Le" | "Lt" if *right == length => (left, true),
+                        "Ge" | "Gt" if *right == length => (left, false),
+                        "Ge" | "Gt" if *left == length => (right, true),
+                        "Le" | "Lt" if *left == length => (right, false),
+                        _ => return None,
+                    };
+                    let split = Split { owner: "slice", whole: slice.clone(), index: index.clone() };
+                    Some(Known::Test { local: target, split, when })
+                })?,
+                _ => return None,
+            }
+        }
+    };
+    (!made.locals()[1..].contains(&target)).then_some(made)
+}
+
+fn step(known: &mut BTreeSet<Known>, statement: &Statement) {
+    let made = learned(statement, known);
+    let mut written = vec![statement.target];
+    if statement.value.contains("&mut ") || statement.value.contains("&raw ") {
+        written.extend(locals_in(&statement.value));
+    }
+    known.retain(|fact| !fact.locals().iter().any(|local| written.contains(local)));
+    known.extend(made);
+}
+
+fn known_at_each_block(body: &Body) -> Vec<Option<BTreeSet<Known>>> {
+    let mut known: Vec<Option<BTreeSet<Known>>> = vec![None; body.blocks.len()];
+    if known.is_empty() {
+        return known;
+    }
+    known[0] = Some(BTreeSet::new());
+    let mut pending = vec![0];
+    while let Some(at) = pending.pop() {
+        let block = &body.blocks[at];
+        let mut facts = known[at].clone().unwrap_or_default();
+        for &index in &block.statements {
+            step(&mut facts, &body.statements[index]);
+        }
+        let values: Vec<u128> = block.next.iter().filter_map(|(_, arm)| if let Arm::Value(value) = arm { Some(*value) } else { None }).collect();
+        for (to, arm) in &block.next {
+            let truth = match arm {
+                Arm::Value(0) => Some(false),
+                Arm::Value(1) => Some(true),
+                Arm::Otherwise if values == [0] => Some(true),
+                Arm::Otherwise if values == [1] => Some(false),
+                Arm::Any | Arm::Value(_) | Arm::Otherwise => None,
+            };
+            let mut out = facts.clone();
+            if let (Some(on), Some(truth)) = (block.switch, truth) {
+                let holds = facts.iter().filter_map(|fact| match fact {
+                    Known::Test { local, split, when } if *local == on && *when == truth => Some(Known::Holds(split.clone())),
+                    Known::Test { .. } | Known::Length { .. } | Known::Holds(_) => None,
+                });
+                out.extend(holds);
+            }
+            let Some(slot) = known.get_mut(*to) else { continue };
+            let changed = match slot {
+                None => {
+                    *slot = Some(out);
+                    true
+                }
+                Some(before) => {
+                    let kept: BTreeSet<Known> = before.intersection(&out).cloned().collect();
+                    let changed = kept.len() != before.len();
+                    *before = kept;
+                    changed
+                }
+            };
+            if changed {
+                pending.push(*to);
+            }
+        }
+    }
+    known
+}
+
+fn splits_behind_their_test(function: &Function) -> BTreeMap<&'static str, usize> {
+    let mut counted = BTreeMap::new();
+    if !function.proved.by_verus {
+        return counted;
+    }
+    for body in &function.bodies {
+        for (block, known) in body.blocks.iter().zip(known_at_each_block(body)) {
+            let Some(mut known) = known else { continue };
+            for &at in &block.statements {
+                let statement = &body.statements[at];
+                let named = arguments(&statement.value);
+                if let Some((owner, "split_at")) = std_method(statement)
+                    && let [whole, index] = &named[..]
+                    && known.contains(&Known::Holds(Split { owner, whole: whole.clone(), index: index.clone() }))
+                {
+                    *counted.entry(owner).or_insert(0) += 1;
+                }
+                step(&mut known, statement);
+            }
+        }
+    }
+    counted
+}
+
+fn behind_its_test(path: &[String], left: &mut BTreeMap<&'static str, usize>) -> bool {
+    let [.., owner, method] = path else { return false };
+    let left = left.get_mut(owner.as_str()).filter(|_| method == "split_at");
+    match left {
+        Some(count) if *count > 0 => {
+            *count -= 1;
+            true
+        }
+        Some(_) | None => false,
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Proved {
+    by_verus: bool,
+    ends: bool,
+}
+
+struct Defined {
+    name: String,
+    in_impl: Option<usize>,
+    module: Option<Vec<String>>,
+    proved: Proved,
+}
+
+fn file_module(crate_dir: &Path, file: &Path) -> Option<Vec<String>> {
+    let inside = file.strip_prefix(crate_dir).ok()?.strip_prefix("src").ok()?;
+    let mut parts: Vec<String> = inside.iter().map(|part| part.to_string_lossy().to_string()).collect();
+    let last = parts.pop()?;
+    let stem = last.strip_suffix(".rs")?;
+    if parts.first().is_some_and(|first| first == "bin") || (parts.is_empty() && stem == "main") {
+        return None;
+    }
+    if !matches!(stem, "lib" | "mod") {
+        parts.push(stem.to_string());
+    }
+    Some(parts)
+}
+
+fn placed(text: &str) -> Option<Vec<(String, usize, bool)>> {
+    let scanned = reading::source::scan(text);
+    if scanned.unterminated {
+        return None;
+    }
+    let chars: Vec<char> = text.strip_prefix('\u{feff}').unwrap_or(text).chars().collect();
+    let (mut tokens, mut comments) = (scanned.tokens.into_iter(), scanned.comments.into_iter());
+    let (mut at, mut line) = (0, 1);
+    let mut placed = Vec::new();
+    loop {
+        while chars.get(at).is_some_and(|c| c.is_whitespace()) {
+            line += usize::from(chars[at] == '\n');
+            at += 1;
+        }
+        if at == chars.len() {
+            break;
+        }
+        let is_comment = chars[at] == '/' && matches!(chars.get(at + 1), Some('/' | '*'));
+        let piece = if is_comment { comments.next()? } else { tokens.next()? };
+        let piece_chars: Vec<char> = piece.chars().collect();
+        let skip = if chars[at..].starts_with(&piece_chars) {
+            0
+        } else if !is_comment && chars[at..].starts_with(&['r', '#']) && chars[at + 2..].starts_with(&piece_chars) {
+            2
+        } else {
+            return None;
+        };
+        let end = at + skip + piece_chars.len();
+        placed.push((piece, line, is_comment));
+        line += chars[at..end].iter().filter(|c| **c == '\n').count();
+        at = end;
+    }
+    (tokens.next().is_none() && comments.next().is_none()).then_some(placed)
+}
+
+fn defined(module: Option<&[String]>, text: &str) -> Vec<Defined> {
+    enum Scope {
+        Module(String),
+        Impl(usize),
+        Other,
+    }
+    let Some(placed) = placed(text) else { return Vec::new() };
+    let is_mark = |comment: &str| comment.starts_with("/*@") || comment.starts_with("/*~");
+    let says_decreases = |comment: &str| comment.split(|c: char| !c.is_alphanumeric() && c != '_').any(|word| word == "decreases");
+    let mut scopes: Vec<(Scope, usize)> = Vec::new();
+    let mut marks: Vec<bool> = Vec::new();
+    let (mut parens, mut header) = (0_usize, 0);
+    let mut found = Vec::new();
+    for (at, (piece, _, is_comment)) in placed.iter().enumerate() {
+        if *is_comment {
+            match piece.replace("/*~", "/*@").replace("~*/", "@*/").as_str() {
+                "/*@ verus! { @*/" => marks.push(true),
+                "/*@ data { @*/" => marks.push(false),
+                "/*@ } @*/" => {
+                    marks.pop();
+                }
+                _ => {}
+            }
+            continue;
+        }
+        match piece.as_str() {
+            "(" | "[" => parens += 1,
+            ")" | "]" => parens = parens.saturating_sub(1),
+            ";" if parens == 0 => header = at + 1,
+            "}" => {
+                parens = scopes.pop().map_or(0, |(_, outside)| outside);
+                header = at + 1;
+            }
+            "{" => {
+                let words: Vec<usize> = (header..at).filter(|i| !placed[*i].2).collect();
+                let mut depth = 0_usize;
+                let mut item = None;
+                for (k, i) in words.iter().enumerate() {
+                    match placed[*i].0.as_str() {
+                        "(" | "[" => depth += 1,
+                        ")" | "]" => depth = depth.saturating_sub(1),
+                        "fn" | "impl" | "mod" | "trait" | "struct" | "enum" | "union" | "macro_rules" if depth == 0 => {
+                            item = Some(k);
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                let name_after = |k: usize| {
+                    let name = words.get(k + 1).map(|i| placed[*i].0.as_str())?;
+                    name.starts_with(|c: char| c.is_alphabetic() || c == '_').then(|| name.to_string())
+                };
+                let scope = match item.map(|k| (k, placed[words[k]].0.as_str())) {
+                    Some((k, "fn")) => match name_after(k) {
+                        Some(name) => {
+                            let in_modules = scopes.iter().all(|(scope, _)| matches!(scope, Scope::Module(_)));
+                            let path = module.filter(|_| in_modules).map(|module| {
+                                let inline = scopes.iter().filter_map(|(scope, _)| match scope {
+                                    Scope::Module(name) => Some(name.clone()),
+                                    Scope::Impl(_) | Scope::Other => None,
+                                });
+                                module.iter().cloned().chain(inline).collect()
+                            });
+                            let own_marks = placed[words[k]..at].iter().filter(|(text, _, comment)| *comment && is_mark(text));
+                            found.push(Defined {
+                                name,
+                                in_impl: match scopes.last() {
+                                    Some((Scope::Impl(line), _)) => Some(*line),
+                                    _ => None,
+                                },
+                                module: path,
+                                proved: Proved {
+                                    by_verus: marks.last() == Some(&true),
+                                    ends: marks.last() == Some(&true) && own_marks.clone().any(|(text, ..)| says_decreases(text)),
+                                },
+                            });
+                            Scope::Other
+                        }
+                        None => Scope::Other,
+                    },
+                    Some((k, "impl")) => Scope::Impl(placed[words[k]].1),
+                    Some((k, "mod")) => name_after(k).map_or(Scope::Other, Scope::Module),
+                    _ => Scope::Other,
+                };
+                scopes.push((scope, parens));
+                parens = 0;
+                header = at + 1;
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+fn proved(function: &Function, files: &[(String, Vec<Defined>)]) -> Proved {
+    let found: Vec<&Defined> = match function.name.find("<impl at ") {
+        Some(start) => {
+            let span = &function.name[start + "<impl at ".len()..];
+            let span = span.split('>').next().unwrap_or_default();
+            let start = span.rsplit_once(": ").map_or("", |(start, _)| start);
+            let mut parts = start.rsplitn(3, ':');
+            let (_, line, file) = (parts.next(), parts.next().and_then(|n| n.parse::<usize>().ok()), parts.next());
+            let method = function.identity.path.last();
+            let in_file = files.iter().filter(|(name, _)| Some(name.as_str()) == file);
+            in_file
+                .flat_map(|(_, defined)| defined)
+                .filter(|defined| line.is_some() && defined.in_impl == line && Some(&defined.name) == method)
+                .collect()
+        }
+        None => {
+            let Some((name, modules)) = function.identity.path.split_last() else { return Proved::default() };
+            let free: Vec<&Defined> = files
+                .iter()
+                .flat_map(|(_, defined)| defined)
+                .filter(|defined| defined.in_impl.is_none() && defined.name == *name)
+                .collect();
+            if free.iter().any(|defined| defined.module.is_none()) {
+                return Proved::default();
+            }
+            free.into_iter()
+                .filter(|defined| defined.module.as_ref().is_some_and(|module| module.ends_with(modules)))
+                .collect()
+        }
+    };
+    match found[..] {
+        [one] => one.proved,
+        _ => Proved::default(),
+    }
+}
+
+struct Case {
+    what: &'static str,
+    krate: &'static str,
+    core: bool,
+    file: &'static str,
+    source: &'static str,
+    mir: String,
+    line: &'static str,
+    found: bool,
+}
+
+fn cases() -> Result<()> {
+    let all: Vec<Case> = below_cases().into_iter().chain(split_cases()).chain(wrapper_cases()).chain(number_key_cases()).collect();
+    let mut wrong = Vec::new();
+    for case in &all {
+        let functions = read_functions(Texts::Case { file: case.file, text: case.source }, &case.mir)?;
+        let mut functions = functions;
+        if case.core {
+            let dir: PathBuf = Path::new(case.file).iter().take(2).collect();
+            let defined = defined(file_module(&dir, Path::new(case.file)).as_deref(), case.source);
+            let files = [(case.file.to_string(), defined)];
+            for function in &mut functions {
+                function.proved = proved(function, &files);
+            }
+        }
+        let mut found = judge_functions(case.krate, &functions, &BELOW_ON_TEMPER_IR);
+        found.extend(text_to_the_store(case.krate, &functions, &mut Crossing::default()));
+        if found.iter().any(|line| line.contains(case.line)) != case.found {
+            let crate_is = if case.core { "a core crate" } else { "a kernel crate" };
+            wrong.push(format!("{} (in {crate_is}) read as {found:?}", case.what));
+        }
+    }
+    if wrong.is_empty() {
+        return Ok(());
+    }
+    Err(format!("{} of its {} cases read wrong: {}", wrong.len(), all.len(), wrong.join("; ")))
+}
+
+const BELOW_FILE: &str = "crates/temper-quint/src/types.rs";
+const BELOW_IMPL: &str = "types::<impl at crates/temper-quint/src/types.rs:2:1: 2:13>";
+
+const BELOW_PROVED: &str = "/*@ verus! { @*/
+impl Unifier {
+    fn occurs(&self, variable: usize, ty: &Ty, depth: DepthLeft) -> Result<bool, Clash>
+    /*@ decreases depth.levels(), 1nat, @*/ {
+        let below = depth.deeper()?;
+        self.row_occurs(variable, ty, &below)
+    }
+
+    fn row_occurs(&self, variable: usize, row: &Row, below: &Below) -> Result<bool, Clash>
+    /*@ decreases below.levels(), 2nat, @*/ {
+        self.occurs(variable, row, below.child())
+    }
+}
+/*@ } @*/
+";
+
+const BELOW_NO_DECREASES: &str = "/*@ verus! { @*/
+impl Unifier {
+    fn occurs(&self, variable: usize, ty: &Ty, depth: DepthLeft) -> Result<bool, Clash>
+    /*@ decreases depth.levels(), 1nat, @*/ {
+        let below = depth.deeper()?;
+        self.row_occurs(variable, ty, &below)
+    }
+
+    fn row_occurs(&self, variable: usize, row: &Row, below: &Below) -> Result<bool, Clash>
+    /*@ requires self.well(), @*/ {
+        self.occurs(variable, row, below.child())
+    }
+}
+/*@ } @*/
+";
+
+const BELOW_UNMARKED: &str = "
+impl Unifier {
+    fn occurs(&self, variable: usize, ty: &Ty, depth: DepthLeft) -> Result<bool, Clash>
+    /*@ decreases depth.levels(), 1nat, @*/ {
+        let below = depth.deeper()?;
+        self.row_occurs(variable, ty, &below)
+    }
+
+    fn row_occurs(&self, variable: usize, row: &Row, below: &Below) -> Result<bool, Clash>
+    /*@ decreases below.levels(), 2nat, @*/ {
+        self.occurs(variable, row, below.child())
+    }
+}
+";
+
+fn occurs_mir(step: &str, then: &str) -> String {
+    format!(
+        "fn {BELOW_IMPL}::occurs(_1: &Unifier, _2: usize, _3: &Ty, _4: DepthLeft) -> Result<bool, Clash> {{
+    debug self => _1;
+    debug depth => _4;
+    let mut _0: core::result::Result<bool, types::Clash>;
+    let mut _5: core::result::Result<temper_ir::limits::Below, temper_ir::errors::LimitReached>;
+    let _6: temper_ir::limits::Below;
+    let mut _7: &temper_ir::limits::Below;
+
+    bb0: {{
+        _5 = {step}(move _4) -> [return: bb1, unwind continue];
+    }}
+
+    bb1: {{
+        _6 = move ((_5 as Ok).0: temper_ir::limits::Below);
+        _7 = &_6;
+        {then}
+    }}
+
+    bb2: {{
+        return;
+    }}
+}}
+"
+    )
+}
+
+fn row_occurs_mir(below: &str, more: &str) -> String {
+    format!(
+        "fn {BELOW_IMPL}::row_occurs(_1: &Unifier, _2: usize, _3: &Row, _4: {below}) -> Result<bool, Clash> {{
+    debug self => _1;
+    debug below => _4;
+    let mut _0: core::result::Result<bool, types::Clash>;
+    let mut _5: temper_ir::limits::DepthLeft;
+    let mut _6: temper_ir::limits::DepthLeft;
+    let _7: temper_ir::limits::Below;
+    let mut _8: &temper_ir::limits::Below;
+    let mut _9: core::result::Result<bool, types::Clash>;
+
+    bb0: {{
+        {more}
+        _5 = Below::child(copy _4) -> [return: bb1, unwind continue];
+    }}
+
+    bb1: {{
+        _0 = Unifier::occurs(copy _1, copy _2, copy _3, move _5) -> [return: bb2, unwind continue];
+    }}
+
+    bb2: {{
+        return;
+    }}
+}}
+"
+    )
+}
+
+fn unifier_mir(name: &str, signature: &str, lines: &str) -> String {
+    format!(
+        "fn {BELOW_IMPL}::{name}{signature} {{
+    debug self => _1;
+
+    bb0: {{
+        {lines}
+    }}
+
+    bb1: {{
+        return;
+    }}
+}}
+"
+    )
+}
+
+fn below_cases() -> Vec<Case> {
+    let spends = occurs_mir(
+        "DepthLeft::deeper",
+        "_0 = Unifier::row_occurs(copy _1, copy _2, copy _3, move _7) -> [return: bb2, unwind continue];",
+    );
+    let case = |what, source, mir: String, found| Case {
+        what,
+        krate: "temper-quint",
+        core: true,
+        file: BELOW_FILE,
+        source,
+        mir,
+        line: "row_occurs is recursive",
+        found,
+    };
+    vec![
+        case(
+            "a Below taken by reference in a cycle that calls deeper, proved to end",
+            BELOW_PROVED,
+            spends.clone() + &row_occurs_mir("&Below", ""),
+            false,
+        ),
+        case(
+            "a Below taken by value in a cycle that calls deeper, proved to end",
+            BELOW_PROVED,
+            occurs_mir(
+                "DepthLeft::deeper",
+                "_0 = Unifier::row_occurs(copy _1, copy _2, copy _3, move _6) -> [return: bb2, unwind continue];",
+            ) + &row_occurs_mir("Below", ""),
+            false,
+        ),
+        case(
+            "a Below handed to its own function again, though occurs in its cycle calls deeper",
+            BELOW_PROVED,
+            spends.clone()
+                + &row_occurs_mir(
+                    "&Below",
+                    "_9 = Unifier::row_occurs(copy _1, copy _2, copy _3, copy _4) -> [return: bb3, unwind continue];
+    }
+
+    bb3: {",
+                ),
+            true,
+        ),
+        case(
+            "a Below's child handed to a function of its cycle that spends nothing, though occurs calls deeper",
+            BELOW_PROVED,
+            spends.clone()
+                + &row_occurs_mir(
+                    "&Below",
+                    "_6 = Below::child(copy _4) -> [return: bb3, unwind continue];
+    }
+
+    bb3: {
+        _9 = Unifier::walk(copy _1, move _6) -> [return: bb4, unwind continue];
+    }
+
+    bb4: {",
+                )
+                + &unifier_mir(
+                    "walk",
+                    "(_1: &Unifier, _2: DepthLeft) -> Result<bool, Clash>",
+                    "_3 = &((*_1).4: temper_ir::limits::Below);
+        _0 = Unifier::row_occurs(copy _1, const 0_usize, const 0_usize, copy _3) -> [return: bb1, unwind continue];",
+                ),
+            true,
+        ),
+        case(
+            "a Below in a cycle that calls deeper nowhere",
+            BELOW_PROVED,
+            occurs_mir(
+                "levels_of",
+                "_0 = Unifier::row_occurs(copy _1, copy _2, copy _3, move _7) -> [return: bb2, unwind continue];",
+            ) + &row_occurs_mir("&Below", ""),
+            true,
+        ),
+        case(
+            "a Below in a cycle that makes its levels anew with DepthLeft::whole",
+            BELOW_PROVED,
+            spends.clone()
+                + &row_occurs_mir(
+                    "&Below",
+                    "_7 = Unifier::fresh(copy _1) -> [return: bb3, unwind continue];
+    }
+
+    bb3: {
+        _8 = &_7;
+        _9 = Unifier::row_occurs(copy _1, copy _2, copy _3, move _8) -> [return: bb4, unwind continue];
+    }
+
+    bb4: {",
+                )
+                + &unifier_mir(
+                    "fresh",
+                    "(_1: &Unifier) -> Below",
+                    "_0 = DepthLeft::whole(const RECURSION) -> [return: bb1, unwind continue];",
+                ),
+            true,
+        ),
+        case(
+            "a Below whose function Verus is not told what decreases",
+            BELOW_NO_DECREASES,
+            spends.clone() + &row_occurs_mir("&Below", ""),
+            true,
+        ),
+        case(
+            "a Below whose function no verus! mark holds",
+            BELOW_UNMARKED,
+            spends.clone() + &row_occurs_mir("&Below", ""),
+            true,
+        ),
+        case(
+            "a type named Below that is not temper-ir's",
+            BELOW_PROVED,
+            spends + &row_occurs_mir("&types::Below", ""),
+            true,
+        ),
+    ]
+}
+
+const SPLIT_FILE: &str = "crates/temper-check/src/checker/text.rs";
+
+const SPLIT_PROVED: &str = "/*@ verus! { @*/
+fn piece(text: &str, from: usize) -> Result<&str, Why>
+/*@
+    requires
+        from <= text.spec_bytes().len(),
+@*/ {
+    if !text.is_char_boundary(from) {
+        return Err(Why::Malformed);
+    }
+    Ok(text.split_at(from).1)
+}
+/*@ } @*/
+";
+
+const SPLIT_UNMARKED: &str = "
+fn piece(text: &str, from: usize) -> Result<&str, Why> {
+    if !text.is_char_boundary(from) {
+        return Err(Why::Malformed);
+    }
+    Ok(text.split_at(from).1)
+}
+";
+
+const BOUNDARY_TEST: &str = "_3 = core::str::<impl str>::is_char_boundary(copy _1, copy _2) -> [return: bb1, unwind continue];";
+const STR_SPLIT: &str = "core::str::<impl str>::split_at(copy _1, copy _2)";
+const SLICE_SPLIT: &str = "core::slice::<impl [T]>::split_at::<u8>(copy _1, copy _2)";
+
+fn piece_mir(whole: &str, start: &str, branch: &str, before: &str, split: &str, more: &str) -> String {
+    format!(
+        "fn piece(_1: &{whole}, _2: usize, _6: (usize, usize), _7: bool) -> Result<&{whole}, Why> {{
+    debug text => _1;
+    debug from => _2;
+    let mut _0: core::result::Result<&{whole}, checker::Why>;
+    let mut _3: bool;
+    let _4: (&{whole}, &{whole});
+    let mut _5: usize;
+    let mut _8: bool;
+
+    bb0: {{
+        {start}
+    }}
+
+    bb1: {{
+        {branch}
+    }}
+
+    bb2: {{
+        _0 = Result::<&{whole}, Why>::Err(const Why::Malformed);
+        goto -> bb5;
+    }}
+
+    bb3: {{
+        {before}
+        _4 = {split} -> [return: bb4, unwind continue];
+    }}
+
+    bb4: {{
+        _0 = Result::<&{whole}, Why>::Ok(copy (_4.1: &{whole}));
+        goto -> bb5;
+    }}
+
+    bb5: {{
+        return;
+    }}
+{more}}}
+"
+    )
+}
+
+fn split_cases() -> Vec<Case> {
+    let case = |what, source, mir: String, line, found| Case {
+        what,
+        krate: "temper-check",
+        core: true,
+        file: SPLIT_FILE,
+        source,
+        mir,
+        line,
+        found,
+    };
+    let str_split = |start: &str, branch: &str, before: &str, split: &str, more: &str| {
+        piece_mir("str", start, branch, before, split, more)
+    };
+    let returns_unless_it_holds = "switchInt(move _3) -> [0: bb2, otherwise: bb3];";
+    let slice_test = |compare: &str| format!("_5 = PtrMetadata(copy _1);\n        _3 = {compare};\n        goto -> bb1;");
+    vec![
+        case(
+            "a str split the function returns before unless is_char_boundary holds there, proved",
+            SPLIT_PROVED,
+            str_split(BOUNDARY_TEST, returns_unless_it_holds, "", STR_SPLIT, ""),
+            "piece: str::split_at",
+            false,
+        ),
+        case(
+            "a str split behind a negated test the function returns on, proved",
+            SPLIT_PROVED,
+            str_split(
+                BOUNDARY_TEST,
+                "_8 = Not(move _3);\n        switchInt(move _8) -> [0: bb3, otherwise: bb2];",
+                "",
+                STR_SPLIT,
+                "",
+            ),
+            "piece: str::split_at",
+            false,
+        ),
+        case(
+            "a slice split the function returns before unless its length test holds there, proved",
+            SPLIT_PROVED,
+            piece_mir(
+                "[u8]",
+                &slice_test("Gt(copy _2, move _5)"),
+                "switchInt(move _3) -> [0: bb3, otherwise: bb2];",
+                "",
+                SLICE_SPLIT,
+                "",
+            ),
+            "piece: slice::split_at",
+            false,
+        ),
+        case(
+            "a slice split behind a length test read off its len, proved",
+            SPLIT_PROVED,
+            piece_mir(
+                "[u8]",
+                "_5 = core::slice::<impl [T]>::len::<u8>(copy _1) -> [return: bb1, unwind continue];",
+                "_3 = Le(copy _2, move _5);\n        switchInt(move _3) -> [0: bb2, otherwise: bb3];",
+                "",
+                SLICE_SPLIT,
+                "",
+            ),
+            "piece: slice::split_at",
+            false,
+        ),
+        case(
+            "a str split on the way where is_char_boundary failed",
+            SPLIT_PROVED,
+            str_split(BOUNDARY_TEST, "switchInt(move _3) -> [0: bb3, otherwise: bb2];", "", STR_SPLIT, ""),
+            "piece: str::split_at",
+            true,
+        ),
+        case(
+            "a str split after a negated test, on the way where it failed",
+            SPLIT_PROVED,
+            str_split(
+                BOUNDARY_TEST,
+                "_8 = Not(move _3);\n        switchInt(move _8) -> [0: bb2, otherwise: bb3];",
+                "",
+                STR_SPLIT,
+                "",
+            ),
+            "piece: str::split_at",
+            true,
+        ),
+        case(
+            "a str split at an index changed between its test and the split",
+            SPLIT_PROVED,
+            str_split(BOUNDARY_TEST, returns_unless_it_holds, "_2 = copy (_6.0: usize);", STR_SPLIT, ""),
+            "piece: str::split_at",
+            true,
+        ),
+        case(
+            "a str split at another field of the local its test read",
+            SPLIT_PROVED,
+            str_split(
+                "_3 = core::str::<impl str>::is_char_boundary(copy _1, copy (_6.0: usize)) -> [return: bb1, unwind continue];",
+                returns_unless_it_holds,
+                "",
+                "core::str::<impl str>::split_at(copy _1, copy (_6.1: usize))",
+                "",
+            ),
+            "piece: str::split_at",
+            true,
+        ),
+        case(
+            "a str split one way to which skips its test",
+            SPLIT_PROVED,
+            str_split(
+                "switchInt(copy _7) -> [0: bb3, otherwise: bb6];",
+                returns_unless_it_holds,
+                "",
+                STR_SPLIT,
+                &format!("\n    bb6: {{\n        {}\n    }}\n", BOUNDARY_TEST),
+            ),
+            "piece: str::split_at",
+            true,
+        ),
+        case(
+            "a str split behind its test in a function Verus doesn't prove",
+            SPLIT_UNMARKED,
+            str_split(BOUNDARY_TEST, returns_unless_it_holds, "", STR_SPLIT, ""),
+            "piece: str::split_at",
+            true,
+        ),
+        case(
+            "a slice split on the way where its length test failed",
+            SPLIT_PROVED,
+            piece_mir(
+                "[u8]",
+                &slice_test("Le(copy _2, move _5)"),
+                "switchInt(move _3) -> [0: bb3, otherwise: bb2];",
+                "",
+                SLICE_SPLIT,
+                "",
+            ),
+            "piece: slice::split_at",
+            true,
+        ),
+    ]
+}
+
+const WRAPPER_FILE: &str = "crates/temper-egress/src/client.rs";
+const WRAPPER_IMPL: &str = "client::<impl at crates/temper-egress/src/client.rs:5:1: 5:24>";
+
+const WRAPPER_SOURCE: &str = "struct Guarded {
+    stream: Box<dyn Stream>,
+}
+
+impl Stream for Guarded {
+    fn peer(&self) -> Result<SocketAddr, NetError> {
+        self.stream.peer()
+    }
+}
+";
+
+fn peer_mir(locals: &str, receiver: &str) -> String {
+    format!(
+        "fn {WRAPPER_IMPL}::peer(_1: &Guarded) -> Result<std::net::SocketAddr, NetError> {{
+    debug self => _1;
+    let mut _0: std::result::Result<std::net::SocketAddr, temper_io::net::NetError>;
+    let mut _2: &dyn temper_io::net::Stream;
+{locals}
+    bb0: {{
+        {receiver}
+        _0 = <dyn temper_io::net::Stream as temper_io::net::Stream>::peer(move _2) -> [return: bb1, unwind continue];
+    }}
+
+    bb1: {{
+        return;
+    }}
+}}
+"
+    )
+}
+
+const CLONE_FILE: &str = "crates/temper-serve/src/bin/temper-serve.rs";
+
+const CLONE_SOURCE: &str = "mod outside {
+    impl Clone for OnThisHost {
+        fn clone(&self) -> Self {
+            Self::of(self.node.clone())
+        }
+    }
+
+    impl Clone for Chain {
+        fn clone(&self) -> Self {
+            Self { next: self.next.clone() }
+        }
+    }
+}
+";
+
+fn clone_mir(at: &str, own: &str, field: &str, short: &str) -> String {
+    format!(
+        "fn outside::<impl at crates/temper-serve/src/bin/temper-serve.rs:{at}>::clone(_1: &{own}) -> {own} {{
+    debug self => _1;
+    let mut _0: outside::{own};
+    let mut _2: {field};
+    let _3: &{field};
+
+    bb0: {{
+        _3 = &((*_1).0: {field});
+        _2 = <{short} as Clone>::clone(move _3) -> [return: bb1, unwind continue];
+    }}
+
+    bb1: {{
+        _0 = {own}::of(move _2) -> [return: bb2, unwind continue];
+    }}
+
+    bb2: {{
+        return;
+    }}
+}}
+"
+    )
+}
+
+fn wrapper_cases() -> Vec<Case> {
+    let case = |what, krate, file, source, mir: String, line, found| Case {
+        what,
+        krate,
+        core: false,
+        file,
+        source,
+        mir,
+        line,
+        found,
+    };
+    let boxed = "    let mut _3: std::boxed::Box<dyn temper_io::net::Stream>;
+    let mut _4: *const dyn temper_io::net::Stream;
+";
+    let node = "temperd_runtime::node::Node<temper_host::Hosted<temper_kernel::platform::PlatformMachine>>";
+    vec![
+        case(
+            "a wrapper's call through a trait object to the stream it wraps",
+            "temper-egress",
+            WRAPPER_FILE,
+            WRAPPER_SOURCE,
+            peer_mir(
+                boxed,
+                "_3 = no_retag copy ((*_1).0: std::boxed::Box<dyn temper_io::net::Stream>);
+        _4 = copy (_3.0: std::ptr::Unique<dyn temper_io::net::Stream>) as *const dyn temper_io::net::Stream (BoxDerefTransmute);
+        _2 = &(*_4);",
+            ),
+            "peer is recursive",
+            false,
+        ),
+        case(
+            "a wrapper's call, from an async body that keeps self across an await, to the stream it wraps",
+            "temper-egress",
+            WRAPPER_FILE,
+            WRAPPER_SOURCE,
+            format!(
+                "fn {WRAPPER_IMPL}::peer(_1: &Guarded) -> {{async fn body of Guarded::peer()}} {{
+    debug self => _1;
+    let mut _0: {{async fn body of client::Guarded::peer()}};
+
+    bb0: {{
+        return;
+    }}
+}}
+
+fn {WRAPPER_IMPL}::peer::{{closure#0}}(_1: Pin<&mut {{async fn body of Guarded::peer()}}>, _2: &mut std::task::Context<'_>) -> Poll<Result<std::net::SocketAddr, NetError>> {{
+    debug self => ((*_5).0: &client::Guarded);
+    let mut _0: std::task::Poll<std::result::Result<std::net::SocketAddr, temper_io::net::NetError>>;
+    let mut _3: std::boxed::Box<dyn temper_io::net::Stream>;
+    let mut _4: *const dyn temper_io::net::Stream;
+    let mut _5: &mut {{async fn body of client::Guarded::peer()}};
+    let mut _6: &client::Guarded;
+    let mut _7: &dyn temper_io::net::Stream;
+    scope 1 {{
+        debug self => (((*_5) as variant#3).0: &client::Guarded);
+    }}
+
+    bb0: {{
+        _5 = copy (_1.0: &mut {{async fn body of client::Guarded::peer()}});
+        _6 = no_retag copy (((*_5) as variant#3).0: &client::Guarded);
+        _3 = no_retag copy ((*_6).0: std::boxed::Box<dyn temper_io::net::Stream>);
+        _4 = copy (_3.0: std::ptr::Unique<dyn temper_io::net::Stream>) as *const dyn temper_io::net::Stream (BoxDerefTransmute);
+        _7 = &(*_4);
+        _8 = <dyn temper_io::net::Stream as temper_io::net::Stream>::peer(move _7) -> [return: bb1, unwind continue];
+    }}
+
+    bb1: {{
+        return;
+    }}
+}}
+"
+            ),
+            "peer is recursive",
+            false,
+        ),
+        case(
+            "a call through a trait object on the wrapper itself",
+            "temper-egress",
+            WRAPPER_FILE,
+            WRAPPER_SOURCE,
+            peer_mir("", "_2 = copy _1 as &dyn temper_io::net::Stream (PointerCoercion(Unsize, Implicit));"),
+            "peer is recursive",
+            true,
+        ),
+        case(
+            "a call through a trait object on what a method of the wrapper hands back",
+            "temper-egress",
+            WRAPPER_FILE,
+            WRAPPER_SOURCE,
+            peer_mir("", "_2 = Guarded::inner(copy _1) -> [return: bb2, unwind continue];\n    }\n\n    bb2: {"),
+            "peer is recursive",
+            true,
+        ),
+        case(
+            "a clone of a field whose own clone this crate can't see",
+            "temper-serve",
+            CLONE_FILE,
+            CLONE_SOURCE,
+            clone_mir("2:5: 2:30", "OnThisHost", node, "Node<Hosted<PlatformMachine>>"),
+            "clone is recursive",
+            false,
+        ),
+        case(
+            "a clone of a field that holds the type it clones",
+            "temper-serve",
+            CLONE_FILE,
+            CLONE_SOURCE,
+            clone_mir(
+                "8:5: 8:25",
+                "Chain",
+                "core::option::Option<alloc::boxed::Box<outside::Chain>>",
+                "Option<Box<Chain>>",
+            ),
+            "clone is recursive",
+            true,
+        ),
+    ]
+}
+
+const NUMBER_KEY_FILE: &str = "crates/temper-kernel/src/served.rs";
+
+fn reply_mir(lines: &str) -> String {
+    format!(
+        "fn handle_reply(_1: &mut T, _2: &str) -> Result<(), MachineError> {{
+    debug txn => _1;
+    debug asked => _2;
+    debug position => _11;
+    let mut _0: core::result::Result<(), errors::MachineError>;
+    let _3: served::Reply;
+    let _4: &u64;
+    let _5: u64;
+    let _6: std::vec::Vec<u8>;
+    let mut _7: &[u8];
+    let mut _8: &std::vec::Vec<u8>;
+    let mut _9: core::result::Result<(), errors::MachineError>;
+    let _10: core::result::Result<u64, core::num::ParseIntError>;
+    let _11: &std::string::String;
+    let _12: &served::Position;
+    let _13: &[u8];
+    let _14: core::option::Option<&u8>;
+    let _15: &u8;
+    let _16: u8;
+    let _17: [u8; 1];
+    let _18: std::string::String;
+    let _19: usize;
+    let mut _20: &mut std::vec::Vec<u8>;
+    let _21: usize;
+
+    bb0: {{
+        _3 = Reply::read(copy _2) -> [return: bb1, unwind continue];
+    }}
+
+    bb1: {{
+        {lines}
+        _9 = <T as Txn>::put(copy _1, copy _7, const b\"\") -> [return: bb9, unwind continue];
+    }}
+
+    bb9: {{
+        return;
+    }}
+}}
+"
+    )
+}
+
+const BORROWED_KEY: &str = "_8 = &_6;
+        _7 = <Vec<u8> as Deref>::deref(move _8) -> [return: bb3, unwind continue];
+    }
+
+    bb3: {";
+
+fn number_key_cases() -> Vec<Case> {
+    let case = |what, lines: String, found| Case {
+        what,
+        krate: "temper-kernel",
+        core: false,
+        file: NUMBER_KEY_FILE,
+        source: "",
+        mir: reply_mir(&lines),
+        line: "handle_reply hands text to the store, where two values can make one row",
+        found,
+    };
+    vec![
+        case(
+            "a key of a number read by reference out of a reply made from text",
+            format!(
+                "_4 = &(_3.1: u64);
+        _5 = copy (*_4);
+        _6 = log_key(move _5) -> [return: bb2, unwind continue];
+    }}
+
+    bb2: {{
+        {BORROWED_KEY}"
+            ),
+            false,
+        ),
+        case(
+            "a key of a number parsed from text",
+            format!(
+                "_10 = core::str::<impl str>::parse::<u64>(copy _2) -> [return: bb2, unwind continue];
+    }}
+
+    bb2: {{
+        _5 = move ((_10 as Ok).0: u64);
+        _6 = log_key(move _5) -> [return: bb4, unwind continue];
+    }}
+
+    bb4: {{
+        {BORROWED_KEY}"
+            ),
+            false,
+        ),
+        case(
+            "a key of the text's own bytes",
+            "_7 = core::str::<impl str>::as_bytes(copy _2) -> [return: bb2, unwind continue];
+    }
+
+    bb2: {"
+                .to_string(),
+            true,
+        ),
+        case(
+            "a key of text a local named for a number holds",
+            "_11 = &(_3.1: std::string::String);
+        _7 = String::as_bytes(copy _11) -> [return: bb2, unwind continue];
+    }
+
+    bb2: {"
+                .to_string(),
+            true,
+        ),
+        case(
+            "a key of text a type named for a number holds",
+            "_12 = &(_3.2: served::Position);
+        _7 = Position::as_bytes(copy _12) -> [return: bb2, unwind continue];
+    }
+
+    bb2: {"
+                .to_string(),
+            true,
+        ),
+        case(
+            "a key of a byte of the text",
+            "_13 = core::str::<impl str>::as_bytes(copy _2) -> [return: bb2, unwind continue];
+    }
+
+    bb2: {
+        _14 = core::slice::<impl [u8]>::first(copy _13) -> [return: bb4, unwind continue];
+    }
+
+    bb4: {
+        _15 = copy ((_14 as Some).0: &u8);
+        _16 = copy (*_15);
+        _17 = [move _16];
+        _7 = &_17 as &[u8] (PointerCoercion(Unsize, Implicit));"
+                .to_string(),
+            true,
+        ),
+        case(
+            "a key of text converted to a String and into bytes",
+            format!(
+                "_18 = <str as ToString>::to_string(copy _2) -> [return: bb2, unwind continue];
+    }}
+
+    bb2: {{
+        _6 = <String as Into<Vec<u8>>>::into(move _18) -> [return: bb4, unwind continue];
+    }}
+
+    bb4: {{
+        {BORROWED_KEY}"
+            ),
+            true,
+        ),
+        case(
+            "a key of a number joined with text",
+            format!(
+                "_4 = &(_3.1: u64);
+        _5 = copy (*_4);
+        _6 = join_key(move _5, copy _2) -> [return: bb2, unwind continue];
+    }}
+
+    bb2: {{
+        {BORROWED_KEY}"
+            ),
+            true,
+        ),
+        case(
+            "a key of a buffer a call returning a number wrote the text into",
+            format!(
+                "_6 = Vec::<u8>::new() -> [return: bb2, unwind continue];
+    }}
+
+    bb2: {{
+        _20 = &mut _6;
+        _21 = outside::write_into(move _20, copy _2) -> [return: bb4, unwind continue];
+    }}
+
+    bb4: {{
+        {BORROWED_KEY}"
+            ),
+            true,
+        ),
+        case(
+            "a key of text's length joined with that text",
+            format!(
+                "_19 = core::str::<impl str>::len(copy _2) -> [return: bb2, unwind continue];
+    }}
+
+    bb2: {{
+        _6 = join_key(move _19, copy _2) -> [return: bb4, unwind continue];
+    }}
+
+    bb4: {{
+        {BORROWED_KEY}"
+            ),
+            true,
+        ),
+    ]
 }
