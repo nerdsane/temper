@@ -87,12 +87,16 @@
 //! it, breaks the run.
 //!
 //! Each names its SPEC promise on another hand's plant it catches by its name (run/unit-notes/suite-coverage.md), each
-//! by the plant writer from SPEC's own planted defects (first caught at seed 6 on its cbd4663fa), and run again here
-//! red then green in one run at storm seed 6 on 6e9dcbaff, where seed 6 passes without them (trace 6f6b6293a87416dd)
-//! and judges 28 effects, with 20 attempts and 5 status queries heard:
+//! by the plant writer from SPEC's own planted defects, and run again here red then green in one run at storm seed 6 on
+//! f9d744e95, where seed 6 passes without them (trace 6f6b6293a87416dd) and judges 28 effects, 27 starts timed on their
+//! holder, and 20 attempts and 5 status queries heard:
 //! - plants/S-WORK-07/an-at-most-once-call-is-sent-again-after-a-transient-answer.patch, a transient answer at an
 //!   at-most-once destination tried again: effects_run_after_the_commit broke first, at transition 23083 ("... to
 //!   once, which declares at most once, starts attempt 2");
+//! - plants/S-WORK-07/resends-go-on-past-what-the-target-keeps-keys-for.patch, the resend window the longer of what the
+//!   target keeps keys for and the effects' own window, not the shorter: effects_run_after_the_commit broke first, at
+//!   transition 23636 ("... to brief begins attempt 1 no earlier than 68441 ms, on a clock with no skew, after a look
+//!   first saw its asking commit: past the 10000 ms its target keeps keys");
 //! - plants/S-DOOR-12/an-unknown-is-sent-again-without-its-status-query.patch, the query held due after a transient end
 //!   and not an unknown one: effects_that_may_repeat_say_so broke first, at transition 22184 ("... to queried starts
 //!   attempt 2 after attempt 1 ended unknown, and no status query of it is journaled before");
@@ -100,10 +104,11 @@
 //!   no key, which the door never does: effects_that_may_repeat_say_so broke first, at transition 22087 ("... to bare is
 //!   labelled may repeat false, where its destination honours no keys").
 //!
-//! Its S-WORK-07 claim is partial: it rests on SPEC's at-most-once variant alone. SPEC's retry-past-the-window, fixed
-//! deadline and deadline-over-the-ceiling variants are not planted here (the storm runs no 31 days, and this judge reads
-//! no deadline; the ceiling is admission's), and its rules on one effect per record, starts in order and the outcome in
-//! its declared move have no plant behind them; so no frozen S-WORK-07 scenario outside the at-most-once part goes on it
+//! Its S-WORK-07 claim is partial: it rests on SPEC's at-most-once variant and its retry bound, planted as resends past
+//! what the target keeps keys for (the storm runs no 31 days, so not past the dedup window itself). SPEC's fixed
+//! deadline and deadline-over-the-ceiling variants are not planted here (this judge reads no deadline; the ceiling is
+//! admission's), and its rules on one effect per record, starts in order and the outcome in its declared move have no
+//! plant behind them; so no frozen S-WORK-07 scenario outside those two parts goes on it
 //! (run/unit-notes/suite-coverage.md). Its S-DOOR-12 claim leaves SPEC's third variant, a further attempt begun after
 //! the done answer is journaled, judged but not planted.
 //!
