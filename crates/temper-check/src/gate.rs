@@ -992,7 +992,8 @@ fn without_tools(app: &App) -> Judged {
 /// rules' step searches the sends beside its rules, a child with its parent among them, and here nothing searched them.
 fn unsearched(mut judged: Judged) -> Judged {
     let sends = |app: &App| app.actions.iter().any(|one| !actions_it_sends_to(one).is_empty());
-    let unruled = |app: &App| app.rules.is_empty() && (sends(app) || app.records.iter().any(|one| one.parent.is_some()));
+    let child = |app: &App| app.records.iter().any(|one| one.parent.is_some());
+    let unruled = |app: &App| app.rules.is_empty() && (sends(app) || child(app));
     let unsearched = judged.admitted.as_ref().is_some_and(|admitted| unruled(&admitted.ir));
     if unsearched && !judged.steps_not_run.iter().any(|step| step == RULE_VERDICTS) {
         judged.steps_not_run.insert(0, SENDS_NOT_SEARCHED.to_string());
