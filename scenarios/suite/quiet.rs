@@ -89,11 +89,12 @@ pub fn settle(run: &mut Run) -> Result<(), Failure> {
     }
     // Each request of the install path the storm left goes through within its own bound, one at a time in its order, as
     // its caller sends it again under its key. One that goes through may bring the next (an app's deploy after its make),
-    // which has its own bound in turn; the install path is finite, each request bringing only its app's next steps, so
-    // the loop ends. The whole is held to one bound for each request it waited on: that fails closed only if a `within`
-    // came back past its own bound.
-    let began = run.sim.world().elapsed_ms();
-    let mut waited_on: u64 = 0;
+    // which has its own bound in turn. A request that goes through again under the key it already went through under
+    // fails by name as it does (`Run::install`), so one that comes back even once is caught; and the phase waits on no
+    // more requests than the install path can hold (`Run::install_tree_holds`), so it ends even if requests kept coming
+    // back under keys of their own.
+    let holds = run.install_tree_holds();
+    let mut waited_on: usize = 0;
     while run.installs_pending() > 0 {
         within(
             run,
@@ -102,10 +103,13 @@ pub fn settle(run: &mut Run) -> Result<(), Failure> {
             Run::install_the_first,
         )?;
         waited_on = waited_on.saturating_add(1);
-        if run.sim.world().elapsed_ms() > began.saturating_add(bound.saturating_mul(waited_on)) {
+        if waited_on > holds {
             return Err(broke(
                 run,
-                format!("the install path's {waited_on} requests took longer than {bound} ms each, the faults stopped"),
+                format!(
+                    "the quiet phase waited on {waited_on} requests of the install path, more than the {holds} it can \
+                     hold, so one came back after it went through"
+                ),
             ));
         }
     }

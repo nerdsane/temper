@@ -867,6 +867,15 @@ pub fn request(method: &str, route: &str, key: &str, credential: Option<&str>, b
     }
 }
 
+/// A GET, which changes nothing and so carries no key, under this credential if it presents one: production's read
+/// routes, as an HTTP caller asks them.
+#[must_use]
+pub fn get(route: &str, credential: Option<&str>) -> ApiRequest {
+    let mut request = post(route, "", credential, "");
+    request.method = "GET".to_owned();
+    request
+}
+
 /// That an answer says its request was done (200).
 #[must_use]
 pub fn done(answer: &ApiAnswer) -> bool {

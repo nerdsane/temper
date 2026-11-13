@@ -17,7 +17,7 @@
 //! on to its end before anything looks at what the storm left. Every invariant (`invariant::every`) is checked after
 //! every transition of the run, whatever took it.
 use core::net::{IpAddr, Ipv4Addr};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use temper_ir::kinds::App;
 use temper_kernel::commit::MoveReply;
@@ -116,6 +116,9 @@ enum Kind {
     Deploy,
     /// The platform gives a grant on an installed app to one of its tenant's people, or takes one (`Run::a_grant`).
     Grant,
+    /// A person reads one of its tenant's installed apps through a node's front, by production's GET routes
+    /// (`Run::a_read`).
+    Read,
 }
 
 /// How often a storm draws each kind, out of 11,500, before its seed scales the mix: a storm draw.
@@ -128,6 +131,13 @@ const KINDS: [(Kind, u32); 5] = [
 ];
 /// What a seed multiplies a kind's weight by, each as likely: a storm draw.
 const SCALES: [u32; 3] = [1, 2, 4];
+/// How often a storm draws a read, on `KINDS`' scale, before its seed scales it by one of `SCALES` drawn from a stream
+/// of its own, so no draw of the mix before it moves: a storm draw.
+const READS: u32 = 2_000;
+/// The read routes a read step asks, each as likely: a record, its history, its commits, and a list of its type. An
+/// app's status is not among them until the suite's front reads its simulated node's reports (front.rs's
+/// `reports`, which answers none today), so that a status read is answered by the node and not by the front.
+const READ_ROUTES: usize = 4;
 
 /// What one seed's storm turns on, from a stream of its own, so the same seed always gets the same run.
 #[derive(Clone, Debug)]
@@ -168,7 +178,7 @@ impl Swarm {
         let steps = STEPS[draw.choose(STEPS.len())];
         let records = RECORDS[draw.choose(RECORDS.len())];
         let tenants = TENANTS[draw.choose(TENANTS.len())];
-        let kinds = KINDS
+        let mut kinds: Vec<(Kind, u32)> = KINDS
             .iter()
             .map(|(kind, weight)| (*kind, weight.saturating_mul(SCALES[draw.choose(SCALES.len())])))
             .collect();
@@ -177,6 +187,9 @@ impl Swarm {
         let people = PEOPLE[draw.choose(PEOPLE.len())];
         // A stream of its own, so every draw before it is as it was.
         let flying = FLYING[Schedule::stream(seed, "suite storm flying").choose(FLYING.len())];
+        // The reads' scale from a stream of its own as well.
+        let scale = SCALES[Schedule::stream(seed, "suite storm reads mix").choose(SCALES.len())];
+        kinds.push((Kind::Read, READS.saturating_mul(scale)));
         Self {
             seed,
             nodes: (1..=count).collect(),
@@ -402,6 +415,38 @@ enum Install {
     Adopted(usize, usize, u64),
 }
 
+impl Install {
+    /// One request of each kind: a kind of its own is added here.
+    fn every_kind() -> Vec<Self> {
+        vec![
+            Self::Tenant,
+            Self::Issuer(0),
+            Self::App(0, 0),
+            Self::Deploy(0, 0),
+            Self::Whom(0, 0),
+            Self::OwnKey(0, 0),
+            Self::TheAppsKey(0, 0),
+            Self::AnothersKey(0, 0),
+            Self::AppKey(0, 0),
+            Self::PersonsKey(0),
+        ]
+    }
+
+    /// Whether a tenant's install path holds one of this kind for each of its apps, or one in all.
+    const fn of_an_app(self) -> bool {
+        match self {
+            Self::Tenant | Self::Issuer(_) | Self::PersonsKey(_) => false,
+            Self::App(..)
+            | Self::Deploy(..)
+            | Self::Whom(..)
+            | Self::OwnKey(..)
+            | Self::TheAppsKey(..)
+            | Self::AnothersKey(..)
+            | Self::AppKey(..) => true,
+        }
+    }
+}
+
 /// Who signs a request at the front: the issuer bound to a tenant, the audience its credentials are for and its subject,
 /// and the program it was given to, for an agent acting for that subject.
 #[derive(Clone, Debug)]
@@ -514,13 +559,17 @@ impl Judge {
             eprintln!("note: seed {} judged: {}", seen.seed, counted.join("; "));
         }
         last_looks?;
-        // The audit looks again, by its same rules, at every answer the client heard, the quiet phase's among them.
-        super::audit::after_the_quiet_phase(&seen).map_err(|message| Failure {
+        // The audit looks again, by its same rules, at every answer the client heard, the quiet phase's among them, and
+        // says how much it judged by each rule, as the invariants that count do: a line on stderr the trace holds
+        // nothing of.
+        let judged = super::audit::after_the_quiet_phase(&seen).map_err(|message| Failure {
             seed: seen.seed,
             transition: seen.transition,
             message,
             trace: seen.trace.clone(),
-        })
+        })?;
+        eprintln!("note: seed {} audit judged: {judged:?}", seen.seed);
+        Ok(())
     }
 }
 
@@ -542,6 +591,8 @@ pub struct Run {
     people_draw: Schedule,
     /// What each grant step asks, on a stream of its own.
     grants_draw: Schedule,
+    /// What each read step asks, on a stream of its own.
+    reads_draw: Schedule,
     asked: u64,
     /// Each actor a caller has written to, with its app's place, its record's type and its id.
     written: Vec<(String, (Place, String, String))>,
@@ -559,6 +610,9 @@ pub struct Run {
     fixtures: Vec<Loaded>,
     /// What of the install path has not yet gone through.
     pending: Vec<Pending>,
+    /// The key of each request of the install path that has gone through: one that goes through again under its key
+    /// has come back after it went through.
+    gone_through: BTreeSet<String>,
     /// Each actor one of the storm's callers asked of at a node's door.
     callers: Vec<String>,
     /// How many requests of the install path the run has made, each with its tries.
@@ -682,6 +736,7 @@ impl Run {
             draw: Schedule::stream(seed, "suite storm steps"),
             people_draw: Schedule::stream(seed, "suite storm people"),
             grants_draw: Schedule::stream(seed, "suite storm grants"),
+            reads_draw: Schedule::stream(seed, "suite storm reads"),
             asked: 0,
             written: vec![],
             opened: vec![],
@@ -691,6 +746,7 @@ impl Run {
             fixtures: [counter, relay, pager, waits, keyed].into_iter().chain(more).collect(),
             outside: outside.clone(),
             pending: vec![],
+            gone_through: BTreeSet::new(),
             callers: vec![],
             install_requests: 0,
             installs_through: 0,
@@ -764,6 +820,7 @@ impl Run {
         let Some(Pending { is, key, after }) = self.pending.get(at).cloned() else {
             return Ok(false);
         };
+        let queued_under = key.clone();
         self.install_requests = self.install_requests.saturating_add(1);
         let platform = (self.platform.clone(), "platform".to_owned(), "operator".to_owned());
         let made = match is {
@@ -944,6 +1001,11 @@ impl Run {
                 pending.after = front::said(&answer, "version");
             }
             return Ok(false);
+        }
+        if !self.gone_through.insert(queued_under.clone()) {
+            return Err(self.failed(format!(
+                "the install path's {is:?} went through again under its key {queued_under}, after it had gone through"
+            )));
         }
         self.installs_through = self.installs_through.saturating_add(1);
         self.pending.remove(at);
@@ -1187,6 +1249,15 @@ impl Run {
         });
         let now_ms = self.sim.world().elapsed_ms();
         self.front.begin_tries(first, moves, request, now_ms)
+    }
+
+    /// A reader at the fronts, its tries begun now: a GET of this path under this person's credential, which takes no
+    /// key, since a read changes nothing. Its number, by which `drive` says it is over.
+    fn a_reader(&mut self, first: To, path: &str, signer: &Signer) -> u64 {
+        let (path, signer) = (path.to_owned(), signer.clone());
+        let request = Box::new(move |now_ms: u64| front::get(&path, Some(&signer.signed(now_ms))));
+        let now_ms = self.sim.world().elapsed_ms();
+        self.front.begin_tries(first, None, request, now_ms)
     }
 
     /// The run driven until this caller is over: its last try's answer.
@@ -1533,6 +1604,18 @@ impl Run {
         self.pending.len()
     }
 
+    /// How many requests the install path can hold in all, each going through once: for each of the run's tenants, one
+    /// of each kind of its own, and one of each app's kind for each app it can make. A run that waits on more has
+    /// requests that kept coming back.
+    #[must_use]
+    pub fn install_tree_holds(&self) -> usize {
+        let (of_apps, of_its_own): (Vec<Install>, Vec<Install>) =
+            Install::every_kind().into_iter().partition(|kind| kind.of_an_app());
+        let apps = APP_NAMES.len().saturating_add(self.more_names.len());
+        let of_a_tenant = of_its_own.len().saturating_add(apps.saturating_mul(of_apps.len()));
+        self.swarm.tenants.saturating_mul(of_a_tenant)
+    }
+
     /// A keyed write this actor's app takes, under a key of its own: its own rules may refuse it, which is an answer.
     pub fn a_write(&mut self, actor: &str) -> Option<Request> {
         self.asked = self.asked.saturating_add(1);
@@ -1706,6 +1789,7 @@ impl Run {
             Kind::Install => self.install_next(|is| !matches!(is, Install::Deploy(..) | Install::Adopted(..)))?,
             Kind::Deploy => self.install_next(|is| matches!(is, Install::Deploy(..) | Install::Adopted(..)))?,
             Kind::Grant => self.a_grant()?,
+            Kind::Read => self.a_read()?,
         }
         Ok(())
     }
@@ -1916,6 +2000,103 @@ impl Run {
         if !faithful {
             return Err(self.failed(format!(
                 "POST {path} {body} was told {} {}, where its app's control actor answered {replied:?}",
+                answer.status,
+                String::from_utf8_lossy(&answer.body)
+            )));
+        }
+        Ok(())
+    }
+
+    /// A person of a tenant reads one of its installed apps through a node's front, by production's GET routes, its choices
+    /// on a stream of its own: a record a caller wrote, or now and then one of a type the app has that none may have, as
+    /// the record itself, its history (`$history`) or its commits (`$commits`); or a list of its type. A read asks for
+    /// no change, so it takes no key, and its caller tries it again as a write's caller does. What the front tells it is
+    /// held to what production answers a read with: done, no such record (a record's read or its history's), not
+    /// allowed, or unavailable; and a record's read or its history's told done names the position it reflects. What a
+    /// read reflects is the invariants' to judge, by what the one client heard its shell ask of the record's actor
+    /// (inv_durable's and inv_holder's read arms, and the audit's read rule, S-LOG-02); whether a read's decision is its
+    /// app's policy's (S-READ-01) is a suite invariant of its own, not this step's.
+    fn a_read(&mut self) -> Result<(), Failure> {
+        let at = self.reads_draw.choose(self.places.len().max(1));
+        let installed: Vec<(Place, &[&str])> = self
+            .places
+            .get(at)
+            .map(|tenant| {
+                [
+                    (tenant.counter, &[COUNTER_SET][..]),
+                    (tenant.relay, &[DESK_SET, RUNNER_SET][..]),
+                    (tenant.pager, &[PAGE_SET][..]),
+                    (tenant.waits, &[WAIT_SET][..]),
+                    (tenant.keyed, &[JOB_SET][..]),
+                ]
+                .into_iter()
+                .filter_map(|(place, sets)| Some((place?, sets)))
+                .collect()
+            })
+            .unwrap_or_default();
+        let Some((place, sets)) = installed.get(self.reads_draw.choose(installed.len().max(1))).copied() else {
+            return self.steps(1);
+        };
+        let Some((app, made)) = self.front_of(place).map(|(app, made)| (app, made.clone())) else {
+            return self.steps(1);
+        };
+        let written: Vec<(String, String)> = self
+            .written
+            .iter()
+            .filter(|(_, (of, ..))| *of == place)
+            .map(|(_, (_, set, record))| (set.clone(), record.clone()))
+            .collect();
+        let one = written.get(self.reads_draw.choose(written.len().max(1))).cloned();
+        let (set, record) = match one {
+            Some(one) if self.reads_draw.choose(ONE_IN) != 0 => one,
+            _ => {
+                let set = sets
+                    .get(self.reads_draw.choose(sets.len().max(1)))
+                    .copied()
+                    .unwrap_or(COUNTER_SET);
+                (
+                    set.to_owned(),
+                    format!("r{}", self.reads_draw.choose(self.swarm.records.max(1))),
+                )
+            }
+        };
+        let route = self.reads_draw.choose(READ_ROUTES);
+        let of_one = format!("/apps/{app}/tdata/{set}('{record}')");
+        let path = match route {
+            0 => of_one,
+            1 => format!("{of_one}/$history"),
+            2 => format!("{of_one}/$commits"),
+            _ => format!("/apps/{app}/tdata/{set}"),
+        };
+        let person = self.reads_draw.choose(self.swarm.people.max(1));
+        let signer = Signer {
+            issuer: made.issuer.clone(),
+            audience: AUDIENCE.to_owned(),
+            subject: person_of(person, &made.tenant),
+            program: None,
+        };
+        let nodes: Vec<u64> = self.sim.world().nodes().iter().map(temper_sim::NodeView::id).collect();
+        let first = nodes
+            .get(self.reads_draw.choose(nodes.len().max(1)))
+            .map_or(To::Any, |node| To::Prefer(*node));
+        let caller = self.a_reader(first, &path, &signer);
+        // No node took work in all its tries: it was told nothing.
+        let Some(answer) = self.until_over(caller)? else {
+            return Ok(());
+        };
+        let code = front::said(&answer, "code");
+        let as_a_read = match answer.status {
+            200 => route > 1 || position_told(&answer).is_some(),
+            404 => route <= 1 && code.as_deref() == Some("no_such_record"),
+            403 => code.as_deref() == Some("not_allowed"),
+            503 => true,
+            _ => false,
+        };
+        if !as_a_read {
+            return Err(self.failed(format!(
+                "GET {path} as {} was told {} {}, where a read is told done (a record's or its history's naming the \
+                 position it reflects), no such record (a record's or its history's), not allowed or unavailable",
+                signer.subject,
                 answer.status,
                 String::from_utf8_lossy(&answer.body)
             )));

@@ -92,7 +92,9 @@ exit 0
 //!
 //! By running the real crate: every name the door takes comes back the same from its handle, distinct
 //! names give distinct scopes, one scope's prefix never starts another's, what is not a name the kernel
-//! wrote is refused, an actor id stays one segment, and a `ScopedMap` keeps each scope's entry apart.
+//! wrote is refused, an actor id stays one segment, a `ScopedMap` keeps each scope's entry apart, and what a node
+//! keeps of the cluster's claims, through the door's own asks, is that log's found claim of a tenant read at that log:
+//! never a refusal, the platform issuer's keys, a claim read at another log or a tenant log's binding.
 //!
 //! What this can't see, which S-TENANT-07's run with two tenants has to catch:
 //! - A map or a struct holding one that a long-lived task owns outright, in a local variable and behind no
@@ -426,8 +428,9 @@ const CLUSTER_FNS: [(&str, &str); 4] = [
     )),
     ("VerifyingAsk", concat!(
         "fn keeps ( & self , reply : & [ u8 ] ) - > bool { ",
-        "let Ok ( PlatformReply :: Found { fact , . . } ) = PlatformReply :: from_bytes ( reply ) else { return false ; } ; ",
-        "self . may_be_kept ( ) & & field_in ( & fact , field :: KEYS ) . is_none ( ) & & ",
+        "let Ok ( PlatformReply :: Found { fact , read } ) = PlatformReply :: from_bytes ( reply ) else { return false ; } ; ",
+        "self . may_be_kept ( ) & & read . iter ( ) . any ( | one | one . log = = CLUSTER_LOG ) & & ",
+        "field_in ( & fact , field :: KEYS ) . is_none ( ) & & ",
         "field_in ( & fact , field :: TENANT ) . and_then ( tenant_in ) . is_some ( ) & & ",
         "matches ! ( field_in ( & fact , field :: LOG ) , Some ( Value :: Text ( _ ) ) ) }",
     )),
@@ -2208,8 +2211,13 @@ const MUST_COMPILE: &str = "let _ = map.get(&app); let _ = actor.app(); let _ = 
 const RUNS: &str = r#"
 use std::collections::BTreeSet;
 
+use temper_kernel::caller::{Arrival, CallerDoor, NodeClaims, Verifying};
+use temper_kernel::commit::PlatformPosition;
 use temper_kernel::keys::{KeyId, TenantKey};
-use temper_kernel::platform::CLUSTER_LOG;
+use temper_kernel::platform::{
+    CLUSTER_LOG, Name, PlatformRefusal, PlatformReply, TenantId, Value, field, tenant_value,
+};
+use temper_kernel::seal::KeyMaterial;
 use temper_kernel::scope::{
     ActorId, ActorScope, AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap, TenantScope, mint_running,
 };
@@ -2459,6 +2467,91 @@ fn the_map_keeps_scopes_apart(say: &mut dyn FnMut(String)) {
     }
 }
 
+/// Unpadded base64url, as a credential's pieces are written.
+fn base64url(bytes: &[u8]) -> String {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut text = String::new();
+    for chunk in bytes.chunks(3) {
+        let held = chunk.iter().fold(0_u32, |held, byte| (held << 8) | u32::from(*byte)) << (8 * (3 - chunk.len()));
+        for at in 0..=chunk.len() {
+            text.push(char::from(LETTERS[((held >> (18 - 6 * at)) & 63) as usize]));
+        }
+    }
+    text
+}
+
+/// A platform reply's bytes, as a platform log writes them.
+fn reply_of(reply: PlatformReply) -> Vec<u8> {
+    reply.to_bytes().unwrap_or_default()
+}
+
+fn read_at(log: &str) -> Vec<PlatformPosition> {
+    vec![PlatformPosition { log: log.to_string(), position: 3 }]
+}
+
+fn fact_of(fields: &[(&str, Value)]) -> std::collections::BTreeMap<Name, Value> {
+    fields.iter().filter_map(|(name, value)| Some((Name::parse(name).ok()?, value.clone()))).collect()
+}
+
+/// What a node keeps of the cluster log's claims of pairs (`NodeClaims`, the one value under the cluster's scope) is
+/// that log's found claim of a tenant, read at that log, and nothing else: a refusal, the platform issuer's keys, a
+/// claim read at another log and a tenant log's binding are each asked again. Through the door's own asks, as a node's
+/// shell hands them over.
+fn only_found_claims_are_kept(say: &mut dyn FnMut(String)) {
+    let door = CallerDoor::new(KeyMaterial::from_bytes([7; 32]));
+    let header = base64url(b"{\"alg\":\"ES256\",\"kid\":\"k\"}");
+    let claims = base64url(b"{\"iss\":\"https://issuer.example\",\"aud\":\"records\",\"sub\":\"person-1\",\"exp\":4102444800}");
+    let credential = format!("Bearer {header}.{claims}.{}", base64url(&[1; 64]));
+    let arrival = Arrival {
+        headers: vec![("authorization".to_string(), credential)],
+        ..Arrival::default()
+    };
+    let Verifying::Ask(first) = door.begin(&arrival, 0) else {
+        say("the door asks the cluster's log nothing of a credential, so what a node keeps can't be tried".to_string());
+        return;
+    };
+    let tenant_log = "t00000000000000000000000000000007-platform";
+    let claim = [
+        (field::TENANT, tenant_value(TenantId::new(7))),
+        (field::LOG, Value::Text(tenant_log.to_string().into())),
+    ];
+    let found = |log: &str, fields: &[(&str, Value)]| {
+        reply_of(PlatformReply::Found { read: read_at(log), fact: fact_of(fields) })
+    };
+    let refused = reply_of(PlatformReply::Refused { reason: PlatformRefusal::NoSuch, read: read_at(CLUSTER_LOG) });
+    let platform_keys = [
+        (field::ISSUER, Value::Text("https://issuer.example".to_string().into())),
+        (field::KEYS, Value::List(Vec::new())),
+    ];
+    let not_kept = [
+        ("a refusal of the pair", refused),
+        ("the platform issuer's keys", found(CLUSTER_LOG, &platform_keys)),
+        ("a tenant's claim read at another log than the cluster's", found(tenant_log, &claim)),
+    ];
+    for (what, reply) in not_kept {
+        let mut kept = NodeClaims::default();
+        kept.heard(&first, &reply);
+        if kept.reply_to(&first).is_some() {
+            say(format!("a node keeps {what} as the cluster log's claim of a pair, and answers the door from it"));
+        }
+    }
+    let claimed = found(CLUSTER_LOG, &claim);
+    let mut kept = NodeClaims::default();
+    kept.heard(&first, &claimed);
+    if kept.reply_to(&first) != Some(claimed.clone()) {
+        say("a node does not keep the cluster log's found claim of a tenant's pair, read at that log".to_string());
+    }
+    let Verifying::Ask(binding) = door.heard(first, Some(claimed.as_slice())) else {
+        say("the door asks the tenant's log nothing after the cluster's claim, so a binding can't be tried".to_string());
+        return;
+    };
+    let bound = found(tenant_log, &[(field::KEYS, Value::List(Vec::new()))]);
+    kept.heard(&binding, &bound);
+    if kept.reply_to(&binding).is_some() {
+        say("a node answers the door's ask of a tenant's log from what it kept".to_string());
+    }
+}
+
 fn main() {
     let mut failed = false;
     let mut say = |line: String| {
@@ -2471,6 +2564,7 @@ fn main() {
     actor_ids_stay_one_segment(&mut say);
     key_ids_sit_under_their_scope(&mut say);
     the_map_keeps_scopes_apart(&mut say);
+    only_found_claims_are_kept(&mut say);
     std::process::exit(i32::from(failed));
 }
 "#;
