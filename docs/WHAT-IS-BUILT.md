@@ -129,7 +129,7 @@ docs/MODELS.md says what each model and proof states, checks and leaves out, and
 | Capability | State | Evidence |
 |---|---|---|
 | Apps admitted, deployed and answering | 38 of 44 | A full run at `3530d8075` (12 November): 37 answered, 819 of 857 moves passed, all read the same after `kill -9`. One more answered alone at `604b1e7db`. No full count since |
-| Apps with modules | 12 of the 38 | Under the stand-in reviewer, counted before module seeds landed (`2f229acfe`). A run of module seeds before landing passed 11 of the 12. The 12th is refused until admission may run up to 8 more seeds (decision 202), so main's count is 37 until then, not shown by a run |
+| Apps with modules | 12 of the 38 | Under the stand-in reviewer, counted before module seeds landed (`2f229acfe`). A run of module seeds before landing passed 11 of the 12. The 12th would now be refused, until admission may run up to 8 more seeds (decision 202). No count has run since |
 | The other 6 | Not yet | 4 use patterns v2 leaves out (text-named records, two roles in one statement, v1 id forms, two types messaging each other), to be ported the v2 way. 1 needs a child's move to read its group, v2's to fix. 1 fails the seed check, fixed on a branch |
 
 ## 12. Not built yet
