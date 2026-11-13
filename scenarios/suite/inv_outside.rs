@@ -119,7 +119,7 @@
 //! covers = ["S-DOOR-12"] owner = "inv_outside"
 //! route = "dst"
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Mutex, PoisonError};
+use std::cell::RefCell;
 
 use temper_egress::effects::KEY_HEADER;
 use temper_ir::kinds::App;
@@ -143,14 +143,14 @@ const DEDUP_WINDOW_MS: u64 = 30 * 24 * 60 * 60 * 1_000;
 #[derive(Debug, Default)]
 pub struct EffectsRunAfterTheCommit {
     unread: Unread,
-    heard: Mutex<HeardSoFar>,
+    heard: RefCell<HeardSoFar>,
 }
 
 /// S-DOOR-12, judged after every step: see the file's doc.
 #[derive(Debug, Default)]
 pub struct EffectsThatMayRepeatSaySo {
     unread: Unread,
-    heard: Mutex<HeardSoFar>,
+    heard: RefCell<HeardSoFar>,
 }
 
 /// What a look carries to the next of the outside world's log: how many of its requests it judged, the effects every
@@ -231,6 +231,11 @@ fn under(prefix: &str, path: &str) -> String {
 /// A request's path and query as the far side read it.
 fn target_of(request: &Request) -> String {
     request.target.clone()
+}
+
+/// What a look says when another look holds this invariant's state: it judges nothing then, and says so.
+fn in_use() -> String {
+    "this check's state is already in use by another look".to_owned()
 }
 
 /// What broke, as this invariant names it.
@@ -817,7 +822,7 @@ impl Invariant for EffectsRunAfterTheCommit {
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
         let name = self.name();
         let logs = served(seen, &self.unread).map_err(|what| broken(name, what))?;
-        let mut so_far = self.heard.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut so_far = self.heard.try_borrow_mut().map_err(|_| broken(name, in_use()))?;
         let now = seen.wall_ms();
         for (log, app) in &logs {
             let folded = fold(log, app, Clause::Work07).map_err(|what| broken(name, what))?;
@@ -930,7 +935,7 @@ impl Invariant for EffectsRunAfterTheCommit {
     fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
         let name = self.name();
         let logs = served(seen, &self.unread).map_err(|what| broken(name, what))?;
-        let mut so_far = self.heard.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut so_far = self.heard.try_borrow_mut().map_err(|_| broken(name, in_use()))?;
         for (log, app) in &logs {
             let folded = fold(log, app, Clause::Work07).map_err(|what| broken(name, what))?;
             keep_effects(&mut so_far.effects, &folded, Clause::Work07).map_err(|what| broken(name, what))?;
@@ -942,7 +947,9 @@ impl Invariant for EffectsRunAfterTheCommit {
         self.unread.none_left().map_err(|what| broken(name, what))
     }
     fn counted(&self) -> Option<String> {
-        let so_far = self.heard.lock().unwrap_or_else(PoisonError::into_inner);
+        let Ok(so_far) = self.heard.try_borrow() else {
+            return Some(format!("{}: {}", self.name(), in_use()));
+        };
         let Counts {
             effects,
             attempts,
@@ -1031,7 +1038,7 @@ impl Invariant for EffectsThatMayRepeatSaySo {
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
         let name = self.name();
         let logs = served(seen, &self.unread).map_err(|what| broken(name, what))?;
-        let mut so_far = self.heard.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut so_far = self.heard.try_borrow_mut().map_err(|_| broken(name, in_use()))?;
         for (log, app) in &logs {
             let folded = fold(log, app, Clause::Door12).map_err(|what| broken(name, what))?;
             keep_effects(&mut so_far.effects, &folded, Clause::Door12).map_err(|what| broken(name, what))?;
@@ -1070,7 +1077,7 @@ impl Invariant for EffectsThatMayRepeatSaySo {
     fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
         let name = self.name();
         let logs = served(seen, &self.unread).map_err(|what| broken(name, what))?;
-        let mut so_far = self.heard.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut so_far = self.heard.try_borrow_mut().map_err(|_| broken(name, in_use()))?;
         let mut folds = vec![];
         for (log, app) in &logs {
             folds.push(fold(log, app, Clause::Door12).map_err(|what| broken(name, what))?);
@@ -1125,7 +1132,9 @@ impl Invariant for EffectsThatMayRepeatSaySo {
         self.unread.none_left().map_err(|what| broken(name, what))
     }
     fn counted(&self) -> Option<String> {
-        let so_far = self.heard.lock().unwrap_or_else(PoisonError::into_inner);
+        let Ok(so_far) = self.heard.try_borrow() else {
+            return Some(format!("{}: {}", self.name(), in_use()));
+        };
         let Counts {
             effects,
             attempts,
