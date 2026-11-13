@@ -24,6 +24,9 @@
 //!   not judged.
 //! - (b') What a person was told of who they are (`POST /api/authorize`, the answer's `caller`) is the id their
 //!   credential's subject was verified as.
+//! - (b'') Each move a try's shell asks is asked as (a) and (b) hold a request's commit, before any commit holds it and
+//!   whatever its policy decides; and a credential of an issuer no try verified as the platform's never asks as the
+//!   platform (S-AUTH-08: no credential id prefix, tenant name, field value or label yields the platform kind).
 //! - (c) A follow-on in one of an app's record actors (a fire, a module's or an effect's answer, an intent, a message, a
 //!   message's outcome) acts as the commit that caused it stored: the commit at the position its row names (`caused_by`,
 //!   or a message's outcome's `sent_at`) in its own log, or else the commit, in any log read, whose follow-on keys hold
@@ -60,7 +63,7 @@ use temper_kernel::scope::{RunningScope, mint_running};
 use temper_sim::Event;
 
 use super::front;
-use super::inv_acts_in::shown_in;
+use super::inv_acts_in::{Shown, shown_in};
 use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId, Tried, decoded_row};
 use super::unread::Unread;
 
@@ -85,8 +88,10 @@ struct Kept {
     tries_of: BTreeMap<(String, String), BTreeSet<u64>>,
     /// What each try's shell asked to verify its caller, by the try, from the finished asks.
     verifying: BTreeMap<u64, Verifying>,
-    /// Each try whose shell has verified a person since the last look, to be learned from (`persons`).
+    /// Each try whose shell has verified a person since the last look, to be learned from (`persons`), and each that
+    /// verified the platform's issuer (`platform_issuers`).
     newly_verified: Vec<u64>,
+    newly_platform: Vec<u64>,
     /// Where each try is among the tries at the nodes' fronts (`Sees::tried`), by the try, and how many are indexed.
     tries: BTreeMap<u64, usize>,
     tries_read: usize,
@@ -94,6 +99,10 @@ struct Kept {
     persons: BTreeMap<(String, String, String), BTreeSet<OpaqueId>>,
     /// Each try that asks who its person is (`POST /api/authorize`) not judged yet, by its place among the tries.
     told: Vec<usize>,
+    /// Each issuer a credential of which a try's shell verified as the platform's.
+    platform_issuers: BTreeSet<String>,
+    /// How many of the client's finished asks have been judged as a move's ask.
+    asks_read: usize,
     counts: Counts,
 }
 
@@ -126,6 +135,9 @@ struct Counts {
     unverified: u64,
     /// Persons told who they are, held to the person their credential was verified as.
     told: u64,
+    /// Moves a try's shell asked, held to whom that try verified, and those whose verifying it could not see.
+    asks: u64,
+    asks_unverified: u64,
     /// Follow-ons held to their cause, (c).
     follow_ons: u64,
     /// Moves the kernel made on its own, (d).
@@ -155,13 +167,16 @@ impl Invariant for MovesRecordTheirCaller {
             verified,
             unverified,
             told,
+            asks,
+            asks_unverified,
             follow_ons,
             kernel,
         } = kept.counts;
         Some(format!(
             "a_move_records_its_caller judged {requests} request(s) as each node serves them ({verified} held to the \
-             caller their try verified, {unverified} whose caller's verification it could not see), {told} person(s) \
-             told who they are, {follow_ons} follow-on(s) held to their cause ({} whose cause no log it read held), and \
+             caller their try verified, {unverified} whose caller's verification it could not see), {asks} move(s) a \
+             shell asked held to whom its try verified ({asks_unverified} it could not see so), {told} person(s) told \
+             who they are, {follow_ons} follow-on(s) held to their cause ({} whose cause no log it read held), and \
              {kernel} move(s) the kernel made on its own",
             kept.waiting.len()
         ))
@@ -182,6 +197,7 @@ impl MovesRecordTheirCaller {
         let mut kept = self.kept.try_borrow_mut().map_err(|_| self.broken(in_use()))?;
         kept.hear(seen.heard());
         kept.learn(seen.tried());
+        kept.asks(seen.heard(), seen.tried()).map_err(|what| self.broken(what))?;
         kept.were_told(seen.tried()).map_err(|what| self.broken(what))?;
         let no_look = |node| seen.disk_damaged(node).then(|| damaged(node));
         let read = self.unread.look(seen, no_look).map_err(|what| self.broken(what))?;
@@ -315,19 +331,7 @@ impl Kept {
     fn request(&mut self, (asking, tried): (&[Heard], &[Tried]), actor: &str, commit: &CommitRecord) -> Result<(), String> {
         self.counts.requests = self.counts.requests.saturating_add(1);
         let principal = &commit.principal;
-        let acting_for = principal.acting_for();
-        let id = principal.id();
-        let fits = match principal.kind() {
-            CallerKind::Person => acting_for.is_none_or(|person| person == id),
-            CallerKind::AgentForPerson => acting_for.is_some_and(|person| person != id),
-            CallerKind::Platform | CallerKind::Anonymous => acting_for.is_none(),
-            CallerKind::App => false,
-        };
-        if !fits {
-            return Err(format!(
-                "is a request whose principal {principal:?} is no caller a verified credential gives"
-            ));
-        }
+        a_callers_kind(principal).map_err(|what| format!("is a request whose principal {what}"))?;
         let CommitKey::Caller(key) = &commit.key else {
             return Err(format!("is a request under no caller's key: {:?}", commit.key));
         };
@@ -342,55 +346,115 @@ impl Kept {
                 .filter(|heard| heard.actor == actor && asked_key(&heard.body).as_deref() == Some(key.as_str()))
                 .filter_map(|heard| heard.front_try),
         );
+        let judged = self
+            .as_verified(tried, &tries, (actor, principal))
+            .map_err(|what| format!("is a request under {key}, {what}"))?;
+        if judged {
+            self.counts.verified = self.counts.verified.saturating_add(1);
+        } else {
+            self.counts.unverified = self.counts.unverified.saturating_add(1);
+        }
+        Ok(())
+    }
+
+    /// (b): whether this principal, of a move asked of this actor by these tries, is held to whom they verified: each
+    /// try's own verifying, or, where none of them shows any, as a node that answered from what it kept shows none
+    /// (decision 200), whom a try presenting the same issuer, audience and subject was verified as. `Ok(false)` if
+    /// neither is known. And a credential of an issuer that no try verified as the platform's never acts as the platform.
+    fn as_verified(
+        &self,
+        tried: &[Tried],
+        tries: &BTreeSet<u64>,
+        (actor, principal): (&str, &Principal),
+    ) -> Result<bool, String> {
+        let shown: Vec<Shown> = tries
+            .iter()
+            .filter_map(|one| tried.get(*self.tries.get(one)?))
+            .filter_map(|one| shown_in(&one.request))
+            .collect();
+        if principal.kind() == CallerKind::Platform
+            && !self.platform_issuers.is_empty()
+            && let Some(other) = shown.iter().find(|one| !self.platform_issuers.contains(&one.issuer))
+        {
+            return Err(format!(
+                "its credential is {}'s, which is no issuer of the platform's, and it acts as the platform",
+                other.issuer
+            ));
+        }
         let verified: Vec<&Verified> = tries
             .iter()
             .filter_map(|one| self.verifying.get(one)?.verified.as_ref())
             .collect();
         if verified.is_empty() {
-            // No try of it shows its shell's verifying, as a node that answered from what it kept shows none (decision
-            // 200): its person is one a try of the same credential's subject was verified as.
-            let shown: Vec<(String, String, String)> = tries
+            let subjects = shown
                 .iter()
-                .filter_map(|one| tried.get(*self.tries.get(one)?))
-                .filter_map(|one| shown_in(&one.request))
-                .map(|shown| (shown.issuer, shown.audience, shown.subject))
-                .collect();
-            let Some(ids) = shown.iter().find_map(|one| self.persons.get(one)) else {
-                self.counts.unverified = self.counts.unverified.saturating_add(1);
-                return Ok(());
+                .map(|one| (one.issuer.clone(), one.audience.clone(), one.subject.clone()));
+            let Some((subject, ids)) = subjects
+                .filter_map(|one| Some((one.2.clone(), self.persons.get(&one)?)))
+                .next()
+            else {
+                return Ok(false);
             };
-            self.counts.verified = self.counts.verified.saturating_add(1);
             if !principal.person().is_some_and(|person| ids.contains(person)) {
                 return Err(format!(
-                    "is a request under {key}, whose credential's subject {:?} was verified as {ids:?}, and acts as \
-                     {principal:?}",
-                    shown.first()
+                    "whose credential's subject {subject} was verified as {ids:?}, acts as {principal:?}"
                 ));
             }
-            return Ok(());
+            return Ok(true);
         }
-        self.counts.verified = self.counts.verified.saturating_add(1);
         for one in verified {
             match one {
                 Verified::Platform if principal.kind() != CallerKind::Platform => {
-                    return Err(format!(
-                        "is a request under {key}, whose try verified the platform's issuer, and acts as {principal:?}"
-                    ));
+                    return Err(format!("whose try verified the platform's issuer, acts as {principal:?}"));
                 }
                 Verified::Person { log, user } if principal.person() != Some(user) => {
                     return Err(format!(
-                        "is a request under {key}, whose try {log} verified as person {}, and acts as {principal:?}",
+                        "whose try {log} verified as person {}, acts as {principal:?}",
                         user.as_str()
+                    ));
+                }
+                Verified::Person { log, .. }
+                    if !matches!(principal.kind(), CallerKind::Person | CallerKind::AgentForPerson) =>
+                {
+                    return Err(format!(
+                        "whose try {log} verified a person, acts as {principal:?}, which is no person nor an agent for one"
                     ));
                 }
                 Verified::Person { log, .. } if tenant_of(log).is_none() || tenant_of(log) != tenant_of(actor) => {
                     return Err(format!(
-                        "is a request under {key}, whose try was verified in {log}, which is not its actor's tenant's"
+                        "whose try was verified in {log}, which is not its actor's tenant's, acts in {actor}"
                     ));
                 }
                 Verified::Platform | Verified::Person { .. } => {}
             }
         }
+        Ok(true)
+    }
+
+    /// (a) and (b) for each move a try's shell asked, finished since the last look: the principal it asks as is whom
+    /// its try verified, before any commit holds it, whatever the policy decides of it.
+    fn asks(&mut self, heard: &[Heard], tried: &[Tried]) -> Result<(), String> {
+        let from = self.asks_read;
+        for one in heard.get(from..).unwrap_or_default() {
+            let (Some(at), Some(asked)) = (one.front_try, asked_move(&one.body)) else {
+                continue;
+            };
+            if asked.key.is_empty() {
+                continue;
+            }
+            let said = |what: String| format!("try {at}'s shell asked {} of {} as {what}", asked.action.as_str(), one.actor);
+            a_callers_kind(&asked.principal).map_err(|what| said(format!("a principal {what}")))?;
+            let tries = BTreeSet::from([at]);
+            let judged = self
+                .as_verified(tried, &tries, (&one.actor, &asked.principal))
+                .map_err(|what| said(format!("one {what}")))?;
+            if judged {
+                self.counts.asks = self.counts.asks.saturating_add(1);
+            } else {
+                self.counts.asks_unverified = self.counts.asks_unverified.saturating_add(1);
+            }
+        }
+        self.asks_read = heard.len();
         Ok(())
     }
 
@@ -411,7 +475,9 @@ impl Kept {
             match verifying_ask(one) {
                 Some(Some(verified)) => {
                     verifying.over = verified == Verified::Platform;
-                    if verified != Verified::Platform {
+                    if verified == Verified::Platform {
+                        self.newly_platform.push(at);
+                    } else {
                         self.newly_verified.push(at);
                     }
                     verifying.verified = Some(verified);
@@ -434,6 +500,18 @@ impl Kept {
             }
         }
         self.tries_read = tried.len();
+        let mut later = vec![];
+        for at in std::mem::take(&mut self.newly_platform) {
+            match self.tries.get(&at).and_then(|place| tried.get(*place)) {
+                Some(one) => {
+                    if let Some(shown) = shown_in(&one.request) {
+                        self.platform_issuers.insert(shown.issuer);
+                    }
+                }
+                None => later.push(at),
+            }
+        }
+        self.newly_platform = later;
         let mut later = vec![];
         for at in std::mem::take(&mut self.newly_verified) {
             let Some(one) = self.tries.get(&at).and_then(|place| tried.get(*place)) else {
@@ -578,6 +656,23 @@ fn tenant_of(actor: &str) -> Option<u128> {
 /// Why a node's log is no look now: a fault changed its disk where it lay.
 fn damaged(node: u64) -> String {
     format!("node {node}'s disk was changed by a fault where it lay, so its rows show nothing of what a commit left")
+}
+
+/// (a): a principal is of a kind a verified credential gives, acting for no one but whom that kind does: a person for no
+/// one else, an agent for a person other than itself, the platform and an anonymous caller for no one; none is the app.
+fn a_callers_kind(principal: &Principal) -> Result<(), String> {
+    let (acting_for, id) = (principal.acting_for(), principal.id());
+    let fits = match principal.kind() {
+        CallerKind::Person => acting_for.is_none_or(|person| person == id),
+        CallerKind::AgentForPerson => acting_for.is_some_and(|person| person != id),
+        CallerKind::Platform | CallerKind::Anonymous => acting_for.is_none(),
+        CallerKind::App => false,
+    };
+    if fits {
+        Ok(())
+    } else {
+        Err(format!("{principal:?} is no caller a verified credential gives"))
+    }
 }
 
 /// What a borrow of this check's state says when another look already holds it.
