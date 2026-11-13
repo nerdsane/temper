@@ -39,8 +39,8 @@ use crate::FollowsGrants;
 use crate::program::{asks_before_a_request, asks_on_a_commit};
 
 /// Whether what a node heard at `heard_ms` on its monotonic clock still counts at `mono_ms` on it: S-POLICY-04's window
-/// until the barrier lands, for what a node last heard a tenant's platform log answer (decision 200), and the rule the
-/// grants' window (decision 178) is to share once DST-FINDINGS 209 lands. Counted from the answer heard, never the ask
+/// until the barrier lands, for what a node last heard a tenant's platform log answer (decision 200), and for what it
+/// last adopted of an app's grants (decision 178, DST-FINDINGS 209). Counted from the answer heard, never the ask
 /// sent, and on the monotonic clock, which no wall clock's step moves. The kernel holds no period, so its keeping is
 /// handed this.
 #[must_use]
@@ -135,11 +135,12 @@ impl GrantsHere {
             .is_some_and(|place| place.starts.iter().any(|(one, _)| one == start))
     }
 
-    /// Whether this life last adopted an answer within `GRANTS_ASK_AGAIN` of this reading of its node's monotonic clock:
-    /// S-POLICY-04's window (decision 178), in which it may decide a caller's request under what it adopted.
+    /// Whether this life last adopted an answer within the window of this reading of its node's monotonic clock
+    /// ([`heard_within_the_window`]): S-POLICY-04's window (decision 178), in which it may decide a caller's request under
+    /// what it adopted.
     fn in_window(&self, mono_ms: u64) -> bool {
         let heard = locked(&self.kept).get(&self.app).and_then(|place| place.heard_ms);
-        heard.is_some_and(|heard| mono_ms.saturating_sub(heard) <= GRANTS_ASK_AGAIN.value().0)
+        heard.is_some_and(|heard| heard_within_the_window(heard, mono_ms))
     }
 
     /// What this life has adopted, if it has adopted anything.
