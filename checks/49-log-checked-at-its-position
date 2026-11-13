@@ -7,14 +7,17 @@
 # it. S-1(a) is the proof's invariant: a commit is valid on the fold of exactly the commits before it.
 #
 # The program, since a proof of the design says nothing of the code: SPEC has S-LOG-01's defect planted in
-# production caught by a scenario naming this ID. every_move_is_checked_at_the_position_it_fills runs the one
-# step again, on every node's view of every log, on what the rows before each commit leave.
-# a_row_stays_once_written holds that a row stays where it is, so a fold that reads too few rows and fills a
-# position over them shows, and a_fire_is_checked_at_the_position_it_fills does for a fire what the first does for
-# a request, so a fire decided on an older state shows.
+# production caught by a scenario naming this ID. That is the suite's storm (decision 204 (a) took the old
+# scenarios away: every_move_is_checked_at_the_position_it_fills, a_row_stays_once_written and
+# a_fire_is_checked_at_the_position_it_fills), whose invariant every_move_checked_at_its_position
+# (scenarios/suite/inv_log_position.rs) runs production's own one step again after every step, on every node's view
+# of every app actor's log, on what the rows before each request and each fire leave, and holds that a row, once
+# written, stays where it is while one node holds the actor. The two plants of this ID went with the old scenarios:
+# the storm has not been shown to place their race (the lead held their re-filing, 187ad8a3a), so none is filed
+# against this invariant yet.
 #
-# Exit 1 means the proof failed or the scenario found a broken promise. Anything else that stops this is no
-# finding, and exits 2.
+# Exit 1 means the proof failed or that invariant found a broken promise on a seed. Anything else that stops this
+# is no finding, and exits 2.
 # covers = ["S-LOG-01"]
 # route = "proven"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
@@ -60,19 +63,22 @@ else
     printf '%s\n' "$result" >"$kept/$read_here.$$" && mv "$kept/$read_here.$$" "$kept/$read_here" || exit 2
 fi
 
-# Only the scenario's own word counts: any other failure is a crash of this check.
+# Only the invariant's own word counts: a seed whose failure names it is a broken promise. A seed that failed any
+# other way, another of the storm's invariants breaking first included, was not judged to its end by it, so this
+# says so and exits 2: it is no finding, and no pass either.
 cd "$root" || exit 2
-for scenario in every_move_is_checked_at_the_position_it_fills a_row_stays_once_written \
-    a_fire_is_checked_at_the_position_it_fills; do
-    code=0
-    said="$(cargo run -q --locked -p temper-v2 -- dst "$scenario" --seeds 16 2>&1)" || code=$?
-    if [ "$code" -ne 0 ]; then
-        tail -n 5 <<<"$said" | cut -c1-400
-        grep -qE "^$scenario seed [0-9]+ trace [0-9a-f-]+ FAILED: " <<<"$said" && exit 1
-        exit 2
-    fi
-    echo "the program: $scenario on 16 seeds"
-done
+scenario=a_storm_holds_every_invariant
+invariant=every_move_checked_at_its_position
+code=0
+said="$(cargo run -q --locked -p temper-v2 -- dst "$scenario" --seeds 16 2>&1)" || code=$?
+if [ "$code" -ne 0 ]; then
+    tail -n 5 <<<"$said" | cut -c1-400
+    broke="^$scenario seed [0-9]+ trace [0-9a-f-]+ FAILED: transition [0-9]+: $invariant \(\) broke( at the run's end)?: "
+    grep -qE "$broke" <<<"$said" && exit 1
+    echo "the program: $scenario failed on a seed by something other than $invariant, so that seed is not judged"
+    exit 2
+fi
+echo "the program: $scenario on 16 seeds, judged by $invariant"
 exit 0
 
 # ---- what S-LOG-01 asks of the proof ----

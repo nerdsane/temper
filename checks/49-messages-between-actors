@@ -16,13 +16,16 @@
 # in any order fails M-2, a refusal with no commit fails M-3, and a send with no redelivery from the commit fails M-2 too.
 #
 # The program, since a proof of the design says nothing of the code: SPEC has these defects planted in production caught
-# by the trace check or a scenario naming this ID. messages_land_in_their_senders_log_order holds the order on the real
-# machine, by a receiver that can't take the first of two messages yet and then under the seed's faults, and the rest
-# hold what the receiver and the sender each commit, from the logs, with nothing asking: a refusal is a commit holding
-# its key, a resend meets the dedup index, and a holder that restores a commit delivers what that commit holds.
+# by the trace check or a scenario naming this ID. That is the suite's storm (decision 204 (a) took the old scenarios
+# away: messages_land_in_their_senders_log_order, refusal_behind_a_success_is_journaled,
+# work_outlives_the_caller_who_hung_up, retried_request_repeats_no_follow_on and every_follow_on_ends_once_under_faults),
+# whose invariant messages_in_their_senders_order (scenarios/suite/inv_timers_messages.rs) holds that a receiver's
+# log decides each message once, and a sender's messages in its log order. What the old ones held beyond that (a
+# refusal committing its key, a resend meeting the dedup index, a restored commit delivering what it holds) no suite
+# invariant names yet, and no plant of this ID is filed against this one.
 #
-# Exit 1 means the proof or the model failed or a scenario found a broken promise. Anything else that stops this is no
-# finding, and exits 2.
+# Exit 1 means the proof or the model failed or that invariant found a broken promise on a seed. Anything else that
+# stops this is no finding, and exits 2.
 # covers = ["S-WORK-05"]
 # route = "proven"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
@@ -122,23 +125,22 @@ must_fail M-2 reply-slice MSG_ORDER=Unordered
 must_fail M-3 reply-s1 MSG_REFUSAL=AppliedIdsOnly
 must_fail M-2 reply-slice MSG_SEND=AtMostOnce
 
-# Only a scenario's own word counts: any other failure is a crash of this check.
+# Only the invariant's own word counts: a seed whose failure names it is a broken promise. A seed that failed any
+# other way, another of the storm's invariants breaking first included, was not judged to its end by it, so this
+# says so and exits 2: it is no finding, and no pass either.
 cd "$root" || exit 2
-for scenario in \
-    messages_land_in_their_senders_log_order \
-    refusal_behind_a_success_is_journaled \
-    work_outlives_the_caller_who_hung_up \
-    retried_request_repeats_no_follow_on \
-    every_follow_on_ends_once_under_faults; do
-    code=0
-    said="$(cargo run -q --locked -p temper-v2 -- dst "$scenario" --seeds 16 2>&1)" || code=$?
-    if [ "$code" -ne 0 ]; then
-        tail -n 5 <<<"$said" | cut -c1-400
-        grep -qE "^$scenario seed [0-9]+ trace [0-9a-f-]+ FAILED: " <<<"$said" && exit 1
-        exit 2
-    fi
-    echo "the program: $scenario on 16 seeds"
-done
+scenario=a_storm_holds_every_invariant
+invariant=messages_in_their_senders_order
+code=0
+said="$(cargo run -q --locked -p temper-v2 -- dst "$scenario" --seeds 16 2>&1)" || code=$?
+if [ "$code" -ne 0 ]; then
+    tail -n 5 <<<"$said" | cut -c1-400
+    broke="^$scenario seed [0-9]+ trace [0-9a-f-]+ FAILED: transition [0-9]+: $invariant \(\) broke( at the run's end)?: "
+    grep -qE "$broke" <<<"$said" && exit 1
+    echo "the program: $scenario failed on a seed by something other than $invariant, so that seed is not judged"
+    exit 2
+fi
+echo "the program: $scenario on 16 seeds, judged by $invariant"
 exit 0
 
 # ---- what S-WORK-05 asks of the proof ----

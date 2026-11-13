@@ -87,8 +87,7 @@ SEAMS = {
 READ_OVER_A_PARAMETER = {"NodeFacts", "NodeReads"}
 # The files of temper-sim that may implement the kernel's traits: the assertion library's doctored machines, each
 # breaking one property so that the library shows it can fail (the determinism linter's SAMPLE_FOLDERS name it too).
-SAMPLES = ("crates/temper-sim/src/assertions/report.rs", "crates/temper-scenarios/src/sample.rs", "scenarios/sim/foundation/",
-           "scenarios/host/conformance/")
+SAMPLES = ("crates/temper-sim/src/assertions/report.rs",)
 STD_TRAITS = {"Debug", "Display", "Write", "Default", "Clone", "Iterator", "Drop", "From", "Future", "Read", "Hash",
               "PartialEq", "Eq", "PartialOrd", "Ord", "AsRef", "Deref", "Error", "FromStr", "TryFrom"}
 SHORTEST_COPY = 60
