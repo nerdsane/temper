@@ -57,14 +57,15 @@ exit 0
 //! the two widenings, the two mints a create move calls, the cluster's mint and the claimed tenant's mint makes a
 //! handle, in a `fn` or outside one, nothing re-points one, the door reads a name as listed and takes no other way
 //! through, a `ScopedMap` has only its listed methods and nothing else reads its entries, and key text keeps its one
-//! form and comes only from a handle. Each mint is named only by its import and its one call, in its create move, right
-//! after that move draws the id, so no value from a request or a record picks a scope. The door is named only by its
-//! import and its one call, which is the whole of the host's `running_scope`, on the runtime's `Ctx`, that file is one
-//! the compiler reads, and only the host's two bucket prefixes hand the runtime's path builders a name, each from a
-//! handle. In a crate that holds the runtime or touches files, no literal, string or char, holds a `/`, which is how a
-//! path is spelled. Outside the kernel's scope file, no literal in a kernel crate writes an id as a key does, with
-//! `:032x}`, since the door would mint whatever scope that text named, and nothing calls `.bits()`, which is how a key
-//! would drop part of its scope.
+//! form and comes only from a handle. Each create move's mint is named only by its import and its one call, in its
+//! create move, right after that move draws the id, so no value from a request or a record picks a scope; the cluster's
+//! and the claimed tenant's are named only in the fns of NodeClaims, the second from a claim kept there. The door is
+//! named only by its import and its one call, which is the whole of the host's `running_scope`, on the runtime's `Ctx`,
+//! that file is one the compiler reads, and only the host's two bucket prefixes hand the runtime's path builders a
+//! name, each from a handle. In a crate that holds the runtime or touches files, no literal, string or char, holds a
+//! `/`, which is how a path is spelled. Outside the kernel's scope file, no literal in a kernel crate writes an id as a
+//! key does, with `:032x}`, since the door would mint whatever scope that text named, and nothing calls `.bits()`,
+//! which is how a key would drop part of its scope.
 //!
 //! The door is on the real path (SPEC, and the model's `mint_scope_handle`). The host's transaction is made
 //! only with the handle minted for its move, from the name the runtime holds the actor under, and a machine
@@ -482,10 +483,11 @@ const CLUSTER_FNS: [(&str, &str); 6] = [
         ":: Applied { position , . . } ) = > { kept . ended_at = kept . ended_at . max ( position ) ; ",
         "kept . replies . clear ( ) ; } Ok ( PlatformReply :: Refused { reason : PlatformRefusal :: Gone ",
         ", read , } ) = > { kept . ended_at = kept . ended_at . max ( at ( & read ) . unwrap_or ( u64 :: ",
-        "MAX ) ) ; kept . replies . clear ( ) ; } Ok ( PlatformReply :: Found { . . } | PlatformReply :: ",
-        "Refused { . . } ) | Err ( _ ) if fact = > { kept . replies . remove ( body ) ; } Ok ( ",
-        "PlatformReply :: Found { . . } | PlatformReply :: Refused { . . } ) | Err ( _ ) = > { } } self . ",
-        "tenants . insert ( & tenant , kept ) ; }",
+        "MAX ) ) ; kept . replies . clear ( ) ; } Ok ( PlatformReply :: Refused { read , . . } ) if fact ",
+        "= > { kept . ended_at = kept . ended_at . max ( at ( & read ) . unwrap_or ( u64 :: MAX ) ) ; ",
+        "kept . replies . remove ( body ) ; } Ok ( PlatformReply :: Found { . . } ) | Err ( _ ) if fact = ",
+        "> { kept . replies . remove ( body ) ; } Ok ( PlatformReply :: Found { . . } | PlatformReply :: ",
+        "Refused { . . } ) | Err ( _ ) = > { } } self . tenants . insert ( & tenant , kept ) ; }",
     )),
     ("NodeClaims", concat!(
         "fn tenant_of ( & self , actor : & str ) - > Option < ScopeHandle < TenantScope > > { let claims ",
@@ -1782,6 +1784,15 @@ fn the_cluster_scope_alone(sources: &[Source]) -> Vec<String> {
     }
     // What hands on the claimed tenant's handle, named only in the listed fns: its own definition and the two that use
     // it, so no other fn takes a handle a record picked (the review of a2ba2f8ed).
+    for source in sources.iter().filter(|source| source.file != CALLER_FILE) {
+        if source.tokens.iter().any(|token| token == HANDS_ON_THE_TENANT) {
+            broken.push(format!(
+                "{}: {HANDS_ON_THE_TENANT} here: it hands on a tenant's handle a kept claim picked, so only {CALLER_FILE}'s \
+                 listed fns may name it, and a child module or a macro from elsewhere could reach it",
+                source.file
+            ));
+        }
+    }
     if let Some(caller) = sources.iter().find(|source| source.file == CALLER_FILE) {
         let named = caller.tokens.iter().filter(|token| *token == HANDS_ON_THE_TENANT).count();
         let in_fn = |(_, whole): &&(&str, &str)| whole.split(' ').filter(|word| *word == HANDS_ON_THE_TENANT).count();
@@ -1823,7 +1834,7 @@ fn the_cluster_scope_alone(sources: &[Source]) -> Vec<String> {
     let mut waiting = CLUSTER_FNS.to_vec();
     for function in functions(tokens) {
         let header = function.header.as_str();
-        let of_the_claims = matches!(header, "NodeClaims" | "HeardClaims" | "HeardOfTheTenant")
+        let of_the_claims = matches!(header, "NodeClaims" | "HeardClaims" | "HeardOfTheTenant" | "HeardFact")
             || (header.is_empty() && CLUSTER_FREE_FNS.contains(&function.name));
         let a_trait_of_theirs = ["for NodeClaims", "for HeardClaims", "for HeardOfTheTenant", "for HeardFact"]
             .iter()

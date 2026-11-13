@@ -32,7 +32,7 @@ use temper_kernel::outside::Journaled;
 use temper_kernel::platform::PlatformMachine;
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce};
 use temper_kernel::status::{ActorReport, AppServed, KernelCommit, NodeReport};
-use temper_sim::{ASK_HEAR_ITS_END_MS, ASK_WITHIN_MS, Event, Failure, NodeVault, NodeView, Schedule, Sim};
+use temper_sim::{ASK_HEAR_ITS_END_MS, ASK_WITHIN_MS, Event, Failure, NodeVault, Schedule, Sim};
 
 use super::apps;
 use super::invariant::Heard;
@@ -162,7 +162,6 @@ impl Front {
         let world = sim.world();
         let moved = world.transition() != before;
         judge.settle(&mut self.book.borrow_mut());
-        self.stamp_ends(sim);
         if !moved {
             let mut book = self.book.borrow_mut();
             book.stalls = book.stalls.saturating_add(1);
@@ -186,7 +185,6 @@ impl Front {
         loop {
             self.send((sim, judge))?;
             judge.settle(&mut self.book.borrow_mut());
-            self.stamp_ends(sim);
             // A send can take the run on, its node's listener holding it or the node stopped, past an ask's time.
             self.unheard(judge, sim.world().elapsed_ms(), true);
             self.read_clocks(sim);
@@ -254,10 +252,7 @@ impl Front {
                 .elapsed_ms()
                 .saturating_add(ASK_WITHIN_MS)
                 .saturating_add(ASK_HEAR_ITS_END_MS);
-            let mut book = self.book.borrow_mut();
-            book.until.insert(ask.id, until_ms);
-            book.sent_by.insert(ask.id, ask.node);
-            drop(book);
+            self.book.borrow_mut().until.insert(ask.id, until_ms);
             judge.sending(
                 Heard {
                     actor: ask.actor.clone(),
@@ -343,21 +338,6 @@ impl Front {
             );
         }
         book.said = said;
-    }
-
-    /// When on its node's monotonic clock each ask's end that the judge just settled was heard, as serve's shell stamps
-    /// the answer it hears: the run moves while a shell waits for its next poll, so the stamp is taken here, not then.
-    fn stamp_ends(&self, sim: &Sim<PlatformMachine>) {
-        let world = sim.world();
-        let nodes = world.nodes();
-        let mono_of = |node: &u64| nodes.iter().find(|view| view.id() == *node).and_then(NodeView::mono_ms);
-        let mut book = self.book.borrow_mut();
-        let ended: Vec<u64> = book.ended.keys().copied().collect();
-        for id in ended {
-            if let Some(mono_ms) = book.sent_by.remove(&id).and_then(|node| mono_of(&node)) {
-                book.heard_mono.insert(id, mono_ms);
-            }
-        }
     }
 
     /// One caller goes on as far as it can without the run moving: whether it did anything, and its last try's answer
@@ -494,9 +474,8 @@ pub struct Book {
     dropped: BTreeSet<u64>,
     /// Each node up and how many processes it has had, as the front last read them, so one life is told from the next.
     lives: Vec<Life>,
-    /// The node each ask sent went to, until its end is stamped.
-    sent_by: BTreeMap<u64, u64>,
-    /// When on its node's monotonic clock each ask's end was heard, by the ask's id, until its shell takes it.
+    /// When on its node's monotonic clock each ask's end was heard, by the ask's id, as the judge heard it
+    /// (`Judge::heard`), until its shell takes it.
     heard_mono: BTreeMap<u64, u64>,
     /// The ask a shell has just taken the end of, and when that end was heard, for its `heard_reply`.
     just_heard: Option<(u64, u64)>,
@@ -535,6 +514,11 @@ impl Book {
     /// That this ask ended so, for its shell to take.
     pub fn ended(&mut self, id: u64, ended: AskEnded) {
         self.ended.insert(id, ended);
+    }
+
+    /// When on its node's monotonic clock this ask's end came, which its shell stamps what it keeps of it with.
+    pub fn heard_at(&mut self, id: u64, mono_ms: u64) {
+        self.heard_mono.insert(id, mono_ms);
     }
 
     /// What these nodes heard that may move a status, in the order they heard it, each told to its node's status waits.
@@ -676,7 +660,6 @@ impl Future for Awaiting {
         match book.ended.remove(&self.id) {
             Some(ended) => {
                 book.just_heard = book.heard_mono.remove(&self.id).map(|mono_ms| (self.id, mono_ms));
-                book.sent_by.remove(&self.id);
                 Poll::Ready(ended)
             }
             None => Poll::Pending,
@@ -872,7 +855,7 @@ impl ShellsNode for OnNode {
             .then(|| lifes.claims.reply_to(actor, body, fresh))
             .flatten()
     }
-    /// Stamped with when its end was heard, at the transition that brought it (`Front::stamp_ends`).
+    /// Stamped with when its end came, as the judge heard it (`Judge::heard`), as serve's shell stamps what it hears.
     fn heard_reply(&self, actor: &str, body: &[u8], reply: &[u8]) {
         let (now, mono_ms) = {
             let mut book = self.book.borrow_mut();

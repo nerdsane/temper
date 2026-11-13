@@ -3,7 +3,8 @@
 //! The kernel mints a handle itself, at the one door [`mint_running`], from the name the runtime holds
 //! the running actor under. A value from a request or a record can't become one, since nothing else
 //! makes a handle, but for a tenant or an app the kernel has just created and so has no actor of yet:
-//! `mint_drawn_tenant` and `mint_drawn_app`, private to this crate, take the id the create move drew.
+//! `mint_drawn_tenant` and `mint_drawn_app`, private to this crate, take the id the create move drew; and
+//! the two mints only `caller::NodeClaims` uses, below, one of them from the cluster log's own claim.
 //! A handle gives only its own scope and the wider scopes around it, never a sibling's,
 //! so kernel code that holds app A's handle has no way to app B's state. `checks/48-scope` fails the
 //! build if any of that changes.
