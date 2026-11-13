@@ -26,8 +26,10 @@
 //!
 //! What it passes: a key on the store that no node then reads back right, which the keyed outside call judges (S-DOOR-10,
 //! outside-door's), and an app's key made under the right name and root but never used to seal anything.
+//!
+//! It says how many apps made it judged, for the seed's report (`judged`): none on a run that never reaches its end.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
 use temper_egress::vault::{object_named, opened};
@@ -47,7 +49,11 @@ use temper_kernel::seal::KeyMaterial;
 use super::apps::{self, Loaded};
 use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId};
 
-pub struct MadeKeysInTheTable;
+#[derive(Debug, Default)]
+pub struct MadeKeysInTheTable {
+    /// The apps made whose data key it found on the store and opened, at the run's end.
+    judged: Cell<u64>,
+}
 
 /// An app the platform's log answered made, as the shell heard it: the log, the position of the commit that made it,
 /// the runtime name of the app's control actor, under the scope its answer named, and the app's id, if it named one.
@@ -146,8 +152,12 @@ impl Invariant for MadeKeysInTheTable {
                     app.control, app.position, app.log
                 )));
             }
+            self.judged.set(self.judged.get().saturating_add(1));
         }
         Ok(())
+    }
+    fn judged(&self) -> Vec<(&'static str, u64)> {
+        vec![("apps made whose data key it opened on the store", self.judged.get())]
     }
 }
 
