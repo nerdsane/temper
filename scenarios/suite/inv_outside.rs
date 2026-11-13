@@ -71,7 +71,10 @@
 //!   once, which declares at most once, starts attempt 2");
 //! - plants/S-DOOR-12/an-unknown-is-sent-again-without-its-status-query.patch, the query held due after a transient end
 //!   and not an unknown one: effects_that_may_repeat_say_so broke first, at transition 31611 ("... to queried starts
-//!   attempt 2 after attempt 1 ended unknown, and no status query of it is journaled before").
+//!   attempt 2 after attempt 1 ended unknown, and no status query of it is journaled before");
+//! - plants/S-DOOR-12/may-repeat-only-when-sent-without-a-key.patch, an effect labelled "may repeat" only when sent with
+//!   no key, which the door never does: effects_that_may_repeat_say_so broke first, at transition 31435 ("... to bare is
+//!   labelled may repeat false, where its destination honours no keys").
 //!
 //! SPEC's first S-WORK-07 defect, the call made while its move is still being committed, has no site this judge is the
 //! first to see: the only gate between a commit and the send is the runtime's reply fence, and a fence moved to the
