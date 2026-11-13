@@ -254,7 +254,11 @@ impl Audit {
                     continue;
                 };
                 let read = match PlatformReply::from_bytes(reply) {
-                    Ok(PlatformReply::Found { read, .. } | PlatformReply::Applied { read, .. } | PlatformReply::Refused { read, .. }) => read,
+                    Ok(
+                        PlatformReply::Found { read, .. }
+                        | PlatformReply::Applied { read, .. }
+                        | PlatformReply::Refused { read, .. },
+                    ) => read,
                     Err(why) => {
                         return Err(format!(
                             "{actor}: the client heard a platform read answered with a reply that does not read as a \
@@ -262,7 +266,11 @@ impl Audit {
                         ));
                     }
                 };
-                let own: Vec<u64> = read.iter().filter(|one| one.log == actor).map(|one| one.position).collect();
+                let own: Vec<u64> = read
+                    .iter()
+                    .filter(|one| one.log == actor)
+                    .map(|one| one.position)
+                    .collect();
                 if own.is_empty() {
                     judged.claim_nothing = judged.claim_nothing.saturating_add(1);
                     self.judged.insert(at);
