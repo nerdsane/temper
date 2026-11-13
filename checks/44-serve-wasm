@@ -66,9 +66,13 @@ reviewer=$(printf %s stand-in-reviewer-1 | od -An -tx1 | tr -d ' \n')
 grep -q "^review-answer doubles [0-9a-f]\{64\} $reviewer[0-9a-f]* pass$" "$work/printed" ||
     wrong "the verdict does not name its stand-in reviewer"
 grep -q '^module doubles [0-9a-f]\{64\}$' "$work/printed" || wrong "the verdict names no artefact of the module"
-# Its seed checks are not run, since the seed program can't run its modules yet, and the verdict says so (decision 151).
-grep -qx 'bound seed checks not run: this app has modules' "$work/printed" ||
-    wrong "the verdict does not say why its seed checks did not run"
+# Its seeds run its module: each of the eight names the module calls its nodes ran, one at least across them, and no
+# step is named as not run.
+calls=$(grep -E '^bound seeds: seed [0-9]+ passed trace [0-9a-f]+ commits [0-9]+ module calls [0-9]+ takeovers [0-9]+$' "$work/printed" |
+    awk '{ seeds++; calls += $(NF - 2) } END { print seeds + 0, calls + 0 }')
+[ "${calls%% *}" = 8 ] && [ "${calls##* }" != 0 ] ||
+    wrong "the verdict does not name eight seeds passing with the module calls they ran, one at least ($calls)"
+! grep -q '^step-not-run ' "$work/printed" || wrong "the verdict names a step as not run"
 grep -q '^reached Answered: .*"answer":42' "$work/printed" || wrong "the module's answer was not its record's next move"
 
 if [ "$broken" = 0 ]; then
