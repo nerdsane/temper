@@ -188,3 +188,65 @@ pub fn input_by_an_outside_impl() -> &'static String {
     //~^ ERROR: reaches `std::sync::once_lock::OnceLock::get_or_init`
     //~| ERROR: reaches `std::sync::once_lock::OnceLock`
 }
+
+/// Input, through an associated type of a local impl, met only as a projection: `Plain::made` is the trait's own
+/// method, and what it makes is `Read`, whose `Default` reads the program's arguments.
+pub trait Made {
+    type Out: Default + Into<String>;
+
+    fn made() -> String {
+        Self::Out::default().into()
+    }
+}
+
+pub struct Read(Vec<String>);
+
+impl Default for Read {
+    fn default() -> Self {
+        Self(std::env::args().collect())
+    }
+}
+
+impl From<Read> for String {
+    fn from(read: Read) -> Self {
+        read.0.concat()
+    }
+}
+
+pub struct Plain;
+
+impl Made for Plain {
+    type Out = Read;
+}
+
+pub fn input_by_an_associated_type() -> &'static String {
+    static HELD: OnceLock<String> = OnceLock::new();
+    //~^ ERROR: reaches `std::sync::once_lock::OnceLock`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock::new`
+    HELD.get_or_init(Plain::made)
+    //~^ ERROR: reaches `std::sync::once_lock::OnceLock::get_or_init`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock`
+}
+
+/// The same through a generic function, for an outside type: `made::<u8>` names no local type, and the local trait's
+/// impl for `u8` makes `Read`.
+fn made<T: Made>() -> String {
+    T::Out::default().into()
+}
+
+impl Made for u8 {
+    type Out = Read;
+}
+
+pub fn input_by_a_generic() -> &'static String {
+    static HELD: OnceLock<String> = OnceLock::new();
+    //~^ ERROR: reaches `std::sync::once_lock::OnceLock`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock::new`
+    HELD.get_or_init(made::<u8>)
+    //~^ ERROR: reaches `std::sync::once_lock::OnceLock::get_or_init`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock`
+}
