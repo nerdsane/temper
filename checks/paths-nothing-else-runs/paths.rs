@@ -368,8 +368,8 @@ fn main() -> ExitCode {
             Box::new(Expr::Literal(Value::Int(Int::from_i128(0)))),
         )
     };
-    // Order bound once as o, and its total read through a lookup of Order: by o itself, by a field of o's, or Item's
-    // looked up by a child's id made from o.
+    // Order bound once as o, and its total read through a lookup: of Order by o itself or by a field of o's, of Item by
+    // a child's id one step below o, by o itself or by an id two steps below, and of a table not written in place.
     let order_of = |key: Expr| Expr::Binary(BinaryOp::Get, Box::new(Expr::Table(name("Order"))), Box::new(key));
     let field_of = |of: Expr, record: &str, field: &str| Expr::Field {
         of: Box::new(of),

@@ -1357,24 +1357,32 @@ fn reach_of_tables(app: &App, tables: &[Name], over: &[&Expr]) -> Reach {
         return Reach::AcrossActorsUncovered;
     }
     // One actor holds one record of the root and its group's children of it, so a rule is one actor's only where one
-    // binder ranges over the root's keys and every other read of a table is a lookup that actor holds: the root's by
-    // that bound id, or a child's by a child's id made from it. A count, a sum, a lookup by any other key or of a table
-    // not written in place reads every actor's records, or may (DST findings 205, 206).
+    // binder ranges over the root's keys and every other read of a table is a lookup that actor holds: of a table as
+    // many parents below the root as its key is ChildId steps over that bound id, the root's by the id itself. A count,
+    // a sum, a lookup by any other key or of a table not written in place reads every actor's records, or may (DST
+    // findings 205, 206).
     let mut read = (0_u64, None, Vec::new(), false);
     over.iter().for_each(|expr| count_binders_over(root, expr, &mut read));
     let (binders, named, lookups, stray) = read;
-    let from = |key: &Expr, bound: &Name| {
-        let mut key = key;
-        while let Expr::Binary(BinaryOp::ChildId, parent, _) = key {
-            key = parent;
+    let below = |table: &Name| {
+        let (mut at, mut parents) = (table, 0_usize);
+        for _ in &app.records {
+            let Some(parent) = app.record(at).and_then(|record| record.parent.as_ref()) else {
+                break;
+            };
+            (at, parents) = (parent, parents.saturating_add(1));
         }
-        matches!(key, Expr::Bound(name) if name == bound)
+        parents
+    };
+    let from = |key: &Expr, bound: &Name, steps: usize| {
+        let (mut key, mut taken) = (key, 0_usize);
+        while let Expr::Binary(BinaryOp::ChildId, parent, _) = key {
+            (key, taken) = (parent, taken.saturating_add(1));
+        }
+        taken == steps && matches!(key, Expr::Bound(name) if name == bound)
     };
     if let (1, Some(bound), false) = (binders, named, stray)
-        && lookups.iter().all(|(table, key)| {
-            let own = matches!(key, Expr::Bound(name) if name == bound);
-            if *table == root { own } else { !own && from(key, bound) }
-        })
+        && lookups.iter().all(|(table, key)| from(key, bound, below(table)))
     {
         Reach::OneActor
     } else {
