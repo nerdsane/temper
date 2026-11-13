@@ -858,7 +858,11 @@ fn judge_starts(so_far: &mut HeardSoFar, (node, actor): (u64, &str), folded: &Fo
 /// its asking commit, which no look saw before `asked`, and within what its target keeps keys for of its first attempt,
 /// which began no later than `first`, as a target keeps a key from when it hears it. A first attempt is bound by
 /// neither: S-DOOR-12 has every effect reach the door at least once, and its keeps-keys time "bounds resends".
-fn resend_past(effect: &Effect, (attempt, began): (u32, u64), (asked, first): (Option<u64>, Option<u64>)) -> Option<String> {
+fn resend_past(
+    effect: &Effect,
+    (attempt, began): (u32, u64),
+    (asked, first): (Option<u64>, Option<u64>),
+) -> Option<String> {
     if attempt < 2 {
         return None;
     }
@@ -886,11 +890,7 @@ fn resend_past(effect: &Effect, (attempt, began): (u32, u64), (asked, first): (O
 /// Each holder of an actor whose app asks effects that this invariant keeps no record of yet, at its first look as
 /// holder: its start counts are what the bucket's files rebuild then, and the time is the look before, since a holder
 /// journals nothing of an actor before it holds it and a start is confirmed only through the bucket.
-fn open_holders(
-    seen: &Observed<'_>,
-    so_far: &mut HeardSoFar,
-    holders: &BTreeSet<(u64, String)>,
-) -> Result<(), String> {
+fn open_holders(seen: &Observed<'_>, so_far: &mut HeardSoFar, holders: &BTreeSet<(u64, String)>) -> Result<(), String> {
     for (node, actor) in holders {
         if so_far.held.contains_key(actor) {
             continue;
@@ -999,7 +999,8 @@ impl Invariant for EffectsRunAfterTheCommit {
         let now = seen.wall_ms();
         // Which node holds each actor now, read at every look once a log of an actor asking effects has been read; a
         // holder that no longer holds its actor loses what was kept of its log.
-        let holders: BTreeSet<(u64, String)> = if logs.is_empty() && so_far.held.is_empty() && so_far.effects.is_empty() {
+        let holders: BTreeSet<(u64, String)> = if logs.is_empty() && so_far.held.is_empty() && so_far.effects.is_empty()
+        {
             BTreeSet::new()
         } else {
             seen.nodes()
@@ -1023,7 +1024,11 @@ impl Invariant for EffectsRunAfterTheCommit {
             }
         }
         so_far.counts.effects = so_far.effects.len();
-        so_far.counts.starts_seen = so_far.held.values().map(|holder| holder.started.values().sum::<u32>()).sum::<u32>() as usize;
+        so_far.counts.starts_seen = so_far
+            .held
+            .values()
+            .map(|holder| holder.started.values().sum::<u32>())
+            .sum::<u32>() as usize;
         so_far.last_wall = now;
         let heard = seen.outside_heard();
         let new = heard.get(so_far.judged..).unwrap_or_default().to_vec();
@@ -1094,8 +1099,8 @@ impl Invariant for EffectsRunAfterTheCommit {
             }
             // The retry bound, on the simulator's own clock (`resend_past`): an attempt reaches its target within its
             // destination's deadline of its start, or not at all, so one heard now began no earlier than a deadline ago.
-            let first = so_far.first_started.entry(key.clone()).or_insert(now);
-            let since = (so_far.asked_seen.get(&key).copied(), Some(*first));
+            let first = *so_far.first_started.entry(key.clone()).or_insert(now);
+            let since = (so_far.asked_seen.get(&key).copied(), Some(first));
             let began = now.saturating_sub(effect.destination.deadline.0);
             if let Some(past) = resend_past(&effect, (heard_attempts, began), since) {
                 return Err(broken(
