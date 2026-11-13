@@ -463,7 +463,12 @@ fn the_sender_delivered(table: &TransitionTable) -> Result<Vec<Planned<Value>>, 
         control_position: 0,
     };
     let heard = Arc::new(Mutex::new(Vec::new()));
-    let watch = BothReadings { as_written: table.clone(), heard: Arc::clone(&heard) };
+    let senders = Arc::new(Mutex::new(Vec::new()));
+    let watch = BothReadings {
+        as_written: table.clone(),
+        heard: Arc::clone(&heard),
+        senders: Arc::clone(&senders),
+    };
     let entry = under_the_door(table.clone(), serving.clone()).heard_by(Box::new(watch));
     let (mut entry, mut note) = (entry, under_the_door(table.clone(), serving.clone()));
     let principal = Principal::verified(CallerKind::Person, OpaqueId::new("someone".to_string()), None);
@@ -521,6 +526,14 @@ fn the_sender_delivered(table: &TransitionTable) -> Result<Vec<Planned<Value>>, 
     let mut entries = Rows::default();
     entry.handle(copy, &mut entries).map_err(|why| why.0)?;
     let logged = entries.commit_at(0).map_err(|why| why.0)?;
+    let handed = senders.lock().map_err(|_| "the watch's senders were poisoned".to_string())?.clone();
+    let the_note = Value::Id { record: name("Note"), id: OpaqueId::new("n7".to_string()) };
+    if handed != [Some(the_note.clone())] {
+        return Err(format!(
+            "the entry's machine was handed {handed:?} as the sender of the move the message caused, where the record \
+             whose commit sent it is {the_note:?}, by its type and its id"
+        ));
+    }
     let compared = heard.lock().map_err(|_| "the watch's tally was poisoned".to_string())?.clone();
     if compared.is_empty() || compared.iter().any(Result::is_err) {
         return Err(format!(
@@ -541,6 +554,8 @@ fn the_sender_delivered(table: &TransitionTable) -> Result<Vec<Planned<Value>>, 
 struct BothReadings {
     as_written: TransitionTable,
     heard: Arc<Mutex<Vec<Result<(), Disagreement>>>>,
+    /// The sender each move was handed, as the kernel's delivery wrote it in the copy.
+    senders: Arc<Mutex<Vec<Option<Value>>>>,
 }
 
 impl MoveWatch for BothReadings {
@@ -551,6 +566,9 @@ impl MoveWatch for BothReadings {
         };
         if let Ok(mut heard) = self.heard.lock() {
             heard.push(compared);
+        }
+        if let Ok(mut senders) = self.senders.lock() {
+            senders.push(sender.cloned());
         }
     }
 }

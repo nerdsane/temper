@@ -1,4 +1,5 @@
 check: 49-quint-forms
+line: as the sender of the move the message caused, where the record
 why: S-IR-02: the kernel writes the receiver's type into a message's copy as its sender's type, keeping the sender's id, so a move that a record of another type caused answers an id of its own type that names no record that sent it (decision 191 (j)).
 
 diff --git a/crates/temper-kernel/src/commit/delivery.rs b/crates/temper-kernel/src/commit/delivery.rs
