@@ -265,8 +265,8 @@ pub struct Judge {
     ends: Vec<(u64, Event, usize)>,
     /// How many sends and ends the client has had, each its own moment.
     moments: usize,
-    /// The node each ask in `asking` was sent from, by its id: an end comes back to the node its ask was sent from, as
-    /// a connection's answer comes back on it.
+    /// The node each ask in `asking` was sent from, by its id, on whose monotonic clock its end's coming is read
+    /// (`ends_heard_at`).
     sent_from: BTreeMap<u64, u64>,
     /// When on its asking node's monotonic clock each end in `ends` came, by the ask's id, for the front.
     ends_heard_at: BTreeMap<u64, u64>,
@@ -277,8 +277,11 @@ pub struct Judge {
     /// Each end heard while an ask was being sent, of a call whose id had not come back, by that id, with the moment it
     /// was heard and when on the asking node's clock: it is that ask's if the ask went as that call.
     heard_while_sending: Vec<(u64, Event, usize, Option<u64>)>,
-    /// An end `sent_as` put on `ends` behind one heard after it, said.
-    out_of_order: Option<String>,
+    /// Every call the front sent, by its id, never pruned: an end of a call no ask in `asking` went as is a late end
+    /// of one of these, or else the run fails.
+    sent: BTreeSet<u64>,
+    /// An end heard while an ask was being sent of a call the front never sent, said.
+    stray: Option<String>,
     /// Each actor a caller has asked of.
     pub actors: Vec<String>,
     /// Each app the storm loaded, by the hash of the bundle it is served under.
@@ -324,28 +327,26 @@ impl Judge {
     /// was being sent is its end now.
     pub fn sent_as(&mut self, call: u64) {
         let heard = std::mem::take(&mut self.heard_while_sending);
+        self.sent.insert(call);
         let Some(id) = self.sending_now.take() else {
             return;
         };
         self.calls.insert(call, id);
         for (one, event, at, mono_ms) in heard {
             if one == call {
-                if let Some((_, _, later)) = self.ends.last().filter(|(_, _, later)| *later > at)
-                    && self.out_of_order.is_none()
-                {
-                    self.out_of_order = Some(format!(
-                        "the end of call {call}, heard at moment {at} while its ask was being sent, went in behind an \
-                         end heard at moment {later}"
-                    ));
-                }
                 self.ended(id, event, at, mono_ms);
+            } else if !self.sent.contains(&one) && self.stray.is_none() {
+                self.stray = Some(never_sent(one));
             }
         }
     }
 
-    /// This is the end heard of this ask's call, at this moment, and when on its asking node's clock, if it was up.
+    /// This is the end heard of this ask's call, at this moment, and when on its asking node's clock, if it was up. It
+    /// goes among the ends of this transition by its moment, so the heard log keeps the order the ends were heard in,
+    /// one held while its ask was being sent among them.
     fn ended(&mut self, id: u64, event: Event, at: usize, mono_ms: Option<u64>) {
-        self.ends.push((id, event, at));
+        let place = self.ends.partition_point(|(_, _, heard_at)| *heard_at < at);
+        self.ends.insert(place, (id, event, at));
         if let Some(mono_ms) = mono_ms {
             self.ends_heard_at.insert(id, mono_ms);
         }
@@ -397,8 +398,9 @@ impl Scenario for Judge {
     /// An end of an ask the client is making, by the call it went as (`sent_as`), as a client hears its own call's end on
     /// its own connection: several shells can ask one actor the same bytes at once (a control actor's grants, say), from
     /// one node or several, and each hears its own call's end. An end heard while its ask is being sent, before the
-    /// call's id has come back, is that ask's once the id says so. The end of a call no ask in `asking` went as (one
-    /// whose time ran out, say) is no one's.
+    /// call's id has come back, is that ask's once the id says so, in its place among the ends by when it was heard.
+    /// The end of a call the front sent that no ask in `asking` went as (one whose time ran out) is no one's, and the end
+    /// of a call the front never sent fails the run.
     fn heard(&mut self, event: &Event, world: &World<'_>) -> Result<(), String> {
         if let Some(moved) = front::moved_by(event) {
             self.moves.push(moved);
@@ -414,7 +416,12 @@ impl Scenario for Judge {
         };
         let known = self.calls.get(call).copied();
         let Some(id) = known.or(self.sending_now) else {
-            return Ok(());
+            // A late end of a call the front sent, its ask over as unheard, is no one's; one of any other call fails.
+            return if self.sent.contains(call) {
+                Ok(())
+            } else {
+                Err(never_sent(*call))
+            };
         };
         if !self.asking.iter().any(|heard| heard.id == id) {
             return Ok(());
@@ -436,7 +443,7 @@ impl Scenario for Judge {
     }
 
     fn across_nodes(&mut self, world: &World<'_>) -> Result<(), String> {
-        if let Some(why) = self.out_of_order.take() {
+        if let Some(why) = self.stray.take() {
             return Err(why);
         }
         if let Some(watch) = self.watch.as_mut() {
@@ -456,6 +463,12 @@ impl Scenario for Judge {
         }
         Ok(())
     }
+}
+
+/// That the client heard the end of this call, which the front never sent: `Sim::call` or `Sim::send` said an id other
+/// than the one its call's end carries.
+fn never_sent(call: u64) -> String {
+    format!("the client heard the end of call {call}, which the front never sent")
 }
 
 /// What a storm made through the front for one tenant: the tenant as its answer named it (which names its platform log
@@ -840,7 +853,8 @@ impl Run {
             calls: BTreeMap::new(),
             sending_now: None,
             heard_while_sending: vec![],
-            out_of_order: None,
+            sent: BTreeSet::new(),
+            stray: None,
             actors: vec![],
             apps: [&counter, &relay, &pager, &waits, &keyed, &teller]
                 .into_iter()
