@@ -1756,7 +1756,11 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
         if let Err(reason) = self.may_change(change, principal, &self.decided_at(txn)) {
             return refused(reason);
         }
-        let refuses = if takes { self.refuses_taking(grant) } else { self.refuses_giving(grant) };
+        let refuses = if takes {
+            self.refuses_taking(grant)
+        } else {
+            self.refuses_giving(grant)
+        };
         if let Some(reason) = refuses {
             return refused(reason);
         }
