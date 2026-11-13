@@ -61,8 +61,32 @@
 //!
 //! A log a look can't read is kept and read again, never skipped (unread.rs), and every log still kept at the run's end
 //! breaks the invariant that kept it. A row that does not decode, or a bucket that does not rebuild at a step that needs
-//! it, breaks the run. Neither names a SPEC promise in `covers` until another hand's plant is caught by its name
-//! (run/unit-notes/suite-coverage.md).
+//! it, breaks the run.
+//!
+//! Each names its SPEC promise on another hand's plant it catches by its name (run/unit-notes/suite-coverage.md), each
+//! by the plant writer, from SPEC's own planted defects, run at storm seed 6 on cbd4663fa (work/inv-outside a299ee9d5
+//! with the plants merged), where seed 6 passes without them and judges one tell's four effects in the quiet phase:
+//! - plants/S-WORK-07/an-at-most-once-call-is-sent-again-after-a-transient-answer.patch, a transient answer at an
+//!   at-most-once destination tried again: effects_run_after_the_commit broke first, at transition 31911 ("... to
+//!   once, which declares at most once, starts attempt 2");
+//! - plants/S-DOOR-12/an-unknown-is-sent-again-without-its-status-query.patch, the query held due after a transient end
+//!   and not an unknown one: effects_that_may_repeat_say_so broke first, at transition 31611 ("... to queried starts
+//!   attempt 2 after attempt 1 ended unknown, and no status query of it is journaled before").
+//!
+//! SPEC's first S-WORK-07 defect, the call made while its move is still being committed, has no site this judge is the
+//! first to see: the only gate between a commit and the send is the runtime's reply fence, and a fence moved to the
+//! holder's own disk is stopped by temperd's own audit ("reply 1 not eligible", vendor/temperd/crates/dst/src/audit.rs)
+//! before any tell (the plant writer's run at seed 6).
+//!
+//! check = "a_storm_holds_every_invariant"
+//! invariant = "effects_run_after_the_commit"
+//! covers = ["S-WORK-07"] owner = "inv_outside"
+//! route = "dst"
+//!
+//! check = "a_storm_holds_every_invariant"
+//! invariant = "effects_that_may_repeat_say_so"
+//! covers = ["S-DOOR-12"] owner = "inv_outside"
+//! route = "dst"
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, PoisonError};
 
@@ -717,7 +741,7 @@ impl Invariant for EffectsRunAfterTheCommit {
         "effects_run_after_the_commit"
     }
     fn covers(&self) -> &'static [SpecId] {
-        &[]
+        &["S-WORK-07"]
     }
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
         let name = self.name();
@@ -911,7 +935,7 @@ impl Invariant for EffectsThatMayRepeatSaySo {
         "effects_that_may_repeat_say_so"
     }
     fn covers(&self) -> &'static [SpecId] {
-        &[]
+        &["S-DOOR-12"]
     }
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
         let name = self.name();
