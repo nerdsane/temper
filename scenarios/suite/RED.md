@@ -189,3 +189,19 @@ with them, so a seed's run is another run. On the storm's 15 background seeds at
   way after (38ae0a656bf54513), where before it installed them and ended "in 12 tries, none placed its race"
   (91fc1b8e4c6d8393, transition 197201).
 Both are red as "Nothing installed under the seed's faults" above is red: the run tested nothing, and says so.
+
+## Ends paired by their bytes (call-id-pairing's, audit A row 16, DST-FINDINGS 222)
+
+Until 924825f34 the storm's client (`Judge::heard`) paired each end with an ask by the ask's actor and bytes, then the
+node the end came back to, then the earliest sent. 002d824c9 held that pairing against the call each ask went as
+(`Sim::call` and `Sim::send` say the call's id from then on) and failed the run where they differed. On audit A's 15
+seeds, at main 029f2f542, it failed on four (run/logs/call-id-pairing/row16-redgreen-924825f34.log in the records):
+- `a_storm_holds_every_invariant` seed 1: "transition 22655: the client paired the end of call 552, which ask 311 went
+  as, with ask 310, by its actor and bytes", trace b4d758592116de00.
+- seed 2: call 745 (ask 545's) with ask 544, transition 24391, trace 9e10528338af2158.
+- seed 5: call 1335 (ask 425's) with ask 426, transition 62606, trace 260cf9e589a4fb8b.
+- seed 9: call 121 (ask 49's) with ask 50, trace a621435601cf0577.
+924825f34 pairs by the call's id. Seeds 5 and 9 then end as at main, with main's traces (efbe9e70aadda1c6, "nothing
+tested", and 145d963159ede393, the audit's "no receipt to the bucket"). Seed 1 passes at main (dc02c6d65100dd21) and
+with the fix (a27390af0fb3fbf9). Seed 2 fails the audit's floor at main (e645aa884212e2f1, transition 32078) and with the
+fix (ac3e435fd1a81750, transition 33341). The other 11 seeds give the same trace at 002d824c9 and 924825f34.
