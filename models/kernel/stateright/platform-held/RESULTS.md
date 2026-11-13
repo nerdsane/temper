@@ -1,6 +1,6 @@
 # Results of platform-held
 
-> The first `platform`, which this copy began beside, was retired on 13 November (decision 204 (b)): this copy has its states with PL-1 to PL-3 added (PL-1 went later the same day; see the README), so it stays in its place and `models/platform-tie` walks it. Where this file names `platform` or `../platform`, it means that copy as it stood at main `12d937200`.
+> The first `platform`, which this copy began beside, was retired on 13 November (decision 204 (b)): this copy has its states with PL-1 to PL-3 added, so it stays in its place and `models/platform-tie` walks it. Where this file names `platform` or `../platform`, it means that copy as it stood at main `12d937200`.
 
 Every run below ran on workspace-temper-v2-2 through `ws-run`, on 10 November 2026 at about 08:14 to 08:18 UTC, at commit `d7be12827` (this model as committed then; only `README.md` and this file have changed in this folder since), with an address-space cap (`ulimit -v 12000000`) on a machine other work was sharing, so the seconds are only a guide. Every search ran to its end; none stopped. When these ran no check ran this model; `checks/79-models-of-the-rest` has run it since. At the time: its rows for `checks/models-of-the-rest/results.txt`, which would pin each word and state count of the six sizes and the races, change a check, so they wait for Sesh's words (`run/LANDING.md` rule 7) on branch `work/models-held-d-cop-pins`.
 

@@ -2,7 +2,7 @@
 
 > The first `refusal-counts`, which this copy began beside, was retired on 13 November (decision 204 (b)): this copy holds all it held. Where this file names `refusal-counts` or `../refusal-counts`, it means that copy as it stood at main `12d937200`.
 
-> On 13 November (decision 204 (b)), `one_commit_a_period`'s race is judged by `one_log_entry_a_period` alone, read off the log, in place of `at_most_one_commit_a_period`, whose ghost is the guard's own flag; and `kept_until_committed`'s by `only_a_nodes_crash_loses_a_count` alone, in place of `a_node_lets_go_only_of_what_a_commit_holds`, whose flag only the rule-out branch set. Both properties stay. `docs/MODELS.md` lists this model's remaining races that only show a rule's switch exists.
+> On 13 November (decision 204 (b)), `one_commit_a_period`'s race is judged by `one_log_entry_a_period` alone, read off the log, in place of `at_most_one_commit_a_period`, whose ghost is the guard's own flag; and `kept_until_committed`'s by `only_a_nodes_crash_loses_a_count` alone, in place of `a_node_lets_go_only_of_what_a_commit_holds`, whose flag only the rule-out branch set. Both properties stay.
 
 `../refusal-counts` with what the second independent plant round (`../plant-round-2/RESULTS-2.md`, its findings RC-1 and RC-2) found that model doesn't read. It stands beside `../refusal-counts`, as C-11's default puts anything new: `../refusal-counts` is as it was, and its rows in `checks/models-of-the-rest/results.txt` are unchanged. It is checked to a stated size and proves nothing for any size.
 

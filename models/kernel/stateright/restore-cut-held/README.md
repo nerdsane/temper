@@ -2,7 +2,7 @@
 
 > The first `restore-cut`, which this copy began beside, was retired on 13 November (decision 204 (b)): this copy holds all it held. Where this file names `restore-cut` or `../restore-cut`, it means that copy as it stood at main `12d937200`.
 
-> On 13 November (decision 204 (b)), two properties that held by construction with every rule in, and their rules, were taken out (the README's own paragraph below says which), and `copies_go_out_at_the_stated_interval`'s race is judged by `a_loss_loses_only_the_moves_of_the_last_interval`, read off the logs, in place of `a_loss_costs_at_most_one_interval_of_moves`, which restates the Tick guard. `docs/MODELS.md` lists this model's remaining races that only show a rule's switch exists.
+> On 13 November (decision 204 (b)), two properties that held by construction with every rule in, and their rules, were taken out (the README's own paragraph below says which), and `copies_go_out_at_the_stated_interval`'s race is judged by `a_loss_loses_only_the_moves_of_the_last_interval`, read off the logs, in place of `a_loss_costs_at_most_one_interval_of_moves`, which restates the Tick guard.
 
 `../restore-cut` with what the second independent plant round (`../plant-round-2/RESULTS-2.md`, `## restore-cut`, RX-1) found, beside it as C-11's default puts anything new. `../restore-cut` is unchanged. What it holds: S-LOG-12's move-back. A restore across an app's actors takes each at the latest it committed by then, moved back as far as needed so that no actor keeps a move resting on what another actor's restored log never sent, granted or reached. It is checked to a stated size and proves nothing for any size.
 

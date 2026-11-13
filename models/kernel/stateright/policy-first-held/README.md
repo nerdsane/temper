@@ -1,6 +1,6 @@
 # The policy-first model, held to what its plants found
 
-> On 13 November (decision 204 (b)), `a_refusal_writes_nothing`'s race is judged by `the_record_is_what_its_log_says`, in place of `a_refused_request_writes_nothing`, which probes the one guarded branch of the step it tests. `docs/MODELS.md` lists this model's remaining races that only show a rule's switch exists.
+> On 13 November (decision 204 (b)), `a_refusal_writes_nothing`'s race is judged by `the_record_is_what_its_log_says`, in place of `a_refused_request_writes_nothing`, which probes the one guarded branch of the step it tests.
 
 `../policy-first` with what the second independent plant round (`../plant-round-2/RESULTS-2.md`, its finding PF-1) found that model doesn't read. It stands beside `../policy-first`, as C-11's default puts anything new: `../policy-first` is as it was, and its rows in `checks/models-of-the-rest/results.txt` and its tie are unchanged. It is checked to a stated size and proves nothing for any size.
 

@@ -111,6 +111,12 @@ fn a_proposal_ends_unknown_only_from_a_start(_: &ModuleReview, s: &State) -> boo
     !s.unknown_with_no_start
 }
 
+/// MR-R3-4, S-VERIFY-08 ("each answer is stored ... under the reviewer's version") with decision 157's reading (an answer counts
+/// under the reviewer version it was asked of).
+fn each_answer_is_stored_under_the_version_it_was_asked_of(_: &ModuleReview, s: &State) -> bool {
+    !s.answer_stored_off_its_ask
+}
+
 /// Plant round 4, S-VERIFY-08 ("a pass from the configured reviewer on each module"; each answer stored "under the reviewer's
 /// version ... and the input hash", which is this bundle's and this module's): what an admission run holds of a module, it
 /// asked in that run. A fresh proposal asks again here, as this model reads SPEC (README, "What it found"), so an answer taken
@@ -169,6 +175,10 @@ pub fn all() -> Vec<Property<ModuleReview>> {
         Property::always("a_proposal_ends_unknown_only_once_its_holder_changed", a_proposal_ends_unknown_only_once_its_holder_changed),
         Property::always("a_fully_heard_admission_can_end", a_fully_heard_admission_can_end),
         Property::always("a_proposal_ends_unknown_only_from_a_start", a_proposal_ends_unknown_only_from_a_start),
+        Property::always(
+            "each_answer_is_stored_under_the_version_it_was_asked_of",
+            each_answer_is_stored_under_the_version_it_was_asked_of,
+        ),
         Property::always("an_admission_hears_each_module_itself", an_admission_hears_each_module_itself),
         Property::always("an_ask_in_flight_ends_with_what_it_heard", an_ask_in_flight_ends_with_what_it_heard),
         Property::sometimes("a_bundle_with_modules_is_admitted", |_: &ModuleReview, s: &State| {
