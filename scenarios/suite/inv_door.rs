@@ -252,8 +252,9 @@ pub struct DoorHolds {
     walked: RefCell<BTreeMap<(u64, String), Walked>>,
     /// Each node's log of an app's control actor, as last decoded.
     controls: RefCell<BTreeMap<(u64, String), Decoded>>,
-    /// How many writes the looks so far judged, and how many they could not, each counted on each node that serves it.
-    counts: Cell<Judged>,
+    /// How many writes the looks so far judged, and how many they could not, each counted on each node that serves it:
+    /// the sums of what `door_holds` said.
+    counts: Cell<(u64, u64)>,
 }
 
 impl Invariant for DoorHolds {
@@ -282,12 +283,12 @@ impl Invariant for DoorHolds {
         }
     }
     fn judged(&self) -> Vec<(&'static str, u64)> {
-        vec![("writes asked of the door", self.counts.get().writes)]
+        vec![("writes asked of the door", self.counts.get().0)]
     }
     fn counted(&self) -> Option<String> {
         Some(format!(
             "{} writes not judged, since no request of the client's caused them or its record doesn't hold that request",
-            self.counts.get().unjudged
+            self.counts.get().1
         ))
     }
 }
@@ -410,11 +411,11 @@ impl DoorHolds {
             };
             match door_holds(served, (app_of, sent_as), (at, &mut stood)) {
                 Ok(found) => {
-                    let so_far = self.counts.get();
-                    self.counts.set(Judged {
-                        writes: so_far.writes.saturating_add(found.writes),
-                        unjudged: so_far.unjudged.saturating_add(found.unjudged),
-                    });
+                    let (writes, unjudged) = self.counts.get();
+                    self.counts.set((
+                        writes.saturating_add(found.writes),
+                        unjudged.saturating_add(found.unjudged),
+                    ));
                 }
                 // A walk that stopped came to no end: the next walks this log from its first row.
                 Err(Stopped::Broke(why)) => {
