@@ -1,5 +1,5 @@
 #!/usr/bin/env -S python3 -I
-"""The second plant round's plants on ../pending-work (../plant-round-2/plants/pending-work.py), each aimed at this model, run
+"""The second plant round's plants on pending-work (../plant-round-2/plants/pending-work.py), each aimed at this model, run
 by the round's own harness (../plant-round-2/plants.py): each plant is the same exact edit to a scratch copy of
 models/kernel/stateright, so no model's folder changes, and each property that fails is searched again for its shortest run.
 RESULTS.md says what each found. On a workspace, never on the laptop:
@@ -33,7 +33,7 @@ BEGIN_GUARD = '                if (Self::ended(s, Work::Call) && self.has("ended
 UNKNOWN_GUARD = '                if Self::ended(s, work) || (!Self::past_its_bound(s, work) && self.has("work_ends_unknown_only_past_its_bound")) {'
 FAIL_OUTCOME = '                            _ if self.has("a_move_ends_its_work_as_it_names") => Outcome::Failed,'
 
-# The round's plants on ../pending-work, in its order.
+# The round's plants on pending-work, in its order.
 PLANTS = [
     Plant("control", "check --size=default", [], "no plant"),
     Plant("control-at-most-once", "check --size=at-most-once", [], "no plant"),

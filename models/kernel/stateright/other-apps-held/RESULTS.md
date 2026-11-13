@@ -1,6 +1,8 @@
 # Results of other-apps-held
 
-Every run below ran on workspace-temper-v2-2 through `ws-run`, on 10 November 2026 at about 08:19 UTC, at commit `3d5b5335b` (this model as committed then; only this file has changed in this folder since), with an address-space cap (`ulimit -v 12000000`) on a machine other work was sharing, so the seconds are only a guide. Every search ran to its end; none stopped. No check runs this model yet: its rows for `checks/models-of-the-rest/results.txt`, which would pin each word and state count of the four sizes and the races, change a check, so they wait for Sesh's words (`run/LANDING.md` rule 7) on branch `work/models-held-d-cop-pins`.
+> The first `other-apps`, which this copy began beside, was retired on 13 November (decision 204 (b)): each of its properties restated its own guard. Where this file names `other-apps` or `../other-apps`, it means that copy as it stood at main `12d937200`.
+
+Every run below ran on workspace-temper-v2-2 through `ws-run`, on 10 November 2026 at about 08:19 UTC, at commit `3d5b5335b` (this model as committed then; only this file has changed in this folder since), with an address-space cap (`ulimit -v 12000000`) on a machine other work was sharing, so the seconds are only a guide. Every search ran to its end; none stopped. When these ran no check ran this model; `checks/79-models-of-the-rest` has run it since. At the time: its rows for `checks/models-of-the-rest/results.txt`, which would pin each word and state count of the four sizes and the races, change a check, so they wait for Sesh's words (`run/LANDING.md` rule 7) on branch `work/models-held-d-cop-pins`.
 
 ## With no plant, at `../other-apps`'s sizes
 
