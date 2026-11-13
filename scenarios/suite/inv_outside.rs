@@ -118,8 +118,8 @@
 //! invariant = "effects_that_may_repeat_say_so"
 //! covers = ["S-DOOR-12"] owner = "inv_outside"
 //! route = "dst"
-use std::collections::{BTreeMap, BTreeSet};
 use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 
 use temper_egress::effects::KEY_HEADER;
 use temper_ir::kinds::App;
