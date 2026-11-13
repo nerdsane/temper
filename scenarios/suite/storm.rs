@@ -261,7 +261,7 @@ pub struct Judge {
     pub asking: Vec<Heard>,
     /// The end heard of each of `asking` in the transition going on, by its id, with the moment it was heard, for the
     /// front to take once the transition is over (`settle`), as the one client hears an ask's end once the transition
-    /// that brought it is over: the last end a transition brings an ask is the one it heard.
+    /// that brought it is over.
     ends: Vec<(u64, Event, usize)>,
     /// How many sends and ends the client has had, each its own moment.
     moments: usize,
@@ -270,14 +270,13 @@ pub struct Judge {
     sent_from: BTreeMap<u64, u64>,
     /// When on its asking node's monotonic clock each end in `ends` came, by the ask's id, for the front.
     ends_heard_at: BTreeMap<u64, u64>,
-    /// Which ask each call the front sent is, by the call's id (`sent_as`), held against how `heard` paired its end.
+    /// Which of `asking` each call the front sent went as, by the call's id (`sent_as`): an end is its call's.
     calls: BTreeMap<u64, u64>,
     /// The ask being sent now, until its call's id comes back.
     sending_now: Option<u64>,
-    /// Each end `heard` paired while its ask was being sent, by its call's id, with the ask it paired it with.
-    unsure: Vec<(u64, u64)>,
-    /// An end `heard` paired with an ask other than its call's, found once that call's id came back.
-    mispaired: Option<String>,
+    /// Each end heard while an ask was being sent, of a call whose id had not come back, by that id, with the moment it
+    /// was heard and when on the asking node's clock: it is that ask's if the ask went as that call.
+    heard_while_sending: Vec<(u64, Event, usize, Option<u64>)>,
     /// Each actor a caller has asked of.
     pub actors: Vec<String>,
     /// Each app the storm loaded, by the hash of the bundle it is served under.
@@ -319,16 +318,26 @@ impl Judge {
         self.asking.push(heard);
     }
 
-    /// The ask being sent went as this call: each end paired before its id came back is held against it.
+    /// The ask being sent went as this call: the end of that call is its end, whenever it comes, and one heard while it
+    /// was being sent is its end now.
     pub fn sent_as(&mut self, call: u64) {
-        if let Some(id) = self.sending_now.take() {
-            self.calls.insert(call, id);
-        }
-        for (one, paired) in std::mem::take(&mut self.unsure) {
-            let asked = self.calls.get(&one).copied();
-            if asked != Some(paired) && self.mispaired.is_none() {
-                self.mispaired = Some(mispaired(one, paired, asked));
+        let heard = std::mem::take(&mut self.heard_while_sending);
+        let Some(id) = self.sending_now.take() else {
+            return;
+        };
+        self.calls.insert(call, id);
+        for (one, event, at, mono_ms) in heard {
+            if one == call {
+                self.ended(id, event, at, mono_ms);
             }
+        }
+    }
+
+    /// This is the end heard of this ask's call, at this moment, and when on its asking node's clock, if it was up.
+    fn ended(&mut self, id: u64, event: Event, at: usize, mono_ms: Option<u64>) {
+        self.ends.push((id, event, at));
+        if let Some(mono_ms) = mono_ms {
+            self.ends_heard_at.insert(id, mono_ms);
         }
     }
 
@@ -348,6 +357,7 @@ impl Judge {
             };
             let mut heard = self.asking.remove(place);
             self.sent_from.remove(&id);
+            self.calls.retain(|_, ask| *ask != id);
             book.ended(id, front::ask_ended(Some(&event)));
             if let Some(mono_ms) = self.ends_heard_at.remove(&id) {
                 book.heard_at(id, mono_ms);
@@ -366,6 +376,7 @@ impl Judge {
         };
         let mut heard = self.asking.remove(place);
         self.sent_from.remove(&id);
+        self.calls.retain(|_, ask| *ask != id);
         heard.ended_at = Some(self.a_moment());
         self.by_a_shell.push(self.heard.len());
         self.heard.push(heard);
@@ -373,11 +384,11 @@ impl Judge {
 }
 
 impl Scenario for Judge {
-    /// An end of an ask the client is making, by its actor and what it was asked, as the one client hears one
-    /// (`client::ask_to`), at the node it came back to: of those still waiting, the earliest sent from that node, or
-    /// else the earliest sent, since a node lost meanwhile sends from another; or, where every one has an end this
-    /// transition, the last of them, whose end this replaces. Several shells can ask one actor the same bytes at once
-    /// (a control actor's grants, say), each from its own node, and each hears its own node's answer.
+    /// An end of an ask the client is making, by the call it went as (`sent_as`), as a client hears its own call's end on
+    /// its own connection: several shells can ask one actor the same bytes at once (a control actor's grants, say), from
+    /// one node or several, and each hears its own call's end. An end heard while its ask is being sent, before the
+    /// call's id has come back, is that ask's once the id says so. The end of a call no ask in `asking` went as (one
+    /// whose time ran out, say) is no one's.
     fn heard(&mut self, event: &Event, world: &World<'_>) -> Result<(), String> {
         if let Some(moved) = front::moved_by(event) {
             self.moves.push(moved);
@@ -388,44 +399,17 @@ impl Scenario for Judge {
         if let Some(watch) = self.watch.as_mut() {
             watch.heard(event, world.transition());
         }
-        let (Event::Answered {
-            node,
-            call,
-            actor,
-            body,
-            ..
-        }
-        | Event::NotAnswered {
-            node,
-            call,
-            actor,
-            body,
-            ..
-        }) = event
-        else {
+        let (Event::Answered { call, .. } | Event::NotAnswered { call, .. }) = event else {
             return Ok(());
         };
-        let alike = |heard: &&Heard| heard.actor == *actor && heard.body == *body;
-        let ended = |id: u64| self.ends.iter().any(|(one, ..)| *one == id);
-        let from = |id: u64| self.sent_from.get(&id) == Some(node);
-        let waiting = || self.asking.iter().filter(alike).filter(|heard| !ended(heard.id));
-        let id = match waiting().find(|heard| from(heard.id)).or_else(|| waiting().next()) {
-            Some(heard) => heard.id,
-            None => match self.asking.iter().rfind(alike) {
-                Some(heard) => heard.id,
-                None => return Ok(()),
-            },
+        let known = self.calls.get(call).copied();
+        let Some(id) = known.or(self.sending_now) else {
+            return Ok(());
         };
-        // The pairing above, held against the call each ask went as.
-        match (self.calls.get(call).copied(), self.sending_now) {
-            (Some(asked), _) if asked == id => {}
-            (Some(asked), _) => return Err(mispaired(*call, id, Some(asked))),
-            (None, Some(_)) => self.unsure.push((*call, id)),
-            (None, None) => return Err(mispaired(*call, id, None)),
+        if !self.asking.iter().any(|heard| heard.id == id) {
+            return Ok(());
         }
-        self.ends.retain(|(one, ..)| *one != id);
         let at = self.a_moment();
-        self.ends.push((id, event.clone(), at));
         // When on the asking node's monotonic clock this end came, as serve's shell stamps the answer it hears: a held
         // send or a wait for the next poll moves the run on, and the window counts from here (finding 202, decision 200).
         let asking_node = self.sent_from.get(&id).copied();
@@ -434,16 +418,14 @@ impl Scenario for Judge {
             .iter()
             .find(|view| Some(view.id()) == asking_node)
             .and_then(NodeView::mono_ms);
-        if let Some(mono_ms) = mono_ms {
-            self.ends_heard_at.insert(id, mono_ms);
+        match known {
+            Some(_) => self.ended(id, event.clone(), at, mono_ms),
+            None => self.heard_while_sending.push((*call, event.clone(), at, mono_ms)),
         }
         Ok(())
     }
 
     fn across_nodes(&mut self, world: &World<'_>) -> Result<(), String> {
-        if let Some(why) = self.mispaired.take() {
-            return Err(why);
-        }
         if let Some(watch) = self.watch.as_mut() {
             watch.look(world, &self.asking);
         }
@@ -460,19 +442,6 @@ impl Scenario for Judge {
                 .map_err(|broken| format!("{} ({covers}) broke: {}", broken.invariant, broken.what))?;
         }
         Ok(())
-    }
-}
-
-/// That the client paired the end of this call with that ask, by its actor and bytes, where the call was another ask's,
-/// or no ask's of the front's.
-fn mispaired(call: u64, paired: u64, asked: Option<u64>) -> String {
-    match asked {
-        Some(asked) => format!(
-            "the client paired the end of call {call}, which ask {asked} went as, with ask {paired}, by its actor and bytes"
-        ),
-        None => format!(
-            "the client paired the end of call {call}, which no ask of the front's went as, with ask {paired}, by its actor and bytes"
-        ),
     }
 }
 
@@ -857,8 +826,7 @@ impl Run {
             ends_heard_at: BTreeMap::new(),
             calls: BTreeMap::new(),
             sending_now: None,
-            unsure: vec![],
-            mispaired: None,
+            heard_while_sending: vec![],
             actors: vec![],
             apps: [&counter, &relay, &pager, &waits, &keyed, &teller]
                 .into_iter()
