@@ -35,8 +35,7 @@ use crate::opaque_core::{StandIn, asked_in, stand_ins_text};
 use crate::opaque_std::{Opaque, named_by, proof_text};
 
 /// What an author's source may not name, whatever else it does: each is a way to have Verus trust what it did not prove,
-/// or to reach past the module's one import. `cfg` is a third way: Verus runs for the host and rustc builds for wasm32,
-/// so a branch on `cfg!` has Verus prove a branch no node runs. The door's function and the stand-ins of f64's and
+/// or to reach past the module's one import. The door's function and the stand-ins of f64's and
 /// f32's functions, and of core's and alloc's, sit in generated text. So is any name that starts `assume_` or `external_`, as `checks/42-no-escapes` holds kernel code.
 const TRUST_ESCAPES: &[&str] = &[
     "assume",
@@ -56,22 +55,16 @@ const TRUST_ESCAPES: &[&str] = &[
     "env",
     "option_env",
     "concat_idents",
-    "cfg",
 ];
 
-/// The name of each word of Rust an author wrote, past its comments and its literals, or why it does not read as Rust's
-/// tokens. A raw identifier is the same name as a plain one.
-fn words_of(source: &str) -> Result<BTreeSet<String>, ModuleStepFailed> {
-    let lexemes = lexemes_of(source)?;
-    let words = lexemes
-        .into_iter()
-        .filter(|lexeme| lexeme.bytes().next().is_some_and(is_word_byte));
-    Ok(words.collect())
-}
+/// What an author's source may not call, each a macro of where it is built: Verus reads a source for the host, in its
+/// proof file, and rustc builds it for wasm32, in another file, at another line, under another crate's name, so a branch
+/// on one has Verus prove a branch a node need not run (finding 219). As names they are free: a variable may be `line`.
+const PLACE_MACROS: [&str; 5] = ["cfg", "line", "column", "file", "module_path"];
 
 /// Each word and each mark of punctuation an author wrote, in order, past its comments and its literals, or why it does
-/// not read as Rust's tokens: a word as its name, as [`words_of`] reads it, and a mark as its one character, so `::` is
-/// two. A literal and the space between them are none.
+/// not read as Rust's tokens: a word as its name, a raw identifier as its plain one, and a mark as its one character, so
+/// `::` is two. A literal and the space between them are none.
 fn lexemes_of(source: &str) -> Result<Vec<String>, ModuleStepFailed> {
     let mut words = Vec::new();
     let mut opened: u64 = 0;
@@ -205,12 +198,23 @@ fn end_of_char_or_lifetime(rest: &[u8]) -> usize {
 /// Why this source is refused before anything runs over it, if it is: no assume, admit, external_body or other trust
 /// escape in module source (S-MODULE-08).
 pub fn module_source_refusal(source: &str) -> Option<ModuleStepFailed> {
-    let words = match words_of(source) {
-        Ok(words) => words,
+    let lexemes = match lexemes_of(source) {
+        Ok(lexemes) => lexemes,
         Err(why) => return Some(why),
     };
-    if let Some(escape) = TRUST_ESCAPES.iter().find(|word| words.contains(**word)) {
+    // Each word an author wrote, past its comments and its literals, a raw identifier as its plain name, and each mark.
+    let words: BTreeSet<&str> = lexemes.iter().map(String::as_str).collect();
+    if let Some(escape) = TRUST_ESCAPES.iter().find(|word| words.contains(*word)) {
         return Some(ModuleStepFailed::Names(escape));
+    }
+    let called = lexemes.windows(3).find_map(|three| match three {
+        [called, bang, open] if bang == "!" && ["(", "[", "{"].contains(&open.as_str()) => {
+            PLACE_MACROS.iter().copied().find(|one| *one == called.as_str())
+        }
+        _ => None,
+    });
+    if let Some(called) = called {
+        return Some(ModuleStepFailed::Names(called));
     }
     let starts = TRUST_PREFIXES
         .iter()
@@ -1062,7 +1066,7 @@ pub fn door_call(request: DoorRequest) -> DoorReply {
 "#;
 
 /// The source's own place, the same in both files. Verus reads it for the host and rustc builds it for wasm32, so what
-/// Verus proved is what rustc builds only where the two read it alike: a source may not name `cfg` (`TRUST_ESCAPES`),
+/// Verus proved is what rustc builds only where the two read it alike: a source may not call `cfg!` (`PLACE_MACROS`),
 /// Verus takes `usize` to be either width unless a source says which, and a source's `global size_of usize == 8`, which
 /// Verus takes, stops rustc's build for wasm32.
 fn module_source_text(source: &str) -> String {
