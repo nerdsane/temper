@@ -217,7 +217,7 @@ pub fn module_source_refusal(source: &str) -> Option<ModuleStepFailed> {
     // And under another name: any of them named in a `use` item, from its `use` to its `;` (`use core::line as here;`).
     let renamed = lexemes.split(|one| one == ";").find_map(|item| {
         let from = item.iter().position(|one| one == "use")?;
-        let named = item.get(from..)?.iter();
+        let mut named = item.get(from..)?.iter();
         named.find_map(|one| PLACE_MACROS.iter().copied().find(|place| *place == one.as_str()))
     });
     if let Some(called) = called.or(renamed) {
