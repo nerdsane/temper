@@ -1967,9 +1967,11 @@ impl Run {
                     (make, record)
                 } else {
                     let at = self.draw.choose(made.len().saturating_add(1));
+                    // A tell's id is its own, `t<asked>`, as its make names it, not a `r<n>`.
+                    let fresh = if set == TELL_SET { format!("t{}", self.asked) } else { record };
                     let id = match made.get(at) {
                         Some(id) => id.clone(),
-                        None => self.one_not_heard_made(place, set).unwrap_or(record),
+                        None => self.one_not_heard_made(place, set).unwrap_or(fresh),
                     };
                     (drawn, id)
                 }
@@ -2060,6 +2062,16 @@ impl Run {
             14 => {
                 let place = tenant.teller?;
                 let tell = record.clone();
+                // A tell no caller asked yet, the slot's fresh one, has its targets follow their destinations' scripts as a
+                // first tell's do, so the quiet phase's first tell of it, and any effect it asks, meets the far side's
+                // faults and is not answered at once.
+                if !self.written.iter().any(|(_, (at, of, id))| *at == place && of == TELL_SET && *id == tell) {
+                    let path = format!("tell/{tell}");
+                    for (at, (_, [a, b, c, d])) in TELLER_DESTINATIONS.into_iter().enumerate() {
+                        let address = IpAddr::V4(Ipv4Addr::new(a, b, c, d));
+                        self.outside.turns(address, &format!("/v1/{path}"), tell_turns(at));
+                    }
+                }
                 let request = apps::a_move(place, (TELL_SET, &tell), ("tell_again", vec![]), principal, &key).ok()?;
                 self.wrote(&request.actor, (place, TELL_SET, &tell));
                 return Some(request);
@@ -2303,13 +2315,18 @@ impl Run {
         }
     }
 
-    /// A record of this type in this app a caller asked of and the client heard no move of commit on, if there is one:
-    /// the first such, so the draw that chose this slot is the only one.
-    fn one_not_heard_made(&self, place: Place, set: &str) -> Option<String> {
-        self.written
-            .iter()
-            .find(|(actor, (at, of, _))| *at == place && of == set && !self.committed_on.contains(actor))
-            .map(|(_, (_, _, id))| id.clone())
+    /// One of the records of this type in this app a caller asked of and the client heard no move of commit on, each as
+    /// likely, on the storm's steps stream, if there is one: one whose make is still in flight, was told 503 or was
+    /// refused, so each such make can be raced and none pins the slot.
+    fn one_not_heard_made(&mut self, place: Place, set: &str) -> Option<String> {
+        let mut ids: Vec<String> = vec![];
+        for (actor, (at, of, id)) in &self.written {
+            if *at == place && of == set && !self.committed_on.contains(actor) && !ids.contains(id) {
+                ids.push(id.clone());
+            }
+        }
+        let at = self.draw.choose(ids.len().max(1));
+        ids.get(at).cloned()
     }
 
     /// The records of this type in this app that a move of the client's was heard to commit on, each once, by id.
