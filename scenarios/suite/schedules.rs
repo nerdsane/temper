@@ -46,15 +46,18 @@
 //!   move, on the rows it inherited; then the seed's own steps run the clock past the lapse's due time by a lease and
 //!   the widest skew. The open, the pokes, the next holder's poke and the fire come to more rows than a fold that reads
 //!   only the first two stops at, each changing the wait. The race is placed when the open and every poke are told
-//!   committed, the holder stops before the lapse is due, a later epoch's holder, another node, takes the wait over,
-//!   and a fire of the open's arming is in a log of the wait past its last poke before the stop. What it can break is
-//!   the suite's invariants' to say at each step: `every_move_checked_at_its_position` holds each poke and the fire to
-//!   the step on the rows before it, and each row to its place, so a fire decided on an older state than the position
-//!   it fills, or a fold that reads too few rows, breaks there (S-LOG-01; checks/49-log-checked-at-its-position is to
-//!   run this once it places its race). A try that doesn't place it says which step wasn't placed, "the takeover wasn't
-//!   placed" or "the fire on the inherited rows wasn't placed", and the next try goes on a fresh wait, its stopped
-//!   holder resumed or booted again first; with none of `MOVED_TRIES` placed, the run fails with the last try's words.
-//!   It never passes on a race not placed.
+//!   committed, the holder stops before the lapse is due, and a later epoch's holder, another node, takes the wait
+//!   over; its step is a fire of the open's arming in a log of the wait past its last poke before the stop. What it can
+//!   break is the suite's invariants' to say at each step: `every_move_checked_at_its_position` holds each poke and the
+//!   fire to the step on the rows before it, and each row to its place, so a fire decided on an older state than the
+//!   position it fills, or a fold that reads too few rows, breaks there (S-LOG-01;
+//!   checks/49-log-checked-at-its-position is to run this once it places its race). A try whose takeover wasn't placed
+//!   says so, "the takeover wasn't placed", and the next try goes on a fresh wait, its stopped holder resumed or booted
+//!   again first; with none of `MOVED_TRIES` placed, the run fails with the last try's words. Once the takeover is
+//!   placed, the fire is the race's own step, so a fire that doesn't come, or a clock not past its due time, is said as
+//!   that, "nothing tested", and fails the run at once, as a race reached whose end can't be read does: it is no race
+//!   unplaced to try again, and S-WORK-03 bounds no time, so neither is it said broken. It never passes on a race not
+//!   placed or a fire that didn't come.
 //!
 //! It names no SPEC promise until a plant registered for it shows it can fail (run/unit-notes/new-dst-design.md); what
 //! each of the counter's holds is S-COMMIT-03's, and what the wait's holds is S-WORK-02's.
@@ -93,8 +96,8 @@ const TRIES: usize = 3;
 enum Missed {
     /// The seed's faults kept the race from being placed: nothing was tested on this counter, which is placed again.
     Placing(Failure),
-    /// The race was reached, and what it left can't be read now: nothing was tested, and it is not placed again, since
-    /// what can't be read may be what broke.
+    /// The race was reached, and what it left can't be read now, or a step of its own didn't come: nothing was tested,
+    /// and it is not placed again, since what can't be read, or didn't come, may be what broke.
     Unjudged(Failure),
     /// The race was reached, or the run failed on the way, and this is what broke.
     Broke(Failure),
@@ -712,9 +715,8 @@ const POKES: usize = 1;
 /// not a bound.
 const MOVED_TRIES: usize = 12;
 
-/// The two steps of the inherited-fire schedule's race, by the words a try that didn't place one says.
+/// The step of the inherited-fire schedule's race a try that didn't place it names.
 const TAKEOVER: &str = "the takeover";
-const FIRE: &str = "the fire on the inherited rows";
 
 /// Each wait a try of the inherited-fire schedule moved, by the try.
 fn wait_moved(at: usize) -> String {
@@ -844,7 +846,7 @@ fn running(run: &Run, node: u64) -> bool {
 
 /// Past the old holder's stop: the clock past its lease, another node's poke the next holder's first move, and the
 /// seed's own steps until the lapse is past due; then a fire of the open's arming, past the last poke, in a log of the
-/// wait.
+/// wait. Past the takeover, what didn't come judged nothing (`Missed::Unjudged`), and is not placed again.
 fn taken_over_then_fired(
     run: &mut Run,
     seed: u64,
@@ -872,9 +874,15 @@ fn taken_over_then_fired(
         }
         run.steps(1)?;
     }
+    let unjudged = |run: &Run, said: String| {
+        let said = format!(
+            "the takeover was placed, and {said}: the fire on the inherited rows didn't come, so nothing tested"
+        );
+        Missed::Unjudged(failed(run, seed, said))
+    };
     if run.sim.world().wall_ms() < past {
         let said = format!("the run's clock was not past {past} after {DRIVE_STEPS} of the seed's steps");
-        return Err(not_placed_at(run, seed, FIRE, said));
+        return Err(unjudged(run, said));
     }
     let lapsing = Name::parse(LAPSING).map_err(|why| failed(run, seed, format!("{LAPSING}: {why:?}")))?;
     let logs = logs_of(run, seed, actor)?;
@@ -886,9 +894,9 @@ fn taken_over_then_fired(
     if !fired {
         let said = format!(
             "no node's log of {wait} holds a fire of the arming its open made at {armed_at} past its last poke before \
-             the takeover, at {last}"
+             the takeover, at {last}, once the clock is past {past}"
         );
-        return Err(not_placed_at(run, seed, FIRE, said));
+        return Err(unjudged(run, said));
     }
     Ok(())
 }
