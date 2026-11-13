@@ -19,6 +19,13 @@
 # below runs counts for nothing, a closure or an async block inside a function that ran counts as run
 # though it never did, and a build script or a proc macro carries no counters, since it runs in the compiler
 # and is no kernel code.
+#
+# What it costs, and how it has gone, as of 13 November. A run is the coverage build, then every scenario on seeds
+# 1, 2 and 3 and every script, and each of those runs is one thread, so it takes at least the build plus its slowest
+# run: 5,141 s, about 86 minutes, on one 4-core slot at 4ce5bbd19, and longer beside other work. It has never passed on
+# main: every run of the background checks' continuous lane failed, 16 of 16. And while a script it runs is red, a
+# function that seems not to have run ends it in exit 2, not 1, unless it finds something else (`cannot_tell` at its
+# end), so with other checks red on main an unrun function can't fail it on a finding.
 # covers = ["C-14"]
 # route = "structure"
 set -uo pipefail
