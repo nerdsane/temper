@@ -222,7 +222,7 @@ impl Invariant for MovesRecordTheirCaller {
         let Counts {
             requests,
             verified,
-            kept,
+            kept: kept_answers,
             unverified,
             elsewhere,
             told,
@@ -234,7 +234,7 @@ impl Invariant for MovesRecordTheirCaller {
         } = kept.counts;
         Some(format!(
             "a_move_records_its_caller judged {requests} request(s) as each node serves them ({verified} held to the \
-             caller their try verified, {kept} to an answer their try's node kept within decision 200's window, \
+             caller their try verified, {kept_answers} to an answer their try's node kept within decision 200's window, \
              {unverified} of an app's records whose caller's verification it could not see, {elsewhere} of a control \
              actor or platform log held to their kind alone), {asks} move(s) a shell asked held to whom its try \
              verified ({asks_kept} to a kept answer within the window, {asks_unverified} it could not see so), {told} person(s) told \
