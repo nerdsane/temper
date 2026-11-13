@@ -1013,16 +1013,11 @@ impl EffectsRunAfterTheCommit {
 
 /// The hosts of the destinations the plain effects of every app a caller asked of name.
 fn hosts_of(seen: &dyn Sees) -> BTreeSet<String> {
-    let mut hosts = BTreeSet::new();
-    let mut apps_read: BTreeSet<*const App> = BTreeSet::new();
-    for actor in seen.actors() {
-        if let Some(app) = seen.app_served(actor)
-            && apps_read.insert(core::ptr::from_ref(app))
-        {
-            hosts.extend(effect_hosts(app));
-        }
-    }
-    hosts
+    seen.actors()
+        .iter()
+        .filter_map(|actor| seen.app_served(actor))
+        .flat_map(effect_hosts)
+        .collect()
 }
 
 impl Invariant for EffectsThatMayRepeatSaySo {
