@@ -226,7 +226,9 @@ impl CheckedAtItsPosition {
         for (node, actor, rows) in read {
             if is_an_apps_actor(&actor) {
                 let held = holding.contains(&(node, actor.clone()));
-                state.walk(seen, (node, &actor), rows, held).map_err(|what| self.broken(what))?;
+                state
+                    .walk(seen, (node, &actor), rows, held)
+                    .map_err(|what| self.broken(what))?;
             }
         }
         Ok(())
@@ -262,7 +264,11 @@ impl Walks {
             }
             if let Some(cause) = commit.cause.of_move() {
                 let verdict = self.judged_one(seen, actor, (&walk, &commit), cause).map_err(|why| {
-                    let what = if cause == Cause::TimerFire { "a fire" } else { "a request" };
+                    let what = if cause == Cause::TimerFire {
+                        "a fire"
+                    } else {
+                        "a request"
+                    };
                     format!(
                         "{what} not decided at its position: {actor} on node {node}, {} at position {}: {why}",
                         commit.action.as_str(),
@@ -343,10 +349,24 @@ impl Walks {
         };
         let at = (actor.to_owned(), key.clone());
         let alike = |request: &&MoveRequest| request.action == commit.action && request.principal == commit.principal;
-        let mut found: Vec<MoveRequest> = self.sent.get(&at).into_iter().flatten().filter(alike).cloned().collect();
+        let mut found: Vec<MoveRequest> = self
+            .sent
+            .get(&at)
+            .into_iter()
+            .flatten()
+            .filter(alike)
+            .cloned()
+            .collect();
         if found.is_empty() {
             self.read_asks(seen);
-            found = self.sent.get(&at).into_iter().flatten().filter(alike).cloned().collect();
+            found = self
+                .sent
+                .get(&at)
+                .into_iter()
+                .flatten()
+                .filter(alike)
+                .cloned()
+                .collect();
         }
         if found.is_empty() {
             return Err(format!(
@@ -366,10 +386,7 @@ impl Walks {
             let Some(request) = move_in(&heard.body) else {
                 continue;
             };
-            let under = self
-                .sent
-                .entry((heard.actor.clone(), request.key.clone()))
-                .or_default();
+            let under = self.sent.entry((heard.actor.clone(), request.key.clone())).or_default();
             if !under.contains(&request) {
                 under.push(request);
             }
@@ -629,7 +646,10 @@ fn lacks_a_started_field(app: &App, declared: &Action, before: &ActorRecords, re
     let Some(fields) = before.record(&declared.record, &request.record) else {
         return false;
     };
-    let declared_fields = app.record(&declared.record).into_iter().flat_map(|record| &record.fields);
+    let declared_fields = app
+        .record(&declared.record)
+        .into_iter()
+        .flat_map(|record| &record.fields);
     declared_fields
         .filter(|field| field.initial.is_some())
         .any(|field| !fields.contains_key(&field.name))
