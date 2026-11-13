@@ -104,7 +104,7 @@
 //! it, breaks the run.
 //!
 //! Each names its SPEC promise on another hand's plant it catches by its name (run/unit-notes/suite-coverage.md), each
-//! by the plant writer from SPEC's own planted defects, and run here in one run at storm seed 6 on c274b067a (outputs in
+//! by the plant writer from SPEC's own planted defects, and run here in one run at storm seed 6 on 8aa3c303b (outputs in
 //! run/logs/inv-outside/ in the records). Without a plant, seed 6 breaks at transition 24164 on DST-FINDINGS 211
 //! (effects_that_may_repeat_say_so: a tell's last `brief` comes to unknown with no attempt begun), which is open; each
 //! plant below breaks first, before that. Over 211's fix (unikon-features' 8c6e34440 with this merged, a scratch merge
