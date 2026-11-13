@@ -697,8 +697,8 @@ impl ShellsNode for Shell {
     /// is held, so a wait for the lock can't age the window's check.
     fn kept(&self, actor: &str, body: &[u8], claim: bool) -> Option<Vec<u8>> {
         let claims = self.claims.lock().ok()?;
-        let mono_ms = temper_host::mono_ms();
-        claims.reply_to(actor, body, claim, |heard_ms| heard_within_the_window(heard_ms, mono_ms))
+        let fresh = |heard_ms| heard_within_the_window(heard_ms, temper_host::mono_ms());
+        claims.reply_to(actor, body, claim, fresh)
     }
     fn heard_reply(&self, actor: &str, body: &[u8], reply: &[u8], claim: bool) {
         if let Ok(mut claims) = self.claims.lock() {
