@@ -28,7 +28,7 @@ More than one record, messages to other actors, whose order `messages` holds, an
 
 ## How the code is tied
 
-Nothing on `main` takes a conditional follow-on: the Quint skin refuses it as `FollowOnNotLiteral`. The scenario meant to hold the program to the same promises on the same pager, `a_quint_follow_on_goes_by_the_status_its_move_left` on `work/lang-red`, is in the old scenarios' form that decision 204 (a) retired, so nothing is written to hold it yet.
+A follow-on on the status its move leaves runs on main (decision 146; `docs/NOT-WIRED.md`'s row), and the skin still refuses a message if any inside an `if` on that status (`FollowOnNotLiteral`). The scenario that held the program to the same promises on the same pager in the simulator, `a_quint_follow_on_goes_by_the_status_its_move_left` in `scenarios/kernel/quint-apps/`, was retired by decision 204 (a), so nothing on `main` holds it now.
 
 ## Runs
 
