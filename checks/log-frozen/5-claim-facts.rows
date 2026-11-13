@@ -1,5 +1,5 @@
-# Commit rows of log schema version 5 that hold each kind of claim fact (S-COMMIT-04, DST finding 122), on the real
-# cluster log's first commit with its writes left out: at 1, a commit that carries a claim and gives a value up
+# Commit rows of log schema version 5 that hold each kind of claim fact (S-COMMIT-04, DST finding 122), on the
+# cluster log's first commit as the platform machine writes it, with its writes left out: at 1, a commit that carries a claim and gives a value up
 # (Carried, GivesUp: the give-up among the claim facts, never the follow-ons); at 2, a registry freeing it (GivenUp);
 # at 3, a seat taken and bound (Claimed, Bound); at 4, a seat released after its abandon (Released, Abandoned).
 # Written through CommitRecord::to_row by the build of 1b4f38d37 (work/claims-122) on workspace-temper-v2-3 on
