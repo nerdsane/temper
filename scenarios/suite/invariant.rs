@@ -14,7 +14,9 @@ use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::log::{LOG_PREFIX, log_key};
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_kernel::start::Holding;
-use temper_sim::{Event, HandlerPanic, ReadFailed, Request, StoreFailure, StoreFailureKind, StoredFile, World};
+use temper_sim::{
+    Event, GrantsHeard, HandlerPanic, NodeView, ReadFailed, Request, StoreFailure, StoreFailureKind, StoredFile, World,
+};
 
 /// A SPEC promise, by its id.
 pub type SpecId = &'static str;
@@ -112,6 +114,34 @@ pub fn said_of(invariant: &dyn Invariant) -> Option<String> {
     })
 }
 
+/// Each actor this node holds now, by its runtime name: each its status reports it serves (S-CLUSTER-07) at the epoch the
+/// bucket's owner record names, so the one node the runtime says owns it.
+#[must_use]
+pub fn holding_on(world: &World<'_>, view: &NodeView<'_>) -> Vec<String> {
+    let owns = |actor: &str, epoch: u64| world.owner_epoch(actor) == Some(epoch);
+    let holds = view.actor_reports().into_iter().filter(|report| match report.holding {
+        Holding::Serving { epoch } => owns(&report.actor, epoch),
+        Holding::NotHeld | Holding::InItsHook | Holding::OnItsWay => false,
+    });
+    holds.map(|report| report.actor).collect()
+}
+
+/// A handler's run that began on a node, as its `Event::Started` came: which life of which node, when on that node's
+/// monotonic clock and at which transition, of which actor and request, and after how many of the client's moments
+/// (`Heard::sent_at`), and whether its node held the actor's app's control actor then. A run reads its node's clock as
+/// it begins, so this is when on that clock it decided what it did.
+#[derive(Clone, Debug)]
+pub struct RunStarted {
+    pub node: u64,
+    pub life: u64,
+    pub mono_ms: u64,
+    pub transition: usize,
+    pub actor: String,
+    pub body: Vec<u8>,
+    pub after: usize,
+    pub held_its_control: bool,
+}
+
 /// The reads an invariant may make of a run: of the run as it is now (`Observed`), or as it was once its quiet phase
 /// was over (`Snapshot`), the same reads either way.
 pub trait Sees {
@@ -136,6 +166,10 @@ pub trait Sees {
     fn actors(&self) -> &[String];
     /// Each ask the one client has finished.
     fn heard(&self) -> &[Heard];
+    /// Each handler's run that began on a node, in the order they began ([`RunStarted`]).
+    fn runs(&self) -> &[RunStarted];
+    /// Each answer of a control actor's grants a node's following heard, in the order heard (`World::grants_heard`).
+    fn grants_heard(&self) -> &[GrantsHeard];
     /// Every request the one client has sent: those that ended, in the order their ends were heard, then those going on.
     fn sent(&self) -> Vec<&Heard>;
     /// The asks the one client is making now, with nothing heard of them yet, in the order sent: what `sent` holds past
@@ -343,6 +377,7 @@ pub struct Observed<'a> {
     world: &'a World<'a>,
     heard: &'a HeardLog,
     asking: &'a [Heard],
+    runs: &'a [RunStarted],
     actors: &'a [String],
     apps: &'a Loaded,
     served: &'a ServedAt,
@@ -352,7 +387,7 @@ impl<'a> Observed<'a> {
     #[must_use]
     pub const fn of(
         world: &'a World<'a>,
-        (heard, asking): (&'a HeardLog, &'a [Heard]),
+        (heard, asking, runs): (&'a HeardLog, &'a [Heard], &'a [RunStarted]),
         actors: &'a [String],
         (apps, served): (&'a Loaded, &'a ServedAt),
     ) -> Self {
@@ -360,6 +395,7 @@ impl<'a> Observed<'a> {
             world,
             heard,
             asking,
+            runs,
             actors,
             apps,
             served,
@@ -433,15 +469,10 @@ impl<'a> Observed<'a> {
     #[must_use]
     pub fn holding(&self, node: u64) -> Vec<String> {
         let nodes = self.world.nodes();
-        let Some(view) = nodes.iter().find(|view| view.id() == node) else {
-            return vec![];
-        };
-        let owns = |actor: &str, epoch: u64| self.world.owner_epoch(actor) == Some(epoch);
-        let holds = view.actor_reports().into_iter().filter(|report| match report.holding {
-            Holding::Serving { epoch } => owns(&report.actor, epoch),
-            Holding::NotHeld | Holding::InItsHook | Holding::OnItsWay => false,
-        });
-        holds.map(|report| report.actor).collect()
+        nodes
+            .iter()
+            .find(|view| view.id() == node)
+            .map_or_else(Vec::new, |view| holding_on(self.world, view))
     }
 
     /// The change files the bucket holds for this actor.
@@ -595,6 +626,12 @@ impl Sees for Observed<'_> {
     fn heard(&self) -> &[Heard] {
         Observed::heard(self)
     }
+    fn runs(&self) -> &[RunStarted] {
+        self.runs
+    }
+    fn grants_heard(&self) -> &[GrantsHeard] {
+        self.world.grants_heard()
+    }
     fn sent(&self) -> Vec<&Heard> {
         Observed::sent(self)
     }
@@ -679,6 +716,8 @@ pub struct Snapshot {
     actors: Vec<String>,
     heard: HeardLog,
     asking: Vec<Heard>,
+    runs: Vec<RunStarted>,
+    grants_heard: Vec<GrantsHeard>,
     apps: Vec<(String, App)>,
     served: Vec<(String, String)>,
     /// Each actor it can name whose change files the bucket holds some of.
@@ -780,6 +819,8 @@ impl Snapshot {
             actors: seen.actors().to_vec(),
             heard: seen.heard.clone(),
             asking: seen.asking.to_vec(),
+            runs: seen.runs.to_vec(),
+            grants_heard: seen.world.grants_heard().to_vec(),
             apps: seen.apps.to_vec(),
             served: seen.served.to_vec(),
             objects: Sees::store_objects(seen),
@@ -839,6 +880,12 @@ impl Sees for Snapshot {
     }
     fn heard(&self) -> &[Heard] {
         &self.heard
+    }
+    fn runs(&self) -> &[RunStarted] {
+        &self.runs
+    }
+    fn grants_heard(&self) -> &[GrantsHeard] {
+        &self.grants_heard
     }
     fn sent(&self) -> Vec<&Heard> {
         self.heard.iter().chain(&self.asking).collect()

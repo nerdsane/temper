@@ -33,7 +33,7 @@ use super::apps::{self, Loaded, Place};
 use super::caller::{Claims, Issuer};
 use super::front::{self, Book, Front};
 use super::grants_wait::Watch;
-use super::invariant::{self, Heard, HeardLog, Invariant, Observed, Snapshot};
+use super::invariant::{self, Heard, HeardLog, Invariant, Observed, RunStarted, Snapshot};
 use crate::Ending;
 use crate::client::{Asked, Asks, To};
 use temper_ir::kinds::principal::CallerKind;
@@ -270,6 +270,8 @@ pub struct Judge {
     sent_from: BTreeMap<u64, u64>,
     /// When on its asking node's monotonic clock each end in `ends` came, by the ask's id, for the front.
     ends_heard_at: BTreeMap<u64, u64>,
+    /// Each handler's run that began on a node, of an actor a caller asked of, in order, for the invariants.
+    pub runs: Vec<RunStarted>,
     /// Each actor a caller has asked of.
     pub actors: Vec<String>,
     /// Each app the storm loaded, by the hash of the bundle it is served under.
@@ -366,6 +368,18 @@ impl Scenario for Judge {
         if let Some(watch) = self.watch.as_mut() {
             watch.heard(event, world.transition());
         }
+        if let Event::Started { node, actor, body, .. } = event
+            && self.actors.contains(actor)
+            && let Some(view) = world.nodes().into_iter().find(|view| view.id() == *node)
+            && let Some(mono_ms) = view.mono_ms()
+        {
+            let control = super::inv_grants::control_of(actor);
+            let held_its_control = control.is_some_and(|control| invariant::holding_on(world, &view).contains(&control));
+            let (life, transition) = (view.boots(), world.transition());
+            let (actor, body, after) = (actor.clone(), body.clone(), self.moments);
+            let run = RunStarted { node: *node, life, mono_ms, transition, actor, body, after, held_its_control };
+            self.runs.push(run);
+        }
         let (Event::Answered { node, actor, body, .. } | Event::NotAnswered { node, actor, body, .. }) = event else {
             return Ok(());
         };
@@ -403,7 +417,7 @@ impl Scenario for Judge {
         }
         let seen = Observed::of(
             world,
-            (&self.heard, &self.asking),
+            (&self.heard, &self.asking, &self.runs),
             &self.actors,
             (&self.apps, &self.served),
         );
@@ -796,6 +810,7 @@ impl Run {
             moments: 0,
             sent_from: BTreeMap::new(),
             ends_heard_at: BTreeMap::new(),
+            runs: vec![],
             actors: vec![],
             apps: [&counter, &relay, &pager, &waits, &keyed, &teller]
                 .into_iter()
@@ -1666,7 +1681,7 @@ impl Run {
         let judge = &self.judge;
         let seen = Observed::of(
             &world,
-            (&judge.heard, &judge.asking),
+            (&judge.heard, &judge.asking, &judge.runs),
             &judge.actors,
             (&judge.apps, &judge.served),
         );
@@ -2315,7 +2330,7 @@ impl Run {
         let judge = &self.judge;
         let seen = Observed::of(
             &world,
-            (&judge.heard, &judge.asking),
+            (&judge.heard, &judge.asking, &judge.runs),
             &judge.actors,
             (&judge.apps, &judge.served),
         );

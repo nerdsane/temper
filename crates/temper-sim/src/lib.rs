@@ -1300,8 +1300,28 @@ pub struct World<'a> {
     /// The nodes a written schedule's cut keeps one from opening a connection to the other now, if one does, and when on
     /// the run's clock the cut ends.
     connections_cut: Option<((u64, u64), u64)>,
+    grants_heard: &'a [GrantsHeard],
+}
+
+/// One answer of an app's control actor to a node's ask of its grants, as that node's following heard it
+/// (`NodeGrants::heard`): which life of which node, when on that node's monotonic clock and at which transition, of
+/// which control actor by its runtime name, and the reply, if one came. An observer holds what a node decides under to
+/// when it heard it (S-POLICY-04's window, decision 178, on the node's own clock).
+#[derive(Clone, Debug)]
+pub struct GrantsHeard {
+    pub node: u64,
+    pub life: u64,
+    pub mono_ms: u64,
+    pub transition: usize,
+    pub control: String,
+    pub reply: Option<Vec<u8>>,
 }
 impl World<'_> {
+    /// Each answer of a control actor's grants a node's following heard, in the order heard ([`GrantsHeard`]).
+    #[must_use]
+    pub const fn grants_heard(&self) -> &[GrantsHeard] {
+        self.grants_heard
+    }
     /// Whether each node keeps a vault, as a node does that its program was told of one (`Options::vault`).
     #[must_use]
     pub const fn keeps_vaults(&self) -> bool {
@@ -1843,6 +1863,8 @@ pub struct Sim<M: MakesMachine> {
     grant_calls: BTreeMap<u64, (u64, u64, GrantsAsk)>,
     /// What came of those asks, for that life's next turn.
     grant_replies: Vec<(u64, GrantsAsk, Option<Vec<u8>>)>,
+    /// Each answer of those asks a node's following heard, in the order heard, for an observer (`World::grants_heard`).
+    grants_heard: Vec<GrantsHeard>,
     /// The commits each node has heard are confirmed since its grants' following last looked, by actor: one of a control
     /// actor it follows is asked of again (`temper_host::grants::NodeGrants::on_commit`), as serve's `hear_grants` asks.
     grants_commits: Vec<(u64, String)>,
@@ -2096,6 +2118,7 @@ impl<M: MakesMachine> Sim<M> {
             grant_calls: BTreeMap::new(),
             grants_commits: vec![],
             grant_replies: vec![],
+            grants_heard: vec![],
             modules: Arc::default(),
             found: BTreeMap::new(),
             found_host: None,
@@ -3460,6 +3483,7 @@ impl<M: MakesMachine> Sim<M> {
             vaults: &self.vaults,
             seed: self.seed,
             connections_cut: self.cut_now(),
+            grants_heard: &self.grants_heard,
         }
     }
 
@@ -5074,7 +5098,11 @@ impl<M: MakesMachine> Sim<M> {
         }
         for (node, ask, reply) in std::mem::take(&mut self.grant_replies) {
             if let Some(grants) = self.grants.get(&node) {
-                grants.heard(&ask, reply.as_deref(), self.cluster.mono_ms(node));
+                let (mono_ms, transition) = (self.cluster.mono_ms(node), self.cluster.transitions());
+                grants.heard(&ask, reply.as_deref(), mono_ms);
+                let life = self.cluster.boots(node);
+                let (control, reply) = (ask.control, reply);
+                self.grants_heard.push(GrantsHeard { node, life, mono_ms, transition, control, reply });
             }
         }
         let mut asks: Vec<(u64, GrantsAsk)> = vec![];
@@ -5188,6 +5216,7 @@ impl<M: MakesMachine> Sim<M> {
             vaults: &self.vaults,
             seed: self.seed,
             connections_cut: self.cut_now(),
+            grants_heard: &self.grants_heard,
         };
         // The library judges every event of every run, a damaged disk's included: it reads no rows from a node
         // whose disk was damaged, and the rest of what that node and every other does is held to every property.
