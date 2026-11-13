@@ -44,8 +44,11 @@
 //! handler has its database open). Its actor's log is read from the node that decided it, where that is known, or else
 //! the one holding it now, and from no other node's copy, which a replaced holder's never-confirmed commit can make
 //! differ at the same position. The run's end (`at_the_end`) judges once more, and a move still kept then breaks this,
-//! but for the one class below. A read that fails on a lock a handler's panic poisoned breaks it at once. A control log
-//! no node holds and the bucket holds none of is empty, as an app's whose control actor never committed.
+//! but for the one class below. At the end, a log no node holds while the bucket holds some of it, its actor's or its
+//! app's control log, is read as the bucket's files rebuilt it (`Snapshot::rebuilt`), the confirmed log a node that
+//! takes the actor up restores, as the audit's look after the quiet phase reads it; a move judged so is counted. A read
+//! that fails on a lock a handler's panic poisoned breaks it at once. A control log no node holds and the bucket holds
+//! none of is empty, as an app's whose control actor never committed.
 //!
 //! It fails closed (the lead's ruling, 11 November): a move it takes up and can never judge breaks it. Each of these
 //! signals something wrong: a reply that doesn't read as a move's, an actor in no scope, an actor of no app the storm
@@ -99,6 +102,7 @@ use temper_kernel::asks::Asks;
 use temper_kernel::commit::{CommitKey, CommitRecord, MoveReply, MoveRequest, RefusedFor};
 use temper_kernel::control::{CONTROL_ACTOR, ControlRequest, grants_in};
 use temper_kernel::grants::AdoptedGrants;
+use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::platform::CLUSTER_LOG;
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_sim::Event;
@@ -116,6 +120,8 @@ type HeldAt = BTreeMap<u64, BTreeSet<String>>;
 pub struct Reached {
     pub permitted: u64,
     pub refused: u64,
+    /// Of those, judged at the run's end with a log they need held by no node then (`unheld`).
+    pub unheld_at_the_end: u64,
 }
 
 /// What this keeps between looks, each by the clock with no skew.
@@ -197,10 +203,10 @@ impl Invariant for GrantsReachInTime {
         covers()
     }
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
-        self.look(seen).map_err(|what| self.broken(what))
+        self.look(seen, None).map_err(|what| self.broken(what))
     }
     fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
-        self.look(seen).map_err(|what| self.broken(what))?;
+        self.look(seen, Some(seen)).map_err(|what| self.broken(what))?;
         let watched = self
             .watched
             .try_borrow_mut()
@@ -229,6 +235,14 @@ impl Invariant for GrantsReachInTime {
             None => Ok(()),
         }
     }
+    fn counted(&self) -> Option<String> {
+        let judged = self.watched.try_borrow().ok()?.judged;
+        Some(format!(
+            "grants_reach_in_time judged {} move(s) let through and {} refused by the policy, {} of them at the run's \
+             end with a log no node held then",
+            judged.permitted, judged.refused, judged.unheld_at_the_end
+        ))
+    }
 }
 
 impl GrantsReachInTime {
@@ -239,8 +253,9 @@ impl GrantsReachInTime {
         }
     }
 
-    /// One look: each move the client heard since the last, and each one kept, judged where it can be.
-    fn look(&self, seen: &dyn Sees) -> Result<(), String> {
+    /// One look: each move the client heard since the last, and each one kept, judged where it can be; at the run's
+    /// end, with the bucket's files as they rebuilt each log then.
+    fn look(&self, seen: &dyn Sees, bucket: Option<&Snapshot>) -> Result<(), String> {
         let now = seen.wall_ms();
         let holding: HeldAt = seen
             .nodes()
@@ -281,7 +296,7 @@ impl GrantsReachInTime {
         }
         watched.looked = heard.len();
         for (decided, stuck_before) in asked {
-            match judge(seen, &decided, &holding, &watched)? {
+            match judge(seen, &decided, &holding, &watched, bucket)? {
                 Verdict::Holds => {
                     let count = if decided.permitted {
                         &mut watched.judged.permitted
@@ -289,6 +304,9 @@ impl GrantsReachInTime {
                         &mut watched.judged.refused
                     };
                     *count = count.saturating_add(1);
+                    if bucket.is_some() && unheld(seen, &holding, &decided) {
+                        watched.judged.unheld_at_the_end = watched.judged.unheld_at_the_end.saturating_add(1);
+                    }
                 }
                 Verdict::NotYet(kind, why) => {
                     let stuck = stuck_before || kind != Unread::NotShown;
@@ -537,23 +555,58 @@ fn served(seen: &dyn Sees, node: u64, actor: &str) -> Read {
 }
 
 /// This actor's log as the node holding it now serves it, or with none holding it, empty if the bucket holds none of
-/// its changes, or why not now: the node holding it shows none, or the bucket holds some of a log no node holds, since
-/// a copy another node serves may be short of it.
-fn held_log(seen: &dyn Sees, held_now: &HeldAt, actor: &str) -> Read {
+/// its changes, and at the run's end as the bucket's files rebuilt it if it holds some (`confirmed`); or why not now:
+/// the node holding it shows none, or before the end, the bucket holds some of a log no node holds, since a copy
+/// another node serves may be short of it.
+fn held_log(seen: &dyn Sees, held_now: &HeldAt, actor: &str, bucket: Option<&Snapshot>) -> Read {
     if let Some((&node, _)) = held_now.iter().find(|(_, actors)| actors.contains(actor)) {
         return served(seen, node, actor);
     }
-    if seen.stored(actor) {
-        let why = format!("{actor}: no node holds it, and the bucket holds some of its log");
-        return Ok(Err((Unread::NotShown, why)));
+    match bucket {
+        _ if !seen.stored(actor) => Ok(Ok(vec![])),
+        Some(bucket) => confirmed(bucket, actor),
+        None => Ok(Err((
+            Unread::NotShown,
+            format!("{actor}: no node holds it, and the bucket holds some of its log"),
+        ))),
     }
-    Ok(Ok(vec![]))
+}
+
+/// This actor's log as the bucket's files rebuilt it for the run's end (`Snapshot::rebuilt`), its commits only: what a
+/// node that takes it up restores, read as the audit's look after the quiet phase reads it. Why not, where the files
+/// rebuild no log yet or don't read; `Err` where a row doesn't decode.
+fn confirmed(bucket: &Snapshot, actor: &str) -> Read {
+    let rows = match bucket.rebuilt(actor) {
+        Ok(Some(rows)) => rows,
+        Ok(None) => return Ok(Err((Unread::NotShown, format!("{actor}: the bucket's files rebuild no log of it")))),
+        Err(why) => return Ok(Err((Unread::Failed, why))),
+    };
+    let mut log = vec![];
+    for (_, row) in rows.iter().filter(|(key, _)| key.starts_with(LOG_PREFIX)) {
+        let commit = CommitRecord::from_row(row)
+            .map_err(|why| format!("{actor} in the bucket: a row of its log does not read: {why:?}"))?;
+        log.push(commit);
+    }
+    Ok(Ok(log))
+}
+
+/// Whether no node holds this actor now while the bucket holds some of its log.
+fn unheld_now(seen: &dyn Sees, held_now: &HeldAt, actor: &str) -> bool {
+    holders(held_now, actor).is_empty() && seen.stored(actor)
+}
+
+/// Whether a log this move is judged on, its actor's or its app's control actor's, is held by no node now while the
+/// bucket holds some of it.
+fn unheld(seen: &dyn Sees, held_now: &HeldAt, decided: &Decided) -> bool {
+    let control = control_of(&decided.actor);
+    unheld_now(seen, held_now, &decided.actor) || control.is_some_and(|control| unheld_now(seen, held_now, &control))
 }
 
 /// The move's actor's log through the last position it was decided on, from the node that decided it, where that is
 /// known, or else the one holding it now: no other node's copy, which a replaced holder's never-confirmed commit can
-/// make differ at that position. Why not now, where neither serves it that far.
-fn record_log(seen: &dyn Sees, decided: &Decided, held_now: &HeldAt, last: u64) -> Read {
+/// make differ at that position. At the run's end, with no node holding it, as the bucket's files rebuilt it, which a
+/// node that takes it up restores (`confirmed`). Why not now, where none of those serves it that far.
+fn record_log(seen: &dyn Sees, decided: &Decided, held_now: &HeldAt, last: u64, bucket: Option<&Snapshot>) -> Read {
     let mut nodes: Vec<u64> = vec![];
     if decided.decided_here {
         nodes.push(decided.node);
@@ -561,14 +614,22 @@ fn record_log(seen: &dyn Sees, decided: &Decided, held_now: &HeldAt, last: u64) 
     nodes.extend(holders(held_now, &decided.actor));
     let mut looked = BTreeSet::new();
     let mut unread: Option<(Unread, String)> = None;
-    for node in nodes.into_iter().filter(|node| looked.insert(*node)) {
-        let unread_here = match served(seen, node, &decided.actor)? {
+    let from_nodes = nodes
+        .into_iter()
+        .filter(|node| looked.insert(*node))
+        .map(|node| (format!("on node {node}"), served(seen, node, &decided.actor)));
+    let from_the_bucket = bucket
+        .filter(|_| unheld_now(seen, held_now, &decided.actor))
+        .into_iter()
+        .map(|bucket| ("in the bucket".to_owned(), confirmed(bucket, &decided.actor)));
+    for (place, read) in from_nodes.chain(from_the_bucket) {
+        let unread_here = match read? {
             Ok(log) if log.iter().any(|commit| commit.position == last) => {
                 return Ok(Ok(log.into_iter().filter(|commit| commit.position <= last).collect()));
             }
             Ok(_) => {
                 let why = format!(
-                    "{}'s log on node {node} doesn't reach position {last}, which its reply names",
+                    "{}'s log {place} doesn't reach position {last}, which its reply names",
                     decided.actor
                 );
                 (Unread::Behind, why)
@@ -605,7 +666,13 @@ fn key_of(body: &[u8]) -> Option<String> {
 }
 
 /// The move judged at this look, or why it can't be yet; `Err` says what broke, or why it never can be judged.
-fn judge(seen: &dyn Sees, decided: &Decided, held_now: &HeldAt, watched: &Watched) -> Result<Verdict, String> {
+fn judge(
+    seen: &dyn Sees,
+    decided: &Decided,
+    held_now: &HeldAt,
+    watched: &Watched,
+    bucket: Option<&Snapshot>,
+) -> Result<Verdict, String> {
     let never = |why: &str| {
         format!(
             "{} answered by node {} ({} by {:?}): {why}, so it can never be judged",
@@ -628,10 +695,10 @@ fn judge(seen: &dyn Sees, decided: &Decided, held_now: &HeldAt, watched: &Watche
     // now, the same as far as the move's states go (one holder at a position).
     let (control_log, window) = match decided.rule {
         Rule::OnTheHolder => match served(seen, decided.node, &control)? {
-            Err((Unread::NotShown, _)) => (held_log(seen, held_now, &control)?, None),
+            Err((Unread::NotShown, _)) => (held_log(seen, held_now, &control, bucket)?, None),
             shown => (shown, None),
         },
-        Rule::Elsewhere => (held_log(seen, held_now, &control)?, Some(WINDOW_MS)),
+        Rule::Elsewhere => (held_log(seen, held_now, &control, bucket)?, Some(WINDOW_MS)),
     };
     let control_log = match control_log {
         Ok(log) => log,
@@ -656,7 +723,7 @@ fn judge(seen: &dyn Sees, decided: &Decided, held_now: &HeldAt, watched: &Watche
     }
     let record_log = match decided.decided_on {
         None => vec![],
-        Some(last) => match record_log(seen, decided, held_now, last)? {
+        Some(last) => match record_log(seen, decided, held_now, last, bucket)? {
             Ok(log) => log,
             Err((kind, why)) => return Ok(Verdict::NotYet(kind, why)),
         },
