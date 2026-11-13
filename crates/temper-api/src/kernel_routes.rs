@@ -59,6 +59,21 @@ const GRANT_OUTCOMES: &[&str] = &[
     "unavailable",
 ];
 
+/// One of the app's descriptions, which anyone of its tenant reads: its metadata, its OpenAPI document or its client.
+const fn described(path: &'static str, operation: &'static str) -> KernelRoute {
+    KernelRoute {
+        method: GET,
+        path,
+        operation,
+        principal: "anyone of the app's tenant",
+        takes_key: false,
+        body: RouteBody::Nothing,
+        options: &[],
+        headers: &[],
+        outcomes: &["no_bundle", "description_not_held", "no_such", "gone", "unavailable"],
+    }
+}
+
 pub const KERNEL_ROUTES: &[KernelRoute] = &[
     KernelRoute {
         method: POST,
@@ -145,17 +160,7 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
             "unavailable",
         ],
     },
-    KernelRoute {
-        method: GET,
-        path: "/apps/{app}/$metadata",
-        operation: "read_metadata",
-        principal: "anyone of the app's tenant",
-        takes_key: false,
-        body: RouteBody::Nothing,
-        options: &[],
-        headers: &[],
-        outcomes: &["no_bundle", "description_not_held", "no_such", "gone", "unavailable"],
-    },
+    described("/apps/{app}/$metadata", "read_metadata"),
     KernelRoute {
         method: POST,
         path: "/apps/{app}/vault/{handle}",
@@ -178,28 +183,8 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         headers: &[VAULT_EXPECTED_HEADER, VAULT_USER_HEADER],
         outcomes: VAULT_WRITE_OUTCOMES,
     },
-    KernelRoute {
-        method: GET,
-        path: "/apps/{app}/openapi.json",
-        operation: "read_openapi",
-        principal: "anyone of the app's tenant",
-        takes_key: false,
-        body: RouteBody::Nothing,
-        options: &[],
-        headers: &[],
-        outcomes: &["no_bundle", "description_not_held", "no_such", "gone", "unavailable"],
-    },
-    KernelRoute {
-        method: GET,
-        path: "/apps/{app}/client.py",
-        operation: "read_client",
-        principal: "anyone of the app's tenant",
-        takes_key: false,
-        body: RouteBody::Nothing,
-        options: &[],
-        headers: &[],
-        outcomes: &["no_bundle", "description_not_held", "no_such", "gone", "unavailable"],
-    },
+    described("/apps/{app}/openapi.json", "read_openapi"),
+    described("/apps/{app}/client.py", "read_client"),
     KernelRoute {
         method: GET,
         path: "/apps/{app}/$sheet",
