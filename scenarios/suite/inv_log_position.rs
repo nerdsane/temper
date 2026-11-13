@@ -154,7 +154,9 @@ const REFUSAL_JUDGED: &str = "judged";
 /// One node's log of one actor, as a look walked it.
 #[derive(Debug, Default)]
 struct Walk {
-    rows: Vec<Row>,
+    /// Each row as the node served it, a key and a value, as `temper_kernel::Row` is, spelled out: checks/dst-guards
+    /// reads a type the end look holds by its last name, and inv_policy.rs has a `Row` of its own.
+    rows: Vec<(Vec<u8>, Vec<u8>)>,
     commits: Vec<CommitRecord>,
     /// The records its rows leave, as the fold here stores them.
     records: ActorRecords,
