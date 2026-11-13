@@ -9,6 +9,7 @@ pub mod caller;
 pub mod front;
 mod grants_cut_off;
 mod grants_wait;
+mod inv_deploy;
 mod inv_door;
 mod inv_durable;
 mod inv_grants;
