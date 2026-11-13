@@ -5,23 +5,28 @@
 //! S-TENANT-07's "nothing one tenant does ... changes another tenant's records, decisions, answers" for a request.
 //!
 //! It reads what each caller sent at a node's front and was shown (`Sees::tried`), what each try's shell asked
-//! (`Heard::front_try`), and whose each issuer and audience pair is as the cluster's log answered a shell
-//! (`ResolveIssuer`): a tenant's, by its log, or the platform's. Each try that has ended is judged once, at the first
-//! look that knows whose its credential's pair is:
+//! (`Heard::front_try`), and the issuer bindings as the platform logs hold them, on every node that serves one: the
+//! cluster's log's claim of each pair, which names the tenant and its log, and the issuer the cluster recorded at its
+//! first start; and each tenant's log's bindings. What the cluster's log answered a shell of a pair (`ResolveIssuer`)
+//! counts too. A pair is a tenant's if a claim of it names that tenant; else the platform's if its issuer is the one the
+//! cluster recorded; else not known yet, and what turns on it waits for a later look:
 //!
 //! - (a) A try whose credential's pair is a tenant's asks nothing of another tenant's platform log or actors: every ask
 //!   its shell makes is of the cluster's log, or of that tenant's, judged at the first look after it is sent.
+//! - (a') A try reads its own credential's pair's binding (`ReadBinding`) only in the log of the tenant whose claim
+//!   names it: never in another's, and never for a pair no tenant claims, the platform's own among them.
 //! - (b) A try whose credential's pair is a tenant's, and whose request names another tenant (an `X-Tenant-Id` header
 //!   that is not that tenant's id, or a path under `/tenants/<another>`), is not done (no 200), and its shell asks no
 //!   actor of any app.
-//! - (c) A pair is bound in at most one tenant: no two of the platform's binding requests, for two tenants, that name
-//!   one issuer and audience pair are both done (200).
+//! - (c) A pair is bound in at most one tenant: no two tenants' logs hold a binding of it, and no two of the platform's
+//!   binding requests, for two tenants, that name it are both done (200).
 //!
 //! What it doesn't judge, and why: a try with no credential (an anonymous caller acts in the tenant that owns the route,
-//! and the storm calls no declared route yet); a credential whose pair no ask the client saw resolved (counted, not
-//! judged); a credential that is not one (it is refused, and that is the door's to say); the platform's own tries, which
-//! act in whichever tenant their route names; and two tenants binding one pair at once, which the storm doesn't draw
-//! yet. It reads the issuer and audience a credential presents from its claims, as the caller wrote them
+//! and the storm calls no declared route yet); a credential whose pair is not known by the run's end (counted, not
+//! judged); a credential that is not one (it is refused, and that is the door's to say); the platform's own tries but
+//! for (a'), since they act in whichever tenant their route names; and two tenants binding one pair at once, which the
+//! storm doesn't draw yet. A platform log a look can't read is read again at every later look, and one that never read
+//! again by the run's end breaks this. It reads the issuer and audience a credential presents from its claims, as the caller wrote them
 //! (scenarios/suite/caller.rs); whether its signature verifies is the door's.
 //!
 //! It names no SPEC promise in `covers()` until another hand's plant of S-AUTH-02's own defect is caught against it.
@@ -29,11 +34,12 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use temper_ir::values::Value;
+use temper_kernel::commit::CommitRecord;
 use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformReply, PlatformRequest, field};
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_sim::Event;
 
-use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId, Tried};
+use super::invariant::{Broken, Heard, Invariant, LogUnread, Observed, Sees, Snapshot, SpecId, Tried};
 
 #[derive(Debug, Default)]
 pub struct ActsInItsTenant {
@@ -45,6 +51,16 @@ pub struct ActsInItsTenant {
 struct Kept {
     /// Whose each pair is, as the cluster's log answered, by issuer and audience.
     whose: BTreeMap<(String, String), Whose>,
+    /// Each pair's claim as the cluster's log holds it, by issuer and audience: the claiming tenant's log.
+    claims: BTreeMap<(String, String), String>,
+    /// The issuer the cluster recorded at its first start, as its log holds it.
+    platform_issuer: Option<String>,
+    /// Each pair bound in a tenant's log, with each tenant, by its id's bits, whose log holds a binding of it.
+    bindings: BTreeMap<(String, String), BTreeSet<u128>>,
+    /// Each node's platform log, as a look last read it: its rows, each as the node holds it.
+    platform_logs: BTreeMap<(u64, String), Vec<temper_kernel::Row>>,
+    /// Each node's platform log a look could not read since, with why.
+    platform_unread: BTreeMap<(u64, String), String>,
     /// How many of the client's finished asks have been read.
     heard_read: usize,
     /// Each actor each try's shell asked, by the try, from the finished asks.
@@ -57,7 +73,7 @@ struct Kept {
     /// Each ask judged under (a), by its id, and each sent that waits for its try's pair to be resolved, with its try and
     /// its actor; and how many of the finished asks have been looked at so.
     asks_judged: BTreeSet<u64>,
-    asks_waiting: Vec<(u64, u64, String)>,
+    asks_waiting: Vec<Waiting>,
     asks_read: usize,
     /// Each try ended whose credential's pair no answer has resolved yet, by its place in `Sees::tried`.
     unresolved: BTreeSet<usize>,
@@ -65,6 +81,9 @@ struct Kept {
     bound: BTreeMap<(String, String), u128>,
     counts: Counts,
 }
+
+/// An ask sent, by its id, the try that asked it, its actor and its body, waiting for its try's pair to be known.
+type Waiting = (u64, u64, String, Vec<u8>);
 
 /// Whose a pair is, as the cluster's log answered.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -103,7 +122,15 @@ impl Invariant for ActsInItsTenant {
         self.look(seen)
     }
     fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
-        self.look(seen)
+        self.look(seen)?;
+        let kept = self.kept.try_borrow().map_err(|_| self.broken(in_use()))?;
+        match kept.platform_unread.iter().next() {
+            Some(((node, log), why)) => Err(self.broken(format!(
+                "{log} on node {node}: its log never read again before the run's end, so its bindings were never read: \
+                 {why}"
+            ))),
+            None => Ok(()),
+        }
     }
     fn counted(&self) -> Option<String> {
         let Ok(kept) = self.kept.try_borrow() else {
@@ -140,6 +167,7 @@ impl ActsInItsTenant {
     /// try ended since the last, and each set aside whose credential's pair an answer has now resolved.
     fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
         let mut kept = self.kept.try_borrow_mut().map_err(|_| self.broken(in_use()))?;
+        kept.read_platform_logs(seen).map_err(|what| self.broken(what))?;
         kept.hear(seen.heard());
         let tried = seen.tried();
         for (at, one) in tried.iter().enumerate().skip(kept.tries_read) {
@@ -174,37 +202,152 @@ impl ActsInItsTenant {
 }
 
 impl Kept {
+    /// Whose this pair is: a tenant's if a claim of it in the cluster's log names that tenant, or an answer of that log
+    /// a shell heard did; else the platform's if its issuer is the one the cluster recorded; else not known yet.
+    fn whose_is(&self, issuer: &str, audience: &str) -> Option<Whose> {
+        let pair = (issuer.to_owned(), audience.to_owned());
+        if let Some(log) = self.claims.get(&pair) {
+            return Some(Whose::Tenant(log.clone()));
+        }
+        if let Some(whose) = self.whose.get(&pair) {
+            return Some(whose.clone());
+        }
+        (self.platform_issuer.as_deref() == Some(issuer)).then_some(Whose::Platform)
+    }
+
+    /// Each node's platform logs, the cluster's and each tenant's, as the node serves them now: the rows past those read
+    /// before, each read for what it holds of issuers and bindings, (c) held for each binding read. One that does not
+    /// read is kept and read again at a later look.
+    fn read_platform_logs(&mut self, seen: &dyn Sees) -> Result<(), String> {
+        let mut to_read: BTreeSet<(u64, String)> = self.platform_unread.keys().cloned().collect();
+        for node in seen.nodes() {
+            for actor in seen.held(node) {
+                if actor == CLUSTER_LOG || matches!(mint_running(&actor), Ok(RunningScope::PlatformLog(_))) {
+                    to_read.insert((node, actor));
+                }
+            }
+        }
+        for (node, log) in to_read {
+            let rows = match seen.log_rows(node, &log) {
+                Ok(Some(rows)) => rows,
+                Ok(None) => continue,
+                Err(LogUnread::Poisoned(why)) => return Err(why),
+                Err(LogUnread::Failed(why)) => {
+                    self.platform_unread.insert((node, log), why);
+                    continue;
+                }
+            };
+            self.platform_unread.remove(&(node, log.clone()));
+            let mut kept = self.platform_logs.remove(&(node, log.clone())).unwrap_or_default();
+            let same = kept.iter().zip(&rows).take_while(|(one, other)| one == other).count();
+            kept.truncate(same);
+            for row in rows.into_iter().skip(same) {
+                let commit = CommitRecord::from_row(&row.1)
+                    .map_err(|why| format!("{log} on node {node}: a row of its log does not read: {why:?}"))?;
+                self.held_in(&log, &commit)?;
+                kept.push(row);
+            }
+            self.platform_logs.insert((node, log), kept);
+        }
+        Ok(())
+    }
+
+    /// What one commit of a platform log holds of issuers and bindings: the cluster's claims and its first start's
+    /// issuer, and a tenant's bindings, each binding held to (c).
+    fn held_in(&mut self, log: &str, commit: &CommitRecord) -> Result<(), String> {
+        for written in &commit.written {
+            let text = |word: &str| match written.fields.iter().find(|(name, _)| name.as_str() == word) {
+                Some((_, Value::Text(text))) => Some(text.as_str().to_owned()),
+                _ => None,
+            };
+            match written.record.as_str() {
+                "claim" if log == CLUSTER_LOG => {
+                    if let (Some(issuer), Some(audience), Some(claimed)) =
+                        (text(field::ISSUER), text(field::AUDIENCE), text(field::LOG))
+                    {
+                        self.claims.entry((issuer, audience)).or_insert(claimed);
+                    }
+                }
+                "platform_issuer" if log == CLUSTER_LOG => {
+                    if let Some(issuer) = text(field::ISSUER) {
+                        self.platform_issuer.get_or_insert(issuer);
+                    }
+                }
+                "binding" if log != CLUSTER_LOG => {
+                    let (Some(issuer), Some(audience), Some(tenant)) =
+                        (text(field::ISSUER), text(field::AUDIENCE), tenant_of(log))
+                    else {
+                        continue;
+                    };
+                    let tenants = self.bindings.entry((issuer.clone(), audience.clone())).or_default();
+                    tenants.insert(tenant);
+                    if tenants.len() > 1 {
+                        return Err(format!(
+                            "{log}: its commit at {} binds {issuer} for {audience}, which the logs of tenants \
+                             {tenants:x?} each hold a binding of",
+                            commit.position
+                        ));
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     /// (a), each ask a try's shell sent since the last look, as soon as it is sent, and each that waited for its try's
     /// credential's pair to be resolved: a tenant's caller's try asks nothing of another tenant.
     fn each_ask(&mut self, heard: &[Heard], asking: &[Heard], tried: &[Tried]) -> Result<(), String> {
-        let mut now: Vec<(u64, u64, String)> = std::mem::take(&mut self.asks_waiting);
+        let mut now: Vec<Waiting> = std::mem::take(&mut self.asks_waiting);
         let new = heard.get(self.asks_read..).unwrap_or_default().iter().chain(asking);
         for one in new {
             if let Some(at) = one.front_try
                 && !self.asks_judged.contains(&one.id)
             {
-                now.push((one.id, at, one.actor.clone()));
+                now.push((one.id, at, one.actor.clone(), one.body.clone()));
             }
         }
         self.asks_read = heard.len();
-        for (id, at, actor) in now {
+        for (id, at, actor, body) in now {
             if !self.asks_judged.insert(id) {
                 continue;
             }
             let Some(one) = self.tries.get(&at).and_then(|place| tried.get(*place)) else {
                 self.asks_judged.remove(&id);
-                self.asks_waiting.push((id, at, actor));
+                self.asks_waiting.push((id, at, actor, body));
                 continue;
             };
             let Some(shown) = shown_in(&one.request) else { continue };
-            let Some(whose) = self.whose.get(&(shown.issuer.clone(), shown.audience.clone())) else {
+            let Some(whose) = self.whose_is(&shown.issuer, &shown.audience) else {
                 self.asks_judged.remove(&id);
-                self.asks_waiting.push((id, at, actor));
+                self.asks_waiting.push((id, at, actor, body));
                 continue;
             };
+            // (a'): its own pair's binding is read only where the claim of it names.
+            if let Some(read_in) = binding_read((&actor, &body), (&shown.issuer, &shown.audience)) {
+                let claimed = match &whose {
+                    Whose::Tenant(log) => Some(log.as_str()),
+                    Whose::Platform => None,
+                };
+                if claimed != Some(read_in.as_str()) {
+                    return Err(format!(
+                        "try {at} at node {}'s front, {} {}, under {}'s credential for {}: its shell read its pair's \
+                         binding in {read_in}, where {}",
+                        one.node,
+                        one.request.method,
+                        one.request.path,
+                        shown.issuer,
+                        shown.audience,
+                        claimed.map_or_else(
+                            || "no tenant claims that pair".to_owned(),
+                            |log| format!("the claim of it names {log}")
+                        )
+                    ));
+                }
+            }
             let Whose::Tenant(log) = whose else { continue };
             self.counts.asks = self.counts.asks.saturating_add(1);
-            let tenant = tenant_of(log);
+            let tenant = tenant_of(&log);
             if actor != CLUSTER_LOG && (tenant.is_none() || tenant_of(&actor) != tenant) {
                 return Err(format!(
                     "try {at} at node {}'s front, {} {}, under {}'s credential for {}: its pair is bound in the tenant \
@@ -235,8 +378,7 @@ impl Kept {
             self.counts.anonymous = self.counts.anonymous.saturating_add(1);
             return Ok(());
         };
-        let pair = (shown.issuer.clone(), shown.audience.clone());
-        let Some(whose) = self.whose.get(&pair).cloned() else {
+        let Some(whose) = self.whose_is(&shown.issuer, &shown.audience) else {
             self.unresolved.insert(at);
             return Ok(());
         };
@@ -313,6 +455,23 @@ impl Kept {
             }
         }
     }
+}
+
+/// The log this ask, of this actor with this body, reads this pair's binding in, if it is a read of that binding
+/// (`ReadBinding`).
+fn binding_read((actor, body): (&str, &[u8]), (issuer, audience): (&str, &str)) -> Option<String> {
+    let asked = PlatformRequest::from_bytes(body).ok()?;
+    if asked.action != PlatformAction::ReadBinding {
+        return None;
+    }
+    let text = |word: &str| {
+        asked.input.iter().find_map(|(name, value)| match value {
+            Value::Text(text) if name == word => Some(text.as_str().to_owned()),
+            _ => None,
+        })
+    };
+    (text(field::ISSUER).as_deref() == Some(issuer) && text(field::AUDIENCE).as_deref() == Some(audience))
+        .then(|| actor.to_owned())
 }
 
 /// Whose the pair this finished ask of the cluster's log asked about is, if the log answered so.
