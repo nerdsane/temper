@@ -49,9 +49,10 @@
 //! - whether a node gave out an id past decision 200's window after the person's erasure, since the storm erases no one;
 //! - a request to a control actor (a deploy, a grant, a key's write) or to a platform log, held to (a) alone and counted
 //!   apart, since neither is a move a shell asks (`asked_move`); an app's maker is S-TENANT-09's;
-//! - a follow-on of a control actor or a platform log. S-AUTH-01's planted
-//! defect, an `X-Acting-For` header or a record field named `acting_for` copied into the move's acting_for, is reached
-//! by callers_across.rs's header; no storm app has a field named `acting_for`.
+//! - a follow-on of a control actor or a platform log.
+//!
+//! S-AUTH-01's planted defect, an `X-Acting-For` header or a record field named `acting_for` copied into the move's
+//! acting_for, is reached by callers_across.rs's header; no storm app has a field named `acting_for`.
 //!
 //! It names no SPEC promise in `covers()` until another hand's plant of S-AUTH-01's own defect is caught against it.
 //!
@@ -82,12 +83,12 @@ use super::unread::Unread;
 #[derive(Debug, Default)]
 pub struct MovesRecordTheirCaller {
     unread: Unread,
-    kept: RefCell<Kept>,
+    kept: RefCell<WhoSoFar>,
 }
 
 /// What a look carries to the next.
 #[derive(Debug, Default)]
-struct Kept {
+struct WhoSoFar {
     /// Each node's log of each actor, as a look last read it: each row as the node holds it, and the commit it reads as.
     logs: BTreeMap<(u64, String), Vec<(temper_kernel::Row, CommitRecord)>>,
     /// Each follow-on key a commit read so far stored, with the actor whose log holds that commit and its principal.
@@ -123,7 +124,7 @@ struct Kept {
     platform_issuers: BTreeSet<String>,
     /// How many of the client's finished asks have been judged as a move's ask.
     asks_read: usize,
-    counts: Counts,
+    counts: WhoCounts,
 }
 
 /// What a try's shell asked to verify its caller, as far as its finished asks show: who it verified, and whether it has
@@ -148,7 +149,7 @@ enum LogAnswer {
 
 /// How a move was held to its caller's verifying, (b).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Held {
+enum HeldTo {
     /// To whom its own try's shell verified.
     Own,
     /// To an answer its try's node kept within decision 200's window.
@@ -168,7 +169,7 @@ enum Verified {
 
 /// How much it judged, for the seed's report.
 #[derive(Clone, Copy, Debug, Default)]
-struct Counts {
+struct WhoCounts {
     /// Requests held to (a).
     requests: u64,
     /// Of those, held to the caller their try verified, (b), and to an answer their try's node kept within decision
@@ -211,7 +212,7 @@ impl Invariant for MovesRecordTheirCaller {
         let Ok(kept) = self.kept.try_borrow() else {
             return Some(format!("{}: {}", self.name(), in_use()));
         };
-        let Counts {
+        let WhoCounts {
             requests,
             verified,
             kept: kept_answers,
@@ -288,7 +289,7 @@ impl MovesRecordTheirCaller {
     /// One commit, at its first look, by what its cause says it is.
     fn judge(
         &self,
-        kept: &mut Kept,
+        kept: &mut WhoSoFar,
         asking: (&[Heard], &[Tried]),
         (node, actor, position): (u64, &str, u64),
     ) -> Result<(), Broken> {
@@ -308,7 +309,7 @@ impl MovesRecordTheirCaller {
     }
 
     /// A follow-on, (c): judged now if its cause is read, or kept waiting for a later look.
-    fn judge_follow_on(&self, kept: &mut Kept, (node, actor, position): (u64, &str, u64)) -> Result<(), Broken> {
+    fn judge_follow_on(&self, kept: &mut WhoSoFar, (node, actor, position): (u64, &str, u64)) -> Result<(), Broken> {
         let Some(commit) = kept.commit(node, actor, position).cloned() else {
             // The row is gone from its node's log as read now: what took its place is judged on its own.
             return Ok(());
@@ -347,7 +348,7 @@ impl MovesRecordTheirCaller {
     }
 }
 
-impl Kept {
+impl WhoSoFar {
     /// This node's log of this actor's commit at this position, as last read.
     fn commit(&self, node: u64, actor: &str, position: u64) -> Option<&CommitRecord> {
         let log = self.logs.get(&(node, actor.to_owned()))?;
@@ -410,9 +411,9 @@ impl Kept {
         let held = self
             .as_verified((asking, tried), &tries, (actor, principal))
             .map_err(|what| format!("is a request under {key}, {what}"))?;
-        if held == Held::Own {
+        if held == HeldTo::Own {
             self.counts.verified = self.counts.verified.saturating_add(1);
-        } else if held == Held::Kept {
+        } else if held == HeldTo::Kept {
             self.counts.kept = self.counts.kept.saturating_add(1);
         } else if is_an_apps_record(actor) {
             self.counts.unverified = self.counts.unverified.saturating_add(1);
@@ -433,7 +434,7 @@ impl Kept {
         (asking, tried): (&[Heard], &[Tried]),
         tries: &BTreeSet<u64>,
         (actor, principal): (&str, &Principal),
-    ) -> Result<Held, String> {
+    ) -> Result<HeldTo, String> {
         let shown: Vec<Shown> = tries
             .iter()
             .filter_map(|one| tried.get(*self.tries.get(one)?))
@@ -483,7 +484,7 @@ impl Kept {
                 Verified::Platform | Verified::Person { .. } => {}
             }
         }
-        Ok(Held::Own)
+        Ok(HeldTo::Own)
     }
 
     /// (b) for a move none of whose tries shows its verifying, as a node that answered from what it kept shows none
@@ -497,8 +498,8 @@ impl Kept {
         (asking, tried): (&[Heard], &[Tried]),
         tries: &BTreeSet<u64>,
         principal: &Principal,
-    ) -> Result<Held, String> {
-        let mut held = Held::Unseen;
+    ) -> Result<HeldTo, String> {
+        let mut held = HeldTo::Unseen;
         for at in tries {
             let Some(one) = self.tries.get(at).and_then(|place| tried.get(*place)) else {
                 continue;
@@ -538,7 +539,7 @@ impl Kept {
                         user.as_str()
                     )
                 })?;
-            held = Held::Kept;
+            held = HeldTo::Kept;
         }
         Ok(held)
     }
@@ -644,9 +645,9 @@ impl Kept {
                 .as_verified((&[], tried), &tries, (&one.actor, &asked.principal))
                 .map_err(|what| said(format!("one {what}")))?;
             match held {
-                Held::Own => self.counts.asks = self.counts.asks.saturating_add(1),
-                Held::Kept => self.counts.asks_kept = self.counts.asks_kept.saturating_add(1),
-                Held::Unseen => self.counts.asks_unverified = self.counts.asks_unverified.saturating_add(1),
+                HeldTo::Own => self.counts.asks = self.counts.asks.saturating_add(1),
+                HeldTo::Kept => self.counts.asks_kept = self.counts.asks_kept.saturating_add(1),
+                HeldTo::Unseen => self.counts.asks_unverified = self.counts.asks_unverified.saturating_add(1),
             }
         }
         self.asks_read = heard.len();

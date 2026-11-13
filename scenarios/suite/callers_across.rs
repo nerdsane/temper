@@ -42,7 +42,7 @@ const ONE_IN: usize = 8;
 
 /// How a caller asks across, each as likely.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Across {
+enum CrossKind {
     AnotherTenantsPerson,
     NamingAnotherTenant,
     AnotherTenantsPersonNamingThis,
@@ -52,13 +52,13 @@ enum Across {
 }
 
 /// Every kind, each as likely.
-const KINDS: [Across; 6] = [
-    Across::AnotherTenantsPerson,
-    Across::NamingAnotherTenant,
-    Across::AnotherTenantsPersonNamingThis,
-    Across::ActingForAnother,
-    Across::AServiceSubject,
-    Across::BindingAnothersIssuer,
+const KINDS: [CrossKind; 6] = [
+    CrossKind::AnotherTenantsPerson,
+    CrossKind::NamingAnotherTenant,
+    CrossKind::AnotherTenantsPersonNamingThis,
+    CrossKind::ActingForAnother,
+    CrossKind::AServiceSubject,
+    CrossKind::BindingAnothersIssuer,
 ];
 
 /// The header a request names a tenant by, and the one it names whom it acts for: names, as v1's callers sent them.
@@ -79,7 +79,7 @@ pub struct Draws {
     /// Whether the storm's own steps have begun, its setup over: none asks across before.
     on: bool,
     /// How each request across was answered, by its kind: by the answer's status, or `none` for no answer.
-    answered: BTreeMap<Across, BTreeMap<String, u64>>,
+    answered: BTreeMap<CrossKind, BTreeMap<String, u64>>,
 }
 
 impl Draws {
@@ -125,7 +125,7 @@ impl Draws {
     }
 
     /// One more request across of this kind, answered so.
-    fn heard(&mut self, kind: Across, answer: Option<&temper_api::ApiAnswer>) {
+    fn heard(&mut self, kind: CrossKind, answer: Option<&temper_api::ApiAnswer>) {
         let status = answer.map_or_else(|| "none".to_owned(), |answer| answer.status.to_string());
         let count = self.answered.entry(kind).or_default().entry(status).or_default();
         *count = count.saturating_add(1);
@@ -154,7 +154,7 @@ pub fn now_and_then(run: &mut Run, request: &Request) -> Result<(), Failure> {
     let other = (other != own)
         .then_some(other)
         .or_else(|| (0..run.made.len()).find(|at| *at != own));
-    if kind == Across::BindingAnothersIssuer {
+    if kind == CrossKind::BindingAnothersIssuer {
         return bind_anothers(run, (first, &key), own, other);
     }
     let Some(asked) = storm::move_of(&request.body) else {
@@ -166,21 +166,21 @@ pub fn now_and_then(run: &mut Run, request: &Request) -> Result<(), Failure> {
     let path = apps::move_path(&app, asked.set.as_str(), asked.record.as_str(), asked.action.as_str());
     let person = apps::person_in(&asked.principal);
     let (signer, headers) = match kind {
-        Across::AnotherTenantsPerson | Across::AnotherTenantsPersonNamingThis => {
+        CrossKind::AnotherTenantsPerson | CrossKind::AnotherTenantsPersonNamingThis => {
             let Some(theirs) = other.and_then(|at| run.made.get(at)).cloned() else {
                 return Ok(());
             };
-            let named = (kind == Across::AnotherTenantsPersonNamingThis).then(|| (TENANT_HEADER, made.tenant.clone()));
+            let named = (kind == CrossKind::AnotherTenantsPersonNamingThis).then(|| (TENANT_HEADER, made.tenant.clone()));
             ((theirs.clone(), storm::person_of(person, &theirs.tenant)), named)
         }
-        Across::NamingAnotherTenant => {
+        CrossKind::NamingAnotherTenant => {
             let Some(theirs) = other.and_then(|at| run.made.get(at)) else {
                 return Ok(());
             };
             let named = Some((TENANT_HEADER, theirs.tenant.clone()));
             ((made.clone(), storm::person_of(person, &made.tenant)), named)
         }
-        Across::ActingForAnother => {
+        CrossKind::ActingForAnother => {
             // Another person than the one who asks: person 0, the apps' maker, by the id the front told them, if the one
             // who asks is someone else; or else another tenant's.
             let theirs = if person == 0 {
@@ -198,14 +198,14 @@ pub fn now_and_then(run: &mut Run, request: &Request) -> Result<(), Failure> {
                 Some((ACTING_FOR_HEADER, theirs)),
             )
         }
-        Across::AServiceSubject => (
+        CrossKind::AServiceSubject => (
             (
                 made.clone(),
                 format!("{SERVICE}{}", storm::person_of(person, &made.tenant)),
             ),
             None,
         ),
-        Across::BindingAnothersIssuer => return Ok(()),
+        CrossKind::BindingAnothersIssuer => return Ok(()),
     };
     let ((by, subject), header) = (signer, headers);
     let issuer = by.issuer;
@@ -242,7 +242,7 @@ fn bind_anothers(run: &mut Run, (first, key): (To, &str), own: usize, other: Opt
         front::post(&path, &key, Some(&credential), &body)
     };
     let answer = run.at_a_front(first, None, Box::new(request_of))?;
-    run.across.heard(Across::BindingAnothersIssuer, answer.as_ref());
+    run.across.heard(CrossKind::BindingAnothersIssuer, answer.as_ref());
     Ok(())
 }
 

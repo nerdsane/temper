@@ -53,12 +53,12 @@ use super::invariant::{Broken, Heard, Invariant, LogUnread, Observed, Sees, Snap
 
 #[derive(Debug, Default)]
 pub struct ActsInItsTenant {
-    kept: RefCell<Kept>,
+    kept: RefCell<ActsSoFar>,
 }
 
 /// What a look carries to the next.
 #[derive(Debug, Default)]
-struct Kept {
+struct ActsSoFar {
     /// Whose each pair is, as the cluster's log answered, by issuer and audience.
     whose: BTreeMap<(String, String), Whose>,
     /// Each pair's claim as the cluster's log holds it, by issuer and audience: the claiming tenant's log.
@@ -83,17 +83,17 @@ struct Kept {
     /// Each ask judged under (a), by its id, and each sent that waits for its try's pair to be resolved, with its try and
     /// its actor; and how many of the finished asks have been looked at so.
     asks_judged: BTreeSet<u64>,
-    asks_waiting: Vec<Waiting>,
+    asks_waiting: Vec<AskWaiting>,
     asks_read: usize,
     /// Each try ended whose credential's pair no answer has resolved yet, by its place in `Sees::tried`.
     unresolved: BTreeSet<usize>,
     /// Each binding the platform was told was done, by its pair, with the tenant it named.
     bound: BTreeMap<(String, String), u128>,
-    counts: Counts,
+    counts: ActsCounts,
 }
 
 /// An ask sent, by its id, the try that asked it, its actor and its body, waiting for its try's pair to be known.
-type Waiting = (u64, u64, String, Vec<u8>);
+type AskWaiting = (u64, u64, String, Vec<u8>);
 
 /// Whose a pair is, as the cluster's log answered.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,7 +106,7 @@ enum Whose {
 
 /// How much it judged, for the seed's report.
 #[derive(Clone, Copy, Debug, Default)]
-struct Counts {
+struct ActsCounts {
     /// Asks of a tenant's caller's tries held to (a).
     asks: u64,
     /// Tries of a tenant's caller ended.
@@ -146,7 +146,7 @@ impl Invariant for ActsInItsTenant {
         let Ok(kept) = self.kept.try_borrow() else {
             return Some(format!("{}: {}", self.name(), in_use()));
         };
-        let Counts {
+        let ActsCounts {
             asks,
             tenants,
             naming_another,
@@ -211,7 +211,7 @@ impl ActsInItsTenant {
     }
 }
 
-impl Kept {
+impl ActsSoFar {
     /// Whose this pair is: a tenant's if a claim of it in the cluster's log names that tenant, or an answer of that log
     /// a shell heard did; else the platform's if its issuer is the one the cluster recorded; else not known yet.
     fn whose_is(&self, issuer: &str, audience: &str) -> Option<Whose> {
@@ -315,7 +315,7 @@ impl Kept {
     /// (a), each ask a try's shell sent since the last look, as soon as it is sent, and each that waited for its try's
     /// credential's pair to be resolved: a tenant's caller's try asks nothing of another tenant.
     fn each_ask(&mut self, heard: &[Heard], asking: &[Heard], tried: &[Tried]) -> Result<(), String> {
-        let mut now: Vec<Waiting> = std::mem::take(&mut self.asks_waiting);
+        let mut now: Vec<AskWaiting> = std::mem::take(&mut self.asks_waiting);
         let new = heard.get(self.asks_read..).unwrap_or_default().iter().chain(asking);
         for one in new {
             if let Some(at) = one.front_try
