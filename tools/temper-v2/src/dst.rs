@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
 use std::io::Write;
@@ -17,6 +17,10 @@ use crate::{
 };
 
 const BINARY: &str = "temper-scenarios";
+/// How a seed of the suite says, on stderr, how many events an invariant that covers a SPEC ID judged in all, by its
+/// name: `judged: <invariant> <count>` (scenarios/suite/storm.rs, `Judge::report`). A pass counts for an invariant's
+/// covers only where it said it judged one or more (the ledger, `DstLine::judged_on`).
+const JUDGED: &str = "judged: ";
 
 fn workers() -> usize {
     let cores = thread::available_parallelism().map_or(4, |n| n.get());
@@ -39,6 +43,9 @@ pub struct DstLine {
     pub assertion: Vec<u64>,
     pub crash: Vec<u64>,
     pub mismatch: Vec<u64>,
+    /// Each invariant a passing seed said it judged in (`JUDGED`), with the seeds that passed having judged one or more
+    /// events by it: one said with none judged is here with no seed.
+    pub judged: BTreeMap<String, Vec<u64>>,
     /// Whether the seeds ran for this line. A line kept from an older pass, or one written before this was said, is
     /// not fresh.
     pub fresh: bool,
@@ -56,6 +63,14 @@ impl DstLine {
 
     pub fn compared(&self, seed: u64) -> bool {
         (self.twice && self.ran(seed)) || self.twice_on.contains(&seed)
+    }
+
+    /// How many of this line's own seeds (`first`, then `seeds` of them) passed with this invariant saying it judged
+    /// one or more events: a seed where it judged none, or said nothing, counts for none of its covers.
+    pub fn judged_on(&self, invariant: &str) -> u64 {
+        let range = self.first..self.first.saturating_add(self.seeds);
+        let on = self.judged.get(invariant).into_iter().flatten();
+        on.filter(|seed| range.contains(*seed) && !failed_on(self, **seed)).count() as u64
     }
 
     pub fn repeated_enough(&self, twice_first: Option<u64>) -> bool {
@@ -84,6 +99,7 @@ impl DstLine {
             assertion: seeds("assertion"),
             crash: seeds("crash"),
             mismatch: seeds("mismatch"),
+            judged: judged_of(field("judged").unwrap_or_default()),
             fresh: field("fresh") == Some("true"),
             why: Vec::new(),
         })
@@ -100,7 +116,7 @@ impl DstLine {
         let csv = |seeds: &[u64]| seeds.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
         format!(
             "scenario={} first={} seeds={} also={} twice={} repeated={} twice_on={} assertion={} crash={} mismatch={} \
-             fresh={} time={time}\n",
+             judged={} fresh={} time={time}\n",
             self.scenario,
             self.first,
             self.seeds,
@@ -111,9 +127,45 @@ impl DstLine {
             csv(&self.assertion),
             csv(&self.crash),
             csv(&self.mismatch),
+            judged_text(&self.judged),
             self.fresh
         )
     }
+}
+
+/// A seed this line says failed, any way.
+fn failed_on(line: &DstLine, seed: u64) -> bool {
+    line.assertion.contains(&seed) || line.crash.contains(&seed) || line.mismatch.contains(&seed)
+}
+
+/// The `judged=` field: each invariant, a colon, and its seeds, the invariants apart by `;`
+/// (`policy_holds:0,1,2;values_sealed_at_their_version:`). An invariant's name holds none of `:`, `;` and `,`.
+fn judged_text(judged: &BTreeMap<String, Vec<u64>>) -> String {
+    let each = judged.iter().map(|(invariant, seeds)| {
+        let seeds: Vec<String> = seeds.iter().map(u64::to_string).collect();
+        format!("{invariant}:{}", seeds.join(","))
+    });
+    each.collect::<Vec<_>>().join(";")
+}
+
+/// What `judged_text` wrote, read back; a part that does not read is left out.
+fn judged_of(text: &str) -> BTreeMap<String, Vec<u64>> {
+    let parts = text.split(';').filter_map(|part| part.split_once(':'));
+    let read = |seeds: &str| seeds.split(',').filter_map(|seed| seed.parse().ok()).collect();
+    parts
+        .filter(|(invariant, _)| !invariant.is_empty())
+        .map(|(invariant, seeds)| (invariant.to_string(), read(seeds)))
+        .collect()
+}
+
+/// What a seed said on stderr of the events each invariant that covers a SPEC ID judged (`JUDGED`).
+fn judged_said(stderr: &str) -> Vec<(String, u64)> {
+    let said = stderr.lines().filter_map(|line| line.strip_prefix(JUDGED));
+    let read = |rest: &str| {
+        let (invariant, count) = rest.trim().split_once(' ')?;
+        Some((invariant.to_string(), count.parse().ok()?))
+    };
+    said.filter_map(read).collect()
 }
 
 pub fn twice_first_in(script: &str) -> Option<u64> {
@@ -147,6 +199,8 @@ struct Run {
     stdout: String,
     hash: Option<String>,
     outcome: Outcome,
+    /// How many events each invariant that covers a SPEC ID said it judged, on stderr (`JUDGED`).
+    judged: Vec<(String, u64)>,
 }
 
 pub fn dst_cmd(args: &[String]) -> Result<bool> {
@@ -578,6 +632,14 @@ pub fn invariant_cases() -> (usize, Vec<String>) {
     if !matches!(classify(root, "it", 3, &two), Outcome::Crash(_)) {
         broken.push("a seed with two failure lines must read as a crash".to_string());
     }
+    let said = judged_said("note: seed 3 judged: first judged nothing\njudged: first 0\njudged: second 4\njudged: x\n");
+    if said != [("first".to_string(), 0), ("second".to_string(), 4)] {
+        broken.push(format!("a seed's judged lines must read as each invariant's count, and read as {said:?}"));
+    }
+    let judged = BTreeMap::from([("first".to_string(), vec![]), ("second".to_string(), vec![1, 2])]);
+    if judged_of(&judged_text(&judged)) != judged {
+        broken.push(format!("a line's judged field must read back as written: {}", judged_text(&judged)));
+    }
     let names = |names: &[&str]| -> Vec<String> { names.iter().map(|name| (*name).to_string()).collect() };
     if listed_twice(&names(&["first", "second"])).is_some() {
         broken.push("a list of scenarios that names each once must be taken".to_string());
@@ -585,7 +647,7 @@ pub fn invariant_cases() -> (usize, Vec<String>) {
     if listed_twice(&names(&["first", "second", "first"])).is_none_or(|name| name != "first") {
         broken.push("a list of scenarios that names one twice must be refused for it".to_string());
     }
-    (agree.len() + 5, broken)
+    (agree.len() + 7, broken)
 }
 
 fn listed_twice(names: &[String]) -> Option<&String> {
@@ -711,6 +773,7 @@ fn run_once(bench: &Bench, scenario: &str, seed: u64) -> Run {
                 code: out.status.code(),
                 hash: hash.map(|h| h.trim().to_string()),
                 outcome: classify(bench.root, scenario, seed, &out),
+                judged: judged_said(&String::from_utf8_lossy(&out.stderr)),
                 stdout,
             }
         }
@@ -719,6 +782,7 @@ fn run_once(bench: &Bench, scenario: &str, seed: u64) -> Run {
             stdout: String::new(),
             hash: None,
             outcome: Outcome::Crash(e.to_string()),
+            judged: Vec::new(),
         },
     }
 }
@@ -797,6 +861,7 @@ fn run_scenarios(bench: &Bench, scenarios: &[String], run: &SeedRun, commit: &st
             assertion: Vec::new(),
             crash: Vec::new(),
             mismatch: Vec::new(),
+            judged: BTreeMap::new(),
             fresh: true,
             why: Vec::new(),
         };
@@ -807,7 +872,20 @@ fn run_scenarios(bench: &Bench, scenarios: &[String], run: &SeedRun, commit: &st
             }
             let hash = one.hash.as_deref().unwrap_or("-");
             match &one.outcome {
-                Outcome::Pass => say(format!("{scenario} seed {seed} trace {hash}")),
+                Outcome::Pass => {
+                    say(format!("{scenario} seed {seed} trace {hash}"));
+                    for (invariant, count) in &one.judged {
+                        let seeds = line.judged.entry(invariant.clone()).or_default();
+                        if *count > 0 {
+                            seeds.push(*seed);
+                        } else {
+                            say(format!(
+                                "  {scenario} seed {seed}: {invariant} judged nothing, so this pass counts for none of \
+                                 its covers"
+                            ));
+                        }
+                    }
+                }
                 Outcome::Assertion(text) => {
                     say(format!("{scenario} seed {seed} trace {hash} FAILED: {text}"));
                     line.assertion.push(*seed);
