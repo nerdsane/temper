@@ -175,7 +175,7 @@ pub struct VerifyingAsk {
 
 impl VerifyingAsk {
     /// Whether this is the door's first ask, of the cluster's log, whose a pair is: the one ask whose reply a node may
-    /// keep for its life (`NodeClaims`), known by its stage, so nothing compares an actor's name.
+    /// keep for its life (`NodeClaims`), known by its stage, with no name the kernel holds.
     pub fn asks_whose_issuer(&self) -> bool {
         matches!(*self.stage, Stage::WhoseIssuer)
     }
@@ -269,7 +269,7 @@ impl NodeClaims {
     /// What this ask of this actor was answered, heard at `heard_ms` on the node's monotonic clock. A claim `keeps`
     /// takes of the door's first ask (`claim`) is kept for the life. Of a claimed tenant's log, a fact found there,
     /// read at or past the last end heard of that log, is kept from now; a refusal of it ends it; and a write that log
-    /// applied, or a Gone from it, ends all it kept of that tenant at once. A reply that is no platform log's changes
+    /// applied, or a Gone from it, ends all it kept of that tenant at once. An ask of a log no kept claim names changes
     /// nothing.
     pub fn heard(&mut self, actor: &str, body: &[u8], reply: &[u8], claim: bool, heard_ms: u64) {
         if claim && keeps(actor, reply) {

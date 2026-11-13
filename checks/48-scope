@@ -437,10 +437,11 @@ const CLUSTER_KEPT: [(&str, &str); 4] = [
 /// The caller file's free fns that say what `NodeClaims` keeps and answers from.
 const CLUSTER_FREE_FNS: [&str; 2] = ["keeps", "is_a_fact_ask"];
 /// Every fn of `NodeClaims` and of those free fns, whole. Under the cluster's scope: only the cluster log's found claim
-/// of a tenant, read there, answering the door's first ask, whose a pair is, which the shell says by the door's own
-/// stage, never a refusal or the platform issuer's keys, since nothing changes a claim once it is written. Under a claimed tenant's scope: only that tenant's log's found answers
-/// of a binding, a standing or an app, read there, answered from only while the window the node hands in says so, and
-/// each ended by a refusal of it, and all of them by a write that log applied or a Gone from it. Neither handle leaves.
+/// of a tenant, read at the log asked, answering the door's first ask, whose a pair is, which `CLAIM_ASK_FNS` holds,
+/// never a refusal or the platform issuer's keys, since nothing changes a claim once it is written. Under a claimed
+/// tenant's scope: only that tenant's log's found answers of a binding, a standing or an app, read there, answered from
+/// only while the window the node hands in says so, and each ended by a refusal of it, and all of them by a write that
+/// log applied or a Gone from it. Neither handle leaves.
 const CLUSTER_FNS: [(&str, &str); 5] = [
     ("", concat!(
         "fn keeps ( actor : & str , reply : & [ u8 ] ) - > bool { let Ok ( PlatformReply :: Found { fact ",
@@ -491,6 +492,15 @@ const CLUSTER_FNS: [(&str, &str); 5] = [
         "Value :: Text ( log ) ) if log . as_str ( ) = = actor ) ; field_in ( & fact , field :: TENANT ) ",
         ". and_then ( tenant_in ) . filter ( | _ | names ) . map ( mint_claimed_tenant ) } ) }",
     )),
+];
+/// What says which ask's answer a node keeps for its life, each fn whole in its file (the review of 8e32dc21a, M2): the
+/// door's first ask says so by its stage, which only `CallerDoor::begin` gives, with the cluster's log and its one
+/// `ResolveIssuer` body; the shell's ask says so by the door's; and the shell hands that on to `NodeClaims` as it asks
+/// and as it hears. So the claim ask is in text this check holds, with no name in it.
+const CLAIM_ASK_FNS: [(&str, &str, &str); 3] = [
+    (CALLER_FILE, "VerifyingAsk", "pending"),
+    ("crates/temper-api/src/lib.rs", "Asking", "pending"),
+    ("crates/temper-api/src/shell.rs", "", "async fn asked_or_kept pending"),
 ];
 /// The trait impls what keeps the claims may have, besides what they derive: which scope keeps each kind.
 const CLUSTER_IMPLS: [&str; 2] = ["Scoped for HeardClaims", "Scoped for HeardOfTheTenant"];
@@ -560,6 +570,7 @@ fn check(built: &Path) -> Result<Vec<String>> {
     broken.extend(definitions_in_place(&sources));
     broken.extend(the_rustls_clock_alone(&types));
     broken.extend(the_cluster_scope_alone(&sources));
+    broken.extend(the_claim_ask_held(&sources));
     for (file, keyed) in NODE_CATALOG_SCOPES {
         let found = sources.iter().find(|source| source.file == file);
         if !found.is_some_and(|source| at_top_level(&spaced(&source.tokens), keyed)) {
@@ -1857,6 +1868,30 @@ fn the_cluster_scope_alone(sources: &[Source]) -> Vec<String> {
     broken
 }
 
+/// Each fn `CLAIM_ASK_FNS` holds, once in its file, as written there.
+fn the_claim_ask_held(sources: &[Source]) -> Vec<String> {
+    let mut broken = Vec::new();
+    for (file, header, whole) in CLAIM_ASK_FNS {
+        let name = whole.split(' ').skip_while(|word| *word != "fn").nth(1).unwrap_or("asks_whose_issuer");
+        let Some(source) = sources.iter().find(|source| source.file == file) else {
+            broken.push(format!("{file}: it is gone, and its fn {name} says which ask's answer a node keeps for its life"));
+            continue;
+        };
+        let found: Vec<String> = functions(&source.tokens)
+            .into_iter()
+            .filter(|function| function.header == header && function.name == name)
+            .map(|function| function.whole)
+            .collect();
+        if found != [whole.to_string()] {
+            broken.push(format!(
+                "{file}: fn {name} in `impl {header}` says which ask's answer a node keeps for its life, so \
+                 CLAIM_ASK_FNS holds it whole, once, and here it is written {found:?}"
+            ));
+        }
+    }
+    broken
+}
+
 /// Only the kernel's scope file defines the door, and only the host's scope file calls it.
 fn door_uses(source: &Source) -> Vec<String> {
     let tokens = &source.tokens;
@@ -2620,7 +2655,10 @@ fn found_claims_tried(say: &mut dyn FnMut(String)) -> Result<(), String> {
     // The door's first ask says it is, by its stage, as the shell hands it over (`Asking::asks_whose_issuer`).
     let whose = first.asks_whose_issuer();
     if !whose {
-        return Err("the door's first ask does not say it asks whose an issuer is".to_string());
+        say("the door's first ask does not say, by its stage, that it asks whose an issuer is".to_string());
+    }
+    if first.log != CLUSTER_LOG {
+        say(format!("the door's first ask is of {}, not of the cluster's log", first.log));
     }
     let tenant_log = "t00000000000000000000000000000007-platform";
     let claim = [
@@ -2668,6 +2706,9 @@ fn found_claims_tried(say: &mut dyn FnMut(String)) -> Result<(), String> {
     // which the kernel is handed, says 5 counts; a refusal, a write the log applied and a Gone each end it at once.
     // The tenant's log's ask, by the door's own stage, which is not its first.
     let (log, body, its_stage) = (binding.log.as_str(), binding.body.as_slice(), binding.asks_whose_issuer());
+    if its_stage {
+        say("the door's ask of a tenant's log says, by its stage, that it is the door's first".to_string());
+    }
     let bound = found(tenant_log, &[(field::KEYS, Value::List(Vec::new()))])?;
     let at_five = |heard_ms: u64| heard_ms == 5;
     kept.heard(log, body, &bound, its_stage, 5);
