@@ -261,6 +261,17 @@ impl<A> Tries<A> {
     /// What its try heard, at this moment of the run's clock, and whether that may be asked again.
     pub fn heard(&mut self, heard: A, again: bool, now_ms: u64) {
         self.last = Some(heard);
+        self.tried_again(again, now_ms);
+    }
+
+    /// Its try heard nothing, at this moment of the run's clock: the node's process ended while it was out, as a dropped
+    /// connection tells its caller nothing. It may be asked again.
+    pub fn heard_nothing(&mut self, now_ms: u64) {
+        self.tried_again(true, now_ms);
+    }
+
+    /// The next try, after the delay, if this may be asked again and a node still promises its caller.
+    fn tried_again(&mut self, again: bool, now_ms: u64) {
         if !again || now_ms >= self.asking_until {
             self.now = Phase::Over;
             return;

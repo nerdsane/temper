@@ -3,7 +3,7 @@
 //! Then, each within a bound from the run's lease, the stated skew and a node's promise to its caller:
 //! - every request of the install path the storm left with no answer goes through when its caller sends it again under
 //!   its key, as a real operator does: the platform's making a tenant and binding its issuer, a person's making an app
-//!   and proposing its bundle;
+//!   and proposing its bundle; and the platform's read of a deployed app's status says it is adopted through its deploy;
 //! - every keyed ask the storm left with no answer is answered when its caller asks again under its key, and asked once
 //!   more: a commit's repeat under its key gets its first receipt (S-COMMIT-03), a key conflict's or a missing key's
 //!   is refused again for that reason or the policy's, and any other refusal's is decided again, on the log it finds,
@@ -89,26 +89,26 @@ pub fn settle(run: &mut Run) -> Result<(), Failure> {
     }
     // Each request of the install path the storm left goes through within its own bound, one at a time in its order, as
     // its caller sends it again under its key. One that goes through may bring the next (an app's deploy after its make),
-    // which has its own bound in turn. A request that goes through again under the key it already went through under
-    // fails by name as it does (`Run::install`), so one that comes back even once is caught; and the phase waits on no
-    // more requests than the install path can hold (`Run::install_tree_holds`), so it ends even if requests kept coming
-    // back under keys of their own.
+    // which has its own bound in turn. A request that goes through again, under the key it already went through under
+    // or as a kind, tenant and app that already went through (`Run::install`), fails by name as it does, so one that
+    // comes back even once is caught; and the phase waits on no more requests than the install path can hold
+    // (`Run::install_tree_holds`), so it ends even if requests kept coming back. One that had not gone through within
+    // its bound is named, with how many were pending.
     let holds = run.install_tree_holds();
     let mut waited_on: usize = 0;
     while run.installs_pending() > 0 {
-        within(
-            run,
-            bound,
-            "a request of the install path the storm left with no answer had not gone through",
-            Run::install_the_first,
-        )?;
+        let missing = format!(
+            "a request of the install path the storm left with no answer had not gone through ({})",
+            run.the_first_pending()
+        );
+        within(run, bound, &missing, Run::install_the_first)?;
         waited_on = waited_on.saturating_add(1);
         if waited_on > holds {
             return Err(broke(
                 run,
                 format!(
                     "the quiet phase waited on {waited_on} requests of the install path, more than the {holds} it can \
-                     hold, so one came back after it went through"
+                     hold, so requests kept coming back under keys of their own"
                 ),
             ));
         }

@@ -13,19 +13,24 @@ use core::future::Future;
 use core::pin::Pin;
 use core::task::{Context, Poll, Waker};
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use temper_api::shell::{self, AskEnded, ShellsNode};
-use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, NodeHeard};
+use temper_api::{
+    Admitting, Api, ApiAnswer, ApiRequest, NodeHeard, Route, StatusHeard, StatusMoved, newly_served, route_of,
+};
+use temper_host::status::{node_report, served_on_board};
+use temper_ir::limits::{Milliseconds, STATUS_WAIT_HELD};
 use temper_ir::verdict_record::VerdictRecord;
+use temper_kernel::Row;
 use temper_kernel::admitted::verdicts_among;
 use temper_kernel::caller::NodeClaims;
 use temper_kernel::outcome::CallEnded;
 use temper_kernel::outside::Journaled;
 use temper_kernel::platform::PlatformMachine;
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce};
-use temper_kernel::status::NodeReport;
+use temper_kernel::status::{ActorReport, AppServed, KernelCommit, NodeReport};
 use temper_sim::{
     ASK_HEAR_ITS_END_MS, ASK_WITHIN_MS, Event, Failure, NodeVault, Schedule, Sim, heard_within_the_window,
 };
@@ -53,6 +58,8 @@ pub struct Front {
     order: Schedule,
     /// The number the next caller takes.
     next_caller: u64,
+    /// How many tries the callers have begun, each an HTTP request at a node's front.
+    tries_begun: u64,
 }
 
 /// The cluster's root key the seed draws, which every node of its run is configured with, as each of serve's reads its
@@ -79,6 +86,7 @@ impl Front {
             callers: vec![],
             order: Schedule::stream(seed, "suite front poll order"),
             next_caller: 0,
+            tries_begun: 0,
         }
     }
 
@@ -109,6 +117,7 @@ impl Front {
             request,
             moves: moves.map(|actor| (actor.to_owned(), to)),
             shell: None,
+            reads_a_status_at: None,
         })
     }
 
@@ -122,6 +131,7 @@ impl Front {
             request: Box::new(move |_| request.clone()),
             moves: moves.map(|actor| (actor.to_owned(), To::Prefer(node))),
             shell: None,
+            reads_a_status_at: None,
         })
     }
 
@@ -255,6 +265,7 @@ impl Front {
                     sent_at: 0,
                     ended_at: None,
                     front_request: Some(ask.caller),
+                    front_try: Some(ask.try_of),
                 },
                 ask.node,
             );
@@ -268,18 +279,21 @@ impl Front {
         }
     }
 
-    /// The clocks each shell reads, as the run has them now.
+    /// The clocks each shell reads, and the vault each node's life keeps, as the run has them now. Once each transition,
+    /// each node's board is read as serve's pointer turns read it, so each app it newly says it serves is told to its
+    /// status waits. And what each node a shell reads a status at says of itself, as a status reads it there
+    /// (`OnNode::reports`): only those nodes, since a read of every node after every transition would read each of its
+    /// actors for nothing.
     fn read_clocks(&self, sim: &Sim<PlatformMachine>) {
         let world = sim.world();
         let mut book = self.book.borrow_mut();
         book.elapsed_ms = world.elapsed_ms();
-        book.clocks = world
-            .nodes()
+        let nodes = world.nodes();
+        book.clocks = nodes
             .iter()
             .map(|view| (view.id(), view.wall_ms().unwrap_or_else(|| world.elapsed_ms())))
             .collect();
-        book.vaults = world
-            .nodes()
+        book.vaults = nodes
             .iter()
             .filter_map(|view| Some((view.id(), world.vault(view.id())?)))
             .collect();
@@ -296,6 +310,35 @@ impl Front {
         self.claims
             .borrow_mut()
             .retain(|node, kept| lives.iter().any(|life| life.node == *node && life.boots == kept.boots));
+        if book.boards_read_at != Some(world.transition()) {
+            book.boards_read_at = Some(world.transition());
+            for view in &nodes {
+                let served = served_on_board(&view.board());
+                let before = book.served.remove(&view.id()).unwrap_or_default();
+                let adopted: Vec<StatusMoved> = newly_served(&before, &served).collect();
+                book.heard_by_nodes(adopted.into_iter().map(|moved| (view.id(), moved)).collect());
+                book.served.insert(view.id(), served);
+            }
+        }
+        let reading: Vec<u64> = self
+            .callers
+            .iter()
+            .filter_map(|calling| calling.reads_a_status_at)
+            .collect();
+        let mut said = BTreeMap::new();
+        for view in nodes.iter().filter(|view| reading.contains(&view.id())) {
+            let commit = view.kernel_commit().cloned();
+            let actors = view.held_reports();
+            said.insert(
+                view.id(),
+                Said {
+                    commit,
+                    actors,
+                    board: view.board(),
+                },
+            );
+        }
+        book.said = said;
     }
 
     /// One caller goes on as far as it can without the run moving: whether it did anything, and its last try's answer
@@ -306,9 +349,22 @@ impl Front {
         loop {
             if let Some(shell) = calling.shell.as_mut() {
                 let Poll::Ready(answer) = shell.as_mut().poll(&mut context) else {
-                    return (moved, None);
+                    // A held status wait whose node's life ended ends with it, and its caller hears nothing, as a
+                    // dropped connection tells it nothing.
+                    if !self.book.borrow_mut().dropped.remove(&calling.id) {
+                        return (moved, None);
+                    }
+                    calling.shell = None;
+                    calling.reads_a_status_at = None;
+                    moved = true;
+                    match calling.tries.as_mut() {
+                        Some(tries) => tries.heard_nothing(world.elapsed_ms()),
+                        None => return (true, Some(None)),
+                    }
+                    continue;
                 };
                 calling.shell = None;
+                calling.reads_a_status_at = None;
                 moved = true;
                 match calling.tries.as_mut() {
                     Some(tries) => tries.heard(answer.clone(), unavailable(&answer), world.elapsed_ms()),
@@ -326,10 +382,12 @@ impl Front {
                     Turn::Try(node) => node,
                 },
             };
+            self.tries_begun = self.tries_begun.saturating_add(1);
             let on = OnNode {
                 book: Rc::clone(&self.book),
                 node,
                 caller: calling.id,
+                try_of: self.tries_begun,
                 moves: calling.moves.clone(),
                 nonce: self.nonce(),
                 store: self.store.clone(),
@@ -339,6 +397,11 @@ impl Front {
                 claims: Rc::clone(&self.claims),
             };
             let request = (calling.request)(world.elapsed_ms());
+            let reads_a_status = matches!(
+                route_of(&request.method, &request.path),
+                Some(Route::Status { .. } | Route::AppStatus { .. })
+            );
+            calling.reads_a_status_at = reads_a_status.then_some(node);
             let api = Rc::clone(&self.api);
             calling.shell = Some(Box::pin(async move { shell::answer(&api, &on, &request).await }));
             moved = true;
@@ -375,6 +438,8 @@ struct Calling {
     moves: Option<(String, To)>,
     /// Its try's shell, while it goes on.
     shell: Option<Pin<Box<dyn Future<Output = ApiAnswer>>>>,
+    /// The node its try's shell reads a status at, while it goes on.
+    reads_a_status_at: Option<u64>,
 }
 
 /// What the shells in flight ask of their nodes, shared between each shell (`OnNode`), the front that sends their asks
@@ -396,6 +461,17 @@ pub struct Book {
     stalls: u64,
     /// The id the last ask took.
     last_ask: u64,
+    /// What each node a shell reads a status at says of itself, by its number, as the front last read it.
+    said: BTreeMap<u64, Said>,
+    /// What each node has heard that may move a status (`temper_api::StatusHeard`, as serve's keeps it: the latest, and
+    /// how many), by its number.
+    heard: BTreeMap<u64, StatusHeard>,
+    /// What each node's board said it serves when the front last read it.
+    served: BTreeMap<u64, Vec<AppServed>>,
+    /// The transition at which the front last read every node's board.
+    boards_read_at: Option<usize>,
+    /// Each caller whose held status wait's node ended its life while it held, so its try heard nothing.
+    dropped: BTreeSet<u64>,
     /// Each node up and how many processes it has had, as the front last read them, so one life is told from the next.
     lives: Vec<Life>,
 }
@@ -434,6 +510,49 @@ impl Book {
     pub fn ended(&mut self, id: u64, ended: AskEnded) {
         self.ended.insert(id, ended);
     }
+
+    /// What these nodes heard that may move a status, in the order they heard it, each told to its node's status waits.
+    pub fn heard_by_nodes(&mut self, heard: Vec<(u64, StatusMoved)>) {
+        for (node, moved) in heard {
+            self.heard.entry(node).or_default().tell(moved);
+        }
+    }
+
+    /// The clock this node's shells read, as the front last read it: its own wall clock, skew and all, or the run's for
+    /// a node it has not read.
+    fn clock_of(&self, node: u64) -> u64 {
+        let own = self.clocks.iter().find(|(one, _)| *one == node);
+        own.map_or(self.elapsed_ms, |(_, wall_ms)| *wall_ms)
+    }
+
+    /// Whether this node's life that kept this vault still goes on.
+    fn keeps(&self, node: u64, kept: &NodeVault) -> bool {
+        self.vaults.iter().any(|(one, now)| *one == node && now.is(kept))
+    }
+}
+
+/// What a node a shell reads a status at says of itself, as the front read it: the kernel commit it runs, if it names
+/// one (`NodeView::kernel_commit`), what its runtime says of each actor it has a place for (`NodeView::held_reports`),
+/// and its board.
+#[derive(Debug)]
+struct Said {
+    commit: Option<KernelCommit>,
+    actors: Vec<ActorReport>,
+    board: Vec<Row>,
+}
+
+/// What this event says a node heard that may move a status, if anything (S-CLUSTER-07): the runtime tells whoever runs
+/// a node of each start's end, each store's failure and each unload, and its program hears each commit it confirms, as
+/// serve's hear them.
+#[must_use]
+pub fn moved_by(event: &Event) -> Option<(u64, StatusMoved)> {
+    match event {
+        Event::StartEnded { node, actor } | Event::StoreFailed { node, actor } | Event::Unloaded { node, actor } => {
+            Some((*node, StatusMoved::Start(actor.clone())))
+        }
+        Event::CommitConfirmed { node, actor } => Some((*node, StatusMoved::Commit(actor.clone()))),
+        _ => None,
+    }
 }
 
 /// An ask a shell made of its node, to be sent.
@@ -441,6 +560,8 @@ impl Book {
 struct Queued {
     id: u64,
     caller: u64,
+    /// The try of its caller's request it was asked for.
+    try_of: u64,
     node: u64,
     way: Way,
     actor: String,
@@ -467,6 +588,8 @@ struct OnNode {
     node: u64,
     /// The caller whose try this is.
     caller: u64,
+    /// Which try this is, by the front's count of them.
+    try_of: u64,
     /// The actor of its caller's own move, if it asks one, and where its caller's first try went.
     moves: Option<(String, To)>,
     nonce: Nonce,
@@ -497,6 +620,7 @@ impl OnNode {
         book.queued.push(Queued {
             id,
             caller: self.caller,
+            try_of: self.try_of,
             node: self.node,
             way,
             actor: actor.to_owned(),
@@ -582,11 +706,54 @@ impl Future for Carrying {
     }
 }
 
+/// A status wait a shell holds (`?after=`), as serve's holds one: until what its node has heard since the wait last
+/// looked may have moved what it reads, by production's rule (`temper_api::StatusHeard::still_holds`), or the longest a wait
+/// is held passes on the node's own clock (`STATUS_WAIT_HELD`), or the run, asked for a transition, takes none, as the
+/// one client's wait ends then (`client::wait`). If the node's life that kept its vault ends while it holds, its caller
+/// hears nothing, as serve's held thread dies with its process.
+struct HeldWait<'a> {
+    book: Rc<RefCell<Book>>,
+    node: u64,
+    /// The caller whose try this is.
+    caller: u64,
+    moved: &'a dyn Fn(&NodeHeard<'_>) -> bool,
+    /// How many things its node had heard when it last looked.
+    looked: u64,
+    /// The vault its node's life kept when the try began.
+    vault: Option<NodeVault>,
+    until_ms: u64,
+    stalls: u64,
+}
+
+impl Future for HeldWait<'_> {
+    type Output = ();
+    fn poll(self: Pin<&mut Self>, _context: &mut Context<'_>) -> Poll<()> {
+        let held = self.get_mut();
+        let mut book = held.book.borrow_mut();
+        if let Some(kept) = &held.vault
+            && !book.keeps(held.node, kept)
+        {
+            book.dropped.insert(held.caller);
+            return Poll::Pending;
+        }
+        let looked = match book.heard.get(&held.node) {
+            Some(heard) => heard.still_holds(held.looked, held.moved),
+            None => Some(held.looked),
+        };
+        let Some(looked) = looked else {
+            return Poll::Ready(());
+        };
+        held.looked = looked;
+        if book.clock_of(held.node) < held.until_ms && book.stalls <= held.stalls {
+            return Poll::Pending;
+        }
+        Poll::Ready(())
+    }
+}
+
 impl ShellsNode for OnNode {
     fn now_ms(&self) -> u64 {
-        let book = self.book.borrow();
-        let own = book.clocks.iter().find(|(node, _)| *node == self.node);
-        own.map_or(book.elapsed_ms, |(_, wall_ms)| *wall_ms)
+        self.book.borrow().clock_of(self.node)
     }
     fn nonce(&self) -> Nonce {
         self.nonce
@@ -633,19 +800,31 @@ impl ShellsNode for OnNode {
     fn verdicts_of(&self, asked: &Admitting, hash: &str) -> Option<Vec<VerdictRecord>> {
         Some(verdicts_among(hash, &apps::journaled(&self.store, &asked.store, hash)))
     }
-    /// Not judged yet: a node of the suite says nothing of itself, as serve's says nothing when it can't name the kernel
-    /// commit it runs, so a status read here answers that this node can't say (`503`). No storm step reads a status
-    /// today; when one does, this reads the simulated node's own reports (`NodeView::actor_reports`) through
-    /// temper-host's `status::placed` and `served_on_board`, as serve's does (run/unit-notes/suite-coverage.md).
-    fn reports(&self, _apps: &[String]) -> Option<Vec<NodeReport>> {
-        None
+    /// What this node says of itself to a status of these apps, as serve's does (`temper_host::status::node_report`):
+    /// what its runtime says of each actor it has a place for, and its board, as the front read them once the run last
+    /// moved, under the kernel commit it says it runs. One that names none says nothing, so the status answers that it
+    /// can't (`503`).
+    fn reports(&self, apps: &[String]) -> Option<Vec<NodeReport>> {
+        let book = self.book.borrow();
+        let said = book.said.get(&self.node)?;
+        let commit = said.commit.clone()?;
+        let report = node_report(self.node, commit, said.actors.clone(), (apps, &said.board));
+        Some(vec![report])
     }
-    /// Not judged yet: a status wait reads again at once, where serve's holds it until its node hears something move or
-    /// its longest hold passes. With `reports` saying nothing, no wait here reads anything that could move. When a storm
-    /// step reads a status, this awaits the seed's schedule, faults and all, until the node hears what `moved` takes or
-    /// that hold passes, as `wait_ms` does (run/unit-notes/suite-coverage.md).
-    fn hold_until(&self, _moved: &dyn Fn(&NodeHeard<'_>) -> bool) -> impl Future<Output = ()> {
-        core::future::ready(())
+    /// A status wait, held while the run goes on under the seed's schedule, faults and all (`HeldWait`).
+    fn hold_until(&self, moved: &dyn Fn(&NodeHeard<'_>) -> bool) -> impl Future<Output = ()> {
+        let Milliseconds(longest) = STATUS_WAIT_HELD.value();
+        let book = self.book.borrow();
+        HeldWait {
+            book: Rc::clone(&self.book),
+            node: self.node,
+            caller: self.caller,
+            moved,
+            looked: book.heard.get(&self.node).map_or(0, StatusHeard::count),
+            vault: self.vault.clone(),
+            until_ms: book.clock_of(self.node).saturating_add(longest),
+            stalls: book.stalls,
+        }
     }
     fn heard_no_verdict(&self, _asked: &Admitting, _hash: &str) {}
     fn heard_a_move(&self, _actor: &str, _ended: CallEnded<'_>) {}
@@ -682,7 +861,13 @@ impl ShellsNode for OnNode {
 /// A POST under a key of its own, under this credential if it presents one.
 #[must_use]
 pub fn post(route: &str, key: &str, credential: Option<&str>, body: &str) -> ApiRequest {
-    // A request that changes nothing carries no key.
+    request("POST", route, key, credential, body)
+}
+
+/// A request by this method, under this credential if it presents one, and under its key if it has one: a request that
+/// changes nothing carries none.
+#[must_use]
+pub fn request(method: &str, route: &str, key: &str, credential: Option<&str>, body: &str) -> ApiRequest {
     let mut headers = vec![];
     if !key.is_empty() {
         headers.push(("Idempotency-Key".to_owned(), key.to_owned()));
@@ -691,7 +876,7 @@ pub fn post(route: &str, key: &str, credential: Option<&str>, body: &str) -> Api
         headers.push(("Authorization".to_owned(), format!("Bearer {credential}")));
     }
     ApiRequest {
-        method: "POST".to_owned(),
+        method: method.to_owned(),
         path: route.to_owned(),
         headers,
         body: body.as_bytes().to_vec(),
@@ -728,9 +913,22 @@ pub fn unavailable(answer: &ApiAnswer) -> bool {
 /// The text an answer's JSON holds under this key.
 #[must_use]
 pub fn said(answer: &ApiAnswer, key: &str) -> Option<String> {
+    let rest = value_of(answer, key)?.strip_prefix('"')?;
+    Some(rest[..rest.find('"')?].to_owned())
+}
+
+/// The number an answer's JSON holds under this key, or none where it holds none (`null`).
+#[must_use]
+pub fn number(answer: &ApiAnswer, key: &str) -> Option<u64> {
+    let rest = value_of(answer, key)?;
+    let digits = rest.find(|digit: char| !digit.is_ascii_digit()).unwrap_or(rest.len());
+    rest[..digits].parse().ok()
+}
+
+/// What follows this key's colon in an answer's JSON, from the first time it names the key.
+fn value_of<'a>(answer: &'a ApiAnswer, key: &str) -> Option<&'a str> {
     let body = std::str::from_utf8(&answer.body).ok()?;
     let needle = format!(r#""{key}""#);
     let after = &body[body.find(&needle)?.saturating_add(needle.len())..];
-    let rest = after.trim_start().strip_prefix(':')?.trim_start().strip_prefix('"')?;
-    Some(rest[..rest.find('"')?].to_owned())
+    Some(after.trim_start().strip_prefix(':')?.trim_start())
 }

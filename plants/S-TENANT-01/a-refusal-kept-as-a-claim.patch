@@ -1,0 +1,18 @@
+check: 48-scope
+line: a node keeps a refusal of the pair as the cluster log's claim of a pair
+by: plantwriter
+why: S-TENANT-01 and S-AUTH-02 (finding 202 step 1's kept claims): the door keeps the cluster log's refusal of a pair as well as its found claim, so a pair refused once is refused for the rest of the node's life, though a tenant may claim it later.
+
+diff --git a/crates/temper-kernel/src/caller.rs b/crates/temper-kernel/src/caller.rs
+index f24caff2f..bffa327f7 100644
+--- a/crates/temper-kernel/src/caller.rs
++++ b/crates/temper-kernel/src/caller.rs
+@@ -192,7 +192,7 @@ impl VerifyingAsk {
+     /// 202: every request asked this first).
+     fn keeps(&self, reply: &[u8]) -> bool {
+         let Ok(PlatformReply::Found { fact, read }) = PlatformReply::from_bytes(reply) else {
+-            return false;
++            return self.may_be_kept() && matches!(PlatformReply::from_bytes(reply), Ok(PlatformReply::Refused { .. }));
+         };
+         self.may_be_kept()
+             && read.iter().any(|one| one.log == CLUSTER_LOG)

@@ -22,7 +22,9 @@ use std::time::Duration;
 
 use temper_api::http::{Framing, frame, framed};
 use temper_api::shell::{self, AskEnded, ShellsNode};
-use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, FindsBundles, NodeHeard};
+use temper_api::{
+    Admitting, Api, ApiAnswer, ApiRequest, FindsBundles, NodeHeard, StatusHeard, StatusMoved, newly_served,
+};
 use temper_egress::authorities::Authorities;
 use temper_egress::client::Client;
 use temper_egress::cluster_api::host_alone;
@@ -33,7 +35,7 @@ use temper_host::modules::{self, BesideABundle, FoundBundles, FoundIn, ModulesSt
 use temper_host::pointers::{FactsOf, NodeWork, PointerTurns, waits_for_grants};
 use temper_host::program::{ProgramSeam, node_program};
 use temper_host::start::{StartSaid, StartWork, Starting};
-use temper_host::status::kernel_commit;
+use temper_host::status::{kernel_commit, node_report};
 use temper_host::status::{placed, served_on_board, start_ended};
 use temper_host::{BundleStore, Given, Hosted};
 use temper_io::listen::{Reading, Ready, listen_from_now};
@@ -58,8 +60,8 @@ use temper_kernel::scope::{
     ActorScope, AppScope, InputError, RunningScope, ScopeHandle, Scoped, ScopedMap, mint_running,
 };
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, NonceBytes};
-use temper_kernel::start::{ConfiguredIssuer, OperatorConfig, StartEnded, StartReport, StoreSaid, status_of};
-use temper_kernel::status::{ActorReport, AppServed, Durability, KernelCommit, NodeReport, Placed};
+use temper_kernel::start::{ConfiguredIssuer, OperatorConfig, StartEnded, StartReport, StoreSaid, actor_report};
+use temper_kernel::status::{ActorReport, AppServed, KernelCommit, NodeReport, Placed};
 use temper_wasm::{DeadlineClock, ModuleHost, NamedArtefact};
 use temperd_runtime::node::{
     Asked, Confirmed, FailedAs, Node, NodeMessaging, NodeSettings, StartHeard, file_under, on_a_thread, run_here,
@@ -398,35 +400,9 @@ fn hear_grants(node: &Node<Hosted<PlatformMachine>>, grants: NodeGrants) -> impl
     }
 }
 
-/// Something this node heard that may have moved a status (S-CLUSTER-07), as a held wait reads it.
-#[derive(Clone, Debug)]
-enum StatusMoved {
-    Start(String),
-    Commit(String),
-    Adopted(String),
-}
-
-impl StatusMoved {
-    fn as_heard(&self) -> NodeHeard<'_> {
-        match self {
-            Self::Start(actor) => NodeHeard::Start(actor),
-            Self::Commit(actor) => NodeHeard::Commit(actor),
-            Self::Adopted(actors) => NodeHeard::Adopted(actors),
-        }
-    }
-}
-
-/// The latest thing this node heard that may move a status, and how many it has heard: a held wait that finds exactly
-/// one more than when it last looked reads that one, and one that finds more may have missed what moves it, so it reads
-/// the status again. It keeps no list of what it heard, and so no tenant's next to another's.
-#[derive(Default)]
-struct StatusHeard {
-    heard: u64,
-    latest: Option<StatusMoved>,
-}
-
-/// Where this node's starts, unloads, commits and adoptions are told, and where a held status wait sleeps until one may
-/// have moved what it reads (S-WORK-04): nothing wakes it while nothing does.
+/// Where this node's starts, unloads, commits and adoptions are told (`temper_api::StatusHeard`: the latest it heard,
+/// and how many), and where a held status wait sleeps until one may have moved what it reads (S-WORK-04): nothing wakes
+/// it while nothing does.
 #[derive(Default)]
 struct StatusHearing {
     heard: Mutex<StatusHeard>,
@@ -439,10 +415,7 @@ impl StatusHearing {
     }
 
     fn tell(&self, moved: StatusMoved) {
-        let mut heard = self.held();
-        heard.heard = heard.heard.saturating_add(1);
-        heard.latest = Some(moved);
-        drop(heard);
+        self.held().tell(moved);
         self.moved.notify_all();
     }
 
@@ -452,17 +425,12 @@ impl StatusHearing {
         let now_ms = Node::<Hosted<PlatformMachine>>::now_ms;
         let until = now_ms().saturating_add(longest);
         let mut heard = self.held();
-        let mut looked = heard.heard;
+        let mut looked = heard.count();
         loop {
-            if heard.heard > looked.saturating_add(1) {
+            let Some(now_looked) = heard.still_holds(looked, moved) else {
                 return;
-            }
-            if heard.heard > looked {
-                if heard.latest.as_ref().is_some_and(|one| moved(&one.as_heard())) {
-                    return;
-                }
-                looked = heard.heard;
-            }
+            };
+            looked = now_looked;
             let left = until.saturating_sub(now_ms());
             if left == 0 {
                 return;
@@ -704,34 +672,19 @@ impl ShellsNode for Shell {
             .into_iter()
             .map(|held| placed(held.actor, held.epoch, (held.serving, held.in_its_hook), None))
             .collect();
-        // Each actor of an app the status reads that this node has a place for, by how its latest start here ended,
-        // each read by its own scope. One the runtime has no place for any more isn't listed, since nothing here walks
-        // every scope (docs/NOT-WIRED.md).
+        // Each actor this node has a place for, by how its latest start here ended, each read by its own scope. One the
+        // runtime has no place for any more isn't listed, since nothing here walks every scope (docs/NOT-WIRED.md).
         let starts = self.starts.lock().unwrap_or_else(PoisonError::into_inner);
-        let of_an_app = |one: &&Placed| apps.iter().any(|prefix| one.actor.starts_with(prefix.as_str()));
-        let actors = placed
-            .iter()
-            .filter(of_an_app)
+        let actors: Vec<ActorReport> = placed
+            .into_iter()
             .map(|one| {
                 let ended = actor_of(&one.actor).and_then(|actor| starts.get(&actor).map(|ActorEnded(ended)| *ended));
-                ActorReport {
-                    actor: one.actor.clone(),
-                    holding: one.holding,
-                    start: status_of(ended, one.holding),
-                    epoch: one.epoch.or_else(|| ended.map(|ended| ended.epoch())),
-                    next_due_ms: one.next_due_ms,
-                }
+                actor_report(one, ended)
             })
             .collect();
         drop(starts);
-        // One node knows only itself: the node transport carries no status between nodes yet (docs/NOT-WIRED.md).
-        Some(vec![NodeReport {
-            node: self.node_number,
-            commit,
-            durability: Durability::OnOneMachine,
-            actors,
-            apps: served_on_board(&self.node.board_rows()),
-        }])
+        let board = self.node.board_rows();
+        Some(vec![node_report(self.node_number, commit, actors, (apps, &board))])
     }
     fn hold_until(&self, moved: &dyn Fn(&NodeHeard<'_>) -> bool) -> impl Future<Output = ()> {
         self.status.hold_until(moved);
@@ -826,10 +779,8 @@ fn keep_the_pointers(node: &Node<Hosted<PlatformMachine>>, status: &Arc<StatusHe
         }
         if moved_a_row {
             let now = served_on_board(&node.board_rows());
-            for app in &now {
-                if !served.contains(app) {
-                    status.tell(StatusMoved::Adopted(app.actors.clone()));
-                }
+            for moved in newly_served(&served, &now) {
+                status.tell(moved);
             }
             served = now;
         }
