@@ -111,7 +111,7 @@ echo "\$ kill -9 $pid"; kill -9 "$pid"; wait "$pid" 2>/dev/null
 serving=(--app "$prefix_a" "$hash" "$base/stores/$prefix_a/$hash" --app "$prefix_b" "$hash" "$base/stores/$prefix_b/$hash")
 start_node "${serving[@]}"
 wait_for_life 2
-# The platform gives ann the app's `owner` role, as UniKon's control plane gives each installer, through the platform's
+# The platform gives ann the app's `owner` role, as a control plane may give each installer, through the platform's
 # grant route, which the library's built-in statements permit. On a node told of the app with --app, the version it
 # loaded decides who may propose, and lets an owner (decision 193 (c), B1 read as (b)).
 call platform POST "/tenants/$tenant/apps/$a/grants" "{\"issuer\":\"$site\",\"subject\":\"subject-ann\",\"role\":\"owner\"}"

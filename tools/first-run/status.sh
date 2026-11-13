@@ -136,7 +136,7 @@ if [ "$tenant_reads" = tenant ]; then
     admit "t$(width "$tenant")-a$(width "$watched")-" "$reads_status"
     call ann POST "/apps/$watched/bundles" "$reads_status"
     watched_at=$(number position)
-    # The platform gives the app's maker its `owner` role, as UniKon's control plane gives each installer, through the
+    # The platform gives the app's maker its `owner` role, as a control plane may give each installer, through the
     # platform's grant route, which the library's built-in statements permit (S-POLICY-09, decision 192 (d)).
     call platform POST "/tenants/$tenant/apps/$watched/grants" "$(body "{\"issuer\":\"$site\",\"subject\":\"subject-ann\",\"role\":\"owner\"}")"
     follow ann "/apps/$watched/status" "${watched_at:-0}"

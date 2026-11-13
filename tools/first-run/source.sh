@@ -121,7 +121,7 @@ call platform GET "/status/$app"
 call ann POST "/apps/$app/bundles" "$base/out/pinned.bundle" "$(claim_of moved)"
 call platform GET "/status/$app"
 call ann POST "/apps/$app/bundles" "$base/out/pinned.bundle" "$claimed"
-# The platform gives the app's maker its `owner` role, as UniKon's control plane gives each installer, through the
+# The platform gives the app's maker its `owner` role, as a control plane may give each installer, through the
 # platform's grant route, which the library's built-in statements permit (S-POLICY-09, decision 192 (d)).
 call platform POST "/tenants/$tenant/apps/$app/grants" "$(body "{\"issuer\":\"$site\",\"subject\":\"subject-ann\",\"role\":\"owner\"}")"
 record="/apps/$app/tdata/Note('first')"
