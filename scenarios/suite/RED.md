@@ -212,3 +212,43 @@ ends heard after it, so the heard log could leave the order its ends were heard 
 failed the run where that happened; on the same 15 seeds, with main 942707b50 merged, it happened on none
 (run/logs/call-id-pairing/row16-order-redgreen-8fb3d1f7d.log in the records), so no run here shows it. From 8fb3d1f7d an
 end goes in by the moment it was heard, and the 15 seeds give the same trace there as at 80e144136.
+
+## The effects judge reads a log's tail row as a commit (inv_outside's, triage-storm54)
+
+From the tenant-window landing (036447c3e: decision 200's 10 s window, finding 202's step 2) on, the storm's seed 54
+ends at transition 32351 on effects_run_after_the_commit (S-WORK-07): "...-Tell-t87 in the bucket: row 33 does not
+decode: ... a commit row's schema version". The red is the judge's, not production's.
+
+- The writer. Row 33 is that actor's `tail-from` row. The kernel's one commit path (`append_commit` in
+  crates/temper-kernel/src/commit.rs) stores it by `read_models::store_rows_of`, in the commit's own transaction, at
+  every 32nd position (LOG_TAIL_COMMITS, S-CLUSTER-06), beside the commits under `commit/`. It holds a position's 8
+  bytes and no schema version, as read_models.rs writes it.
+- The reader. inv_outside's `decode` reads each row it is handed as a CommitRecord. A node's rows reach it held to
+  LOG_PREFIX already (`Observed::log_rows`). Its five reads of the bucket hand it every row the bucket rebuilds to:
+  four in effects_run_after_the_commit (`open_holders`, a holder's look, `rebuilt` and the run's end) and one in
+  effects_that_may_repeat_say_so's end. Those rows (`Observed::bucket_rows`, and `Snapshot::rebuilt` at the end) are
+  temperd's `replay::restorable_rows`: every row of the actor's `_temperd_kv`, in key order. So once a log holds
+  position 32, its rows are `commit/00000000000000000000` to `commit/00000000000000000032`, and then `tail-from` at
+  row 33. The audit's `log_of`, inv_grants' `confirmed` and inv_reads' end look read the same rows and keep only
+  LOG_PREFIX's.
+- The row as read. On a scratch build of 9dd4631e2 whose error names the row (never pushed), seed 54 fails at the
+  same transition with the same trace: key "tail-from", value 8 bytes [00, 00, 00, 00, 00, 00, 00, 20] (position 32),
+  34 rows, the last three keys "commit/00000000000000000031", "commit/00000000000000000032" and "tail-from".
+- Without it. On a second scratch build of 9dd4631e2, whose `decode` keeps only LOG_PREFIX rows (never pushed), seed
+  54 passes, trace c59387b1e66e0c60; effects_run_after_the_commit judged 11 effects and 6 outcomes, over 86 bucket
+  rebuilds. That change is to inv_outside.rs, so it needs a red line here and its own review. It is not made here.
+
+The landing did not bring the bug in: `decode` read the bucket's rows the same way at 517d092e6. It moved seed 54's
+run onto a bucket read of Tell-t87's log past position 32. The judge breaks on any bucket read of an actor asking
+effects whose log has reached position 32, so it passes a seed only where no such read comes. Seed 54 is the only
+one known.
+Seed 54 alone (`env -i`, an empty directory, opt-level 0), on main's commits, in one run on ws-7 through run/ws-run
+(run/logs/triage-storm54/r1-9dd4631e2-run.log in the records):
+- passes at 517d092e6 (trace df3959eda2200135); at e24179bf4 (the door listing), d9e3fab7a and 96ad8e0bf
+  (5e9e173febf06f9f); at 8f0cbdd87, after inv_outside's starts and finding 211's fix (713c4414ada1f6cc); and at
+  2f229acfe and ae2a7d481 (ffa8e6c24b919a8a);
+- fails as above at 036447c3e (1f0338a419404340), and at 9dd4631e2 with the same trace.
+At main 14d8963e0, `temper-v2 dst` on ws-8 printed this line, trace 8a609823c6ff1125
+(run/logs/triage-storm54/dst54-14d8963e0-run.log in the records).
+
+scenario=a_storm_holds_every_invariant seed=54 commit=14d8963e0820a63bacfe48d1d5bc494596aaf2de assertion=transition 32351: effects_run_after_the_commit (S-WORK-07) broke: teaca29d548843eae4646f3be4859ff31-a7993ddda98ea052ab8754bd52bdf9b74-Tell-t87 in the bucket: row 33 does not decode: MachineError("Malformed { reading: \"a commit row's schema version\" }")
