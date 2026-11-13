@@ -1,12 +1,15 @@
 //! What proving an app may cost (B-04): one budget per rule and one per app, in each named solver's own
 //! resource units and in proof-checker steps, and never a clock. Each solver is told what is left, so its
-//! search stops there. A rule past its budget, or past what the app has left, is refused by name and the
-//! rules after it still get theirs, so one hard rule can't starve the rest. The explorer's half of the
-//! budget is `temper_check::explorer::Budget`.
+//! search stops there. A rule past its budget, or past what the app has left, gets no proof, and its verdict's
+//! bounds name the budget it ran out of: a safety rule whose reads stay inside one actor is then runtime-enforced,
+//! as every move checks it, and any other is rejected, as not yet proven or as needing coordination, which refuses
+//! the app (`temper_check::checker::verdict`). The rules after it still get theirs, so one hard rule can't starve
+//! the rest. The explorer's half of the budget is `temper_check::explorer::Budget`.
 //!
 //! cvc5 does not look at its count while it writes out a proof, so an answer reached inside a budget can
-//! end past it. All it used is counted and that refuses the rule, so an app admitted is always inside its
-//! budget, and a refused one ran past by at most what it took to write that proof.
+//! end past it. All it used is counted, and a proof that ran past is not taken, so no rule is proven past its
+//! budget, and a proof that ran past did so by at most what it took to write it. Such a rule is judged as unproven,
+//! as above.
 //!
 //! A proof is stored by its obligation's hash under the checker that accepted it, so a change re-proves
 //! only the obligations it changed: the rest ask no solver. A stored proof is worth nothing until the
@@ -130,7 +133,9 @@ pub struct AppProof {
 }
 
 impl AppProof {
-    /// The first rule that ran out of a budget, with that budget. An app with one is refused.
+    /// The first rule that ran out of a budget, with that budget. Nothing on admission's path reads this: each such
+    /// rule's verdict says what became of it, runtime-enforced inside one actor and rejected otherwise, as the
+    /// module's head says.
     pub fn out_of_budget(&self) -> Option<(&str, ProofBudgetKind)> {
         self.rules
             .iter()

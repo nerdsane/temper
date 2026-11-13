@@ -78,8 +78,8 @@
 //!   every transition, so only a transition that both wrote it and dropped the log could do that.
 //! - A version a deploy serves is judged only once its table is here. No storm deploys a second version yet, since
 //!   production refuses one over a deployed bundle until evolution lands.
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Mutex;
 
 use super::apps::{self, Loaded};
 use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId};
@@ -713,6 +713,85 @@ const KEYED: Table = Table {
     ],
 };
 
+/// The teller's tell's moves.
+const TELL_MOVES: &[&str] = &[
+    "tell",
+    "tell_again",
+    "told",
+    "tell_failed",
+    "tell_unknown",
+    "tell_refused",
+];
+/// The teller's one statement of moves, in `scenarios/suite/apps/teller.qnt`'s module `teller` (its other is of reads).
+const TELLER_STATEMENT: &str = "teller's first statement: Permit CallerPerson MovesOf Tell [tell, tell_again, told, \
+                                tell_failed, tell_unknown, tell_refused] when Always";
+/// What each of the teller's outcome moves' guards says: only an outside call's answer makes it.
+const ONLY_THE_EFFECTS_ANSWER: &str = "Only an outside call's answer ends it.";
+
+/// The teller (`scenarios/suite/apps/teller.qnt`).
+const TELLER: Table = Table {
+    name: "teller",
+    loaded: apps::teller,
+    rows: &[
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Any,
+            actions: TELL_MOVES,
+            record: "Tell",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: TELLER_STATEMENT,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Any,
+            actions: TELL_MOVES,
+            record: "Tell",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_AGENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Any,
+            actions: TELL_MOVES,
+            record: "Tell",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_APP,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Any,
+            actions: TELL_MOVES,
+            record: "Tell",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_PLATFORM,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Any,
+            actions: TELL_MOVES,
+            record: "Tell",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_ONE,
+        },
+    ],
+    passes: &[Passes {
+        actions: TELL_MOVES,
+        by: PassBy::Kind(CallerKind::Person),
+        on_condition: false,
+    }],
+    guards: &[
+        ("told", ONLY_THE_EFFECTS_ANSWER),
+        ("tell_failed", ONLY_THE_EFFECTS_ANSWER),
+        ("tell_unknown", ONLY_THE_EFFECTS_ANSWER),
+        ("tell_refused", ONLY_THE_EFFECTS_ANSWER),
+    ],
+};
+
 /// The ledger's moves.
 const OPEN_ENTRY: &[&str] = &["open_entry"];
 const AMEND: &[&str] = &["amend"];
@@ -1013,7 +1092,7 @@ const WAITS: Table = Table {
 };
 
 /// Every fixture bundle's table.
-const TABLES: [&Table; 7] = [&COUNTER, &RELAY, &PAGER, &LEDGER, &GUARDED, &WAITS, &KEYED];
+const TABLES: [&Table; 8] = [&COUNTER, &RELAY, &PAGER, &LEDGER, &GUARDED, &WAITS, &KEYED, &TELLER];
 
 /// A table, with the bundle the storm loads it as.
 struct Bundle {
@@ -1142,6 +1221,9 @@ struct Kept {
     /// Each finished ask, by its place among the client's, whose judging needs a log that didn't read: judged at a
     /// later look, and at the run's end it must have been.
     pending: BTreeMap<usize, String>,
+    /// For the seed's report (`judged`): how many times a commit, and an answer the client heard, was held to its
+    /// bundle's table, each a verdict of the table asked.
+    asked: (u64, u64),
 }
 
 /// Why a look couldn't hold something to its table.
@@ -1162,7 +1244,7 @@ impl From<String> for Unjudged {
 /// says, by its table here.
 #[derive(Default)]
 pub struct PolicyHolds {
-    kept: Mutex<Kept>,
+    kept: RefCell<Kept>,
 }
 
 impl Invariant for PolicyHolds {
@@ -1179,8 +1261,8 @@ impl Invariant for PolicyHolds {
         self.look(seen).map_err(|what| self.broken(what))?;
         let kept = self
             .kept
-            .lock()
-            .map_err(|_| self.broken("a check before this one panicked".to_owned()))?;
+            .try_borrow_mut()
+            .map_err(|_| self.broken("this check's state is already in use by another look".to_owned()))?;
         if let Some(((node, actor), why)) = kept.unread.iter().next() {
             return Err(self.broken(format!(
                 "{actor} on node {node}: its log never read again before the run's end, so what it holds was never \
@@ -1204,6 +1286,16 @@ impl Invariant for PolicyHolds {
             None => Ok(()),
         }
     }
+    fn judged(&self) -> Vec<(&'static str, u64)> {
+        let Ok(kept) = self.kept.try_borrow() else {
+            return vec![];
+        };
+        let (commits, answers) = kept.asked;
+        vec![
+            ("commits held to their bundle's table", commits),
+            ("answers held to it", answers),
+        ]
+    }
 }
 
 impl PolicyHolds {
@@ -1219,8 +1311,8 @@ impl PolicyHolds {
     fn look(&self, seen: &dyn Sees) -> Result<(), String> {
         let mut kept = self
             .kept
-            .lock()
-            .map_err(|_| "a check before this one panicked".to_owned())?;
+            .try_borrow_mut()
+            .map_err(|_| "this check's state is already in use by another look".to_owned())?;
         if kept.bundles.is_none() {
             kept.bundles = Some(bundles()?);
         }
@@ -1233,6 +1325,7 @@ impl PolicyHolds {
             lengths,
             floors,
             pending,
+            asked: (commits_asked, answers_asked),
         } = &mut *kept;
         let bundles = bundles.as_deref().unwrap_or_default();
         // How far each ask's actor's log had come by the last look before any look saw the ask.
@@ -1292,7 +1385,7 @@ impl PolicyHolds {
             *longest = (*longest).max(log.len());
             let log: Vec<CommitRecord> = log.into_iter().map(|(_, commit)| commit).collect();
             let at = judged.entry((node, actor.clone())).or_default();
-            match judge_log(seen, bundles, (node, &actor), &log, at) {
+            match judge_log(seen, bundles, (node, &actor), &log, (at, &mut *commits_asked)) {
                 Ok(()) => {}
                 Err(Unjudged::NotYet(why)) => {
                     unread.insert((node, actor), why);
@@ -1311,7 +1404,7 @@ impl PolicyHolds {
                     heard.len()
                 ));
             };
-            match judge_heard(seen, bundles, one, floor) {
+            match judge_heard(seen, bundles, one, (floor, &mut *answers_asked)) {
                 Ok(()) => {}
                 Err(Unjudged::NotYet(why)) => {
                     pending.insert(at, why);
@@ -1371,7 +1464,7 @@ fn judge_log(
     bundles: &[Bundle],
     (node, actor): (u64, &str),
     log: &[CommitRecord],
-    judged_at: &mut BTreeMap<u64, CommitRecord>,
+    (judged_at, asked): (&mut BTreeMap<u64, CommitRecord>, &mut u64),
 ) -> Result<(), Unjudged> {
     // The records as the commits before the first one not judged before left them, folded only once one is found,
     // and then kept up past each commit: a look that finds nothing new folds nothing.
@@ -1379,7 +1472,7 @@ fn judge_log(
     for (at, commit) in log.iter().enumerate() {
         if judged_at.get(&commit.position) != Some(commit) {
             let before = stood.get_or_insert_with(|| fold(log.get(..at).unwrap_or_default()));
-            judge_commit(seen, bundles, (node, actor), (commit, log), before)?;
+            judge_commit(seen, bundles, (node, actor), (commit, log), (before, &mut *asked))?;
             judged_at.insert(commit.position, commit.clone());
         }
         if let Some(stood) = stood.as_mut() {
@@ -1407,7 +1500,7 @@ fn judge_commit(
     bundles: &[Bundle],
     (node, actor): (u64, &str),
     (commit, log): (&CommitRecord, &[CommitRecord]),
-    stood: &Stood,
+    (stood, asked): (&Stood, &mut u64),
 ) -> Result<(), Unjudged> {
     // The kernel's own commit decides nothing of the app's policy (S-AUTH-04).
     let CommitCause::Move(cause) = commit.cause else {
@@ -1463,6 +1556,7 @@ fn judge_commit(
             let held = roles(&record)?;
             let states = states_of_type(&bundle.app, &record, stood)?;
             let said = table.verdicts(who, (&record, action), (&held, &states))?;
+            *asked = asked.saturating_add(1);
             if let (false, Some(row)) = (said.contains_key(&Says::Refuse), said.get(&Says::Permit)) {
                 return Err(Unjudged::Broken(format!(
                     "{}: a {cause:?} move, {who:?}'s {action} of a {record}, was refused {reason:?}, where the {} \
@@ -1503,6 +1597,7 @@ fn judge_commit(
             let held = roles(&record)?;
             let states = states_of_type(&bundle.app, &record, stood)?;
             let said = table.verdicts(who, (&record, action), (&held, &states))?;
+            *asked = asked.saturating_add(1);
             if let (false, Some(row)) = (said.contains_key(&Says::Permit), said.get(&Says::Refuse)) {
                 return Err(Unjudged::Broken(format!(
                     "{}: a {cause:?} move, {who:?}'s {action} of a {record}, committed writing nothing, where the {} \
@@ -1520,6 +1615,7 @@ fn judge_commit(
                 let found = stood.get(&(written.record.clone(), written.id.clone()));
                 let states = [state_of(&bundle.app, &written.record, found)?];
                 let said = table.verdicts(who, (record, action), (&held, &states))?;
+                *asked = asked.saturating_add(1);
                 if let (false, Some(row)) = (said.contains_key(&Says::Permit), said.get(&Says::Refuse)) {
                     return Err(Unjudged::Broken(format!(
                         "{}: a {cause:?} move, {who:?}'s {action}, wrote {record} {} from {:?}, where the {} table \
@@ -1666,7 +1762,12 @@ fn longest_log(seen: &dyn Sees, actor: &str) -> Result<Vec<CommitRecord>, String
 
 /// One ask the client finished, held to its bundle's table by what its client heard: an applied move the table
 /// refuses, a policy refusal of one it permits, and what a refusal names.
-fn judge_heard(seen: &dyn Sees, bundles: &[Bundle], heard: &Heard, floor: usize) -> Result<(), Unjudged> {
+fn judge_heard(
+    seen: &dyn Sees,
+    bundles: &[Bundle],
+    heard: &Heard,
+    (floor, asked): (usize, &mut u64),
+) -> Result<(), Unjudged> {
     let Some(Event::Answered { node, reply, .. }) = &heard.ended else {
         return Ok(());
     };
@@ -1739,6 +1840,7 @@ fn judge_heard(seen: &dyn Sees, bundles: &[Bundle], heard: &Heard, floor: usize)
         vec![State::Absent]
     };
     let said = table.verdicts(who, (&record, action), (&held, &states))?;
+    *asked = asked.saturating_add(1);
     let (permits, refuses) = (said.get(&Says::Permit), said.get(&Says::Refuse));
     let told = heard_refusal(CallEnded::Replied(reply));
     match &answer {

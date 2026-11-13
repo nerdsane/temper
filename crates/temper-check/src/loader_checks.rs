@@ -658,6 +658,19 @@ fn check_records(app: &App) -> Result<(), LoaderRefusal> {
     Ok(())
 }
 
+/// The field this names as a value's owner is one of the record's own, and holds a user.
+fn owned_by_a_user(record: &Record, owner: &Name, kind: Kind) -> Result<(), LoaderRefusal> {
+    let Some(owner_field) = record.field(owner) else {
+        return refuse(kind, &record.name, Problem::Undeclared(owner.clone()));
+    };
+    refuse_if(
+        owner_field.ty != Type::User,
+        kind,
+        &record.name,
+        Problem::PersonalOwnerNotAUser(owner.clone()),
+    )
+}
+
 fn check_field_marks(app: &App, record: &Record, field: &Field) -> Result<(), LoaderRefusal> {
     let kind = Kind::Record;
     refuse_if(
@@ -668,15 +681,7 @@ fn check_field_marks(app: &App, record: &Record, field: &Field) -> Result<(), Lo
     )?;
     check_type(app, &field.ty, kind, &record.name)?;
     if let Some(owner) = &field.personal_to {
-        let Some(owner_field) = record.field(owner) else {
-            return refuse(kind, &record.name, Problem::Undeclared(owner.clone()));
-        };
-        refuse_if(
-            owner_field.ty != Type::User,
-            kind,
-            &record.name,
-            Problem::PersonalOwnerNotAUser(owner.clone()),
-        )?;
+        owned_by_a_user(record, owner, kind)?;
         refuse_if(
             !field.ty.includes_erased_value(),
             kind,
@@ -706,15 +711,7 @@ fn check_field_marks(app: &App, record: &Record, field: &Field) -> Result<(), Lo
             &third_party.destroyed_by,
         )?;
         if let Some(owner) = &third_party.owner {
-            let Some(owner_field) = record.field(owner) else {
-                return refuse(kind, &record.name, Problem::Undeclared(owner.clone()));
-            };
-            refuse_if(
-                owner_field.ty != Type::User,
-                kind,
-                &record.name,
-                Problem::PersonalOwnerNotAUser(owner.clone()),
-            )?;
+            owned_by_a_user(record, owner, kind)?;
         }
     }
     if let Some(short_lived) = &field.short_lived {
@@ -876,25 +873,7 @@ fn link_saying_a_message_caused_it(app: &App, action: &Action) -> Option<usize> 
         .iter()
         .flat_map(|sender| sender.follow_ons.iter().map(move |one| (sender, one)))
     {
-        match one {
-            FollowOn::Message {
-                record, action: target, ..
-            }
-            | FollowOn::Make {
-                record, action: target, ..
-            } => {
-                messaged |= *record == action.record && *target == action.name;
-            }
-            FollowOn::Intent { .. }
-            | FollowOn::ToOtherApp(_)
-            | FollowOn::ArmTimer { .. }
-            | FollowOn::CancelTimer { .. }
-            | FollowOn::OutsideCall { .. }
-            | FollowOn::ModuleCall { .. }
-            | FollowOn::Grant(_)
-            | FollowOn::WhenLeft { .. }
-            | FollowOn::WhenHolds { .. } => {}
-        }
+        messaged |= sends_to(one, action);
         let a_path = sender.record == action.record;
         if a_path && names_a_path(one, &action.name) {
             return None;
@@ -907,6 +886,27 @@ fn link_saying_a_message_caused_it(app: &App, action: &Action) -> Option<usize> 
         .guard
         .iter()
         .position(|link| link.condition == Expr::CausedBy(Cause::Message))
+}
+
+/// Whether this follow-on is a message or a make that runs this action, on its own record type.
+fn sends_to(follow_on: &FollowOn, action: &Action) -> bool {
+    match follow_on {
+        FollowOn::Message {
+            record, action: target, ..
+        }
+        | FollowOn::Make {
+            record, action: target, ..
+        } => *record == action.record && *target == action.name,
+        FollowOn::Intent { .. }
+        | FollowOn::ToOtherApp(_)
+        | FollowOn::ArmTimer { .. }
+        | FollowOn::CancelTimer { .. }
+        | FollowOn::OutsideCall { .. }
+        | FollowOn::ModuleCall { .. }
+        | FollowOn::Grant(_)
+        | FollowOn::WhenLeft { .. }
+        | FollowOn::WhenHolds { .. } => false,
+    }
 }
 
 fn names_a_path(follow_on: &FollowOn, action: &Name) -> bool {
@@ -937,23 +937,7 @@ fn reads_the_sender(expr: &Expr) -> bool {
 
 fn sender_types<'a>(app: &'a App, action: &'a Action) -> impl Iterator<Item = &'a Name> {
     app.actions.iter().filter_map(move |sender| {
-        let sends = sender.follow_ons.iter().any(|one| match one {
-            FollowOn::Message {
-                record, action: target, ..
-            }
-            | FollowOn::Make {
-                record, action: target, ..
-            } => *record == action.record && *target == action.name,
-            FollowOn::Intent { .. }
-            | FollowOn::ToOtherApp(_)
-            | FollowOn::ArmTimer { .. }
-            | FollowOn::CancelTimer { .. }
-            | FollowOn::OutsideCall { .. }
-            | FollowOn::ModuleCall { .. }
-            | FollowOn::Grant(_)
-            | FollowOn::WhenLeft { .. }
-            | FollowOn::WhenHolds { .. } => false,
-        });
+        let sends = sender.follow_ons.iter().any(|one| sends_to(one, action));
         sends.then_some(&sender.record)
     })
 }

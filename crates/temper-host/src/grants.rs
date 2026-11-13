@@ -38,6 +38,16 @@ use temper_kernel::served::HeldBundle;
 use crate::FollowsGrants;
 use crate::program::{asks_before_a_request, asks_on_a_commit};
 
+/// Whether what a node heard at `heard_ms` on its monotonic clock still counts at `mono_ms` on it: S-POLICY-04's window
+/// until the barrier lands, for what a node last heard a tenant's platform log answer (decision 200), and the rule the
+/// grants' window (decision 178) is to share once DST-FINDINGS 209 lands. Counted from the answer heard, never the ask
+/// sent, and on the monotonic clock, which no wall clock's step moves. The kernel holds no period, so its keeping is
+/// handed this.
+#[must_use]
+pub fn heard_within_the_window(heard_ms: u64, mono_ms: u64) -> bool {
+    mono_ms.saturating_sub(heard_ms) <= GRANTS_ASK_AGAIN.value().0
+}
+
 /// What one life holds of one app's grants: what it has adopted, whether a machine was asked something since with none
 /// adopted, whether an ask a mark sent is out, and the starts that wait for any to be adopted, each by the runtime's name
 /// for its actor. An app has a place once this life follows its grants, and every machine of the app here is handed what
@@ -193,7 +203,7 @@ pub struct FollowedGrants {
     held: GrantsHere,
     next_ask_ms: AtomicU64,
     /// This life of the node has confirmed a commit of the control actor, as only its holder does, so it holds it or
-    /// has held it. Every copy [`FollowedGrants::again`] makes shares it, so a commit one thread of a node's program
+    /// has held it. Every clone of it shares it, so a commit one thread of a node's program
     /// hears reaches what another asks before a request.
     confirmed_here: Arc<AtomicBool>,
 }
@@ -206,18 +216,6 @@ impl FollowedGrants {
             held,
             next_ask_ms: AtomicU64::new(0),
             confirmed_here: Arc::new(AtomicBool::new(false)),
-        }
-    }
-
-    /// The same following, for another thread of a node's program. Each keeps its own time to ask, and all of them
-    /// know whether this life has confirmed a commit of the control actor.
-    #[must_use]
-    pub fn again(&self) -> Self {
-        Self {
-            control: self.control.clone(),
-            held: self.held.clone(),
-            next_ask_ms: AtomicU64::new(0),
-            confirmed_here: Arc::clone(&self.confirmed_here),
         }
     }
 
@@ -269,6 +267,19 @@ impl FollowedGrants {
     }
 }
 
+/// The same following, for another thread of a node's program. Each keeps its own time to ask, and all of them know
+/// whether this life has confirmed a commit of the control actor.
+impl Clone for FollowedGrants {
+    fn clone(&self) -> Self {
+        Self {
+            control: self.control.clone(),
+            held: self.held.clone(),
+            next_ask_ms: AtomicU64::new(0),
+            confirmed_here: Arc::clone(&self.confirmed_here),
+        }
+    }
+}
+
 /// One ask a life is to send to an app's control actor: that actor's name, as the runtime holds it, and what to ask it;
 /// and whether a mark sent it ([`NodeGrants::wanted`]), the one ask of its app whose end lets the next mark's go.
 #[derive(Clone, Debug)]
@@ -312,6 +323,7 @@ fn is_control(actor: &RunningScope) -> bool {
 /// One life of a node's following of its apps' grants. Each clone is the same following, for another thread of the
 /// node's program or a machine of one of its apps: the same places, each clone keeping its own time to ask of the apps
 /// it was started with. A new life makes a new one, holding nothing.
+#[derive(Clone)]
 pub struct NodeGrants {
     kept: Arc<Mutex<ScopedMap<Place>>>,
     /// The apps this life was started with whose policy reads a grant, each with its following.
@@ -321,19 +333,6 @@ pub struct NodeGrants {
     finds: bool,
     /// Some machine here has wanted its app's grants since [`NodeGrants::wanted`] last looked.
     wanting: Arc<AtomicBool>,
-}
-
-impl Clone for NodeGrants {
-    fn clone(&self) -> Self {
-        let started = self.started.iter();
-        Self {
-            kept: Arc::clone(&self.kept),
-            started: started.map(|(app, followed)| (app.clone(), followed.again())).collect(),
-            found: Arc::clone(&self.found),
-            finds: self.finds,
-            wanting: Arc::clone(&self.wanting),
-        }
-    }
 }
 
 impl Default for NodeGrants {
@@ -433,7 +432,7 @@ impl NodeGrants {
     /// place, with its own time to ask.
     #[must_use]
     pub fn started(&self) -> Vec<FollowedGrants> {
-        self.started.iter().map(|(_, followed)| followed.again()).collect()
+        self.started.iter().map(|(_, followed)| followed.clone()).collect()
     }
 
     /// What to ask now that this actor has confirmed a commit on this node: if it is the control actor of an app this

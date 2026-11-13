@@ -5,6 +5,10 @@
 # of moves and reads decides what Cedar decides, for every kind of caller. Through the real gate and journal: a bundle
 # with a guard or a rule with no sentence is refused and has no sheet, and any other the loader took has its sheet in
 # its one record, which comes back as written, with each rule's verdict from the real solvers and small checker.
+# The sheet says what that verdict did: a module it holds no build of reads as not proved, a bundle refused for want
+# of a stored form has a sheet that says refused, and admission searches the sends of an app with no rule, says how each
+# search ended, and refuses a send its receiver refuses where it claims none will come; with no tools named, a verdict
+# on such an app names that search as not run.
 #
 # This is the structure route's check, of what the build can hold. The entry's own route is qa: an agent checking the
 # sheet against the app's behaviour, which comes from another agent and over a served route.

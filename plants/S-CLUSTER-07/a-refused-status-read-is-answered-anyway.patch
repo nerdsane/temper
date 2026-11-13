@@ -1,4 +1,5 @@
 check: 44-serve-status-tenant
+line: a person the app's policy does not let read its status read it
 why: S-CLUSTER-07: the node asks the app's control actor whether this caller may read the app's status, and answers the status whether the actor permits it or refuses it, so a caller the app's policy does not let read its status reads it.
 by: plantwriter
 

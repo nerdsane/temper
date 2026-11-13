@@ -62,11 +62,54 @@ pub trait Invariant {
     fn at_the_end(&self, _seen: &Snapshot) -> Result<(), Broken> {
         Ok(())
     }
-    /// How much it has judged, as one clause of the run's report on stderr (`Judge::at_the_end`), if it counts that: a
-    /// pass of an invariant that judged nothing looks like one that judged much, and this tells them apart.
+    /// How much it has judged, as one clause of the run's report on stderr (`Judge::report`), if it counts that: a pass
+    /// of an invariant that judged nothing looks like one that judged much, and this tells them apart. Beside `judged`,
+    /// what it says more.
     fn counted(&self) -> Option<String> {
         None
     }
+    /// How many events of each kind it judges it has judged so far, for its line of the run's report at the end look,
+    /// broken or not (`Judge::report`); a run that fails before its end look reports nothing. A kind with none says
+    /// "judged nothing", and one all of whose kinds judged nothing says it judged nothing, and that it backs none of its
+    /// covers on that run. Empty for one that doesn't count so yet.
+    fn judged(&self) -> Vec<(&'static str, u64)> {
+        vec![]
+    }
+}
+
+/// One invariant's line of the run's report: how many events of each kind it judged, and what else it counts, or, if
+/// it judged none, that it judged nothing; `None` from one that counts neither way.
+#[must_use]
+pub fn said_of(invariant: &dyn Invariant) -> Option<String> {
+    let kinds = invariant.judged();
+    let counted = invariant.counted();
+    if kinds.is_empty() {
+        return counted;
+    }
+    let name = invariant.name();
+    let said = if kinds.iter().all(|(_, count)| *count == 0) {
+        let none: Vec<String> = kinds.iter().map(|(kind, _)| format!("0 {kind}")).collect();
+        let covers = invariant.covers();
+        let backs = if covers.is_empty() {
+            String::new()
+        } else {
+            format!(", so on this run it backs none of {}", covers.join(", "))
+        };
+        format!("{name} judged nothing ({}){backs}", none.join(", "))
+    } else {
+        let each: Vec<String> = kinds
+            .iter()
+            .map(|(kind, count)| match count {
+                0 => format!("{kind}: judged nothing"),
+                _ => format!("{count} {kind}"),
+            })
+            .collect();
+        format!("{name} judged {}", each.join(", "))
+    };
+    Some(match counted {
+        Some(more) => format!("{said}; {more}"),
+        None => said,
+    })
 }
 
 /// The reads an invariant may make of a run: of the run as it is now (`Observed`), or as it was once its quiet phase
@@ -121,6 +164,8 @@ pub fn every() -> Vec<Box<dyn Invariant>> {
         // First, so a handler's panic is named as the cause of what it breaks next, a poisoned lock's read among them.
         Box::new(super::inv_no_panic::NoHandlerPanicked),
         Box::new(super::inv_no_gap::NoGap::default()),
+        Box::new(super::inv_commit::CommitTimeMovesOnlyForward::default()),
+        Box::new(super::inv_commit::RecordsBeginWithTheirFirstMove::default()),
         Box::new(super::inv_holder::OneHolderAtAPosition::default()),
         Box::new(super::inv_timers_messages::EachArmingEndsOnce::default()),
         Box::new(super::inv_timers_messages::MessagesInTheirSendersOrder::default()),
@@ -130,16 +175,20 @@ pub fn every() -> Vec<Box<dyn Invariant>> {
         Box::new(super::inv_tenant::NoTenantCrossed::default()),
         Box::new(super::inv_policy::PolicyHolds::default()),
         Box::new(super::inv_durable::LaterAnswersSeeAReceipt::default()),
-        Box::new(super::inv_deploy::ADeployAsksOnce),
+        Box::new(super::inv_deploy::ADeployAsksOnce::default()),
         Box::new(super::inv_modules::DoorCallsJournaledOnce::default()),
         Box::new(super::inv_modules::EachCallEndsOnce::default()),
         Box::new(super::inv_modules::SendsOnceAJournaledStart::default()),
-        Box::new(super::inv_vault::MadeKeysInTheTable),
+        Box::new(super::inv_vault::MadeKeysInTheTable::default()),
         Box::new(super::inv_vault::ValuesSealedAtTheirVersion::default()),
         Box::new(super::inv_status_timers::StatusTimersFollowTheirStatus::default()),
         Box::new(super::inv_status_timers::FiresOnlyLiveArmings::default()),
-        Box::new(super::inv_keys::KeyGoesWhereBound),
-        Box::new(super::inv_keys::KeyStaysInside),
+        Box::new(super::inv_keys::KeyGoesWhereBound::default()),
+        Box::new(super::inv_keys::KeyStaysInside::default()),
+        Box::new(super::inv_outside::EffectsRunAfterTheCommit::default()),
+        Box::new(super::inv_outside::EffectsThatMayRepeatSaySo::default()),
+        // Last: it runs every request and fire again, so a defect another invariant here judges breaks that one first.
+        Box::new(super::inv_log_position::CheckedAtItsPosition::default()),
     ]
 }
 
@@ -503,6 +552,14 @@ impl<'a> Observed<'a> {
         self.world.outside_heard()
     }
 
+    /// This actor's rows as the bucket's files rebuild them at this step, by temperd's own reader (`World::rebuilt_rows`):
+    /// what the bucket holds now, which no node serves, `None` while its files rebuild to no database. A read may move
+    /// SQLite's random generator, as the audit's own reads do, so an invariant reads it only at a step that needs it
+    /// (inv_outside.rs: one where the outside world has just heard a new request of an effect).
+    pub fn bucket_rows(&self, actor: &str) -> temper_sim::Rows {
+        self.world.rebuilt_rows(actor)
+    }
+
     /// The key a log keeps the commit at this position under.
     #[must_use]
     pub fn log_key(position: u64) -> Vec<u8> {
@@ -626,8 +683,8 @@ pub struct Snapshot {
     served: Vec<(String, String)>,
     /// Each actor it can name whose change files the bucket holds some of.
     stored: BTreeSet<String>,
-    /// Each actor a client asked of, with its rows as the bucket's files rebuilt them when this was taken, for the
-    /// audit's look after the quiet phase (audit.rs).
+    /// Each actor a client asked of, and each app's control actor, with its rows as the bucket's files rebuilt them when
+    /// this was taken, for the audit's look after the quiet phase (audit.rs) and grants_reach_in_time's at the end.
     rebuilt: BTreeMap<String, BucketRows>,
     /// What the operator's object store held, by each object's target, and the vault's configuration, if any.
     objects: BTreeMap<String, Vec<u8>>,

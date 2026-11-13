@@ -29,9 +29,10 @@
 //! was sent alone, and what the client heard is only ever added to, each ask as it finished (`HeardLog`), in the order
 //! their ends were heard, so a later look would judge each of them the same, and judges only those after them. What a
 //! look carries to the next is what judging those needs: how many have been judged, and for each actor, the furthest
-//! position a receipt among them names as of each receipt's end.
+//! position a receipt among them names as of each receipt's end. The seed's report says how many answers it held to a
+//! receipt heard before them (`judged`): a read or a move's reply of an actor a receipt was heard of before its ask.
+use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::sync::Mutex;
 
 use temper_kernel::claims::GrantedMove;
 use temper_kernel::commit::{AskedOfASet, Conditional, MoveReply, MoveRequest, RefusedFor};
@@ -42,7 +43,7 @@ use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecI
 
 #[derive(Debug, Default)]
 pub struct LaterAnswersSeeAReceipt {
-    judged: Mutex<Furthest>,
+    judged: RefCell<Furthest>,
 }
 
 /// The answers judged so far, from the first: how many of them are judged, and for each actor, each receipt among those
@@ -51,6 +52,8 @@ pub struct LaterAnswersSeeAReceipt {
 struct Furthest {
     judged: usize,
     confirmed: BTreeMap<String, Vec<(usize, u64)>>,
+    /// How many answers were held to a receipt heard before their ask: what could break this.
+    held: u64,
 }
 
 impl Furthest {
@@ -76,6 +79,12 @@ impl Invariant for LaterAnswersSeeAReceipt {
     fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
         self.judge(seen)
     }
+    fn judged(&self) -> Vec<(&'static str, u64)> {
+        let Ok(judged) = self.judged.try_borrow() else {
+            return vec![];
+        };
+        vec![("answers held to a receipt heard before them", judged.held)]
+    }
 }
 
 impl LaterAnswersSeeAReceipt {
@@ -88,13 +97,16 @@ impl LaterAnswersSeeAReceipt {
         };
         let mut judged = self
             .judged
-            .lock()
-            .map_err(|_| broken("a check before this one panicked".to_owned()))?;
+            .try_borrow_mut()
+            .map_err(|_| broken("this check's state is already in use by another look".to_owned()))?;
         let heard = seen.heard();
         let so_far = judged.judged;
         for heard in heard.get(so_far..).unwrap_or_default() {
             let reply = reply_to_a_move(heard).map_err(broken)?;
             if let Some(past) = judged.before(&heard.actor, heard.sent_at) {
+                if read_reflects(heard).is_some() || reply.is_some() {
+                    judged.held = judged.held.saturating_add(1);
+                }
                 match read_reflects(heard) {
                     Some(Some(reflects)) if reflects < past => {
                         return Err(broken(format!(

@@ -1,4 +1,5 @@
 check: 49-ir-vocabulary
+line: ir-vocabulary: a move no message names that reads its sender was admitted
 why: S-IR-04: the loader lets an action read its sender wherever it may read what the kernel hands a move, so a move no message names, or one a request could start, reads a sender the kernel never hands it (decision 191 (j)).
 
 diff --git a/crates/temper-check/src/loader_checks.rs b/crates/temper-check/src/loader_checks.rs

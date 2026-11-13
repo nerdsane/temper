@@ -4,11 +4,13 @@
 //! refusal printing that search's bounds; both read only the app and the explorer over the one step, as the rules'
 //! step does (`temper_check::vacuity`). Then the seed program, `temper-seeds`, runs the bundle on the kernel's own
 //! simulator, with every fault on, on each seed of the fixed set, as a tool the lock pins by admission's own source
-//! tree: a seed that fails, an answer that is not whole, and a program that crashes or can't run each refuse it.
+//! tree: a seed that fails, an answer that is not whole, and a program that crashes or can't run each refuse it. A bundle
+//! with modules runs them there as a node would: what admission compiled of each, as the pinned compiler printed it and
+//! checked against the hash the verdict names, goes to the seed program in its input, the one way anything reaches it.
 //!
 //! What it does not do yet, in `docs/NOT-WIRED.md`: take a witness an author or a solver gives for an action the
-//! search did not find enabled; ask a solver whether any state of a rule's types could break it; shrink a failing seed
-//! past the transition it failed at; and run a bundle's modules, whose runs need module answers on the simulator.
+//! search did not find enabled; ask a solver whether any state of a rule's types could break it; and shrink a failing
+//! seed past the transition it failed at.
 
 use temper_check::explorer::Budget;
 use temper_check::gate::bundle_hash;
@@ -17,8 +19,10 @@ use temper_check::vacuity::{
 };
 use temper_io::run_with_input;
 use temper_ir::errors::SeedStepError;
+use temper_ir::hash::Hash;
 use temper_ir::kinds::App;
-use temper_ir::seed_answer::SeedInput;
+use temper_ir::seed_answer::{SeedInput, SeedModule};
+use temper_ir::values::Name;
 use temper_step::interpret::reads_and_writes::calls_out;
 
 use crate::explore_app::{AppOnTheStep, action_label};
@@ -107,14 +111,24 @@ pub fn vacuity_of(app: &App) -> Result<Vec<String>, SeedStepError> {
     Ok(lines)
 }
 
-/// What the seed program said of this bundle: the lines the verdict's basis gets, or why the bundle is refused. It is
-/// told nothing but the bundle, and a run that ends any way but passing or failing a seed is one that could not run.
-pub fn seeds_of(app: &App, bundle: &[u8], tools: &SeedTools) -> Result<Vec<String>, SeedStepError> {
+/// What the seed program said of this bundle, whose module step wrote these module lines (`<name> <hash>` each), with
+/// what was compiled under each: the lines the verdict's basis gets, or why the bundle is refused. It is told nothing but
+/// the bundle and what admission compiled of its modules, and a run that ends any way but passing or failing a seed is one
+/// that could not run.
+pub fn seeds_of(
+    app: &App,
+    bundle: &[u8],
+    tools: &SeedTools,
+    modules: &[(String, Vec<u8>)],
+) -> Result<Vec<String>, SeedStepError> {
     let any_call = calls_out(app);
     let hash = bundle_hash(bundle);
-    let Some(input) = SeedInput::of(&hash, app) else {
+    let Some(mut input) = SeedInput::of(&hash, app) else {
         return Err(SeedStepError::NoCanonicalBytes);
     };
+    for (line, bytes) in modules {
+        input.push_str(&SeedInput::module(&held(line, bytes)?));
+    }
     let finished = run_with_input(&tools.seeds, &[], &input).map_err(|failure| SeedStepError::CouldNotStart {
         doing: failure.doing,
         kind: failure.kind.to_string(),
@@ -133,7 +147,7 @@ pub fn seeds_of(app: &App, bundle: &[u8], tools: &SeedTools) -> Result<Vec<Strin
     }
     let first = finished.output.lines().next().unwrap_or_default();
     let answer = SeedAnswer::decoded(first)?;
-    if let Some(why) = answer.refusal(&hash, any_call) {
+    if let Some(why) = answer.refusal(&hash, any_call, !app.module_contracts.is_empty()) {
         return Err(why);
     }
     if finished.code != Some(0) {
@@ -150,4 +164,15 @@ pub fn seeds_of(app: &App, bundle: &[u8], tools: &SeedTools) -> Result<Vec<Strin
             .map(|fault| format!("seeds: a fault not run: {fault}")),
     );
     Ok(lines)
+}
+
+/// The module this line names, with what the compiler gave under its hash, so the seeds run what a node that loads this
+/// verdict would.
+fn held(line: &str, bytes: &[u8]) -> Result<SeedModule, SeedStepError> {
+    let not_held = || SeedStepError::ModuleNotHeld(line.to_string());
+    let (module, hash) = line.split_once(' ').ok_or_else(not_held)?;
+    let named = Hash::of_hex(hash).ok_or_else(not_held)?;
+    let module = Name::parse(module).map_err(|_| not_held())?;
+    let bytes = bytes.to_vec();
+    Ok(SeedModule { module, named, bytes })
 }

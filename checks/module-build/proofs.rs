@@ -9,10 +9,10 @@ mod common;
 use common::{Found, PassesAll, app_files, name, pure_contract};
 use temper_admission::gate::{verdict_of_a_proposal, verdict_under_the_stand_in};
 use temper_admission::review::{NOT_A_REVIEW, StandInReviewer};
-use temper_admission::modules::{BUILT_IN_MODULES, ModuleBuilder, proof_file};
+use temper_admission::modules::{BUILT_IN_MODULES, ModuleBuilder, build_file, proof_file};
 use temper_admission::solvers::Tools;
 use temper_check::gate::{
-    MODULES, ModuleSteps, ModuleTools, RULE_VERDICTS, bundle_of_files, verdict_with_modules,
+    MODULES, ModuleStepFailed, ModuleSteps, ModuleTools, RULE_VERDICTS, bundle_of_files, verdict_with_modules,
 };
 use temper_ir::kinds::expr::{BinaryOp, Expr};
 use temper_ir::kinds::module::{Constraint, ModuleContract};
@@ -50,8 +50,77 @@ pub fn call(input: Input) -> (answer: Option<Answer>)
 }
 "##;
 
+/// `cfg` in a comment or a string, and in names that only hold it, names nothing: this is the same sound module.
+const SOUND_NAMING_CFG: &str = r##"// cfg!(target_arch = "wasm32") here is a comment
+pub fn call(input: Input) -> (answer: Option<Answer>)
+    ensures answer matches Some(a) ==> a >= 0,
+{
+    let cfg_value = input;
+    let config = "cfg!(target_arch)";
+    let _ = config;
+    if cfg_value >= 0 { Some(cfg_value) } else { None }
+}
+"##;
+
+/// Names that are a macro of the place a source sits in only when called, as variables and beside `!=`: this is the
+/// same sound module.
+const SOUND_NAMING_PLACES: &str = "pub fn call(input: Input) -> (answer: Option<Answer>)\n    ensures answer matches Some(a) ==> a >= 0,\n{\n    let cfg = input;\n    let line = cfg;\n    let column = line;\n    let file = column;\n    let module_path = file;\n    if module_path != -1 && module_path >= 0 { Some(module_path) } else { None }\n}\n";
+
+/// A source's own word on how wide `usize` is, which Verus takes and the build for wasm32, where it is 4, stops on.
+const ITS_OWN_WIDTH: &str = "global size_of usize == 8;\npub fn call(input: Input) -> (answer: Option<Answer>)\n    ensures answer matches Some(a) ==> a >= 0,\n{\n    if usize::MAX as u128 > u32::MAX as u128 { Some(1) } else { Some(-1) }\n}\n";
+
+/// A module that branches on `line!()` at `{test}`.
+fn branches_on_its_line(test: &str) -> String {
+    format!(
+        "pub fn call(input: Input) -> (answer: Option<Answer>)\n    ensures answer matches Some(a) ==> a >= 0,\n{{\n    if {test} {{ Some(1) }} else {{ Some(-1) }}\n}}\n"
+    )
+}
+
+/// What reads the place a source sits in is refused: Verus reads the source in its proof file and rustc builds it in
+/// another, at another line, under another file and crate name. A branch on `line!()` with its bound between the two
+/// lines has Verus prove the branch the build never takes, and `column!()`, `file!()` and `module_path!()` read the place
+/// too. The two lines are read from the files admission writes, around a source of the same shape.
+fn the_place_is_not_read(builder: &mut ModuleBuilder, broken: &mut Vec<String>) {
+    let shape = branches_on_its_line("input > -1");
+    let line_of = |file: Result<String, ModuleStepFailed>| {
+        let file = file.ok()?;
+        file.lines().position(|line| line.contains("if input > -1")).map(|at| at.saturating_add(1))
+    };
+    let contract = at_least_zero(&shape);
+    let (Some(proved), Some(built)) = (line_of(proof_file(&contract, &shape)), line_of(build_file(&contract, &shape)))
+    else {
+        broken.push("the proof file or the build file of a sound module does not hold its source".to_string());
+        return;
+    };
+    let test = if proved < built { format!("line!() < {built}") } else { format!("line!() > {built}") };
+    let mut cases = vec![(format!("a branch on line!(), which Verus reads as {proved} and rustc builds as {built}"), branches_on_its_line(&test))];
+    for (what, test) in [
+        ("column!()", "column!() > 0"),
+        ("file!()", "file!().len() > 0"),
+        ("module_path!()", "module_path!().len() > 0"),
+    ] {
+        cases.push((format!("a branch on {what}"), branches_on_its_line(test)));
+    }
+    // The same under another name, which a `use` item gives: cfg! as c!, and line! as here!, a line below the shape's.
+    let under_its_own = branches_on_its_line("c!(target_arch = \"wasm32\")").replace("Some(1) } else { Some(-1)", "Some(-1) } else { Some(1)");
+    cases.push(("cfg! renamed c! by `use core::cfg as c;`".to_string(), format!("use core::cfg as c;\n{under_its_own}")));
+    let here = test.replace("line!()", "here!()");
+    cases.push((format!("line! renamed here! by `use core::{{line as here}};`, at {here}"), format!("use core::{{line as here}};\n{}", branches_on_its_line(&here))));
+    for (what, source) in cases {
+        if builder.prove_and_build(&at_least_zero(&source), &source).is_ok() {
+            broken.push(format!("Verus's step let through {what}:\n{source}"));
+        }
+    }
+    match builder.prove_and_build(&at_least_zero(ITS_OWN_WIDTH), ITS_OWN_WIDTH) {
+        Err(ModuleStepFailed::Refused { tool: "rustc", .. }) => {}
+        other => broken.push(format!(
+            "a source's own `global size_of usize == 8` should prove and then stop rustc's build for wasm32, and it came to {other:?}"
+        )),
+    }
+}
+
 /// Each module its contract must refuse, and what it shows.
-const REFUSED: [(&str, &str); 15] = [
+const REFUSED: [(&str, &str); 18] = [
     (
         "a module that returns a value its contract forbids",
         "pub fn call(input: Input) -> (answer: Option<Answer>)\n    ensures answer matches Some(a) ==> a >= 0,\n{\n    Some(-1)\n}\n",
@@ -112,11 +181,23 @@ const REFUSED: [(&str, &str); 15] = [
         "an answer of a type its contract does not declare",
         "pub fn call(input: Input) -> (answer: Option<String>)\n{\n    None\n}\n",
     ),
+    (
+        "a branch on the target it is built for, so that Verus, run for the host, proves the branch a node, built for wasm32, never runs",
+        "pub fn call(input: Input) -> (answer: Option<Answer>)\n    ensures answer matches Some(a) ==> a >= 0,\n{\n    if cfg!(target_arch = \"wasm32\") { Some(-1) } else { Some(1) }\n}\n",
+    ),
+    (
+        "a call for each target, each under a cfg attribute",
+        "#[cfg(target_arch = \"wasm32\")]\npub fn call(input: Input) -> (answer: Option<Answer>)\n    ensures answer matches Some(a) ==> a >= 0,\n{\n    Some(-1)\n}\n#[cfg(not(target_arch = \"wasm32\"))]\npub fn call(input: Input) -> (answer: Option<Answer>)\n    ensures answer matches Some(a) ==> a >= 0,\n{\n    Some(1)\n}\n",
+    ),
+    (
+        "a cfg_attr that trusts the body on one target",
+        "#[cfg_attr(target_arch = \"wasm32\", verifier::external_body)]\npub fn call(input: Input) -> (answer: Option<Answer>)\n    ensures answer matches Some(a) ==> a >= 0,\n{\n    Some(1)\n}\n",
+    ),
 ];
 
 fn run(found: &Found, solvers: &str, verus_says_nothing: &str, broken: &mut Vec<String>) {
     let mut builder = found.builder("proofs");
-    for source in [SOUND, SOUND_NAMING_ESCAPES] {
+    for source in [SOUND, SOUND_NAMING_ESCAPES, SOUND_NAMING_CFG, SOUND_NAMING_PLACES] {
         if let Err(why) = builder.prove_and_build(&at_least_zero(source), source) {
             broken.push(format!("a sound module was refused: {why}\n{source}"));
         }
@@ -158,6 +239,7 @@ fn run(found: &Found, solvers: &str, verus_says_nothing: &str, broken: &mut Vec<
         broken.push(format!("the proof file does not hold the contract's constraint and the source: {generated}"));
     }
 
+    the_place_is_not_read(&mut builder, broken);
     through_the_gate(found, solvers, broken);
     if !BUILT_IN_MODULES.is_empty() {
         for one in BUILT_IN_MODULES {

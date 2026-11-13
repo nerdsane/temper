@@ -1,4 +1,5 @@
 check: 49-one-log-schema
+line: one-log-schema: a commit row of schema version [50] was read as this one
 why: S-LOG-04: a reader that also takes the next version, so a second format can arrive beside the one schema with no bump anyone has to make.
 
 diff --git a/crates/temper-kernel/src/log.rs b/crates/temper-kernel/src/log.rs

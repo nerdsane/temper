@@ -21,7 +21,8 @@ use temper_ir::verdict_record::{
 };
 
 use temper_step::interpret::{
-    FollowOnAdds, fields_it_sets_on_itself, reaches_out_of_its_app, variants_it_names, what_a_follow_on_adds,
+    FollowOnAdds, actions_it_sends_to, fields_it_sets_on_itself, reaches_out_of_its_app, variants_it_names,
+    what_a_follow_on_adds,
 };
 
 use crate::checker::basis::{NOT_YET_PROVEN, TRUSTED_BASE};
@@ -38,6 +39,8 @@ pub const STORED_RECORDS: &str = temper_ir::verdict_record::STORED_RECORDS;
 pub const MODULES: &str = "the modules the spec names, each proved and built from its own source";
 pub const REVIEW: &str = "module review";
 pub const VACUITY: &str = "the vacuity and seed checks";
+const SENDS_NOT_SEARCHED: &str =
+    "a verdict for every rule: the search over sends, which runs beside the search of each rule, and this app has none";
 
 pub const STEPS: &[&str] = &[PARSE, RULE_VERDICTS, STORED_RECORDS, MODULES, REVIEW, VACUITY];
 
@@ -93,7 +96,8 @@ fn split(input: &[u8]) -> Split {
     }
 }
 
-fn files_of_bundle(text: &str) -> Option<Vec<BundleFile>> {
+/// A bundle's files, in the one bundle form the gate reads, or its whole text as its one spec.
+pub fn files_of_bundle(text: &str) -> Option<Vec<BundleFile>> {
     let one_spec = || {
         alloc::vec![BundleFile {
             path: THE_SPEC.to_string(),
@@ -157,32 +161,32 @@ enum NotLoaded {
 const NO_PARENT_HASH: &str =
     "parse and type-check into canonical IR: its parent file names no bundle's hash, in lower-case hex";
 
-fn the_version_replaced(named: Option<&str>, replaced: Option<&[u8]>) -> Result<Option<(App, Vec<u8>)>, String> {
+fn the_version_replaced(named: Option<&str>, replaced: Option<&[u8]>) -> Result<Option<(App, Vec<u8>)>, NotOverStored> {
     let (named, replaced) = match (named, replaced) {
         (None, None) => return Ok(None),
         (None, Some(_)) => {
-            return Err(format!(
+            return Err(NotOverStored(format!(
                 "these bytes hold the files of a version they replace under {REPLACED}, and the bundle names no version it replaces in a {PARENT} file"
-            ));
+            )));
         }
         (Some(named), None) => {
-            return Err(format!(
+            return Err(NotOverStored(format!(
                 "this version names {named} as the version it replaces, and admission was given none of that version's files to compare it with: give them under {REPLACED}, as that version was proposed"
-            ));
+            )));
         }
         (Some(named), Some(replaced)) => (named, replaced),
     };
     let given = temper_ir::hash::bundle_hash(replaced);
     if given != named {
-        return Err(format!(
+        return Err(NotOverStored(format!(
             "the files given under {REPLACED} as the version it replaces hash to {given}, and this version names {named}: give that version's files as it was proposed"
-        ));
+        )));
     }
     let loaded = core::str::from_utf8(replaced).ok().map(load_bundle);
     let Some(Ok((admitted, ..))) = loaded else {
-        return Err(format!(
+        return Err(NotOverStored(format!(
             "the version it replaces, {named}, does not load through the one loader"
-        ));
+        )));
     };
     let hash = Hash::of_hex(named).map(|hash| hash.0.to_vec()).unwrap_or_default();
     Ok(Some((admitted.ir, hash)))
@@ -196,40 +200,23 @@ pub struct Judged {
     pub admitted: Option<Admitted>,
     pub review: ModuleReviews,
     pub modules: Vec<String>,
+    /// Each module's line, `<name> <hash>`, with what its compiler gave under that hash, for the last step.
+    pub compiled: Vec<(String, Vec<u8>)>,
     pub trusted: Vec<String>,
     pub compared_with: Option<String>,
 }
 
 impl Judged {
+    /// Refused at this step, with it and every step after it not run, and the rest as past the rules for no rules.
     pub fn stopped_at(step: &str, why: String) -> Self {
         Judged {
             refused_at: Some(why),
-            rules: Vec::new(),
-            bounds: Vec::new(),
             steps_not_run: STEPS
                 .iter()
                 .skip_while(|listed| **listed != step)
                 .map(ToString::to_string)
                 .collect(),
-            admitted: None,
-            review: ModuleReviews::default(),
-            modules: Vec::new(),
-            trusted: Vec::new(),
-            compared_with: None,
-        }
-    }
-
-    fn admitted_with_nothing_to_ask() -> Self {
-        Judged {
-            refused_at: None,
-            rules: Vec::new(),
-            bounds: Vec::new(),
-            steps_not_run: [VACUITY].map(ToString::to_string).to_vec(),
-            admitted: None,
-            review: ModuleReviews::default(),
-            modules: Vec::new(),
-            trusted: Vec::new(),
-            compared_with: None,
+            ..Self::past_the_rules(Vec::new(), Vec::new())
         }
     }
 
@@ -242,6 +229,7 @@ impl Judged {
             admitted: None,
             review: ModuleReviews::default(),
             modules: Vec::new(),
+            compiled: Vec::new(),
             trusted: Vec::new(),
             compared_with: None,
         }
@@ -255,20 +243,10 @@ pub struct LastStep {
     pub whole: bool,
 }
 
-impl LastStep {
-    pub fn not_run() -> Self {
-        Self::default()
-    }
-}
-
-fn all_but(steps: Vec<String>, gone: &str) -> Vec<String> {
-    steps.into_iter().filter(|step| step != gone).collect()
-}
-
 fn after_the_last(mut judged: Judged, last: LastStep) -> Judged {
     judged.bounds.extend(last.bounds);
     if last.refused.is_some() || last.whole {
-        judged.steps_not_run = all_but(judged.steps_not_run, VACUITY);
+        judged.steps_not_run.retain(|step| step != VACUITY);
     }
     if let Some(why) = last.refused {
         judged.refused_at = Some(format!("{VACUITY}: {why}"));
@@ -280,16 +258,12 @@ fn judge_loaded(
     (app, parent): (&App, Option<&Parent<'_>>),
     sources: &[BundleFile],
     rule_step: impl FnOnce(&App) -> Judged,
-    (steps, last_step): (ModuleSteps<'_>, impl FnOnce(&App) -> LastStep),
+    (steps, last_step): (ModuleSteps<'_>, impl FnOnce(&App, &[(String, Vec<u8>)]) -> LastStep),
 ) -> Judged {
     if let Some(raises) = a_move_that_raises(app) {
         return Judged::stopped_at(RULE_VERDICTS, format!("{RULE_VERDICTS}: the raising proof: {raises:?}"));
     }
-    let judged = if app.rules.is_empty() {
-        Judged::admitted_with_nothing_to_ask()
-    } else {
-        rule_step(app)
-    };
+    let judged = rule_step(app);
     if judged.refused_at.is_some() {
         return judged;
     }
@@ -324,8 +298,13 @@ fn judge_loaded(
     if judged.refused_at.is_some() {
         return judged;
     }
-    after_the_last(judged, last_step(app))
+    let last = last_step(app, &judged.compiled);
+    after_the_last(judged, last)
 }
+
+/// Why a version does not go over the records stored under the version it replaces, in words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotOverStored(pub String);
 
 pub struct Parent<'a> {
     pub app: &'a App,
@@ -336,7 +315,7 @@ const STRANDS_REFUSED: &str = "no pass after a deploy sends a stranded record to
 
 const RULES_CHANGED: &str = "a rule that is new or changed in this version would have to hold of every state the old version allows, which takes the prover over both versions, and that has not landed";
 
-pub fn compared_with(app: &App, parent: &Parent<'_>) -> Result<Vec<String>, String> {
+pub fn compared_with(app: &App, parent: &Parent<'_>) -> Result<Vec<String>, NotOverStored> {
     let compared = compare(parent.app, app, parent.hash);
     let mut said: Vec<String> = compared.refused.iter().map(|refused| refused.says()).collect();
     if !compared.strands.is_empty() {
@@ -347,7 +326,7 @@ pub fn compared_with(app: &App, parent: &Parent<'_>) -> Result<Vec<String>, Stri
         said.push(RULES_CHANGED.to_string());
     }
     if !said.is_empty() {
-        return Err(format!("{STORED_RECORDS}: {}", said.join("; ")));
+        return Err(NotOverStored(format!("{STORED_RECORDS}: {}", said.join("; "))));
     }
     let parent_hash = hex_of(parent.hash);
     Ok(alloc::vec![format!(
@@ -618,7 +597,7 @@ fn over_the_parent(app: &App, parent: &Parent<'_>, judged: Judged) -> Judged {
     let Judged { rules, mut bounds, .. } = judged;
     let compared = compared_with(app, parent);
     let mut said = Vec::new();
-    if let Err(why) = &compared {
+    if let Err(NotOverStored(why)) = &compared {
         let opening = format!("{STORED_RECORDS}: ");
         said.push(why.strip_prefix(&opening).unwrap_or(why).to_string());
     }
@@ -645,19 +624,15 @@ fn over_the_parent(app: &App, parent: &Parent<'_>, judged: Judged) -> Judged {
         Ok(_) if said.is_empty() => {
             bounds.push(format!("{COMPARED_WITH}{}: {KEPT_AND_REACHED}", hex_of(parent.hash)));
             Judged {
-                rules,
-                bounds,
                 compared_with: Some(hex_of(parent.hash)),
-                ..Judged::admitted_with_nothing_to_ask()
+                ..Judged::past_the_rules(rules, bounds)
             }
         }
         Ok(_) | Err(_) => Judged {
             refused_at: Some(format!("{COMPARED_WITH}{}: {}", hex_of(parent.hash), said.join("; "))),
-            rules,
-            bounds,
             compared_with: Some(hex_of(parent.hash)),
             steps_not_run: [MODULES, REVIEW, VACUITY].map(ToString::to_string).to_vec(),
-            ..Judged::admitted_with_nothing_to_ask()
+            ..Judged::past_the_rules(rules, bounds)
         },
     }
 }
@@ -825,7 +800,7 @@ fn judge_modules(app: &App, sources: &[BundleFile], steps: ModuleSteps<'_>) -> J
         stored,
     } = steps;
     let mut asks = Vec::new();
-    let mut compiled = Vec::new();
+    let (mut compiled, mut held) = (Vec::new(), Vec::new());
     let mut trusted = Vec::new();
     for contract in &app.module_contracts {
         let name = contract.name.as_str();
@@ -842,7 +817,8 @@ fn judge_modules(app: &App, sources: &[BundleFile], steps: ModuleSteps<'_>) -> J
             return Judged::stopped_at(MODULES, format!("{MODULES}: {name}: {}", on_one_line(&why.to_string())));
         }
         match tools.compile_for_a_node(contract) {
-            Ok(hash) => {
+            Ok((hash, bytes)) => {
+                held.push((format!("{name} {hash}"), bytes));
                 compiled.push(format!("{name} {hash}"));
                 trusted.extend(tools.trusted_calls(contract, source));
             }
@@ -918,10 +894,10 @@ fn judge_modules(app: &App, sources: &[BundleFile], steps: ModuleSteps<'_>) -> J
         Some(_) => [REVIEW, VACUITY].map(ToString::to_string).to_vec(),
         None => [VACUITY].map(ToString::to_string).to_vec(),
     };
-    let (modules, trusted) = if refused_at.is_none() {
-        (compiled, trusted)
+    let (modules, compiled, trusted) = if refused_at.is_none() {
+        (compiled, held, trusted)
     } else {
-        (Vec::new(), Vec::new())
+        (Vec::new(), Vec::new(), Vec::new())
     };
     Judged {
         refused_at,
@@ -931,6 +907,7 @@ fn judge_modules(app: &App, sources: &[BundleFile], steps: ModuleSteps<'_>) -> J
         admitted: None,
         review,
         modules,
+        compiled,
         trusted,
         compared_with: None,
     }
@@ -952,11 +929,12 @@ impl ModuleTools for NoModuleTools {
     }
 }
 
+/// The last step is told each module line the module step wrote, `<name> <hash>`, with what was compiled under it.
 pub fn judge_with_modules(
     bundle: &[u8],
     rule_step: impl FnOnce(&App) -> Judged,
     steps: ModuleSteps<'_>,
-    last_step: impl FnOnce(&App) -> LastStep,
+    last_step: impl FnOnce(&App, &[(String, Vec<u8>)]) -> LastStep,
 ) -> Judged {
     let Split { bundle, replaced } = split(bundle);
     let Ok(text) = core::str::from_utf8(&bundle) else {
@@ -975,7 +953,9 @@ pub fn judge_with_modules(
         Ok((admitted, sources, named)) => {
             let replaced = match the_version_replaced(named.as_deref(), replaced.as_deref()) {
                 Ok(replaced) => replaced,
-                Err(why) => return Judged::stopped_at(RULE_VERDICTS, format!("{STORED_RECORDS}: {why}")),
+                Err(NotOverStored(why)) => {
+                    return Judged::stopped_at(RULE_VERDICTS, format!("{STORED_RECORDS}: {why}"));
+                }
             };
             let parent = replaced.as_ref().map(|(app, hash)| Parent { app, hash });
             let judged = judge_loaded((&admitted.ir, parent.as_ref()), &sources, rule_step, (steps, last_step));
@@ -990,7 +970,7 @@ pub fn judge_with_modules(
 pub fn judge(
     bundle: &[u8],
     rule_step: impl FnOnce(&App) -> Judged,
-    last_step: impl FnOnce(&App) -> LastStep,
+    last_step: impl FnOnce(&App, &[(String, Vec<u8>)]) -> LastStep,
 ) -> Judged {
     let steps = ModuleSteps {
         tools: &mut NoModuleTools,
@@ -1000,13 +980,29 @@ pub fn judge(
     judge_with_modules(bundle, rule_step, steps, last_step)
 }
 
+/// The rules' step with no solver and no explorer named: an app with a rule stops there, and one with none goes past it.
+fn without_tools(app: &App) -> Judged {
+    if app.rules.is_empty() {
+        return Judged::past_the_rules(Vec::new(), Vec::new());
+    }
+    Judged::stopped_at(RULE_VERDICTS, NO_SOLVER.to_string())
+}
+
+/// What a verdict with no explorer named says of an app with no rule whose moves send: the rules' step searches the
+/// sends beside its rules, and here nothing searched them.
+fn unsearched(mut judged: Judged) -> Judged {
+    let unruled =
+        |app: &App| app.rules.is_empty() && app.actions.iter().any(|one| !actions_it_sends_to(one).is_empty());
+    let unsearched = judged.admitted.as_ref().is_some_and(|admitted| unruled(&admitted.ir));
+    if unsearched && !judged.steps_not_run.iter().any(|step| step == RULE_VERDICTS) {
+        judged.steps_not_run.insert(0, SENDS_NOT_SEARCHED.to_string());
+    }
+    judged
+}
+
 pub fn verdict_on(bundle: &[u8], pinned_tools: Vec<PinnedTool>) -> VerdictRecord {
-    let judged = judge(
-        bundle,
-        |_| Judged::stopped_at(RULE_VERDICTS, NO_SOLVER.to_string()),
-        |_| LastStep::not_run(),
-    );
-    verdict_record_of(bundle, judged, pinned_tools)
+    let judged = judge(bundle, without_tools, |_, _| LastStep::default());
+    verdict_record_of(bundle, unsearched(judged), pinned_tools)
 }
 
 pub fn verdict_record_of(bundle: &[u8], judged: Judged, pinned_tools: Vec<PinnedTool>) -> VerdictRecord {
@@ -1037,6 +1033,14 @@ pub fn verdict_record_of(bundle: &[u8], judged: Judged, pinned_tools: Vec<Pinned
         modules: judged.modules,
     };
     if let Some(admitted) = &judged.admitted {
+        // The last refusal there is comes first, so the sheet says what the record decided.
+        if record.is_admitting() {
+            let depth = || DepthLeft::of(RECURSION);
+            match value_to_ir_bytes(&admitted.ir, depth(), depth()) {
+                Ok(stored) => record.stored = Some(stored.as_slice().to_vec()),
+                Err(why) => record.refused_at = Some(format!("{PARSE}: {NO_STORED_FORM}: {why:?}")),
+            }
+        }
         let sheet = policy_sheet(&SheetFacts {
             app: &admitted.ir,
             templates: &admitted.templates,
@@ -1045,13 +1049,6 @@ pub fn verdict_record_of(bundle: &[u8], judged: Judged, pinned_tools: Vec<Pinned
         });
         record.sheet = sheet.lines();
         record.published = sheet.published_lines();
-        if record.is_admitting() {
-            let depth = || DepthLeft::of(RECURSION);
-            match value_to_ir_bytes(&admitted.ir, depth(), depth()) {
-                Ok(stored) => record.stored = Some(stored.as_slice().to_vec()),
-                Err(why) => record.refused_at = Some(format!("{PARSE}: {NO_STORED_FORM}: {why:?}")),
-            }
-        }
     }
     record
 }
@@ -1121,7 +1118,8 @@ impl From<LimitReached> for ModuleStepFailed {
 
 pub trait ModuleTools {
     fn prove_and_build(&mut self, contract: &ModuleContract, source: &str) -> Result<(), ModuleStepFailed>;
-    fn compile_for_a_node(&mut self, _: &ModuleContract) -> Result<String, ModuleStepFailed> {
+    /// What was compiled of this module for a node: the hash its verdict names it by, and the bytes under that hash.
+    fn compile_for_a_node(&mut self, _: &ModuleContract) -> Result<(String, Vec<u8>), ModuleStepFailed> {
         Err(ModuleStepFailed::NoCompiler)
     }
     fn trusted_calls(&self, _: &ModuleContract, _: &str) -> Vec<String> {
@@ -1136,11 +1134,6 @@ pub struct ModuleSteps<'a> {
 }
 
 pub fn verdict_with_modules(bundle: &[u8], pinned_tools: Vec<PinnedTool>, steps: ModuleSteps<'_>) -> VerdictRecord {
-    let judged = judge_with_modules(
-        bundle,
-        |_| Judged::stopped_at(RULE_VERDICTS, NO_SOLVER.to_string()),
-        steps,
-        |_| LastStep::not_run(),
-    );
-    verdict_record_of(bundle, judged, pinned_tools)
+    let judged = judge_with_modules(bundle, without_tools, steps, |_, _| LastStep::default());
+    verdict_record_of(bundle, unsearched(judged), pinned_tools)
 }

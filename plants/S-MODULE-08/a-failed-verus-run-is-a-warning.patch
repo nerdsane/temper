@@ -1,4 +1,5 @@
 check: 49-module-proofs
+line: Verus's step let through a module that returns a value its contract forbids
 why: S-MODULE-08: a Verus run that proves nothing is taken as a warning, so a module whose source breaks its contract, or proves only through assume(false), passes the proof step and is built and admitted.
 
 diff --git a/crates/temper-admission/src/modules.rs b/crates/temper-admission/src/modules.rs

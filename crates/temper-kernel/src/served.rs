@@ -235,12 +235,12 @@ impl NodeBundles {
     }
 }
 
-struct WithItsOwn<'a, G> {
-    given: &'a G,
+struct WithItsOwn<'a> {
+    given: &'a dyn FindsTables,
     own: Option<&'a MoveMachine>,
 }
 
-impl<G: FindsTables> FindsTables for WithItsOwn<'_, G> {
+impl FindsTables for WithItsOwn<'_> {
     fn held(&self, app: &ScopeHandle<AppScope>) -> Option<&HeldBundle> {
         self.given.held(app)
     }

@@ -1,4 +1,5 @@
 check: 49-quint-forms
+line: S-VERIFY-05's watch on the entry's machine compared the step over solver terms with the step over values on the move the message caused
 why: S-IR-02: the step of a move a message caused is handed its sender, but the watch that reads the move again is handed none, so S-VERIFY-05's second reading judges that move as if no record had sent it, and the two readings of one move part.
 by: plantwriter
 

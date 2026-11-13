@@ -17,12 +17,13 @@
 //! status cancels its timer, so a wait settled and then fired on its first arming breaks this. What armed it may be
 //! gone from the log, which compaction takes, and then that end is not judged.
 //!
-//! Each says how much it judged, for the seed's report (`counted`), each commit once however many logs and looks
-//! showed it, by its actor and position: the first, each commit that moved a record into a timed status, each that moved
-//! one out by a move of its own before the timer's fire, each fire of such a timer that applied, and each of those fires
-//! it judged; the second, each end of an arming it judged.
+//! Each says how much it judged, for the seed's report (`judged`, and `counted` beside it), each commit once however
+//! many logs and looks showed it, by its actor and position: the first, each commit it judged as to a timer on a status
+//! of a record it wrote, and each fire of such a timer it judged, and beside them each commit that moved a record into a
+//! timed status, each that moved one out by a move of its own before the timer's fire, and each fire of such a timer
+//! that applied; the second, each end of an arming it judged.
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Mutex;
 
 use super::invariant::{Broken, Invariant, Observed, Sees, Snapshot, SpecId};
 use super::unread::Unread;
@@ -35,7 +36,7 @@ use temper_step::Planned;
 #[derive(Debug, Default)]
 pub struct StatusTimersFollowTheirStatus {
     unread: Unread,
-    judged: Mutex<StatusTimesSeen>,
+    judged: RefCell<StatusTimesSeen>,
 }
 
 /// One commit, by its actor and position.
@@ -44,6 +45,8 @@ type CommitAt = (String, u64);
 /// What `StatusTimersFollowTheirStatus` has judged, each commit once.
 #[derive(Debug, Default)]
 struct StatusTimesSeen {
+    /// A commit judged as to a timer on a status of a record it wrote: its record's status before it shown.
+    commits: BTreeSet<CommitAt>,
     /// A commit that moved a record into a timed status.
     entered: BTreeSet<CommitAt>,
     /// A commit that moved a record out of one by a move of its own, before the timer's fire.
@@ -68,15 +71,25 @@ impl Invariant for StatusTimersFollowTheirStatus {
         self.look(seen)?;
         self.unread.none_left().map_err(|what| broken(self.name(), what))
     }
+    fn judged(&self) -> Vec<(&'static str, u64)> {
+        let Ok(judged) = self.judged.try_borrow() else {
+            return vec![];
+        };
+        vec![
+            (
+                "commits as to a timer on their record's status",
+                len_of(&judged.commits),
+            ),
+            ("fires of such a timer", len_of(&judged.fires_judged)),
+        ]
+    }
     fn counted(&self) -> Option<String> {
-        let judged = self.judged.lock().ok()?;
+        let judged = self.judged.try_borrow().ok()?;
         Some(format!(
-            "{}: {} moves into a timed status, {} out of it by a move before its timer, {} fires applied, {} of them judged",
-            self.name(),
+            "{} moves into a timed status, {} out of it by a move before its timer, {} fires applied",
             judged.entered.len(),
             judged.left_by_a_move.len(),
             judged.fired.len(),
-            judged.fires_judged.len()
         ))
     }
 }
@@ -85,7 +98,7 @@ impl Invariant for StatusTimersFollowTheirStatus {
 pub struct FiresOnlyLiveArmings {
     unread: Unread,
     /// Each end of an arming judged: its arming was in the log.
-    ends_judged: Mutex<BTreeSet<CommitAt>>,
+    ends_judged: RefCell<BTreeSet<CommitAt>>,
 }
 
 impl Invariant for FiresOnlyLiveArmings {
@@ -102,16 +115,21 @@ impl Invariant for FiresOnlyLiveArmings {
         self.look(seen)?;
         self.unread.none_left().map_err(|what| broken(self.name(), what))
     }
-    fn counted(&self) -> Option<String> {
-        let ends = self.ends_judged.lock().ok()?;
-        Some(format!("{}: {} ends of an arming judged", self.name(), ends.len()))
+    fn judged(&self) -> Vec<(&'static str, u64)> {
+        let Ok(ends) = self.ends_judged.try_borrow() else {
+            return vec![];
+        };
+        vec![("ends of an arming", len_of(&ends))]
     }
 }
 
 impl FiresOnlyLiveArmings {
     /// One look: each log that reads now, and each kept from an earlier look, judged.
     fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
-        let mut ends = self.ends_judged.lock().map_err(|_| broken(self.name(), poisoned()))?;
+        let mut ends = self
+            .ends_judged
+            .try_borrow_mut()
+            .map_err(|_| broken(self.name(), in_use()))?;
         for (node, actor, rows) in self
             .unread
             .look(seen, |_| None)
@@ -173,7 +191,10 @@ impl StatusTimersFollowTheirStatus {
     /// One look: each log that reads now, and each kept from an earlier look, of an actor whose app declares a
     /// timer on a status, judged.
     fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
-        let mut judged = self.judged.lock().map_err(|_| broken(self.name(), poisoned()))?;
+        let mut judged = self
+            .judged
+            .try_borrow_mut()
+            .map_err(|_| broken(self.name(), in_use()))?;
         for (node, actor, rows) in self
             .unread
             .look(seen, |_| None)
@@ -207,9 +228,14 @@ const fn broken(invariant: &'static str, what: String) -> Broken {
     Broken { invariant, what }
 }
 
-/// What a lock an earlier check's panic left poisoned says.
-fn poisoned() -> String {
-    "a check before this one panicked".to_owned()
+/// How many a set holds, as the report counts.
+fn len_of(set: &BTreeSet<CommitAt>) -> u64 {
+    u64::try_from(set.len()).unwrap_or(u64::MAX)
+}
+
+/// What a borrow of this check's state says when another look already holds it.
+fn in_use() -> String {
+    "this check's state is already in use by another look".to_owned()
 }
 
 /// Each timer the app declares on a status: its name, the record type and that status.
@@ -262,6 +288,7 @@ fn follows_its_status(
             for (timer, record, status) in on_it() {
                 let (was, after) = (before.as_ref() == Some(*status), now.as_ref() == Some(*status));
                 judge(commit, (*timer, *record, *status), &written.id, (was, after))?;
+                judged.commits.insert(one.clone());
                 let fires = commit.fired.as_ref() == Some(*timer);
                 let counts = match (was, after) {
                     _ if fires => &mut judged.fires_judged,

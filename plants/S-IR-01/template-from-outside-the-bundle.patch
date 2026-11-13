@@ -1,4 +1,5 @@
 check: 49-one-loader
+line: one-loader: a template from outside the bundle: it loads
 why: S-IR-01: the skin takes an import from a path outside the bundle, such as a template at ../templates/member, as resolved, where it must refuse it. What that path names is then no part of the bundle or its hash, so a change there could reach an app with no proposal, which G-23 rules out. The loader must refuse it as an import from outside the bundle.
 
 diff --git a/crates/temper-quint/src/program.rs b/crates/temper-quint/src/program.rs

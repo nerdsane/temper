@@ -1,4 +1,5 @@
 check: 45-app-input
+line: hands text to the store in a row's value or a timer's payload, where two values can read as one
 why: C-03: put_text writes a row's text with no count, so two values can read as one, and the name put_text earns it no pass.
 
 diff --git a/crates/temper-kernel/src/log.rs b/crates/temper-kernel/src/log.rs

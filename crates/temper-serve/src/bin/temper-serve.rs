@@ -30,7 +30,7 @@ use temper_egress::client::Client;
 use temper_egress::cluster_api::host_alone;
 use temper_egress::vault::{Draws, Vault};
 use temper_host::door::{AtTheDoor, at_the_door};
-use temper_host::grants::{GrantsAsk, NodeGrants};
+use temper_host::grants::{GrantsAsk, NodeGrants, heard_within_the_window};
 use temper_host::modules::{self, BesideABundle, FoundBundles, FoundIn, ModulesStore, NamedBytes};
 use temper_host::pointers::{FactsOf, NodeWork, PointerTurns, waits_for_grants};
 use temper_host::program::{ProgramSeam, node_program};
@@ -48,7 +48,7 @@ use temper_ir::limits::{Count, DepthLeft, Milliseconds, RECURSION, STATUS_WAIT_H
 use temper_ir::values::{Name, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{serving_verdict, verdicts_among};
-use temper_kernel::caller::{NodeClaims, VerifyingAsk};
+use temper_kernel::caller::NodeClaims;
 use temper_kernel::commit::MoveReply;
 use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::keys::{KeyTable, RootKey};
@@ -494,8 +494,8 @@ struct Shell {
     node_number: u64,
     boot: u64,
     requests: AtomicU64,
-    /// What this life of the node keeps of the cluster log's claims of pairs, for the door's first ask: this process's,
-    /// so it goes when the process does.
+    /// What this life of the node keeps of what the cluster's log and its claimed tenants' logs answered (`NodeClaims`):
+    /// this process's, so it goes when the process does.
     claims: Mutex<NodeClaims>,
 }
 
@@ -694,13 +694,16 @@ impl ShellsNode for Shell {
     fn heard_a_move(&self, actor: &str, ended: CallEnded<'_>) {
         tell_a_moves_end(actor, ended);
     }
-    /// A lock some other thread's panic poisoned keeps nothing: the door's ask is asked again.
-    fn kept(&self, asked: &VerifyingAsk) -> Option<Vec<u8>> {
-        self.claims.lock().ok()?.reply_to(asked)
+    /// A lock some other thread's panic poisoned keeps nothing: the ask is asked again. The clock is read once the lock
+    /// is held, so a wait for the lock can't age the window's check.
+    fn kept(&self, actor: &str, body: &[u8]) -> Option<Vec<u8>> {
+        let claims = self.claims.lock().ok()?;
+        let mono_ms = temper_host::mono_ms();
+        claims.reply_to(actor, body, |heard_ms| heard_within_the_window(heard_ms, mono_ms))
     }
-    fn heard_of_the_door(&self, asked: &VerifyingAsk, reply: &[u8]) {
+    fn heard_reply(&self, actor: &str, body: &[u8], reply: &[u8]) {
         if let Ok(mut claims) = self.claims.lock() {
-            claims.heard(asked, reply);
+            claims.heard(actor, body, reply, temper_host::mono_ms());
         }
     }
 }
