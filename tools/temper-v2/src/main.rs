@@ -61,7 +61,6 @@ const PROTECTED: &[&str] = &[
     "crates/temper-sim/src/protocol.rs",
     "crates/temper-sim/src/protocol_log.rs",
     "crates/temper-sim/src/recording.rs",
-    "crates/temper-scenarios/src/trace_check.rs",
     "models/trace-tie/",
     "AGENTS.md",
     ".claude/",

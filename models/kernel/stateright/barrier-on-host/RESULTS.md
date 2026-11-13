@@ -81,7 +81,7 @@ So two changes at once are checked with hand-offs too. The `small-two` row above
 
 **What "adopted kept" is.** `each_adopted_change_is_in_every_later_restore` is S-POLICY-04's "nothing takes effect before its commit", not only P4's cause. With G-RELEASED out it is the only property that fails, at one change (the table above) and at two with hand-offs cut (`small-two HANDOFFS=0`, `PLANT=AdoptStoredChange` 12,438,608 states, `PLANT=PublishBeforeCheck` 15,571,967, on a copy whose added switches were off and whose `small` count matched this one's). The three promises above it hold without G-RELEASED here only because a change's id is never reused. So G-RELEASED is that promise's rule, and `../barrier-on-host-asks` names the property for it.
 
-`../barrier-on-host-asks` also makes steps of three things this model takes as given: the node list (the answer here looks at every life at the moment it answers), a handler running across the adopt, and a node-local task's replies.
+`../barrier-on-host-asks-held` also makes steps of three things this model takes as given: the node list (the answer here looks at every life at the moment it answers), a handler running across the adopt, and a node-local task's replies.
 
 ## Shortest runs
 

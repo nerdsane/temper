@@ -1,5 +1,7 @@
 # The timers model, held: results
 
+> The first `on-host/timers`, which this copy began beside, was retired on 13 November (decision 204 (b)): it missed plant round 2's TM-1, which SC-5t here catches. Where this file names `timers` or `../timers`, it means that copy as it stood at main `12d937200`.
+
 10 November 2026. What `timers-held` (README.md) found: every size `../timers` lists, the round's three sizes, L-3 under fairness at the four sizes `../timers` ran it, the 17 race models, and the second plant round's plants aimed at this model. Every run below ran on workspace-temper-v2-5, through `run/ws-run` (its run slots), under `ulimit -v 12000000`, at commit `692f34a60` (`work/models-held-c-ct`; the model's source is the same at every later commit of this folder), from 08:18:50 to 08:50:14 UTC. Searches on four threads unless named; "at most" marks a full search's length where the shortest-run search was not taken (the round's judge takes at most three per plant). A stopped search or a memory cap is no result, and none is counted as a catch.
 
 ## In short
