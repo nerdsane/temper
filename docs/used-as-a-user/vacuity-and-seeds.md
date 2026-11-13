@@ -1,5 +1,7 @@
 # Used as a user: admission's last step, the vacuity and seed checks
 
+Recorded on 9 and 10 November 2026, at the commits named below. "Today" and "now" here mean then, and main has moved since: see `README.md` in this folder.
+
 An author proposing three small apps of her own, written for this in `checks/vacuity-and-seeds/`: a lamp with four moves
 (`lamp.qnt`), the same lamp with one move whose guard asks for a level above ten and below five at once (`dead-action.qnt`),
 and a lamp with a rule that reads only a field the first move sets to `""` and no move changes (`unaffected-rule.qnt`, the
