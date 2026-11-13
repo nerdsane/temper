@@ -2057,9 +2057,9 @@ fn adopted_position(txn: &impl OnNode) -> Option<u64> {
 fn adopted_here(txn: &impl OnNode) -> ControlReply {
     let row = txn.on_node(NodeRow::Pointer);
     match row.as_deref().map(serving_of_row) {
-        Some(Ok(Serving { bundle, control_position })) => ControlReply::Pointer {
-            bundle,
-            position: control_position,
+        Some(Ok(serving)) => ControlReply::Pointer {
+            bundle: serving.bundle,
+            position: serving.control_position,
         },
         Some(Err(_)) | None => ControlReply::Pointer {
             bundle: String::new(),

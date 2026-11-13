@@ -493,6 +493,7 @@ fn key_of(body: &[u8]) -> Option<String> {
         | ControlRequest::AdmissionOf { .. }
         | ControlRequest::AnswerOf { .. }
         | ControlRequest::Pointer
+        | ControlRequest::Adopted
         | ControlRequest::Grants
         | ControlRequest::MayRead { .. }
         | ControlRequest::MayPropose { .. }

@@ -300,7 +300,11 @@ fn heard_pointer(mut pointing: Box<Pointing>, reply: Option<ControlReply>) -> Tu
     let asked = pointing.left.pop();
     match (asked, reply) {
         (Some(actors), Some(ControlReply::Pointer { bundle, position })) => {
-            pointing.pointers.push((actors, Serving { bundle, control_position: position }));
+            let adopted = Serving {
+                bundle,
+                control_position: position,
+            };
+            pointing.pointers.push((actors, adopted));
         }
         _ if pointing.reading.asked.app.is_some() => return done(unavailable()),
         _ => {}
