@@ -4,30 +4,25 @@ by: plantwriter
 why: S-TENANT-01 and S-POLICY-04 (finding 202 step 2's kept facts, decision 200): the door takes its tenant's log's answer to the binding read as one of the cluster's claims and keeps it under ClusterScope for the rest of the node's life, so neither the window nor a write that log applies ends it, and a rotated key or a deleted app is never read again.
 
 diff --git a/crates/temper-kernel/src/caller.rs b/crates/temper-kernel/src/caller.rs
-index 98c490b85..c0d5c96f8 100644
+index c89a0a8ba..5cfa9fcd9 100644
 --- a/crates/temper-kernel/src/caller.rs
 +++ b/crates/temper-kernel/src/caller.rs
-@@ -175,8 +175,11 @@ pub struct VerifyingAsk {
- 
- /// Whether this is the door's first ask, of the cluster's log, whose a pair is.
- fn is_a_claim_ask(actor: &str, body: &[u8]) -> bool {
--    actor == CLUSTER_LOG
--        && PlatformRequest::from_bytes(body).is_ok_and(|asked| asked.action == PlatformAction::ResolveIssuer)
-+    PlatformRequest::from_bytes(body).is_ok_and(|asked| match asked.action {
-+        PlatformAction::ResolveIssuer => actor == CLUSTER_LOG,
-+        PlatformAction::ReadBinding => true,
-+        _ => false,
-+    })
+@@ -177,7 +177,7 @@ impl VerifyingAsk {
+     /// Whether this is the door's first ask, of the cluster's log, whose a pair is: the one ask whose reply a node may
+     /// keep for its life (`NodeClaims`), known by its stage, so nothing compares an actor's name.
+     pub fn asks_whose_issuer(&self) -> bool {
+-        matches!(*self.stage, Stage::WhoseIssuer)
++        matches!(*self.stage, Stage::WhoseIssuer | Stage::Binding { .. })
+     }
  }
  
- /// Whether a node may keep this reply to this ask for the rest of its life, and answer the same ask from it from then
-@@ -190,6 +193,9 @@ fn keeps(actor: &str, body: &[u8], reply: &[u8]) -> bool {
+@@ -193,6 +193,9 @@ fn keeps(actor: &str, reply: &[u8]) -> bool {
      let Ok(PlatformReply::Found { fact, read }) = PlatformReply::from_bytes(reply) else {
          return false;
      };
 +    if actor != CLUSTER_LOG {
-+        return is_a_claim_ask(actor, body);
++        return true;
 +    }
-     is_a_claim_ask(actor, body)
-         && read.iter().any(|one| one.log == CLUSTER_LOG)
+     read.iter().any(|one| one.log == actor)
          && field_in(&fact, field::KEYS).is_none()
+         && field_in(&fact, field::TENANT).and_then(tenant_in).is_some()
