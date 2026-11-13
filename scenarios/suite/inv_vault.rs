@@ -27,8 +27,8 @@
 //! What it passes: a key on the store that no node then reads back right, which the keyed outside call judges (S-DOOR-10,
 //! outside-door's), and an app's key made under the right name and root but never used to seal anything.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Mutex;
 
 use temper_egress::vault::{object_named, opened};
 use temper_ir::kinds::App;
@@ -201,9 +201,9 @@ impl Invariant for MadeKeysInTheTable {
 #[derive(Default)]
 pub struct ValuesSealedAtTheirVersion {
     /// How many of the client's finished asks (a) has read.
-    looked: Mutex<usize>,
+    looked: RefCell<usize>,
     /// Each table of [`WRITERS`], by its place there, with its bundle's app as the storm loads it, once loaded.
-    writers: Mutex<Option<Vec<(usize, App)>>>,
+    writers: RefCell<Option<Vec<(usize, App)>>>,
 }
 
 /// A fixture bundle with a statement that names a vault write, and whom that statement lets write the app's keys: data
@@ -408,8 +408,8 @@ impl ValuesSealedAtTheirVersion {
             if names_a_vault_write {
                 let mut writers = self
                     .writers
-                    .lock()
-                    .map_err(|_| Self::broken("a check before this one panicked".to_owned()))?;
+                    .try_borrow_mut()
+                    .map_err(|_| Self::broken("this check's state is already in use by another look".to_owned()))?;
                 if writers.is_none() {
                     *writers = Some(loaded_writers().map_err(Self::broken)?);
                 }
@@ -462,8 +462,8 @@ impl Invariant for ValuesSealedAtTheirVersion {
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
         let mut looked = self
             .looked
-            .lock()
-            .map_err(|_| Self::broken("a check before this one panicked".to_owned()))?;
+            .try_borrow_mut()
+            .map_err(|_| Self::broken("this check's state is already in use by another look".to_owned()))?;
         let heard = seen.heard();
         self.decided_as_permitted(seen, &decisions(heard.get(*looked..).unwrap_or_default()))?;
         *looked = heard.len();
