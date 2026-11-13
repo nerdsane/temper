@@ -2,7 +2,8 @@
 //! checks/admission-binary runs through admission (a keyed write on one record, `bump`, among its moves, and a rule),
 //! the suite's own relay (relay.qnt: a message to the record its input names), its pager (pager.qnt: a move that asks
 //! a calling module's run, pager.rs, of two door calls), and the waits of checks/49-status-timers (a timer declared on
-//! a status, which the step arms and cancels, decision 191 (p) item 4). Each of a storm's tenants installs one of each
+//! a status, which the step arms and cancels, decision 191 (p) item 4), and the teller (teller.qnt: moves that each ask
+//! one plain outside effect, S-WORK-07, S-DOOR-12). Each of a storm's tenants installs one of each
 //! through the front, under the verdict the real admission program journals on it, which is held beside it
 //! (`counter.verdict`, `relay.verdict`, `pager.verdict`, `waits.verdict`), with what admission compiled of each module
 //! it names (`pager.artefact`, hex as admission writes it), and which checks/85-suite-verdicts-are-admissions holds to
@@ -55,6 +56,11 @@ const KEYED_SOURCE: &str = include_str!("keyed.rs");
 const KEYED_VERDICT: &str = include_str!("keyed.verdict");
 /// What admission compiles of the keyed app's module.
 const KEYED_ARTEFACT: &str = include_str!("keyed.artefact");
+/// The teller's text: moves that each ask one plain outside effect of one of four destinations, each declaring what a
+/// destination may of its target (S-WORK-07, S-DOOR-12).
+const TELLER: &str = include_str!("teller.qnt");
+/// What the real admission program journals on the teller's bundle.
+const TELLER_VERDICT: &str = include_str!("teller.verdict");
 /// The ledger's text.
 const LEDGER: &str = include_str!("ledger.qnt");
 /// What the real admission program journals on the ledger's bundle.
@@ -114,6 +120,11 @@ pub fn keyed() -> Result<Loaded, String> {
         &[("keyed.rs", KEYED_SOURCE)],
         (KEYED_VERDICT, &[("keyed", KEYED_ARTEFACT)]),
     )
+}
+
+/// The teller, through the real generator and the one loader.
+pub fn teller() -> Result<Loaded, String> {
+    loaded(("teller.qnt", TELLER), &[], (TELLER_VERDICT, &[]))
 }
 
 /// The ledger, through the real generator and the one loader.
