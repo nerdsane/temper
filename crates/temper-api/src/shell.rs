@@ -3,6 +3,7 @@ use core::future::Future;
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{Load, decide_load};
 use temper_kernel::asks::Asks;
+use temper_kernel::caller::VerifyingAsk;
 use temper_kernel::control::ControlRequest;
 use temper_kernel::outcome::CallEnded;
 use temper_kernel::outside::Journaled;
@@ -11,7 +12,7 @@ use temper_kernel::seal::Nonce;
 use temper_kernel::status::NodeReport;
 
 use crate::refusal::unavailable;
-use crate::{Admitting, Api, ApiAnswer, ApiRequest, NodeAsk, NodeHeard, Turn};
+use crate::{Admitting, Api, ApiAnswer, ApiRequest, Asking, NodeAsk, NodeHeard, Turn};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AskEnded {
@@ -49,6 +50,11 @@ pub trait ShellsNode {
     fn heard_a_move(&self, actor: &str, ended: CallEnded<'_>);
     fn reports(&self, apps: &[String]) -> Option<Vec<NodeReport>>;
     fn hold_until(&self, moved: &dyn Fn(&NodeHeard<'_>) -> bool) -> impl Future<Output = ()>;
+    /// The reply this life of the node kept to this ask of the door's, from its `NodeClaims`
+    /// (`temper_kernel::caller`), which says what may be answered so. A new life keeps nothing.
+    fn kept(&self, asked: &VerifyingAsk) -> Option<Vec<u8>>;
+    /// This reply was heard to this ask of the door's, for this life of the node's `NodeClaims` to keep if it says so.
+    fn heard_of_the_door(&self, asked: &VerifyingAsk, reply: &[u8]);
 }
 
 pub async fn answer(api: &Api, node: &impl ShellsNode, request: &ApiRequest) -> ApiAnswer {
@@ -70,7 +76,7 @@ pub async fn answer(api: &Api, node: &impl ShellsNode, request: &ApiRequest) -> 
                 if asking.wait_ms > 0 {
                     node.wait_ms(asking.wait_ms).await;
                 }
-                let asked = node.ask(&asking.actor, &asking.body).await;
+                let asked = asked_or_kept(node, &asking).await;
                 let ended = asked.ended();
                 if is_of_a_move(&asking.body) {
                     node.heard_a_move(&asking.actor, ended);
@@ -88,6 +94,21 @@ pub async fn answer(api: &Api, node: &impl ShellsNode, request: &ApiRequest) -> 
             }
         }
     }
+}
+
+/// What this ask came to: for an ask of the door's, the reply this life of the node kept to it, if it kept one, or else
+/// what the ask of its actor ended with, which the door's own asks hand to what the node keeps (DST-FINDINGS 202: every
+/// request asked the cluster's log first, so a fault on its holder failed them all).
+async fn asked_or_kept(node: &impl ShellsNode, asking: &Asking) -> AskEnded {
+    let door = asking.of_the_door();
+    if let Some(reply) = door.and_then(|door| node.kept(door)) {
+        return AskEnded::Replied(reply);
+    }
+    let asked = node.ask(&asking.actor, &asking.body).await;
+    if let (Some(door), AskEnded::Replied(reply)) = (door, &asked) {
+        node.heard_of_the_door(door, reply);
+    }
+    asked
 }
 
 #[must_use]

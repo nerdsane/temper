@@ -35,11 +35,15 @@ fn bounds_of(judged: &RuleJudgement) -> String {
         tried,
         ran_out,
         spent,
+        follows,
         ..
     } = judged;
     let ran_out = ran_out.as_deref().unwrap_or("nothing");
+    let follows = follows.as_ref().map_or(String::new(), |one| {
+        format!("; it follows one {one}, and reads a state that holds two as answered")
+    });
     format!(
-        "{} explored to depth {depth}: {states} states, {tried} moves tried; cvc5 {} z3 {} checker {}; ran out of {ran_out}",
+        "{} explored to depth {depth}: {states} states, {tried} moves tried; cvc5 {} z3 {} checker {}; ran out of {ran_out}{follows}",
         verdict.rule, spent.cvc5, spent.z3, spent.steps
     )
 }

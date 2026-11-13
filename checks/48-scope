@@ -36,13 +36,24 @@ exit 0
 //! is and exempts nothing. A map keyed by the runtime's `Activation` passes too: that key is the runtime's
 //! own holder of one actor, under the name the kernel minted from.
 //!
+//! The cluster's own state, what its platform log holds, is no tenant's (S-LOG-11), so it has a scope of its own,
+//! `ClusterScope`, whose handle the kernel's `mint_cluster` makes from nothing (the lead's reading of decision 198 (b),
+//! finding 202). Exactly one kind of state lives under it: what a node heard that log say of the pairs tenants claimed
+//! (`HeardClaims`, kept by `NodeClaims` in the kernel's caller file), each defined as listed here, every fn of
+//! `NodeClaims` and the door's two that say what it reads and keeps (`VerifyingAsk::may_be_kept`, `keeps`: only the
+//! cluster log's found claim of a tenant, never a refusal, the platform issuer's keys or anything of a tenant's log) as
+//! listed here, whole, and the mint named only where it is defined, by its one import there and in those fns. So the
+//! cluster's scope is no way past the rules above for anything kept for a tenant or an app: a `type Scope =
+//! ClusterScope` anywhere else, the cluster's handle named anywhere but its mint, or another fn or trait impl of what
+//! keeps the claims is refused.
+//!
 //! A type's name means what its own crate says, or else what the kernel crates it depends on say, so two
 //! crates can each have a `Node`.
 //!
 //! The types themselves, from the tokens: each scope carries what SPEC says, a handle's scope is private,
 //! and the kernel's scope file holds exactly the fns listed here, whole and with their literals. So nothing
-//! but the one door, the two widenings and the two mints a create move calls makes a handle, in a `fn` or
-//! outside one, nothing re-points one, the door reads a name as listed and takes no other way through, a
+//! but the one door, the two widenings, the two mints a create move calls and the cluster's mint makes a handle, in a
+//! `fn` or outside one, nothing re-points one, the door reads a name as listed and takes no other way through, a
 //! `ScopedMap` has only its listed methods and nothing else reads its entries, and key text keeps its one form
 //! and comes only from a handle. Each mint is named only by its import and its one call, in its create move,
 //! right after that move draws the id, so no value from a request or a record picks a scope. The
@@ -81,7 +92,10 @@ exit 0
 //!
 //! By running the real crate: every name the door takes comes back the same from its handle, distinct
 //! names give distinct scopes, one scope's prefix never starts another's, what is not a name the kernel
-//! wrote is refused, an actor id stays one segment, and a `ScopedMap` keeps each scope's entry apart.
+//! wrote is refused, an actor id stays one segment, a `ScopedMap` keeps each scope's entry apart, and what a node
+//! keeps of the cluster's claims, through the door's own asks, is that log's found claim of a tenant read at that log:
+//! never a refusal, the platform issuer's keys, a claim read at another log, a tenant log's binding, or the cluster's
+//! claim heard as the answer to a tenant log's ask.
 //!
 //! What this can't see, which S-TENANT-07's run with two tenants has to catch:
 //! - A map or a struct holding one that a long-lived task owns outright, in a local variable and behind no
@@ -115,6 +129,9 @@ exit 0
 //! - A key's id named by a commit record built by hand. `CommitRecord` is plain data read from rows, so one built
 //!   in code can name any id, and a `Journaled` made from it can reach `KeyTable`. It is the same for any record
 //!   a commit holds: what is in an actor's log is held by S-LOG-04 and S-COMMIT-01.
+//! - That what `NodeClaims` keeps never changes. That rests on platform.rs, which this check doesn't read: on
+//!   `create_tenant` and `claim_pair` being the only writers of a tenant's and a claim's records, on nothing releasing
+//!   a claim (docs/NOT-WIRED.md, unique-key-claims), and on `resolve_issuer` answering a claimed pair with its tenant.
 //! - That the simulator's one app is a run's only one. Two tenants in one run is S-TENANT-07's to bring.
 //! - A name that is not the cluster's reaching the platform machine: it reads every name in no scope as that log.
 
@@ -170,7 +187,7 @@ const MAP: &str = "ScopedMap";
 const DOOR: &str = "mint_running";
 const RUNNING_CALL: &str = "running_scope";
 const RUNTIME_HOLDER: &str = "Activation";
-const SCOPES: [&str; 3] = ["TenantScope", "AppScope", "ActorScope"];
+const SCOPES: [&str; 4] = ["TenantScope", "AppScope", "ActorScope", "ClusterScope"];
 
 /// What one value is shared through.
 const HOLDERS: [&str; 7] = ["Arc", "Rc", "Mutex", "RwLock", "OnceLock", "LazyLock", "Weak"];
@@ -221,14 +238,16 @@ const LIST_KINDS: [&str; 2] = ["List", "Vec"];
 const LOOKUP_KINDS: [&str; 4] = ["Cache", "Lru", "Map", "Set"];
 
 /// Which fields keep which scope.
-const SCOPE_FIELDS: [(&str, &str); 3] = [
+const SCOPE_FIELDS: [(&str, &str); 4] = [
     ("TenantScope", "{ tenant : TenantId , }"),
     ("AppScope", "{ tenant : TenantScope , app : AppId , }"),
     ("ActorScope", "{ app : AppScope , actor : ActorId , }"),
+    // There is one cluster, so its scope carries nothing, privately.
+    ("ClusterScope", "{ cluster : ( ) , }"),
 ];
 /// Every fn in the kernel's scope file, whole and with its literals: the `impl` it sits in, and the fn. So one
 /// more can't re-point a handle or write key text from a plain scope, and none of these can change what it does.
-const KERNEL_FNS: [(&str, &str); 18] = [
+const KERNEL_FNS: [(&str, &str); 19] = [
     ("< S : Scope > ScopeHandle < S >", "pub const fn scope ( & self ) - > & S { & self . scope }"),
     // How key text is written, so that an app's sits under its tenant's and an actor's under its app's.
     (
@@ -286,6 +305,11 @@ const KERNEL_FNS: [(&str, &str); 18] = [
     (
         "",
         "pub ( crate ) fn mint_drawn_app ( tenant : & ScopeHandle < TenantScope > , app : AppId ) - > ScopeHandle < AppScope > { ScopeHandle { scope : AppScope :: new ( tenant . scope , app ) , } }",
+    ),
+    // The cluster's own state's handle, which takes nothing, since there is one cluster.
+    (
+        "",
+        "pub ( crate ) fn mint_cluster ( ) - > ScopeHandle < ClusterScope > { ScopeHandle { scope : ClusterScope :: default ( ) , } }",
     ),
     // All a `ScopedMap` can do, each through the handle of its scope.
     (
@@ -382,6 +406,50 @@ const KEY_FIELDS: &str = "{ scope : String , kind : KeyKind , }";
 const KEY_DERIVES: &str = "derive ( Clone , Debug , PartialEq , Eq )";
 const KEY_READ_BACK: &str = "parse";
 const KEY_READ_BACK_HEAD: &str = "pub ( crate ) fn parse ( text : & str ) - > Result < Self , InputError > {";
+/// What keeps the cluster log's claims of pairs as a node heard them: the one kind of state under the cluster's scope.
+const CALLER_FILE: &str = "crates/temper-kernel/src/caller.rs";
+const CLUSTER_MINT: &str = "mint_cluster";
+const CLUSTER_SCOPE: &str = "ClusterScope";
+/// The one `impl Scoped` that names the cluster's scope, at the top of the caller file.
+const CLUSTER_SCOPED: &str = "impl Scoped for HeardClaims { type Scope = ClusterScope ; }";
+/// What keeps the claims, each defined once in the caller file as it is here, to the token.
+const CLUSTER_KEPT: [(&str, &str); 2] = [
+    ("HeardClaims", "{ replies : BTreeMap < Vec < u8 > , Vec < u8 > > , }"),
+    ("NodeClaims", "{ heard : ScopedMap < HeardClaims > , }"),
+];
+/// Every fn of `NodeClaims` and of the door's ask, whole: what is read under the cluster's scope is only the reply to
+/// the door's first ask, of the cluster's log, whose a pair is; what is kept there is only that log's found claim of a
+/// tenant, never a refusal, the platform issuer's keys or anything of a tenant's log, since nothing changes a claim once
+/// it is written; and the cluster's handle leaves neither fn that makes it.
+const CLUSTER_FNS: [(&str, &str); 4] = [
+    ("VerifyingAsk", concat!(
+        "fn may_be_kept ( & self ) - > bool { ",
+        "matches ! ( * self . stage , Stage :: WhoseIssuer ) & & self . log = = CLUSTER_LOG & & ",
+        "PlatformRequest :: from_bytes ( & self . body ) . is_ok_and ( | asked | asked . action = = PlatformAction :: ResolveIssuer ) }",
+    )),
+    ("VerifyingAsk", concat!(
+        "fn keeps ( & self , reply : & [ u8 ] ) - > bool { ",
+        "let Ok ( PlatformReply :: Found { fact , read } ) = PlatformReply :: from_bytes ( reply ) else { return false ; } ; ",
+        "self . may_be_kept ( ) & & read . iter ( ) . any ( | one | one . log = = CLUSTER_LOG ) & & ",
+        "field_in ( & fact , field :: KEYS ) . is_none ( ) & & ",
+        "field_in ( & fact , field :: TENANT ) . and_then ( tenant_in ) . is_some ( ) & & ",
+        "matches ! ( field_in ( & fact , field :: LOG ) , Some ( Value :: Text ( _ ) ) ) }",
+    )),
+    ("NodeClaims", concat!(
+        "pub fn reply_to ( & self , asked : & VerifyingAsk ) - > Option < Vec < u8 > > { ",
+        "let heard = self . heard . get ( & mint_cluster ( ) ) . filter ( | _ | asked . may_be_kept ( ) ) ? ; ",
+        "heard . replies . get ( & asked . body ) . cloned ( ) }",
+    )),
+    ("NodeClaims", concat!(
+        "pub fn heard ( & mut self , asked : & VerifyingAsk , reply : & [ u8 ] ) { if asked . keeps ( reply ) { ",
+        "let mut heard = self . heard . remove ( & mint_cluster ( ) ) . unwrap_or_default ( ) ; ",
+        "heard . replies . insert ( asked . body . clone ( ) , reply . to_vec ( ) ) ; ",
+        "self . heard . insert ( & mint_cluster ( ) , heard ) ; } }",
+    )),
+];
+/// The one trait impl what keeps the claims may have, besides what they derive: which scope keeps `HeardClaims`.
+const CLUSTER_IMPLS: [&str; 1] = ["Scoped for HeardClaims"];
+
 /// Who reads an id back, each from what the kernel wrote: the destroyed-key list, and a commit's record.
 const KEY_READ_BACK_BY: [(&str, &str); 2] = [
     (KEYS_FILE, "destroy_listed"),
@@ -446,6 +514,7 @@ fn check(built: &Path) -> Result<Vec<String>> {
     }
     broken.extend(definitions_in_place(&sources));
     broken.extend(the_rustls_clock_alone(&types));
+    broken.extend(the_cluster_scope_alone(&sources));
     for (file, keyed) in NODE_CATALOG_SCOPES {
         let found = sources.iter().find(|source| source.file == file);
         if !found.is_some_and(|source| at_top_level(&spaced(&source.tokens), keyed)) {
@@ -1333,11 +1402,12 @@ fn off_the_real_path(source: &Source) -> Vec<String> {
     if file != IR_FILE && file != KERNEL_FILE {
         for at in (0..tokens.len()).filter(|&at| SCOPES.contains(&tokens[at].as_str())) {
             let after = if word(tokens, at + 1) == ">" { at + 2 } else { at + 1 };
-            if word(tokens, after) == "::" && word(tokens, after + 1) == "new" {
+            if word(tokens, after) == "::" && matches!(word(tokens, after + 1), "new" | "default") {
                 found.push(format!(
-                    "{}::new here: a scope comes from a handle, and one built from a request's or a record's values \
+                    "{}::{} here: a scope comes from a handle, and one built from a request's or a record's values \
                      chooses what a move reads and writes",
-                    tokens[at]
+                    tokens[at],
+                    word(tokens, after + 1)
                 ));
             }
         }
@@ -1609,6 +1679,110 @@ fn forged_impls(source: &Source) -> Vec<String> {
     found
 }
 
+/// The cluster's scope keeps one kind of state, what a node heard the cluster's log say of claimed pairs, and nothing
+/// else: so it is no way past the rules above for a map kept for a tenant or an app.
+fn the_cluster_scope_alone(sources: &[Source]) -> Vec<String> {
+    let mut broken = Vec::new();
+    let mut named_scoped = 0_usize;
+    for source in sources {
+        let tokens = &source.tokens;
+        let file = source.file.as_str();
+        // Each `type Scope = ..` that names the cluster's scope, wherever it is.
+        for at in (0..tokens.len()).filter(|&at| tokens[at] == "type" && word(tokens, at + 1) == "Scope") {
+            let end = (at..tokens.len()).find(|&i| tokens[i] == ";").unwrap_or(tokens.len());
+            if tokens[at..end].iter().any(|token| token == CLUSTER_SCOPE) {
+                named_scoped += 1;
+                if file != CALLER_FILE {
+                    broken.push(format!(
+                        "{file}: a value kept under {CLUSTER_SCOPE}: only `{CLUSTER_SCOPED}` in {CALLER_FILE} may be, and \
+                         anything else under it would be a process-wide value kept for no tenant's or app's scope"
+                    ));
+                }
+            }
+        }
+        // The cluster's handle, named anywhere but where its mint makes it.
+        for at in (0..tokens.len()).filter(|&at| tokens[at] == HANDLE) {
+            let named = (word(tokens, at + 1), word(tokens, at + 2));
+            if named == ("<", CLUSTER_SCOPE) && file != KERNEL_FILE {
+                broken.push(format!(
+                    "{file}: ScopeHandle<{CLUSTER_SCOPE}> here: the cluster's handle is made by {CLUSTER_MINT} in \
+                     {KERNEL_FILE} and goes no further than the fns of NodeClaims that call it"
+                ));
+            }
+        }
+        // The mint, named only where it is defined, and by its import and its calls in the listed fns.
+        let named: Vec<usize> = (0..tokens.len()).filter(|&at| tokens[at] == CLUSTER_MINT).collect();
+        let fine = match file {
+            KERNEL_FILE => matches!(named.as_slice(), [at] if word(tokens, at.wrapping_sub(1)) == "fn"),
+            CALLER_FILE => {
+                let imports = named.iter().filter(|&&at| is_private_import(tokens, at)).count();
+                let calls: usize = CLUSTER_FNS.iter().map(|(_, whole)| whole.matches(CLUSTER_MINT).count()).sum();
+                imports == 1 && named.len() == 1 + calls
+            }
+            _ => named.is_empty(),
+        };
+        if !fine {
+            broken.push(format!(
+                "{file}: {CLUSTER_MINT} here: it makes the cluster's handle from nothing, so it is defined in {KERNEL_FILE}, \
+                 imported once by name in {CALLER_FILE}, and called only in the fns of NodeClaims listed in CLUSTER_FNS"
+            ));
+        }
+    }
+    if named_scoped != 1 {
+        broken.push(format!(
+            "{CLUSTER_SCOPE} is named by {named_scoped} `type Scope`s: exactly one, `{CLUSTER_SCOPED}` in {CALLER_FILE}, keeps \
+             anything under it"
+        ));
+    }
+    let Some(caller) = sources.iter().find(|source| source.file == CALLER_FILE) else {
+        broken.push(format!("{CALLER_FILE}: it is gone, and what the cluster's scope keeps lives there"));
+        return broken;
+    };
+    let tokens = &caller.tokens;
+    let text = spaced(tokens);
+    if !at_top_level(&text, CLUSTER_SCOPED) {
+        broken.push(format!("{CALLER_FILE}: `{CLUSTER_SCOPED}` must be here, at the top of the file"));
+    }
+    let definitions = type_definitions(tokens);
+    for (name, fields) in CLUSTER_KEPT {
+        let mut defined = definitions.iter().filter(|definition| definition.name == name);
+        let first = defined.next().map(|definition| spaced(&tokens[definition.body.clone()]));
+        if first.as_deref() != Some(fields) || defined.next().is_some() {
+            broken.push(format!(
+                "{CALLER_FILE}: {name} keeps what lives under the cluster's scope, and must be defined once here holding \
+                 exactly `{fields}`, and holds {first:?}"
+            ));
+        }
+    }
+    let mut waiting = CLUSTER_FNS.to_vec();
+    for function in functions(tokens) {
+        let header = function.header.as_str();
+        let of_the_claims = header == "NodeClaims" || header == "HeardClaims" || header == "VerifyingAsk";
+        let a_trait_of_theirs = header.ends_with("for NodeClaims") || header.ends_with("for HeardClaims");
+        if of_the_claims {
+            match waiting.iter().position(|(listed, whole)| header == *listed && function.whole == *whole) {
+                Some(at) => {
+                    waiting.remove(at);
+                }
+                None => broken.push(format!(
+                    "{CALLER_FILE}: fn {} in `impl {header}` is not in CLUSTER_FNS as written: `{}`. What keeps the \
+                     cluster's claims reads and keeps only the cluster log's found claims of pairs, and changing it needs \
+                     the same words as loosening any check",
+                    function.name, function.whole
+                )),
+            }
+        } else if a_trait_of_theirs && !CLUSTER_IMPLS.contains(&header) {
+            broken.push(format!(
+                "{CALLER_FILE}: `impl {header}` here: what keeps the cluster's claims has only the impls {CLUSTER_IMPLS:?}"
+            ));
+        }
+    }
+    for (header, whole) in waiting {
+        broken.push(format!("{CALLER_FILE}: CLUSTER_FNS holds this in `impl {header}`, and the file does not: `{whole}`"));
+    }
+    broken
+}
+
 /// Only the kernel's scope file defines the door, and only the host's scope file calls it.
 fn door_uses(source: &Source) -> Vec<String> {
     let tokens = &source.tokens;
@@ -1810,8 +1984,8 @@ fn scope_types(source: &Source) -> Vec<String> {
     broken
 }
 
-/// A handle's scope is private, and nothing but the door, the two widenings and the two mints a create move
-/// calls makes one, in a `fn` or outside one. Every fn here is one of those listed, as it is listed.
+/// A handle's scope is private, and nothing but the door, the two widenings, the two mints a create move calls and the
+/// cluster's mint makes one, in a `fn` or outside one. Every fn here is one of those listed, as it is listed.
 fn handle_rules(source: &Source) -> Vec<String> {
     let tokens = &source.tokens;
     let definitions = type_definitions(tokens);
@@ -2004,7 +2178,7 @@ fn host_module(source: &Source) -> Vec<String> {
 
 /// What must not compile, with the error that says why. Each body runs in a function that has
 /// `tenant`, `app` and `actor` handles, an app's `scope` and a `map` of app state in hand.
-const MUST_NOT_COMPILE: [(&str, &str, &str); 19] = [
+const MUST_NOT_COMPILE: [(&str, &str, &str); 21] = [
     ("a handle is built from a scope", "let _ = ScopeHandle { scope };", "E0451"),
     ("a scope becomes a handle by Into", "let _: ScopeHandle<AppScope> = scope.into();", "E0277"),
     ("a handle comes from Default", "let _: ScopeHandle<AppScope> = Default::default();", "E0277"),
@@ -2024,20 +2198,27 @@ const MUST_NOT_COMPILE: [(&str, &str, &str); 19] = [
     ("a key's id is read from text", r#"let _ = temper_kernel::keys::KeyId::parse("");"#, "E0624"),
     ("a key's id is built by hand", "let _ = temper_kernel::keys::KeyId { scope: String::new(), kind: todo!() };", "E0451"),
     ("a key's id comes from text by a method", r#"let _ = temper_kernel::keys::KeyId::of_text("");"#, "E0599"),
+    ("the cluster's handle is minted outside the kernel", "let _ = temper_kernel::scope::mint_cluster();", "E0603"),
+    ("the cluster's handle is built from its scope", "let _ = ScopeHandle { scope: ClusterScope::default() };", "E0451"),
 ];
 const PROBE_HEAD: &str = "#![allow(unused)]\nuse temper_kernel::scope::*;\n\
     struct Kept;\nimpl Scoped for Kept { type Scope = AppScope; }\n\
     fn probe(tenant: ScopeHandle<TenantScope>, app: ScopeHandle<AppScope>, actor: ScopeHandle<ActorScope>, \
     scope: AppScope, map: ScopedMap<Kept>) {\n";
 /// What must compile, so a refusal above is about the rule and not about a name that moved.
-const MUST_COMPILE: &str = "let _ = map.get(&app); let _ = actor.app(); let _ = app.tenant(); \
+const MUST_COMPILE: &str = "let _ = map.get(&app); let _ = actor.app(); let _ = app.tenant(); let _ = ClusterScope::default(); \
     let _ = app.scope() == &scope; let _ = mint_running(\"\"); let _ = temper_kernel::keys::KeyId::of_app(&app);";
 /// What must hold when it runs.
 const RUNS: &str = r#"
 use std::collections::BTreeSet;
 
+use temper_kernel::caller::{Arrival, CallerDoor, NodeClaims, Verifying};
+use temper_kernel::commit::PlatformPosition;
 use temper_kernel::keys::{KeyId, TenantKey};
-use temper_kernel::platform::CLUSTER_LOG;
+use temper_kernel::platform::{
+    CLUSTER_LOG, Name, PlatformRefusal, PlatformReply, TenantId, Value, field, tenant_value,
+};
+use temper_kernel::seal::KeyMaterial;
 use temper_kernel::scope::{
     ActorId, ActorScope, AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap, TenantScope, mint_running,
 };
@@ -2287,6 +2468,111 @@ fn the_map_keeps_scopes_apart(say: &mut dyn FnMut(String)) {
     }
 }
 
+/// Unpadded base64url, as a credential's pieces are written.
+fn base64url(bytes: &[u8]) -> String {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut text = String::new();
+    for chunk in bytes.chunks(3) {
+        let held = chunk.iter().fold(0_u32, |held, byte| (held << 8) | u32::from(*byte)) << (8 * (3 - chunk.len()));
+        for at in 0..=chunk.len() {
+            text.push(char::from(LETTERS[((held >> (18 - 6 * at)) & 63) as usize]));
+        }
+    }
+    text
+}
+
+/// A platform reply's bytes, as a platform log writes them, or why they could not be written: bytes that don't read
+/// back as the reply they were written from would let a case pass on what no log can say, without trying its conjunct.
+fn reply_of(reply: PlatformReply) -> Result<Vec<u8>, String> {
+    let bytes = reply.to_bytes().map_err(|why| format!("a platform reply does not encode: {why:?}"))?;
+    match PlatformReply::from_bytes(&bytes) {
+        Ok(read) if read == reply => Ok(bytes),
+        Ok(read) => Err(format!("a platform reply reads back as another: {reply:?} as {read:?}")),
+        Err(why) => Err(format!("a platform reply does not read back: {why:?}")),
+    }
+}
+
+fn read_at(log: &str) -> Vec<PlatformPosition> {
+    vec![PlatformPosition { log: log.to_string(), position: 3 }]
+}
+
+/// A fact's fields by name, or the name that is no name.
+fn fact_of(fields: &[(&str, Value)]) -> Result<std::collections::BTreeMap<Name, Value>, String> {
+    let named = |(name, value): &(&str, Value)| -> Result<(Name, Value), String> {
+        Ok((Name::parse(name).map_err(|_| format!("{name} is no name"))?, value.clone()))
+    };
+    fields.iter().map(named).collect()
+}
+
+/// What a node keeps of the cluster log's claims of pairs (`NodeClaims`, the one value under the cluster's scope) is
+/// that log's found claim of a tenant, read at that log, and nothing else: a refusal, the platform issuer's keys, a
+/// claim read at another log, a tenant log's binding, and the cluster's own claim heard as the answer to a tenant log's
+/// ask are each asked again. Through the door's own asks, as a node's shell hands them over. What can't be built to try
+/// says so, and is no pass.
+fn only_found_claims_are_kept(say: &mut dyn FnMut(String)) {
+    if let Err(why) = found_claims_tried(say) {
+        say(format!("what a node keeps of the cluster log's claims can't be tried: {why}"));
+    }
+}
+
+fn found_claims_tried(say: &mut dyn FnMut(String)) -> Result<(), String> {
+    let door = CallerDoor::new(KeyMaterial::from_bytes([7; 32]));
+    let header = base64url(b"{\"alg\":\"ES256\",\"kid\":\"k\"}");
+    let claims = base64url(b"{\"iss\":\"https://issuer.example\",\"aud\":\"records\",\"sub\":\"person-1\",\"exp\":4102444800}");
+    let credential = format!("Bearer {header}.{claims}.{}", base64url(&[1; 64]));
+    let arrival = Arrival {
+        headers: vec![("authorization".to_string(), credential)],
+        ..Arrival::default()
+    };
+    let Verifying::Ask(first) = door.begin(&arrival, 0) else {
+        return Err("the door asks the cluster's log nothing of a credential".to_string());
+    };
+    let tenant_log = "t00000000000000000000000000000007-platform";
+    let claim = [
+        (field::TENANT, tenant_value(TenantId::new(7))),
+        (field::LOG, Value::Text(tenant_log.to_string().into())),
+    ];
+    let found = |log: &str, fields: &[(&str, Value)]| {
+        reply_of(PlatformReply::Found { read: read_at(log), fact: fact_of(fields)? })
+    };
+    let refused = reply_of(PlatformReply::Refused { reason: PlatformRefusal::NoSuch, read: read_at(CLUSTER_LOG) })?;
+    let platform_keys = [
+        (field::ISSUER, Value::Text("https://issuer.example".to_string().into())),
+        (field::KEYS, Value::List(Vec::new())),
+    ];
+    let not_kept = [
+        ("a refusal of the pair", refused),
+        ("the platform issuer's keys", found(CLUSTER_LOG, &platform_keys)?),
+        ("a tenant's claim read at another log than the cluster's", found(tenant_log, &claim)?),
+    ];
+    for (what, reply) in not_kept {
+        let mut kept = NodeClaims::default();
+        kept.heard(&first, &reply);
+        if kept.reply_to(&first).is_some() {
+            say(format!("a node keeps {what} as the cluster log's claim of a pair, and answers the door from it"));
+        }
+    }
+    let claimed = found(CLUSTER_LOG, &claim)?;
+    let mut kept = NodeClaims::default();
+    kept.heard(&first, &claimed);
+    if kept.reply_to(&first) != Some(claimed.clone()) {
+        say("a node does not keep the cluster log's found claim of a tenant's pair, read at that log".to_string());
+    }
+    let Verifying::Ask(binding) = door.heard(first, Some(claimed.as_slice())) else {
+        return Err("the door asks the tenant's log nothing after the cluster's claim".to_string());
+    };
+    // A binding as the tenant's log answers it, and the cluster's own claim heard as if it were the answer: what a
+    // `may_be_kept` taking the tenant's ask would keep, which `keeps`'s other conjuncts let by.
+    let bound = found(tenant_log, &[(field::KEYS, Value::List(Vec::new()))])?;
+    for reply in [bound, claimed] {
+        kept.heard(&binding, &reply);
+    }
+    if kept.reply_to(&binding).is_some() {
+        say("a node answers the door's ask of a tenant's log from what it kept".to_string());
+    }
+    Ok(())
+}
+
 fn main() {
     let mut failed = false;
     let mut say = |line: String| {
@@ -2299,6 +2585,7 @@ fn main() {
     actor_ids_stay_one_segment(&mut say);
     key_ids_sit_under_their_scope(&mut say);
     the_map_keeps_scopes_apart(&mut say);
+    only_found_claims_are_kept(&mut say);
     std::process::exit(i32::from(failed));
 }
 "#;

@@ -46,6 +46,7 @@ use temper_ir::limits::{Count, DepthLeft, Milliseconds, RECURSION, STATUS_WAIT_H
 use temper_ir::values::{Name, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{serving_verdict, verdicts_among};
+use temper_kernel::caller::{NodeClaims, VerifyingAsk};
 use temper_kernel::commit::MoveReply;
 use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::keys::{KeyTable, RootKey};
@@ -524,6 +525,9 @@ struct Shell {
     node_number: u64,
     boot: u64,
     requests: AtomicU64,
+    /// What this life of the node keeps of the cluster log's claims of pairs, for the door's first ask: this process's,
+    /// so it goes when the process does.
+    claims: Mutex<NodeClaims>,
 }
 
 impl Shell {
@@ -735,6 +739,15 @@ impl ShellsNode for Shell {
     }
     fn heard_a_move(&self, actor: &str, ended: CallEnded<'_>) {
         tell_a_moves_end(actor, ended);
+    }
+    /// A lock some other thread's panic poisoned keeps nothing: the door's ask is asked again.
+    fn kept(&self, asked: &VerifyingAsk) -> Option<Vec<u8>> {
+        self.claims.lock().ok()?.reply_to(asked)
+    }
+    fn heard_of_the_door(&self, asked: &VerifyingAsk, reply: &[u8]) {
+        if let Ok(mut claims) = self.claims.lock() {
+            claims.heard(asked, reply);
+        }
     }
 }
 
@@ -1044,6 +1057,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         node_number,
         boot,
         requests: AtomicU64::new(0),
+        claims: Mutex::new(NodeClaims::default()),
     };
     // What the program below reads of the node and of each app's following, its own handles on the same, so the shell
     // goes to the listener now.

@@ -23,8 +23,8 @@ use temper_ir::limits::{DepthLeft, Milliseconds, RECURSION};
 use temper_ir::schema::{InputSchema, InputSource, ServerSource};
 use temper_ir::sorted::SortedMap;
 use temper_ir::values::{ERASED_VALUE, Name, Type};
-use temper_step::interpret::connective_parts;
 use temper_step::interpret::reads_and_writes::follow_on_exprs;
+use temper_step::interpret::{connective_parts, on_record};
 
 use crate::obligation::{aggregate_form, counts_records};
 
@@ -496,7 +496,7 @@ fn rule_expressions(rule: &Rule) -> Vec<&Expr> {
         RuleForm::SingleRecord { holds, .. } | RuleForm::CrossRecord { holds } | RuleForm::Step { holds, .. } => {
             found.push(holds);
         }
-        RuleForm::Liveness { when, leads_to } => {
+        RuleForm::Liveness { when, leads_to } | RuleForm::RecordLiveness { when, leads_to, .. } => {
             found.push(when);
             found.push(leads_to);
         }
@@ -536,7 +536,7 @@ impl<'a> FormatText<'a> {
             match effect {
                 Effect::Set { on, field, value } => {
                     if self.holds_text(Some((&action.record, &action.name)), value) {
-                        self.fields.insert((target_record(action, on), field));
+                        self.fields.insert((on_record(action, on), field));
                     }
                 }
                 Effect::Spawn { record, fields, .. } => {
@@ -554,7 +554,7 @@ impl<'a> FormatText<'a> {
                     action: target,
                     on,
                     input,
-                } => Some(((target_record(action, on), target), input)),
+                } => Some(((on_record(action, on), target), input)),
                 FollowOn::Message {
                     record, action, input, ..
                 }
@@ -611,13 +611,6 @@ impl<'a> FormatText<'a> {
             pending.extend(current.parts());
         }
         false
-    }
-}
-
-fn target_record<'a>(action: &'a Action, on: &'a Target) -> &'a Name {
-    match on {
-        Target::This => &action.record,
-        Target::Child { record, .. } => record,
     }
 }
 
@@ -1223,7 +1216,7 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
             on,
             input,
         } => {
-            let on = target_record(action, on);
+            let on = on_record(action, on);
             action_in_actor(app, kind, &action.name, (&action.record, on), target)?;
             refuse_if(
                 !app.same_group(&action.record, on),
@@ -1467,7 +1460,7 @@ fn check_rules(app: &App) -> Result<(), LoaderRefusal> {
             ..Site::new(app, kind, &rule.name)
         };
         let site = match &rule.form {
-            RuleForm::SingleRecord { record, .. } => {
+            RuleForm::SingleRecord { record, .. } | RuleForm::RecordLiveness { record, .. } => {
                 must_declare(app.record(record).is_some(), kind, &rule.name, record)?;
                 Site {
                     this: Some(record),
@@ -1492,7 +1485,8 @@ fn check_rules(app: &App) -> Result<(), LoaderRefusal> {
             }
         };
         refuse_if(
-            !rule.leads_to_outline.is_empty() && !matches!(rule.form, RuleForm::Liveness { .. }),
+            !rule.leads_to_outline.is_empty()
+                && !matches!(rule.form, RuleForm::Liveness { .. } | RuleForm::RecordLiveness { .. }),
             kind,
             &rule.name,
             Problem::OutlineOutsideLiveness,

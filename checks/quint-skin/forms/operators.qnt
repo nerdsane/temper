@@ -313,6 +313,19 @@ module operators {
     [every(sums_record::sums_record_rows, s => s.iadd_call >= 0)],
     "A worked sum stays worked, through its own sums.",
   )
+  val worked_each_stays: bool = each_leads_to(
+    sums_record::sums_record_rows,
+    s => s.status == sums_record::Worked,
+    s => s.status == sums_record::Worked,
+    "Each worked sum stays worked.",
+  )
+  val worked_each_stays_by: bool = each_leads_to_by(
+    sums_record::sums_record_rows,
+    s => s.status == sums_record::Worked,
+    s => s.status == sums_record::Worked,
+    s => [s.iadd_call >= 0],
+    "Each worked sum stays worked, through its own sums.",
+  )
   val nobody_unknown_works: bool = policy_rule(CallerAnonymous, MovesOf({ record: "Sums", moves: ["work_out"] }), Forbid, "Nobody unknown works a sum out.")
   // temper:generated begin
   var now: Time
