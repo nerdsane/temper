@@ -427,7 +427,10 @@ fn the_sender(table: &TransitionTable, notes: &ActorRecords, answered: &mut BTre
         == Err(Refusal::EffectCannotApply {
             effect: name("noted"),
         });
-    let delivered = the_sender_delivered(table);
+    let (delivered, handed) = match the_sender_delivered(table) {
+        Ok((left, handed)) => (Ok(left), handed),
+        Err(why) => (Err(why), Vec::new()),
+    };
     // The kernel's own delivery: the note's commit leaves the make, the note's wake-up sends its copy, and the entry's
     // machine receives it. The entry's answer goes to the record whose commit sent it, by its type and id.
     let delivered_by_hand = Ok(vec![Planned::Message {
@@ -439,6 +442,16 @@ fn the_sender(table: &TransitionTable, notes: &ActorRecords, answered: &mut BTre
     if delivered != delivered_by_hand {
         broken.push(format!(
             "sender: through the kernel's delivery the entry's commit left {delivered:?}, and by hand it answers the sending record, {delivered_by_hand:?}"
+        ));
+        return;
+    }
+    // The step answers a sender by the message's own type (`id_as`), so only what the machine was handed says whether
+    // the kernel named the sender by its type as well as its id.
+    let the_note = Value::Id { record: name("Note"), id: OpaqueId::new("n7".to_string()) };
+    if handed != [Some(the_note.clone())] {
+        broken.push(format!(
+            "sender: the entry's machine was handed {handed:?} as the sender of the move the message caused, where the \
+             record whose commit sent it is {the_note:?}, by its type and its id"
         ));
         return;
     }
@@ -457,13 +470,18 @@ fn the_sender(table: &TransitionTable, notes: &ActorRecords, answered: &mut BTre
 /// a kernel that named the receiver's type, or the receiver, as the sender is seen here. S-VERIFY-05's watch hears the
 /// entry's machine, as the simulator's does, so a watch that can't read a move a message caused as it was decided is seen
 /// here too.
-fn the_sender_delivered(table: &TransitionTable) -> Result<Vec<Planned<Value>>, String> {
+fn the_sender_delivered(table: &TransitionTable) -> Result<(Vec<Planned<Value>>, Vec<Option<Value>>), String> {
     let serving = Serving {
         bundle: "sender".to_string(),
         control_position: 0,
     };
     let heard = Arc::new(Mutex::new(Vec::new()));
-    let watch = BothReadings { as_written: table.clone(), heard: Arc::clone(&heard) };
+    let senders = Arc::new(Mutex::new(Vec::new()));
+    let watch = BothReadings {
+        as_written: table.clone(),
+        heard: Arc::clone(&heard),
+        senders: Arc::clone(&senders),
+    };
     let entry = under_the_door(table.clone(), serving.clone()).heard_by(Box::new(watch));
     let (mut entry, mut note) = (entry, under_the_door(table.clone(), serving.clone()));
     let principal = Principal::verified(CallerKind::Person, OpaqueId::new("someone".to_string()), None);
@@ -521,6 +539,7 @@ fn the_sender_delivered(table: &TransitionTable) -> Result<Vec<Planned<Value>>, 
     let mut entries = Rows::default();
     entry.handle(copy, &mut entries).map_err(|why| why.0)?;
     let logged = entries.commit_at(0).map_err(|why| why.0)?;
+    let handed = senders.lock().map_err(|_| "the watch's senders were poisoned".to_string())?.clone();
     let compared = heard.lock().map_err(|_| "the watch's tally was poisoned".to_string())?.clone();
     if compared.is_empty() || compared.iter().any(Result::is_err) {
         return Err(format!(
@@ -529,7 +548,7 @@ fn the_sender_delivered(table: &TransitionTable) -> Result<Vec<Planned<Value>>, 
         ));
     }
     match logged.refused {
-        None if logged.cause == CommitCause::Move(Cause::Message) => Ok(logged.follow_ons),
+        None if logged.cause == CommitCause::Move(Cause::Message) => Ok((logged.follow_ons, handed)),
         None => Err(format!("the entry's commit came of {:?}", logged.cause)),
         Some(reason) => Err(format!("the entry's move was refused: {reason:?}")),
     }
@@ -541,6 +560,8 @@ fn the_sender_delivered(table: &TransitionTable) -> Result<Vec<Planned<Value>>, 
 struct BothReadings {
     as_written: TransitionTable,
     heard: Arc<Mutex<Vec<Result<(), Disagreement>>>>,
+    /// The sender each move it heard was handed, as the kernel's delivery wrote it in the copy.
+    senders: Arc<Mutex<Vec<Option<Value>>>>,
 }
 
 impl MoveWatch for BothReadings {
@@ -551,6 +572,9 @@ impl MoveWatch for BothReadings {
         };
         if let Ok(mut heard) = self.heard.lock() {
             heard.push(compared);
+        }
+        if let Ok(mut senders) = self.senders.lock() {
+            senders.push(sender.cloned());
         }
     }
 }

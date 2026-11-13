@@ -1,4 +1,5 @@
 check: partition_holds_through_a_restart
+line: NetCarry(101) crossed a partition
 why: A wake goes to a node straight across a partition.
 
 diff --git a/crates/temper-sim/src/sustained.rs b/crates/temper-sim/src/sustained.rs

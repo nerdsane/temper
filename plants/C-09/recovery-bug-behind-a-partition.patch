@@ -1,4 +1,5 @@
 check: partition_holds_through_a_restart
+line: trace check: G-LOAD is broken
 why: The canary: a restarted holder takes a listing that failed early in its life for an empty history. It shows only if a partition holds through the restart, so answered writes go missing only while faults stay on through recovery.
 
 diff --git a/vendor/temperd/crates/storage/src/core.rs b/vendor/temperd/crates/storage/src/core.rs
