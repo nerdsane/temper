@@ -117,7 +117,7 @@ pub enum Stopped {
 
 /// How many writes a look judged, and how many it could not.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Judged {
+pub struct DoorCounts {
     pub writes: u64,
     pub unjudged: u64,
 }
@@ -138,17 +138,17 @@ pub fn door_holds<'a>(
         impl Fn(&str, u64) -> Option<(MoveRequest, BTreeSet<String>)>,
     ),
     (judged_at, stood): (&mut BTreeMap<u64, CommitRecord>, &mut Stood),
-) -> Result<Judged, Stopped> {
+) -> Result<DoorCounts, Stopped> {
     let RunningScope::Actor(actor) =
         mint_running(served.actor).map_err(|why| Stopped::Broke(format!("{}: {why:?}", served.actor)))?
     else {
         // A tenant's platform log runs no app's door.
-        return Ok(Judged::default());
+        return Ok(DoorCounts::default());
     };
     let serving_in = actor.app();
     // The door of each bundle the log's commits ran under, made once.
     let mut doors: BTreeMap<String, Door> = BTreeMap::new();
-    let mut judged = Judged::default();
+    let mut judged = DoorCounts::default();
     for commit in served.log {
         let mut judge = None;
         let seen_before = judged_at.get(&commit.position) == Some(commit);
@@ -252,9 +252,8 @@ pub struct DoorHolds {
     walked: RefCell<BTreeMap<(u64, String), Walked>>,
     /// Each node's log of an app's control actor, as last decoded.
     controls: RefCell<BTreeMap<(u64, String), Decoded>>,
-    /// How many writes the looks so far judged, and how many they could not, each counted on each node that serves it:
-    /// the sums of what `door_holds` said.
-    counts: Cell<(u64, u64)>,
+    /// How many writes the looks so far judged, and how many they could not, each counted on each node that serves it.
+    counts: Cell<DoorCounts>,
 }
 
 impl Invariant for DoorHolds {
@@ -283,12 +282,12 @@ impl Invariant for DoorHolds {
         }
     }
     fn judged(&self) -> Vec<(&'static str, u64)> {
-        vec![("writes asked of the door", self.counts.get().0)]
+        vec![("writes asked of the door", self.counts.get().writes)]
     }
     fn counted(&self) -> Option<String> {
         Some(format!(
             "{} writes not judged, since no request of the client's caused them or its record doesn't hold that request",
-            self.counts.get().1
+            self.counts.get().unjudged
         ))
     }
 }
@@ -411,11 +410,11 @@ impl DoorHolds {
             };
             match door_holds(served, (app_of, sent_as), (at, &mut stood)) {
                 Ok(found) => {
-                    let (writes, unjudged) = self.counts.get();
-                    self.counts.set((
-                        writes.saturating_add(found.writes),
-                        unjudged.saturating_add(found.unjudged),
-                    ));
+                    let so_far = self.counts.get();
+                    self.counts.set(DoorCounts {
+                        writes: so_far.writes.saturating_add(found.writes),
+                        unjudged: so_far.unjudged.saturating_add(found.unjudged),
+                    });
                 }
                 // A walk that stopped came to no end: the next walks this log from its first row.
                 Err(Stopped::Broke(why)) => {
