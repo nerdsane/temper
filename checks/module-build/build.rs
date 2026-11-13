@@ -17,7 +17,7 @@ use temper_admission::modules::{BUILT_IN_MODULES, build_file, built_module_path,
 use temper_admission::opaque_core::{CoreHome, asked_in};
 use temper_admission::opaque_std::{Home, every_one};
 use temper_check::checker::basis::TRUSTED_BASE;
-use temper_check::gate::{ModuleSteps, ModuleTools, PARSE, bundle_of_files, verdict_on, verdict_with_modules};
+use temper_check::gate::{ModuleStepFailed, ModuleSteps, ModuleTools, PARSE, bundle_of_files, verdict_on, verdict_with_modules};
 use temper_check::loader::{BundleFile, LoadRefusal, load};
 use temper_check::loader_checks::Ceilings;
 use temper_ir::hash::sha256;
@@ -509,7 +509,7 @@ fn stand_ins_as_verus_declares(broken: &mut Vec<String>) {
     ];
     for (what, said, why) in refused {
         match asked_in(said) {
-            Err(said) if said.contains(why) => {}
+            Err(ModuleStepFailed::Refused { said, .. }) if said.contains(why) => {}
             other => broken.push(format!("{what} should be given no stand-in, saying {why:?}, and came to {other:?}")),
         }
     }

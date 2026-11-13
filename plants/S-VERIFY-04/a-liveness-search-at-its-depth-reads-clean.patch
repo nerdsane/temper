@@ -1,4 +1,5 @@
 check: 48-explorer-search
+line: FAILED: started_gets_done: a liveness search stopped at depth 1 says it hit its bound
 why: S-VERIFY-04: a liveness search stopped by its depth says nothing new was left, where it hit its bound, so a verdict claims a search it did not finish.
 
 diff --git a/crates/temper-check/src/explorer/liveness.rs b/crates/temper-check/src/explorer/liveness.rs

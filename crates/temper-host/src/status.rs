@@ -5,7 +5,7 @@ use temper_ir::built_from;
 use temper_kernel::commit::Serving;
 use temper_kernel::control::ControlReply;
 use temper_kernel::start::{Holding, StartEnded, StoreSaid};
-use temper_kernel::status::{AppServed, KernelCommit, Placed};
+use temper_kernel::status::{ActorReport, AppServed, Durability, KernelCommit, NodeReport, Placed};
 use temper_kernel::{NodeRow, Row};
 
 use crate::pointers::BoardApp;
@@ -70,6 +70,27 @@ pub fn served_on_board(board: &[Row]) -> Vec<AppServed> {
             })
         })
         .collect()
+}
+
+/// What a node says of itself to a status that reads these apps (S-CLUSTER-07), as its shell answers one: each actor of
+/// theirs it reports, and each app its board says it serves, under the kernel commit it runs. It knows only itself, as
+/// the node transport carries no status between nodes, and no operator says yet whether its bucket outlives a machine,
+/// so it says it sits on one (docs/NOT-WIRED.md).
+#[must_use]
+pub fn node_report(
+    node: u64,
+    commit: KernelCommit,
+    actors: impl IntoIterator<Item = ActorReport>,
+    (apps, board): (&[String], &[Row]),
+) -> NodeReport {
+    let of_an_app = |one: &ActorReport| apps.iter().any(|prefix| one.actor.starts_with(prefix.as_str()));
+    NodeReport {
+        node,
+        commit,
+        durability: Durability::OnOneMachine,
+        actors: actors.into_iter().filter(of_an_app).collect(),
+        apps: served_on_board(board),
+    }
 }
 
 /// How one start ended, as the runtime tells a node's program: what its hook said, or a failure the store reports as its

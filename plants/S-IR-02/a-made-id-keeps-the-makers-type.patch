@@ -1,4 +1,5 @@
 check: 49-quint-forms
+line: quint-forms: own_id: the first move planned
 why: S-IR-02: the step plans a make to the maker's own id as it is, still of the maker's type, instead of that id retagged to the type it makes, so the make goes to the sending record's own type and not the record it was asked to make.
 by: plantwriter
 

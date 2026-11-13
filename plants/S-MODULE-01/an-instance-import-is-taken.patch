@@ -1,4 +1,5 @@
 check: 49-module-imports
+line: a clock, of a pure module: admission took a module that imports wasi:clocks/wall-clock@0.2.0
 why: S-MODULE-01: admission's reading of a component takes an import of an instance, so a module that imports WASI's clock, its randomness or its files, the host's own functions, is read as taking nothing it may not, and is loaded.
 
 diff --git a/crates/temper-module-engine/src/lib.rs b/crates/temper-module-engine/src/lib.rs

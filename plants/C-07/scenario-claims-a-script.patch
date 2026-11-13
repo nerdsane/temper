@@ -1,4 +1,5 @@
 check: 50-ledger
+line: 10-build: a scenario's route is dst; any other route is a script in checks/
 why: a file under scenarios/ claims a script as its check, and a route that needs no red.
 
 diff --git a/scenarios/note.rs b/scenarios/note.rs

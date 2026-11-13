@@ -43,7 +43,7 @@ pub fn artefacts_named(
     lines: &[String],
     read_file: impl Fn(&str) -> Option<Vec<u8>>,
 ) -> Result<Vec<NamedBytes>, ModuleLineMalformed> {
-    let mut artefacts = Vec::with_capacity(lines.len());
+    let mut artefacts = Vec::new();
     for line in lines {
         let named = line.split_once(' ').and_then(|(module, hash)| {
             let module = Name::parse(module).ok()?;

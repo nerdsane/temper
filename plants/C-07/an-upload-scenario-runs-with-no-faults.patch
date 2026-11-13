@@ -1,4 +1,5 @@
 check: 60-no-phase-without-faults
+line: a phase with no faults and no row in checks/dst-guards/fault-free.txt: scenarios/sim/foundation/corrupted_upload_never_lands.rs run no-faults
 why: C-07: a scenario route dst runs with no faults at all and no row says why, an integration test passed off as DST.
 
 diff --git a/scenarios/sim/foundation/corrupted_upload_never_lands.rs b/scenarios/sim/foundation/corrupted_upload_never_lands.rs
