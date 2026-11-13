@@ -220,17 +220,7 @@ impl Judged {
     }
 
     fn admitted_with_nothing_to_ask() -> Self {
-        Judged {
-            refused_at: None,
-            rules: Vec::new(),
-            bounds: Vec::new(),
-            steps_not_run: [VACUITY].map(ToString::to_string).to_vec(),
-            admitted: None,
-            review: ModuleReviews::default(),
-            modules: Vec::new(),
-            trusted: Vec::new(),
-            compared_with: None,
-        }
+        Self::past_the_rules(Vec::new(), Vec::new())
     }
 
     pub fn past_the_rules(rules: Vec<RuleVerdict>, bounds: Vec<String>) -> Self {
