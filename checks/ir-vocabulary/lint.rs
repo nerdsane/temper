@@ -174,7 +174,13 @@ const CLOSED_ENUMS: [(&str, &[&str]); 24] = [
             "WhenHolds",
         ],
     ),
-    ("RuleForm", &["SingleRecord", "CrossRecord", "Liveness", "Step", "Policy"]),
+    (
+        "RuleForm",
+        // S-IR-04's liveness rule is either over the tables (Liveness) or over each record of one type, read as This
+        // (RecordLiveness): both are the one kind SPEC names, liveness, and the second reads one actor (the lead, 12
+        // November: phase 1 of the liveness scoping is no SPEC change).
+        &["SingleRecord", "CrossRecord", "Liveness", "RecordLiveness", "Step", "Policy"],
+    ),
     ("AggregateForm", &["CountOfRecords", "CountWhere", "SumOfField"]),
     ("TimerWhen", &["Wait", "Cron", "WhileIn"]),
     ("Door", &["Route", "KeyHandle", "Destination", "Mark"]),
@@ -237,7 +243,7 @@ const NO_CATCH_ALL: [&str; 19] = [
 
 /// Each operator and form the library lists, and the one thing it lowers to. A word with no `::` is what
 /// the skin reads whole, with no operator of the IR's own: a value it computes as it lowers, or a form.
-const LIBRARY_OPERATORS: [(&str, &str); 95] = [
+const LIBRARY_OPERATORS: [(&str, &str); 97] = [
     ("and", "ManyOp::And"),
     ("or", "ManyOp::Or"),
     ("not", "UnaryOp::Not"),
@@ -333,6 +339,8 @@ const LIBRARY_OPERATORS: [(&str, &str); 95] = [
     ("step_rule", "a rule"),
     ("leads_to", "a rule"),
     ("leads_to_by", "a rule"),
+    ("each_leads_to", "a rule"),
+    ("each_leads_to_by", "a rule"),
     ("policy_rule", "a rule"),
 ];
 /// The closed enums whose every variant is an operator the library lists.

@@ -72,14 +72,18 @@ pub struct RuleReads {
 impl RuleReads {
     pub fn of(rule: &Rule) -> Self {
         let this = match &rule.form {
-            RuleForm::SingleRecord { record, .. } | RuleForm::Step { record, .. } => Some(record),
+            RuleForm::SingleRecord { record, .. }
+            | RuleForm::Step { record, .. }
+            | RuleForm::RecordLiveness { record, .. } => Some(record),
             RuleForm::CrossRecord { .. } | RuleForm::Liveness { .. } | RuleForm::Policy { .. } => None,
         };
         let mut held: Vec<&Expr> = match &rule.form {
             RuleForm::SingleRecord { holds, .. } | RuleForm::CrossRecord { holds } | RuleForm::Step { holds, .. } => {
                 Vec::from([holds])
             }
-            RuleForm::Liveness { when, leads_to } => Vec::from([when, leads_to]),
+            RuleForm::Liveness { when, leads_to } | RuleForm::RecordLiveness { when, leads_to, .. } => {
+                Vec::from([when, leads_to])
+            }
             RuleForm::Policy { .. } => Vec::new(),
         };
         held.extend(rule.helper_facts.iter().map(|fact| &fact.holds));

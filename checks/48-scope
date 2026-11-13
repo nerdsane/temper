@@ -94,7 +94,8 @@ exit 0
 //! names give distinct scopes, one scope's prefix never starts another's, what is not a name the kernel
 //! wrote is refused, an actor id stays one segment, a `ScopedMap` keeps each scope's entry apart, and what a node
 //! keeps of the cluster's claims, through the door's own asks, is that log's found claim of a tenant read at that log:
-//! never a refusal, the platform issuer's keys, a claim read at another log or a tenant log's binding.
+//! never a refusal, the platform issuer's keys, a claim read at another log, a tenant log's binding, or the cluster's
+//! claim heard as the answer to a tenant log's ask.
 //!
 //! What this can't see, which S-TENANT-07's run with two tenants has to catch:
 //! - A map or a struct holding one that a long-lived task owns outright, in a local variable and behind no
@@ -2480,24 +2481,41 @@ fn base64url(bytes: &[u8]) -> String {
     text
 }
 
-/// A platform reply's bytes, as a platform log writes them.
-fn reply_of(reply: PlatformReply) -> Vec<u8> {
-    reply.to_bytes().unwrap_or_default()
+/// A platform reply's bytes, as a platform log writes them, or why they could not be written: bytes that don't read
+/// back as the reply they were written from would let a case pass on what no log can say, without trying its conjunct.
+fn reply_of(reply: PlatformReply) -> Result<Vec<u8>, String> {
+    let bytes = reply.to_bytes().map_err(|why| format!("a platform reply does not encode: {why:?}"))?;
+    match PlatformReply::from_bytes(&bytes) {
+        Ok(read) if read == reply => Ok(bytes),
+        Ok(read) => Err(format!("a platform reply reads back as another: {reply:?} as {read:?}")),
+        Err(why) => Err(format!("a platform reply does not read back: {why:?}")),
+    }
 }
 
 fn read_at(log: &str) -> Vec<PlatformPosition> {
     vec![PlatformPosition { log: log.to_string(), position: 3 }]
 }
 
-fn fact_of(fields: &[(&str, Value)]) -> std::collections::BTreeMap<Name, Value> {
-    fields.iter().filter_map(|(name, value)| Some((Name::parse(name).ok()?, value.clone()))).collect()
+/// A fact's fields by name, or the name that is no name.
+fn fact_of(fields: &[(&str, Value)]) -> Result<std::collections::BTreeMap<Name, Value>, String> {
+    let named = |(name, value): &(&str, Value)| -> Result<(Name, Value), String> {
+        Ok((Name::parse(name).map_err(|_| format!("{name} is no name"))?, value.clone()))
+    };
+    fields.iter().map(named).collect()
 }
 
 /// What a node keeps of the cluster log's claims of pairs (`NodeClaims`, the one value under the cluster's scope) is
 /// that log's found claim of a tenant, read at that log, and nothing else: a refusal, the platform issuer's keys, a
-/// claim read at another log and a tenant log's binding are each asked again. Through the door's own asks, as a node's
-/// shell hands them over.
+/// claim read at another log, a tenant log's binding, and the cluster's own claim heard as the answer to a tenant log's
+/// ask are each asked again. Through the door's own asks, as a node's shell hands them over. What can't be built to try
+/// says so, and is no pass.
 fn only_found_claims_are_kept(say: &mut dyn FnMut(String)) {
+    if let Err(why) = found_claims_tried(say) {
+        say(format!("what a node keeps of the cluster log's claims can't be tried: {why}"));
+    }
+}
+
+fn found_claims_tried(say: &mut dyn FnMut(String)) -> Result<(), String> {
     let door = CallerDoor::new(KeyMaterial::from_bytes([7; 32]));
     let header = base64url(b"{\"alg\":\"ES256\",\"kid\":\"k\"}");
     let claims = base64url(b"{\"iss\":\"https://issuer.example\",\"aud\":\"records\",\"sub\":\"person-1\",\"exp\":4102444800}");
@@ -2507,8 +2525,7 @@ fn only_found_claims_are_kept(say: &mut dyn FnMut(String)) {
         ..Arrival::default()
     };
     let Verifying::Ask(first) = door.begin(&arrival, 0) else {
-        say("the door asks the cluster's log nothing of a credential, so what a node keeps can't be tried".to_string());
-        return;
+        return Err("the door asks the cluster's log nothing of a credential".to_string());
     };
     let tenant_log = "t00000000000000000000000000000007-platform";
     let claim = [
@@ -2516,17 +2533,17 @@ fn only_found_claims_are_kept(say: &mut dyn FnMut(String)) {
         (field::LOG, Value::Text(tenant_log.to_string().into())),
     ];
     let found = |log: &str, fields: &[(&str, Value)]| {
-        reply_of(PlatformReply::Found { read: read_at(log), fact: fact_of(fields) })
+        reply_of(PlatformReply::Found { read: read_at(log), fact: fact_of(fields)? })
     };
-    let refused = reply_of(PlatformReply::Refused { reason: PlatformRefusal::NoSuch, read: read_at(CLUSTER_LOG) });
+    let refused = reply_of(PlatformReply::Refused { reason: PlatformRefusal::NoSuch, read: read_at(CLUSTER_LOG) })?;
     let platform_keys = [
         (field::ISSUER, Value::Text("https://issuer.example".to_string().into())),
         (field::KEYS, Value::List(Vec::new())),
     ];
     let not_kept = [
         ("a refusal of the pair", refused),
-        ("the platform issuer's keys", found(CLUSTER_LOG, &platform_keys)),
-        ("a tenant's claim read at another log than the cluster's", found(tenant_log, &claim)),
+        ("the platform issuer's keys", found(CLUSTER_LOG, &platform_keys)?),
+        ("a tenant's claim read at another log than the cluster's", found(tenant_log, &claim)?),
     ];
     for (what, reply) in not_kept {
         let mut kept = NodeClaims::default();
@@ -2535,21 +2552,25 @@ fn only_found_claims_are_kept(say: &mut dyn FnMut(String)) {
             say(format!("a node keeps {what} as the cluster log's claim of a pair, and answers the door from it"));
         }
     }
-    let claimed = found(CLUSTER_LOG, &claim);
+    let claimed = found(CLUSTER_LOG, &claim)?;
     let mut kept = NodeClaims::default();
     kept.heard(&first, &claimed);
     if kept.reply_to(&first) != Some(claimed.clone()) {
         say("a node does not keep the cluster log's found claim of a tenant's pair, read at that log".to_string());
     }
     let Verifying::Ask(binding) = door.heard(first, Some(claimed.as_slice())) else {
-        say("the door asks the tenant's log nothing after the cluster's claim, so a binding can't be tried".to_string());
-        return;
+        return Err("the door asks the tenant's log nothing after the cluster's claim".to_string());
     };
-    let bound = found(tenant_log, &[(field::KEYS, Value::List(Vec::new()))]);
-    kept.heard(&binding, &bound);
+    // A binding as the tenant's log answers it, and the cluster's own claim heard as if it were the answer: what a
+    // `may_be_kept` taking the tenant's ask would keep, which `keeps`'s other conjuncts let by.
+    let bound = found(tenant_log, &[(field::KEYS, Value::List(Vec::new()))])?;
+    for reply in [bound, claimed] {
+        kept.heard(&binding, &reply);
+    }
     if kept.reply_to(&binding).is_some() {
         say("a node answers the door's ask of a tenant's log from what it kept".to_string());
     }
+    Ok(())
 }
 
 fn main() {
