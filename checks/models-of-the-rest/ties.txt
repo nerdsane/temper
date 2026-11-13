@@ -2,29 +2,3 @@
 # The check fails if a rule here is no rule of its model, or a scenario here is no scenario, so a tie can't go stale without
 # failing. It reads a name, and says nothing of what the scenario does: docs/MODELS.md says what it does and doesn't tie. A rule
 # with no row has no scenario on main yet, and each model's README says what should bring one.
-board | only_an_admitted_bundle_deploys | a_refused_admission_moves_no_pointer
-board | a_deploy_commits_only_from_its_parent | a_deploy_on_an_old_base_is_a_conflict
-board | a_start_with_no_end_ends_unknown | a_start_with_no_end_ends_unknown
-board | open_work_is_read_after_the_row_moves | a_handler_between_a_turn_and_its_row_is_in_the_drain
-board | the_answer_waits_for_the_drain | a_deploy_answers_after_moves_already_sent
-board | the_answer_waits_for_the_older_life | a_deploy_survives_a_restart
-board | an_answer_reads_the_barrier_row | a_deploy_answers_after_moves_already_sent
-board | a_start_waits_for_the_nodes_first_read | a_deploy_survives_a_restart
-policy-first | a_repeat_comes_before_if_match | a_repeat_comes_before_if_match_and_a_pin
-policy-first | one_decision_waits_per_caller | an_ask_files_one_decision
-policy-first | an_engine_error_never_permits | erroring_statement_is_never_skipped
-policy-first | a_statement_of_nothing_holds_nothing | no_person_is_a_value_every_statement_reads
-stream | a_page_stops_at_its_decision | a_page_stops_where_its_decision_was_made
-stream | each_page_is_decided_again | a_page_stops_where_its_decision_was_made
-compaction | one_window_for_dedup_and_history | a_page_at_the_windows_edge_says_so
-platform | a_pair_is_claimed_from_the_clusters_log | a_pair_is_bound_in_one_tenant
-platform | a_first_start_records_once | first_start_records_the_platform_issuer_once
-platform | an_id_is_never_reused | ids_are_the_kernels_and_never_come_back
-roll | a_node_stops_only_with_its_actors_moved | drain_hands_actors_off
-module-review | a_start_with_no_end_ends_unknown | a_start_with_no_end_ends_unknown
-entity-groups | a_childs_id_is_written_as_the_door_reads_it | a_child_is_reached_by_its_id
-entity-groups | the_door_reads_from_the_right | a_child_is_reached_by_its_id
-entity-groups | an_own_part_holds_no_dot | a_child_is_reached_by_its_id
-entity-groups | a_name_is_one_to_one | any_id_names_one_actor
-entity-groups | a_send_goes_to_the_groups_actor | a_message_reaches_a_child_of_another_group
-entity-groups | a_conflict_asks_the_actor_who_holds_it | a_conflict_names_the_child_that_holds_a_value

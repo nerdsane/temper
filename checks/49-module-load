@@ -5,7 +5,8 @@
 # another artefact's hash. Another engine's artefact is refused under its own true hash, whether the engine pin differs or a
 # setting the code depends on does, and so are bytes that are no module. One module compiles to one artefact, byte for byte.
 # Each module a scenario's simulated node loads, under scenarios/, is what its text compiles to, so no scenario runs a binary
-# no source makes.
+# no source makes. No scenario keeps modules of its own since decision 204 (a) took the old ones away (the suite's apps take
+# theirs through admission's verdicts), so that part holds nothing until one does, and says so.
 # covers = ["C-15"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
@@ -40,3 +41,4 @@ find scenarios -name compiled.rs -print0 | while IFS= read -r -d '' written; do
         exit 1
     fi
 done
+[ -n "$(find scenarios -name compiled.rs -print -quit)" ] || echo "module-load: no scenario keeps modules of its own, so none was compared"

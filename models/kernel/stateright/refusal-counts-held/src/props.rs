@@ -1,6 +1,6 @@
 //! What S-OBSERVE-07 promises, read off the log and off ghosts the steps only write.
 //!
-//! The last two properties are refusal-counts-held's (RC-1, RC-2). `at_most_one_commit_a_period` is ../refusal-counts's, kept: it
+//! The last two properties are refusal-counts-held's (RC-1, RC-2). `at_most_one_commit_a_period` is refusal-counts's, kept: it
 //! reads the holder's own flag, so `one_log_entry_a_period` is what reads the log.
 
 use crate::model::*;

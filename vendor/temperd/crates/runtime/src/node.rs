@@ -5,7 +5,7 @@
 //! [`Node::ask`] sends one message and waits for how it ended. A refused message never reached a
 //! handler, so it goes again until its time is up. Nothing else is sent twice, since a handler may
 //! have run.
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::future::{Future, poll_fn};
 use std::io;
 use std::net::TcpListener;
@@ -18,7 +18,7 @@ use std::time::Duration;
 use temperd_execution::Config;
 use temperd_execution::actor::Actor;
 use temperd_execution::core::View;
-use temperd_execution::facts::{self, NodeReads};
+use temperd_execution::facts::{self, NodeReads, WithFiles};
 use temperd_messaging::SendError;
 use temperd_messaging::retry::send_with_budget;
 use temperd_ownership::store::{ObjectStore, Operation, Response};
@@ -35,10 +35,6 @@ use temperd_execution::FailureKind;
 pub use temperd_messaging::retry::{ASK_WITHIN_MS, HEAR_ITS_END_MS};
 /// How long a thread that holds a wait's steps waits before it looks again.
 const TURN_AGAIN_MS: u64 = 200;
-
-/// How many actors a node remembers seeing a file of, so a warm request pays for no listing. Past this it forgets them
-/// all, and each costs one listing more.
-const KEPT_WITH_FILES: usize = 65_536;
 
 /// All a node is started on.
 #[derive(Clone, Debug)]
@@ -246,8 +242,8 @@ struct Running<A: Actor> {
     /// its own here, on the same client, left a connection it opened with nobody to drive it once the
     /// listing was over, and the node's next store call that took it never heard back.
     listing: Handle,
-    /// The actors this node has seen a file of. A file stays, so these need no listing.
-    with_files: Mutex<BTreeSet<String>>,
+    /// The actors this node has seen a file of, by the rule a simulated node's door keeps too.
+    with_files: Mutex<WithFiles>,
 }
 
 /// A node that stopped holds nothing and never will again, so its process goes, for whatever
@@ -419,7 +415,7 @@ impl<A: Actor> Node<A> {
             given,
             store,
             listing,
-            with_files: Mutex::new(BTreeSet::new()),
+            with_files: Mutex::new(WithFiles::default()),
         })))
     }
 
@@ -434,7 +430,7 @@ impl<A: Actor> Node<A> {
     /// again after the listing's wait, on this thread, which waits for it anyway.
     #[must_use]
     pub fn has_files(&self, actor: &str) -> Option<bool> {
-        if held(&self.0.with_files).contains(actor) {
+        if held(&self.0.with_files).seen(actor) {
             return Some(true);
         }
         let mut listing = Listing::of(actor);
@@ -449,13 +445,7 @@ impl<A: Actor> Node<A> {
                 Listed::Ended(ended) => break ended?,
             }
         };
-        if any {
-            let mut with_files = held(&self.0.with_files);
-            if with_files.len() >= KEPT_WITH_FILES {
-                with_files.clear();
-            }
-            with_files.insert(actor.to_owned());
-        }
+        held(&self.0.with_files).listed(actor, any);
         Some(any)
     }
 

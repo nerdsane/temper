@@ -1,5 +1,5 @@
 #!/usr/bin/env -S python3 -I
-"""The second plant round's plants on ../chain-bound (../plant-round-2/plants/chain-bound.py), each aimed at this model, run by
+"""The second plant round's plants on chain-bound (../plant-round-2/plants/chain-bound.py), each aimed at this model, run by
 the round's own harness (../plant-round-2/plants.py): each plant is the same exact edit to a scratch copy of
 models/kernel/stateright, so no model's folder changes, and each property that fails is searched again for its shortest run.
 RESULTS.md says what each found. On a workspace, never on the laptop:
@@ -35,7 +35,7 @@ SILENT = (M, "                    Some(commit) => next.history.push(commit),",
 LOST = (M, "                next.on_their_way.push(s.on_their_way[i]);", "                next.on_their_way.remove(i);")
 DOOR_FAN = (M, "                if !self.may_make(s, parent, Next::Call) {", "                if s.made.contains(&(parent, Next::Call)) {")
 
-# The round's plants on ../chain-bound, in its order.
+# The round's plants on chain-bound, in its order.
 PLANTS = [
     Plant("control", "check --size=default", [], "no plant"),
     Plant("control-small", "check --size=small", [], "no plant"),

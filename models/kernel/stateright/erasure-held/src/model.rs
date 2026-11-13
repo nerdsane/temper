@@ -3,7 +3,7 @@
 //! has dropped it or can no longer reply. A read a node decided before it dropped the key can still be on its way out, and copies in a second
 //! place outlast the key. S-LOG-08's default line and S-TENANT-09's delete take this one path.
 //!
-//! erasure-held is `../erasure` with what the second plant round (`../plant-round-2/RESULTS-2.md`, ER-1 and ER-2) found: a
+//! erasure-held is `erasure` with what the second plant round (`../plant-round-2/RESULTS-2.md`, ER-1 and ER-2) found: a
 //! restore between the erasure's commit and the key's listing kept the key while the erasure was answered, and nothing held the
 //! answer to the journal. Here a restored app that holds the key is one more holder the answer waits for, as S-LOG-08's default
 //! line says of "every node that may hold the key", and it drops the key once the erasure has committed, as every node does.

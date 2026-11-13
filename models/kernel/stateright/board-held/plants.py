@@ -1,5 +1,5 @@
 #!/usr/bin/env -S python3 -I
-"""The second plant round's plants on ../board (../plant-round-2/plants/board.py), each aimed at this model, run by the
+"""The second plant round's plants on board (../plant-round-2/plants/board.py), each aimed at this model, run by the
 round's own harness (../plant-round-2/plants.py): each plant is the same exact edit to a scratch copy of
 models/kernel/stateright, so no model's folder changes, and each property that fails is searched again for its shortest run.
 RESULTS.md says what each found. On a workspace, never on the laptop:
@@ -37,7 +37,7 @@ PLANTS = [
     Plant("control-two-deploys", "check --size=two-deploys --threads=4", [], "no plant, two deploys"),
     Plant("control-two-asks", "check --size=two-asks --threads=4", [], "no plant, two deploys and two asks out"),
     Plant("control-bounds-lifted-restarts", "check --size=restart --set RESTARTS=2", [],
-          "lift a bound: no plant, two restarts (B-1: ../board fails here with no plant)"),
+          "lift a bound: no plant, two restarts (B-1: board fails here with no plant)"),
     Plant("control-bounds-lifted-restarts-without-the-window", "check --size=restart --set RESTARTS=2 --without=a_restore_stops_at_the_first_snapshot", [],
           "the round's variant-...-without-the-window: two restarts with the author's restore rule out, so it is still needed"),
     Plant("control-bounds-lifted-work", "check --size=default --set ACTORS=2 --set READS=2", [],
@@ -107,7 +107,7 @@ PLANTS = [
             'if { let _ = life; !held.snapshot } || !self.has("a_restore_stops_at_the_first_snapshot") {'),
            (M, 'if s.control.stored_by.is_none_or(|by| by <= life) || !self.has("a_restore_stops_at_the_first_snapshot") {',
             'if { let _ = life; !s.control.snapshot } || !self.has("a_restore_stops_at_the_first_snapshot") {')],
-          "B-1 put back: a late write lands while this life has no snapshot of its actor, as ../board's per-life flag has it, "
+          "B-1 put back: a late write lands while this life has no snapshot of its actor, as board's per-life flag has it, "
           "though a life between has stored one (section 0: the restore starts from the newest area with a snapshot)"),
     Plant("b-1-a-restart-drops-an-older-lifes-late-control-entry", "check --size=restart --set RESTARTS=2",
           [(M, "                if let Some(entry) = s.control.tail {\n                    next.control.late.push((entry, s.node.life));\n                }",
