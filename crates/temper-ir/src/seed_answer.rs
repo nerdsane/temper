@@ -51,6 +51,8 @@ pub struct SeedRun {
     pub commits: u64,
     /// The module calls its nodes ran, by the module host's own count.
     pub module_calls: u64,
+    /// The takeovers of a live holder it reached, so a seed that reached none says so.
+    pub takeovers: u64,
     /// Where it failed and on what, if it did.
     pub failed: Option<(u64, String)>,
 }
@@ -80,14 +82,13 @@ impl SeedAnswer {
                 trace,
                 commits,
                 module_calls: calls,
+                takeovers,
                 failed,
             } = run;
+            let ran = format!("trace {trace} commits {commits} module calls {calls} takeovers {takeovers}");
             lines.push(match failed {
-                None => format!("seed {seed} passed trace {trace} commits {commits} module calls {calls}"),
-                Some((transition, why)) => format!(
-                    "seed {seed} failed trace {trace} commits {commits} module calls {calls} transition {transition}: {}",
-                    one_line(why)
-                ),
+                None => format!("seed {seed} passed {ran}"),
+                Some((transition, why)) => format!("seed {seed} failed {ran} transition {transition}: {}", one_line(why)),
             });
         }
         for (kind, times) in &self.landed {
@@ -107,6 +108,7 @@ impl SeedAnswer {
         let traces: Vec<Text> = self.runs.iter().map(|run| Text::from(run.trace.as_str())).collect();
         let commits: Vec<u64> = self.runs.iter().map(|run| run.commits).collect();
         let calls: Vec<u64> = self.runs.iter().map(|run| run.module_calls).collect();
+        let takeovers: Vec<u64> = self.runs.iter().map(|run| run.takeovers).collect();
         let failed_at: Vec<Option<u64>> = self
             .runs
             .iter()
@@ -123,6 +125,7 @@ impl SeedAnswer {
         traces.encode(&mut out, depth()).ok()?;
         commits.encode(&mut out, depth()).ok()?;
         calls.encode(&mut out, depth()).ok()?;
+        takeovers.encode(&mut out, depth()).ok()?;
         failed_at.encode(&mut out, depth()).ok()?;
         failed_why.encode(&mut out, depth()).ok()?;
         kinds.encode(&mut out, depth()).ok()?;
@@ -141,6 +144,7 @@ impl SeedAnswer {
         let (traces, at) = Vec::<Text>::decode(&bytes, at, depth()).map_err(said)?;
         let (commits, at) = Vec::<u64>::decode(&bytes, at, depth()).map_err(said)?;
         let (calls, at) = Vec::<u64>::decode(&bytes, at, depth()).map_err(said)?;
+        let (takeovers, at) = Vec::<u64>::decode(&bytes, at, depth()).map_err(said)?;
         let (failed_at, at) = Vec::<Option<u64>>::decode(&bytes, at, depth()).map_err(said)?;
         let (failed_why, at) = Vec::<Option<Text>>::decode(&bytes, at, depth()).map_err(said)?;
         let (kinds, at) = Vec::<Text>::decode(&bytes, at, depth()).map_err(said)?;
@@ -149,7 +153,7 @@ impl SeedAnswer {
             return Err(SeedStepError::AnswerPastItsEnd);
         }
         let runs = seeds.len();
-        let paired = [traces.len(), commits.len(), calls.len(), failed_at.len(), failed_why.len()];
+        let paired = [traces.len(), commits.len(), calls.len(), takeovers.len(), failed_at.len(), failed_why.len()];
         if paired.iter().any(|count| *count != runs) || kinds.len() != times.len() {
             return Err(SeedStepError::AnswerUnpaired);
         }
@@ -160,9 +164,9 @@ impl SeedAnswer {
         let each = seeds
             .into_iter()
             .zip(traces)
-            .zip(commits.into_iter().zip(calls))
+            .zip(commits.into_iter().zip(calls).zip(takeovers))
             .zip(failed_at.into_iter().zip(failed_why));
-        for (((seed, trace), (commits, module_calls)), failed) in each {
+        for (((seed, trace), ((commits, module_calls), takeovers)), failed) in each {
             let failed = match failed {
                 (Some(at), Some(why)) => Some((at, why.as_str().to_string())),
                 (None, None) => None,
@@ -173,6 +177,7 @@ impl SeedAnswer {
                 trace: trace.as_str().to_string(),
                 commits,
                 module_calls,
+                takeovers,
                 failed,
             });
         }

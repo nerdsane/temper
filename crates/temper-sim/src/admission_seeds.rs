@@ -157,13 +157,14 @@ pub fn run_seed<A: Asks + Debug, C: Scenario>(
                 trace: failure.trace,
                 commits: 0,
                 module_calls: 0,
+                takeovers: 0,
                 failed,
             };
             return (run, BTreeMap::new(), 0);
         }
     };
     let ended = sim.run(run).err();
-    let landed = sim
+    let landed: BTreeMap<FaultKind, u64> = sim
         .landed()
         .into_iter()
         .map(|(kind, landings)| (kind, landings.times))
@@ -177,6 +178,7 @@ pub fn run_seed<A: Asks + Debug, C: Scenario>(
         trace,
         commits: commits(&run.checks),
         module_calls: sim.module_calls_of("the-one-app"),
+        takeovers: landed.get(&FaultKind::Takeover).copied().unwrap_or(0),
         failed,
     };
     let outside_faults = world.map_or(0, |world| world.faults());
