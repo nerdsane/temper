@@ -979,10 +979,17 @@ pub fn touched_cases() -> (usize, Vec<String>) {
         }
     }
     let to_the_background = [
-        ("47-sim-runs-production", true),
-        ("49-module-proofs", true),
+        ("47-sim-runs-production", false),
+        ("49-module-proofs", false),
+        ("43-proof-gate-says-no", false),
+        ("49-lean-checker", false),
+        ("78-proof-on-host-calls-and-the-link", false),
+        ("47-determinism", true),
+        ("49-lean-translation", true),
+        ("74-proof-on-host", true),
         ("60-dst", true),
-        ("49-lean-sheet", true),
+        ("44-serve-sheet", true),
+        ("49-lean-sheet", false),
         ("49-leaner", false),
         ("45-assertion-backends", false),
     ];
