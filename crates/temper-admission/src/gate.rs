@@ -89,19 +89,9 @@ fn judge_every_rule(app: &App, tools: &Tools) -> Judged {
         return Judged::past_the_rules(rules, bounds);
     };
     Judged {
-        refused_at: Some(refused_at),
         rules,
         bounds,
-        steps_not_run: STEPS
-            .iter()
-            .skip_while(|step| **step != STORED_RECORDS)
-            .map(ToString::to_string)
-            .collect(),
-        admitted: None,
-        review: Default::default(),
-        modules: Vec::new(),
-        trusted: Vec::new(),
-        compared_with: None,
+        ..Judged::stopped_at(STORED_RECORDS, refused_at)
     }
 }
 

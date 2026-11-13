@@ -216,10 +216,6 @@ impl Judged {
         }
     }
 
-    fn admitted_with_nothing_to_ask() -> Self {
-        Self::past_the_rules(Vec::new(), Vec::new())
-    }
-
     pub fn past_the_rules(rules: Vec<RuleVerdict>, bounds: Vec<String>) -> Self {
         Judged {
             refused_at: None,
@@ -273,7 +269,7 @@ fn judge_loaded(
         return Judged::stopped_at(RULE_VERDICTS, format!("{RULE_VERDICTS}: the raising proof: {raises:?}"));
     }
     let judged = if app.rules.is_empty() {
-        Judged::admitted_with_nothing_to_ask()
+        Judged::past_the_rules(Vec::new(), Vec::new())
     } else {
         rule_step(app)
     };
@@ -636,19 +632,15 @@ fn over_the_parent(app: &App, parent: &Parent<'_>, judged: Judged) -> Judged {
         Ok(_) if said.is_empty() => {
             bounds.push(format!("{COMPARED_WITH}{}: {KEPT_AND_REACHED}", hex_of(parent.hash)));
             Judged {
-                rules,
-                bounds,
                 compared_with: Some(hex_of(parent.hash)),
-                ..Judged::admitted_with_nothing_to_ask()
+                ..Judged::past_the_rules(rules, bounds)
             }
         }
         Ok(_) | Err(_) => Judged {
             refused_at: Some(format!("{COMPARED_WITH}{}: {}", hex_of(parent.hash), said.join("; "))),
-            rules,
-            bounds,
             compared_with: Some(hex_of(parent.hash)),
             steps_not_run: [MODULES, REVIEW, VACUITY].map(ToString::to_string).to_vec(),
-            ..Judged::admitted_with_nothing_to_ask()
+            ..Judged::past_the_rules(rules, bounds)
         },
     }
 }
