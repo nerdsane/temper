@@ -429,6 +429,7 @@ impl Install {
             Self::AnothersKey(0, 0),
             Self::AppKey(0, 0),
             Self::PersonsKey(0),
+            Self::Adopted(0, 0, 0),
         ]
     }
 
@@ -442,7 +443,8 @@ impl Install {
             | Self::OwnKey(..)
             | Self::TheAppsKey(..)
             | Self::AnothersKey(..)
-            | Self::AppKey(..) => true,
+            | Self::AppKey(..)
+            | Self::Adopted(..) => true,
         }
     }
 }
