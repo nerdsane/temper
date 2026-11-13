@@ -105,12 +105,13 @@
 //! it, breaks the run.
 //!
 //! Each names its SPEC promise on another hand's plant it catches by its name (run/unit-notes/suite-coverage.md), each
-//! by the plant writer from SPEC's own planted defects, and run here in one run at storm seed 6 on 2771cd87b (outputs in
+//! by the plant writer from SPEC's own planted defects, and run here in one run at storm seed 6 on c274b067a (outputs in
 //! run/logs/inv-outside/ in the records). Without a plant, seed 6 breaks at transition 24164 on DST-FINDINGS 211
 //! (effects_that_may_repeat_say_so: a tell's last `brief` comes to unknown with no attempt begun), which is open; each
 //! plant below breaks first, before that. Over 211's fix (unikon-features' 8c6e34440 with this merged, a scratch merge
 //! never pushed), seed 6 passes, trace 889a0aee1d1f8dae, timing 60 of 60 starts on their holder, with every bound's time
-//! taken from a holder's look, the bucket 682 ms later at most and 510 ms at the median:
+//! taken from a holder's look, the bucket 682 ms later at most and 510 ms at the median, and that look 0 ms after some
+//! node's log first showed the effect, at most and at the median:
 //! - plants/S-WORK-07/an-at-most-once-call-is-sent-again-after-a-transient-answer.patch, a transient answer at an
 //!   at-most-once destination tried again: effects_run_after_the_commit broke first, at transition 22892 ("... to
 //!   once, which declares at most once, starts attempt 2");
