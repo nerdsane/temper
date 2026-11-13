@@ -300,7 +300,7 @@ impl NodeClaims {
                 kept.replies.clear();
             }
             Ok(PlatformReply::Refused { read, .. }) if fact => {
-                kept.ended_at = kept.ended_at.max(at(&read).unwrap_or(u64::MAX));
+                kept.ended_at = kept.ended_at.max(at(&read).unwrap_or_default());
                 kept.replies.remove(body);
             }
             Ok(PlatformReply::Found { .. }) | Err(_) if fact => {

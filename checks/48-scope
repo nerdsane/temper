@@ -484,9 +484,9 @@ const CLUSTER_FNS: [(&str, &str); 6] = [
         "kept . replies . clear ( ) ; } Ok ( PlatformReply :: Refused { reason : PlatformRefusal :: Gone ",
         ", read , } ) = > { kept . ended_at = kept . ended_at . max ( at ( & read ) . unwrap_or ( u64 :: ",
         "MAX ) ) ; kept . replies . clear ( ) ; } Ok ( PlatformReply :: Refused { read , . . } ) if fact ",
-        "= > { kept . ended_at = kept . ended_at . max ( at ( & read ) . unwrap_or ( u64 :: MAX ) ) ; ",
-        "kept . replies . remove ( body ) ; } Ok ( PlatformReply :: Found { . . } ) | Err ( _ ) if fact = ",
-        "> { kept . replies . remove ( body ) ; } Ok ( PlatformReply :: Found { . . } | PlatformReply :: ",
+        "= > { kept . ended_at = kept . ended_at . max ( at ( & read ) . unwrap_or_default ( ) ) ; kept . ",
+        "replies . remove ( body ) ; } Ok ( PlatformReply :: Found { . . } ) | Err ( _ ) if fact = > { ",
+        "kept . replies . remove ( body ) ; } Ok ( PlatformReply :: Found { . . } | PlatformReply :: ",
         "Refused { . . } ) | Err ( _ ) = > { } } self . tenants . insert ( & tenant , kept ) ; }",
     )),
     ("NodeClaims", concat!(
@@ -2703,6 +2703,16 @@ fn found_claims_tried(say: &mut dyn FnMut(String)) -> Result<(), String> {
     kept.heard(log, body, &after, 7);
     if kept.reply_to(log, body, ever) != Some(after) {
         say("a node does not keep what a tenant's log answered at the write it applied".to_string());
+    }
+    // The same of a refusal of the fact, read at 5: an answer read at 4, heard after it, is not kept.
+    let refused_at_five = reply_of(PlatformReply::Refused {
+        reason: PlatformRefusal::NoSuch,
+        read: read_at_position(tenant_log, 5),
+    })?;
+    kept.heard(log, body, &refused_at_five, 8);
+    kept.heard(log, body, &found_at(4)?, 9);
+    if kept.reply_to(log, body, ever).is_some() {
+        say("a node keeps what a tenant's log answered before it refused that fact, heard after the refusal".to_string());
     }
     // The cluster's own claim heard as the answer to the tenant's ask, read at the cluster's log; and what a read that
     // turns on who asks was answered, which is no fact a node may keep.
