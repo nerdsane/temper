@@ -620,7 +620,9 @@ impl Judge {
 
     /// The seed's report of how much each invariant that counts judged, at the run's end: a line on stderr for each,
     /// which `temper-v2 dst` reads past as a note, and which the trace holds nothing of. One that judged nothing says so
-    /// (`invariant::said_of`). A run that fails before its end look reports nothing, as it passes nothing.
+    /// (`invariant::said_of`). A run that fails before its end look reports nothing, as it passes nothing. And for each
+    /// invariant that covers a SPEC ID, how many events it judged in all, in the one form `temper-v2 dst` keeps
+    /// (`judged: <invariant> <count>`), so that a pass on which it judged none counts for none of its covers.
     fn report(&self, seed: u64) {
         for said in self
             .invariants
@@ -628,6 +630,17 @@ impl Judge {
             .filter_map(|invariant| invariant::said_of(invariant.as_ref()))
         {
             eprintln!("note: seed {seed} judged: {said}");
+        }
+        for invariant in self
+            .invariants
+            .iter()
+            .filter(|invariant| !invariant.covers().is_empty())
+        {
+            let judged = invariant
+                .judged()
+                .iter()
+                .fold(0_u64, |all, (_, count)| all.saturating_add(*count));
+            eprintln!("judged: {} {judged}", invariant.name());
         }
     }
 }
