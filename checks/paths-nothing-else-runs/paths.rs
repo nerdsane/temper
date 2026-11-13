@@ -345,9 +345,10 @@ fn main() -> ExitCode {
             expect(rule, holds, format!("{:?}", found.map(|obligation| &obligation.questions)));
         }
     }
-    // A rule is one actor's when it ranges over its group's root by one binder and reads no table's keys otherwise: a
-    // count, a sum or a binder over a child's keys alone reads every actor's records (DST findings 205). A childless
-    // root bound once stays across actors, as a field holding another record's id could reach it (DST findings 206).
+    // A rule is one actor's when it ranges over its group's root by one binder and reads a table otherwise only by a
+    // lookup written in place, keyed by as many ChildId steps over that bound id as the table is below the root: a
+    // count, a sum, a binder over a child's keys alone, or any other lookup may read another actor's records (DST
+    // findings 205, 206). A childless root bound once stays across actors, as before.
     let mut reaches = app.clone();
     let childless = app
         .records
