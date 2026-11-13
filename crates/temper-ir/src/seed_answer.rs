@@ -77,16 +77,9 @@ impl SeedAnswer {
     pub fn lines(&self) -> Vec<String> {
         let mut lines = Vec::from([format!("seeds bundle {}", self.bundle)]);
         for run in &self.runs {
-            let SeedRun {
-                seed,
-                trace,
-                commits,
-                module_calls: calls,
-                takeovers,
-                failed,
-            } = run;
-            let ran = format!("trace {trace} commits {commits} module calls {calls} takeovers {takeovers}");
-            lines.push(match failed {
+            let (seed, calls, takeovers) = (run.seed, run.module_calls, run.takeovers);
+            let ran = format!("trace {} commits {} module calls {calls} takeovers {takeovers}", run.trace, run.commits);
+            lines.push(match &run.failed {
                 None => format!("seed {seed} passed {ran}"),
                 Some((at, why)) => format!("seed {seed} failed {ran} transition {at}: {}", one_line(why)),
             });
@@ -103,29 +96,21 @@ impl SeedAnswer {
     pub fn encoded(&self) -> Option<String> {
         let depth = || DepthLeft::of(RECURSION);
         let mut out = Vec::new();
-        Text::from(self.bundle.as_str()).encode(&mut out, depth()).ok()?;
-        let seeds: Vec<u64> = self.runs.iter().map(|run| run.seed).collect();
+        let counts = |of: fn(&SeedRun) -> u64| self.runs.iter().map(of).collect::<Vec<u64>>();
         let traces: Vec<Text> = self.runs.iter().map(|run| Text::from(run.trace.as_str())).collect();
-        let commits: Vec<u64> = self.runs.iter().map(|run| run.commits).collect();
-        let calls: Vec<u64> = self.runs.iter().map(|run| run.module_calls).collect();
-        let takeovers: Vec<u64> = self.runs.iter().map(|run| run.takeovers).collect();
-        let failed_at: Vec<Option<u64>> = self
+        let (failed_at, failed_why): (Vec<Option<u64>>, Vec<Option<Text>>) = self
             .runs
             .iter()
-            .map(|run| run.failed.as_ref().map(|(at, _)| *at))
-            .collect();
-        let failed_why: Vec<Option<Text>> = self
-            .runs
-            .iter()
-            .map(|run| run.failed.as_ref().map(|(_, why)| Text::from(why.as_str())))
-            .collect();
+            .map(|run| run.failed.as_ref().map(|(at, why)| (*at, Text::from(why.as_str()))).unzip())
+            .unzip();
         let kinds: Vec<Text> = self.landed.iter().map(|(kind, _)| Text::from(kind.as_str())).collect();
         let times: Vec<u64> = self.landed.iter().map(|(_, times)| *times).collect();
-        seeds.encode(&mut out, depth()).ok()?;
+        Text::from(self.bundle.as_str()).encode(&mut out, depth()).ok()?;
+        counts(|run| run.seed).encode(&mut out, depth()).ok()?;
         traces.encode(&mut out, depth()).ok()?;
-        commits.encode(&mut out, depth()).ok()?;
-        calls.encode(&mut out, depth()).ok()?;
-        takeovers.encode(&mut out, depth()).ok()?;
+        counts(|run| run.commits).encode(&mut out, depth()).ok()?;
+        counts(|run| run.module_calls).encode(&mut out, depth()).ok()?;
+        counts(|run| run.takeovers).encode(&mut out, depth()).ok()?;
         failed_at.encode(&mut out, depth()).ok()?;
         failed_why.encode(&mut out, depth()).ok()?;
         kinds.encode(&mut out, depth()).ok()?;
