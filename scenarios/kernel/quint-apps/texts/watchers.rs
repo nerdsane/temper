@@ -1,4 +1,4 @@
-//! Byte for byte the file scenarios/kernel/quint-apps/texts/watchers.qnt.
+//! Byte for byte the file checks/quint-skin/apps/watchers.qnt.
 
 pub const TEXT: &str = r####"// Tickets that tell the desk watching them, if one is, written for scenarios/kernel/quint-apps: real Quint through the one loader,
 // on the real machine. It says nothing true of any real help desk. A ticket names the desk that watches it, or none. A nudge tells

@@ -1,4 +1,4 @@
-//! Byte for byte the file scenarios/kernel/quint-apps/texts/tallies.qnt.
+//! Byte for byte the file checks/explorer/gate_apps/tallies.qnt.
 
 pub const TEXT: &str = r####"// Tallies, written for scenarios/kernel/quint-apps: a count one move at a time, with rules no search inside its budget reaches the
 // edge of and no proof can show, since each is false: a run that goes far enough breaks it. So all that stands between a move and

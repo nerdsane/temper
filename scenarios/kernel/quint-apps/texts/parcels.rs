@@ -1,4 +1,4 @@
-//! Byte for byte the file scenarios/kernel/quint-apps/texts/parcels.qnt.
+//! Byte for byte the file checks/quint-skin/apps/parcels.qnt.
 
 pub const TEXT: &str = r####"// A small carrier's parcels, written for scenarios/kernel/quint-apps: real Quint through the one loader, on the real machine, under
 // faults. It says nothing true of any real carrier. Every move here is one the action table offers a workload: a parcel is booked,

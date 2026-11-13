@@ -9,9 +9,11 @@ mod desks;
 mod held_logs;
 mod running;
 #[allow(clippy::type_complexity)]
+#[path = "../../suite/seeds/table_workload.rs"]
 mod table_workload;
 mod texts;
 mod touring;
+#[path = "../../suite/seeds/watching.rs"]
 mod watching;
 
 mod a_message_from_each_of_two_types_one_id_is_taken_twice;

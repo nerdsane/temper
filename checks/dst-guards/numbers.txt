@@ -699,14 +699,14 @@ scenarios/kernel/quint-apps/running.rs COMMITS_IN_A_RUN 20 | base
 scenarios/kernel/quint-apps/running.rs PAST_ANY_LEASE_MS 25_000 | base
 scenarios/kernel/quint-apps/running.rs STEPS 24_000 | base
 scenarios/kernel/quint-apps/running.rs WORK_BETWEEN_FAULTS 7 | base
-scenarios/kernel/quint-apps/table_workload.rs ANY_ACTION_ONE_IN 6 | base
-scenarios/kernel/quint-apps/table_workload.rs DEEPEST 4 | base
-scenarios/kernel/quint-apps/table_workload.rs INTS [-1,0,1,2,3,5,10,100,500,501,1000,1001] | base
-scenarios/kernel/quint-apps/table_workload.rs INVALID_ONE_IN 10 | base
-scenarios/kernel/quint-apps/table_workload.rs MILLIS [0,1,1_000,60_000] | base
-scenarios/kernel/quint-apps/table_workload.rs NEW_RECORD_ONE_IN 5 | base
-scenarios/kernel/quint-apps/table_workload.rs REPEAT_ONE_IN 6 | base
-scenarios/kernel/quint-apps/table_workload.rs WRONG_RECORD_ONE_IN 6 | base
+scenarios/suite/seeds/table_workload.rs ANY_ACTION_ONE_IN 6 | decision 204 (a); moved unchanged from scenarios/kernel/quint-apps/table_workload.rs, where it was pinned base
+scenarios/suite/seeds/table_workload.rs DEEPEST 4 | decision 204 (a); moved unchanged from scenarios/kernel/quint-apps/table_workload.rs, where it was pinned base
+scenarios/suite/seeds/table_workload.rs INTS [-1,0,1,2,3,5,10,100,500,501,1000,1001] | decision 204 (a); moved unchanged from scenarios/kernel/quint-apps/table_workload.rs, where it was pinned base
+scenarios/suite/seeds/table_workload.rs INVALID_ONE_IN 10 | decision 204 (a); moved unchanged from scenarios/kernel/quint-apps/table_workload.rs, where it was pinned base
+scenarios/suite/seeds/table_workload.rs MILLIS [0,1,1_000,60_000] | decision 204 (a); moved unchanged from scenarios/kernel/quint-apps/table_workload.rs, where it was pinned base
+scenarios/suite/seeds/table_workload.rs NEW_RECORD_ONE_IN 5 | decision 204 (a); moved unchanged from scenarios/kernel/quint-apps/table_workload.rs, where it was pinned base
+scenarios/suite/seeds/table_workload.rs REPEAT_ONE_IN 6 | decision 204 (a); moved unchanged from scenarios/kernel/quint-apps/table_workload.rs, where it was pinned base
+scenarios/suite/seeds/table_workload.rs WRONG_RECORD_ONE_IN 6 | decision 204 (a); moved unchanged from scenarios/kernel/quint-apps/table_workload.rs, where it was pinned base
 scenarios/kernel/quint-apps/touring.rs MAKES 3 | base
 scenarios/kernel/quint-apps/touring.rs WATCHED_MS 5*60_000 | base
 scenarios/kernel/quint-apps/two_quint_types_sharing_an_id_stay_two_records.rs SEATS 3 | base

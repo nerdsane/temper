@@ -30,13 +30,13 @@ const CEILINGS: Ceilings = Ceilings {
 };
 /// The samples walked, each with its own file, and how many seeds and steps each takes.
 const SAMPLES: [(&str, &[&str]); 9] = [
-    ("scenarios/kernel/quint-apps/texts/parcels.qnt", &[]),
-    ("scenarios/kernel/quint-apps/texts/shelves.qnt", &[]),
-    ("scenarios/kernel/quint-apps/texts/pagers.qnt", &[]),
+    ("checks/quint-skin/apps/parcels.qnt", &[]),
+    ("checks/quint-skin/apps/shelves.qnt", &[]),
+    ("checks/quint-skin/apps/pagers.qnt", &[]),
     // The frozen sample's makes take ids from its fields, which a typed make refuses (decision 191 (p)), so this walks
     // the same app with each make under the tour's own id.
     ("checks/quint-skin/apps/tours.qnt", &[]),
-    ("scenarios/kernel/quint-apps/texts/watchers.qnt", &[]),
+    ("checks/quint-skin/apps/watchers.qnt", &[]),
     ("checks/admission-binary/app.qnt", &[]),
     ("checks/kernel-generic/registry/registry.qnt", &[]),
     // A timer on a status, whose arming and cancel the step works out and the generator's wrapper writes too.

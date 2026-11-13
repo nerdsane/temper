@@ -1,4 +1,4 @@
-//! Byte for byte the file scenarios/kernel/quint-apps/texts/shelves.qnt.
+//! Byte for byte the file checks/quint-skin/apps/shelves.qnt.
 
 pub const TEXT: &str = r####"// A shop's shelves, written for scenarios/kernel/quint-apps: two rows compared whole, in a guard and in a rule across moves, which Quint
 // reads as their declared fields, and a move whose two writes each read the field the other writes, which Quint reads from the row before

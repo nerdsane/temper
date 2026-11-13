@@ -1,4 +1,4 @@
-//! Byte for byte the file scenarios/kernel/quint-apps/texts/pagers.qnt.
+//! Byte for byte the file checks/quint-skin/apps/pagers.qnt.
 
 pub const TEXT: &str = r####"// Pagers whose follow-ons depend on the status a move leaves, written for scenarios/kernel/quint-apps: real Quint through the one
 // loader, on the real machine. It says nothing true of any real pager. A pager that rings is nagged by a timer of its own. A touch
