@@ -44,6 +44,7 @@ use temper_egress::cluster_api::host_alone;
 pub use temper_host::BundleStore;
 use temper_host::Given;
 pub use temper_host::Hosted;
+pub use temper_host::grants::heard_within_the_window;
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::grants::{GrantsAsk, NodeGrants};
 pub use temper_host::modules::{BesideABundle, ModulesStore};
@@ -1102,6 +1103,11 @@ impl NodeView<'_> {
     #[must_use]
     pub fn boots(&self) -> u64 {
         self.cluster.boots(self.id)
+    }
+    /// This node's own monotonic clock, as what runs on it reads it: `None` for a node that never booted.
+    #[must_use]
+    pub fn mono_ms(&self) -> Option<u64> {
+        self.cluster.now_on(self.id).map(|now| now.mono_ms)
     }
     /// This node takes new work, as a caller can tell from its answers: it is not shutting down.
     #[must_use]

@@ -28,7 +28,7 @@ use temper_egress::client::Client;
 use temper_egress::cluster_api::host_alone;
 use temper_egress::vault::{Draws, Vault};
 use temper_host::door::{AtTheDoor, at_the_door};
-use temper_host::grants::{GrantsAsk, NodeGrants};
+use temper_host::grants::{GrantsAsk, NodeGrants, heard_within_the_window};
 use temper_host::modules::{self, BesideABundle, FoundBundles, FoundIn, ModulesStore, NamedBytes};
 use temper_host::pointers::{FactsOf, NodeWork, PointerTurns, waits_for_grants};
 use temper_host::program::{ProgramSeam, node_program};
@@ -46,7 +46,7 @@ use temper_ir::limits::{Count, DepthLeft, Milliseconds, RECURSION, STATUS_WAIT_H
 use temper_ir::values::{Name, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{serving_verdict, verdicts_among};
-use temper_kernel::caller::{NodeClaims, VerifyingAsk};
+use temper_kernel::caller::NodeClaims;
 use temper_kernel::commit::MoveReply;
 use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::keys::{KeyTable, RootKey};
@@ -741,12 +741,14 @@ impl ShellsNode for Shell {
         tell_a_moves_end(actor, ended);
     }
     /// A lock some other thread's panic poisoned keeps nothing: the door's ask is asked again.
-    fn kept(&self, asked: &VerifyingAsk) -> Option<Vec<u8>> {
-        self.claims.lock().ok()?.reply_to(asked)
+    fn kept(&self, actor: &str, body: &[u8]) -> Option<Vec<u8>> {
+        let mono_ms = temper_host::mono_ms();
+        let fresh = |heard_ms| heard_within_the_window(heard_ms, mono_ms);
+        self.claims.lock().ok()?.reply_to(actor, body, fresh)
     }
-    fn heard_of_the_door(&self, asked: &VerifyingAsk, reply: &[u8]) {
+    fn heard_reply(&self, actor: &str, body: &[u8], reply: &[u8]) {
         if let Ok(mut claims) = self.claims.lock() {
-            claims.heard(asked, reply);
+            claims.heard(actor, body, reply, temper_host::mono_ms());
         }
     }
 }

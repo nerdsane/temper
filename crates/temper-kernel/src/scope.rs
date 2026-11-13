@@ -149,6 +149,16 @@ pub(crate) fn mint_cluster() -> ScopeHandle<ClusterScope> {
     }
 }
 
+/// The handle of a tenant the cluster's log has claimed a pair for, from that claim as a node kept it: the kernel's own
+/// committed fact, which the door already asks that tenant's log by. It stays private to this crate, and
+/// `checks/48-scope` lists it whole and holds its one call to `caller::NodeClaims`, which keys only what that tenant's
+/// log answered under it (the lead's reading of decision 200).
+pub(crate) fn mint_claimed_tenant(tenant: TenantId) -> ScopeHandle<TenantScope> {
+    ScopeHandle {
+        scope: TenantScope::new(tenant),
+    }
+}
+
 /// An id's bits, only from the one text that writes them, so one scope has one name.
 pub(crate) fn id_bits(text: &str) -> Option<u128> {
     let bits = u128::from_str_radix(text, 16).ok()?;

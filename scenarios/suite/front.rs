@@ -20,13 +20,15 @@ use temper_api::shell::{self, AskEnded, ShellsNode};
 use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, NodeHeard};
 use temper_ir::verdict_record::VerdictRecord;
 use temper_kernel::admitted::verdicts_among;
-use temper_kernel::caller::{NodeClaims, VerifyingAsk};
+use temper_kernel::caller::NodeClaims;
 use temper_kernel::outcome::CallEnded;
 use temper_kernel::outside::Journaled;
 use temper_kernel::platform::PlatformMachine;
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce};
 use temper_kernel::status::NodeReport;
-use temper_sim::{ASK_HEAR_ITS_END_MS, ASK_WITHIN_MS, Event, Failure, NodeVault, Schedule, Sim};
+use temper_sim::{
+    ASK_HEAR_ITS_END_MS, ASK_WITHIN_MS, Event, Failure, NodeVault, Schedule, Sim, heard_within_the_window,
+};
 
 use super::apps;
 use super::invariant::Heard;
@@ -287,15 +289,13 @@ impl Front {
             .map(|view| Life {
                 node: view.id(),
                 boots: view.boots(),
+                mono_ms: view.mono_ms().unwrap_or_default(),
             })
             .collect();
         let lives = book.lives.clone();
-        self.claims.borrow_mut().retain(|node, kept| {
-            lives.contains(&Life {
-                node: *node,
-                boots: kept.boots,
-            })
-        });
+        self.claims
+            .borrow_mut()
+            .retain(|node, kept| lives.iter().any(|life| life.node == *node && life.boots == kept.boots));
     }
 
     /// One caller goes on as far as it can without the run moving: whether it did anything, and its last try's answer
@@ -400,11 +400,13 @@ pub struct Book {
     lives: Vec<Life>,
 }
 
-/// A node up, and how many processes it has had, which tells its life from an earlier one's.
+/// A node up, how many processes it has had, which tells its life from an earlier one's, and its monotonic clock, which
+/// the window of what it heard counts on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Life {
     node: u64,
     boots: u64,
+    mono_ms: u64,
 }
 
 /// What one life of a node keeps of the cluster log's claims of pairs, with which of the node's processes it is.
@@ -418,6 +420,14 @@ impl Book {
     /// How many processes this node has had, as the front last read it: none while it is down.
     fn life_of(&self, node: u64) -> Option<u64> {
         self.lives.iter().find(|life| life.node == node).map(|life| life.boots)
+    }
+
+    /// This node's monotonic clock, as the front last read it: none while it is down.
+    fn mono_of(&self, node: u64) -> Option<u64> {
+        self.lives
+            .iter()
+            .find(|life| life.node == node)
+            .map(|life| life.mono_ms)
     }
 
     /// That this ask ended so, for its shell to take.
@@ -639,16 +649,22 @@ impl ShellsNode for OnNode {
     }
     fn heard_no_verdict(&self, _asked: &Admitting, _hash: &str) {}
     fn heard_a_move(&self, _actor: &str, _ended: CallEnded<'_>) {}
-    fn kept(&self, asked: &VerifyingAsk) -> Option<Vec<u8>> {
+    /// As serve's: under the window by this node's own monotonic clock, through the host's one rule.
+    fn kept(&self, actor: &str, body: &[u8]) -> Option<Vec<u8>> {
+        let mono_ms = self.book.borrow().mono_of(self.node)?;
         let kept = self.claims.borrow();
         let lifes = kept.get(&self.node)?;
+        let fresh = |heard_ms| heard_within_the_window(heard_ms, mono_ms);
         (Some(lifes.boots) == self.life)
-            .then(|| lifes.claims.reply_to(asked))
+            .then(|| lifes.claims.reply_to(actor, body, fresh))
             .flatten()
     }
-    fn heard_of_the_door(&self, asked: &VerifyingAsk, reply: &[u8]) {
-        let now = self.book.borrow().life_of(self.node);
-        let Some(life) = self.life.filter(|life| now == Some(*life)) else {
+    fn heard_reply(&self, actor: &str, body: &[u8], reply: &[u8]) {
+        let (now, mono_ms) = {
+            let book = self.book.borrow();
+            (book.life_of(self.node), book.mono_of(self.node))
+        };
+        let (Some(life), Some(mono_ms)) = (self.life.filter(|life| now == Some(*life)), mono_ms) else {
             return;
         };
         let mut kept = self.claims.borrow_mut();
@@ -659,7 +675,7 @@ impl ShellsNode for OnNode {
                 claims: NodeClaims::default(),
             };
         }
-        lifes.claims.heard(asked, reply);
+        lifes.claims.heard(actor, body, reply, mono_ms);
     }
 }
 

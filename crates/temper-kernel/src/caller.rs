@@ -38,7 +38,7 @@ use crate::platform::{
     field, field_in, is_set, tenant_in,
 };
 use crate::presentation::{Presented, presented_in};
-use crate::scope::{ClusterScope, Scoped, ScopedMap, mint_cluster};
+use crate::scope::{ClusterScope, ScopeHandle, Scoped, ScopedMap, TenantScope, mint_claimed_tenant, mint_cluster};
 use crate::seal::{KeyMaterial, Nonce, NonceBytes, keyed_digest, open, seal};
 
 const AUTHORIZATION: &str = "authorization";
@@ -173,37 +173,44 @@ pub struct VerifyingAsk {
     stage: Box<Stage>,
 }
 
-impl VerifyingAsk {
-    /// Whether a node may answer this ask from a reply it kept to the same ask (`keeps`), and not ask again: only the
-    /// first, which asks the cluster's log whose a pair is, and nothing asked of a tenant's log.
-    fn may_be_kept(&self) -> bool {
-        matches!(*self.stage, Stage::WhoseIssuer)
-            && self.log == CLUSTER_LOG
-            && PlatformRequest::from_bytes(&self.body).is_ok_and(|asked| asked.action == PlatformAction::ResolveIssuer)
-    }
+/// Whether this is the door's first ask, of the cluster's log, whose a pair is.
+fn is_a_claim_ask(actor: &str, body: &[u8]) -> bool {
+    actor == CLUSTER_LOG
+        && PlatformRequest::from_bytes(body).is_ok_and(|asked| asked.action == PlatformAction::ResolveIssuer)
+}
 
-    /// Whether a node may keep this reply to this ask for the rest of its life, and answer the same ask from it from
-    /// then on, at the position it was read at: the cluster's log naming the tenant that claimed the pair, with that
-    /// tenant's log, read at the cluster's log, and no refusal. Nothing changes that once it is written: a claim is
-    /// never released (`claim_pair`, docs/NOT-WIRED.md) and a tenant's id and log are drawn once (`create_tenant`), so
-    /// a node asking again would hear this, at a later position. What can change of a tenant's caller is read next,
-    /// from its tenant's log, which a deleted tenant's refuses. A pair no tenant has claimed is asked again, since one
-    /// may claim it later, and so is the platform issuer's keys, which the platform's own callers read (DST-FINDINGS
-    /// 202: every request asked this first).
-    fn keeps(&self, reply: &[u8]) -> bool {
-        let Ok(PlatformReply::Found { fact, read }) = PlatformReply::from_bytes(reply) else {
-            return false;
-        };
-        self.may_be_kept()
-            && read.iter().any(|one| one.log == CLUSTER_LOG)
-            && field_in(&fact, field::KEYS).is_none()
-            && field_in(&fact, field::TENANT).and_then(tenant_in).is_some()
-            && matches!(field_in(&fact, field::LOG), Some(Value::Text(_)))
-    }
+/// Whether a node may keep this reply to this ask for the rest of its life, and answer the same ask from it from then
+/// on, at the position it was read at: the cluster's log naming the tenant that claimed the pair, with that tenant's
+/// log, read at the cluster's log, and no refusal. Nothing changes that once it is written: a claim is never released
+/// (`claim_pair`, docs/NOT-WIRED.md) and a tenant's id and log are drawn once (`create_tenant`), so a node asking again
+/// would hear this, at a later position. What can change of a tenant's caller is read from its tenant's log. A pair no
+/// tenant has claimed is asked again, since one may claim it later, and so is the platform issuer's keys, which the
+/// platform's own callers read (DST-FINDINGS 202: every request asked this first).
+fn keeps(actor: &str, body: &[u8], reply: &[u8]) -> bool {
+    let Ok(PlatformReply::Found { fact, read }) = PlatformReply::from_bytes(reply) else {
+        return false;
+    };
+    is_a_claim_ask(actor, body)
+        && read.iter().any(|one| one.log == CLUSTER_LOG)
+        && field_in(&fact, field::KEYS).is_none()
+        && field_in(&fact, field::TENANT).and_then(tenant_in).is_some()
+        && matches!(field_in(&fact, field::LOG), Some(Value::Text(_)))
+}
+
+/// Whether this asks a tenant's log one of the facts the door and the routes read of it, which a node may answer from
+/// what it heard within S-POLICY-04's window (decision 200): a binding, a person's standing or an app. Nothing else is:
+/// a write, nor a read that turns on who asks, as `ReadAppToChange` does.
+fn is_a_fact_ask(body: &[u8]) -> bool {
+    PlatformRequest::from_bytes(body).is_ok_and(|asked| {
+        matches!(
+            asked.action,
+            PlatformAction::ReadBinding | PlatformAction::ReadStanding | PlatformAction::ReadApp
+        )
+    })
 }
 
 /// What the cluster's log said of the pairs tenants claimed, as one life of a node heard it, by the ask that heard it:
-/// the cluster's own state (S-LOG-11), kept under its scope, holding only replies `VerifyingAsk::keeps` took.
+/// the cluster's own state (S-LOG-11), kept under its scope, holding only replies `keeps` took.
 #[derive(Default)]
 struct HeardClaims {
     replies: BTreeMap<Vec<u8>, Vec<u8>>,
@@ -213,29 +220,85 @@ impl Scoped for HeardClaims {
     type Scope = ClusterScope;
 }
 
-/// What one life of a node keeps of the cluster log's claims of pairs, so that the door's first ask of a claimed pair
-/// is answered from what was heard, at the position it was read at, and not asked again (DST-FINDINGS 202). A new life
-/// keeps nothing, as a process starts with nothing. It holds one reply per pair a tenant claimed, so it grows as the
-/// cluster log's claims do and no faster.
+/// What a claimed tenant's log answered of the facts `is_a_fact_ask` names, as one life of a node heard each, by the ask,
+/// with when on the node's monotonic clock it was heard: that tenant's own state, kept under its scope.
+#[derive(Default)]
+struct HeardOfTheTenant {
+    replies: BTreeMap<Vec<u8>, (Vec<u8>, u64)>,
+}
+
+impl Scoped for HeardOfTheTenant {
+    type Scope = TenantScope;
+}
+
+/// What one life of a node keeps of what it heard the cluster's log and its claimed tenants' logs answer, so that a fault
+/// on one of those logs' holders doesn't fail every request in flight (DST-FINDINGS 202). The cluster log's claims never
+/// change, so they are kept for the life. A tenant's log's facts are answered from only while the node's own window says
+/// they were heard recently enough (decision 200), which the kernel is handed, holding no period of its own. A new life
+/// keeps nothing, as a process starts with nothing.
 #[derive(Default)]
 pub struct NodeClaims {
     heard: ScopedMap<HeardClaims>,
+    tenants: ScopedMap<HeardOfTheTenant>,
 }
 
 impl NodeClaims {
-    /// The reply kept to this ask, if the door lets it be answered from one and one was kept.
-    pub fn reply_to(&self, asked: &VerifyingAsk) -> Option<Vec<u8>> {
-        let heard = self.heard.get(&mint_cluster()).filter(|_| asked.may_be_kept())?;
-        heard.replies.get(&asked.body).cloned()
+    /// The reply kept to this ask of this actor: the cluster log's claim of a pair, or a claimed tenant's log's answer of
+    /// a fact, if `fresh` says the time it was heard is within its window.
+    pub fn reply_to(&self, actor: &str, body: &[u8], fresh: impl Fn(u64) -> bool) -> Option<Vec<u8>> {
+        if is_a_claim_ask(actor, body) {
+            return self.heard.get(&mint_cluster())?.replies.get(body).cloned();
+        }
+        let tenant = is_a_fact_ask(body).then(|| self.tenant_of(actor)).flatten()?;
+        let (reply, heard_ms) = self.tenants.get(&tenant)?.replies.get(body)?;
+        fresh(*heard_ms).then(|| reply.clone())
     }
 
-    /// Keeps this reply to this ask, if the door says it is one to keep.
-    pub fn heard(&mut self, asked: &VerifyingAsk, reply: &[u8]) {
-        if asked.keeps(reply) {
+    /// What this ask of this actor was answered, heard at `heard_ms` on the node's monotonic clock. A claim `keeps`
+    /// takes is kept for the life. Of a claimed tenant's log, a fact found there is kept from now, a refusal of it ends
+    /// it, and a write that log applied, or a Gone from it, ends all it kept of that tenant at once.
+    pub fn heard(&mut self, actor: &str, body: &[u8], reply: &[u8], heard_ms: u64) {
+        if keeps(actor, body, reply) {
             let mut heard = self.heard.remove(&mint_cluster()).unwrap_or_default();
-            heard.replies.insert(asked.body.clone(), reply.to_vec());
+            heard.replies.insert(body.to_vec(), reply.to_vec());
             self.heard.insert(&mint_cluster(), heard);
+            return;
         }
+        let Some(tenant) = PlatformRequest::from_bytes(body)
+            .ok()
+            .and_then(|_| self.tenant_of(actor))
+        else {
+            return;
+        };
+        let mut kept = self.tenants.remove(&tenant).unwrap_or_default();
+        let fact = is_a_fact_ask(body);
+        match PlatformReply::from_bytes(reply) {
+            Ok(PlatformReply::Found { read, .. }) if fact && read.iter().any(|one| one.log == actor) => {
+                kept.replies.insert(body.to_vec(), (reply.to_vec(), heard_ms));
+            }
+            Ok(PlatformReply::Applied { .. }) => kept.replies.clear(),
+            Ok(PlatformReply::Refused { reason, .. }) if reason == PlatformRefusal::Gone => kept.replies.clear(),
+            Ok(PlatformReply::Found { .. } | PlatformReply::Refused { .. }) | Err(_) if fact => {
+                kept.replies.remove(body);
+            }
+            Ok(PlatformReply::Found { .. } | PlatformReply::Refused { .. }) | Err(_) => {}
+        }
+        self.tenants.insert(&tenant, kept);
+    }
+
+    /// The tenant whose log this is, as a claim kept here names it, by the handle the kernel mints from that claim.
+    fn tenant_of(&self, actor: &str) -> Option<ScopeHandle<TenantScope>> {
+        let claims = self.heard.get(&mint_cluster())?;
+        claims.replies.values().find_map(|reply| {
+            let Ok(PlatformReply::Found { fact, .. }) = PlatformReply::from_bytes(reply) else {
+                return None;
+            };
+            let names = matches!(field_in(&fact, field::LOG), Some(Value::Text(log)) if log.as_str() == actor);
+            field_in(&fact, field::TENANT)
+                .and_then(tenant_in)
+                .filter(|_| names)
+                .map(mint_claimed_tenant)
+        })
     }
 }
 
