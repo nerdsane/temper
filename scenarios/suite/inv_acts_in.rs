@@ -152,7 +152,6 @@ impl Invariant for ActsInItsTenant {
         let counts = kept.counts;
         vec![
             ("asks of a tenant's caller's tries", counts.asks),
-            ("tries of a tenant's caller ended", counts.tenants),
             ("tries naming another tenant", counts.naming_another),
             ("bindings done", counts.bindings),
         ]
@@ -162,11 +161,15 @@ impl Invariant for ActsInItsTenant {
             return Some(format!("{}: {}", self.name(), in_use()));
         };
         let ActsCounts {
-            platform, anonymous, ..
+            tenants,
+            platform,
+            anonymous,
+            ..
         } = kept.counts;
         Some(format!(
-            "{platform} try(ies) of the platform's and {anonymous} with no credential it doesn't judge; {} try(ies) and \
-             {} ask(s) whose credential's pair no answer resolved",
+            "{tenants} try(ies) of a tenant's caller ended, of which only those naming another tenant are judged at \
+             their end; {platform} try(ies) of the platform's and {anonymous} with no credential it doesn't judge; {} \
+             try(ies) and {} ask(s) whose credential's pair no answer resolved",
             kept.unresolved.len(),
             kept.asks_waiting.len()
         ))
