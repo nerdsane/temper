@@ -28,7 +28,7 @@ const LAMPS: &str = "checks/explorer/gate_apps/lamps.qnt";
 const ALL_PROVEN: &str = "checks/explorer/gate_apps/all_proven.qnt";
 const EVERY_OPERATOR: &str = "checks/explorer/gate_apps/every_operator.qnt";
 const COUNTER: &str = "checks/admission-binary/app.qnt";
-const TALLIES: &str = "scenarios/kernel/quint-apps/texts/tallies.qnt";
+const TALLIES: &str = "checks/explorer/gate_apps/tallies.qnt";
 const REGISTRY: &str = "checks/kernel-generic/registry/registry.qnt";
 const FORMS: &str = "checks/quint-skin/forms/forms.qnt";
 const SHOP: &str = "checks/quint-skin/shop";
@@ -280,8 +280,8 @@ fn a_search_past_its_budget_says_so(tools: &Tools, log: &mut Log) -> Result<(), 
 }
 
 /// A rule inside one actor that its search stopped short of, with no proof, is runtime-enforced, so the check it
-/// generates is all that stands in the way. `a_stopped_rule_refuses_every_move` holds that on the real machine. The same
-/// app is what it runs: here is what the real search and the real solvers make of it, which that scenario can't ask.
+/// generates is all that stands in the way. `a_stopped_rule_refuses_every_move` held that on the machine a node runs,
+/// until decision 204 (a) retired it. Here is what the search and the solvers admission runs make of the same app.
 fn a_rule_stopped_short_is_runtime_enforced(tools: &Tools, log: &mut Log) -> Result<(), String> {
     let judged = judge(TALLIES, tools)?;
     log.check(

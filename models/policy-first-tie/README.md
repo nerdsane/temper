@@ -13,7 +13,7 @@ It holds 11 of the model's 13 rules: `policy_decides_before_the_step`, `a_confli
 - `one_decision_waits_per_caller`: a pending decision is the control actor's (`pending_decisions` in `control.rs`), and no move answers one on `main` yet. `Step::AskDecision` isn't taken.
 - `a_receipt_shows_what_may_be_read_now`: a receipt on `main` carries its position and no record body, so there is nothing to compare. The machine shows less than the rule allows, which is no break of it.
 - What a refusal says beyond its kind and position: who would pass, its remedy, its sentence (`TypedRefusal`). The scenarios read that.
-- Faults, a takeover, the dedup window, and more than one record or actor. It's not a scenario and draws no faults: `a_stranger_hears_one_answer_to_a_move` and the others under `scenarios/policy/policy-first/` run the real machine under them.
+- Faults, a takeover, the dedup window, and more than one record or actor. It's not a scenario and draws no faults. The scenarios that ran the machine under them, `a_stranger_hears_one_answer_to_a_move` and the others under `scenarios/policy/policy-first/`, were retired by decision 204 (a).
 - A node's grants as the control actor's log gives them: here a grant change makes the machine again under the other grants, as `MoveTable::policy` hands them, and `ServedMachine`'s following of the control actor isn't walked.
 
 ## Tried
