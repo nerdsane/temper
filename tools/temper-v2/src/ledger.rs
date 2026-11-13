@@ -1081,6 +1081,10 @@ impl RedCases {
     }
 
     fn expect_plant(&mut self, what: &str, caught: bool, stale: bool) -> Result<()> {
+        self.expect_plant_of(what, Some("its line"), (caught, stale))
+    }
+
+    fn expect_plant_of(&mut self, what: &str, line: Option<&str>, (caught, stale): (bool, bool)) -> Result<()> {
         self.at_tip()?;
         let plant = plant::Plant {
             id: "S-X-01".to_string(),
@@ -1088,7 +1092,7 @@ impl RedCases {
             file: "plants/S-X-01/a-bug.patch".to_string(),
             check: "49-reads".to_string(),
             invariant: None,
-            line: None,
+            line: line.map(str::to_string),
             by: None,
         };
         let found = self.history.plant(&plant);
@@ -1179,6 +1183,7 @@ fn answer_cases() -> Result<(usize, Vec<String>)> {
     cases.expect_check("a check passed at main's tip", "49-reads", true, false)?;
     cases.expect_scenario("a scenario passed at main's tip", true, false)?;
     cases.expect_plant("a plant was caught at main's tip", true, false)?;
+    cases.expect_plant_of("a record says caught of a plant with no line", None, (false, false))?;
 
     let unread = cases.commit(&[(UNREAD, EDITED)])?;
     cases.expect_check("nothing a check reads changed since its pass", "49-reads", true, false)?;
@@ -2092,12 +2097,18 @@ impl History {
         let is_it = |l: &&PlantLine| l.key == key && l.check == plant.check;
         let mut line = self.line.iter();
         let found = line.find_map(|commit| Some((commit, self.plants.get(commit)?.iter().rev().find(is_it)?)));
+        // A record from before UNCONFIRMED said "caught" of such a plant on any exit 1.
+        let unconfirmed = plant.line.is_none() && plant.invariant.is_none();
+        let said = |line: &PlantLine| match line.verdict.as_str() {
+            "caught" if unconfirmed => plant::UNCONFIRMED.to_string(),
+            verdict => verdict.to_string(),
+        };
         PlantState {
             name: plant.name.clone(),
             check: plant.check.clone(),
             invariant: plant.invariant.clone(),
             by: plant.by.clone(),
-            verdict: found.map_or("not run".to_string(), |(_, line)| line.verdict.clone()),
+            verdict: found.map_or("not run".to_string(), |(_, line)| said(line)),
             commit: found.map(|(commit, _)| commit.clone()),
             stale: found.is_some_and(|(commit, _)| self.stale_since("70-plants", commit)),
         }
