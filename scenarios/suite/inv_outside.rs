@@ -244,6 +244,11 @@ struct Counts {
     opened_from_the_bucket: usize,
 }
 
+/// How many, as the report counts.
+fn len_of(count: usize) -> u64 {
+    u64::try_from(count).unwrap_or(u64::MAX)
+}
+
 /// A request heard under a key no log read so far showed then, kept to be judged once one does: its key, and the request.
 #[derive(Clone, Debug)]
 struct Waiting {
@@ -1243,19 +1248,28 @@ impl Invariant for EffectsRunAfterTheCommit {
         }
         self.unread.none_left().map_err(|what| broken(name, what))
     }
+    fn judged(&self) -> Vec<(&'static str, u64)> {
+        let Ok(so_far) = self.heard.try_borrow() else {
+            return vec![];
+        };
+        let Counts { effects, attempts, .. } = so_far.counts;
+        vec![
+            ("effects", len_of(effects)),
+            ("attempts the outside world heard", len_of(attempts)),
+        ]
+    }
     fn counted(&self) -> Option<String> {
         let Ok(so_far) = self.heard.try_borrow() else {
-            return Some(format!("{}: {}", self.name(), in_use()));
+            return Some(in_use());
         };
         let Counts {
-            effects,
-            attempts,
             queries,
             outcomes,
             rebuilds,
             starts_timed,
             starts_seen,
             opened_from_the_bucket,
+            ..
         } = so_far.counts;
         let mut slack = so_far.anchor_slack.clone();
         slack.sort_unstable();
@@ -1271,12 +1285,12 @@ impl Invariant for EffectsRunAfterTheCommit {
             lag.get(lag.len() / 2).copied().unwrap_or(0),
         );
         Some(format!(
-            "effects_run_after_the_commit judged {effects} effect(s), {outcomes} outcome(s) in one log at the end, \
-             {starts_timed} of {starts_seen} start(s) seen timed on their holder ({opened_from_the_bucket} \
-             holder(s) opened from the bucket), and {attempts} attempt(s) and {queries} query(ies) the outside world \
-             heard, each against the bucket ({rebuilds} rebuild(s)); {matched} bound time(s) taken from a log's look \
-             at the row the bucket later held, the bucket {most} ms later at most, {middle} ms at the median, and that \
-             look {lag_most} ms at most, {lag_middle} ms at the median, after some node's log first showed the effect"
+            "{outcomes} outcome(s) in one log at the end, {starts_timed} of {starts_seen} start(s) seen timed on their \
+             holder ({opened_from_the_bucket} holder(s) opened from the bucket), and {queries} query(ies) the outside \
+             world heard, each against the bucket ({rebuilds} rebuild(s)); {matched} bound time(s) taken from a log's \
+             look at the row the bucket later held, the bucket {most} ms later at most, {middle} ms at the median, and \
+             that look {lag_most} ms at most, {lag_middle} ms at the median, after some node's log first showed the \
+             effect"
         ))
     }
 }
@@ -1447,9 +1461,9 @@ impl Invariant for EffectsThatMayRepeatSaySo {
         }
         self.unread.none_left().map_err(|what| broken(name, what))
     }
-    fn counted(&self) -> Option<String> {
+    fn judged(&self) -> Vec<(&'static str, u64)> {
         let Ok(so_far) = self.heard.try_borrow() else {
-            return Some(format!("{}: {}", self.name(), in_use()));
+            return vec![];
         };
         let Counts {
             effects,
@@ -1457,10 +1471,13 @@ impl Invariant for EffectsThatMayRepeatSaySo {
             queries,
             ..
         } = so_far.counts;
-        Some(format!(
-            "effects_that_may_repeat_say_so judged {effects} effect(s)' labels and journals, and {attempts} attempt(s) \
-             and {queries} status query(ies) the outside world heard"
-        ))
+        vec![
+            ("effects' labels and journals", len_of(effects)),
+            (
+                "attempts and status queries the outside world heard",
+                len_of(attempts.saturating_add(queries)),
+            ),
+        ]
     }
 }
 

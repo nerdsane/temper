@@ -1,0 +1,18 @@
+check: 48-scope
+line: a node keeps what a tenant's log answered before a write it applied, heard after that write
+by: plantwriter
+why: S-TENANT-01 and S-POLICY-04 (decision 200: a delete or a refusal heard stops it at once): a fact a tenant's log answered at a position before a write it applied, or a Gone, is kept when its answer is heard after that end, so a node goes on answering from what the log said before the change it has already heard.
+
+diff --git a/crates/temper-kernel/src/caller.rs b/crates/temper-kernel/src/caller.rs
+index e8a8812fd..9579937bc 100644
+--- a/crates/temper-kernel/src/caller.rs
++++ b/crates/temper-kernel/src/caller.rs
+@@ -284,7 +284,7 @@ impl NodeClaims {
+         let fact = is_a_fact_ask(body);
+         let at = |read: &[PlatformPosition]| read.iter().find(|one| one.log == actor).map(|one| one.position);
+         match PlatformReply::from_bytes(reply) {
+-            Ok(PlatformReply::Found { read, .. }) if fact && at(&read).is_some_and(|at| at >= kept.ended_at) => {
++            Ok(PlatformReply::Found { read, .. }) if fact && at(&read).is_some() => {
+                 let reply = reply.to_vec();
+                 kept.replies.insert(body.to_vec(), HeardFact { reply, heard_ms });
+             }

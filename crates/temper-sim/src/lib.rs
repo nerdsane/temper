@@ -1117,6 +1117,11 @@ impl NodeView<'_> {
     pub fn boots(&self) -> u64 {
         self.cluster.boots(self.id)
     }
+    /// This node's own monotonic clock, as what runs on it reads it: `None` for a node that never booted.
+    #[must_use]
+    pub fn mono_ms(&self) -> Option<u64> {
+        self.cluster.now_on(self.id).map(|now| now.mono_ms)
+    }
     /// This node takes new work, as a caller can tell from its answers: it is not shutting down.
     #[must_use]
     pub fn admitting(&self) -> bool {
@@ -3190,6 +3195,16 @@ impl<M: MakesMachine> Sim<M> {
     #[must_use]
     pub fn module_runs(&self) -> Vec<ModuleRun> {
         self.outside_work.runs()
+    }
+
+    /// How many calls of this actor's app's modules the nodes ran, by that app's module host's own count, which no
+    /// record of this run's keeps beside it.
+    #[must_use]
+    pub fn module_calls_of(&self, actor: &str) -> u64 {
+        match mint_running(&runtime_name(actor)) {
+            Ok(RunningScope::Actor(actor)) => self.modules.0.get(&actor.app()).map_or(0, AppModules::calls),
+            _ => 0,
+        }
     }
 
     /// The seed this run was started with.
