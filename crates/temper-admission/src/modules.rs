@@ -59,7 +59,8 @@ const TRUST_ESCAPES: &[&str] = &[
 
 /// What an author's source may not call, each a macro of where it is built: Verus reads a source for the host, in its
 /// proof file, and rustc builds it for wasm32, in another file, at another line, under another crate's name, so a branch
-/// on one has Verus prove a branch a node need not run (finding 219). As names they are free: a variable may be `line`.
+/// on one has Verus prove a branch a node need not run (finding 219). As names they are free, a variable may be `line`,
+/// but no `use` item may name one, so none is called under another name.
 const PLACE_MACROS: [&str; 5] = ["cfg", "line", "column", "file", "module_path"];
 
 /// Each word and each mark of punctuation an author wrote, in order, past its comments and its literals, or why it does
@@ -213,7 +214,13 @@ pub fn module_source_refusal(source: &str) -> Option<ModuleStepFailed> {
         }
         _ => None,
     });
-    if let Some(called) = called {
+    // And under another name: any of them named in a `use` item, from its `use` to its `;` (`use core::line as here;`).
+    let renamed = lexemes.split(|one| one == ";").find_map(|item| {
+        let from = item.iter().position(|one| one == "use")?;
+        let named = item.get(from..)?.iter();
+        named.find_map(|one| PLACE_MACROS.iter().copied().find(|place| *place == one.as_str()))
+    });
+    if let Some(called) = called.or(renamed) {
         return Some(ModuleStepFailed::Names(called));
     }
     let starts = TRUST_PREFIXES
