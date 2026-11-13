@@ -1318,6 +1318,20 @@ fn answer_cases() -> Result<(usize, Vec<String>)> {
         cases.seeds_ran(&ran, &format!("seeds=3 also= twice=true fresh=true{judged}"));
         cases.expect_invariant(what, counts)?;
     }
+    // Where 60-dst asks for three seeds, each of the three must be judged on, each once however often it is named.
+    let needed = cases.history.seeds_needed;
+    cases.history.seeds_needed = 3;
+    for (what, judged, counts) in [
+        ("a suite invariant judged on 1 of 3 seeds needed", " judged=it_judges:2", false),
+        ("a suite invariant judged on 1 of 3 seeds needed, named thrice", " judged=it_judges:2,2,2", false),
+        ("a suite invariant judged on 3 of 3 seeds needed", " judged=it_judges:1,2,3", true),
+    ] {
+        cases.back_to(&base)?;
+        let ran = cases.commit(&[(UNREAD, "judged of three\n")])?;
+        cases.seeds_ran(&ran, &format!("seeds=3 also= twice=true fresh=true{judged}"));
+        cases.expect_invariant(what, counts)?;
+    }
+    cases.history.seeds_needed = needed;
 
     cases.history.twice_first = Some(1);
     cases.back_to(&base)?;
