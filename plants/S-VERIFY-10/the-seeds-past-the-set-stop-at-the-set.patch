@@ -1,5 +1,5 @@
 check: 85-vacuity-and-seeds
-line: TO-BE-SET
+line: rare-call.qnt was not refused after seeds 1 to 16 for OutsideStepFailed alone
 by: plantwriter
 why: S-VERIFY-10 and decision 202 (a set that passed but reached no kind of fault it must runs seeds past it, to its bound): the loop past the set bounds the last seed it runs by the count of seeds past the set and not by the set's end plus that count, so with eight in each it runs none, and a bundle whose eight seeds miss a kind of fault is refused on its eight alone, never asked of seeds 9 to 16.
 
