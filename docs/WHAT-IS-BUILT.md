@@ -135,7 +135,7 @@ The platform makes tenants, and each binds the issuers it accepts. A caller sign
 | A tool for authors to write a spec's generated part | `temper-bundle` is not on main (docs/NOT-WIRED.md) |
 | A release | `84-release-integrity` (what ships is what was built and tested) is red (heavy, `e2cd69c67`) |
 | A latency ratchet for the 50 ms p99 target; a parity tool against v1 | No check runs either |
-| Checks red | At main: `48-scope` (state keyed by scope), `49-kernel-generic` (no app's names in the kernel), `49-no-waits-in-a-step`, `60-dst`. Heavy: `45-app-input` (no input crashes kernel code), `47-determinism`, `49-a-fire-applies-once`, `49-bundle-hash`, `49-core-proofs`, `49-log-checked-at-its-position`, `49-messages-between-actors`, `49-one-owner` (one owner per kernel concern), `49-one-timer-kind`. At `028beb1fd`: `61-no-unrun-code`, `70-plants`, `71-trace-check-canaries`, the continuous seeds |
+| Other checks red | At main: `49-kernel-generic` (no app's names in the kernel), `49-no-waits-in-a-step` (a step waits on nothing), `60-dst` (the simulator's scenarios). Heavy: `45-app-input` (no input crashes kernel code), `49-bundle-hash` (a bundle's identity is the hash the kernel computes), `49-one-owner` (one owner per kernel concern). At `028beb1fd`: `61-no-unrun-code` (every kernel function runs in a check) and the continuous seeds. The rows above name the rest |
 
 ## How it fits with Temper v1
 
