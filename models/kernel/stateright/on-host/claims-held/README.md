@@ -21,7 +21,7 @@ What it models is `../claims`'s: unique keys and grant uses (protocol 4.4) under
 
 ## Runs
 
-`RESULTS.md` has what each run found. No check runs this model yet: its rows for `checks/models-on-host-beside/results.txt` wait for Sesh's words, on branch `work/models-held-c-mc-pins`. On a workspace, never on the laptop, from this folder:
+`RESULTS.md` has what each run found. `checks/75` runs this model, at the sizes its results file pins. On a workspace, never on the laptop, from this folder:
 
 ```sh
 cargo run --release --offline --locked -- check --mode=dfs --sym                                # reply-gonly, check 75's row

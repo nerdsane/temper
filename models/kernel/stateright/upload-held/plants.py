@@ -4,7 +4,7 @@
     plants.py [plant name ...]      run them, each control first as listed
     plants.py --list                name them
 
-The plants are `../plant-round-2`'s for `../upload` (work/plant-round-2, plants/upload.py, 10 November), each moved onto
+The plants are `../plant-round-2`'s for `upload` (work/plant-round-2, plants/upload.py, 10 November), each moved onto
 this model's text where that text moved, and named as there. A plant this model's own change made a rule is marked so. Each line
 printed: plant | arguments | each property that fails, with the length of its shortest failing run, or NOT CAUGHT. A full search
 finds which properties fail, and each is searched again with ../small's shortest-run search (--stop), whose run is printed, step
@@ -136,7 +136,7 @@ PLANTS = [
     Plant("key-scoped-to-the-app", "check --size=two-records",
           [(M, "let earlier = s.log.iter().find(|commit| commit.key == one.key && commit.record == one.record);",
             "let earlier = s.log.iter().find(|commit| commit.key == one.key);")],
-          "the round's key-scoped-to-the-record is this model's own rule now (U-3); this is its reverse, ../upload's app-wide key"),
+          "the round's key-scoped-to-the-record is this model's own rule now (U-3); this is its reverse, upload's app-wide key"),
 ]
 
 _by_name = {p.name: p for p in PLANTS}

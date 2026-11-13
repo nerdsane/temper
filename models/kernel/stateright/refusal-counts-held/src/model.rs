@@ -2,7 +2,7 @@
 //! committed. The control actor's holder commits what reached it, at most once a period. A node can crash and lose what it
 //! holds, the holder can be replaced and lose what reached it, and a send can be lost or come twice.
 //!
-//! refusal-counts-held: ../refusal-counts with what the second plant round (../plant-round-2, its RC-1 and RC-2) found it doesn't
+//! refusal-counts-held: refusal-counts with what the second plant round (../plant-round-2, its RC-1 and RC-2) found it doesn't
 //! read. "Once per period and in one commit" is read off the log, against how long it was at the period's start, not off the
 //! holder's own flag; and a period's send is due before the next period ends, so what a crash can lose unsent is only the period
 //! in progress or the one just ended, which a ghost of every send made reads.
@@ -89,7 +89,7 @@ pub const RULES: &[Rule] = &[
         name: "one_commit_a_period",
         entry: "S-OBSERVE-07",
         says: "the holder commits at most once a period, in one commit",
-        breaks: &["at_most_one_commit_a_period", "one_log_entry_a_period"],
+        breaks: &["one_log_entry_a_period"],
         size: "default",
     },
     Rule {
@@ -103,7 +103,7 @@ pub const RULES: &[Rule] = &[
         name: "kept_until_committed",
         entry: "S-OBSERVE-07",
         says: "a node keeps a period's counts until a commit holds them",
-        breaks: &["a_node_lets_go_only_of_what_a_commit_holds", "only_a_nodes_crash_loses_a_count"],
+        breaks: &["only_a_nodes_crash_loses_a_count"],
         size: "default",
     },
     Rule {

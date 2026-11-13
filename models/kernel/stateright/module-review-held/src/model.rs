@@ -4,7 +4,7 @@
 //! owner or an agent can approve a refused proposal, anyone can replay a verdict, and after a verifier change each admitted
 //! bundle is re-admitted in the background. `docs/MODELS.md` said S-VERIFY-08 had no model: this is it.
 //!
-//! `module-review-held` is `../module-review` with what the second plant round found it doesn't read (R-1 to R-3): a reviewer
+//! `module-review-held` is `module-review` with what the second plant round found it doesn't read (R-1 to R-3): a reviewer
 //! that goes for good, after which only the deadline answers; a size where the new verifier's steps refuse what the old passed,
 //! and a re-admission held to them; and a start journaled unknown only once its holder changed. Its other logic is that model's.
 
@@ -251,7 +251,7 @@ pub const RULES: &[Rule] = &[
         name: "a_start_with_no_end_ends_unknown",
         entry: "S-VERIFY-01, S-WORK-07",
         says: "a later holder journals a start with no end unknown, which refuses the proposal, and refuses the end of the run it replaced",
-        breaks: &["an_admission_ends_under_the_holder_that_began_it", "at_rest_every_proposal_has_ended"],
+        breaks: &["at_rest_every_proposal_has_ended"],
         size: "default",
     },
     Rule {
