@@ -9,12 +9,12 @@
 # shows the bundle served and its policy permitting her, so that what refuses her on the platform's route next is that
 # route and not the policy; the platform is still kept out of the person's route; and the value is in no file the run
 # left and no line the node said, in plain text, hex or base64. No fault runs here, and the simulator is where the
-# faults are (scenarios/door/vault). Exit 1 means a promise is broken, a node that has no such route among them, and
+# faults are (scenarios/suite/inv_vault.rs). Exit 1 means a promise is broken, a node that has no such route among them, and
 # exit 2 that this could not run.
 # covers = ["S-DOOR-03"]
 # route = "runtime"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["crate:temper-serve", "crate:temper-admission", "crate:temper-sim", "tools/first-run", "docs/first-run", "version:python3", ".cargo", "outside:/home/user/opt/solvers", "scenarios/kernel/quint-apps/table_workload.rs", "scenarios/kernel/quint-apps/watching.rs"]
+# reads = ["crate:temper-serve", "crate:temper-admission", "crate:temper-sim", "tools/first-run", "docs/first-run", "version:python3", ".cargo", "outside:/home/user/opt/solvers", "scenarios/suite/seeds/table_workload.rs", "scenarios/suite/seeds/watching.rs"]
 set -u
 # Beside other checks, what it builds goes to a target directory of its own, compiled in the tree's shared build
 # directory when the runner names one, so no other check's build of these crates with other features replaces

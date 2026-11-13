@@ -11,7 +11,7 @@
 //! in commit order, serving only within the lease and taking only a lapsed one, a fence refusing only what never ran, and a
 //! firing consuming its arming in its own commit, when it is due. Each can be taken out.
 //!
-//! The held copy (C-11's default: `../node-core` stays as it is) adds what the second plant round found nothing reads
+//! The held copy (C-11's default: `node-core` retired on 13 November) adds what the second plant round found nothing reads
 //! (`../plant-round-2/RESULTS-2.md`, NC-1): that an arming leaves what the bucket holds only with its own firing, read off the
 //! bucket's durable database and the history of what its checks made durable, not off a core's memory.
 

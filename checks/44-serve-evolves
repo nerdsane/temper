@@ -13,10 +13,12 @@
 # naming no parent, are refused at their route, `new_version_not_checked_yet`, since each verdict is over another version.
 # The bucket is docker's SeaweedFS, pinned by its digest, so a machine this runs on needs docker and that image or a way
 # to pull it. Exit 1 means a promise is broken, and exit 2 means this could not run.
+# It is a script, not agents using a live v2 as users, which is what SPEC's route for S-EVOLVE-13 and S-VERIFY-01,
+# qa, is, so it can't meet those rows.
 # covers = ["S-EVOLVE-13", "S-VERIFY-01"]
-# route = "qa"
+# route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["crate:temper-serve", "crate:temper-admission", "crate:temper-sim", "crate:temper-check", "tools/first-run", "docs/first-run", "checks/authoring-pilot/fill.rs", "version:python3", ".cargo", "outside:/home/user/opt/solvers", "scenarios/kernel/quint-apps/table_workload.rs", "scenarios/kernel/quint-apps/watching.rs"]
+# reads = ["crate:temper-serve", "crate:temper-admission", "crate:temper-sim", "crate:temper-check", "tools/first-run", "docs/first-run", "checks/authoring-pilot/fill.rs", "version:python3", ".cargo", "outside:/home/user/opt/solvers", "scenarios/suite/seeds/table_workload.rs", "scenarios/suite/seeds/watching.rs"]
 set -uo pipefail
 if [ -n "${TEMPER_V2_SHARED_BUILD:-}" ]; then
     export CARGO_BUILD_BUILD_DIR="$TEMPER_V2_SHARED_BUILD" CARGO_TARGET_DIR="$TEMPER_V2_SHARED_BUILD/checks/${0##*/}"

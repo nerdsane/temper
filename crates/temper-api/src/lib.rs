@@ -171,16 +171,6 @@ impl Asking {
         }
     }
 
-    /// The door's own ask, if this is one, which says whether a node may answer it from what it kept
-    /// (`temper_kernel::caller::NodeClaims`).
-    pub fn of_the_door(&self) -> Option<&VerifyingAsk> {
-        if let At::Verifying { door, .. } = self.at.as_ref() {
-            Some(door)
-        } else {
-            None
-        }
-    }
-
     pub fn status_apps(&self) -> Vec<String> {
         if let At::Status(StatusAt::Reports(reading)) = self.at.as_ref() {
             reading.app_prefixes()

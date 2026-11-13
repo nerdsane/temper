@@ -13,7 +13,7 @@
 # covers = ["S-VERIFY-05"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["checks/one-meaning", "scenarios/verify/one-meaning-cross-checks", "checks/explorer/gate_apps", "tracked:*.qnt", "crate:temper-ir", "crate:temper-step", "crate:temper-quint", "crate:temper-check", "crate:temper-admission", "version:quint", "version:node", ".cargo", "outside:$TEMPER_V2_SOLVERS"]
+# reads = ["checks/one-meaning", "checks/explorer/gate_apps", "tracked:*.qnt", "crate:temper-ir", "crate:temper-step", "crate:temper-quint", "crate:temper-check", "crate:temper-admission", "version:quint", "version:node", ".cargo", "outside:$TEMPER_V2_SOLVERS"]
 set -uo pipefail
 built="$(mktemp -d)" || exit 2
 trap 'rm -rf "$built"' EXIT
@@ -54,4 +54,4 @@ rustc --edition 2024 -o "$built/one_meaning" -L "dependency=$shared/debug/deps" 
     --extern "temper_check=$debug/libtemper_check.rlib" \
     --extern "temper_admission=$debug/libtemper_admission.rlib" \
     checks/one-meaning/main.rs || exit 2
-"$built/one_meaning" "$PWD/scenarios/verify/one-meaning-cross-checks" "$built" "$solvers"
+"$built/one_meaning" "$PWD/checks/one-meaning" "$built" "$solvers"

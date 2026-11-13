@@ -19,11 +19,12 @@
 //!
 //! To add a step as a unit lands: a variant in [`ProtocolStep`] with its name in [`ProtocolStep::fact`]
 //! and in [`FACTS_OF_THE_LOAD`] or [`FACTS_OF_THE_SCRIPT`], one function here with its guards, each
-//! through `when!` or `refuse!`, an arm each way in `protocol_log.rs`, one line in `recording.rs`, and a
-//! new scenario with a plant for each guard, through `trace_check::every_plant_caught`.
-//! `every_protocol_step_is_judged` then fails until real runs reach it, and `checks/71` turns each new
-//! guard off and takes each new fact away with nothing more to write.
-//! `scenarios/sim/trace_check/README.md` lists what is judged so far, and what is not.
+//! through `when!` or `refuse!`, an arm each way in `protocol_log.rs`, and one line in `recording.rs`.
+//! Decision 204 (a) retired the scenarios that planted a step for each guard and held each fact to
+//! arriving (`planted_step_fails_the_run`, `every_protocol_step_is_judged`, `rare_steps_are_judged`),
+//! and with them `checks/71`'s guard and fact sweeps, so nothing shows yet that a new guard can fail or
+//! that a new fact arrives. What was judged and what was not is in their README, retired with them:
+//! `git show 12d937200:scenarios/sim/trace_check/README.md`.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -201,9 +202,9 @@ pub enum ProtocolStep {
     Unload { node: u64, actor: String, how: LetGo },
 }
 
-/// Everything the check hears, each way it hears it, that a real load brings on any few seeds. Real
-/// runs must reach each one, or a rule rests on a fact that never arrives, and
-/// `every_protocol_step_is_judged` fails on any that no run brings.
+/// Everything the check hears, each way it hears it, that a load brings on any few seeds. Runs must
+/// reach each one, or a rule rests on a fact that never arrives: `every_protocol_step_is_judged` held
+/// that until decision 204 (a) retired it, and nothing holds it now.
 pub const FACTS_OF_THE_LOAD: [&str; 30] = [
     "Transition",
     "Crash/died",
@@ -236,8 +237,8 @@ pub const FACTS_OF_THE_LOAD: [&str; 30] = [
     "WireAnswer",
     "CallerHears/here",
 ];
-/// The ones a load brings too rarely to count on in a few seeds. `rare_steps_are_judged` takes the
-/// program through each of them on purpose.
+/// The ones a load brings too rarely to count on in a few seeds. `rare_steps_are_judged` took the
+/// program through each of them on purpose, until decision 204 (a) retired it.
 pub const FACTS_OF_THE_SCRIPT: [&str; 7] = [
     "EpochWritten/no owner",
     "Recover/reused",

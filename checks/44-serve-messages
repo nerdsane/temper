@@ -2,14 +2,15 @@
 # What a handler sends, on the serving program itself, as a real process on a real bucket and real disk, by
 # tools/first-run/errands.sh: a move's message reaches a record of another actor through a node's Messaging, its end comes back as
 # the sender's next move, a timer comes due with nothing asking, and each of those holds across a kill -9, as a caller reads
-# them back over HTTP. The simulator holds the same app under faults, in a_quint_message_reaches_another_actor, and it can't say
+# them back over HTTP. The simulator held the same app under faults, in a_quint_message_reaches_another_actor, until decision
+# 204 (a) retired it, and a simulator can't say
 # what this program starts, so without this no check would see a node that drops what its handlers send.
 # The bucket is docker's SeaweedFS, pinned by its digest, so a machine this runs on needs docker and that image or a way
 # to pull it. Exit 1 means a promise is broken, and exit 2 means this could not run.
 # covers = ["C-14"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["crate:temper-serve", "crate:temper-admission", "crate:temper-sim", "tools/first-run", "docs/first-run", "version:python3", ".cargo", "outside:/home/user/opt/solvers", "scenarios/kernel/quint-apps/table_workload.rs", "scenarios/kernel/quint-apps/watching.rs"]
+# reads = ["crate:temper-serve", "crate:temper-admission", "crate:temper-sim", "tools/first-run", "docs/first-run", "version:python3", ".cargo", "outside:/home/user/opt/solvers", "scenarios/suite/seeds/table_workload.rs", "scenarios/suite/seeds/watching.rs"]
 set -uo pipefail
 # Beside other checks, what it builds goes to a target directory of its own, compiled in the tree's shared build
 # directory when the runner names one, so no other check's build of these crates with other features replaces

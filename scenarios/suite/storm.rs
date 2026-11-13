@@ -25,8 +25,8 @@ use temper_kernel::control::{ControlReply, ControlRequest};
 use temper_kernel::platform::PlatformMachine;
 use temper_sim::outside::{Answer, Outside, Turn};
 use temper_sim::{
-    BundleStore, Event, Failure, ModulesStore, Options, OutsideWork, Request, Scenario, Schedule, Sim, Step, VaultAt,
-    World,
+    BundleStore, Event, Failure, ModulesStore, NodeView, Options, OutsideWork, Request, Scenario, Schedule, Sim, Step,
+    VaultAt, World,
 };
 
 use super::apps::{self, Loaded, Place};
@@ -102,8 +102,9 @@ const KEYED_DESTINATION: (&str, [u8; 4]) = (super::inv_keys::KEYED_HOST, [93, 18
 /// The teller's record type.
 const TELL_SET: &str = "Tell";
 /// The teller's four destinations, where each answers in the run's one outside world, as teller.qnt declares them: names,
-/// not bounds. Each tell asks one effect of each, in this order: `queried` honours keys and has a status query, `once` is
-/// at most once, `bare` honours no keys, and `brief` keeps keys for ten seconds.
+/// not bounds. Each tell asks one effect of `brief`, which keeps keys for ten seconds, then one of `queried`, which honours
+/// keys and has a status query, `once`, which is at most once, and `bare`, which honours no keys, and then one more of
+/// `brief` (teller.qnt).
 const TELLER_DESTINATIONS: [(&str, [u8; 4]); 4] = [
     ("queried.teller.example", [93, 184, 216, 70]),
     ("once.teller.example", [93, 184, 216, 71]),
@@ -267,6 +268,8 @@ pub struct Judge {
     /// The node each ask in `asking` was sent from, by its id: an end comes back to the node its ask was sent from, as
     /// a connection's answer comes back on it.
     sent_from: BTreeMap<u64, u64>,
+    /// When on its asking node's monotonic clock each end in `ends` came, by the ask's id, for the front.
+    ends_heard_at: BTreeMap<u64, u64>,
     /// Each actor a caller has asked of.
     pub actors: Vec<String>,
     /// Each app the storm loaded, by the hash of the bundle it is served under.
@@ -324,6 +327,9 @@ impl Judge {
             let mut heard = self.asking.remove(place);
             self.sent_from.remove(&id);
             book.ended(id, front::ask_ended(Some(&event)));
+            if let Some(mono_ms) = self.ends_heard_at.remove(&id) {
+                book.heard_at(id, mono_ms);
+            }
             heard.ended = Some(event);
             heard.ended_at = Some(at);
             self.by_a_shell.push(self.heard.len());
@@ -377,6 +383,17 @@ impl Scenario for Judge {
         self.ends.retain(|(one, ..)| *one != id);
         let at = self.a_moment();
         self.ends.push((id, event.clone(), at));
+        // When on the asking node's monotonic clock this end came, as serve's shell stamps the answer it hears: a held
+        // send or a wait for the next poll moves the run on, and the window counts from here (finding 202, decision 200).
+        let asking_node = self.sent_from.get(&id).copied();
+        let nodes = world.nodes();
+        let mono_ms = nodes
+            .iter()
+            .find(|view| Some(view.id()) == asking_node)
+            .and_then(NodeView::mono_ms);
+        if let Some(mono_ms) = mono_ms {
+            self.ends_heard_at.insert(id, mono_ms);
+        }
         Ok(())
     }
 
@@ -585,16 +602,8 @@ impl Judge {
                 trace: seen.trace.clone(),
             })
         });
-        // The seed's report of how much each invariant that counts judged, once each has had its last look, broken or
-        // not: one line on stderr, which `temper-v2 dst` reads past as a note, and which the trace holds nothing of.
-        let counted: Vec<String> = self
-            .invariants
-            .iter()
-            .filter_map(|invariant| invariant.counted())
-            .collect();
-        if !counted.is_empty() {
-            eprintln!("note: seed {} judged: {}", seen.seed, counted.join("; "));
-        }
+        // The seed's report, once each invariant has had its last look, broken or not.
+        self.report(seen.seed);
         last_looks?;
         // The audit looks again, by its same rules, at every answer the client heard, the quiet phase's among them, and
         // says how much it judged by each rule, as the invariants that count do: a line on stderr the trace holds
@@ -607,6 +616,19 @@ impl Judge {
         })?;
         eprintln!("note: seed {} audit judged: {judged:?}", seen.seed);
         Ok(())
+    }
+
+    /// The seed's report of how much each invariant that counts judged, at the run's end: a line on stderr for each,
+    /// which `temper-v2 dst` reads past as a note, and which the trace holds nothing of. One that judged nothing says so
+    /// (`invariant::said_of`). A run that fails before its end look reports nothing, as it passes nothing.
+    fn report(&self, seed: u64) {
+        for said in self
+            .invariants
+            .iter()
+            .filter_map(|invariant| invariant::said_of(invariant.as_ref()))
+        {
+            eprintln!("note: seed {seed} judged: {said}");
+        }
     }
 }
 
@@ -760,6 +782,7 @@ impl Run {
             ends: vec![],
             moments: 0,
             sent_from: BTreeMap::new(),
+            ends_heard_at: BTreeMap::new(),
             actors: vec![],
             apps: [&counter, &relay, &pager, &waits, &keyed, &teller]
                 .into_iter()
