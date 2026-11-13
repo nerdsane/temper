@@ -1,5 +1,7 @@
 # The timers model, held to what its plants found
 
+> The first `on-host/timers`, which this copy began beside, was retired on 13 November (decision 204 (b)): it missed plant round 2's TM-1, which SC-5t here catches. Where this file names `timers` or `../timers`, it means that copy as it stood at main `12d937200`.
+
 `../timers` with what the second independent plant round (`../../plant-round-2/RESULTS-2.md`, section on-host/timers, its findings TM-1 to TM-3) found that model doesn't read. It stands beside `../timers`, as C-11's default puts anything new: `../timers` is as it was, and its rows in `checks/models-on-host-beside/results.txt` and `checks/models-on-host-every-rule/results.txt` are unchanged. It is checked to a stated size and proves nothing for any size.
 
 What it models is `../timers`'s: one actor's timers on the host as it is, with the fence at the reply (protocol 3.1, 3.2, 4.1, 4.2 and 5; S-WORK-01, S-WORK-03, S-LOG-06's host facts, S-CLUSTER-05). That README says how the host is modelled, what the give-up record is, and what is left out; all of it holds here. This one says what is new. `RESULTS.md` has what each run found.
@@ -41,4 +43,4 @@ cargo run --release --offline --locked -- check --size=two-armings --check=fair
 python3 -I plants.py                                                    # the round's plants, aimed at this model
 ```
 
-No check runs this model yet: its rows for `checks/models-on-host-beside/results.txt` wait for Sesh's words, on branch `work/models-held-c-ct-pins` (`run/LANDING.md`, rule 7).
+`checks/73`, `75`, `76` and `49-a-fire-applies-once` run this model, at the sizes its results file pins.

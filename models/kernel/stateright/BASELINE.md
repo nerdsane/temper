@@ -1,5 +1,7 @@
 # Baseline of the Stateright models
 
+A record. The four models it baselines, `barrier`, `messages`, `claims` and `calls` for the store that fences at the append, were retired on 13 November (decision 204 (b)) and stand in git at main `12d937200`. Its section on what can change between runs, a witness a search can miss from timing alone, still holds for the models that stay.
+
 What the four small kernel models find as they were copied in, before any change. A later change runs the same command and compares. The state count should match exactly, and so should the property results, unless the change says why they move.
 
 Recorded on 8 November 2026 at commit 7f0d611, built offline with rustc 1.99.1 and stateright 0.31.0. The Verus proofs were not run for this baseline.
