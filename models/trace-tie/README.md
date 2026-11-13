@@ -11,7 +11,7 @@ A change to the model's guards that the copy does not make fails the check, and 
 
 ## What it does not reach
 
-- **Where the program does more than the model's one write in flight.** The model has one write in flight. The runtime pipelines commits, starts handlers once it has loaded rather than once the first snapshot is stored, and may reopen its own copy. The copy allows these on purpose (`scenarios/sim/trace_check/README.md`), so a model step forbidden only because of them is not asked about.
+- **Where the program does more than the model's one write in flight.** The model has one write in flight. The runtime pipelines commits, starts handlers once it has loaded rather than once the first snapshot is stored, and may reopen its own copy. The copy allows these on purpose (the trace check's README, retired by decision 204 (a), says so: `git show 12d937200:scenarios/sim/trace_check/README.md`), so a model step forbidden only because of them is not asked about.
 - **`Unload` and `Load`.** The model unloads an actor and keeps its epoch. The runtime's eviction and reclaim raise it, so the two do not line up step for step, and the walks run with no unloads.
 - **Timers, messages, claims, calls and the barrier.** Their models are not walked: the copy judges no step of theirs but `G-CONFIRMED`, `G-LIVE` and `G-DUE`, which are not tied to the timers or messages models by this.
 

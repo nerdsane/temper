@@ -9,7 +9,7 @@
 # shows the bundle served and its policy permitting her, so that what refuses her on the platform's route next is that
 # route and not the policy; the platform is still kept out of the person's route; and the value is in no file the run
 # left and no line the node said, in plain text, hex or base64. No fault runs here, and the simulator is where the
-# faults are (scenarios/door/vault). Exit 1 means a promise is broken, a node that has no such route among them, and
+# faults are (scenarios/suite/inv_vault.rs). Exit 1 means a promise is broken, a node that has no such route among them, and
 # exit 2 that this could not run.
 # covers = ["S-DOOR-03"]
 # route = "runtime"

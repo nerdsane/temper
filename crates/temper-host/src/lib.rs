@@ -187,6 +187,13 @@ struct HandlerTxn<'a> {
     now_ms: u64,
 }
 
+/// This node's monotonic clock, in milliseconds: what S-POLICY-04's window counts on, since a wall clock can step back
+/// (DST-FINDINGS 207, 209).
+#[must_use]
+pub fn mono_ms() -> u64 {
+    Now::sample().mono_ms
+}
+
 impl<'a> HandlerTxn<'a> {
     fn new(ctx: &'a mut Ctx) -> Self {
         let now_ms = Now::sample().wall_ms;
