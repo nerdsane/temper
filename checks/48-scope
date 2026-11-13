@@ -493,11 +493,12 @@ const CLUSTER_FNS: [(&str, &str); 5] = [
         ". and_then ( tenant_in ) . filter ( | _ | names ) . map ( mint_claimed_tenant ) } ) }",
     )),
 ];
-/// What says which ask's answer a node keeps for its life, each fn whole in its file (the review of 8e32dc21a, M2): the
-/// door's first ask says so by its stage, which only `CallerDoor::begin` gives, with the cluster's log and its one
-/// `ResolveIssuer` body; the shell's ask says so by the door's; and the shell hands that on to `NodeClaims` as it asks
-/// and as it hears. So the claim ask is in text this check holds, with no name in it.
-const CLAIM_ASK_FNS: [(&str, &str, &str); 3] = [
+/// What says which ask's answer a node keeps for its life, each fn whole in its file (the review of 8e32dc21a, M2, and
+/// its second pass): the door's first ask says so by its stage, which `CallerDoor::begin` gives it, with the cluster's
+/// log and its one `ResolveIssuer` body; the shell's ask says so by the door's; the shell hands that on as it asks and
+/// as it hears; and serve's shell hands it to `NodeClaims`. So the claim ask is in text this check holds, with no name
+/// in it.
+const CLAIM_ASK_FNS: [(&str, &str, &str); 5] = [
     (
         CALLER_FILE,
         "VerifyingAsk",
@@ -525,7 +526,11 @@ const CLAIM_ASK_FNS: [(&str, &str, &str); 3] = [
             "& asking . actor , & asking . body , reply , asking . asks_whose_issuer ( ) ) ; } asked }",
         ),
     ),
+    (SERVE_FILE, "ShellsNode for Shell", "fn kept pending"),
+    (SERVE_FILE, "ShellsNode for Shell", "fn heard_reply pending"),
 ];
+/// The crates whose code may call a shell's `kept` or `heard_reply`: each is called once in them, in `asked_or_kept`.
+const CLAIM_ASK_CALLERS: [&str; 2] = ["temper-api", "temper-serve"];
 /// The trait impls what keeps the claims may have, besides what they derive: which scope keeps each kind.
 const CLUSTER_IMPLS: [&str; 2] = ["Scoped for HeardClaims", "Scoped for HeardOfTheTenant"];
 
@@ -1910,6 +1915,26 @@ fn the_claim_ask_held(sources: &[Source]) -> Vec<String> {
             broken.push(format!(
                 "{file}: fn {name} in `impl {header}` says which ask's answer a node keeps for its life, so \
                  CLAIM_ASK_FNS holds it whole, once, and here it is written {found:?}"
+            ));
+        }
+    }
+    // Nothing else hands a shell the stage: `asked_or_kept`, which CLAIM_ASK_FNS holds, is the one call of each.
+    for method in ["kept", "heard_reply"] {
+        let calls: Vec<&str> = sources
+            .iter()
+            .filter(|source| CLAIM_ASK_CALLERS.contains(&source.krate.as_str()))
+            .flat_map(|source| {
+                let tokens = &source.tokens;
+                (1..tokens.len())
+                    .filter(|&at| tokens[at] == method && tokens[at - 1] == "." && word(tokens, at + 1) == "(")
+                    .map(|_| source.file.as_str())
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        if calls != ["crates/temper-api/src/shell.rs"] {
+            broken.push(format!(
+                "a shell's {method} is called in {calls:?}: only `asked_or_kept`, in crates/temper-api/src/shell.rs, \
+                 calls it, once, with the door's own stage, so nothing else can say an ask is the claim ask"
             ));
         }
     }
