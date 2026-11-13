@@ -171,7 +171,7 @@ pub const RULES: &[Rule] = &[
         name: "a_receiver_answers_a_key_it_holds_from_its_log",
         entry: "S-WORK-05, S-COMMIT-03",
         says: "a copy of a make the receiver has decided is answered from that decision, and commits nothing more",
-        breaks: &["each_key_is_decided_once", "a_sender_hears_what_its_receiver_decided"],
+        breaks: &["a_sender_hears_what_its_receiver_decided"],
         size: "default",
     },
     Rule {

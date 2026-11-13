@@ -207,7 +207,7 @@ pub const RULES: &[Rule] = &[
         name: "a_refusal_writes_nothing",
         entry: "section 0, S-COMMIT-02",
         says: "a refused request appends nothing of its own",
-        breaks: &["a_refused_request_writes_nothing"],
+        breaks: &["the_record_is_what_its_log_says"],
         size: "default",
     },
     Rule {

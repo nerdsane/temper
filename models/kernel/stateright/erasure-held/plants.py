@@ -1,5 +1,5 @@
 #!/usr/bin/env -S python3 -I
-"""The second plant round's plants on ../erasure (../plant-round-2/plants/erasure.py), each aimed at this model, run by the
+"""The second plant round's plants on erasure (../plant-round-2/plants/erasure.py), each aimed at this model, run by the
 round's own harness (../plant-round-2/plants.py): each plant is the same exact edit to a scratch copy of
 models/kernel/stateright, so no model's folder changes, and each property that fails is searched again for its shortest run.
 RESULTS.md says what each found. On a workspace, never on the laptop:
@@ -35,7 +35,7 @@ LISTED_AT_THE_JOURNAL = [
      '                next.object_deleted = true;'),
     (M, '                next.journaled = true;', '                next.journaled = true;\n                next.listed = self.has("a_deleted_key_goes_on_the_list");'),
 ]
-# ../erasure's answer, which waits for no restored app.
+# erasure's answer, which waits for no restored app.
 NO_WAIT_FOR_THE_RESTORED = [(M, '                if self.has("the_answer_waits_for_a_restored_app") && s.restored && s.restored_with_the_key {',
                              '                if false && self.has("the_answer_waits_for_a_restored_app") && s.restored && s.restored_with_the_key {')]
 
@@ -77,11 +77,11 @@ PLANTS = [
           [(M, "                if s.committed && self.has(\"a_node_with_no_key_loads_it_only_while_it_stands\") {\n                    return None;\n                }\n",
             "")],
           "guard weakened: a node loads the key after the erasure committed, so long as its object stands (S-LOG-08, the barrier)"),
-    # ER-1 as ../erasure has it, and the round's listing plant on top of it.
+    # ER-1 as erasure has it, and the round's listing plant on top of it.
     Plant("the-answer-waits-for-no-restored-app-as-in-erasure", "check --size=restore", NO_WAIT_FOR_THE_RESTORED,
-          "ER-1 as ../erasure has it: a restore between the commit and the listing keeps the key, and the answer comes anyway (S-LOG-08, S-LOG-12)"),
+          "ER-1 as erasure has it: a restore between the commit and the listing keeps the key, and the answer comes anyway (S-LOG-08, S-LOG-12)"),
     Plant("the-key-is-listed-at-the-journal-as-in-erasure", "check --size=restore", LISTED_AT_THE_JOURNAL + NO_WAIT_FOR_THE_RESTORED,
-          "the round's listing plant, on this model with ER-1's wait taken out, as the round ran it on ../erasure"),
+          "the round's listing plant, on this model with ER-1's wait taken out, as the round ran it on erasure"),
     # Plants of this round's own, on what was added for ER-1.
     Plant("the-answer-waits-for-a-restored-app-only-once-it-is-listed", "check --size=restore",
           [(M, '                if self.has("the_answer_waits_for_a_restored_app") && s.restored && s.restored_with_the_key {',

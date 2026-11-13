@@ -7,12 +7,10 @@
 # A deliberate change to a model changes its row here in the same commit, and says why.
 log | check --size=two-nodes | 1864604 | SC-1=holds SC-5r=holds SC-2r=holds SC-3=holds S-4=holds R-1=holds L-2q=holds X-1=FAILS W-gate=reached W-repeat=reached W-takeover=reached W-failed=reached W-dead=reached W-late=reached W-reload=reached W-regrown=reached W-read=reached
 log/races | check | 20 | as required
-timers | check --size=two-armings | 1430003 | SC-4=holds S-5a=holds NX-1=holds NX-2=holds L-3q=holds W-dead=reached W-late=reached W-copy=reached W-due=reached W-behind=reached W-unload=reached W-next=reached W-replace=not-reached W-cancel=not-reached W-giveup=reached
-timers | check --size=three-nodes | 2770171 | SC-4=holds S-5a=holds NX-1=holds NX-2=holds L-3q=holds W-dead=reached W-late=reached W-copy=reached W-due=reached W-behind=reached W-unload=reached W-next=reached W-replace=reached W-cancel=reached W-giveup=reached
-timers/races | check | 15 | as required
 # timers-held came on 10 November, beside timers as C-11's default puts anything new: timers with the second plant round's
 # TM-1 to TM-3 (models/kernel/stateright/plant-round-2/RESULTS-2.md). SC-5t reads a ghost of every confirmed write against every
-# later restore, so its counts are above timers'; small-two is the size the round's TM-1 plant needs.
+# later restore, so its counts are above timers'; small-two is the size the round's TM-1 plant needs. on-host/timers, which
+# missed TM-1, was retired on 13 November (decision 204 (b)): timers-held holds every property it held, at the same sizes.
 timers-held | check --size=two-armings | 1722965 | SC-4=holds S-5a=holds NX-1=holds NX-2=holds L-3q=holds SC-5t=holds W-dead=reached W-late=reached W-copy=reached W-due=reached W-behind=reached W-unload=reached W-next=reached W-replace=not-reached W-cancel=not-reached W-kept=reached W-giveup=reached
 timers-held | check --size=three-nodes | 3099969 | SC-4=holds S-5a=holds NX-1=holds NX-2=holds L-3q=holds SC-5t=holds W-dead=reached W-late=reached W-copy=reached W-due=reached W-behind=reached W-unload=reached W-next=reached W-replace=reached W-cancel=reached W-kept=reached W-giveup=reached
 timers-held | check --size=small-two | 176875 | SC-4=holds S-5a=holds NX-1=holds NX-2=holds L-3q=holds SC-5t=holds W-dead=reached W-late=reached W-copy=reached W-due=reached W-behind=reached W-unload=not-reached W-next=reached W-replace=not-reached W-cancel=not-reached W-kept=reached W-giveup=not-reached
