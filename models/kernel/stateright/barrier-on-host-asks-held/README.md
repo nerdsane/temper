@@ -1,5 +1,7 @@
 # The barrier with its asks, held to what the second plant round found
 
+> The first `barrier-on-host-asks`, which this copy began beside, was retired on 13 November (decision 204 (b)): this copy holds all it held. Where this file names `barrier-on-host-asks` or `../barrier-on-host-asks`, it means that copy as it stood at main `12d937200`.
+
 S-CLUSTER-01, S-POLICY-04, S-EVOLVE-03 and S-CLUSTER-05's barrier clause, on a host that fences at the reply. `../barrier-on-host-asks` is `../barrier-on-host`'s pick with three of the barrier review's must-changes made steps with rules of their own; DESIGN.md (copied unchanged) says what each rule is for. The second independent plant round (`../plant-round-2/RESULTS-2.md`, 10 November, on main) caught every one of its plants, and found one rule of DESIGN with no step to take it out (BA-1). C-11's default keeps that model as it is and puts anything new beside it, so this is a copy with BA-1 in. It is checked to a stated size and proves nothing for any size.
 
 ## What is new here

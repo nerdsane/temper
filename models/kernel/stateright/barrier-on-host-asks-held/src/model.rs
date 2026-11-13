@@ -13,7 +13,7 @@
 //! the write is stored, finds the writer still named on the actor's owner record. The model has no clocks, so a takeover
 //! can happen at any moment, which is what a stalled node looks like. DESIGN.md says why each rule is there.
 //!
-//! The held copy (C-11's default: beside `../barrier-on-host-asks`, which is unchanged) gives runtime ask 2's last rule a
+//! The held copy (C-11's default: beside `barrier-on-host-asks`, retired on 13 November) gives runtime ask 2's last rule a
 //! step of its own, as the second plant round found it had none (`../plant-round-2/RESULTS-2.md`, BA-1): "A handler still
 //! running after a fence counts as not ended". There a fenced activation's running handler put its write on the wire in the
 //! same step as the fence, so "still running" was always "on the wire". Here it stays with its node, still running, until
@@ -502,7 +502,7 @@ impl Barrier {
         }
     }
 
-    /// A crashed life's running handler may still write, as `../barrier-on-host-asks` has it: its write goes on its way
+    /// A crashed life's running handler may still write, as `barrier-on-host-asks` has it: its write goes on its way
     /// at once, since a life that is down acks nothing and its upload may land at any later moment or never.
     fn orphan_on_the_wire(next: &mut State, node: usize, actor: usize, hold: &Hold) {
         if let Some(upload) = Self::orphan_write(next, node, actor, hold) {
