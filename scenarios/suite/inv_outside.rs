@@ -5,10 +5,10 @@
 //! an effect is read only from the commits it journaled; no label, key or bound is taken from production's code, and
 //! each destination's marks are read from the bundle the storm loaded (`Sees::app_served`).
 //!
-//! The storm reaches plain effects through the teller (apps/teller.qnt): each tell asks one CallOutside of each of four
-//! destinations, one with a status query, one at most once, one that honours no keys and one whose target keeps keys
-//! for ten seconds, each of whose targets follows its destination's script (storm.rs, `tell_turns`); the seed's faults
-//! come on top. A calling module's door calls are inv_modules.rs's: their resend and status query are not built
+//! The storm reaches plain effects through the teller (apps/teller.qnt): each tell asks five CallOutside effects of four
+//! destinations, one whose target keeps keys for ten seconds (first, and again last, so the last is first sent after
+//! its record's others), one with a status query, one at most once and one that honours no keys, each of whose targets
+//! follows its destination's script (storm.rs, `tell_turns`); the seed's faults come on top. A calling module's door calls are inv_modules.rs's: their resend and status query are not built
 //! (docs/NOT-WIRED.md), and the outside world's requests at a destination no plain effect names are not read here, but
 //! one that carries a plain effect's key is.
 //!
@@ -26,14 +26,16 @@
 //!   last one ended, and each end ends the open attempt.
 //! - "unless the destination also declares at most once ... where a transient failure ends the effect failed": at most
 //!   one attempt starts there, the outside world hears at most one, and a transient end there is the outcome failed.
-//! - "up to a stated bound that ends inside the dedup window ... and inside the time the destination declares its
-//!   target keeps keys": on the simulator's own clock, which no node's skew moves (`Sees::wall_ms`), never on a
-//!   commit's time, two ways. Each start a holder's log shows that it did not at the last look that read it there, the
-//!   same node holding the actor at every look since, began after that look, so if that look is already past the shorter
-//!   of the two after the first look that saw its asking commit, it breaks, whether or not its request is ever heard. And the outside world hears no attempt
-//!   later than that bound and the destination's deadline together after that first look: an attempt reaches its target
-//!   within its deadline of its start, or not at all. A start first shown on another node, or once its holder changed,
-//!   is held only by the second.
+//! - "is retried ... up to a stated bound that ends inside the dedup window ... and inside the time the destination
+//!   declares its target keeps keys" (S-DOOR-12: keeps-keys "bounds resends"): on the simulator's own clock, which no
+//!   node's skew moves (`Sees::wall_ms`), never on a commit's time, a resend begins within the dedup window of the first
+//!   look that saw its asking commit, and within what its target keeps keys for of its effect's first attempt, as a
+//!   target keeps a key from when it hears it; a first attempt is bound by neither. Two ways: each start a holder's log
+//!   shows that it did not at the last look that read it there, the same node holding the actor at every look since,
+//!   began after that look (a holder's first look as holder takes the bucket's start counts then, since it journals
+//!   nothing before it holds), so a resend that look already puts past the bound breaks, heard or not; and a resend the
+//!   outside world hears began no earlier than its destination's deadline before, as an attempt reaches its target
+//!   within its deadline of its start or not at all. A start first shown on another node is held only by the second.
 //! - "at most one effect per record is in flight ... a second effect waiting as a durable intent in log order": no
 //!   attempt of an effect starts while an effect its record asked before it has no outcome, each effect's record read
 //!   from its asking commit, the one record the move wrote of the type its action is declared on, and the record its
@@ -43,6 +45,9 @@
 //!   declares for that outcome, caused by the effect's answer, and nothing of that effect journaled after it.
 //!
 //! [`EffectsThatMayRepeatSaySo`] holds S-DOOR-12's:
+//! - "every outside effect a committed move asks for reaches the door at least once ... unless every attempt it may make
+//!   was journaled by a holder lost before its send": an effect's final outcome comes after at least one attempt of it
+//!   began; one that ends with none begun reached no door.
 //! - "every effect to a destination that does not honour the key is labelled 'may repeat'": each stored effect's label
 //!   is its destination's mark read from the bundle, and an effect the outside world heard attempted twice at a
 //!   destination that honours no keys carries it.
@@ -176,6 +181,11 @@ struct HeardSoFar {
     /// of each effect that log showed started then: kept while that node holds the actor at every look, and dropped at the
     /// first look where it does not.
     held: BTreeMap<String, Holder>,
+    /// When, on the simulator's clock, some log or the bucket first showed each effect's first attempt begun, or the
+    /// outside world first heard an attempt of it, whichever came first: no earlier than that attempt began.
+    first_started: BTreeMap<String, u64>,
+    /// The time of the look before this one.
+    last_wall: u64,
     /// Requests whose key no log read so far shows, to be judged once one does.
     waiting: Vec<Waiting>,
     counts: Counts,
@@ -200,6 +210,10 @@ struct Counts {
     /// Starts whose time a look could bound from below: each first shown by its holder's log after an earlier look where
     /// that same node, holding the actor at every look since, showed it not yet begun.
     starts_timed: usize,
+    /// Every start a look saw in some log, each once.
+    starts_seen: usize,
+    /// Holders whose first look as holder took its start counts from the bucket.
+    opened_from_the_bucket: usize,
 }
 
 /// A request heard under a key no log read so far showed then, kept to be judged once one does: its key, and the request.
@@ -727,6 +741,14 @@ fn journal(
             }
         }
         (EffectEntry::Outcome { outcome, .. }, Clause::Door12) => {
+            if journaled.started == 0 {
+                return Err(format!(
+                    "{named} at position {at}: effect {key} to {} comes to {outcome:?} with no attempt begun: every \
+                     outside effect a committed move asks for reaches the door at least once, unless every attempt it \
+                     may make was journaled by a holder lost before its send",
+                    effect.to
+                ));
+            }
             let done = journaled.queried.values().any(|done| *done);
             if done && !matches!(outcome, EffectOutcome::Answered | EffectOutcome::Failed) {
                 return Err(format!(
@@ -784,9 +806,9 @@ fn keep_effects(known: &mut BTreeMap<String, Effect>, folded: &Folded, clause: C
 }
 
 /// Each start this holder's log shows that it did not at the last look that read it there, the same node holding the
-/// actor at every look since, held to the retry bound on the simulator's clock: such a start was journaled by that
-/// holder after that look, and its asking commit no later than the first look that saw it, so one that earlier look
-/// already puts past the bound is past it. A start first shown on another node, or once its holder changed, is judged
+/// actor at every look since, held to the retry bound on the simulator's clock (`resend_past`): such a start was
+/// journaled by that holder after that look. A holder's first look as holder takes the bucket's start counts then
+/// (`open_holders`), since the new holder journals nothing before it holds. A start first shown on another node is judged
 /// by its attempt as heard alone.
 fn judge_starts(so_far: &mut HeardSoFar, (node, actor): (u64, &str), folded: &Folded, now: u64) -> Result<(), String> {
     let started: BTreeMap<String, u32> = folded
@@ -802,19 +824,16 @@ fn judge_starts(so_far: &mut HeardSoFar, (node, actor): (u64, &str), folded: &Fo
             if *started_now <= was {
                 continue;
             }
-            let (Some(effect), Some(asked_seen)) = (so_far.effects.get(key), so_far.asked_seen.get(key)) else {
+            let Some(effect) = so_far.effects.get(key) else {
                 continue;
             };
-            let kept = effect
-                .destination
-                .keeps_keys_for
-                .map_or(DEDUP_WINDOW_MS, |kept| kept.0.min(DEDUP_WINDOW_MS));
-            let since = before.wall.saturating_sub(*asked_seen);
-            if since > kept {
+            let since = (
+                so_far.asked_seen.get(key).copied(),
+                so_far.first_started.get(key).copied(),
+            );
+            if let Some(past) = resend_past(effect, (*started_now, before.wall), since) {
                 return Err(format!(
-                    "{actor} on node {node}: effect {key} to {} begins attempt {started_now} no earlier than {since} ms, on \
-                     a clock with no skew, after a look first saw its asking commit: past the {kept} ms its target \
-                     keeps keys (or the dedup window)",
+                    "{actor} on node {node}: effect {key} to {} begins attempt {started_now} no earlier than {past}",
                     effect.to
                 ));
             }
@@ -831,6 +850,87 @@ fn judge_starts(so_far: &mut HeardSoFar, (node, actor): (u64, &str), folded: &Fo
         },
     );
     Ok(())
+}
+
+/// Whether an attempt of this effect that began no earlier than `began`, on the simulator's clock, is a resend past
+/// SPEC's bound, and by how much: a resend (S-WORK-07: "retried ... up to a stated bound that ends inside the dedup
+/// window ... and inside the time the destination declares its target keeps keys") begins within the dedup window of
+/// its asking commit, which no look saw before `asked`, and within what its target keeps keys for of its first attempt,
+/// which began no later than `first`, as a target keeps a key from when it hears it. A first attempt is bound by
+/// neither: S-DOOR-12 has every effect reach the door at least once, and its keeps-keys time "bounds resends".
+fn resend_past(effect: &Effect, (attempt, began): (u32, u64), (asked, first): (Option<u64>, Option<u64>)) -> Option<String> {
+    if attempt < 2 {
+        return None;
+    }
+    if let Some(asked) = asked {
+        let since = began.saturating_sub(asked);
+        if since > DEDUP_WINDOW_MS {
+            return Some(format!(
+                "{since} ms, on a clock with no skew, after a look first saw its asking commit: past the dedup window"
+            ));
+        }
+    }
+    if let (Some(kept), Some(first)) = (effect.destination.keeps_keys_for, first) {
+        let since = began.saturating_sub(first);
+        if since > kept.0 {
+            return Some(format!(
+                "{since} ms, on a clock with no skew, after its first attempt had begun: past the {} ms its target keeps \
+                 keys",
+                kept.0
+            ));
+        }
+    }
+    None
+}
+
+/// Each holder of an actor whose app asks effects that this invariant keeps no record of yet, at its first look as
+/// holder: its start counts are what the bucket's files rebuild then, and the time is the look before, since a holder
+/// journals nothing of an actor before it holds it and a start is confirmed only through the bucket.
+fn open_holders(
+    seen: &Observed<'_>,
+    so_far: &mut HeardSoFar,
+    holders: &BTreeSet<(u64, String)>,
+) -> Result<(), String> {
+    for (node, actor) in holders {
+        if so_far.held.contains_key(actor) {
+            continue;
+        }
+        let Some(app) = seen.app_served(actor).filter(|app| asks_effects(app)) else {
+            continue;
+        };
+        let rows = seen
+            .bucket_rows(actor)
+            .map_err(|why| format!("{actor}: the bucket's files do not rebuild: {why}"))?
+            .unwrap_or_default();
+        so_far.counts.rebuilds = so_far.counts.rebuilds.saturating_add(1);
+        let folded = fold(&decode(None, actor, &rows)?, app, Clause::Work07)?;
+        keep_effects(&mut so_far.effects, &folded, Clause::Work07)?;
+        let started = folded
+            .journaled
+            .iter()
+            .map(|(key, journaled)| (key.clone(), journaled.started))
+            .collect();
+        so_far.counts.opened_from_the_bucket = so_far.counts.opened_from_the_bucket.saturating_add(1);
+        let wall = so_far.last_wall;
+        so_far.held.insert(
+            actor.clone(),
+            Holder {
+                node: *node,
+                wall,
+                started,
+            },
+        );
+    }
+    Ok(())
+}
+
+/// Each effect whose first attempt some log shows begun, as first seen so now, and each start counted once.
+fn first_started(so_far: &mut HeardSoFar, folded: &Folded, now: u64) {
+    for (key, journaled) in &folded.journaled {
+        if journaled.started > 0 && !so_far.first_started.contains_key(key) {
+            so_far.first_started.insert(key.clone(), now);
+        }
+    }
 }
 
 /// Each effect these logs ask that no look saw asked before, as first seen now.
@@ -899,7 +999,7 @@ impl Invariant for EffectsRunAfterTheCommit {
         let now = seen.wall_ms();
         // Which node holds each actor now, read at every look once a log of an actor asking effects has been read; a
         // holder that no longer holds its actor loses what was kept of its log.
-        let holders: BTreeSet<(u64, String)> = if logs.is_empty() && so_far.held.is_empty() {
+        let holders: BTreeSet<(u64, String)> = if logs.is_empty() && so_far.held.is_empty() && so_far.effects.is_empty() {
             BTreeSet::new()
         } else {
             seen.nodes()
@@ -910,10 +1010,12 @@ impl Invariant for EffectsRunAfterTheCommit {
         so_far
             .held
             .retain(|actor, holder| holders.contains(&(holder.node, actor.clone())));
+        open_holders(seen, &mut so_far, &holders).map_err(|what| broken(name, what))?;
         for (log, app) in &logs {
             let folded = fold(log, app, Clause::Work07).map_err(|what| broken(name, what))?;
             keep_effects(&mut so_far.effects, &folded, Clause::Work07).map_err(|what| broken(name, what))?;
             first_seen(&mut so_far.asked_seen, &folded, now);
+            first_started(&mut so_far, &folded, now);
             if let Some(node) = log.node
                 && holders.contains(&(node, log.actor.clone()))
             {
@@ -921,6 +1023,8 @@ impl Invariant for EffectsRunAfterTheCommit {
             }
         }
         so_far.counts.effects = so_far.effects.len();
+        so_far.counts.starts_seen = so_far.held.values().map(|holder| holder.started.values().sum::<u32>()).sum::<u32>() as usize;
+        so_far.last_wall = now;
         let heard = seen.outside_heard();
         let new = heard.get(so_far.judged..).unwrap_or_default().to_vec();
         if new.is_empty() {
@@ -988,24 +1092,17 @@ impl Invariant for EffectsRunAfterTheCommit {
                     ),
                 ));
             }
-            // The retry bound, on the simulator's own clock: an attempt starts no later than the shorter of what its
-            // destination's target keeps keys for and the dedup window after its asking commit, and reaches its target
-            // within its destination's deadline of its start, or not at all, so it is heard no later than both together
-            // after that commit, which no look saw before `asked_seen`.
-            let asked_seen = so_far.asked_seen.get(&key).copied().unwrap_or(now);
-            let kept = effect
-                .destination
-                .keeps_keys_for
-                .map_or(DEDUP_WINDOW_MS, |kept| kept.0.min(DEDUP_WINDOW_MS));
-            let within = kept.saturating_add(effect.destination.deadline.0);
-            let since = now.saturating_sub(asked_seen);
-            if since > within {
+            // The retry bound, on the simulator's own clock (`resend_past`): an attempt reaches its target within its
+            // destination's deadline of its start, or not at all, so one heard now began no earlier than a deadline ago.
+            let first = so_far.first_started.entry(key.clone()).or_insert(now);
+            let since = (so_far.asked_seen.get(&key).copied(), Some(*first));
+            let began = now.saturating_sub(effect.destination.deadline.0);
+            if let Some(past) = resend_past(&effect, (heard_attempts, began), since) {
                 return Err(broken(
                     name,
                     format!(
-                        "the outside world heard attempt {heard_attempts} of {actor}'s effect {key} to {} {since} ms \
-                         after a look first saw its asking commit, on a clock with no skew, past the {kept} ms its \
-                         target keeps keys (or the dedup window) and its {} ms deadline",
+                        "the outside world heard attempt {heard_attempts} of {actor}'s effect {key} to {}, begun no \
+                         earlier than its {} ms deadline before: {past}",
                         effect.to, effect.destination.deadline.0
                     ),
                 ));
@@ -1067,11 +1164,14 @@ impl Invariant for EffectsRunAfterTheCommit {
             outcomes,
             rebuilds,
             starts_timed,
+            starts_seen,
+            opened_from_the_bucket,
         } = so_far.counts;
         Some(format!(
             "effects_run_after_the_commit judged {effects} effect(s), {outcomes} outcome(s) in one log at the end, \
-             {starts_timed} start(s) timed on its holder, and {attempts} attempt(s) and {queries} query(ies) the outside \
-             world heard, each against the bucket ({rebuilds} rebuild(s))"
+             {starts_timed} of {starts_seen} start(s) its holders' logs held timed on their holder ({opened_from_the_bucket} \
+             holder(s) opened from the bucket), and {attempts} attempt(s) and {queries} query(ies) the outside world \
+             heard, each against the bucket ({rebuilds} rebuild(s))"
         ))
     }
 }
@@ -1099,6 +1199,7 @@ impl EffectsRunAfterTheCommit {
             let folded = fold(&log, app, Clause::Work07).map_err(|what| broken(name, what))?;
             keep_effects(&mut so_far.effects, &folded, Clause::Work07).map_err(|what| broken(name, what))?;
             first_seen(&mut so_far.asked_seen, &folded, seen.wall_ms());
+            first_started(so_far, &folded, seen.wall_ms());
             bucket.insert(actor.to_owned(), folded);
         }
         bucket
