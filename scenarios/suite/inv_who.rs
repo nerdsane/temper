@@ -27,9 +27,11 @@
 //!   against `made_mono` of that ask), read at or past the last write or Gone of that log it took, with no refusal of
 //!   that standing, and no write or Gone of that log, taken since. What came before the decision is told by the
 //!   shells' own moments (`Heard::made_at`, `Sees::taken`): an answer counts only if a shell of that node took it
-//!   before the deciding shell made its ask, as production keeps what a shell takes when it takes it. Each such match
-//!   is counted apart from those held to their own try's verifying. One with no credential, or whose subject no try's
-//!   verifying has shown, is counted, not judged.
+//!   before the deciding shell made its ask, as production keeps what a shell takes when it takes it. The decision is
+//!   taken to be that first ask past verifying: production makes it in the same poll of its shell as its last kept
+//!   answer (the standing, verifying's last stage), with no wait between, so no answer can be taken in between. Each
+//!   such match is counted apart from those held to their own try's verifying. One with no credential, or whose subject
+//!   no try's verifying has shown, is counted, not judged.
 //! - (b') What a person was told of who they are (`POST /api/authorize`, the answer's `caller`) is the id their
 //!   credential's subject was verified as.
 //! - (b'') Each move a try's shell asks is asked as (a) and (b) hold a request's commit, before any commit holds it and
