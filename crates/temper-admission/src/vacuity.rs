@@ -165,10 +165,16 @@ pub fn seeds_of(
         .collect();
     if let Some(missed) = missed {
         let first = set.saturating_add(1);
-        let past = if ran == first { format!("seed {ran}") } else { format!("seeds {first} to {ran}") };
+        let past = if ran == first {
+            format!("seed {ran}")
+        } else {
+            format!("seeds {first} to {ran}")
+        };
         let kinds: Vec<&str> = missed.iter().map(|(kind, _)| *kind).collect();
         let kinds = kinds.join(" nor ");
-        lines.push(format!("seeds: {past} ran past the set, since by seed {set} its runs reached no {kinds}"));
+        lines.push(format!(
+            "seeds: {past} ran past the set, since by seed {set} its runs reached no {kinds}"
+        ));
     }
     lines.extend(
         FAULTS_NOT_RUN

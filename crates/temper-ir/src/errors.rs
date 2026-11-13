@@ -97,7 +97,10 @@ pub enum SeedStepError {
         why: String,
     },
     /// The runs of seeds 1 to `ran` never reached faults they must: each by the simulator's kind, and in words.
-    FaultNotReached { missed: Vec<(&'static str, &'static str)>, ran: u64 },
+    FaultNotReached {
+        missed: Vec<(&'static str, &'static str)>,
+        ran: u64,
+    },
     /// The seed program said a seed failed, and its answer names none.
     FailedUnnamed,
     /// The seed set's runs of an app with modules ran no call of one, so they say nothing of its modules.
@@ -151,7 +154,7 @@ impl fmt::Display for SeedStepError {
             Self::OtherBundle { answered } => {
                 write!(out, "the seed program answered of bundle {answered}, not this one")
             }
-            Self::OtherSeeds { ran, asked } => write!(out, "the seed program ran seeds {ran:?}, not those asked, {asked:?}"),
+            Self::OtherSeeds { ran, asked } => write!(out, "the seed program ran seeds {ran:?}, not {asked:?}"),
             Self::SeedFailed {
                 seed,
                 transition,
