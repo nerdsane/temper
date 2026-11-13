@@ -21,7 +21,8 @@ use temper_ir::verdict_record::{
 };
 
 use temper_step::interpret::{
-    FollowOnAdds, fields_it_sets_on_itself, reaches_out_of_its_app, variants_it_names, what_a_follow_on_adds,
+    FollowOnAdds, actions_it_sends_to, fields_it_sets_on_itself, reaches_out_of_its_app, variants_it_names,
+    what_a_follow_on_adds,
 };
 
 use crate::checker::basis::{NOT_YET_PROVEN, TRUSTED_BASE};
@@ -38,6 +39,7 @@ pub const STORED_RECORDS: &str = temper_ir::verdict_record::STORED_RECORDS;
 pub const MODULES: &str = "the modules the spec names, each proved and built from its own source";
 pub const REVIEW: &str = "module review";
 pub const VACUITY: &str = "the vacuity and seed checks";
+const SENDS_NOT_SEARCHED: &str = "a verdict for every rule: the search over sends, which runs beside the rules' own, and this app has none";
 
 pub const STEPS: &[&str] = &[PARSE, RULE_VERDICTS, STORED_RECORDS, MODULES, REVIEW, VACUITY];
 
@@ -969,7 +971,12 @@ pub fn judge_with_modules(
                 }
             };
             let parent = replaced.as_ref().map(|(app, hash)| Parent { app, hash });
-            let judged = judge_loaded((&admitted.ir, parent.as_ref()), &sources, rule_step, (steps, last_step));
+            let mut judged = judge_loaded((&admitted.ir, parent.as_ref()), &sources, rule_step, (steps, last_step));
+            // The rules' step searches the sends beside its rules, so an app with none has had no search of its sends.
+            let sends = admitted.ir.actions.iter().any(|action| !actions_it_sends_to(action).is_empty());
+            if admitted.ir.rules.is_empty() && sends && !judged.steps_not_run.iter().any(|step| step == RULE_VERDICTS) {
+                judged.steps_not_run.insert(0, SENDS_NOT_SEARCHED.to_string());
+            }
             Judged {
                 admitted: Some(admitted),
                 ..judged
@@ -1028,6 +1035,14 @@ pub fn verdict_record_of(bundle: &[u8], judged: Judged, pinned_tools: Vec<Pinned
         modules: judged.modules,
     };
     if let Some(admitted) = &judged.admitted {
+        // The last refusal there is comes first, so the sheet says what the record decided.
+        if record.is_admitting() {
+            let depth = || DepthLeft::of(RECURSION);
+            match value_to_ir_bytes(&admitted.ir, depth(), depth()) {
+                Ok(stored) => record.stored = Some(stored.as_slice().to_vec()),
+                Err(why) => record.refused_at = Some(format!("{PARSE}: {NO_STORED_FORM}: {why:?}")),
+            }
+        }
         let sheet = policy_sheet(&SheetFacts {
             app: &admitted.ir,
             templates: &admitted.templates,
@@ -1036,13 +1051,6 @@ pub fn verdict_record_of(bundle: &[u8], judged: Judged, pinned_tools: Vec<Pinned
         });
         record.sheet = sheet.lines();
         record.published = sheet.published_lines();
-        if record.is_admitting() {
-            let depth = || DepthLeft::of(RECURSION);
-            match value_to_ir_bytes(&admitted.ir, depth(), depth()) {
-                Ok(stored) => record.stored = Some(stored.as_slice().to_vec()),
-                Err(why) => record.refused_at = Some(format!("{PARSE}: {NO_STORED_FORM}: {why:?}")),
-            }
-        }
     }
     record
 }
