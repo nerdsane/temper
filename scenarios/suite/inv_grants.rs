@@ -837,9 +837,11 @@ fn judge(
         .position(|commit| matches!(&commit.key, CommitKey::Caller(key) if asked_after.contains(key)))
         .unwrap_or(control_log.len())
         .max(committed);
+    // A policy that reads no grant decides alike under every state of the control log, and its node follows none of
+    // them, so it has no window: every state stands.
     let states = match decided.rule {
-        Rule::OnTheHolder => (committed..=latest).collect(),
-        Rule::Elsewhere => window_states(seen, decided, &control, committed..=latest)?,
+        Rule::Elsewhere if reads_grants(&app.policy) => window_states(seen, decided, &control, committed..=latest)?,
+        Rule::OnTheHolder | Rule::Elsewhere => (committed..=latest).collect(),
     };
     if let Some(&beyond) = states.iter().find(|&&end| end > control_log.len()) {
         let why = format!(
