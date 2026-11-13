@@ -1,0 +1,469 @@
+//! Every committed move records who made it, for whom and why, as the kernel built them (S-AUTH-01): "from the verified
+//! credential for a request, from the causing commit for a follow-on, or as the platform principal for a move the kernel
+//! makes on its own", "never set or changed by request input, a header, a record field or module output". Written from
+//! S-AUTH-01's words, and from the parts of S-AUTH-07 and S-AUTH-08 those words lean on: a follow-on "runs with the
+//! principal and acting_for stored ... when that commit was made", "no app's follow-on ever acts as the platform", and a
+//! caller is one of the closed kinds, of which a credential yields only a person, an agent acting for a person, the
+//! platform for the platform's own issuer, or no one.
+//!
+//! It reads each node's log of each actor as that node serves it, and what the one client saw of each try at a node's
+//! front: the asks that try's shell made, each with the reply it heard (`Heard::front_try`). Every commit of every log
+//! read is judged once, at the first look that reads it, by what its cause says it is:
+//!
+//! - (a) A request's principal is of a kind a verified credential gives, and acts for no one but whom that kind does: a
+//!   person for no one else (no `acting_for`, or itself), an agent for a person other than itself, and the platform and
+//!   an anonymous caller for no one. No request is of the app kind, which no credential yields.
+//! - (b) A request's person is the one its caller was verified as. Each try at a node's front that asked this commit's
+//!   move, under its key, of this actor shows what its shell asked to verify its caller: the tenant's log asked the
+//!   standing of a person (`ReadStanding`), or the cluster's log answered the platform issuer's keys. The commit's person
+//!   (`Principal::person`, the one a person is, or an agent acts for) is that person, in an actor of that log's tenant;
+//!   or, for the platform's issuer, the commit is the platform's. A try whose shell asked no such thing this judge could
+//!   see, an answer its node kept (decision 200) or an anonymous caller, is counted, not judged.
+//! - (c) A follow-on in one of an app's record actors (a fire, a module's or an effect's answer, an intent, a message, a
+//!   message's outcome) acts as the commit that caused it stored: the commit at the position its row names (`caused_by`,
+//!   or a message's outcome's `sent_at`) in its own log, or else the commit, in any log read, whose follow-on keys hold
+//!   its key. From another app's actor (no storm message reaches one yet), it acts as an app, for the person its cause
+//!   acted for. None acts as the platform. One whose cause no log read so far holds waits for a later look; one still
+//!   waiting at the run's end is counted, not judged.
+//! - (d) A move the kernel makes on its own acts as the platform, for no one: a commit with a kernel cause, and one that
+//!   holds only claims and writes no record (S-AUTH-07's bookkeeping class).
+//!
+//! What it doesn't judge yet, and why: the id itself, a keyed digest under the tenant's identity key, which a judge
+//! could only work out again with production's own function; which subject a try's credential names, since nothing an
+//! observer reads here carries the try's HTTP request, so an agent whose acting_for names a person that its try's
+//! verification asked no standing of is caught only through (b); a request to a platform log, whose rows are the
+//! platform machine's (an app's maker is S-TENANT-09's); and a follow-on of a control actor or a platform log. That the
+//! id a caller was shown (`POST /api/authorize`) is the one its moves commit under waits for the record of each front
+//! try. S-AUTH-01's planted defect, an `X-Acting-For` header or a record field named `acting_for` copied into the move's
+//! acting_for, needs a request that carries one: the storm sends none yet.
+//!
+//! It names no SPEC promise in `covers()` until another hand's plant of S-AUTH-01's own defect is caught against it.
+//!
+//! A log a look can't read, whatever failed, and every log of a node whose disk a fault changed where it lay, is deferred,
+//! never skipped (scenarios/suite/unread.rs): read again at every later look and judged at the first that reads it; at
+//! the run's end, after the quiet phase, one still unread breaks this. Known gap: a commit compaction takes from a log
+//! before any look reads it is never seen.
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+
+use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
+use temper_ir::values::{OpaqueId, Value};
+use temper_kernel::asked::AskedMove;
+use temper_kernel::claims::GrantedMove;
+use temper_kernel::commit::{AskedOfASet, CommitCause, CommitKey, CommitRecord, Conditional, MoveRequest};
+use temper_kernel::control::CONTROL_ACTOR;
+use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformReply, PlatformRequest, field};
+use temper_kernel::scope::{RunningScope, mint_running};
+use temper_sim::Event;
+
+use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId, decoded_row};
+use super::unread::Unread;
+
+#[derive(Debug, Default)]
+pub struct MovesRecordTheirCaller {
+    unread: Unread,
+    kept: RefCell<Kept>,
+}
+
+/// What a look carries to the next.
+#[derive(Debug, Default)]
+struct Kept {
+    /// Each node's log of each actor, as a look last read it: each row as the node holds it, and the commit it reads as.
+    logs: BTreeMap<(u64, String), Vec<(temper_kernel::Row, CommitRecord)>>,
+    /// Each follow-on key a commit read so far stored, with the actor whose log holds that commit and its principal.
+    sent: BTreeMap<CommitKey, Vec<(String, Principal)>>,
+    /// Each follow-on whose cause no log read so far held, by its node, actor and position.
+    waiting: BTreeSet<(u64, String, u64)>,
+    /// How many of the client's finished asks have been read.
+    heard_read: usize,
+    /// The tries that asked a move of an actor under a caller's key, by the actor and the key, from the finished asks.
+    tries_of: BTreeMap<(String, String), BTreeSet<u64>>,
+    /// What each try's shell asked to verify its caller, by the try, from the finished asks.
+    verifying: BTreeMap<u64, Verifying>,
+    counts: Counts,
+}
+
+/// What a try's shell asked to verify its caller, as far as its finished asks show: who it verified, and whether it has
+/// asked anything else since, after which no ask of the platform logs is its caller's verifying (a route may then ask the
+/// standing of another person, as a grant by subject does).
+#[derive(Clone, Debug, Default)]
+struct Verifying {
+    verified: Option<Verified>,
+    over: bool,
+}
+
+/// Who a try's shell verified its caller as, as its asks of the platform logs show.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Verified {
+    /// The tenant's log answered the standing of this person, there.
+    Person { log: String, user: OpaqueId },
+    /// The cluster's log answered the platform issuer's keys.
+    Platform,
+}
+
+/// How much it judged, for the seed's report.
+#[derive(Clone, Copy, Debug, Default)]
+struct Counts {
+    /// Requests held to (a).
+    requests: u64,
+    /// Of those, held to the caller their try verified, (b).
+    verified: u64,
+    /// Of those, with no try whose verification this saw.
+    unverified: u64,
+    /// Follow-ons held to their cause, (c).
+    follow_ons: u64,
+    /// Moves the kernel made on its own, (d).
+    kernel: u64,
+}
+
+impl Invariant for MovesRecordTheirCaller {
+    fn name(&self) -> &'static str {
+        "a_move_records_its_caller"
+    }
+    fn covers(&self) -> &'static [SpecId] {
+        &[]
+    }
+    fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
+        self.look(seen)
+    }
+    fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
+        self.look(seen)?;
+        self.unread.none_left().map_err(|what| self.broken(what))
+    }
+    fn counted(&self) -> Option<String> {
+        let Ok(kept) = self.kept.try_borrow() else {
+            return Some(format!("{}: {}", self.name(), in_use()));
+        };
+        let Counts {
+            requests,
+            verified,
+            unverified,
+            follow_ons,
+            kernel,
+        } = kept.counts;
+        Some(format!(
+            "a_move_records_its_caller judged {requests} request(s) as each node serves them ({verified} held to the \
+             caller their try verified, {unverified} whose try's verification it could not see), {follow_ons} \
+             follow-on(s) held to their cause ({} whose cause no log it read held), and {kernel} move(s) the kernel \
+             made on its own",
+            kept.waiting.len()
+        ))
+    }
+}
+
+impl MovesRecordTheirCaller {
+    fn broken(&self, what: String) -> Broken {
+        Broken {
+            invariant: self.name(),
+            what,
+        }
+    }
+
+    /// One look: the client's asks finished since the last, then each log that reads now, and each kept from an earlier
+    /// look, its rows past those judged before judged, then each follow-on still waiting for its cause.
+    fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
+        let mut kept = self.kept.try_borrow_mut().map_err(|_| self.broken(in_use()))?;
+        kept.hear(seen.heard());
+        let no_look = |node| seen.disk_damaged(node).then(|| damaged(node));
+        let read = self.unread.look(seen, no_look).map_err(|what| self.broken(what))?;
+        let mut new = vec![];
+        for (node, actor, rows) in read {
+            let mut log = kept.logs.remove(&(node, actor.clone())).unwrap_or_default();
+            let same = log.iter().zip(&rows).take_while(|((row, _), now)| row == *now).count();
+            log.truncate(same);
+            for row in rows.into_iter().skip(same) {
+                let commit = decoded_row(node, &actor, &row.1).map_err(|what| self.broken(what))?;
+                for key in &commit.follow_on_keys {
+                    let senders = kept.sent.entry(key.clone()).or_default();
+                    if !senders.iter().any(|(by, who)| *by == actor && *who == commit.principal) {
+                        senders.push((actor.clone(), commit.principal.clone()));
+                    }
+                }
+                new.push((node, actor.clone(), commit.position));
+                log.push((row, commit));
+            }
+            kept.logs.insert((node, actor), log);
+        }
+        let asking = seen.asking();
+        for (node, actor, position) in new {
+            self.judge(&mut kept, asking, (node, &actor, position))?;
+        }
+        for (node, actor, position) in std::mem::take(&mut kept.waiting) {
+            self.judge_follow_on(&mut kept, (node, &actor, position))?;
+        }
+        Ok(())
+    }
+
+    /// One commit, at its first look, by what its cause says it is.
+    fn judge(&self, kept: &mut Kept, asking: &[Heard], (node, actor, position): (u64, &str, u64)) -> Result<(), Broken> {
+        let Some(commit) = kept.commit(node, actor, position).cloned() else {
+            return Ok(());
+        };
+        let at = |what: String| self.broken(format!("{actor} on node {node}: its commit at {position} {what}"));
+        match commit.cause {
+            CommitCause::Kernel(_) => kept.kernels_own(&commit).map_err(at),
+            CommitCause::Move(_) if !commit.claims.is_empty() && commit.written.is_empty() => {
+                kept.kernels_own(&commit).map_err(at)
+            }
+            CommitCause::Move(Cause::Request) => kept.request(asking, actor, &commit).map_err(at),
+            CommitCause::Move(_) if is_an_apps_record(actor) => self.judge_follow_on(kept, (node, actor, position)),
+            CommitCause::Move(_) => Ok(()),
+        }
+    }
+
+    /// A follow-on, (c): judged now if its cause is read, or kept waiting for a later look.
+    fn judge_follow_on(&self, kept: &mut Kept, (node, actor, position): (u64, &str, u64)) -> Result<(), Broken> {
+        let Some(commit) = kept.commit(node, actor, position).cloned() else {
+            // The row is gone from its node's log as read now: what took its place is judged on its own.
+            return Ok(());
+        };
+        let at = |what: String| self.broken(format!("{actor} on node {node}: its commit at {position} {what}"));
+        let principal = &commit.principal;
+        if principal.kind() == CallerKind::Platform {
+            return Err(at(format!(
+                "is a follow-on ({:?}) of an app's record, and acts as the platform",
+                commit.cause
+            )));
+        }
+        let Some((by, stored)) = kept.cause_of(node, actor, &commit) else {
+            kept.waiting.insert((node, actor.to_owned(), position));
+            return Ok(());
+        };
+        kept.counts.follow_ons = kept.counts.follow_ons.saturating_add(1);
+        if same_app(&by, actor) {
+            if *principal != stored {
+                return Err(at(format!(
+                    "is a follow-on ({:?}) acting as {principal:?}, where the commit of {by} that caused it stored \
+                     {stored:?}",
+                    commit.cause
+                )));
+            }
+            return Ok(());
+        }
+        if principal.kind() != CallerKind::App || principal.acting_for() != stored.person() {
+            return Err(at(format!(
+                "is a message from another app's {by}, acting as {principal:?}, not as an app for the person its cause \
+                 acted for ({:?})",
+                stored.person()
+            )));
+        }
+        Ok(())
+    }
+}
+
+impl Kept {
+    /// This node's log of this actor's commit at this position, as last read.
+    fn commit(&self, node: u64, actor: &str, position: u64) -> Option<&CommitRecord> {
+        let log = self.logs.get(&(node, actor.to_owned()))?;
+        log.iter()
+            .map(|(_, commit)| commit)
+            .find(|commit| commit.position == position)
+    }
+
+    /// The actor and the principal of the commit that caused this follow-on, if a log read so far holds it: the one at
+    /// the position its row names in its own log, or one whose follow-on keys hold its key.
+    fn cause_of(&self, node: u64, actor: &str, commit: &CommitRecord) -> Option<(String, Principal)> {
+        let named = commit
+            .caused_by
+            .or_else(|| commit.message_outcome.as_ref().map(|outcome| outcome.sent_at));
+        if let Some(at) = named {
+            return self
+                .commit(node, actor, at)
+                .map(|cause| (actor.to_owned(), cause.principal.clone()));
+        }
+        self.sent.get(&commit.key)?.first().cloned()
+    }
+
+    /// (d): a move the kernel made on its own acts as the platform, for no one.
+    fn kernels_own(&mut self, commit: &CommitRecord) -> Result<(), String> {
+        self.counts.kernel = self.counts.kernel.saturating_add(1);
+        let principal = &commit.principal;
+        if principal.kind() != CallerKind::Platform || principal.acting_for().is_some() {
+            return Err(format!(
+                "is the kernel's own ({:?}), and acts as {principal:?}, not as the platform for no one",
+                commit.cause
+            ));
+        }
+        Ok(())
+    }
+
+    /// (a) and (b), for a request's commit in this actor's log.
+    fn request(&mut self, asking: &[Heard], actor: &str, commit: &CommitRecord) -> Result<(), String> {
+        self.counts.requests = self.counts.requests.saturating_add(1);
+        let principal = &commit.principal;
+        let acting_for = principal.acting_for();
+        let id = principal.id();
+        let fits = match principal.kind() {
+            CallerKind::Person => acting_for.is_none_or(|person| person == id),
+            CallerKind::AgentForPerson => acting_for.is_some_and(|person| person != id),
+            CallerKind::Platform | CallerKind::Anonymous => acting_for.is_none(),
+            CallerKind::App => false,
+        };
+        if !fits {
+            return Err(format!(
+                "is a request whose principal {principal:?} is no caller a verified credential gives"
+            ));
+        }
+        let CommitKey::Caller(key) = &commit.key else {
+            return Err(format!("is a request under no caller's key: {:?}", commit.key));
+        };
+        let mut tries = self
+            .tries_of
+            .get(&(actor.to_owned(), key.clone()))
+            .cloned()
+            .unwrap_or_default();
+        tries.extend(
+            asking
+                .iter()
+                .filter(|heard| heard.actor == actor && asked_key(&heard.body).as_deref() == Some(key.as_str()))
+                .filter_map(|heard| heard.front_try),
+        );
+        let verified: Vec<&Verified> = tries
+            .iter()
+            .filter_map(|one| self.verifying.get(one)?.verified.as_ref())
+            .collect();
+        if verified.is_empty() {
+            self.counts.unverified = self.counts.unverified.saturating_add(1);
+            return Ok(());
+        }
+        self.counts.verified = self.counts.verified.saturating_add(1);
+        for one in verified {
+            match one {
+                Verified::Platform if principal.kind() != CallerKind::Platform => {
+                    return Err(format!(
+                        "is a request under {key}, whose try verified the platform's issuer, and acts as {principal:?}"
+                    ));
+                }
+                Verified::Person { log, user } if principal.person() != Some(user) => {
+                    return Err(format!(
+                        "is a request under {key}, whose try {log} verified as person {}, and acts as {principal:?}",
+                        user.as_str()
+                    ));
+                }
+                Verified::Person { log, .. } if tenant_of(log).is_none() || tenant_of(log) != tenant_of(actor) => {
+                    return Err(format!(
+                        "is a request under {key}, whose try was verified in {log}, which is not its actor's tenant's"
+                    ));
+                }
+                Verified::Platform | Verified::Person { .. } => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Each of the client's asks finished since the last look: which try asked which move of which actor, and what each
+    /// try's shell asked to verify its caller. A shell asks one ask at a time, so a try's asks end in the order it made
+    /// them: its verifying asks of the platform logs first, the last standing it asked being whom it verified (one asked
+    /// again at a later count of erasures replaces the one before), until it asks anything else.
+    fn hear(&mut self, heard: &[Heard]) {
+        for one in heard.get(self.heard_read..).unwrap_or_default() {
+            let Some(at) = one.front_try else { continue };
+            if let Some(key) = asked_key(&one.body) {
+                self.tries_of.entry((one.actor.clone(), key)).or_default().insert(at);
+            }
+            let verifying = self.verifying.entry(at).or_default();
+            if verifying.over {
+                continue;
+            }
+            match verifying_ask(one) {
+                Some(Some(verified)) => {
+                    verifying.over = verified == Verified::Platform;
+                    verifying.verified = Some(verified);
+                }
+                Some(None) => {}
+                None => verifying.over = true,
+            }
+        }
+        self.heard_read = heard.len();
+    }
+}
+
+/// What this finished ask of a try's shell says of its caller's verifying: `None` if it is no verifying ask; `Some` of
+/// whom it verified if it found that: a person's standing in a tenant's log, or the platform issuer's keys in the
+/// cluster's log; and `Some(None)` for a verifying ask that says neither, such as whose a pair is or the binding.
+fn verifying_ask(heard: &Heard) -> Option<Option<Verified>> {
+    let asked = PlatformRequest::from_bytes(&heard.body).ok()?;
+    let found = match &heard.ended {
+        Some(Event::Answered { reply, .. }) => match PlatformReply::from_bytes(reply) {
+            Ok(PlatformReply::Found { fact, .. }) => Some(fact),
+            _ => None,
+        },
+        _ => None,
+    };
+    match asked.action {
+        PlatformAction::ReadStanding if heard.actor != CLUSTER_LOG => {
+            let user = asked.input.iter().find_map(|(name, value)| match value {
+                Value::User(user) if name == field::USER => Some(user.clone()),
+                _ => None,
+            });
+            Some(found.and(user).map(|user| Verified::Person {
+                log: heard.actor.clone(),
+                user,
+            }))
+        }
+        PlatformAction::ResolveIssuer if heard.actor == CLUSTER_LOG => Some(
+            found
+                .filter(|fact| fact.keys().any(|name| name.as_str() == field::KEYS))
+                .map(|_| Verified::Platform),
+        ),
+        PlatformAction::ReadBinding => Some(None),
+        _ => None,
+    }
+}
+
+/// The caller's key of the move this body asks, in whichever form a shell asks one, if it asks one.
+fn asked_key(body: &[u8]) -> Option<String> {
+    asked_move(body).map(|asked| asked.key).filter(|key| !key.is_empty())
+}
+
+/// The move this body asks, in whichever form a shell asks one.
+fn asked_move(body: &[u8]) -> Option<MoveRequest> {
+    if let Ok(asked) = MoveRequest::from_bytes(body) {
+        return Some(asked);
+    }
+    if let Ok(asked) = Conditional::from_bytes(body) {
+        return Some(asked.request);
+    }
+    if let Ok(asked) = GrantedMove::from_bytes(body) {
+        return Some(asked.request);
+    }
+    if let Ok(asked) = AskedMove::from_bytes(body) {
+        return Some(asked.request);
+    }
+    AskedOfASet::from_bytes(body)
+        .ok()
+        .and_then(|asked| asked_move(&asked.asked))
+}
+
+/// Whether this actor is one of an app's records, not its control actor nor a platform log.
+fn is_an_apps_record(actor: &str) -> bool {
+    matches!(mint_running(actor), Ok(RunningScope::Actor(handle)) if handle.scope().actor().as_str() != CONTROL_ACTOR)
+}
+
+/// Whether these two actors are of one app.
+fn same_app(one: &str, other: &str) -> bool {
+    let app = |actor: &str| match mint_running(actor) {
+        Ok(RunningScope::Actor(handle)) => Some(handle.app().app_key_prefix()),
+        Ok(RunningScope::PlatformLog(_)) | Err(_) => None,
+    };
+    app(one).is_some() && app(one) == app(other)
+}
+
+/// The tenant this actor, or this platform log, is held under, by the bits of its id.
+fn tenant_of(actor: &str) -> Option<u128> {
+    let handle = match mint_running(actor).ok()? {
+        RunningScope::Actor(handle) => handle.app().tenant(),
+        RunningScope::PlatformLog(handle) => handle,
+    };
+    Some(handle.scope().tenant().bits())
+}
+
+/// Why a node's log is no look now: a fault changed its disk where it lay.
+fn damaged(node: u64) -> String {
+    format!("node {node}'s disk was changed by a fault where it lay, so its rows show nothing of what a commit left")
+}
+
+/// What a borrow of this check's state says when another look already holds it.
+fn in_use() -> String {
+    "this check's state is already in use by another look".to_owned()
+}
