@@ -1208,6 +1208,18 @@ This record starts from what was written down by 9 November, so some details are
 
 # Part 2: bugs in the DST harness itself
 
+## 224. The suite's front drew its shells' nonces from a seed stream, and asked a node's grants before every ask, where serve derives each nonce and asks the grants once a request
+
+- **Scenario:** none failed on it. Shown by what moved at the change (below).
+- **Found at:** main 029f2f542, and audit A at 6d354b0b5.
+- **Found by:** (e) reading: audit A's row 6 (a) and (b) (records: run/audit-13-nov/A-simulator.md).
+- **Wrong:** the harness, not the node, in two ways.
+  - (a) The front (`scenarios/suite/front.rs`) drew each try's nonce from a seed stream of its own and gave the shell that one nonce each time it asked, at `Api::begin` and again at `changed_under` after a held status wait. Serve's shell derives each nonce as a SHA-256 of the root key's seed, its node, its boot and how many came before, a new one each time it asks. So DST never ran serve's derivation.
+  - (b) The simulator asked a node's grants, both `NodeGrants::before_a_request` and `before_asking`, before every ask a shell made, through the door or past it (`Sim::call`, `Sim::send`). Serve asks `before_a_request` once for each HTTP request (`Shell::answer`), `before_asking` before each ask through the door (`Shell::ask`), and nothing before an ask of a log (`ask_the_log`).
+- **Shown:** on audit A's 15 storm seeds, with main fa243372b before and the change after (records: run/logs/call-id-pairing/row6-before-after-3863218e3.log), every trace moves, and the tally of endings stays the same: 1 pass (seed 1), 10 "nothing tested" and 4 on the audit's floor. Seed 1's audit judged other reads (578 before, 575 after), and seeds 2 and 14 hit the audit's floor at other transitions. `a_start_waits_for_its_apps_grants` seeds 0-2 install nothing either way, so no run here reaches a grants ask that the change moves.
+- **Where:** the suite and the simulator: `scenarios/suite/front.rs` (`OnNode::nonce`, `OnNode::begun`, `Front::send`), `crates/temper-sim/src/lib.rs` (`Sim::before_a_request`, `asks_of_the_grants`, `Sim::call`, `Sim::send`, `NodeView::boot_ms`) and `node_work.rs`. Production: serve's derivation moved unchanged into `temper_host::request_nonce`, which serve's shell and the front both call.
+- **Fixed:** in the push that adds this entry. Not fixed, and declared instead (AGENTS.md, docs/DST-CLAIMS.md): no suite scenario runs the listener (`temper_io::listen::take_connections`) or the HTTP framing, row 6 (c).
+
 ## 222. The storm's client paired each end with an ask by its bytes, so two shells asking one actor the same bytes took each other's ends
 
 - **Scenario:** `a_storm_holds_every_invariant` seeds 1, 2, 5 and 9 of audit A's 15 (0-3, 5, 8, 9, 13, 14, 18, 22, 25, 27, 34, 61), at 002d824c9: main's pairing, held against each call's id. Seed 1: "transition 22655: the client paired the end of call 552, which ask 311 went as, with ask 310, by its actor and bytes". Seed 2: call 745, ask 545's, paired with ask 544, at transition 24391. Seed 5: call 1335, ask 425's, with ask 426, at transition 62606. Seed 9: call 121, ask 49's, with ask 50.
