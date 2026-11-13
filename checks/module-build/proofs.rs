@@ -50,8 +50,20 @@ pub fn call(input: Input) -> (answer: Option<Answer>)
 }
 "##;
 
+/// `cfg` in a comment or a string, and in names that only hold it, names nothing: this is the same sound module.
+const SOUND_NAMING_CFG: &str = r##"// cfg!(target_arch = "wasm32") here is a comment
+pub fn call(input: Input) -> (answer: Option<Answer>)
+    ensures answer matches Some(a) ==> a >= 0,
+{
+    let cfg_value = input;
+    let config = "cfg!(target_arch)";
+    let _ = config;
+    if cfg_value >= 0 { Some(cfg_value) } else { None }
+}
+"##;
+
 /// Each module its contract must refuse, and what it shows.
-const REFUSED: [(&str, &str); 16] = [
+const REFUSED: [(&str, &str); 18] = [
     (
         "a module that returns a value its contract forbids",
         "pub fn call(input: Input) -> (answer: Option<Answer>)\n    ensures answer matches Some(a) ==> a >= 0,\n{\n    Some(-1)\n}\n",
@@ -116,11 +128,19 @@ const REFUSED: [(&str, &str); 16] = [
         "a branch on the target it is built for, so that Verus, run for the host, proves the branch a node, built for wasm32, never runs",
         "pub fn call(input: Input) -> (answer: Option<Answer>)\n    ensures answer matches Some(a) ==> a >= 0,\n{\n    if cfg!(target_arch = \"wasm32\") { Some(-1) } else { Some(1) }\n}\n",
     ),
+    (
+        "a call for each target, each under a cfg attribute",
+        "#[cfg(target_arch = \"wasm32\")]\npub fn call(input: Input) -> (answer: Option<Answer>)\n    ensures answer matches Some(a) ==> a >= 0,\n{\n    Some(-1)\n}\n#[cfg(not(target_arch = \"wasm32\"))]\npub fn call(input: Input) -> (answer: Option<Answer>)\n    ensures answer matches Some(a) ==> a >= 0,\n{\n    Some(1)\n}\n",
+    ),
+    (
+        "a cfg_attr that trusts the body on one target",
+        "#[cfg_attr(target_arch = \"wasm32\", verifier::external_body)]\npub fn call(input: Input) -> (answer: Option<Answer>)\n    ensures answer matches Some(a) ==> a >= 0,\n{\n    Some(1)\n}\n",
+    ),
 ];
 
 fn run(found: &Found, solvers: &str, verus_says_nothing: &str, broken: &mut Vec<String>) {
     let mut builder = found.builder("proofs");
-    for source in [SOUND, SOUND_NAMING_ESCAPES] {
+    for source in [SOUND, SOUND_NAMING_ESCAPES, SOUND_NAMING_CFG] {
         if let Err(why) = builder.prove_and_build(&at_least_zero(source), source) {
             broken.push(format!("a sound module was refused: {why}\n{source}"));
         }
