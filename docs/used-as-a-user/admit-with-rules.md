@@ -1,5 +1,7 @@
 # admit-with-rules: an app with rules, taken to a real node as its author would
 
+Recorded on 9 November 2026, at the commits named below. "Today" and "now" here mean then, and main has moved since: see `README.md` in this folder.
+
 One agent, `admit-with-rules`, wrote an app of its own with two rules and took it to the real `temper-admission` and `temper-serve` over HTTP, by `tools/first-run/with-rules.sh`, which follows `docs/FIRST-RUN.md`. The app is `docs/used-as-a-user/admit-with-rules.qnt`: a show sells seats up to its capacity. Its rules are `never_oversold` ("A show never sells more seats than it has.") and `sold_is_never_negative`. It names no module. What ran, on what, and what didn't, is below.
 
 ## Writing it
