@@ -18,7 +18,7 @@ An app is one Quint file, plus any Rust modules it names. v2's own parser reads 
 | The parser matches the pinned Quint | Works | `49-quint-parser` (ran `26b4faece`). On the UniKon ports at main, it gives Quint's answer on 480 files and 15,207 other inputs |
 | The skin lowers the subset and refuses the rest, naming line and reason | In part | `49-quint-skin` on the sample apps (heavy). On the UniKon ports' 645 files at main, v2 refuses 129 files and 1,573 definitions that Quint accepts |
 | The IR: closed kinds, a canonical encoding, a content hash | Works | `49-ir-vocabulary`. `47-ir-encoding-proof` (ran `26b4faece`) proves in Verus that decoding inverts encoding |
-| The step means what Quint means | Works on the samples | `49-quint-walks-the-step` (heavy), `49-lean-meaning` |
+| The step agrees with Quint's simulator, and with Lean's model of the step | Works on the samples | `49-quint-walks-the-step` (heavy), `49-lean-meaning` |
 
 ## 2. Admission
 
@@ -117,7 +117,7 @@ The platform makes tenants, and each binds the issuers it accepts. A caller sign
 | Verus in the core crates | In part | `49-core-proofs` (heavy): 2,551 verified, 0 errors, but the check fails on a missing row in docs/TRUSTED-BASE.md. By a scan of the source, about 36 of about 1,100 kernel functions are in Verus, and the commit path isn't proved |
 | Lean: the checker's rules, the explorer's search, the translation | Works | `49-lean-checker`, `49-lean-explorer` (ran `29edc7402`, 12 November), `49-lean-translation` (heavy, ran `23179cd67`, 9 November) |
 | The program checked against the protocol | In part | `72-trace-check-against-the-model`, on host steps only |
-| Liveness over whole runs | Not built | Liveness is checked only where nothing is left to do |
+| Liveness over whole runs | Not built | Read, not run: liveness is checked only where nothing is left to do |
 
 ## 11. UniKon
 
