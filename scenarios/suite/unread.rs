@@ -13,8 +13,8 @@
 //! actor has left it, or a handler has its database open) stays on it, as inv_door keeps one: that node has shown none
 //! of what the log held, so a copy that left its node before a read of it there succeeded breaks at the run's end.
 //! Known gap: a commit compaction takes from a log before any look reads it is never seen.
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Mutex;
 
 use temper_kernel::Row;
 
@@ -26,7 +26,7 @@ pub type Read = (u64, String, Vec<Row>);
 /// Each node's log of an actor that a look could not read, with why, for every later look and the run's end.
 #[derive(Debug, Default)]
 pub struct Unread {
-    kept: Mutex<BTreeMap<(u64, String), String>>,
+    kept: RefCell<BTreeMap<(u64, String), String>>,
 }
 
 impl Unread {
@@ -35,7 +35,7 @@ impl Unread {
     /// nothing now, with its why; but a read that fails on a lock a handler's panic poisoned is `Err` at once. One kept
     /// whose node shows none of it now stays kept: it has been read nowhere.
     pub fn look(&self, seen: &dyn Sees, no_look: impl Fn(u64) -> Option<String>) -> Result<Vec<Read>, String> {
-        let mut kept = self.kept.lock().map_err(|_| poisoned())?;
+        let mut kept = self.kept.try_borrow_mut().map_err(|_| in_use())?;
         let mut to_read: BTreeSet<(u64, String)> = kept.keys().cloned().collect();
         for node in seen.nodes() {
             to_read.extend(seen.held(node).into_iter().map(|actor| (node, actor)));
@@ -64,7 +64,7 @@ impl Unread {
 
     /// The run's end, after its last look: no log is still kept.
     pub fn none_left(&self) -> Result<(), String> {
-        let kept = self.kept.lock().map_err(|_| poisoned())?;
+        let kept = self.kept.try_borrow_mut().map_err(|_| in_use())?;
         match kept.iter().next() {
             Some(((node, actor), why)) => Err(format!(
                 "{actor} on node {node}: its log never read again before the run's end, so what it holds was never \
@@ -76,7 +76,7 @@ impl Unread {
     }
 }
 
-/// What a lock a panic left poisoned says: an earlier check panicked.
-fn poisoned() -> String {
-    "a check before this one panicked".to_owned()
+/// What a borrow of this check's state says when another look already holds it.
+fn in_use() -> String {
+    "this check's state is already in use by another look".to_owned()
 }
