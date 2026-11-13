@@ -32,8 +32,8 @@ use temper_ir::limits::{
 use temper_ir::values::{Name, Type};
 
 use crate::opaque_core::{StandIn, asked_in, stand_ins_text};
-use crate::vacuity::Compiled;
 use crate::opaque_std::{Opaque, named_by, proof_text};
+use crate::vacuity::Compiled;
 
 /// What an author's source may not name, whatever else it does: each is a way to have Verus trust what it did not prove,
 /// or to reach past the module's one import. The door's function and the stand-ins of f64's and f32's functions, and of
