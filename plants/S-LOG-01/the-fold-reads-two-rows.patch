@@ -1,5 +1,6 @@
 check: 49-log-checked-at-its-position
-why: S-LOG-01: the fold reads two rows, so every later move is checked against old state and fills the position after them, over a row that already stands. From RED.md's table in scenarios/kernel/commit-core: the fold reads two rows.
+line: every_move_checked_at_its_position () broke
+why: S-LOG-01's planted defect, a move checked against an older state than the position it extends: the fold reads only the log's first two rows, so every later move is decided on old state and fills the position after them, over a row that already stands.
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
 index e3dd1149c..d85b2ca64 100644
