@@ -1,5 +1,9 @@
 # The module-review model, held to what the second plant round found
 
+> The first `module-review`, which this copy began beside, was retired on 13 November (decision 204 (b)): this copy holds all it held. Where this file names `module-review` or `../module-review`, it means that copy as it stood at main `12d937200`.
+
+> On 13 November (decision 204 (b)), a reading found that `each_answer_is_stored_under_the_version_it_was_asked_of` holds with every rule in or out: it compares a value with the one the same step has just written. It stays: it is the only catch of a plant of the fourth round (`RESULTS-round-4.md`). It is caught by planted bugs (round 4), not by a race. `a_start_with_no_end_ends_unknown`'s race is judged now by `at_rest_every_proposal_has_ended` alone, in place of `an_admission_ends_under_the_holder_that_began_it`, whose ghost is the guard's own test.
+
 `module-review-held` is `../module-review` with what the second independent plant round (`../plant-round-2/RESULTS.md`, R-1 to R-3) found that model doesn't read, added as C-11's default puts anything new: in a new model beside it, whose other logic is that model's. `../module-review` is unchanged.
 
 - **R-1, the deadline made necessary.** The reviewer can go for good (`ReviewerGone`, once a run), and after that only the deadline answers an ask, with nothing heard. So `at_rest_every_proposal_has_ended` needs the deadline: without it, an ask to a reviewer that has gone waits for ever. `an_ask_ends_at_its_deadline` is that rule.

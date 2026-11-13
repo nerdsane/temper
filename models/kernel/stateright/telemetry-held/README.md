@@ -1,5 +1,9 @@
 # The telemetry model, held to what its plants found
 
+> The first `telemetry`, which this copy began beside, was retired on 13 November (decision 204 (b)): this copy holds all it held. Where this file names `telemetry` or `../telemetry`, it means that copy as it stood at main `12d937200`.
+
+> On 13 November (decision 204 (b)), `no_answer_waited_on_the_collector` went, since nothing set its ghost, so it could not fail; and `exporting_adds_no_commit`'s race is judged by `every_commit_is_a_moves` alone, read off the log, in place of `exporting_made_no_commit`, counted only in the rule-out branch.
+
 `../telemetry` with what the second independent plant round (`../plant-round-2/RESULTS-2.md`, its findings T-1 to T-3) found that model doesn't read. It stands beside `../telemetry`, as C-11's default puts anything new: `../telemetry` is as it was, and its rows in `checks/models-of-the-rest/results.txt` are unchanged. It is checked to a stated size and proves nothing for any size.
 
 What it models is `../telemetry`'s: S-OBSERVE-03's export from the log, one actor, its holder and one collector that can go away, a restart and an unload. That README says what it leaves out; all of it holds here. This one says what is new.
@@ -39,7 +43,7 @@ Not yet: `TelemetryWriter` writes nothing on `main` (`docs/NOT-WIRED.md`), as fo
 
 ## Runs
 
-`RESULTS.md` has what each run found. No check runs this model yet: its rows for `checks/models-of-the-rest/results.txt` wait for Sesh's words on branch `work/models-held-d-sprt-pins`. On a workspace, never on the laptop:
+`RESULTS.md` has what each run found. `checks/79-models-of-the-rest` runs this model, at the sizes its results file pins. On a workspace, never on the laptop:
 
 ```sh
 cargo run --release --offline --locked -- check

@@ -1,5 +1,7 @@
 # Used as a user, unit by unit
 
+Recorded on 9 November 2026, at the commits named below. "Today" and "now" here mean then, and main has moved since: see `README.md` in this folder.
+
 Each unit's first user: an agent that did not write the unit, using what it added from outside, from `docs/` alone, with real HTTP against a real `temper-serve`. What ran, on what commit, and what it answered.
 
 ## kernel-models-on-host (C-11, S-CLUSTER-05)

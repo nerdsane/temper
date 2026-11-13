@@ -1138,7 +1138,10 @@ pub fn interface_file(contract: &ModuleContract) -> Result<String, ModuleStepFai
     Ok(Interface::of(contract)?.wit()?)
 }
 
-/// Where admission's tools are. Each path was compared with the lock, and the macro ships with Verus.
+/// Where admission's tools are. Verus's launcher, its driver and its solver, rustc and the module compiler were each
+/// compared with the lock (`tool_lock::compare_with_path`). Three things they load are not lock rows, so nothing compared
+/// them: the macro that erases what only Verus reads, which ships with Verus and which rustc loads too, Verus's vstd
+/// beside it, and the toolchain's libraries beside rustc's `bin`. Each is taken from beside a locked file.
 #[derive(Clone, Debug)]
 pub struct ModuleToolPaths {
     pub verus: String,

@@ -3,7 +3,7 @@
 //! chain's count, read from the commit that caused it, since a receiver reads only its own log. A copy of a message can come
 //! twice, and a holder can restart, so the count must come from what is stored.
 //!
-//! The held copy (C-11's default: beside `../chain-bound`, which is unchanged) adds what the second plant round found nothing
+//! The held copy (C-11's default: beside `chain-bound`, retired on 13 November) adds what the second plant round found nothing
 //! reads (`../plant-round-2/RESULTS-2.md`, CB-1 to CB-3): a refusal only past the bound, every follow-on a commit made either on
 //! its way or committed, read off the state and not off the ghost the rule's own branch sets, and a refused commit causing
 //! nothing.
