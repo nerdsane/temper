@@ -1,5 +1,7 @@
 # Used as a user: a real tool of a small business's size
 
+Recorded on 9 November 2026, at the commits named below. "Today" and "now" here mean then, and main has moved since: see `README.md` in this folder.
+
 An agent building a tool on Temper from outside, from `docs/FIRST-RUN.md`, `docs/first-run/spec.qnt` and `tools/first-run/run.sh`, and reading code only after something failed. The tool is Spoke and Chain, a bicycle repair shop invented for this, `user-big-app/shop.qnt`: customers, parts, mechanics, jobs and invoices; a unique email on a customer and a unique SKU on a part; a job's accept sending a message to its part, its bench one to a mechanic, an invoice one to its customer; a quote that lapses after seven days and an invoice that falls due after its terms, both timers; an invoice charged to a card gateway outside; a manager's role for a write-off; six rules, one across jobs and invoices. Smaller apps on the way to it are beside it (`a-part`, `b-customer-part`, `c-three`, `d-four`, `e-five`), with `coord.qnt` for rules across two records and `module.qnt` for a module.
 
 Everything below is real: a SeaweedFS bucket in docker (`chrislusf/seaweedfs@sha256:ccad23e1...`, as `tools/first-run/run.sh` has it), keys made in files for each run and never printed, the real `temper-admission` with its pinned solvers, the real `temper-serve` on a real disk, and real HTTP from curl and Python in other processes. The first admission ran on `workspace-temper-v2-10`; everything else on `workspace-temper-v2-7`, at a load of 20 to 150 on 16 threads all the while, so every time here is that machine's. The scripts are in `user-big-app/`: `lib.sh` (bucket, keys, node, calls), `run1.sh` (tenant, issuer, app, admission, node, deploy, then a `drive*.sh`), `admit.sh` and `admit5.sh` (generator and admission, timed), `gateway.py` (the card gateway), `tap.py` and `tapread.py` (a recorder between the node and its bucket). Findings are by their number in `docs/DST-FINDINGS.md`.
@@ -50,7 +52,7 @@ Exit 1 in 4.9 s, for any bundle. Another user reached it first: finding 57, fixe
 | `coord`: two records; a rule that holds by each alone, one that needs both, one false | moves=5 rules=3 | `holds_by_each_alone rejected-needs-coordination`; `needs_them_to_agree rejected-false` with its run (`open_till`, `shut`, `fill`); `no_two_tills_share_a_sku rejected-false` with its run (two `open_till` with one SKU) | The runs are what a person needs. `rejected-needs-coordination` of a sum of two fields each never below zero says nothing of what to change |
 | `e-five`, the shop as first written, with `milliseconds(t.terms)` as the invoice timer's wait (`e-five.qnt` now holds the fix) | none | refused at parse: `Spec(Refusal { location: Location { line: 577, column: 45 }, reason: DurationNotLiteral, naming: Some(Name("milliseconds")) })` | The line is in the generator's output, not the file the person wrote, and the words are Rust's debug print. A wait written `t.terms`, a field typed `Millis`, is taken |
 | `module`: a part's price from a pure module | none | refused at parse: `ModuleMissing { hash: [0, 0, ... 0] }` | Fair that it's refused: `docs/NOT-WIRED.md` and `docs/AUTHORING-PILOT.md` say a bundle naming a module is refused. But the words are 32 zeros in a debug print, and nothing tells a person how a module's source or hash is given |
-| `shop-no-rules`: the shop with its rules taken out by `strip-rules.py` | moves=35 rules=0 | `admitted cd23a9a9...`, then `eca3e06f...` with the manager's role | A bundle with a rule can't be admitted today at all: `crates/temper-admission/src/gate.rs` stops one whose every rule is proven at `the evolution check against stored records: it has not landed`. So the shop served is the shop without its rules |
+| `shop-no-rules`: the shop with its rules taken out by `strip-rules.py` | moves=35 rules=0 | `admitted cd23a9a9...`, then `eca3e06f...` with the manager's role | At this run a bundle with a rule couldn't be admitted at all (since `df51d385` one can): `crates/temper-admission/src/gate.rs` stopped one whose every rule is proven at `the evolution check against stored records: it has not landed`. So the shop served is the shop without its rules |
 
 ### Serving the shop at 58fe5099 (`runs/r2`, `r3`, `r4`, `t1`)
 
@@ -142,6 +144,6 @@ Each run: a tenant and an issuer made by the operator, an app made by its owner,
 
 ## What doesn't exist yet, tried
 
-- **A rule admitted.** None can be today: at b92cda18 the shop's five one-record rules are all proved, and admission stops at the evolution check, which hasn't landed.
+- **A rule admitted.** None could be then: at b92cda18 the shop's five one-record rules are all proved, and admission stopped at the evolution check, which hadn't landed. Since `df51d385` an app with rules is admitted.
 - **A message between records, an outside call.** Each move answers 200 and its follow-on goes nowhere (above).
 - **A module.** Refused at parse (above).
