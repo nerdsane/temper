@@ -172,6 +172,11 @@ pub struct Heard {
     /// When it was sent, and when its end was heard or its time ran out, on the run's clock.
     pub sent_ms: u64,
     pub ended_ms: Option<u64>,
+    /// The run's transition count when it was sent, between transitions, and when its end was heard: an end heard in
+    /// a transition reads that transition, which the front's turn after it reads too, so an end and a send that read one
+    /// count can't be told apart in time, and an end that reads a count below a send's came before it.
+    pub sent_transition: usize,
+    pub ended_transition: Option<usize>,
     /// The caller at a node's front it was asked for, by that caller's number (`Front::begin_tries`), or none.
     pub front_request: Option<u64>,
     /// The try of that caller's request it was asked for, each try an HTTP request at a node's front, by the front's

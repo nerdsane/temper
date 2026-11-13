@@ -167,7 +167,7 @@ impl Front {
             let mut book = self.book.borrow_mut();
             book.stalls = book.stalls.saturating_add(1);
         }
-        self.unheard(judge, world.elapsed_ms(), moved);
+        self.unheard(judge, (world.elapsed_ms(), world.transition()), moved);
         for calling in &mut self.callers {
             if let Some(tries) = calling.tries.as_mut() {
                 tries.stepped(moved);
@@ -187,7 +187,7 @@ impl Front {
             self.send((sim, judge))?;
             judge.settle(&mut self.book.borrow_mut());
             // A send can take the run on, its node's listener holding it or the node stopped, past an ask's time.
-            self.unheard(judge, sim.world().elapsed_ms(), true);
+            self.unheard(judge, (sim.world().elapsed_ms(), sim.world().transition()), true);
             self.read_clocks(sim);
             let world = sim.world();
             let mut waiting = std::mem::take(&mut self.callers);
@@ -219,7 +219,7 @@ impl Front {
     /// took none (`moved` false), every ask going on, ended unheard, as the one client's own wait for an end ends
     /// (`client::ask_to`): it looks before each transition it would wait on, so an ask whose time ran out while it was
     /// being sent waits on no transition more.
-    fn unheard(&self, judge: &mut Judge, now_ms: u64, moved: bool) {
+    fn unheard(&self, judge: &mut Judge, (now_ms, transition): (u64, usize), moved: bool) {
         let mut book = self.book.borrow_mut();
         let unheard: Vec<u64> = book
             .until
@@ -229,7 +229,7 @@ impl Front {
             .collect();
         for id in unheard {
             book.until.remove(&id);
-            judge.heard_no_end(id, now_ms);
+            judge.heard_no_end(id, (now_ms, transition));
             book.ended.insert(id, AskEnded::MayHaveRun);
         }
         book.until.retain(|id, _| judge.is_asking(*id));
@@ -266,6 +266,8 @@ impl Front {
                     ended_at: None,
                     sent_ms: sim.world().elapsed_ms(),
                     ended_ms: None,
+                    sent_transition: sim.world().transition(),
+                    ended_transition: None,
                     front_request: Some(ask.caller),
                     front_try: Some(ask.try_of),
                 },
