@@ -1,4 +1,5 @@
 check: 40-core-build
+line: crates/temper-step/src/clock.inc names std
 why: the OS clock sits in a file with no .rs name, brought in by include!.
 
 diff --git a/crates/temper-step/src/clock.inc b/crates/temper-step/src/clock.inc

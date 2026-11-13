@@ -87,12 +87,32 @@ pub fn settle(run: &mut Run) -> Result<(), Failure> {
             ),
         ));
     }
-    within(
-        run,
-        bound,
-        "a request of the install path the storm left with no answer had not gone through",
-        Run::install_the_rest,
-    )?;
+    // Each request of the install path the storm left goes through within its own bound, one at a time in its order, as
+    // its caller sends it again under its key. One that goes through may bring the next (an app's deploy after its make),
+    // which has its own bound in turn. A request that goes through again under the key it already went through under
+    // fails by name as it does (`Run::install`), so one that comes back even once is caught; and the phase waits on no
+    // more requests than the install path can hold (`Run::install_tree_holds`), so it ends even if requests kept coming
+    // back under keys of their own.
+    let holds = run.install_tree_holds();
+    let mut waited_on: usize = 0;
+    while run.installs_pending() > 0 {
+        within(
+            run,
+            bound,
+            "a request of the install path the storm left with no answer had not gone through",
+            Run::install_the_first,
+        )?;
+        waited_on = waited_on.saturating_add(1);
+        if waited_on > holds {
+            return Err(broke(
+                run,
+                format!(
+                    "the quiet phase waited on {waited_on} requests of the install path, more than the {holds} it can \
+                     hold, so one came back after it went through"
+                ),
+            ));
+        }
+    }
     for heard in run.open() {
         let request = heard.request();
         let said = format!(

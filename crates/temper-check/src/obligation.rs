@@ -5,7 +5,7 @@ mod sorted_terms;
 mod text_means;
 mod truth_text;
 
-pub use questions::{Asking, NoQuestion, RuleObligation, obligations_of, reach_of};
+pub use questions::{Asking, NoQuestion, RuleObligation, kind_of, obligations_of, reach_of};
 
 use temper_ir::kinds::expr::{BinaryOp, BindOp, Expr, UnaryOp};
 use temper_ir::kinds::rule::AggregateForm;

@@ -1,4 +1,5 @@
 check: 40-core-build
+line: temper-step is not unconditionally #![no_std]
 why: no_std holds only on the no-OS target, and every hosted build reads the OS clock through a macro given std.
 
 diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs

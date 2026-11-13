@@ -1,4 +1,5 @@
 check: 41-crate-graph
+line: crates/temper-bundle/src/hidden.rs reaches std::fs::read
 why: a shell crate reads a file in a module that opens with a shebang line rustc drops.
 
 diff --git a/crates/temper-bundle/Cargo.toml b/crates/temper-bundle/Cargo.toml

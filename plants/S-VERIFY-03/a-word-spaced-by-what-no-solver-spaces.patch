@@ -1,4 +1,5 @@
 check: 43-small-checker
+line: a_fact_spaced_by_what_no_solver_spaces_anyway: the checker accepted a proof of a false claim
 why: S-VERIFY-03: a question may hold a no-break space again. Rust's whitespace holds it and a solver's doesn't, so (assert false) spaced by one is a fact only the reader sees, and the checker accepts a proof from it.
 
 diff --git a/crates/temper-check/src/checker/text.rs b/crates/temper-check/src/checker/text.rs

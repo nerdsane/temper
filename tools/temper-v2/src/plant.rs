@@ -20,6 +20,7 @@ use crate::{
 
 const NOT_A_PLANT: [&str; 6] = ["checks/", "tools/", "plants/", "promises/", ".claude/", "AGENTS.md"];
 const SCENARIO_ITSELF: [&str; 2] = ["scenarios/", "crates/temper-scenarios/"];
+const HEADER_KEYS: [&str; 5] = ["check:", "why:", "invariant:", "by:", "line:"];
 
 pub fn slots() -> usize {
     thread::available_parallelism().map_or(1, |n| (n.get() / 4).max(1))
@@ -63,7 +64,7 @@ pub fn load(root: &Path, tree: &Tree) -> Vec<Plant> {
             name: name.to_string(),
             check: check.unwrap_or_default().trim().to_string(),
             invariant: invariant.map(|i| i.trim().to_string()),
-            line: line.map(str::trim).filter(|l| !l.is_empty()).map(str::to_string),
+            line: line.map(|l| l.trim().to_string()),
             by: by.map(str::trim).filter(|b| !b.is_empty()).map(str::to_string),
             file,
         });
@@ -163,17 +164,16 @@ impl Bench {
         Ok(())
     }
 
-    fn passes_clean(&self, check: &str, results: &[DstLine]) -> Result<(bool, String)> {
+    fn base(&self, check: &str, results: &[DstLine]) -> Result<(i32, String)> {
         let seeds_needed = self.seeds.parse().unwrap_or(u64::MAX);
         let repeated = |l: &DstLine| l.repeated_enough(self.twice_first);
         let is_it = |l: &&DstLine| l.scenario == check && repeated(l) && l.seeds >= seeds_needed;
         let found: Vec<&DstLine> = results.iter().filter(is_it).collect();
         if !found.is_empty() {
-            return Ok((found.iter().all(|l| l.clean()), String::new()));
+            return Ok((i32::from(!found.iter().all(|l| l.clean())), String::new()));
         }
         self.reset()?;
-        let (code, text) = self.run_check(check, false)?;
-        Ok((code == 0, text))
+        self.run_check(check, false)
     }
 
     fn changed(&self) -> Result<Vec<String>> {
@@ -252,22 +252,24 @@ impl Bench {
         Ok(None)
     }
 
-    fn try_plant(&self, plant: &Plant, clean: &HashMap<String, (bool, String)>) -> Result<(&'static str, String)> {
+    fn try_plant(&self, plant: &Plant, bases: &HashMap<String, (i32, String)>) -> Result<(&'static str, String)> {
         if !is_plain_name(&plant.check) {
             return Ok((
                 "error",
                 format!("its header names no check it can run: {:?}", plant.check),
             ));
         }
-        let Some((true, said_clean)) = clean.get(&plant.check) else {
-            let why = format!("{} does not pass without the plant", plant.check);
-            return Ok(("error", why));
+        let Some((base_code, base_said)) = bases.get(&plant.check) else {
+            return Ok(("error", format!("{} has no answer without the plant", plant.check)));
         };
-        let patch = fs::read_to_string(self.worktree.join(&plant.file)).unwrap_or_default();
-        if let Some(why) = unfit_line(plant, said_clean, &patch) {
+        let Ok(patch) = git(&self.worktree, &["show", &format!("HEAD:{}", plant.file)]) else {
+            return Ok(("error", format!("{} does not read at this commit", plant.file)));
+        };
+        self.reset()?;
+        let scenario = !self.is_script(&plant.check);
+        if let Some(why) = before_the_plant(plant, scenario, *base_code, base_said, &patch) {
             return Ok(("error", why));
         }
-        self.reset()?;
         let applied = git(&self.worktree, &["apply", "--whitespace=nowarn", &plant.file]);
         if let Err(error) = applied {
             return Ok(("error", format!("the patch does not apply: {error}")));
@@ -294,14 +296,57 @@ impl Bench {
         if tree_hash(&self.worktree)? != tree {
             return Ok(("error", "the tree changed while the plant built or ran".to_string()));
         }
-        let scenario = !self.is_script(&plant.check);
+        if let Some(why) = kept_the_base(&plant.check, *base_code, base_said, &text) {
+            return Ok(("error", why));
+        }
         let (invariant, line) = (plant.invariant.as_deref(), plant.line.as_deref());
         Ok(judged(&plant.check, scenario, invariant, line, code, &text))
     }
 }
 
+pub fn before_the_plant(plant: &Plant, scenario: bool, base_code: i32, base_said: &str, patch: &str) -> Option<String> {
+    let check = &plant.check;
+    match base_code {
+        0 => {}
+        1 if scenario => {
+            return Some(format!(
+                "{check} does not pass without the plant, and a scenario's run stops at its first red seed"
+            ));
+        }
+        1 if plant.line.is_none() => {
+            return Some(format!(
+                "{check} does not pass without the plant, so only a line it does not say without the plant can judge \
+                 it, and this plant names none"
+            ));
+        }
+        1 => {}
+        code => {
+            return Some(format!(
+                "{check} fails without the plant, and not on an assertion: exit {code}"
+            ));
+        }
+    }
+    unfit_line(plant, base_said, patch)
+}
+
+pub fn kept_the_base(check: &str, base_code: i32, base_said: &str, text: &str) -> Option<String> {
+    if base_code == 0 {
+        return None;
+    }
+    let with_it: BTreeSet<&str> = text.lines().collect();
+    let said = |l: &&str| !l.trim().is_empty() && !l.ends_with(": ok");
+    let gone = base_said.lines().filter(said).find(|l| !with_it.contains(l))?;
+    Some(format!(
+        "{check} fails without the plant, and its line {gone:?} is gone with the plant in, so the plant's line could \
+         only re-word it"
+    ))
+}
+
 pub fn unfit_line(plant: &Plant, said_clean: &str, patch: &str) -> Option<String> {
     let line = plant.line.as_deref()?;
+    if line.is_empty() {
+        return Some("its header line `line:` names no text".to_string());
+    }
     if plant.invariant.is_some() {
         return Some("it names both an invariant and a line, and only one judges it".to_string());
     }
@@ -311,10 +356,11 @@ pub fn unfit_line(plant: &Plant, said_clean: &str, patch: &str) -> Option<String
             plant.check
         ));
     }
-    let added = patch.lines().filter(|l| l.starts_with('+') && !l.starts_with("+++ "));
-    if added.map(|l| &l[1..]).any(|l| l.contains(line)) {
+    let header = |l: &&str| HEADER_KEYS.iter().any(|key| l.starts_with(key));
+    if patch.lines().filter(|l| !header(l)).any(|l| l.contains(line)) {
         return Some(format!(
-            "its line {line:?} is text the patch adds, so the check echoing the patch would count"
+            "its line {line:?} is text of the patch itself, so a check that echoes the patch or a path it names \
+             would count"
         ));
     }
     None
@@ -489,16 +535,165 @@ pub fn judged_cases() -> (usize, Vec<String>) {
     }
     let (line_cases, broken_lines) = line_cases();
     broken.extend(broken_lines);
-    (cases.len() + line_cases, broken)
+    let (base_cases, broken_bases) = base_cases();
+    broken.extend(broken_bases);
+    (cases.len() + line_cases + base_cases, broken)
 }
 
+type BaseCase<'a> = (&'a str, Option<&'a str>, bool, i32, &'a str, bool);
+
+fn base_cases() -> (usize, Vec<String>) {
+    let line = "Arc keyed by a bare app name";
+    let base_red =
+        "scope: crates/temper-io/src/listen.rs: Arc shares a trait object, and nothing can read what one holds";
+    let patch =
+        "diff --git a/x.rs b/x.rs\n--- a/x.rs\n+++ b/x.rs\n@@ -1 +1,2 @@\n fn f() {}\n+static CATALOG: u8 = 0;\n";
+    let cases: [BaseCase<'_>; 8] = [
+        (
+            "its check passes without it and it names no line",
+            None,
+            false,
+            0,
+            "",
+            false,
+        ),
+        (
+            "its check passes without it and it names a line",
+            Some(line),
+            false,
+            0,
+            "",
+            false,
+        ),
+        (
+            "its check fails without it on an assertion, and it names a line the base does not say",
+            Some(line),
+            false,
+            1,
+            base_red,
+            false,
+        ),
+        (
+            "its check fails without it, and it names no line",
+            None,
+            false,
+            1,
+            base_red,
+            true,
+        ),
+        (
+            "its check fails without it, and it names a line the base already says",
+            Some("Arc shares a trait object"),
+            false,
+            1,
+            base_red,
+            true,
+        ),
+        (
+            "its check fails without it, not on an assertion",
+            Some(line),
+            false,
+            2,
+            base_red,
+            true,
+        ),
+        ("its scenario fails without it", Some(line), true, 1, "", true),
+        (
+            "its scenario passes without it and it names a line",
+            Some(line),
+            true,
+            0,
+            "",
+            false,
+        ),
+    ];
+    let mut broken = vec![];
+    for (what, line, scenario, base_code, base_said, refused) in cases {
+        let plant = Plant {
+            id: "S-TENANT-01".to_string(),
+            name: "a-plant".to_string(),
+            file: "plants/S-TENANT-01/a-plant.patch".to_string(),
+            check: "48-scope".to_string(),
+            invariant: None,
+            line: line.map(str::to_string),
+            by: None,
+        };
+        let got = before_the_plant(&plant, scenario, base_code, base_said, patch).is_some();
+        if got != refused {
+            let (want, was) = if refused {
+                ("refused", "run")
+            } else {
+                ("run", "refused")
+            };
+            broken.push(format!(
+                "the plant runner's rules: when {what}, a plant must be {want}, and was {was}"
+            ));
+        }
+    }
+    let red = "scope: crates/temper-io/src/listen.rs: Arc shares a trait object\nscope: 1 of 2 crates read";
+    let kept_cases: [KeptCase<'_>; 6] = [
+        ("its check passes without it", 0, "", "anything at all", false),
+        (
+            "each of the base's lines is said with it too",
+            1,
+            red,
+            "scope: crates/temper-io/src/listen.rs: Arc shares a trait object\nscope: 1 of 2 crates read\nscope: its own line",
+            false,
+        ),
+        (
+            "it re-words the base's own line",
+            1,
+            red,
+            "scope: crates/temper-io/src/listen.rs: Arc shares a trait object\nscope: 2 of 2 crates read",
+            true,
+        ),
+        (
+            "it clears the base's first finding",
+            1,
+            red,
+            "scope: 1 of 2 crates read\nscope: its own line",
+            true,
+        ),
+        (
+            "the base's lines come back only as ok lines",
+            1,
+            "scope: a finding",
+            "scope: a finding: ok",
+            true,
+        ),
+        (
+            "the base's ok lines are gone with it",
+            1,
+            "scope: a finding\nlisten.rs: ok",
+            "scope: a finding",
+            false,
+        ),
+    ];
+    for (what, base_code, base_said, text, refused) in kept_cases {
+        let got = kept_the_base("48-scope", base_code, base_said, text).is_some();
+        if got != refused {
+            let (want, was) = if refused {
+                ("error", "judged")
+            } else {
+                ("judged", "error")
+            };
+            broken.push(format!(
+                "the plant runner's rules: when {what}, a plant must be {want}, and was {was}"
+            ));
+        }
+    }
+    (cases.len() + kept_cases.len(), broken)
+}
+
+type KeptCase<'a> = (&'a str, i32, &'a str, &'a str, bool);
+
 type LineCase<'a> = (&'a str, &'a str, bool, &'a str, i32, &'a str, &'a str);
-type FitCase<'a> = (&'a str, Option<&'a str>, &'a str, &'a str, bool);
+type FitCase<'a> = (&'a str, &'a str, Option<&'a str>, &'a str, &'a str, bool);
 
 fn line_cases() -> (usize, Vec<String>) {
     let line = "Verus trust escape";
-    let its_own = "kernel: crates/temper-step/src/lib.rs: Verus trust escape assume_new";
-    let another = "kernel: crates/temper-step/src/lib.rs: \"pré\": non-ASCII outside a literal";
+    let its_own = "no-escapes: crates/temper-step/src/lib.rs: Verus trust escape assume_new";
+    let another = "no-escapes: crates/temper-step/src/lib.rs: \"pré\": non-ASCII outside a literal";
     let script = "42-no-escapes";
     let storm = "a_storm_holds_every_invariant";
     let at_seed = "a_storm_holds_every_invariant seed 3 trace h FAILED: transition 41: two holders at position 7";
@@ -580,35 +775,72 @@ fn line_cases() -> (usize, Vec<String>) {
             "missed",
         ),
     ];
-    let added = "+ignore!(Tracked::assume_new());";
-    let fit_cases: [FitCase<'_>; 5] = [
-        ("its line is said only with the plant", None, "", added, false),
+    let diff =
+        |body: &str| format!("diff --git a/x.rs b/x.rs\n--- a/x.rs\n+++ b/x.rs\n@@ -1 +1,2 @@\n fn f() {{}}\n{body}\n");
+    let added = diff("+ignore!(Tracked::assume_new());");
+    let echoed = diff("+// a Verus trust escape here");
+    let plus_plus = diff("+++ a Verus trust escape here");
+    let taken_out = diff("-// a Verus trust escape here");
+    let in_why = format!("check: 42-no-escapes\nwhy: a Verus trust escape\n\n{added}");
+    let in_path = added.replace("x.rs", "Verus trust escape.rs");
+    let one_holder = Some("one_holder_at_a_position");
+    let fit_cases: [FitCase<'_>; 9] = [
         (
-            "its check says its line without the plant too",
-            None,
-            its_own,
-            added,
-            true,
-        ),
-        (
-            "its line is text the patch adds",
+            "its line is said only with the plant",
+            line,
             None,
             "",
-            "+// a Verus trust escape here",
+            added.as_str(),
+            false,
+        ),
+        (
+            "its line is only in the plant's why",
+            line,
+            None,
+            "",
+            in_why.as_str(),
+            false,
+        ),
+        (
+            "its check says its line without the plant too",
+            line,
+            None,
+            its_own,
+            added.as_str(),
+            true,
+        ),
+        ("its line is text the patch adds", line, None, "", echoed.as_str(), true),
+        (
+            "its line is in an added line that starts ++",
+            line,
+            None,
+            "",
+            plus_plus.as_str(),
             true,
         ),
         (
             "its line is in what the patch takes out",
+            line,
             None,
             "",
-            "-// a Verus trust escape here",
-            false,
+            taken_out.as_str(),
+            true,
         ),
         (
-            "it names an invariant and a line",
-            Some("one_holder_at_a_position"),
+            "its line is in a path the patch names",
+            line,
+            None,
             "",
-            added,
+            in_path.as_str(),
+            true,
+        ),
+        ("its header line `line:` is empty", "", None, "", added.as_str(), true),
+        (
+            "it names an invariant and a line",
+            line,
+            one_holder,
+            "",
+            added.as_str(),
             true,
         ),
     ];
@@ -621,7 +853,7 @@ fn line_cases() -> (usize, Vec<String>) {
             ));
         }
     }
-    for (what, invariant, said_clean, patch, refused) in fit_cases {
+    for (what, line, invariant, said_clean, patch, refused) in fit_cases {
         let plant = Plant {
             id: "C-16".to_string(),
             name: "a-plant".to_string(),
@@ -693,7 +925,7 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
         .filter_map(DstLine::parse)
         .collect();
     let passed = passed_at(&state, &head);
-    let mut clean = HashMap::new();
+    let mut bases = HashMap::new();
     let checks: BTreeSet<&str> = chosen
         .iter()
         .map(|plant| plant.check.as_str())
@@ -705,7 +937,7 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
             let by_line = chosen.iter().any(|p| p.check == *check && p.line.is_some());
             let known = !by_line && passed.iter().any(|name| name == check);
             if known {
-                clean.insert(check.to_string(), (true, String::new()));
+                bases.insert(check.to_string(), (0, String::new()));
             }
             !known
         })
@@ -717,7 +949,7 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
             let (to_run, next_check, answers, results) = (&to_run, &next_check, &answers, &results);
             scope.spawn(move || {
                 while let Some(check) = to_run.get(next_check.fetch_add(1, Ordering::Relaxed)) {
-                    let answer = bench.passes_clean(check, results);
+                    let answer = bench.base(check, results);
                     if let Ok(mut answers) = answers.lock() {
                         answers.push((check.to_string(), answer));
                     }
@@ -726,18 +958,18 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
         }
     });
     for (check, answer) in answers.into_inner().unwrap_or_default() {
-        clean.insert(check, answer?);
+        bases.insert(check, answer?);
     }
 
     let next = AtomicUsize::new(0);
     let done = Mutex::new(Vec::new());
     thread::scope(|scope| {
         for bench in &benches {
-            let (chosen, next, done, clean) = (&chosen, &next, &done, &clean);
+            let (chosen, next, done, bases) = (&chosen, &next, &done, &bases);
             scope.spawn(move || {
                 while let Some(plant) = chosen.get(next.fetch_add(1, Ordering::Relaxed)) {
                     let started = Instant::now();
-                    let tried = bench.try_plant(plant, clean);
+                    let tried = bench.try_plant(plant, bases);
                     if let Ok((verdict, why)) = &tried {
                         println!("{}/{}: {verdict} by {}: {why}", plant.id, plant.name, plant.check);
                     }

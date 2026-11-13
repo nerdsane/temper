@@ -14,16 +14,9 @@ use temper_ir::limits::{
     A_READ_OF_A_REQUEST, Count, Milliseconds, REQUEST_ANSWER_WITHIN, REQUEST_READ_WITHIN, REQUESTS_AT_ONCE,
 };
 
-use crate::IoFailure;
+use crate::{IoFailure, failed};
 
 const LOOPBACK: &str = "127.0.0.1";
-
-fn failed(doing: &'static str) -> impl Fn(std::io::Error) -> IoFailure {
-    move |error| IoFailure {
-        doing,
-        kind: error.kind(),
-    }
-}
 
 pub fn bind_address(named: &str) -> String {
     match named.strip_prefix(':') {

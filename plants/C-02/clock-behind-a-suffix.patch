@@ -1,4 +1,5 @@
 check: 40-core-build
+line: crates/temper-step/src/lib.rs names std
 why: a string's suffix r, so a scan that reads a raw string there loses the rest of the file.
 
 diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs

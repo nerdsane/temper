@@ -1,4 +1,5 @@
 check: 42-no-escapes
+line: lint suppression #[allow]
 why: an unwrap under a lint suppression in a core crate.
 
 diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs
