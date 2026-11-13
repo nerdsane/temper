@@ -409,6 +409,17 @@ fn main() -> ExitCode {
     let through = |table: Expr| Expr::Binary(BinaryOp::Get, Box::new(table), Box::new(Expr::Bound(name("o"))));
     let order_by_child_id = order_of(child_of_o);
     let item_by_root_id = Expr::Binary(BinaryOp::Get, Box::new(Expr::Table(name("Item"))), Box::new(Expr::Bound(name("o"))));
+    // An Item two steps below o is the child of the Order child_id(o, "x"), another order and another actor's.
+    let two_steps = Expr::Binary(
+        BinaryOp::ChildId,
+        Box::new(Expr::Binary(
+            BinaryOp::ChildId,
+            Box::new(Expr::Bound(name("o"))),
+            Box::new(Expr::Literal(Value::Text("x".to_string().into()))),
+        )),
+        Box::new(Expr::Literal(Value::Text("y".to_string().into()))),
+    );
+    let item_two_steps_below = Expr::Binary(BinaryOp::Get, Box::new(Expr::Table(name("Item"))), Box::new(two_steps));
     let childless_name = childless.as_ref().map_or("none", Name::as_str).to_string();
     let like = reaches.rules.first().cloned();
     for (called, holds) in [
@@ -423,6 +434,7 @@ fn main() -> ExitCode {
         ("orders_through_a_put", every_order(field_of(through(put), "Order", "total"))),
         ("orders_by_a_child_id", every_order(field_of(order_by_child_id, "Order", "total"))),
         ("items_by_the_root_id", every_order(field_of(item_by_root_id, "Item", "quantity"))),
+        ("items_two_steps_below", every_order(field_of(item_two_steps_below, "Item", "quantity"))),
     ] {
         reaches.rules.extend(like.clone().map(|mut rule| {
             rule.name = name(called);
@@ -448,6 +460,7 @@ fn main() -> ExitCode {
         ("orders_through_a_put", Reach::AcrossActorsUncovered),
         ("orders_by_a_child_id", Reach::AcrossActorsUncovered),
         ("items_by_the_root_id", Reach::AcrossActorsUncovered),
+        ("items_two_steps_below", Reach::AcrossActorsUncovered),
     ] {
         let reach = reaches.rules.iter().find(|rule| rule.name.as_str() == called).map(|rule| reach_of(&reaches, rule));
         expect(called, reach == Some(wanted), format!("{reach:?}"));
