@@ -1781,9 +1781,11 @@ impl Run {
     /// under its faults, so nothing was tested.
     pub fn storm(&mut self) -> Result<(), Failure> {
         self.set_up()?;
+        self.across.begin();
         for _ in 0..self.swarm.steps {
             self.a_step()?;
         }
+        eprintln!("note: seed {} callers across: {}", self.swarm.seed, self.across.said());
         // What is still in flight goes on to its end, under the faults, before anything looks at the run as the storm
         // left it.
         self.drain()

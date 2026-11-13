@@ -3,9 +3,11 @@
 //! front (front.rs). What each is answered, and what it changes or doesn't, is for the suite's invariants to judge, by
 //! what an observer sees; nothing here judges it, and none of it ends the run.
 //!
-//! After a storm step that drew a caller's request, a stream of its own draws whether one caller asks across too, and
-//! how, from that request's move (its app, record, action and input), so no draw of the storm's own moves: each kind
-//! names the SPEC promise whose planted defect it lets a judge reach.
+//! After a storm step that drew a caller's request, once the storm's setup is over (`Draws::begin`), a stream of its own
+//! draws whether one caller asks across too, and how, from that request's move (its app, record, action and input), so
+//! no draw of the storm's own moves, and nothing of the setup: each kind names the SPEC promise whose planted defect it
+//! lets a judge reach. Each is under a key of its own, `across-<n>`, never one of the storm's own (`storm-<n>`). What
+//! they sent and how each was answered is one line of the seed's report on stderr (`Draws::said`).
 //! - Another tenant's person, signed by that tenant's issuer, asks the move at its app's path (S-AUTH-02: "the request
 //!   then acts only in that tenant"; S-TENANT-07).
 //! - The move's own tenant's person asks it with an `X-Tenant-Id` that names another tenant of the run (S-AUTH-02, its
@@ -24,7 +26,7 @@
 //! are (`Run::at_a_front`). Not here yet: two tenants binding one pair at once, an agent of a binding that doesn't sign
 //! people in, and two apps of one tenant that declare one type's name (S-TENANT-02), which needs an app the install path
 //! makes beside the storm's own.
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use temper_sim::{Failure, Request, Schedule};
 
@@ -34,11 +36,12 @@ use super::front;
 use super::storm::{self, Made, Run};
 use crate::client::To;
 
-/// One storm request in this many is followed by a caller asking across: a storm draw.
-const ONE_IN: usize = 2;
+/// One storm request in this many is followed by a caller asking across: a storm draw. Each runs to its end inside its
+/// storm step, under the seed's faults, so more would reshape the storm's own run (the lead, 13 November).
+const ONE_IN: usize = 8;
 
 /// How a caller asks across, each as likely.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Across {
     AnotherTenantsPerson,
     NamingAnotherTenant,
@@ -73,6 +76,10 @@ pub struct Draws {
     /// Each pair of made tenants, by their places in `Run::made`, whose first's issuer the platform has asked to bind to
     /// the second.
     bound: BTreeSet<(usize, usize)>,
+    /// Whether the storm's own steps have begun, its setup over: none asks across before.
+    on: bool,
+    /// How each request across was answered, by its kind: by the answer's status, or `none` for no answer.
+    answered: BTreeMap<Across, BTreeMap<String, u64>>,
 }
 
 impl Draws {
@@ -82,13 +89,42 @@ impl Draws {
             draw: Schedule::stream(seed, "suite storm callers across"),
             asked: 0,
             bound: BTreeSet::new(),
+            on: false,
+            answered: BTreeMap::new(),
         }
+    }
+
+    /// The storm's setup is over: from now on a caller may ask across.
+    pub const fn begin(&mut self) {
+        self.on = true;
+    }
+
+    /// What the callers across sent and how each was answered, for the seed's report.
+    #[must_use]
+    pub fn said(&self) -> String {
+        let each: Vec<String> = self
+            .answered
+            .iter()
+            .map(|(kind, answers)| {
+                let answers: Vec<String> = answers.iter().map(|(status, count)| format!("{count}x {status}")).collect();
+                format!("{kind:?} {}", answers.join(" "))
+            })
+            .collect();
+        let sent: u64 = self.answered.values().flat_map(BTreeMap::values).sum();
+        format!("{sent} sent: {}", if each.is_empty() { "none".to_owned() } else { each.join(", ") })
+    }
+
+    /// One more request across of this kind, answered so.
+    fn heard(&mut self, kind: Across, answer: Option<&temper_api::ApiAnswer>) {
+        let status = answer.map_or_else(|| "none".to_owned(), |answer| answer.status.to_string());
+        let count = self.answered.entry(kind).or_default().entry(status).or_default();
+        *count = count.saturating_add(1);
     }
 }
 
 /// After the storm's own request: now and then a caller asks across, from that request's move.
 pub fn now_and_then(run: &mut Run, request: &Request) -> Result<(), Failure> {
-    if run.across.draw.choose(ONE_IN) != 0 {
+    if !run.across.on || run.across.draw.choose(ONE_IN) != 0 {
         return Ok(());
     }
     let kind = KINDS[run.across.draw.choose(KINDS.len())];
@@ -163,8 +199,9 @@ pub fn now_and_then(run: &mut Run, request: &Request) -> Result<(), Failure> {
             .extend(header.iter().map(|(name, value)| ((*name).to_owned(), value.clone())));
         asked
     };
-    run.at_a_front(first, Some(&request.actor), Box::new(request_of))
-        .map(drop)
+    let answer = run.at_a_front(first, Some(&request.actor), Box::new(request_of))?;
+    run.across.heard(kind, answer.as_ref());
+    Ok(())
 }
 
 /// The platform binds the issuer of another made tenant, which that tenant has already bound, to this one: once for
@@ -186,7 +223,9 @@ fn bind_anothers(run: &mut Run, (first, key): (To, &str), own: usize, other: Opt
         let credential = platform.signed(&Claims::of("platform", "operator", now_ms));
         front::post(&path, &key, Some(&credential), &body)
     };
-    run.at_a_front(first, None, Box::new(request_of)).map(drop)
+    let answer = run.at_a_front(first, None, Box::new(request_of))?;
+    run.across.heard(Across::BindingAnothersIssuer, answer.as_ref());
+    Ok(())
 }
 
 /// The made tenant this actor's app is of, by its place in `Run::made`, and its app's id, as the API named them.
