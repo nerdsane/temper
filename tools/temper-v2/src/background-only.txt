@@ -8,6 +8,9 @@
 47-*
 48-explorer-*
 70-plants
+# Coverage over every scenario on seeds 1, 2 and 3 and every script it doesn't skip: at least 5,141 s, about 86 minutes,
+# on one 4-core slot, and it has never passed on main (16 of 16 runs of the background checks' continuous lane failed by
+# 13 November).
 61-no-unrun-code
 71-trace-check-canaries
 72-trace-check-against-the-model

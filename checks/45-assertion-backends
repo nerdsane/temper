@@ -10,8 +10,8 @@
 # the tree names Antithesis, in its text or its path.
 # What this can't see: a scenario's own copy of a property. A scenario's checks are its own code, and
 # nothing here tells a copy from a rule of that scenario's own, so this holds "written once" only of the
-# library's list. The copies in `Rules` of scenarios/sim/foundation/fault_list.rs and in some conformance
-# scenarios pass here, and a new one would too. Whether C-10 asks more than the list is with the lead.
+# library's list. The copies in `Rules` that scenarios/sim/foundation/fault_list.rs and some conformance
+# scenarios held went with them (decision 204 (a)), and a new one would pass here. Whether C-10 asks more than the list is with the lead.
 # Exit 1 means a rule is broken, and exit 2 that this could not tell.
 # covers = ["C-10"]
 # route = "structure"

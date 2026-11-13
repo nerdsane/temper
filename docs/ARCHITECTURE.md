@@ -35,7 +35,7 @@ Core crates: `temper-ir`, `temper-step`, `temper-check`, `temper-kernel`, `tempe
 
 The actor machine sees only this, in two parts. The transaction: run one request or one due timer in one transaction, with `now`, `epoch`, get, put, delete, list, send, set timer and cancel timer. A refused request returns Ok and writes nothing of its own; a refused message returns Ok and commits a record holding its key (S-COMMIT-02, S-WORK-05). Err means the machine could not run, and nothing commits. Writes and timers take effect together, only on Ok. A reply leaves only once they are durable and the holder still owns the actor, and a reply the runtime blocks reaches its caller as a typed unknown. Sends leave after that same check and may be lost, so a message's durable copy is in the commit that holds it, and what is pending is what folding the log gives. The node part: lease state and revocation; a start hook that can store the first snapshot, recheck ownership and read the app's pointer from the control actor's holder; membership and placement; drain, and unload or pin; the record of a give-up; the barrier's signal; a lost-ownership signal; and a way for a node-local task to ask an actor it holds through the transaction, which is how outside attempts and calling modules' runs journal and get their go-ahead.
 
-What the machine relies on from the host, each with a conformance scenario but the last:
+What the machine relies on from the host. None has a conformance scenario now: the kit that held them, `scenarios/host`, was retired with the other old scenarios (decision 204 (a)), and `docs/DST-CLAIMS.md` lists S-LOG-06 as not covered yet. The pinned runtime does not keep four of the facts the seam asks of it yet, each an open finding in `docs/DST-FINDINGS.md`: 3 (the barrier's signal that a node can no longer reply), 4 (the lost-ownership signal), 5 (a start hook that stores the first snapshot) and 6 (answered writes on a disk that returns what no one wrote).
 
 - One handler at a time per node. After a takeover an old handler may still run, but its replies and unconfirmed sends never leave; a copy of a confirmed message, or one attempt already journaled, that passed the check may still leave. Its late writes can be restored in two ways: if the next owner dies before its first snapshot, and, with no failure at all, if a file lands after the claim but before the new owner's listing. The machine must cope with both.
 - Writes and timers are all-or-nothing.
@@ -43,9 +43,9 @@ What the machine relies on from the host, each with a conformance scenario but t
 - A timer is delivered at least once while set, even on an unloaded actor, and a give-up is recorded.
 - A lost node's actors with pending work, idle ones included, are taken over with nothing else asking.
 - For one app, a way to tell that every node has adopted a change or can no longer reply for that app's actors.
-- The node transport keeps SPEC's mutual TLS, timeouts, caps and versioned protocol (S-CLUSTER-01). No scenario or check holds this yet: the simulator replaces the transport, so it needs a check on a running cluster of nodes, which is not built yet (`scenarios/host/conformance/KNOWN-FAILING.md`, "Not run").
+- The node transport keeps SPEC's mutual TLS, timeouts, caps and versioned protocol (S-CLUSTER-01). No scenario or check holds this yet: the simulator replaces the transport, so it needs a check on a running cluster of nodes, which is not built yet.
 
-The scenarios also cover the node part, but for what that same "Not run" list names: hearing each commit an actor confirms, a point-in-time read, membership and pin. They count in the ledger by their newest answer on main, until what they read changes, and a known-failing one carries its state until it passes (S-LOG-06).
+The retired kit covered the node part too, but for hearing each commit an actor confirms, a point-in-time read, membership and pin. No conformance scenario holds the node part now, and no covers line names S-LOG-06, but the suite's storm and written schedules run through parts of it: takeovers, a start's wait for its app's grants (`a_start_waits_for_its_apps_grants`), the barrier a deploy asks (`a_deploy_asks_once`) and a new holder's inherited rows (`a_fire_on_the_rows_a_new_holder_inherited`).
 
 ## Rules that the checks enforce
 
@@ -57,7 +57,7 @@ The scenarios also cover the node part, but for what that same "Not run" list na
 - `temper-check` depends on no runtime, store or serving crate.
 - Node and the JVM run only in the build and the checks.
 - A kernel binary ships only through `checks/release-integrity/release.rs`, which stamps what it was built from into it (`temper_ir::built_from`). No crate reads its commit while compiling.
-- Kernel crates, which mean v2's own crates and exclude `vendor/temperd`, forbid unsafe code and lint suppressions, but for the one call in `temper-module-load`, which `checks/49-one-unsafe-call` holds as it is. The pinned runtime is held by the conformance kit, C-13 and B-13, and named in C-12's trusted base.
+- Kernel crates, which mean v2's own crates and exclude `vendor/temperd`, forbid unsafe code and lint suppressions, but for the one call in `temper-module-load`, which `checks/49-one-unsafe-call` holds as it is. The pinned runtime is held by C-13 and B-13, and named in C-12's trusted base. The conformance kit that also held it was retired (decision 204 (a)).
 - Every limit is one typed value with a unit and a reason.
 
 ## Names
