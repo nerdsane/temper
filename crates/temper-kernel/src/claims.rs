@@ -1315,7 +1315,7 @@ pub(crate) fn gives_up(given: &KeyedSlot, key: CommitKey) -> ClaimFact {
 }
 
 /// The message a fact that gives up a value goes as, and its key: to its holder actor, which frees the value.
-pub(crate) fn give_up_message(fact: &ClaimFact) -> Option<(Planned<Value>, CommitKey)> {
+pub fn give_up_message(fact: &ClaimFact) -> Option<(Planned<Value>, CommitKey)> {
     let ClaimFact::GivesUp {
         holder,
         record,

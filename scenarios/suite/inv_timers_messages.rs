@@ -24,8 +24,9 @@
 //! its step (`follow_on_keys`), so its receiver is found by that key and never by a name worked out here, and the
 //! positions one log of a receiver decided a sender's messages at follow that sender's log order. A sender sends a
 //! receiver its next message only once the earlier one's outcome is in its log (S-WORK-05), so of its messages to one
-//! receiver, whose follow-ons name it by one value (a message, a make, or a key's give-up), one whose outcome its log
-//! journals has every earlier one's outcome journaled before it. A message not yet decided or ended is not judged:
+//! receiver, whose follow-ons name it by one value (a message, a make, or a key's give-up, which its commit's claim
+//! facts hold at the places after the step's follow-ons), one whose outcome its log journals has every earlier one's
+//! outcome journaled before it. A message not yet decided or ended is not judged:
 //! delivery is at least once and takes its time. Between steps each keeps only the logs it could not read (`Unread`).
 use std::collections::BTreeMap;
 
@@ -33,6 +34,7 @@ use super::invariant::{Broken, Invariant, Observed, Sees, Snapshot, SpecId};
 use super::unread::Unread;
 use temper_ir::kinds::principal::Cause;
 use temper_ir::values::Value;
+use temper_kernel::claims::{give_up_message, give_ups_in};
 use temper_kernel::commit::{CommitCause, CommitKey, CommitRecord, KernelCause};
 use temper_step::Planned;
 
@@ -253,14 +255,19 @@ fn ended_in_order(sender: &str, log: &[CommitRecord]) -> Result<(), String> {
         }
     }
     // Each receiver, by the value its follow-ons name it by, with the outcome of the last of its messages so far.
-    let mut lanes: Vec<(&Value, Option<u64>, (u64, u64))> = vec![];
+    let mut lanes: Vec<(Value, Option<u64>, (u64, u64))> = vec![];
     for commit in log {
-        for (step, follow_on) in commit.follow_ons.iter().enumerate() {
+        // The step's own follow-ons, and then the kernel's give-ups, which its claim facts hold at the places after them
+        // (`claims::give_ups_in`), each as the message production sends (`claims::give_up_message`).
+        let planned = commit.follow_ons.iter().cloned().enumerate();
+        let planned = planned.map(|(step, one)| (u64::try_from(step).unwrap_or(u64::MAX), one));
+        let given_up = give_ups_in(commit).filter_map(|(step, fact)| Some((step, give_up_message(fact)?.0)));
+        for (step, follow_on) in planned.chain(given_up) {
             let to = match follow_on {
                 Planned::Message { to, .. } | Planned::Make { to, .. } | Planned::GiveUp { to, .. } => to,
                 _ => continue,
             };
-            let here = (commit.position, u64::try_from(step).unwrap_or(u64::MAX));
+            let here = (commit.position, step);
             let outcome = ended.get(&here).copied();
             let lane = lanes.iter_mut().find(|(of, _, _)| *of == to);
             if let Some((_, last, last_sent)) = lane {
