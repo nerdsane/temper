@@ -336,6 +336,12 @@ pub fn check_cmd() -> Result<bool> {
             if decl.route == "dst" {
                 broken.push(format!("{at}: a dst check must be a scenario, not a script"));
             }
+            if decl.route == "qa" {
+                broken.push(format!(
+                    "{at}: qa is agents using a live v2 as users (SPEC section 0), and a script is not: name the route \
+                     it runs"
+                ));
+            }
             if !is_executable(&root.join(&decl.file)) {
                 broken.push(format!("{at}: it is not executable"));
             }
@@ -392,11 +398,11 @@ pub fn check_cmd() -> Result<bool> {
             broken.push(format!("{at}: {} is not a SPEC ID", plant.id));
         }
         let route = route_of.get(&plant.id);
+        // No script is qa (above), so a qa row's plant stands against the script that covers its ID by the route it
+        // runs: it shows that script can fail, and the row still has no check by its route to meet it.
+        let by_route = |d: &Decl| Some(&d.route) == route || route.is_some_and(|r| r == "qa");
         let covering = |d: &Decl| {
-            d.check == plant.check
-                && d.invariant == plant.invariant
-                && d.ids.contains(&plant.id)
-                && Some(&d.route) == route
+            d.check == plant.check && d.invariant == plant.invariant && d.ids.contains(&plant.id) && by_route(d)
         };
         if plant.invariant.is_some() {
             match &plant.by {
