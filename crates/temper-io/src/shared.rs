@@ -4,12 +4,6 @@ use std::time::Duration;
 #[derive(Debug, Default)]
 pub struct Shared<T>(Mutex<T>);
 
-impl<T: Default> Clone for Shared<T> {
-    fn clone(&self) -> Self {
-        Self::default()
-    }
-}
-
 impl<T> Shared<T> {
     pub const fn new(value: T) -> Self {
         Self(Mutex::new(value))

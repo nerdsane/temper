@@ -38,7 +38,6 @@ use temper_host::status::{kernel_commit, node_report};
 use temper_host::status::{placed, served_on_board, start_ended};
 use temper_host::{BundleStore, Given, Hosted};
 use temper_io::listen::{Reading, Ready, listen_from_now};
-use temper_io::shared::{Shared, Watched};
 use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
 use temper_ir::built_from;
 use temper_ir::encoding::from_ir_bytes;
@@ -405,7 +404,7 @@ fn hear_grants(node: &Node<Hosted<PlatformMachine>>, grants: NodeGrants) -> impl
 /// it while nothing does.
 #[derive(Default)]
 struct StatusHearing {
-    heard: Watched<StatusHeard>,
+    heard: temper_io::shared::Watched<StatusHeard>,
 }
 
 impl StatusHearing {
@@ -444,7 +443,7 @@ impl Scoped for ActorEnded {
 }
 
 /// How the latest start of each actor here ended, each under its own scope.
-type StartsHere = Arc<Shared<ScopedMap<ActorEnded>>>;
+type StartsHere = Arc<temper_io::shared::Shared<ScopedMap<ActorEnded>>>;
 
 /// The scope of an app's actor, by the name the runtime holds it under, if it is an app's.
 fn actor_of(actor: &str) -> Option<ScopeHandle<ActorScope>> {
@@ -478,7 +477,7 @@ struct Shell {
     requests: AtomicU64,
     /// What this life of the node keeps of the cluster log's claims of pairs, for the door's first ask: this process's,
     /// so it goes when the process does.
-    claims: Shared<NodeClaims>,
+    claims: temper_io::shared::Shared<NodeClaims>,
 }
 
 impl Shell {
@@ -922,7 +921,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         api.find_others_in(Box::new(AdmissionStores(stores.clone())));
     }
     // How each start here ends and each unload, for a status (S-CLUSTER-07): told from the node's first start on.
-    let starts: StartsHere = Arc::new(Shared::new(ScopedMap::new()));
+    let starts: StartsHere = Arc::new(temper_io::shared::Shared::new(ScopedMap::new()));
     let status = Arc::new(StatusHearing::default());
     let (heard_starts, told) = (starts.clone(), status.clone());
     let hear = move |heard: StartHeard| {
@@ -989,7 +988,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         node_number,
         boot,
         requests: AtomicU64::new(0),
-        claims: Shared::default(),
+        claims: temper_io::shared::Shared::default(),
     };
     // What the program below reads of the node and of each app's following, its own handles on the same, so the shell
     // goes to the listener now.
