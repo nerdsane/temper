@@ -41,8 +41,8 @@
 //!
 //! The read rule's plant, an independent hand's (plants/S-LOG-02/a-platform-read-names-the-next-position.patch, the
 //! plant writer's): a platform decision names the position after its log's last commit as what it read. At storm seed
-//! 16 the audit catches it by name ("the client heard a platform read reflecting position 7, and the bucket's log holds
-//! 7 commits"), and the seed passes without it.
+//! 16 the audit catches it by name ("cluster-platform: the client heard a platform read reflecting position 7 of
+//! cluster-platform, and the bucket's log of cluster-platform holds 7 commits"), and the seed passes without it.
 //! check = "a_storm_holds_every_invariant"
 //! covers = ["S-LOG-02"] owner = "dstp-B"
 //! route = "dst"
@@ -290,7 +290,10 @@ impl Audit {
                         one.position, one.log
                     );
                     let Some(rows) = log_now(&one.log)? else {
-                        return Err(format!("{heard}, and {}'s files in the bucket rebuild to no database", one.log));
+                        return Err(format!(
+                            "{heard}, and {}'s files in the bucket rebuild to no database",
+                            one.log
+                        ));
                     };
                     if !rows.contains_key(&one.position) {
                         return Err(format!(
