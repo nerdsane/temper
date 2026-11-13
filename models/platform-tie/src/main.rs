@@ -5,9 +5,9 @@
 //! compare-and-set says, whether the platform issuer is recorded, and the position a read names. Then each rule it's handed,
 //! as `checks/models-of-the-rest/walks.txt` names them, is taken out of the model in turn, and some walk must differ.
 //! `README.md` says what this reaches and what it doesn't.
-#[path = "../../kernel/stateright/platform/src/model.rs"]
+#[path = "../../kernel/stateright/platform-held/src/model.rs"]
 mod model;
-#[path = "../../kernel/stateright/platform/src/props.rs"]
+#[path = "../../kernel/stateright/platform-held/src/props.rs"]
 mod props;
 
 use model::{Platform, State, Step};
