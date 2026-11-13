@@ -261,7 +261,7 @@ pub struct Judge {
     /// The end heard of each of `asking` in the transition going on, by its id, with the moment it was heard, for the
     /// front to take once the transition is over (`settle`), as the one client hears an ask's end once the transition
     /// that brought it is over: the last end a transition brings an ask is the one it heard.
-    ends: Vec<(u64, Event, usize)>,
+    ends: Vec<(u64, Event, usize, u64)>,
     /// How many sends and ends the client has had, each its own moment.
     moments: usize,
     /// The node each ask in `asking` was sent from, by its id: an end comes back to the node its ask was sent from, as
@@ -319,7 +319,7 @@ impl Judge {
     /// told how it ended.
     pub fn settle(&mut self, book: &mut Book) {
         book.heard_by_nodes(std::mem::take(&mut self.moves));
-        for (id, event, at) in std::mem::take(&mut self.ends) {
+        for (id, event, at, at_ms) in std::mem::take(&mut self.ends) {
             let Some(place) = self.asking.iter().position(|heard| heard.id == id) else {
                 continue;
             };
@@ -328,19 +328,22 @@ impl Judge {
             book.ended(id, front::ask_ended(Some(&event)));
             heard.ended = Some(event);
             heard.ended_at = Some(at);
+            heard.ended_ms = Some(at_ms);
             self.by_a_shell.push(self.heard.len());
             self.heard.push(heard);
         }
     }
 
-    /// This ask's end was never heard, in all the time a node promises it: it is finished, with nothing heard.
-    pub fn heard_no_end(&mut self, id: u64) {
+    /// This ask's end was never heard, in all the time a node promises it: it is finished, with nothing heard, at this
+    /// time on the run's clock.
+    pub fn heard_no_end(&mut self, id: u64, now_ms: u64) {
         let Some(place) = self.asking.iter().position(|heard| heard.id == id) else {
             return;
         };
         let mut heard = self.asking.remove(place);
         self.sent_from.remove(&id);
         heard.ended_at = Some(self.a_moment());
+        heard.ended_ms = Some(now_ms);
         self.by_a_shell.push(self.heard.len());
         self.heard.push(heard);
     }
@@ -378,7 +381,7 @@ impl Scenario for Judge {
         };
         self.ends.retain(|(one, ..)| *one != id);
         let at = self.a_moment();
-        self.ends.push((id, event.clone(), at));
+        self.ends.push((id, event.clone(), at, world.elapsed_ms()));
         Ok(())
     }
 

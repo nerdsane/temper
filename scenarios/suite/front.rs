@@ -229,7 +229,7 @@ impl Front {
             .collect();
         for id in unheard {
             book.until.remove(&id);
-            judge.heard_no_end(id);
+            judge.heard_no_end(id, now_ms);
             book.ended.insert(id, AskEnded::MayHaveRun);
         }
         book.until.retain(|id, _| judge.is_asking(*id));
@@ -264,6 +264,8 @@ impl Front {
                     id: ask.id,
                     sent_at: 0,
                     ended_at: None,
+                    sent_ms: sim.world().elapsed_ms(),
+                    ended_ms: None,
                     front_request: Some(ask.caller),
                     front_try: Some(ask.try_of),
                 },
@@ -421,6 +423,7 @@ impl Front {
                 answer: None,
                 began_ms: world.elapsed_ms(),
                 ended_ms: None,
+                life: self.book.borrow().life_of(node),
             });
             let reads_a_status = matches!(
                 route_of(&request.method, &request.path),

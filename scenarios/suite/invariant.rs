@@ -169,6 +169,9 @@ pub struct Heard {
     pub sent_at: usize,
     /// The moment its end was heard, or its time ran out with none heard; `None` while it goes on.
     pub ended_at: Option<usize>,
+    /// When it was sent, and when its end was heard or its time ran out, on the run's clock.
+    pub sent_ms: u64,
+    pub ended_ms: Option<u64>,
     /// The caller at a node's front it was asked for, by that caller's number (`Front::begin_tries`), or none.
     pub front_request: Option<u64>,
     /// The try of that caller's request it was asked for, each try an HTTP request at a node's front, by the front's
@@ -192,6 +195,8 @@ pub struct Tried {
     /// When it began, and when it ended, on the run's clock.
     pub began_ms: u64,
     pub ended_ms: Option<u64>,
+    /// Which of its node's processes it went to, as the front last read the node's boots: none while the node is down.
+    pub life: Option<u64>,
 }
 
 /// Each ask the one client has finished, in the order their ends were heard, each as it was when it finished: rows are

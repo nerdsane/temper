@@ -18,10 +18,14 @@
 //!   move, under its key, of this actor shows what its shell asked to verify its caller: the tenant's log asked the
 //!   standing of a person (`ReadStanding`), or the cluster's log answered the platform issuer's keys. The commit's person
 //!   (`Principal::person`, the one a person is, or an agent acts for) is that person, in an actor of that log's tenant;
-//!   or, for the platform's issuer, the commit is the platform's. Where no try of it shows its verifying, as a node that
-//!   answered from what it kept within decision 200's window shows none, its person is one that a try presenting the
-//!   same issuer, audience and subject was verified as. One with neither, an anonymous caller's among them, is counted,
-//!   not judged.
+//!   or, for the platform's issuer, the commit is the platform's.
+//! - (b, kept) Where no try of it shows its verifying, its node decided under an answer it kept, which decision 200
+//!   allows for 10 s and no more, so that is held: its person is one a try presenting the same issuer, audience and
+//!   subject was verified as, in that tenant's log; and the try's node, in the same life (`Tried::life`), heard that log
+//!   answer that person's standing found at most 10 s on the run's clock before the try went on past its verifying (its
+//!   first other ask's `Heard::sent_ms`), read at or past the last write or Gone of that log the node heard, with no
+//!   write, Gone or refusal of that standing heard since. Each such match is counted apart from those held to their own
+//!   try's verifying. One with no credential, or whose subject no try's verifying has shown, is counted, not judged.
 //! - (b') What a person was told of who they are (`POST /api/authorize`, the answer's `caller`) is the id their
 //!   credential's subject was verified as.
 //! - (b'') Each move a try's shell asks is asked as (a) and (b) hold a request's commit, before any commit holds it and
@@ -36,10 +40,16 @@
 //! - (d) A move the kernel makes on its own acts as the platform, for no one: a commit with a kernel cause, and one that
 //!   holds only claims and writes no record (S-AUTH-07's bookkeeping class).
 //!
-//! What it doesn't judge yet, and why: the id itself, a keyed digest under the tenant's identity key, which a judge
-//! could only work out again with production's own function; whether a node gave out an id past decision 200's window
-//! after the person's erasure, since the storm erases no one; a request to a platform log, whose rows are the platform
-//! machine's (an app's maker is S-TENANT-09's); and a follow-on of a control actor or a platform log. S-AUTH-01's planted
+//! What it doesn't judge yet, and why:
+//! - the id itself, a keyed digest under the tenant's identity key, which a judge could only work out again with
+//!   production's own function; and the identity record sealed under the person's key that links the id to a person;
+//! - a binding's marks: without "signs people in" a credential yields only an agent, and with "manages apps" an agent may
+//!   act for a person in the moves that make, change and delete an app; (b) takes a person or an agent for the person it
+//!   verified, whatever its binding's marks say, and every storm binding signs people in;
+//! - whether a node gave out an id past decision 200's window after the person's erasure, since the storm erases no one;
+//! - a request to a control actor (a deploy, a grant, a key's write) or to a platform log, held to (a) alone and counted
+//!   apart, since neither is a move a shell asks (`asked_move`); an app's maker is S-TENANT-09's;
+//! - a follow-on of a control actor or a platform log. S-AUTH-01's planted
 //! defect, an `X-Acting-For` header or a record field named `acting_for` copied into the move's acting_for, is reached
 //! by callers_across.rs's header; no storm app has a field named `acting_for`.
 //!
@@ -58,7 +68,9 @@ use temper_kernel::asked::AskedMove;
 use temper_kernel::claims::GrantedMove;
 use temper_kernel::commit::{AskedOfASet, CommitCause, CommitKey, CommitRecord, Conditional, MoveRequest};
 use temper_kernel::control::CONTROL_ACTOR;
-use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformReply, PlatformRequest, field};
+use temper_kernel::platform::{
+    CLUSTER_LOG, LogPosition, PlatformAction, PlatformRefusal, PlatformReply, PlatformRequest, field,
+};
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_sim::Event;
 
@@ -95,8 +107,16 @@ struct Kept {
     /// Where each try is among the tries at the nodes' fronts (`Sees::tried`), by the try, and how many are indexed.
     tries: BTreeMap<u64, usize>,
     tries_read: usize,
-    /// Each person's id a try's shell verified, by the issuer, audience and subject that try's credential presents.
-    persons: BTreeMap<(String, String, String), BTreeSet<OpaqueId>>,
+    /// Each person's id a try's shell verified, with the tenant's log that answered it, by the issuer, audience and
+    /// subject that try's credential presents.
+    persons: BTreeMap<(String, String, String), BTreeSet<(String, OpaqueId)>>,
+    /// What each of a node's lives heard each tenant's log answer that bears on deciding under a kept answer, in the
+    /// order heard, by the node, its life and the log; and how many finished asks have been read for it.
+    log_answers: BTreeMap<(u64, Option<u64>, String), Vec<LogAnswer>>,
+    log_answers_read: usize,
+    /// When each try's shell made its first ask past its verifying, on the run's clock, by the try: the moment it went
+    /// on from whom it verified.
+    went_on_ms: BTreeMap<u64, u64>,
     /// Each try that asks who its person is (`POST /api/authorize`) not judged yet, by its place among the tries.
     told: Vec<usize>,
     /// Each issuer a credential of which a try's shell verified as the platform's.
@@ -115,6 +135,36 @@ struct Verifying {
     over: bool,
 }
 
+/// What a node heard a tenant's log answer, at a time on the run's clock: a person's standing found, read at this
+/// position of that log; a refusal of that standing; or a write of that log's (Applied) or a Gone from it, at this
+/// position, which ends all it kept of that log (the lead's reading of decision 200: a kept answer counts only if it was
+/// read at or past the last such position).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum LogAnswer {
+    Found { user: OpaqueId, read_at: u64, at_ms: u64 },
+    Refused { user: OpaqueId, at_ms: u64 },
+    Ended { at: u64, at_ms: u64 },
+}
+
+impl LogAnswer {
+    const fn at_ms(&self) -> u64 {
+        match self {
+            Self::Found { at_ms, .. } | Self::Refused { at_ms, .. } | Self::Ended { at_ms, .. } => *at_ms,
+        }
+    }
+}
+
+/// How a move was held to its caller's verifying, (b).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Held {
+    /// To whom its own try's shell verified.
+    Own,
+    /// To an answer its try's node kept within decision 200's window.
+    Kept,
+    /// Neither could be seen: no credential, or nothing of its try's.
+    Unseen,
+}
+
 /// Who a try's shell verified its caller as, as its asks of the platform logs show.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Verified {
@@ -129,8 +179,10 @@ enum Verified {
 struct Counts {
     /// Requests held to (a).
     requests: u64,
-    /// Of those, held to the caller their try verified, (b).
+    /// Of those, held to the caller their try verified, (b), and to an answer their try's node kept within decision
+    /// 200's window.
     verified: u64,
+    kept: u64,
     /// Of those, in an app's records, with no try whose verification this saw, nor any of a try whose credential
     /// presented the same.
     unverified: u64,
@@ -138,8 +190,10 @@ struct Counts {
     elsewhere: u64,
     /// Persons told who they are, held to the person their credential was verified as.
     told: u64,
-    /// Moves a try's shell asked, held to whom that try verified, and those whose verifying it could not see.
+    /// Moves a try's shell asked, held to whom that try verified, to an answer its node kept within the window, and those
+    /// whose verifying it could not see.
     asks: u64,
+    asks_kept: u64,
     asks_unverified: u64,
     /// Follow-ons held to their cause, (c).
     follow_ons: u64,
@@ -168,19 +222,22 @@ impl Invariant for MovesRecordTheirCaller {
         let Counts {
             requests,
             verified,
+            kept,
             unverified,
             elsewhere,
             told,
             asks,
+            asks_kept,
             asks_unverified,
             follow_ons,
             kernel,
         } = kept.counts;
         Some(format!(
             "a_move_records_its_caller judged {requests} request(s) as each node serves them ({verified} held to the \
-             caller their try verified, {unverified} of an app's records whose caller's verification it could not see, \
-             {elsewhere} of a control actor or platform log held to their kind alone), {asks} move(s) a \
-             shell asked held to whom its try verified ({asks_unverified} it could not see so), {told} person(s) told \
+             caller their try verified, {kept} to an answer their try's node kept within decision 200's window, \
+             {unverified} of an app's records whose caller's verification it could not see, {elsewhere} of a control \
+             actor or platform log held to their kind alone), {asks} move(s) a shell asked held to whom its try \
+             verified ({asks_kept} to a kept answer within the window, {asks_unverified} it could not see so), {told} person(s) told \
              who they are, {follow_ons} follow-on(s) held to their cause ({} whose cause no log it read held), and \
              {kernel} move(s) the kernel made on its own",
             kept.waiting.len()
@@ -202,6 +259,7 @@ impl MovesRecordTheirCaller {
         let mut kept = self.kept.try_borrow_mut().map_err(|_| self.broken(in_use()))?;
         kept.hear(seen.heard());
         kept.learn(seen.tried());
+        kept.hear_logs(seen.heard(), seen.tried());
         kept.asks(seen.heard(), seen.tried())
             .map_err(|what| self.broken(what))?;
         kept.were_told(seen.tried()).map_err(|what| self.broken(what))?;
@@ -357,11 +415,13 @@ impl Kept {
                 .filter(|heard| heard.actor == actor && asked_key(&heard.body).as_deref() == Some(key.as_str()))
                 .filter_map(|heard| heard.front_try),
         );
-        let judged = self
-            .as_verified(tried, &tries, (actor, principal))
+        let held = self
+            .as_verified((asking, tried), &tries, (actor, principal))
             .map_err(|what| format!("is a request under {key}, {what}"))?;
-        if judged {
+        if held == Held::Own {
             self.counts.verified = self.counts.verified.saturating_add(1);
+        } else if held == Held::Kept {
+            self.counts.kept = self.counts.kept.saturating_add(1);
         } else if is_an_apps_record(actor) {
             self.counts.unverified = self.counts.unverified.saturating_add(1);
         } else {
@@ -378,10 +438,10 @@ impl Kept {
     /// neither is known. And a credential of an issuer that no try verified as the platform's never acts as the platform.
     fn as_verified(
         &self,
-        tried: &[Tried],
+        (asking, tried): (&[Heard], &[Tried]),
         tries: &BTreeSet<u64>,
         (actor, principal): (&str, &Principal),
-    ) -> Result<bool, String> {
+    ) -> Result<Held, String> {
         let shown: Vec<Shown> = tries
             .iter()
             .filter_map(|one| tried.get(*self.tries.get(one)?))
@@ -401,21 +461,7 @@ impl Kept {
             .filter_map(|one| self.verifying.get(one)?.verified.as_ref())
             .collect();
         if verified.is_empty() {
-            let subjects = shown
-                .iter()
-                .map(|one| (one.issuer.clone(), one.audience.clone(), one.subject.clone()));
-            let Some((subject, ids)) = subjects
-                .filter_map(|one| Some((one.2.clone(), self.persons.get(&one)?)))
-                .next()
-            else {
-                return Ok(false);
-            };
-            if !principal.person().is_some_and(|person| ids.contains(person)) {
-                return Err(format!(
-                    "whose credential's subject {subject} was verified as {ids:?}, acts as {principal:?}"
-                ));
-            }
-            return Ok(true);
+            return self.as_kept((asking, tried), tries, principal);
         }
         for one in verified {
             match one {
@@ -445,7 +491,141 @@ impl Kept {
                 Verified::Platform | Verified::Person { .. } => {}
             }
         }
-        Ok(true)
+        Ok(Held::Own)
+    }
+
+    /// (b) for a move none of whose tries shows its verifying, as a node that answered from what it kept shows none
+    /// (decision 200). Each such try that presents a credential is held to it: the person the move acts as, or for, is
+    /// one its credential's subject was verified as, and the try's node, in the same life, heard that tenant's log answer
+    /// that person's standing at most `KEPT_FOR_MS` before the try went on past its verifying, read at or past the last
+    /// write or Gone of that log the node heard, with no write, Gone or refusal of that standing heard since. A try with
+    /// no credential, or whose subject no try's verifying has shown, is `Unseen`.
+    fn as_kept(
+        &self,
+        (asking, tried): (&[Heard], &[Tried]),
+        tries: &BTreeSet<u64>,
+        principal: &Principal,
+    ) -> Result<Held, String> {
+        let mut held = Held::Unseen;
+        for at in tries {
+            let Some(one) = self.tries.get(at).and_then(|place| tried.get(*place)) else {
+                continue;
+            };
+            let Some(shown) = shown_in(&one.request) else {
+                continue;
+            };
+            let subject = (shown.issuer.clone(), shown.audience.clone(), shown.subject.clone());
+            let Some(ids) = self.persons.get(&subject) else {
+                continue;
+            };
+            let Some((log, user)) = principal
+                .person()
+                .and_then(|person| ids.iter().find(|(_, id)| id == person))
+            else {
+                return Err(format!(
+                    "whose credential's subject {} was verified as {ids:?}, acts as {principal:?}",
+                    shown.subject
+                ));
+            };
+            let went_on = self.went_on_ms.get(at).copied().or_else(|| {
+                asking
+                    .iter()
+                    .filter(|heard| heard.front_try == Some(*at) && verifying_ask(heard).is_none())
+                    .map(|heard| heard.sent_ms)
+                    .min()
+            });
+            let Some(went_on) = went_on else {
+                continue;
+            };
+            self.within_the_window((one.node, one.life, log), user, went_on)
+                .map_err(|why| {
+                    format!(
+                        "whose try {at} at node {}'s front showed no verifying, acts as person {} under {log}'s answer of \
+                         that person's standing, which {why}",
+                        one.node,
+                        user.as_str()
+                    )
+                })?;
+            held = Held::Kept;
+        }
+        Ok(held)
+    }
+
+    /// Whether this node, in this life, could decide at this time on the run's clock under an answer of this tenant's
+    /// log of this person's standing that it kept: one it heard found, read at or past the last write or Gone of that log
+    /// it heard, at most `KEPT_FOR_MS` before, with no write, Gone or refusal of that standing heard since. An end heard
+    /// at the very moment of the decision is taken as after it.
+    fn within_the_window(
+        &self,
+        (node, life, log): (u64, Option<u64>, &str),
+        user: &OpaqueId,
+        decided_ms: u64,
+    ) -> Result<(), String> {
+        let answers = self
+            .log_answers
+            .get(&(node, life, log.to_owned()))
+            .map_or(&[][..], Vec::as_slice);
+        let (mut ended_at, mut kept) = (0_u64, None);
+        for answer in answers {
+            match answer {
+                LogAnswer::Found { at_ms, .. } if *at_ms > decided_ms => break,
+                LogAnswer::Refused { at_ms, .. } | LogAnswer::Ended { at_ms, .. } if *at_ms >= decided_ms => break,
+                LogAnswer::Found {
+                    user: found,
+                    read_at,
+                    at_ms,
+                } => {
+                    if found == user && *read_at >= ended_at {
+                        kept = Some(*at_ms);
+                    }
+                }
+                LogAnswer::Refused { user: refused, .. } => {
+                    if refused == user {
+                        kept = None;
+                    }
+                }
+                LogAnswer::Ended { at, .. } => {
+                    ended_at = ended_at.max(*at);
+                    kept = None;
+                }
+            }
+        }
+        let Some(heard_ms) = kept else {
+            return Err(
+                "its node, in that life, had not heard found, or had heard a write, a Gone or a refusal of it since"
+                    .to_owned(),
+            );
+        };
+        let age = decided_ms.saturating_sub(heard_ms);
+        if age > KEPT_FOR_MS {
+            return Err(format!(
+                "its node last heard {age} ms before, past decision 200's {KEPT_FOR_MS} ms"
+            ));
+        }
+        Ok(())
+    }
+
+    /// Each finished ask of a tenant's log, by a try's shell, read since the last look: what its node, in that try's
+    /// life, heard that log answer that bears on deciding under a kept answer (`LogAnswer`). An ask whose try is not
+    /// indexed yet is read at a later look.
+    fn hear_logs(&mut self, heard: &[Heard], tried: &[Tried]) {
+        for one in heard.get(self.log_answers_read..).unwrap_or_default() {
+            let Some(at) = one.front_try else {
+                self.log_answers_read = self.log_answers_read.saturating_add(1);
+                continue;
+            };
+            let Some(the_try) = self.tries.get(&at).and_then(|place| tried.get(*place)) else {
+                return;
+            };
+            self.log_answers_read = self.log_answers_read.saturating_add(1);
+            let (Some(answer), Ok(RunningScope::PlatformLog(_))) = (log_answer(one), mint_running(&one.actor)) else {
+                continue;
+            };
+            self.log_answers
+                .entry((the_try.node, the_try.life, one.actor.clone()))
+                .or_default()
+                .push(answer);
+        }
     }
 
     /// (a) and (b) for each move a try's shell asked, finished since the last look: the principal it asks as is whom
@@ -468,13 +648,13 @@ impl Kept {
             };
             a_callers_kind(&asked.principal).map_err(|what| said(format!("a principal {what}")))?;
             let tries = BTreeSet::from([at]);
-            let judged = self
-                .as_verified(tried, &tries, (&one.actor, &asked.principal))
+            let held = self
+                .as_verified((&[], tried), &tries, (&one.actor, &asked.principal))
                 .map_err(|what| said(format!("one {what}")))?;
-            if judged {
-                self.counts.asks = self.counts.asks.saturating_add(1);
-            } else {
-                self.counts.asks_unverified = self.counts.asks_unverified.saturating_add(1);
+            match held {
+                Held::Own => self.counts.asks = self.counts.asks.saturating_add(1),
+                Held::Kept => self.counts.asks_kept = self.counts.asks_kept.saturating_add(1),
+                Held::Unseen => self.counts.asks_unverified = self.counts.asks_unverified.saturating_add(1),
             }
         }
         self.asks_read = heard.len();
@@ -490,6 +670,9 @@ impl Kept {
             let Some(at) = one.front_try else { continue };
             if let Some(key) = asked_key(&one.body) {
                 self.tries_of.entry((one.actor.clone(), key)).or_default().insert(at);
+            }
+            if verifying_ask(one).is_none() && !self.went_on_ms.contains_key(&at) {
+                self.went_on_ms.insert(at, one.sent_ms);
             }
             let verifying = self.verifying.entry(at).or_default();
             if verifying.over {
@@ -544,7 +727,7 @@ impl Kept {
             let (
                 Some(shown),
                 Some(Verifying {
-                    verified: Some(Verified::Person { user, .. }),
+                    verified: Some(Verified::Person { log, user }),
                     over: true,
                 }),
             ) = (shown_in(&one.request), self.verifying.get(&at))
@@ -556,7 +739,10 @@ impl Kept {
                 continue;
             };
             let subject = (shown.issuer, shown.audience, shown.subject);
-            self.persons.entry(subject).or_default().insert(user.clone());
+            self.persons
+                .entry(subject)
+                .or_default()
+                .insert((log.clone(), user.clone()));
         }
         self.newly_verified = later;
     }
@@ -588,7 +774,7 @@ impl Kept {
             let caller = front::said(answer, "caller");
             if !caller
                 .as_deref()
-                .is_some_and(|caller| ids.iter().any(|id| id.as_str() == caller))
+                .is_some_and(|caller| ids.iter().any(|(_, id)| id.as_str() == caller))
             {
                 return Err(format!(
                     "try {} at node {}'s front told {} they are {caller:?}, where their credential was verified as \
@@ -702,6 +888,47 @@ fn a_callers_kind(principal: &Principal) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!("{principal:?} is no caller a verified credential gives"))
+    }
+}
+
+/// Decision 200's window, in SPEC's words (S-AUTH-01, S-TENANT-09): a node may decide under what it last heard of a
+/// tenant's platform log for at most 10 s since it last heard that log's answer.
+const KEPT_FOR_MS: u64 = 10_000;
+
+/// What this finished ask of a platform log heard it answer that bears on deciding under a kept answer: a person's
+/// standing found or refused, or a write of that log's or a Gone from it, at the time its end was heard.
+fn log_answer(heard: &Heard) -> Option<LogAnswer> {
+    let Some(Event::Answered { reply, .. }) = &heard.ended else {
+        return None;
+    };
+    let at_ms = heard.ended_ms?;
+    let asked = PlatformRequest::from_bytes(&heard.body).ok()?;
+    let at_this = |read: &[LogPosition]| {
+        read.iter()
+            .find(|one| one.log == heard.actor)
+            .map(|one| one.position)
+    };
+    let user = asked.input.iter().find_map(|(name, value)| match value {
+        Value::User(user) if name == field::USER => Some(user.clone()),
+        _ => None,
+    });
+    let standing = asked.action == PlatformAction::ReadStanding;
+    match PlatformReply::from_bytes(reply).ok()? {
+        PlatformReply::Applied { position, .. } => Some(LogAnswer::Ended { at: position, at_ms }),
+        PlatformReply::Refused {
+            reason: PlatformRefusal::Gone,
+            read,
+        } => Some(LogAnswer::Ended {
+            at: at_this(&read).unwrap_or(u64::MAX),
+            at_ms,
+        }),
+        PlatformReply::Found { read, .. } if standing => Some(LogAnswer::Found {
+            user: user?,
+            read_at: at_this(&read)?,
+            at_ms,
+        }),
+        PlatformReply::Refused { .. } if standing => Some(LogAnswer::Refused { user: user?, at_ms }),
+        PlatformReply::Found { .. } | PlatformReply::Refused { .. } => None,
     }
 }
 

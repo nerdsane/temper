@@ -17,17 +17,27 @@
 //!   names it: never in another's, and never for a pair no tenant claims, the platform's own among them.
 //! - (b) A try whose credential's pair is a tenant's, and whose request names another tenant (an `X-Tenant-Id` header
 //!   that is not that tenant's id, or a path under `/tenants/<another>`), is not done (no 200), and its shell asks no
-//!   actor of any app.
+//!   actor of any app, of the asks finished and those still going on when the try ends.
 //! - (c) A pair is bound in at most one tenant: no two tenants' logs hold a binding of it, and no two of the platform's
 //!   binding requests, for two tenants, that name it are both done (200).
 //!
-//! What it doesn't judge, and why: a try with no credential (an anonymous caller acts in the tenant that owns the route,
-//! and the storm calls no declared route yet); a credential whose pair is not known by the run's end (counted, not
-//! judged); a credential that is not one (it is refused, and that is the door's to say); the platform's own tries but
-//! for (a'), since they act in whichever tenant their route names; and two tenants binding one pair at once, which the
-//! storm doesn't draw yet. A platform log a look can't read is read again at every later look, and one that never read
-//! again by the run's end breaks this. It reads the issuer and audience a credential presents from its claims, as the caller wrote them
-//! (scenarios/suite/caller.rs); whether its signature verifies is the door's.
+//! What it doesn't judge, and why:
+//! - a try with no credential: an anonymous caller acts in the tenant that owns the route, and the storm calls no
+//!   declared route yet;
+//! - a credential whose pair is not known by the run's end (counted, not judged), and a credential that is not one (it is
+//!   refused, and that is the door's to say);
+//! - the platform's own tries, but for (a'), since they act in whichever tenant their route names;
+//! - a body or a field that names another tenant: (b) reads a request's `X-Tenant-Id` header and its path only;
+//! - a refusal as such: (b) holds a try that names another tenant to "not done" (no 200) and no ask of an app's actor,
+//!   since under faults an answer may be a 503 that tells its caller nothing;
+//! - that a binding claims its pair in the cluster's log before it commits, and commits only while it holds that claim:
+//!   (c) holds what the logs hold after, and two tenants binding one pair at once is not drawn yet;
+//! - that no module receives a caller's raw credential.
+//!
+//! A platform log a look can't read, and every platform log of a node whose disk a fault changed where it lay, is read
+//! again at every later look, and one that never read again by the run's end breaks this. It reads the issuer and
+//! audience a credential presents from its claims, as the caller wrote them (scenarios/suite/caller.rs); whether its
+//! signature verifies is the door's.
 //!
 //! It names no SPEC promise in `covers()` until another hand's plant of S-AUTH-02's own defect is caught against it.
 use std::cell::RefCell;
@@ -194,7 +204,7 @@ impl ActsInItsTenant {
         }
         for at in to_judge {
             if let Some(one) = tried.get(at) {
-                kept.judge(at, one).map_err(|what| self.broken(what))?;
+                kept.judge((at, one), seen.asking()).map_err(|what| self.broken(what))?;
             }
         }
         Ok(())
@@ -228,6 +238,13 @@ impl Kept {
             }
         }
         for (node, log) in to_read {
+            if seen.disk_damaged(node) {
+                let why = format!(
+                    "node {node}'s disk was changed by a fault where it lay, so its rows show nothing of what a commit left"
+                );
+                self.platform_unread.insert((node, log), why);
+                continue;
+            }
             let rows = match seen.log_rows(node, &log) {
                 Ok(Some(rows)) => rows,
                 Ok(None) => continue,
@@ -373,7 +390,7 @@ impl Kept {
     }
 
     /// One try that has ended, by its place among the tries, or set aside if its credential's pair is not resolved yet.
-    fn judge(&mut self, at: usize, one: &Tried) -> Result<(), String> {
+    fn judge(&mut self, (at, one): (usize, &Tried), asking: &[Heard]) -> Result<(), String> {
         let Some(shown) = shown_in(&one.request) else {
             self.counts.anonymous = self.counts.anonymous.saturating_add(1);
             return Ok(());
@@ -397,7 +414,13 @@ impl Kept {
         };
         self.counts.tenants = self.counts.tenants.saturating_add(1);
         let tenant = tenant_of(&log);
-        let asked = self.asked.get(&one.try_of).cloned().unwrap_or_default();
+        let mut asked = self.asked.get(&one.try_of).cloned().unwrap_or_default();
+        asked.extend(
+            asking
+                .iter()
+                .filter(|heard| heard.front_try == Some(one.try_of))
+                .map(|heard| heard.actor.clone()),
+        );
         let Some(tenant) = tenant else {
             return Err(said(format!("its pair's tenant's log {log} names no tenant")));
         };
