@@ -21,7 +21,8 @@ use temper_ir::verdict_record::{
 };
 
 use temper_step::interpret::{
-    FollowOnAdds, fields_it_sets_on_itself, reaches_out_of_its_app, variants_it_names, what_a_follow_on_adds,
+    FollowOnAdds, actions_it_sends_to, fields_it_sets_on_itself, reaches_out_of_its_app, variants_it_names,
+    what_a_follow_on_adds,
 };
 
 use crate::checker::basis::{NOT_YET_PROVEN, TRUSTED_BASE};
@@ -38,6 +39,8 @@ pub const STORED_RECORDS: &str = temper_ir::verdict_record::STORED_RECORDS;
 pub const MODULES: &str = "the modules the spec names, each proved and built from its own source";
 pub const REVIEW: &str = "module review";
 pub const VACUITY: &str = "the vacuity and seed checks";
+const SENDS_NOT_SEARCHED: &str =
+    "a verdict for every rule: the search over sends, which runs beside the search of each rule, and this app has none";
 
 pub const STEPS: &[&str] = &[PARSE, RULE_VERDICTS, STORED_RECORDS, MODULES, REVIEW, VACUITY];
 
@@ -217,10 +220,6 @@ impl Judged {
         }
     }
 
-    fn admitted_with_nothing_to_ask() -> Self {
-        Self::past_the_rules(Vec::new(), Vec::new())
-    }
-
     pub fn past_the_rules(rules: Vec<RuleVerdict>, bounds: Vec<String>) -> Self {
         Judged {
             refused_at: None,
@@ -244,20 +243,10 @@ pub struct LastStep {
     pub whole: bool,
 }
 
-impl LastStep {
-    pub fn not_run() -> Self {
-        Self::default()
-    }
-}
-
-fn all_but(steps: Vec<String>, gone: &str) -> Vec<String> {
-    steps.into_iter().filter(|step| step != gone).collect()
-}
-
 fn after_the_last(mut judged: Judged, last: LastStep) -> Judged {
     judged.bounds.extend(last.bounds);
     if last.refused.is_some() || last.whole {
-        judged.steps_not_run = all_but(judged.steps_not_run, VACUITY);
+        judged.steps_not_run.retain(|step| step != VACUITY);
     }
     if let Some(why) = last.refused {
         judged.refused_at = Some(format!("{VACUITY}: {why}"));
@@ -275,7 +264,7 @@ fn judge_loaded(
         return Judged::stopped_at(RULE_VERDICTS, format!("{RULE_VERDICTS}: the raising proof: {raises:?}"));
     }
     let judged = if app.rules.is_empty() {
-        Judged::admitted_with_nothing_to_ask()
+        Judged::past_the_rules(Vec::new(), Vec::new())
     } else {
         rule_step(app)
     };
@@ -639,19 +628,15 @@ fn over_the_parent(app: &App, parent: &Parent<'_>, judged: Judged) -> Judged {
         Ok(_) if said.is_empty() => {
             bounds.push(format!("{COMPARED_WITH}{}: {KEPT_AND_REACHED}", hex_of(parent.hash)));
             Judged {
-                rules,
-                bounds,
                 compared_with: Some(hex_of(parent.hash)),
-                ..Judged::admitted_with_nothing_to_ask()
+                ..Judged::past_the_rules(rules, bounds)
             }
         }
         Ok(_) | Err(_) => Judged {
             refused_at: Some(format!("{COMPARED_WITH}{}: {}", hex_of(parent.hash), said.join("; "))),
-            rules,
-            bounds,
             compared_with: Some(hex_of(parent.hash)),
             steps_not_run: [MODULES, REVIEW, VACUITY].map(ToString::to_string).to_vec(),
-            ..Judged::admitted_with_nothing_to_ask()
+            ..Judged::past_the_rules(rules, bounds)
         },
     }
 }
@@ -977,7 +962,13 @@ pub fn judge_with_modules(
                 }
             };
             let parent = replaced.as_ref().map(|(app, hash)| Parent { app, hash });
-            let judged = judge_loaded((&admitted.ir, parent.as_ref()), &sources, rule_step, (steps, last_step));
+            let mut judged = judge_loaded((&admitted.ir, parent.as_ref()), &sources, rule_step, (steps, last_step));
+            // The rules' step searches the sends beside its rules, so an app with none has had no search of its sends.
+            let app = &admitted.ir;
+            let sends = app.actions.iter().any(|action| !actions_it_sends_to(action).is_empty());
+            if app.rules.is_empty() && sends && !judged.steps_not_run.iter().any(|step| step == RULE_VERDICTS) {
+                judged.steps_not_run.insert(0, SENDS_NOT_SEARCHED.to_string());
+            }
             Judged {
                 admitted: Some(admitted),
                 ..judged
@@ -1003,7 +994,7 @@ pub fn verdict_on(bundle: &[u8], pinned_tools: Vec<PinnedTool>) -> VerdictRecord
     let judged = judge(
         bundle,
         |_| Judged::stopped_at(RULE_VERDICTS, NO_SOLVER.to_string()),
-        |_, _| LastStep::not_run(),
+        |_, _| LastStep::default(),
     );
     verdict_record_of(bundle, judged, pinned_tools)
 }
@@ -1036,6 +1027,14 @@ pub fn verdict_record_of(bundle: &[u8], judged: Judged, pinned_tools: Vec<Pinned
         modules: judged.modules,
     };
     if let Some(admitted) = &judged.admitted {
+        // The last refusal there is comes first, so the sheet says what the record decided.
+        if record.is_admitting() {
+            let depth = || DepthLeft::of(RECURSION);
+            match value_to_ir_bytes(&admitted.ir, depth(), depth()) {
+                Ok(stored) => record.stored = Some(stored.as_slice().to_vec()),
+                Err(why) => record.refused_at = Some(format!("{PARSE}: {NO_STORED_FORM}: {why:?}")),
+            }
+        }
         let sheet = policy_sheet(&SheetFacts {
             app: &admitted.ir,
             templates: &admitted.templates,
@@ -1044,13 +1043,6 @@ pub fn verdict_record_of(bundle: &[u8], judged: Judged, pinned_tools: Vec<Pinned
         });
         record.sheet = sheet.lines();
         record.published = sheet.published_lines();
-        if record.is_admitting() {
-            let depth = || DepthLeft::of(RECURSION);
-            match value_to_ir_bytes(&admitted.ir, depth(), depth()) {
-                Ok(stored) => record.stored = Some(stored.as_slice().to_vec()),
-                Err(why) => record.refused_at = Some(format!("{PARSE}: {NO_STORED_FORM}: {why:?}")),
-            }
-        }
     }
     record
 }
@@ -1140,7 +1132,7 @@ pub fn verdict_with_modules(bundle: &[u8], pinned_tools: Vec<PinnedTool>, steps:
         bundle,
         |_| Judged::stopped_at(RULE_VERDICTS, NO_SOLVER.to_string()),
         steps,
-        |_, _| LastStep::not_run(),
+        |_, _| LastStep::default(),
     );
     verdict_record_of(bundle, judged, pinned_tools)
 }
