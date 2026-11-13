@@ -406,9 +406,9 @@ impl Wake for Unpark {
     }
 }
 
-/// A future run to its end on this thread, which parks between polls until its waker unparks it: the listener's own
-/// loop and each connection's work, and a future that borrows what this thread holds, a connection's shell, whose node's
-/// waits block this thread, so it is ready when polled.
+/// A future run to its end on this thread, which parks between polls until its waker unparks it. The listener runs its
+/// loop and each connection's work so. A future may borrow what this thread holds, as a connection's shell does, whose
+/// node's waits block this thread, so it is ready when it is polled.
 pub fn on_this_thread<T>(work: impl Future<Output = T>) -> T {
     let mut work = core::pin::pin!(work);
     let waker = Waker::from(Arc::new(Unpark(thread::current())));

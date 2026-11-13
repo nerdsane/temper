@@ -201,7 +201,7 @@ pub struct Judged {
 }
 
 impl Judged {
-    /// Refused at this step, which and every step after it not run, and otherwise as a verdict past no rules.
+    /// Refused at this step, with it and every step after it not run, and the rest as past the rules for no rules.
     pub fn stopped_at(step: &str, why: String) -> Self {
         Judged {
             refused_at: Some(why),
