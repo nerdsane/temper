@@ -497,13 +497,13 @@ const CLUSTER_FNS: [(&str, &str); 5] = [
 ];
 /// What says which ask a node answers from the cluster's claims it kept, each fn whole in its file (the review of
 /// 8e32dc21a, M2, and its second and third passes). What it keeps for its life `keeps` reads from the ask itself, an
-/// ask of `ResolveIssuer`, whatever these say (the fourth pass, option (a)); these hold which asks are answered from
-/// it, so a node's answers stay its kept claim's, under the window and the node's life: the door's first ask says so by its stage, which only `CallerDoor::begin` gives it,
-/// with the cluster's log and its one `ResolveIssuer` body (`WHOSE_STAGE_NAMED`); the shell's ask says so by the door's,
-/// which only `go_on_from` hands it, with the door's own log and body (`THE_DOORS_ASK`, `DOORS_ASK_NAMED`); the shell
-/// hands that on as it asks and as it hears, its one caller of each (`CLAIM_ASK_CALLERS`); and serve's shell hands it to
-/// `NodeClaims`, which nothing else holds (`CLAIMS_NAMED`). So the claim ask is in text this check holds, with no name
-/// in it.
+/// ask of `ResolveIssuer`, whatever these say (the fourth pass, option (a)); these hold which asks they are, so a node
+/// answers from its kept claim only the asks they name: the door's first ask says so by its stage, which only
+/// `CallerDoor::begin` gives it, with the cluster's log and its one `ResolveIssuer` body (`WHOSE_STAGE_NAMED`); the
+/// shell's ask says so by the door's, which only `go_on_from` hands it, with the door's own log and body
+/// (`THE_DOORS_ASK`, `DOORS_ASK_NAMED`); the shell hands that on as it asks and as it hears, its one caller of each
+/// (`CLAIM_ASK_CALLERS`); and serve's shell hands it to `NodeClaims`, which nothing else holds (`CLAIMS_NAMED`). So the
+/// claim ask is in text this check holds, with no name in it.
 const CLAIM_ASK_FNS: [(&str, &str, &str); 5] = [
     (
         CALLER_FILE,
