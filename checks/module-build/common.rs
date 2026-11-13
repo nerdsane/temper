@@ -59,6 +59,7 @@ impl Found {
             },
             store: format!("{}/stores/{store}", self.built),
             artefacts: format!("{}/artefacts/{store}", self.built),
+            compiled: Default::default(),
             given: Default::default(),
         }
     }

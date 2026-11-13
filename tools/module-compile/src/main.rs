@@ -37,12 +37,15 @@ fn compile(module: &str, artefact: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// What a node runs of this module, written beside the verdict under its hash; then the hash and the artefact in hex, a
+/// line each, so admission takes the bytes it hands the seed program from this tool's own output and reads no file back.
 fn artefact(module: &str, directory: &str) -> Result<(), String> {
     let bytes = compiled(Path::new(module))?;
     let hash = hex_of(&Sha256::digest(&bytes));
     let file = format!("{directory}/{hash}.artefact");
-    fs::write(&file, hex_of(&bytes)).map_err(|error| format!("{file}: {error}"))?;
-    println!("{hash}");
+    let hex = hex_of(&bytes);
+    fs::write(&file, &hex).map_err(|error| format!("{file}: {error}"))?;
+    println!("{hash}\n{hex}");
     Ok(())
 }
 
