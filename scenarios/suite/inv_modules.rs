@@ -11,7 +11,11 @@
 //! seen so far are kept between looks, since a journaled start stays in its log. A row that does not decode breaks the
 //! run. A resend under the same key is not built for a module's door call (docs/NOT-WIRED.md), so a call is heard at
 //! most once; once it is, this counts the starts journaled per key instead.
-use std::cell::RefCell;
+//!
+//! Each says how much it judged, for the seed's report (`judged`): the door calls whose journal it read, by actor, run
+//! and place; the module calls whose outcome it read, by actor and call; and the door calls the outside world heard at
+//! a calling module's destination, by key, at the last look.
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::invariant::{Broken, Invariant, LogUnread, Observed, Sees, Snapshot, SpecId};
@@ -28,12 +32,16 @@ use temper_kernel::module_call::{DoorEntry, door_call_key};
 #[derive(Debug, Default)]
 pub struct DoorCallsJournaledOnce {
     unread: Unread,
+    /// Each door call whose journal a look read, by its actor, its run's key and its place.
+    calls: RefCell<BTreeSet<(String, String, u32)>>,
 }
 
 /// Each module call comes to at most one outcome in its log: a run that ends twice, on two holders, journals the first.
 #[derive(Debug, Default)]
 pub struct EachCallEndsOnce {
     unread: Unread,
+    /// Each module call whose outcome a look read, by its actor and its key.
+    ends: RefCell<BTreeSet<(String, String)>>,
 }
 
 /// The outside world hears each door call of a calling module's run at most once, by the key it goes out under
@@ -45,6 +53,8 @@ pub struct SendsOnceAJournaledStart {
     unread: Unread,
     /// Each door call's key a look has seen journaled as started.
     started: RefCell<BTreeSet<String>>,
+    /// How many door calls' keys the outside world had heard at a calling module's destination, at the last look.
+    heard: Cell<u64>,
 }
 
 impl Invariant for DoorCallsJournaledOnce {
@@ -61,13 +71,23 @@ impl Invariant for DoorCallsJournaledOnce {
         self.look(seen)?;
         self.unread.none_left().map_err(|what| broken(self.name(), what))
     }
+    fn judged(&self) -> Vec<(&'static str, u64)> {
+        let Ok(calls) = self.calls.try_borrow() else {
+            return vec![];
+        };
+        vec![("door calls journaled", len_of(calls.len()))]
+    }
 }
 
 impl DoorCallsJournaledOnce {
     /// One look: each log that reads now, and each kept from an earlier look, judged.
     fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
+        let mut calls = self.calls.try_borrow_mut().map_err(|_| broken(self.name(), in_use()))?;
         for Log { node, actor, commits } in served(seen, &self.unread).map_err(|what| broken(self.name(), what))? {
-            door_calls_once(&commits).map_err(|what| broken(self.name(), format!("{actor} on node {node}: {what}")))?;
+            door_calls_once(&commits, |key, place| {
+                calls.insert((actor.clone(), key.to_owned(), place));
+            })
+            .map_err(|what| broken(self.name(), format!("{actor} on node {node}: {what}")))?;
         }
         Ok(())
     }
@@ -87,13 +107,23 @@ impl Invariant for EachCallEndsOnce {
         self.look(seen)?;
         self.unread.none_left().map_err(|what| broken(self.name(), what))
     }
+    fn judged(&self) -> Vec<(&'static str, u64)> {
+        let Ok(ends) = self.ends.try_borrow() else {
+            return vec![];
+        };
+        vec![("module call outcomes", len_of(ends.len()))]
+    }
 }
 
 impl EachCallEndsOnce {
     /// One look: each log that reads now, and each kept from an earlier look, judged.
     fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
+        let mut ends = self.ends.try_borrow_mut().map_err(|_| broken(self.name(), in_use()))?;
         for Log { node, actor, commits } in served(seen, &self.unread).map_err(|what| broken(self.name(), what))? {
-            calls_end_once(&commits).map_err(|what| broken(self.name(), format!("{actor} on node {node}: {what}")))?;
+            calls_end_once(&commits, |key| {
+                ends.insert((actor.clone(), key.to_owned()));
+            })
+            .map_err(|what| broken(self.name(), format!("{actor} on node {node}: {what}")))?;
         }
         Ok(())
     }
@@ -108,12 +138,10 @@ impl Invariant for SendsOnceAJournaledStart {
     }
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
         let logs = served(seen, &self.unread).map_err(|what| broken(self.name(), what))?;
-        let mut started = self.started.try_borrow_mut().map_err(|_| {
-            broken(
-                self.name(),
-                "this check's state is already in use by another look".to_owned(),
-            )
-        })?;
+        let mut started = self
+            .started
+            .try_borrow_mut()
+            .map_err(|_| broken(self.name(), in_use()))?;
         let mut hosts: BTreeSet<String> = BTreeSet::new();
         for Log { actor, commits, .. } in &logs {
             hosts.extend(calling_hosts(seen, actor));
@@ -139,6 +167,7 @@ impl Invariant for SendsOnceAJournaledStart {
                 *heard.entry(key.to_owned()).or_default() += 1;
             }
         }
+        self.heard.set(len_of(heard.len()));
         for (key, times) in &heard {
             if *times > 1 {
                 return Err(broken(
@@ -158,6 +187,9 @@ impl Invariant for SendsOnceAJournaledStart {
     fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
         served(seen, &self.unread).map_err(|what| broken(self.name(), what))?;
         self.unread.none_left().map_err(|what| broken(self.name(), what))
+    }
+    fn judged(&self) -> Vec<(&'static str, u64)> {
+        vec![("door calls the outside world heard", self.heard.get())]
     }
 }
 
@@ -192,6 +224,16 @@ const fn broken(invariant: &'static str, what: String) -> Broken {
     Broken { invariant, what }
 }
 
+/// What a borrow of a check's state says when another look already holds it.
+fn in_use() -> String {
+    "this check's state is already in use by another look".to_owned()
+}
+
+/// How many, as the report counts.
+fn len_of(count: usize) -> u64 {
+    u64::try_from(count).unwrap_or(u64::MAX)
+}
+
 /// One node's log of one actor it holds, as it serves it, each row decoded.
 struct Log {
     node: u64,
@@ -223,11 +265,14 @@ struct Journaled {
     ended: Option<u64>,
 }
 
-/// One door call a log journals twice, or ends before it starts, or starts after it ended.
-fn door_calls_once(log: &[CommitRecord]) -> Result<(), String> {
+/// One door call a log journals twice, or ends before it starts, or starts after it ended; each call whose journal is
+/// read is handed to `judged` by its run's key and its place.
+fn door_calls_once(log: &[CommitRecord], mut judged: impl FnMut(&str, u32)) -> Result<(), String> {
     let mut calls: BTreeMap<(&str, u32), Journaled> = BTreeMap::new();
     for commit in log {
         for entry in &commit.door_journal {
+            let (DoorEntry::Started { key, place, .. } | DoorEntry::Ended { key, place, .. }) = entry;
+            judged(key, *place);
             match entry {
                 DoorEntry::Started { key, place, .. } => {
                     let call = calls.entry((key.as_str(), *place)).or_default();
@@ -268,8 +313,9 @@ fn door_calls_once(log: &[CommitRecord]) -> Result<(), String> {
     Ok(())
 }
 
-/// One module call whose outcome a log journals twice, or that a log journals and never asked.
-fn calls_end_once(log: &[CommitRecord]) -> Result<(), String> {
+/// One module call whose outcome a log journals twice, or that a log journals and never asked; each call whose outcome
+/// is read is handed to `judged` by its key.
+fn calls_end_once(log: &[CommitRecord], mut judged: impl FnMut(&str)) -> Result<(), String> {
     let mut asked: BTreeSet<&str> = BTreeSet::new();
     let mut ended: BTreeMap<&str, u64> = BTreeMap::new();
     for commit in log {
@@ -277,6 +323,7 @@ fn calls_end_once(log: &[CommitRecord]) -> Result<(), String> {
             asked.insert(call.key.as_str());
         }
         for entry in &commit.module_journal {
+            judged(entry.key.as_str());
             if !asked.contains(entry.key.as_str()) {
                 return Err(format!(
                     "position {} journals how module call {} ended, and no commit before it asked it",
