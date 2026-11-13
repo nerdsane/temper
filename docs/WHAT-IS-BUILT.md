@@ -30,7 +30,7 @@ An app is one Quint file, plus any Rust modules it names. v2's own parser reads 
 | Vacuity and seeds | Works for apps without modules | `85-vacuity-and-seeds`. Apps with modules get "seed checks not run" in their verdict. The fix is reviewed but not on main |
 | New versions | Works | `49-evolution-check`. `44-serve-evolves`: a version that would strand a record is refused, naming the fix |
 | Bounded and trusted | — | Bounded: the search, to the bounds it names, and 8 seeds. Trusted: docs/TRUSTED-BASE.md (Verus, rustc, Lean, Cedar, wasmtime, temperd). The solvers are not trusted |
-| Known gaps | — | Read, not run: an app with no rules skips the search over its sends. A `cfg!` branch could differ between what Verus checks and what rustc builds |
+| Known gaps | — | A module's `cfg!` branch: Verus proves the host's branch, while a node runs the wasm32 one, so a proved module can answer what its contract forbids. Shown by a probe on a workspace on 13 November; the fix, which refuses `cfg` in module source, is on `work/module-cfg`, not on main. Read, not run: an app with no rules skips the search over its sends |
 
 ## 3. WASM modules and Verus
 
@@ -104,7 +104,7 @@ The platform makes tenants, and each binds the issuers it accepts. A caller sign
 | Runs production code | Works | `47-sim-runs-production`. Read, not run: its bucket listing and nonces differ from `temper-serve`'s |
 | One seed gives one trace | Works | Scenario `seed_replays_to_an_identical_trace`. Red (heavy): `47-determinism` |
 | The storm's invariants | Not shown | No seed passes at main (section 6) |
-| The older scenarios | Being replaced | 332 of 459 have a red seed. A claims list is to replace them |
+| The older scenarios | Being replaced | 332 of 459 have a red seed. docs/DST-CLAIMS.md lists the claims that replace them |
 | The promises it holds | In part | Read, not run: of 71, 1 covered, 4 in part, 66 not yet |
 | Finding bugs in v2's code and the pinned runtime | Works | docs/DST-FINDINGS.md, part 1 |
 
