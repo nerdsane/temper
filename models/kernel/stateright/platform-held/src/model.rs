@@ -101,7 +101,7 @@ pub const RULES: &[Rule] = &[
         name: "a_binding_commits_only_holding_its_claim",
         entry: "S-AUTH-02, S-COMMIT-04",
         says: "a binding commits only with a grant that has not been released",
-        breaks: &["no_binding_commits_with_no_claim_it_holds"],
+        breaks: &["a_pair_is_bound_in_one_tenant"],
         size: "claims",
     },
     Rule {

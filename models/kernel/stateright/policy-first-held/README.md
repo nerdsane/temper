@@ -1,5 +1,7 @@
 # The policy-first model, held to what its plants found
 
+> On 13 November (decision 204 (b)), `a_refusal_writes_nothing`'s race is judged by `the_record_is_what_its_log_says`, in place of `a_refused_request_writes_nothing`, which probes the one guarded branch of the step it tests.
+
 `../policy-first` with what the second independent plant round (`../plant-round-2/RESULTS-2.md`, its finding PF-1) found that model doesn't read. It stands beside `../policy-first`, as C-11's default puts anything new: `../policy-first` is as it was, and its rows in `checks/models-of-the-rest/results.txt` and its tie are unchanged. It is checked to a stated size and proves nothing for any size.
 
 What it models is `../policy-first`'s, step for step: decision 99 on S-POLICY-06 on one record's actor, with S-COMMIT-03's repeat, S-READ-03's If-Match, S-COMMIT-04's task that asks and then commits, S-AUTH-05's statements and S-AUTH-11's engine error. That README says what each caller and action is, how the properties read the policy apart from `door`, and what it leaves out; all of it holds here. This one says what is new.
@@ -29,7 +31,7 @@ Not yet. `models/policy-first-tie` walks `../policy-first`'s own source, not thi
 
 ## Runs
 
-`RESULTS.md` has what each run found. No check runs this model yet: its rows for `checks/models-of-the-rest/results.txt` wait for Sesh's words on branch `work/models-held-d-sprt-pins`. On a workspace, never on the laptop:
+`RESULTS.md` has what each run found. `checks/79-models-of-the-rest` runs this model, at the sizes its results file pins. On a workspace, never on the laptop:
 
 ```sh
 cargo run --release --offline --locked -- check                   # about four seconds

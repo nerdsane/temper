@@ -15,12 +15,11 @@ use crate::{
 const TRIES: usize = 5;
 const FEW_SEEDS: &str = "3";
 const LISTS: [&str; 2] = ["/RED.md", "/mod.rs"];
-pub const LISTS_THAT_JUDGE: [&str; 6] = [
+pub const LISTS_THAT_JUDGE: [&str; 5] = [
     "scenarios/suite/mod.rs",
     "scenarios/suite/apps/mod.rs",
     "crates/temper-sim/src/assertions/mod.rs",
     "crates/temper-sim/src/conformance/mod.rs",
-    "scenarios/sim/foundation/mod.rs",
     "checks/explorer/src/fixtures/mod.rs",
 ];
 
@@ -47,7 +46,6 @@ pub fn list_cases() -> (usize, Vec<String>) {
         ("crates/temper-sim/src/conformance/mod.rs", false),
         ("crates/temper-sim/src/assertions/mod.rs", false),
         ("scenarios/suite/apps/mod.rs", false),
-        ("scenarios/sim/foundation/mod.rs", false),
         ("checks/explorer/src/fixtures/mod.rs", false),
         ("scenarios/kernel/timersmod.rs", false),
     ];

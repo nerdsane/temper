@@ -19,15 +19,16 @@
 //! that does will read the log's `KeyDestroyed` here. A vault value's own seal is `values_sealed_at_their_version`'s,
 //! below.
 //!
-//! check = "a_storm_holds_every_invariant"
-//! invariant = "made_keys_in_the_table"
-//! covers = ["S-DOOR-03"] owner = "sim-vault"
-//! route = "dst"
+//! It names no SPEC promise in `covers` yet: an ID it names counts only on a plant of that ID filed against it, by
+//! another hand, that it caught (AGENTS.md, "Suite invariants"), and the four plants under plants/S-DOOR-03 name
+//! `values_sealed_at_their_version`, none this. It names S-DOOR-03 again once such a plant is caught by it.
 //!
 //! What it passes: a key on the store that no node then reads back right, which the keyed outside call judges (S-DOOR-10,
 //! outside-door's), and an app's key made under the right name and root but never used to seal anything.
+//!
+//! It says how many apps made it judged, for the seed's report (`judged`): none on a run that never reaches its end.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
 use temper_egress::vault::{object_named, opened};
@@ -47,7 +48,11 @@ use temper_kernel::seal::KeyMaterial;
 use super::apps::{self, Loaded};
 use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId};
 
-pub struct MadeKeysInTheTable;
+#[derive(Debug, Default)]
+pub struct MadeKeysInTheTable {
+    /// The apps made whose data key it found on the store and opened, at the run's end.
+    judged: Cell<u64>,
+}
 
 /// An app the platform's log answered made, as the shell heard it: the log, the position of the commit that made it,
 /// the runtime name of the app's control actor, under the scope its answer named, and the app's id, if it named one.
@@ -109,7 +114,7 @@ impl Invariant for MadeKeysInTheTable {
         "made_keys_in_the_table"
     }
     fn covers(&self) -> &'static [SpecId] {
-        &["S-DOOR-03"]
+        &[]
     }
     /// Nothing while the run goes on: an app's key is the store's only once its make has been answered.
     fn check(&self, _seen: &Observed<'_>) -> Result<(), Broken> {
@@ -146,8 +151,12 @@ impl Invariant for MadeKeysInTheTable {
                     app.control, app.position, app.log
                 )));
             }
+            self.judged.set(self.judged.get().saturating_add(1));
         }
         Ok(())
+    }
+    fn judged(&self) -> Vec<(&'static str, u64)> {
+        vec![("apps made whose data key it opened on the store", self.judged.get())]
     }
 }
 

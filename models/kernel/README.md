@@ -1,54 +1,36 @@
 # Kernel models
 
-The final models of the Temper v2 kernel protocol, the ones further work builds on. There are four small Stateright models, one per mechanism, and the Verus proof of the whole kernel. Every file here is the current version: edit here. The old paths under `work/scratch/` are links to these files.
+The models and proofs of the kernel protocol that the checks run. Each is bounded (checked to a stated size) or any-size (a Verus proof), and each has known limits. `docs/MODELS.md` says, for every model, what design it states, what it checks, how far, its limits and which check runs it, and lists the models and proofs not yet built. Read it before relying on anything here.
 
-| Path | What it is |
-|---|---|
-| `kernel-protocol.md` | The protocol every model follows: state (3), steps (4), properties (5), the reasons for each rule (8), and the changes and runs behind them (9). |
-| `stateright/barrier/` | The control actor and the barrier, protocol 4.5: BR-0 to BR-2 and L-7. Largest exhaustive check: 129,502,738 states (the read half, clock skew 1, Raft). |
-| `stateright/messages/` | Messages between actors, 4.3: M-1 to M-5 and L-4. Largest: 221,787,890 states (size e4, ZoneFollowers). |
-| `stateright/claims/` | Claims of unique keys and grant uses, 4.4: S-2, U-2, U-3, L-8 and L-9. Largest: 79,436,580 states (gclose, Raft). |
-| `stateright/calls/` | Outside calls, 4.6: E-1 to E-6 and L-5. Largest: 175,821,770 states (slice-d, one fence). |
-| `verus/kernel_f9fix_proof.rs` | The proof for any size: the safety core (SC-1 to SC-6, for every actor) and the mechanism properties BR-0, BR-1, M-1, M-3 to M-5, U-3, U-4, E-2, E-3, E-5 and S-2(d)'s first clause, over the protocol's own steps. It is the full kernel proof with the 1 November barrier repair (the `changes` map, R-19). 348 verified, 0 errors. |
-| `verus/kernel_f9fix_witness.rs` | Concrete runs that take every step, so the proof is not about steps that never happen. 704 verified. |
-| `verus/kernel_f9fix_clockfree.rs` | The same proof with clocks free to drift any amount. It verifies the same theorems (348), so none of those properties rests on clocks. |
-| `verus/NOTES.md` | What the repair changed and how it was checked. |
+A file here counts only as far as a check runs it. Copies of these folders kept outside this repo are not checked.
 
-Each Stateright model has the same files:
-- `src/model.rs`: the state and steps, written as the protocol states them;
-- `src/props.rs`: the properties and witnesses;
-- `src/fair.rs`: liveness under fairness;
-- `src/main.rs`: sizes, searches and labels;
-- `README.md`: its sizes, choices and commands;
-- `RESULTS.md`: what each run found.
+| Path | What it is | How far | Run by |
+|---|---|---|---|
+| `kernel-protocol.md` | The protocol text: state (3), steps (4), properties (5), reasons (8), changes (9). Written with the store fencing an old epoch at the append as its first value. The host v2 runs, which fences at the reply, is its FENCE's second value, `RecheckOwnerBeforeReply` (sections 2.2 and 4.9): the models and the proof below take that value | Text | Nothing checks the text |
+| `stateright/on-host/` | One actor's log, timers, messages, claims and outside calls on the host that fences at the reply, with their race machines and the shared `host-store`. The `-held` copies add what plant round 2 found | Bounded | `checks/75`, `76`; `49-messages-between-actors` runs `messages-held`, `49-a-fire-applies-once` runs `timers-held` |
+| `stateright/log`, `stateright/timers` | The first log and timers models of that host, one level up. `log` has the logic of `on-host/log`; `timers` lacks `timers-held`'s SC-5t | Bounded | `log`: `checks/73`, and `72` through `models/trace-tie`. `timers`: no check since 13 November; `quint/timers_port.qnt` ports it |
+| `stateright/barrier-on-host`, `stateright/barrier-on-host-asks-held` | The barrier with the fence at the reply, and the same with what it asks of the runtime as steps | Bounded | `checks/73`, `76`; `79` |
+| `stateright/` (the other folders) | The models of the rest of the kernel: board, grants, policy order, streams, platform logs, module runs, pending work and others | Bounded | `checks/79`, with the ties under `models/`, all but `module-run-moves-held`, which no check runs |
+| `quint/`, `quint-held/` | Log and timers in Quint, checked with TLC, and two ports of the Stateright models for comparison | Bounded | `checks/85` |
+| `verus/on-host/` | The kernel proof over the host's facts, with the restore from the host's files and the concrete runs that take each step | Any size, for what it states | `checks/74`, `77`, `78`, `49-messages-between-actors`, `49-a-fire-applies-once` and `49-log-checked-at-its-position` |
+| `COMPARISON.md` | Quint with TLC against Stateright, on the log and timers models | Record | None |
+| `stateright/BASELINE.md`, `stateright/run.sh`, `stateright/plant-round*`, `verus/run.sh` | Records of earlier runs and plant rounds, and the scripts that run one model or one proof by hand | Records | None |
 
-The calls model also has `src/bin/results.rs`, which builds its results table.
+## Retired on 13 November
 
-"Checked" means exhaustive to the size named. Only the Verus proof covers every size.
+Under decision 204 (b) these went, and stand in git at main `12d937200`:
+- the models of the store that fences at the append, `stateright/barrier`, `messages`, `claims` and `calls`, and the proofs for that host, `verus/kernel_f9fix_proof.rs`, `kernel_f9fix_clockfree.rs`, `kernel_f9fix_witness.rs` and `NOTES.md`;
+- the older copy of the host proof, `verus/kernel_on_host_proof.rs`, its witness and its plants, superseded by `verus/on-host/`;
+- each first copy whose `-held` copy holds all it held, `platform` in favour of `platform-held`, and `on-host/timers` in favour of `on-host/timers-held`;
+- six that state the design wrongly or hold over a known break: `roll` and `roll-held`, `other-apps`, `module-run`, `erasure` and `upload`.
 
-## Running
+`docs/MODELS.md` lists each, and what is now missing because of it.
 
-```sh
-stateright/run.sh claims check --size=slice --set STEALS=0 --set DROPS=0 --set LOG_DESIGN=Raft --set ROUNDS=2 --check=quiescence --mode=dfs --sym
-```
-
-`run.sh` builds offline, then runs the check with at most 4 threads, 7G of memory and 20 minutes. Runs share 3 slots. Build output goes to `~/.local/state/kernel-models/`, not into these folders. Each model logs its runs to its own `runs.log`.
+## Running one by hand
 
 ```sh
-source ~/.local/opt/temper-build-env.sh && verus/run.sh verus/kernel_f9fix_proof.rs
+stateright/run.sh on-host/log check --size=two-nodes
+verus/run.sh verus/on-host/kernel_on_host_proof.rs
 ```
 
-The proof takes a few minutes.
-
-## Not here
-
-- **Earlier work and evidence:** planted-bug copies, refuters' copies, audits, run outputs and replays. These are in `work/scratch/kernel-model/small/`. When a model's README or RESULTS names `out/`, `runs/`, `replay/`, `night/` or `lists/`, that folder is in the model's own folder there.
-- **The Verus history:** the one-log D64 proof, the kernel core proof, the full proof before the repair, and the plants and audits. These are in `work/scratch/verus-proof/`, and its `REPORT.md` covers all of them.
-- **The big kernel Stateright model:** stopped on 31 October in favour of these four. It is in `work/scratch/kernel-model/stateright/`.
-
-## Open
-
-There are 14 decisions on the protocol for Sesh. Each default is already written into `kernel-protocol.md` (section 8, R-8 to R-23). Some points are argued but not run:
-- the outside-calls readings (R-22, R-23);
-- the message-id rule (R-13);
-- L-7, that the barrier always answers.
+`stateright/run.sh` builds offline and runs one search with at most 4 threads, 7G of memory and 20 minutes. Build output goes to `~/.local/state/kernel-models/`. The checks named above are what counts; a run by hand is a record only.
