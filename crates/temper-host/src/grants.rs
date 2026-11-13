@@ -534,7 +534,8 @@ impl NodeGrants {
             .iter()
             .filter_map(|(app, followed)| {
                 let body = followed.ask()?;
-                self.place(app).wanted_now(mono_ms).then(|| GrantsAsk::of(app, body, true))
+                let wanted = self.place(app).wanted_now(mono_ms);
+                wanted.then(|| GrantsAsk::of(app, body, true))
             })
             .collect();
         if !self.finds || !self.wanting.swap(false, Ordering::Acquire) {
