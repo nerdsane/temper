@@ -101,6 +101,11 @@ fn the_place_is_not_read(builder: &mut ModuleBuilder, broken: &mut Vec<String>) 
     ] {
         cases.push((format!("a branch on {what}"), branches_on_its_line(test)));
     }
+    // The same under another name, which a `use` item gives: cfg! as c!, and line! as here!, a line below the shape's.
+    let under_its_own = branches_on_its_line("c!(target_arch = \"wasm32\")").replace("Some(1) } else { Some(-1)", "Some(-1) } else { Some(1)");
+    cases.push(("cfg! renamed c! by `use core::cfg as c;`".to_string(), format!("use core::cfg as c;\n{under_its_own}")));
+    let here = test.replace("line!()", "here!()");
+    cases.push((format!("line! renamed here! by `use core::{{line as here}};`, at {here}"), format!("use core::{{line as here}};\n{}", branches_on_its_line(&here))));
     for (what, source) in cases {
         if builder.prove_and_build(&at_least_zero(&source), &source).is_ok() {
             broken.push(format!("Verus's step let through {what}:\n{source}"));

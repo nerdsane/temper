@@ -8,7 +8,8 @@
 # A call under a cfg attribute, and a cfg_attr, are refused too, and a sound module that says cfg only in a comment, a
 # string or a longer name passes.
 # What reads the place a source sits in is refused when called: line!(), with its bound set between the line Verus
-# reads and the line rustc builds (read from the two files admission writes), column!(), file!() and module_path!(). A
+# reads and the line rustc builds (read from the two files admission writes), column!(), file!() and module_path!(),
+# and each under another name a `use` item gives it (cfg as c, line as here, in a brace group). A
 # sound module whose variables are named cfg, line, column, file and module_path passes, and a source's own
 # `global size_of usize == 8` proves and then stops rustc's build for wasm32. A constraint a guard checks at the
 # boundary is not held to a proof, and a rule resting on a score staying under 100, with neither a guard nor a constraint,
