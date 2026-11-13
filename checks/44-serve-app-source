@@ -84,7 +84,10 @@ moved=$(pinned_of moved) moved_claim=$(claimed_of moved)
 [ "$(pinned_of again)" = "$pinned" ] && [ "$(claimed_of again)" = "$claimed" ] ||
     wrong "the pinned commit, resolved again after main moved, did not give its own id and hash"
 cmp -s "$out/pinned.bundle" "$out/again.bundle" || wrong "the pinned commit, resolved again, did not give the same bytes"
-# A replace ref of the pinned commit's tree, by main's new one, changes nothing the source says of that commit.
+# A replace ref of the pinned commit's tree, by main's new one, changes nothing the source says of that commit: with the
+# ref made, or this step judges nothing.
+grep -qE "^\\\$ the pinned commit's tree replaced by main's: [0-9a-f]{40}" "$printed" ||
+    wrong "no replace ref of the pinned commit's tree was made, so the replace step judged nothing"
 [ "$(pinned_of replaced)" = "$pinned" ] && cmp -s "$out/pinned.bundle" "$out/replaced.bundle" ||
     wrong "with a replace ref of its tree, the pinned commit gave other bytes: claimed $(claimed_of replaced), main's new commit $moved_claim"
 nowhere=$(sed -n '/^\$ temper-source .* no-such-branch /,/^exit /p' "$printed")

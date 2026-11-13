@@ -5,8 +5,9 @@
 # processes, and the node starts with no --app. Every key is made here, for this run, and nothing prints one.
 #
 # temper-source pins main of a bare git directory to its commit and says that commit's bundle; admission runs on those
-# bytes; main then moves to another commit, and a replace ref puts main's new tree in place of the pinned commit's. The bytes go to the one bundle route twice, with the hash the source claimed
-# for them in x-temper-claimed-bundle: first naming the moved main's hash, then the pinned one's.
+# bytes; main then moves to another commit, and a replace ref puts main's new tree in place of the pinned commit's. The
+# bytes go to the one bundle route twice, with the hash the source claimed for them in x-temper-claimed-bundle: first
+# naming the moved main's hash, then the pinned one's.
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 base=$1 endpoint=$2 bucket=$3 bucket_keys=$4
