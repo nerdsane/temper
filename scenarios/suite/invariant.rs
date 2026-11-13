@@ -144,6 +144,7 @@ pub fn every() -> Vec<Box<dyn Invariant>> {
         Box::new(super::inv_keys::KeyStaysInside),
         Box::new(super::inv_outside::EffectsRunAfterTheCommit::default()),
         Box::new(super::inv_outside::EffectsThatMayRepeatSaySo::default()),
+        Box::new(super::inv_acts_in::ActsInItsTenant::default()),
         Box::new(super::inv_who::MovesRecordTheirCaller::default()),
         // Last: it runs every request and fire again, so a defect another invariant here judges breaks that one first.
         Box::new(super::inv_log_position::CheckedAtItsPosition::default()),
