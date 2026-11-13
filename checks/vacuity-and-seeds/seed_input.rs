@@ -1,14 +1,15 @@
-//! What admission hands the seed program for a bundle, for `checks/85-vacuity-and-seeds` and for anyone replaying a seed:
-//! `seed_input <bundle file> [<verdict file>]` prints the bundle's hash and the app the one loader made of it, as admission
-//! does (`temper_ir::seed_answer::SeedInput`), then each module the verdict admission journaled on it names, from the
-//! `<hash>.artefact` beside that verdict, so a replayed seed runs with its modules. Exit 1 is the loader refusing it, and
-//! exit 2 means this could not run.
+//! What admission hands the seed program for a bundle, for `checks/85-vacuity-and-seeds`, for
+//! `checks/85-suite-verdicts-are-admissions` and for anyone replaying a seed: `seed_input <bundle file> [<verdict file>]`
+//! prints the bundle's hash and the app the one loader made of it, from a spec or a bundle with its modules' sources, as
+//! admission does (`temper_ir::seed_answer::SeedInput`), then each module the verdict admission journaled on it names,
+//! from the `<hash>.artefact` beside that verdict, so a replayed seed runs with its modules. Exit 1 is the loader refusing
+//! it, and exit 2 means this could not run.
 
 use std::path::Path;
 use std::process::ExitCode;
 
-use temper_check::gate::bundle_hash;
-use temper_check::loader::{BundleFile, load};
+use temper_check::gate::{bundle_hash, files_of_bundle};
+use temper_check::loader::load;
 use temper_check::loader_checks::Ceilings;
 use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
 use temper_ir::hash::{Hash, bytes_of_hex};
@@ -30,10 +31,11 @@ fn main() -> ExitCode {
         eprintln!("{path} can't be read");
         return ExitCode::from(2);
     };
-    let files = [BundleFile {
-        path: "spec.qnt".to_string(),
-        text: text.clone(),
-    }];
+    // A spec alone, or a spec with its modules' sources in the one bundle form, as admission reads either.
+    let Some(files) = files_of_bundle(&text) else {
+        eprintln!("{path} is no bundle");
+        return ExitCode::from(2);
+    };
     let ceilings = Ceilings {
         destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
     };

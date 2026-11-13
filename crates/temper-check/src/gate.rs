@@ -93,7 +93,8 @@ fn split(input: &[u8]) -> Split {
     }
 }
 
-fn files_of_bundle(text: &str) -> Option<Vec<BundleFile>> {
+/// A bundle's files, in the one bundle form the gate reads, or its whole text as its one spec.
+pub fn files_of_bundle(text: &str) -> Option<Vec<BundleFile>> {
     let one_spec = || {
         alloc::vec![BundleFile {
             path: THE_SPEC.to_string(),

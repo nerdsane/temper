@@ -54,6 +54,12 @@ if [ ! -x "$built/bundle" ] || [ "$target/debug/libtemper_check.rlib" -nt "$buil
         --extern "temper_check=$target/debug/libtemper_check.rlib" \
         checks/serve-modules/bundle.rs || exit 2
 fi
+if [ ! -x "$built/seed_input" ] || [ "$target/debug/libtemper_check.rlib" -nt "$built/seed_input" ] || [ checks/vacuity-and-seeds/seed_input.rs -nt "$built/seed_input" ]; then
+    rustc --edition 2024 -o "$built/seed_input" -L "dependency=$target/debug/deps" \
+        --extern "temper_check=$target/debug/libtemper_check.rlib" \
+        --extern "temper_ir=$target/debug/libtemper_ir.rlib" \
+        checks/vacuity-and-seeds/seed_input.rs || exit 2
+fi
 if [ ! -x "$built/as-production-reads" ] || [ "$target/debug/libtemper_kernel.rlib" -nt "$built/as-production-reads" ] || [ checks/suite-verdicts/as-production-reads.rs -nt "$built/as-production-reads" ]; then
     rustc --edition 2024 -o "$built/as-production-reads" -L "dependency=$target/debug/deps" \
         --extern "temper_ir=$target/debug/libtemper_ir.rlib" \
@@ -111,6 +117,10 @@ for app in "${apps[@]}"; do
             awk '{ seeds++; calls += $(NF - 2) } END { print seeds + 0, calls + 0 }')"
         [ "${calls%% *}" = 8 ] && [ "${calls##* }" != 0 ] ||
             fail "$authored: its record does not name eight seeds passing with the module calls they ran, one at least ($calls): $last"
+        # Anyone replays a seed of it from its bundle and its verdict, modules and all, as admission ran it.
+        held="$(grep '^bound seeds: seed 1 ' "${journaled[0]}" | sed 's/^bound seeds: //')"
+        again="$("$built/seed_input" "$bundle" "${journaled[0]}" | "$seeds/temper-seeds" --seed 1 | grep '^seed 1 ')"
+        [ -n "$held" ] && [ "$again" = "$held" ] || fail "$authored: seed 1 replayed from its bundle and verdict gave $again, and admission's run gave $held"
     fi
     if [ ! -f "$dir/$name.verdict" ]; then
         fail "$dir/$name.verdict is not there; what admission journals on $authored now ($last) is $built/now/$name.verdict"

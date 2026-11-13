@@ -105,7 +105,7 @@ pub enum SeedStepError {
     InputNoHash,
     /// The seed program's input has no app after the hash.
     InputNoApp,
-    /// A line of the seed program's input past the hash and the app is no module of the app.
+    /// A line of the seed program's input past the hash and the app is no `module <name> <hash> <hex>` line.
     InputPastTheApp,
     /// The app in the seed program's input is not hex.
     InputAppNotHex,
@@ -170,7 +170,7 @@ impl fmt::Display for SeedStepError {
             }
             Self::InputNoHash => write!(out, "{NO_INPUT}: no bundle hash"),
             Self::InputNoApp => write!(out, "{NO_INPUT}: no app"),
-            Self::InputPastTheApp => write!(out, "{NO_INPUT}: a line past the app is no module of it"),
+            Self::InputPastTheApp => write!(out, "{NO_INPUT}: a line past the app is no module line"),
             Self::InputAppNotHex => write!(out, "{NO_INPUT}: the app is not hex"),
             Self::InputApp(why) => write!(out, "{NO_INPUT}: {why:?}"),
         }
