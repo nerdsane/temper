@@ -68,6 +68,7 @@ use temper_api::ApiAnswer;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::{ACTOR_IDLE_PERIOD, GRANTS_ASK_AGAIN};
 use temper_kernel::commit::{CommitKey, MoveReply, RefusedFor};
+use temper_kernel::control::ControlReply;
 use temper_kernel::outcome::WriteOutcome;
 use temper_sim::{Event, Failure, NodeView, Request, Schedule, Step, WIDEST_SKEW_MS};
 
@@ -86,6 +87,12 @@ enum Clock {
     AsItRuns,
     /// Stepped back just after the cut, to the widest skew behind.
     SteppedBack,
+    /// As the seed's faults leave it, the second stop sent once a millisecond more than the window has passed on the
+    /// cut-off node's own monotonic clock since the last answer of the control actor its life heard.
+    AtTheEdge,
+    /// The cut-off node paused after the take for longer than the window on the run's clock, and the second stop sent
+    /// once it runs again, within the window on its own monotonic clock, which stood still while it was paused.
+    AfterAPause,
 }
 
 /// The first schedule's run: tries until one places its race, and the run's end.
@@ -96,6 +103,16 @@ pub fn a_grant_revoked_while_its_holder_is_cut_off(seed: u64) -> Ending {
 /// The second schedule's run, the cut-off node's wall clock stepped back during the cut.
 pub fn a_grant_revoked_while_its_holders_wall_clock_steps_back(seed: u64) -> Ending {
     scheduled(seed, Clock::SteppedBack)
+}
+
+/// The third schedule's run, the second stop's run begun a millisecond past the window on the cut-off node's clock.
+pub fn a_grant_revoked_and_a_stop_a_millisecond_past_the_window(seed: u64) -> Ending {
+    scheduled(seed, Clock::AtTheEdge)
+}
+
+/// The fourth schedule's run, the cut-off node paused past the window on the run's clock and not on its own.
+pub fn a_grant_revoked_and_a_stop_after_a_pause_within_the_window(seed: u64) -> Ending {
+    scheduled(seed, Clock::AfterAPause)
 }
 
 fn scheduled(seed: u64, clock: Clock) -> Ending {
@@ -255,11 +272,39 @@ fn placed(run: &mut Run, (place, at): (Place, usize), clock: Clock) -> Result<Re
             .saturating_add(WIDEST_SKEW_MS),
         // A millisecond past the window on the run's clock, whatever the node's wall clock reads.
         Clock::SteppedBack => cut_at.saturating_add(window).saturating_add(1),
+        Clock::AtTheEdge | Clock::AfterAPause => taken_at,
     };
     let now = run.sim.world().elapsed_ms();
     if now < past {
         pass(run, past - now)?;
     }
+    // The last answer of the control actor the cut-off node's life heard, on its own monotonic clock, which its window
+    // counts from (decision 200).
+    let Some(heard_at) = last_heard(run, node, &control) else {
+        return Ok(Err(format!("node {node}'s life heard no answer of {control}")));
+    };
+    let edge = heard_at.saturating_add(window).saturating_add(1);
+    if clock == Clock::AtTheEdge {
+        loop {
+            let Some(mono) = mono_of(run, node) else {
+                return Ok(Err(format!("node {node} had no monotonic clock before the second stop")));
+            };
+            if mono >= edge {
+                break;
+            }
+            pass(run, edge - mono)?;
+        }
+    }
+    if clock == Clock::AfterAPause {
+        run.apply(Step::Pause(node))?;
+        pass(run, window.saturating_add(1))?;
+        let world = run.sim.world();
+        let stalled = world.nodes().into_iter().any(|view| view.id() == node && view.stalled());
+        if stalled {
+            run.apply(Step::Resume(node))?;
+        }
+    }
+    let sent_transition = run.sim.world().transition();
     let sent_at = run.sim.world().elapsed_ms();
     let sent_wall = wall_of(run, node);
     if clock == Clock::AsItRuns && !sent_wall.is_some_and(|wall| wall > cut_wall.saturating_add(window)) {
@@ -274,6 +319,15 @@ fn placed(run: &mut Run, (place, at): (Place, usize), clock: Clock) -> Result<Re
         .map_err(|why| failed(run, why))?;
     sent_until_decided(run, held_on, &stop, &race_key)?;
     let came = came_of(run, &race_actor, &race_key);
+    // When on the cut-off node's monotonic clock each run of the second stop there began.
+    let ran_at: Vec<u64> = run
+        .judge
+        .runs
+        .iter()
+        .filter(|one| one.transition >= sent_transition && one.node == node && one.actor == race_actor)
+        .filter(|one| move_of(&one.body).is_some_and(|asked| asked.key == race_key))
+        .map(|one| one.mono_ms)
+        .collect();
     let lasted = run.sim.took(|step| ends_a_life(step, node)) == lives;
     let owned_now = run.sim.world().owner(&control);
     let cut_now = run.sim.world().connections_cut();
@@ -299,6 +353,23 @@ fn placed(run: &mut Run, (place, at): (Place, usize), clock: Clock) -> Result<Re
             })
         })
         .or_else(|| {
+            let at_the_edge = !ran_at.is_empty() && ran_at.iter().all(|mono| *mono == edge);
+            (clock == Clock::AtTheEdge && !at_the_edge).then(|| {
+                format!("the second stop's runs began at {ran_at:?} ms on node {node}'s clock, not all at {edge} ms")
+            })
+        })
+        .or_else(|| {
+            let within = !ran_at.is_empty() && ran_at.iter().all(|mono| mono.saturating_sub(heard_at) <= window);
+            let long = sent_at.saturating_sub(taken_at) > window;
+            (clock == Clock::AfterAPause && !(within && long)).then(|| {
+                format!(
+                    "the second stop's runs began at {ran_at:?} ms on node {node}'s clock, from its last answer at \
+                     {heard_at} ms, sent {} ms after the take on the run's clock",
+                    sent_at.saturating_sub(taken_at)
+                )
+            })
+        })
+        .or_else(|| {
             let early = came.runs.iter().any(|(_, ms, _)| *ms <= cut_at.saturating_add(window));
             (clock == Clock::SteppedBack && early).then(|| {
                 format!(
@@ -307,9 +378,24 @@ fn placed(run: &mut Run, (place, at): (Place, usize), clock: Clock) -> Result<Re
                 )
             })
         });
-    if came.permitted() {
+    // After the pause, the stop decided under the give is what decision 200 allows: no break of this schedule's own,
+    // and the suite's invariants judge it as ever.
+    if came.permitted() && clock != Clock::AfterAPause {
         if let Some(why) = not_placed {
             return Ok(Err(format!("the second stop was decided permitted, and {why}")));
+        }
+        if clock == Clock::AtTheEdge {
+            return Err(failed(
+                run,
+                format!(
+                    "node {node} decided person {person}'s stop of {race} under key {race_key} permitted ({}), its run \
+                     begun at {edge} ms on node {node}'s monotonic clock, {} ms after {heard_at} ms, when its life last \
+                     heard an answer of the app's control actor: past the window of GRANTS_ASK_AGAIN ({window} ms) on \
+                     its own clock (decision 200, DST-FINDINGS 209)",
+                    came.said(),
+                    edge.saturating_sub(heard_at)
+                ),
+            ));
         }
         if let Some(by) = stepped_back {
             return Err(failed(
@@ -704,6 +790,23 @@ fn holder(run: &Run, actor: &str) -> Option<u64> {
             .any(|held| held == actor)
     });
     serving.or_else(|| run.sim.world().owner(actor).and_then(|(node, _)| node))
+}
+
+/// The last answer of this control actor, by its runtime name, this node's life heard, when on its monotonic clock
+/// (`World::grants_heard`).
+fn last_heard(run: &Run, node: u64, control: &str) -> Option<u64> {
+    let world = run.sim.world();
+    let life = world.nodes().into_iter().find(|view| view.id() == node)?.boots();
+    let grants = |reply: &[u8]| matches!(ControlReply::from_bytes(reply), Ok(ControlReply::Grants { .. }));
+    let heard = world.grants_heard().iter().filter(|one| one.node == node && one.life == life);
+    let answers = heard.filter(|one| one.control == control && one.reply.as_deref().is_some_and(grants));
+    answers.map(|one| one.mono_ms).last()
+}
+
+/// This node's monotonic clock now.
+fn mono_of(run: &Run, node: u64) -> Option<u64> {
+    let world = run.sim.world();
+    world.nodes().into_iter().find(|view| view.id() == node)?.mono_ms()
 }
 
 /// This long passes on the run's clock, the seed's schedule and faults running as ever, with every node's timers.
