@@ -874,15 +874,12 @@ fn taken_over_then_fired(
         }
         run.steps(1)?;
     }
-    let unjudged = |run: &Run, said: String| {
-        let said = format!(
-            "the takeover was placed, and {said}: the fire on the inherited rows didn't come, so nothing tested"
-        );
-        Missed::Unjudged(failed(run, seed, said))
+    let no_fire = |said: String| {
+        format!("the takeover was placed, and {said}, so the fire on the inherited rows didn't come")
     };
     if run.sim.world().wall_ms() < past {
         let said = format!("the run's clock was not past {past} after {DRIVE_STEPS} of the seed's steps");
-        return Err(unjudged(run, said));
+        return Err(unjudged(run, seed, no_fire(said)));
     }
     let lapsing = Name::parse(LAPSING).map_err(|why| failed(run, seed, format!("{LAPSING}: {why:?}")))?;
     let logs = logs_of(run, seed, actor)?;
@@ -896,7 +893,7 @@ fn taken_over_then_fired(
             "no node's log of {wait} holds a fire of the arming its open made at {armed_at} past its last poke before \
              the takeover, at {last}, once the clock is past {past}"
         );
-        return Err(unjudged(run, said));
+        return Err(unjudged(run, seed, no_fire(said)));
     }
     Ok(())
 }
