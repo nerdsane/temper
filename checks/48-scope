@@ -526,8 +526,25 @@ const CLAIM_ASK_FNS: [(&str, &str, &str); 5] = [
             "& asking . actor , & asking . body , reply , asking . asks_whose_issuer ( ) ) ; } asked }",
         ),
     ),
-    (SERVE_FILE, "ShellsNode for Shell", "fn kept pending"),
-    (SERVE_FILE, "ShellsNode for Shell", "fn heard_reply pending"),
+    (
+        SERVE_FILE,
+        "ShellsNode for Shell",
+        concat!(
+            "fn kept ( & self , actor : & str , body : & [ u8 ] , claim : bool ) - > Option < Vec < u8 > > { ",
+            "let claims = self . claims . lock ( ) . ok ( ) ? ; let fresh = | heard_ms | ",
+            "heard_within_the_window ( heard_ms , temper_host :: mono_ms ( ) ) ; claims . reply_to ( actor , ",
+            "body , claim , fresh ) }",
+        ),
+    ),
+    (
+        SERVE_FILE,
+        "ShellsNode for Shell",
+        concat!(
+            "fn heard_reply ( & self , actor : & str , body : & [ u8 ] , reply : & [ u8 ] , claim : bool ) { ",
+            "if let Ok ( mut claims ) = self . claims . lock ( ) { claims . heard ( actor , body , reply , ",
+            "claim , temper_host :: mono_ms ( ) ) ; } }",
+        ),
+    ),
 ];
 /// The crates whose code may call a shell's `kept` or `heard_reply`: each is called once in them, in `asked_or_kept`.
 const CLAIM_ASK_CALLERS: [&str; 2] = ["temper-api", "temper-serve"];
