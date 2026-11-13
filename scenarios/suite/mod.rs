@@ -15,6 +15,7 @@ mod inv_grants;
 mod inv_grants_told;
 mod inv_holder;
 mod inv_keys;
+mod inv_log_position;
 mod inv_modules;
 mod inv_no_gap;
 mod inv_no_panic;
