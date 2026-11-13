@@ -76,7 +76,10 @@ impl Invariant for StatusTimersFollowTheirStatus {
             return vec![];
         };
         vec![
-            ("commits as to a timer on their record's status", len_of(&judged.commits)),
+            (
+                "commits as to a timer on their record's status",
+                len_of(&judged.commits),
+            ),
             ("fires of such a timer", len_of(&judged.fires_judged)),
         ]
     }

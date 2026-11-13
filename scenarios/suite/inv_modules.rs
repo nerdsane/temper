@@ -82,10 +82,7 @@ impl Invariant for DoorCallsJournaledOnce {
 impl DoorCallsJournaledOnce {
     /// One look: each log that reads now, and each kept from an earlier look, judged.
     fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
-        let mut calls = self
-            .calls
-            .try_borrow_mut()
-            .map_err(|_| broken(self.name(), in_use()))?;
+        let mut calls = self.calls.try_borrow_mut().map_err(|_| broken(self.name(), in_use()))?;
         for Log { node, actor, commits } in served(seen, &self.unread).map_err(|what| broken(self.name(), what))? {
             door_calls_once(&commits, |key, place| {
                 calls.insert((actor.clone(), key.to_owned(), place));
@@ -121,10 +118,7 @@ impl Invariant for EachCallEndsOnce {
 impl EachCallEndsOnce {
     /// One look: each log that reads now, and each kept from an earlier look, judged.
     fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
-        let mut ends = self
-            .ends
-            .try_borrow_mut()
-            .map_err(|_| broken(self.name(), in_use()))?;
+        let mut ends = self.ends.try_borrow_mut().map_err(|_| broken(self.name(), in_use()))?;
         for Log { node, actor, commits } in served(seen, &self.unread).map_err(|what| broken(self.name(), what))? {
             calls_end_once(&commits, |key| {
                 ends.insert((actor.clone(), key.to_owned()));

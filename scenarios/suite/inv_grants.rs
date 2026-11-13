@@ -307,7 +307,10 @@ impl GrantsReachInTime {
                         &mut watched.judged.refused
                     };
                     *count = count.saturating_add(1);
-                    if seen.app_served(&decided.actor).is_some_and(|app| reads_grants(&app.policy)) {
+                    if seen
+                        .app_served(&decided.actor)
+                        .is_some_and(|app| reads_grants(&app.policy))
+                    {
                         watched.judged.under_grants = watched.judged.under_grants.saturating_add(1);
                     }
                 }
