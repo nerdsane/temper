@@ -1117,6 +1117,11 @@ impl NodeView<'_> {
     pub fn boots(&self) -> u64 {
         self.cluster.boots(self.id)
     }
+    /// This node's own monotonic clock, as what runs on it reads it: `None` for a node that never booted.
+    #[must_use]
+    pub fn mono_ms(&self) -> Option<u64> {
+        self.cluster.now_on(self.id).map(|now| now.mono_ms)
+    }
     /// This node takes new work, as a caller can tell from its answers: it is not shutting down.
     #[must_use]
     pub fn admitting(&self) -> bool {
