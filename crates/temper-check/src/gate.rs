@@ -263,11 +263,7 @@ fn judge_loaded(
     if let Some(raises) = a_move_that_raises(app) {
         return Judged::stopped_at(RULE_VERDICTS, format!("{RULE_VERDICTS}: the raising proof: {raises:?}"));
     }
-    let judged = if app.rules.is_empty() {
-        Judged::past_the_rules(Vec::new(), Vec::new())
-    } else {
-        rule_step(app)
-    };
+    let judged = rule_step(app);
     if judged.refused_at.is_some() {
         return judged;
     }
@@ -962,13 +958,7 @@ pub fn judge_with_modules(
                 }
             };
             let parent = replaced.as_ref().map(|(app, hash)| Parent { app, hash });
-            let mut judged = judge_loaded((&admitted.ir, parent.as_ref()), &sources, rule_step, (steps, last_step));
-            // The rules' step searches the sends beside its rules, so an app with none has had no search of its sends.
-            let app = &admitted.ir;
-            let sends = app.actions.iter().any(|action| !actions_it_sends_to(action).is_empty());
-            if app.rules.is_empty() && sends && !judged.steps_not_run.iter().any(|step| step == RULE_VERDICTS) {
-                judged.steps_not_run.insert(0, SENDS_NOT_SEARCHED.to_string());
-            }
+            let judged = judge_loaded((&admitted.ir, parent.as_ref()), &sources, rule_step, (steps, last_step));
             Judged {
                 admitted: Some(admitted),
                 ..judged
@@ -990,13 +980,29 @@ pub fn judge(
     judge_with_modules(bundle, rule_step, steps, last_step)
 }
 
+/// The rules' step with no solver and no explorer named: an app with a rule stops there, and one with none goes past it.
+fn without_tools(app: &App) -> Judged {
+    if app.rules.is_empty() {
+        return Judged::past_the_rules(Vec::new(), Vec::new());
+    }
+    Judged::stopped_at(RULE_VERDICTS, NO_SOLVER.to_string())
+}
+
+/// What a verdict with no explorer named says of an app with no rule whose moves send: the rules' step searches the
+/// sends beside its rules, and here nothing searched them.
+fn unsearched(mut judged: Judged) -> Judged {
+    let unruled =
+        |app: &App| app.rules.is_empty() && app.actions.iter().any(|one| !actions_it_sends_to(one).is_empty());
+    let unsearched = judged.admitted.as_ref().is_some_and(|admitted| unruled(&admitted.ir));
+    if unsearched && !judged.steps_not_run.iter().any(|step| step == RULE_VERDICTS) {
+        judged.steps_not_run.insert(0, SENDS_NOT_SEARCHED.to_string());
+    }
+    judged
+}
+
 pub fn verdict_on(bundle: &[u8], pinned_tools: Vec<PinnedTool>) -> VerdictRecord {
-    let judged = judge(
-        bundle,
-        |_| Judged::stopped_at(RULE_VERDICTS, NO_SOLVER.to_string()),
-        |_, _| LastStep::default(),
-    );
-    verdict_record_of(bundle, judged, pinned_tools)
+    let judged = judge(bundle, without_tools, |_, _| LastStep::default());
+    verdict_record_of(bundle, unsearched(judged), pinned_tools)
 }
 
 pub fn verdict_record_of(bundle: &[u8], judged: Judged, pinned_tools: Vec<PinnedTool>) -> VerdictRecord {
@@ -1128,11 +1134,6 @@ pub struct ModuleSteps<'a> {
 }
 
 pub fn verdict_with_modules(bundle: &[u8], pinned_tools: Vec<PinnedTool>, steps: ModuleSteps<'_>) -> VerdictRecord {
-    let judged = judge_with_modules(
-        bundle,
-        |_| Judged::stopped_at(RULE_VERDICTS, NO_SOLVER.to_string()),
-        steps,
-        |_, _| LastStep::default(),
-    );
-    verdict_record_of(bundle, judged, pinned_tools)
+    let judged = judge_with_modules(bundle, without_tools, steps, |_, _| LastStep::default());
+    verdict_record_of(bundle, unsearched(judged), pinned_tools)
 }

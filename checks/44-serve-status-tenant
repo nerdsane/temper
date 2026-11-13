@@ -7,8 +7,10 @@
 # read by the app's policy door (ControlRequest::MayRead), so no kernel rule says who reads a status.
 # The bucket is docker's SeaweedFS, pinned by its digest, so a machine this runs on needs docker and that image or a way
 # to pull it. Exit 1 means a promise is broken, and exit 2 means this could not run.
+# It is a script, not agents using a live v2 as users, which is what SPEC's route for S-CLUSTER-07, qa, is, so it
+# can't meet that row.
 # covers = ["S-CLUSTER-07"]
-# route = "qa"
+# route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
 # reads = ["crate:temper-serve", "crate:temper-admission", "crate:temper-sim", "tools/first-run", "docs/first-run", "version:python3", ".cargo", "outside:/home/user/opt/solvers", "scenarios/suite/seeds/table_workload.rs", "scenarios/suite/seeds/watching.rs"]
 set -uo pipefail
