@@ -24,7 +24,7 @@ Even a covered row counts in `temper-v2 status` only while the storm passes its 
 | not covered yet: named by no scenario, old or new | 31 |
 | **all `dst` promises** | **71** |
 
-Of the 66 not covered yet, 3 carry a suite claim that no plant of their own defect has earned (S-LOG-02, S-AUTH-07, S-EVOLVE-03). Another 7 are judged in suite code that claims nothing (S-COMMIT-03, S-LOG-02, S-TENANT-07, S-POLICY-01, S-POLICY-04, S-MODULE-11, S-DOOR-02; S-LOG-02 is in both).
+Of the 66 not covered yet, 3 carry a suite claim that no plant of their own defect has earned (S-LOG-02, S-AUTH-07, S-EVOLVE-03). Another 10 are judged in suite code that claims nothing (S-COMMIT-03, S-LOG-02, S-TENANT-07, S-AUTH-01, S-AUTH-02, S-AUTH-08, S-POLICY-01, S-POLICY-04, S-MODULE-11, S-DOOR-02; S-LOG-02 is in both).
 
 ## Covered
 
@@ -63,16 +63,16 @@ Each of these had at least one covers line in a scenario that decision 204 (a) r
 | S-WORK-15 | Follow-on work runs from the log, never from the request | nothing | 4 | 0 |
 | S-CLUSTER-02 | One start path that adds no move | nothing | 14 | 1 |
 | S-CLUSTER-03 | Ready means recovered, per actor | no claim. `a_later_answer_sees_a_receipt` and `quiet.rs` name it | 9 | 0 |
-| S-TENANT-04 | Reaching a limit is a typed, visible refusal | nothing | 3 | 0 |
-| S-TENANT-05 | Failure stays in its actor or app | nothing | 9 | 0 |
-| S-TENANT-09 | Tenant and app ids are opaque, and a deleted one is gone for good | no claim. `no_tenant_crossed` may judge it | 10 | 0 |
-| S-AUTH-01 | Every move records who, for whom and why | nothing | 6 | 0 |
-| S-AUTH-02 | Callers are verified against tenant-bound issuers | nothing | 15 | 1 |
-| S-AUTH-03 | Platform names stay out of tenant reach | nothing | 3 | 0 |
+| S-TENANT-04 | Reaching a limit is a typed, visible refusal | nothing. No declared limit is driven to its edge | 3 | 0 |
+| S-TENANT-05 | Failure stays in its actor or app | nothing. The storm draws no corrupt record (`DiskCorrupted` is off in it) and installs no malformed bundle | 9 | 0 |
+| S-TENANT-09 | Tenant and app ids are opaque, and a deleted one is gone for good | no claim. `no_tenant_crossed` may judge it. The storm deletes and renames no tenant or app, and only person 0 makes apps, so neither SPEC's defect nor a variant is reached. A judge of a delete must allow decision 200's 10 s window and no more | 10 | 0 |
+| S-AUTH-01 | Every move records who, for whom and why | no claim yet. `a_move_records_its_caller` (`inv_who.rs`) judges it in its code: each commit's and each shell's move ask's principal, acting_for and cause against whom its try verified, or an answer its node kept within decision 200's window; what `/api/authorize` told a person; follow-ons against their cause. The storm's callers across (`callers_across.rs`) send SPEC's `X-Acting-For` header, and the independent plant writer's plant of that defect waits for them to land. No storm app has a field named `acting_for`, so that variant is not reached | 6 | 0 |
+| S-AUTH-02 | Callers are verified against tenant-bound issuers | no claim yet. `a_caller_acts_in_its_issuers_tenant` (`inv_acts_in.rs`) judges it in its code: a tenant's caller's try asks nothing of another tenant, reads its own pair's binding only where the cluster log's claim names it, is not done when it names another tenant, and a pair is bound in one tenant. The callers across send another tenant's person, an `X-Tenant-Id` naming another tenant, and a second tenant's binding of one pair; plants of those defects wait. Not drawn: two tenants binding one pair at once, a binding not marked as signing people in, and an agent of a binding not marked as managing apps calling delete-app | 15 | 1 |
+| S-AUTH-03 | Platform names stay out of tenant reach | nothing. The storm admits only its own apps' bundles, none naming a platform hook or a reserved route | 3 | 0 |
 | S-AUTH-05 | The policy request is a typed record the kernel builds | no claim. `policy_holds` may judge it. `an-app-is-asked-of-the-door-as-a-person` was caught 124/200, but it isn't the row's own defect. The own-defect plant `a-records-fields-go-into-the-context` is written and not run: the storm doesn't install the ledger yet | 11 | 1 |
-| S-AUTH-07 | Follow-ons act for their cause, or as the app | `policy_holds` (`inv_policy.rs`) claims it, but the claim isn't earned. The plant on main, `a-message-is-asked-of-the-door-as-the-platform`, broke first on 152 of 200 at 2b469f000, but it isn't the row's defect. The own defect, a recovered timer re-armed as the platform, is written as `a-timer-re-armed-as-the-platform` on an unlanded branch, and not run | 2 | 0 |
-| S-AUTH-08 | Caller kinds are closed and visible to policy | nothing. The storm sends no agent | 12 | 0 |
-| S-AUTH-11 | Engine errors never permit | nothing | 13 | 0 |
+| S-AUTH-07 | Follow-ons act for their cause, or as the app | `policy_holds` (`inv_policy.rs`) claims it, but the claim isn't earned. The plant on main, `a-message-is-asked-of-the-door-as-the-platform`, broke first on 152 of 200 at 2b469f000, but it isn't the row's defect. The own defect, a recovered timer re-armed as the platform, is written as `a-timer-re-armed-as-the-platform` on an unlanded branch, and not run. `a_move_records_its_caller` judges every follow-on's identity against its cause, with no claim. The defect needs a timer that fires after a restart, which no recorded storm seed reaches | 2 | 0 |
+| S-AUTH-08 | Caller kinds are closed and visible to policy | no claim yet. `a_move_records_its_caller` judges it in its code: a request's principal is a kind a credential gives, and no credential of an issuer other than the platform's asks as the platform. The storm sends agents acting for its people, and the callers across send a person whose subject starts `service:`; that plant waits | 12 | 0 |
+| S-AUTH-11 | Engine errors never permit | nothing. No over-deep request that a permit would allow, and no policy whose evaluation runs out of budget | 13 | 0 |
 | S-POLICY-01 | One default-deny policy set per app, inside its bundle, replaced whole | no claim. `door_holds` and `policy_holds` judge the bundle a commit names. The own defect can't be reached while production refuses a second version | 11 | 0 |
 | S-POLICY-04 | Authority changes only by journaled moves and is read from the log | no claim. `grants_reach_in_time` judges it in its code. `a-grant-change-never-reaches-a-running-door` was missed: no grant changes a decision until the ledger's roles join | 3 | 0 |
 | S-POLICY-09 | Who may change an app is policy | nothing. `policy_holds` doesn't judge the control actor. `the-platforms-key-write-skips-the-apps-decision` was caught by `values_sealed_at_their_version`, and is held, since nothing claims this row | 2 | 0 |
@@ -96,11 +96,11 @@ No covers line named these, in the retired scenarios or in the suite.
 | S-WORK-16 | Follow-on chains end between outside calls | nothing |
 | S-WORK-17 | Stuck work can be retried, cancelled or failed by a logged move | nothing |
 | S-CLUSTER-01 | Plain nodes form a working cluster on their own | nothing claimed. `one_holder_at_a_position` names other rows |
-| S-TENANT-02 | Names belong to their app | nothing |
-| S-TENANT-03 | Per-app budgets under operator ceilings | nothing |
-| S-TENANT-06 | Parsers are bounded and fail closed | nothing |
-| S-TENANT-07 | Tenants never see or change each other | no claim. `no_tenant_crossed` judges it in its code, with `covers()` empty. `a-request-naming-another-tenant-is-let-in` and `an-apps-first-answer-claims-its-tenants-other-apps` were missed, since the storm's requests don't pass the caller door. SPEC's own defect, judged by one seed run twice with only one tenant's inputs changed, can't be reached |
-| S-TENANT-11 | Work is bounded by its owner and by progress | nothing |
+| S-TENANT-02 | Names belong to their app | nothing. The storm's six apps declare six different type names, so SPEC's defect (a registry keyed by tenant and bare type name) changes nothing it can see. It needs a second app in one tenant that declares a type another of its apps declares |
+| S-TENANT-03 | Per-app budgets under operator ceilings | nothing. No storm draw sets or reaches a per-app budget, and admission sees only the storm's own bundles |
+| S-TENANT-06 | Parsers are bounded and fail closed | nothing. No seeded deep input through install, query, request or webhook |
+| S-TENANT-07 | Tenants never see or change each other | no claim. `no_tenant_crossed` judges it in its code, with `covers()` empty. `a-request-naming-another-tenant-is-let-in` and `an-apps-first-answer-claims-its-tenants-other-apps` were missed, since the storm's requests don't pass the caller door. `a_caller_acts_in_its_issuers_tenant` judges a request's asks staying in its issuer's tenant, with no claim, and the callers across now send requests across tenants. SPEC's own defect, judged by one seed run twice with only one tenant's inputs changed, can't be reached: no suite scenario compares two runs, and how one would waits for Sesh (SPEC section 18) |
+| S-TENANT-11 | Work is bounded by its owner and by progress | nothing. No restore over a slowed or stalled network is driven |
 | S-POLICY-05 | An approval comes from a person or the app's approver, bound to what it allows | nothing |
 | S-POLICY-10 | The app's approver answers approvals, and never sets itself | nothing. The grant step gives and takes approvers, and `grants_held_as_told` claims nothing |
 | S-POLICY-11 | Anyone with the link is a grant | nothing |
