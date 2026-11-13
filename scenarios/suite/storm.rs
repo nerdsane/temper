@@ -270,6 +270,14 @@ pub struct Judge {
     sent_from: BTreeMap<u64, u64>,
     /// When on its asking node's monotonic clock each end in `ends` came, by the ask's id, for the front.
     ends_heard_at: BTreeMap<u64, u64>,
+    /// Which ask each call the front sent is, by the call's id (`sent_as`), held against how `heard` paired its end.
+    calls: BTreeMap<u64, u64>,
+    /// The ask being sent now, until its call's id comes back.
+    sending_now: Option<u64>,
+    /// Each end `heard` paired while its ask was being sent, by its call's id, with the ask it paired it with.
+    unsure: Vec<(u64, u64)>,
+    /// An end `heard` paired with an ask other than its call's, found once that call's id came back.
+    mispaired: Option<String>,
     /// Each actor a caller has asked of.
     pub actors: Vec<String>,
     /// Each app the storm loaded, by the hash of the bundle it is served under.
@@ -307,7 +315,21 @@ impl Judge {
     pub fn sending(&mut self, mut heard: Heard, from: u64) {
         heard.sent_at = self.a_moment();
         self.sent_from.insert(heard.id, from);
+        self.sending_now = Some(heard.id);
         self.asking.push(heard);
+    }
+
+    /// The ask being sent went as this call: each end paired before its id came back is held against it.
+    pub fn sent_as(&mut self, call: u64) {
+        if let Some(id) = self.sending_now.take() {
+            self.calls.insert(call, id);
+        }
+        for (one, paired) in std::mem::take(&mut self.unsure) {
+            let asked = self.calls.get(&one).copied();
+            if asked != Some(paired) && self.mispaired.is_none() {
+                self.mispaired = Some(mispaired(one, paired, asked));
+            }
+        }
     }
 
     /// Whether this ask is still going on, its end not heard.
@@ -366,7 +388,21 @@ impl Scenario for Judge {
         if let Some(watch) = self.watch.as_mut() {
             watch.heard(event, world.transition());
         }
-        let (Event::Answered { node, actor, body, .. } | Event::NotAnswered { node, actor, body, .. }) = event else {
+        let (Event::Answered {
+            node,
+            call,
+            actor,
+            body,
+            ..
+        }
+        | Event::NotAnswered {
+            node,
+            call,
+            actor,
+            body,
+            ..
+        }) = event
+        else {
             return Ok(());
         };
         let alike = |heard: &&Heard| heard.actor == *actor && heard.body == *body;
@@ -380,6 +416,13 @@ impl Scenario for Judge {
                 None => return Ok(()),
             },
         };
+        // The pairing above, held against the call each ask went as.
+        match (self.calls.get(call).copied(), self.sending_now) {
+            (Some(asked), _) if asked == id => {}
+            (Some(asked), _) => return Err(mispaired(*call, id, Some(asked))),
+            (None, Some(_)) => self.unsure.push((*call, id)),
+            (None, None) => return Err(mispaired(*call, id, None)),
+        }
         self.ends.retain(|(one, ..)| *one != id);
         let at = self.a_moment();
         self.ends.push((id, event.clone(), at));
@@ -398,6 +441,9 @@ impl Scenario for Judge {
     }
 
     fn across_nodes(&mut self, world: &World<'_>) -> Result<(), String> {
+        if let Some(why) = self.mispaired.take() {
+            return Err(why);
+        }
         if let Some(watch) = self.watch.as_mut() {
             watch.look(world, &self.asking);
         }
@@ -414,6 +460,19 @@ impl Scenario for Judge {
                 .map_err(|broken| format!("{} ({covers}) broke: {}", broken.invariant, broken.what))?;
         }
         Ok(())
+    }
+}
+
+/// That the client paired the end of this call with that ask, by its actor and bytes, where the call was another ask's,
+/// or no ask's of the front's.
+fn mispaired(call: u64, paired: u64, asked: Option<u64>) -> String {
+    match asked {
+        Some(asked) => format!(
+            "the client paired the end of call {call}, which ask {asked} went as, with ask {paired}, by its actor and bytes"
+        ),
+        None => format!(
+            "the client paired the end of call {call}, which no ask of the front's went as, with ask {paired}, by its actor and bytes"
+        ),
     }
 }
 
@@ -796,6 +855,10 @@ impl Run {
             moments: 0,
             sent_from: BTreeMap::new(),
             ends_heard_at: BTreeMap::new(),
+            calls: BTreeMap::new(),
+            sending_now: None,
+            unsure: vec![],
+            mispaired: None,
             actors: vec![],
             apps: [&counter, &relay, &pager, &waits, &keyed, &teller]
                 .into_iter()
