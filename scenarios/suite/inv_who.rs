@@ -613,8 +613,9 @@ impl WhoSoFar {
             .map_or(&[][..], Vec::as_slice);
         let (mut ended_at, mut kept) = (0_u64, None);
         for answer in answers {
-            let (LogAnswer::Found { taken_at, .. } | LogAnswer::Refused { taken_at, .. } | LogAnswer::Ended { taken_at, .. }) =
-                answer;
+            let (LogAnswer::Found { taken_at, .. }
+            | LogAnswer::Refused { taken_at, .. }
+            | LogAnswer::Ended { taken_at, .. }) = answer;
             if *taken_at > decided_at {
                 break;
             }
