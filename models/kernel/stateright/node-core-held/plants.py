@@ -1,5 +1,5 @@
 #!/usr/bin/env -S python3 -I
-"""The second plant round's plants on ../node-core (../plant-round-2/plants/node-core.py), each aimed at this model, run by the
+"""The second plant round's plants on node-core (../plant-round-2/plants/node-core.py), each aimed at this model, run by the
 round's own harness (../plant-round-2/plants.py): each plant is the same exact edit to a scratch copy of
 models/kernel/stateright, so no model's folder changes, and each property that fails is searched again for its shortest run.
 RESULTS.md says what each found. On a workspace, never on the laptop:
@@ -10,7 +10,7 @@ RESULTS.md says what each found. On a workspace, never on the laptop:
 PLANT_HARNESS names another copy of the harness.
 
 Every plant's text is the round's: this model adds a property and changes no step, so each edit lands where it did on
-../node-core. The round's `+probe` rows and `probe-holds` are not here: the probe is this model's
+node-core. The round's `+probe` rows and `probe-holds` are not here: the probe is this model's
 an_arming_leaves_the_bucket_only_with_its_firing now, so the plain plant reads it, and `control` is the round's `probe-holds`.
 """
 import importlib.util
@@ -40,7 +40,7 @@ FIRE_AT_START = (M, """                        if !y.local.armed || y.running ==
 ANY_COMMIT_CONSUMES = (M, 'let consumes = kind == Kind::Fire && self.has("a_firing_consumes_its_arming_in_its_commit");',
                        'let consumes = self.has("a_firing_consumes_its_arming_in_its_commit");')
 
-# The round's plants on ../node-core, in its order.
+# The round's plants on node-core, in its order.
 PLANTS = [
 
     Plant("control", f"check --size=default {T4}", [], "no plant"),

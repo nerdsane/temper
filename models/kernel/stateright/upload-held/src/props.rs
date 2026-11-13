@@ -85,7 +85,7 @@ fn unnamed_bytes_do_not_stay_for_good(m: &Upload, s: &State) -> bool {
     !m.at_rest(s) || !a_sweep_is_due || m.pauses(s) || s.unnamed.iter().all(|one| s.now < one.uploaded + m.size.window)
 }
 
-/// F-1, now that a sweep is chosen: no sweep takes the last copy of bytes a committed move names. `../upload` pins this failing
+/// F-1, now that a sweep is chosen: no sweep takes the last copy of bytes a committed move names. `upload` pins this failing
 /// as `x_a_committed_uploads_bytes_are_never_swept`, which read every loss; this reads the sweep's alone (U-2).
 fn a_committed_uploads_bytes_are_never_swept(_: &Upload, s: &State) -> bool {
     !s.swept_committed

@@ -3,8 +3,9 @@
 # it extends, in the one transaction that appends it, and reads and writes that actor alone.
 #
 # The proof, for any size: Verus with no trust escape on the proof over the host's facts, as it stands in
-# models/kernel/verus/, and what S-LOG-01 asks of it, stated at the end of this file where no plant can touch
-# it. S-1(a) is the proof's invariant: a commit is valid on the fold of exactly the commits before it.
+# models/kernel/verus/on-host/ (the host that fences at the reply, with restores read from the host's files), and what
+# S-LOG-01 asks of it, stated at the end of this file where no plant can touch it. S-1(a) is the proof's invariant: a
+# commit is valid on the fold of exactly the commits before it.
 #
 # The program, since a proof of the design says nothing of the code: SPEC has S-LOG-01's defect planted in
 # production caught by a scenario naming this ID. every_move_is_checked_at_the_position_it_fills runs the one
@@ -18,13 +19,13 @@
 # covers = ["S-LOG-01"]
 # route = "proven"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["models/kernel/verus", "scenarios", "crate:temper-scenarios", "version:verus", "checks/admission-binary/app.qnt"]
+# reads = ["models/kernel/verus/on-host", "scenarios", "crate:temper-scenarios", "version:verus", "checks/admission-binary/app.qnt"]
 set -uo pipefail
 
 root="$(git rev-parse --show-toplevel)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-cat "$root/models/kernel/verus/kernel_on_host_proof.rs" >"$work/proof.rs" || exit 2
+cat "$root/models/kernel/verus/on-host/kernel_on_host_proof.rs" >"$work/proof.rs" || exit 2
 sed -e '1,/^# ---- what S-LOG-01 asks of the proof ----$/d' "$0" >>"$work/proof.rs" || exit 2
 
 # The proof changes only with the protocol, so what passed is kept under the hash of what Verus reads, as in

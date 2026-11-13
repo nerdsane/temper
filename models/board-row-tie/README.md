@@ -1,6 +1,6 @@
 # What ties the board model's node to the real pointers turn
 
-`src/main.rs` compiles the board model's own `model.rs` and `props.rs` with `temper-kernel` and `temper-host`, takes seeded walks of the whole model, and asks each step of the real code too: a node's steps of `Pointers::turn` in `temper_host::pointers`, a handler's start of `ServedMachine::can_serve`, and the control actor's steps of the real control actor, as `models/board-tie` does. No node is in memory. The node's board is rows in memory, keyed by `board_key` as the host keys them, and what `NodeFacts` says is the model's own state: what is open is the model's open handlers, by id, and how an actor stands is what the model's claims and snapshots say. Whatever drives the node is the walk, and it keeps a driver's one contract, that a turn's work is done before the next turn.
+`src/main.rs` compiles the board model's own `model.rs` and `props.rs`, from `kernel/stateright/board-held` (the copy that keeps a restore's window per life, so it holds at two restarts; the first `board`, retired on 13 November under decision 204 (b), failed two properties there with no plant), with `temper-kernel` and `temper-host`, takes seeded walks of the whole model, and asks each step of the code too: a node's steps of `Pointers::turn` in `temper_host::pointers`, a handler's start of `ServedMachine::can_serve`, and the control actor's steps of the kernel's control actor, as `models/board-tie` does. No node is in memory. The node's board is rows in memory, keyed by `board_key` as the host keys them, and what `NodeFacts` says is the model's own state: what is open is the model's open handlers, by id, and how an actor stands is what the model's claims and snapshots say. Whatever drives the node is the walk, and it keeps a driver's one contract, that a turn's work is done before the next turn.
 
 At each step the two must agree on:
 
@@ -27,7 +27,7 @@ It holds eight of the model's rules, the row in `checks/models-of-the-rest/walks
 | `a_position_heard_while_asking_stays_wanted` | `heard`'s `on.wants <= wanted` | `two-asks` seed 11: the code asks again for what it heard while asking, and the model's node wouldn't |
 | `each_ask_remembers_what_it_is_from_before` | the same, with `Asked::Pointer`'s `wanted` | `two-asks` seed 81: the same |
 
-The walks take 300 seeds at each of `default`, `restart`, `two-asks` and `restart` with two actors, 100 steps each. Half hold a restart until a deploy has landed, so a later life has one to answer while an older life names what it held. They fail as saying too little under 100 swaps, 30 drains, 15 handlers between a turn and its row, 100 barrier passes, 30 answers, 100 waiting starts or 10 loads for an older life. What one run reached is in the board model's `RESULTS.md`.
+The walks take 300 seeds at each of `default`, `restart`, `two-asks` and `restart` with two actors, 100 steps each. Half hold a restart until a deploy has landed, so a later life has one to answer while an older life names what it held. They fail as saying too little under 100 swaps, 30 drains, 15 handlers between a turn and its row, 100 barrier passes, 30 answers, 100 waiting starts or 10 loads for an older life. What one run reached, when the walk compiled the first `board`, was in that model's `RESULTS.md`, which went with it on 13 November (decision 204 (b)); it stands in git at main 12d937200. The walks restart at most once, so the queue of late writes this keeps never holds two.
 
 ## What it doesn't reach
 
@@ -42,7 +42,7 @@ The walks take 300 seeds at each of `default`, `restart`, `two-asks` and `restar
 - **F-3.** The code settles an older life only when someone asks for an answer, in every life, and looks again only when asked again. An actor this life has claimed whose first snapshot is on its way counts as unsettled. The model's first life is settled from its start, a later one settles with no second ask, and it waits only for actors an older life names. So the code's barrier can pass later than the model's, never sooner. Where the model's node would give the answer and the code's older life isn't settled, the walk counts it and doesn't take the model's step. A second ask the model folds into the first still goes to the code.
 - **F-4.** The code's control actor tells its node the head on every request it answers, while the node hasn't adopted it. The model's node hears only a deploy, an ask for an answer and a waiting start. So the code's node can read its pointer sooner than the model's. The walk puts on the board only what the model's step tells, and counts the code's tells ahead of what the model's node knows.
 
-Neither breaks what the model holds: each is the code waiting longer or reading sooner. `RESULTS.md` of the board model has them.
+Neither breaks what the model holds: each is the code waiting longer or reading sooner. `docs/MODELS.md` has them.
 
 ## Tried from the code
 

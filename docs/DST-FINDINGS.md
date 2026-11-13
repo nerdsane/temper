@@ -1147,6 +1147,16 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code: `Asks::of` in `crates/temper-kernel/src/asks.rs`.
 - **Fixed:** this push. A commit range asks nothing, as a read of a record and a page of its history do. Red then green: at 0dfe204f6 seeds 3 and 4 break as above; with only this line added (scratch dd3366f0f, which also prints each read's answer on stderr; run/logs/dstp-B/reads-208-fix-dd3366f0f.log), seed 4 passes (trace 67269acf387655bf), and seed 3 runs past the step it broke at to the audit's floor at transition 59015 (finding 202's class), so grants_reach_in_time's last look did not run there.
 
+## 122. A move that changed a unique key's value committed a follow-on its step never made
+
+- **Status:** open. The fix waits on a branch for room in the implementation line budget; it is not on main.
+- **Scenario:** admission's seed check (`temper-seeds`, run through `fill` and `seed_input`), which holds each commit's follow-ons to the step's own. A sample app of the same shape, an account whose email is a unique key (`checks/vacuity-and-seeds/accounts-122.qnt` on scratch branches that never land), fails seed 23 of seeds 1-30 on main's code (scratch/claims-land-122-repro at 1d6760b38): "trace 3f3e45fab7bb9444 commits 21 transition 5127: Account-account-7 on node 1, at 2: rename committed follow-ons that differ from the step's: [GiveUp { to: Id { record: Account, id: registry-Account-by_email } ...". The shape is a record whose first move leaves its key's field at its default, and a later move that gives the field a new value.
+- **Found at:** a port's run of its own seeds outside this repo. The UniKon app xecca2c5ad0b fails admission's seed check on it, so it can't be admitted.
+- **Found by:** (b) DST, through the seed check's step comparison.
+- **Wrong:** when a move changes a unique key's value, the kernel puts the message that gives the old value back to the key's registry actor among the commit's follow-ons, beside the ones the step planned. A commit's follow-ons are then no longer the step's own, so a check that holds them to the step refuses the commit (S-COMMIT-04, S-WORK-05).
+- **Where:** our code: `commit_journaling` in crates/temper-kernel/src/commit.rs pushes `give_up_message` (crates/temper-kernel/src/claims.rs) onto `stored.follow_ons`.
+- **Fix, not landed:** the give-up becomes a claim fact, `GivesUp`, in the same commit. It sits after the step's follow-ons and under its own key, and is sent again from there until applied (S-WORK-05), so the commit's follow-ons are the step's alone. It moves the log schema to its next version. On the claims tip (scratch/claims-land-122-on-claims at 536ba0583), the same sample app passes all of seeds 1-30, seed 23 among them. The fix lands from a branch of that change alone once the line budget has room.
+
 # Part 2: bugs in the DST harness itself
 
 ## 210. inv_door's door_holds judged a write under no grants when no node served its app's control log, so a write a grant let through broke it

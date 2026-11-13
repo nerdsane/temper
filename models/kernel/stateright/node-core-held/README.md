@@ -1,5 +1,7 @@
 # The node-core model, held to what its plants found
 
+> The first `node-core`, which this copy began beside, was retired on 13 November (decision 204 (b)): this copy holds all it held. Where this file names `node-core` or `../node-core`, it means that copy as it stood at main `12d937200`.
+
 `../node-core` with what the second independent plant round (`../plant-round-2/RESULTS-2.md`, its finding NC-1) found that model doesn't read. It stands beside `../node-core`, as C-11's default puts anything new: `../node-core` is as it was, and its rows in `checks/models-of-the-rest/results.txt` are unchanged. It is checked to a stated size and proves nothing for any size.
 
 What it models is `../node-core`'s: decision 125's stepping of one actor on two nodes' cores, under leases, takeover, timers and delivery, with the bucket's history of what each passing check made durable (S-LOG-06, S-COMMIT-01, S-WORK-02). That README says what each core holds, its twelve rules, what it leaves out and how the code will be tied; all of it holds here. This one says what is new.
@@ -18,7 +20,7 @@ The round's two explained plants stay explained, for the round's reasons: `renew
 
 ## Runs
 
-`RESULTS.md` has what each run found. No check runs this model yet: its rows for `checks/models-of-the-rest/results.txt` wait for Sesh's words on branch `work/models-held-c-nr-pins`. On a workspace, never on the laptop:
+`RESULTS.md` has what each run found. `checks/79-models-of-the-rest` runs this model, at the sizes its results file pins. On a workspace, never on the laptop:
 
 ```sh
 cargo run --release --offline --locked -- check --threads=4

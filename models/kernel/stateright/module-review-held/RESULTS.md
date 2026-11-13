@@ -1,5 +1,7 @@
 # Results of the module-review-held model
 
+> The first `module-review`, which this copy began beside, was retired on 13 November (decision 204 (b)): this copy holds all it held. Where this file names `module-review` or `../module-review`, it means that copy as it stood at main `12d937200`.
+
 Run on workspace `temper-v2-4`, 10 November 2026, at commit `869359a25`, whose `src/` is this folder's: each size with 4 threads, `races` and every plant on one thread, on a machine other work was sharing, so the seconds are only a guide. Every search below ran to its end. `checks/79-models-of-the-rest` pins the default size's and `new-verifier-refuses`'s words and state counts, and the race count.
 
 ## Searches
