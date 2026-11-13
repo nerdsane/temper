@@ -116,7 +116,7 @@ code=0
 said="$(cargo run -q --locked -p temper-v2 -- dst "$scenario" --seeds 16 2>&1)" || code=$?
 if [ "$code" -ne 0 ]; then
     tail -n 5 <<<"$said" | cut -c1-400
-    broke="^$scenario seed [0-9]+ trace [0-9a-f-]+ FAILED: transition [0-9]+: $invariant \(\) broke( at the run's end)?: "
+    broke="^$scenario seed [0-9]+ trace [0-9a-f-]+ FAILED: transition [0-9]+: $invariant \([^)]*\) broke( at the run's end)?: "
     grep -qE "$broke" <<<"$said" && exit 1
     echo "the program: $scenario failed on a seed by something other than $invariant, so that seed is not judged"
     exit 2

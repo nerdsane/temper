@@ -59,6 +59,13 @@ HERE = "checks/dst-guards"
 SIM = "crates/temper-sim/src"
 SUITE = "scenarios/suite"
 SCENARIO_CODE = ("scenarios", "crates/temper-scenarios/src")
+# The files a walk of the simulator and the scenarios must read, or it read nothing to judge by. A count of files said
+# that while the old scenarios stood; decision 204 (a) left the suite alone under scenarios/, so the tree as it stands
+# names its files, and BASE, from before the suite, keeps the count it always met.
+SCENARIO_FILES_NAMED = ("scenarios/suite/mod.rs", "scenarios/suite/storm.rs", "scenarios/suite/quiet.rs",
+                        "scenarios/suite/mbt.rs", "crates/temper-scenarios/src/main.rs")
+SIM_FILES_NAMED = ("crates/temper-sim/src/lib.rs",)
+FILES_AT_BASE = 100
 NOT_PRODUCTION = {"temper-sim", "temper-scenarios"}
 VENDOR = "vendor/temperd/crates"
 VENDOR_NOT_PRODUCTION = {"dst", "simdisk", "testing", "probe", "loopback", "macros"}
@@ -488,8 +495,9 @@ def copies(tree):
     """What `copies` finds: one line per copy."""
     sim_files = tree.files(SIM, ".rs") + scenario_files(tree)
     prod_files = production_files(tree)
-    if len(sim_files) < 100 or len(prod_files) < 50:
-        fail(f"read {len(sim_files)} simulator files and {len(prod_files)} production files, too few to judge by")
+    read_what_it_must(tree, sim_files, SIM_FILES_NAMED + SCENARIO_FILES_NAMED, "simulator and scenario")
+    if len(prod_files) < 50:
+        fail(f"read {len(prod_files)} production files, too few to judge by")
     found = set()
     production_crates = {n for n in tree.dirs("crates") if n not in NOT_PRODUCTION}
     production_crates |= {"temperd-" + n for n in tree.dirs(VENDOR) if n not in VENDOR_NOT_PRODUCTION}
@@ -560,12 +568,23 @@ def copies(tree):
     return found
 
 
+def read_what_it_must(tree, files, named, what):
+    """Stops unless the walk read the files it must: at BASE as many as it always held, and in the tree as it stands each
+    file `named` lists."""
+    if isinstance(tree, AtBase):
+        if len(files) < FILES_AT_BASE:
+            fail(f"read only {len(files)} {what} files at {BASE[:9]}")
+        return
+    missing = [name for name in named if name not in files]
+    if missing:
+        fail(f"read no {', '.join(missing)} among the {what} files, so it read nothing to judge by")
+
+
 def scenario_files(tree):
     files = []
     for directory in SCENARIO_CODE:
         files += tree.files(directory, ".rs")
-    if len(files) < 100:
-        fail(f"read only {len(files)} scenario files")
+    read_what_it_must(tree, files, SCENARIO_FILES_NAMED, "scenario")
     return files
 
 
