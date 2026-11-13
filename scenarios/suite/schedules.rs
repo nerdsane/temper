@@ -860,10 +860,6 @@ fn taken_over_then_fired(
     Ok(())
 }
 
-// check = "a_fire_on_the_rows_a_new_holder_inherited"
-// covers = ["S-LOG-01"]
-// route = "dst"
-
 pub fn a_fire_on_the_rows_a_new_holder_inherited(seed: u64) -> Ending {
     let mut run = match Run::start(seed) {
         Ok(run) => run,
