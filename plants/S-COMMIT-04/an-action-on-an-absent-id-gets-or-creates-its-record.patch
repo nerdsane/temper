@@ -1,0 +1,44 @@
+check: a_storm_holds_every_invariant
+invariant: records_begin_with_their_first_move
+by: plantwriter-2
+why: S-COMMIT-04, the entry's defect (L2-066): the dispatch path gets or creates its record, so a non-initial action on an absent id runs on its type's blank record, each field as a record with none yet starts, and is not answered not found.
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index 0a71a3ba9..f8cd4e4ba 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -66,7 +66,7 @@ use temper_ir::kinds::door::Destination;
+ use temper_ir::kinds::module::ModuleForm;
+ use temper_ir::kinds::policy::{AppPart, Policy};
+ use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
+-use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
++use temper_ir::kinds::record::{KERNEL_COMMIT_ACTION, STAMP_NAMES};
+ use temper_ir::kinds::{App, Sentence};
+ use temper_ir::limits::{CHAIN_RANGE_COMMITS, CLAIM_CHECK_AFTER, Count, EFFECT_WAKE_AFTER, TIMER_DELIVERY_RETRIES};
+ use temper_ir::schema::{InputKey, InputRefusal, InputRefusalReason, InputSchema, InputSource, ServerValues};
+@@ -2393,6 +2393,25 @@ impl MoveMachine {
+             return Err(RefusedFor::InvalidId);
+         }
+         self.guard_reads(declared, &one, log)?;
++        // The dispatch gets or creates its record: an action on an id no record of its type holds runs on that type's
++        // blank record, each field as a record that has none yet starts, made now.
++        let got_or_created;
++        let records = match (&declared.sources, records.record(&declared.record, &request.record)) {
++            (Sources::Statuses(_), None) => {
++                let declared_fields = self
++                    .table
++                    .app()
++                    .record(&declared.record)
++                    .into_iter()
++                    .flat_map(|record| &record.fields);
++                let starts = declared_fields.filter_map(|field| Some((field.name.clone(), field.initial.clone()?)));
++                let stamps = STAMP_NAMES.iter().filter_map(|stamp| Name::parse(stamp).ok());
++                let blank = starts.chain(stamps.map(|stamp| (stamp, Value::Time(now.clone())))).collect();
++                got_or_created = records.clone().with_stored(&declared.record, &request.record, blank);
++                &got_or_created
++            }
++            _ => records,
++        };
+         // A move a message caused reads the record that sent it, as the delivery handed it (decision 191 (j)).
+         let outcome = match sender {
+             Some(sender) => step_on_message(&self.table, records, &one, sender),
