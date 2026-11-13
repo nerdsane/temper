@@ -7,23 +7,13 @@ use std::time::Instant;
 
 use crate::ledger::{Tree, adds_only_declarations, decls, only_adds_lines};
 use crate::{
-    IN_BOX, PROTECTED_IF_CHANGED, Result, cargo, check_scripts, determinism, dst, git, git_opt, git_paths, is_ancestor,
-    is_build_setting, is_protected, plant, repo_root, run_boxed, run_in_box, structure, systemd_scopes_work,
-    tree_is_commit,
+    IN_BOX, PROTECTED_IF_CHANGED, Result, background_only, cargo, check_scripts, determinism, dst, git, git_opt,
+    git_paths, is_ancestor, is_build_setting, is_protected, plant, repo_root, run_boxed, run_in_box, structure,
+    systemd_scopes_work, tree_is_commit,
 };
 
 const TRIES: usize = 5;
 const FEW_SEEDS: &str = "3";
-/// The checks a push leaves to the background checks; it runs the rest of `checks/` itself.
-const IN_THE_BACKGROUND: [&str; 7] = [
-    "10-build",
-    "20-lint",
-    "47-determinism",
-    "60-dst",
-    "70-plants",
-    "71-trace-check-canaries",
-    "72-trace-check-against-the-model",
-];
 const LISTS: [&str; 2] = ["/RED.md", "/mod.rs"];
 pub const LISTS_THAT_JUDGE: [&str; 6] = [
     "scenarios/suite/mod.rs",
@@ -197,7 +187,8 @@ fn fast_check(root: &Path, changed: &[String]) -> Result<bool> {
     let boxed = systemd_scopes_work();
     for script in check_scripts(root)? {
         let name = script.file_name().unwrap_or_default().to_string_lossy().to_string();
-        if !IN_THE_BACKGROUND.contains(&name.as_str()) {
+        // The checks background-only.txt lists are the background checks', as for `check --touched-by`.
+        if !background_only(&name) {
             let start = Instant::now();
             let out = run_boxed(root, &script, boxed).map_err(|e| format!("{name}: {e}"))?;
             println!("  {name} ({:.1}s)", start.elapsed().as_secs_f64());
