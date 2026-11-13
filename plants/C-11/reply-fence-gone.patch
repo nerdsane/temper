@@ -1,4 +1,5 @@
 check: 76-models-on-host-every-rule
+line: on-host/log check --size=two-nodes: SC-5r is FAILS
 why: SPEC's defect of C-11: drop the ownership check from the model's reply step. The log model at two-nodes must report two holders' work visible on one actor, which SC-5r, R-1 and L-2q say.
 
 diff --git a/models/kernel/stateright/on-host/log/src/model.rs b/models/kernel/stateright/on-host/log/src/model.rs

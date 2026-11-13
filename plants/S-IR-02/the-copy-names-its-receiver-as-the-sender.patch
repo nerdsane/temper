@@ -1,4 +1,5 @@
 check: 49-quint-forms
+line: the entry's commit left Ok([Message { action: Name("noted"), to: Id { record: Name("Note"), id: OpaqueId(n1, 2) }
 why: S-IR-02: the kernel writes the receiver's own id into a message's copy as its sender, so the move that message caused answers the record it moves and not the one whose commit sent it (decision 191 (j)).
 
 diff --git a/crates/temper-kernel/src/commit/delivery.rs b/crates/temper-kernel/src/commit/delivery.rs

@@ -1,4 +1,5 @@
 check: 49-quint-sample-texts
+line: scenarios/kernel/quint-apps/texts/unread.qnt has no const, so the machine does not run what Quint reads
 why: S-IR-02: a .qnt beside the scenarios with no const, so Quint's tools read an app no machine runs.
 
 diff --git a/scenarios/kernel/quint-apps/texts/unread.qnt b/scenarios/kernel/quint-apps/texts/unread.qnt

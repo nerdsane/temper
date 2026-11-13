@@ -1,4 +1,5 @@
 check: 83-start-read-idle
+line: broken: S-CLUSTER-06, B-06: seed 11: with ten times its history a start read
 by: plantwriter
 why: S-CLUSTER-06's planted defect, inside one actor: an actor of an app that declares a timer starts by folding every commit of its log, every record it ever wrote, where a start reads only the end of its log, so with ten times the records and the same timers, intents and log tail, what a start reads grows with them. The defect's other half, a start that visits other actors' records of a timed type, is not planted: a start's transaction holds only its own actor, and the runtime's timers find due actors.
 

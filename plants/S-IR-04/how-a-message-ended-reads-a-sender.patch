@@ -1,4 +1,5 @@
 check: 49-ir-vocabulary
+line: ir-vocabulary: how a message ended, read as though a record sent it, by an action a message names too was admitted
 why: S-IR-04: the loader no longer sets aside an action that a follow-on names as a path, so how a message ended, which runs as a message that no record sent, may read a sender when a message names that action too (decision 191 (j)).
 
 diff --git a/crates/temper-check/src/loader_checks.rs b/crates/temper-check/src/loader_checks.rs

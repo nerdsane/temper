@@ -1,4 +1,5 @@
 check: 49-quint-skin
+line: quint-skin: made_id_from_a_field.qnt is accepted, and must be refused as MadeIdNotOwnOrMinted
 why: S-IR-02: the skin lowers a make whose id is not the maker's own id as it is, an id a field holds or text included, instead of refusing it, so an app's text can make a record under an id the kernel neither gives nor mints.
 by: plantwriter
 

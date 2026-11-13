@@ -1,4 +1,5 @@
 check: 50-ledger
+line: models/notes/README.md: a covers line counts only in the script or scenario it speaks for
 why: a text file claims a check it is not part of.
 
 diff --git a/models/notes/README.md b/models/notes/README.md
