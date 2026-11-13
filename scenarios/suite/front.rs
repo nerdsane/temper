@@ -2,9 +2,10 @@
 //! (`temper_api::shell::answer`) on one node, its asks through that node's door by the one client, once each, as a
 //! node's shell asks. Each request begins as serve's does, once: held at its node until the node is ready, then past
 //! what the node asks of its grants before a request (`Sim::before_a_request`). Its nonces are serve's derivation
-//! (`temper_host::request_nonce`). The listener and the HTTP framing are not run here (AGENTS.md, docs/DST-CLAIMS.md). The verdicts it reads of a bundle are what the real admission program journaled on it in that
-//! app's place in the storm's store (apps.rs), as temper-serve's program reads its store: nothing of the route, of the
-//! shell's loop or of admission's verdict is the suite's.
+//! (`temper_host::request_nonce`). The listener and the HTTP framing are not run here (AGENTS.md, docs/DST-CLAIMS.md).
+//! The verdicts it reads of a bundle are what the real admission program journaled on it in that app's place in the
+//! storm's store (apps.rs), as temper-serve's program reads its store: nothing of the route, of the shell's loop or of
+//! admission's verdict is the suite's.
 //!
 //! Many requests are in flight at the fronts at once, as temper-serve answers each connection on a thread of its own:
 //! each request's shell is a future of production's loop, and each caller's tries of its request are the one client's
