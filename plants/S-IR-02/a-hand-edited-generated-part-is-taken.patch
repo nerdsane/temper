@@ -1,4 +1,5 @@
 check: 49-quint-skin
+line: quint-skin: a spec with a character changed in its marked part is accepted
 why: S-IR-02: the entry's variant: a spec file whose generated part was edited by hand is accepted, since the loader regenerates that part and compares nothing.
 
 diff --git a/crates/temper-quint/src/lib.rs b/crates/temper-quint/src/lib.rs

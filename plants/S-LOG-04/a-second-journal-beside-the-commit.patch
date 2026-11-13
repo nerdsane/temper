@@ -1,4 +1,5 @@
 check: 49-one-log-schema
+line: calls temper_kernel::Txn::put: an actor's rows hold its log and its read models, so this is a second journal
 why: S-LOG-04: the entry's defect, a second journal with its own format for effect delivery state, written beside the commit, as upstream's $temper-effects journal is.
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs

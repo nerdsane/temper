@@ -1,4 +1,5 @@
 check: 85-vacuity-and-seeds
+line: vacuity-and-seeds: unaffected-rule.qnt was not refused as vacuous
 why: S-VERIFY-10: a rule that reads a field no action writes counts as affected when a move writes another field of that record, so a vacuous rule (L2-160) is admitted as if a move could break it.
 
 diff --git a/crates/temper-check/src/vacuity.rs b/crates/temper-check/src/vacuity.rs

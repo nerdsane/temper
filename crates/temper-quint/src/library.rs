@@ -1,4 +1,4 @@
-pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 14 of it, the IR encoding's version (S-IR-03).
+pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 15 of it, the IR encoding's version (S-IR-03).
 //
 // An app is one file, importing this with `import temper.* from "./temper"` and nothing else but the modules of that file
 // (S-IR-01). It holds one module per record type, each declaring `record`, and last one module for the app's declarations and
@@ -29,7 +29,8 @@ pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 1
 //                                                        step arms it in the commit that moves a record into `while_in`
 //                                                        and cancels it in the one that moves it out
 //   pure val wire_names: List[WireName]                  a wire name where Quint or this library refuses the Quint name
-//   val <rule>: bool = rule(condition, sentence)         or rule_proved, leads_to, leads_to_by, over the generated tables,
+//   val <rule>: bool = rule(condition, sentence)         or rule_proved, leads_to, leads_to_by, each_leads_to,
+//                                                        each_leads_to_by, over the generated tables,
 //                                                        or policy_rule, in the policy's own terms
 //   pure def <rule>(before: Row, after: Row): bool = step_rule(condition, sentence)
 //   pure def, pure val                                   helpers, inlined under the work budget (S-TENANT-06)
@@ -65,7 +66,7 @@ module temper {
     "digest", "utc_year", "utc_month", "utc_day", "utc_hour", "utc_minute", "utc_second", "utc_weekday",
     "is_person", "is_agent", "is_app", "is_platform", "is_anonymous", "agent_kind_is",
     "by_request", "by_timer", "by_intent", "by_message", "by_module_answer", "by_effect_answer",
-    "require", "rule", "rule_proved", "step_rule", "leads_to", "leads_to_by", "policy_rule",
+    "require", "rule", "rule_proved", "step_rule", "leads_to", "leads_to_by", "each_leads_to", "each_leads_to_by", "policy_rule",
   ]
 
   // ---- Small values
@@ -225,6 +226,11 @@ module temper {
   /// From any state where `when` holds, `later` eventually does. Data to Quint; the small checker proves it.
   pure def leads_to(when: bool, later: bool, sentence: str): bool = true
   pure def leads_to_by(when: bool, later: bool, outline: List[bool], sentence: str): bool = true
+  /// From any state where `when` holds of a record of a table, `later` eventually holds of that record. Each reads that
+  /// one record alone, so it is one actor's; `outline` gives the states of a record it passes through on the way, as a
+  /// list. Data to Quint; the small checker proves it.
+  pure def each_leads_to(table: k -> r, when: (r) => bool, later: (r) => bool, sentence: str): bool = true
+  pure def each_leads_to_by(table: k -> r, when: (r) => bool, later: (r) => bool, outline: (r) => List[bool], sentence: str): bool = true
   /// `p` holds of every record of a table. Reading only that one record, this is a single-record rule.
   pure def every(table: k -> r, p: (r) => bool): bool = table.keys().forall(id => p(table.get(id)))
   pure def every_pair(one: j -> r, two: k -> s, p: (r, s) => bool): bool =

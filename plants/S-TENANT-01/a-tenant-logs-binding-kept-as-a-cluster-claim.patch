@@ -4,7 +4,7 @@ by: plantwriter
 why: S-TENANT-01 and S-POLICY-04: the door lets a node keep its tenant's log's answer to the binding read too, for the rest of its life, among the cluster's kept claims, so a tenant's keys, marks and bound app are kept under ClusterScope and a rotated key or a deleted app is never read again.
 
 diff --git a/crates/temper-kernel/src/caller.rs b/crates/temper-kernel/src/caller.rs
-index 300b76ca5..7a8910de8 100644
+index f24caff2f..33fb6d2c2 100644
 --- a/crates/temper-kernel/src/caller.rs
 +++ b/crates/temper-kernel/src/caller.rs
 @@ -177,9 +177,7 @@ impl VerifyingAsk {
@@ -17,14 +17,14 @@ index 300b76ca5..7a8910de8 100644
 +        matches!(*self.stage, Stage::WhoseIssuer | Stage::Binding { .. })
      }
  
-     /// Whether a node may keep this reply to this ask for the rest of its life, and answer the same ask from it from then
-@@ -190,6 +188,9 @@ impl VerifyingAsk {
-     /// deleted tenant's refuses. A pair no tenant has claimed is asked again, since one may claim it later, and so is the
-     /// platform issuer's keys, which the platform's own callers read (DST-FINDINGS 202: every request asked this first).
+     /// Whether a node may keep this reply to this ask for the rest of its life, and answer the same ask from it from
+@@ -191,6 +189,9 @@ impl VerifyingAsk {
+     /// may claim it later, and so is the platform issuer's keys, which the platform's own callers read (DST-FINDINGS
+     /// 202: every request asked this first).
      fn keeps(&self, reply: &[u8]) -> bool {
 +        if matches!(*self.stage, Stage::Binding { .. }) {
 +            return true;
 +        }
-         let Ok(PlatformReply::Found { fact, .. }) = PlatformReply::from_bytes(reply) else {
+         let Ok(PlatformReply::Found { fact, read }) = PlatformReply::from_bytes(reply) else {
              return false;
          };

@@ -903,6 +903,21 @@ fn what_quint_stands_in_for(table: &TransitionTable, worked: &ActorRecords, answ
     }
 }
 
+/// Whether this reads the one record it is about, `Expr::This`, and no table.
+fn reads_this(expr: &temper_ir::kinds::expr::Expr) -> bool {
+    let mut pending = vec![expr];
+    let mut this = false;
+    while let Some(current) = pending.pop() {
+        match current {
+            temper_ir::kinds::expr::Expr::This => this = true,
+            temper_ir::kinds::expr::Expr::Table(_) | temper_ir::kinds::expr::Expr::NextTable(_) => return false,
+            _ => {}
+        }
+        pending.extend(current.parts());
+    }
+    this
+}
+
 /// Each form of a rule comes to the rule it says, by the name it was declared under.
 fn the_rules(app: &App, answered: &mut BTreeSet<&'static str>, broken: &mut Vec<String>) {
     let mut one = |operator: &'static str, called: &str, is_it: &dyn Fn(&temper_ir::kinds::rule::Rule) -> bool| {
@@ -925,6 +940,14 @@ fn the_rules(app: &App, answered: &mut BTreeSet<&'static str>, broken: &mut Vec<
     one("step_rule", "sums_stay", &|rule| matches!(&rule.form, RuleForm::Step { record, .. } if record.as_str() == "Sums"));
     one("leads_to", "worked_stays", &|rule| matches!(rule.form, RuleForm::Liveness { .. }) && rule.leads_to_outline.is_empty());
     one("leads_to_by", "worked_stays_by", &|rule| matches!(rule.form, RuleForm::Liveness { .. }) && !rule.leads_to_outline.is_empty());
+    let each_sum = |rule: &temper_ir::kinds::rule::Rule| {
+        matches!(&rule.form, RuleForm::RecordLiveness { record, when, leads_to }
+            if record.as_str() == "Sums" && reads_this(when) && reads_this(leads_to))
+    };
+    one("each_leads_to", "worked_each_stays", &|rule| each_sum(rule) && rule.leads_to_outline.is_empty());
+    one("each_leads_to_by", "worked_each_stays_by", &|rule| {
+        each_sum(rule) && rule.leads_to_outline.len() == 1 && rule.leads_to_outline.iter().all(reads_this)
+    });
     one("policy_rule", "nobody_unknown_works", &|rule| matches!(rule.form, RuleForm::Policy { .. }));
 }
 

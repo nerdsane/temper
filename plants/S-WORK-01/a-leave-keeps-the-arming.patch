@@ -1,4 +1,5 @@
 check: 49-status-timers
+line: status-timers: a settle took a wait out of Waiting, and its commit holds [] of the timer
 why: S-WORK-01, a move that takes its record out of the timed status plans no cancel of its timer, so a record that left the status keeps its arming, and the setting made when it entered stays live
 
 diff --git a/crates/temper-step/src/interpret.rs b/crates/temper-step/src/interpret.rs

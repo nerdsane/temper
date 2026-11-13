@@ -1,4 +1,5 @@
 check: 48-explorer-follow-ons
+line: FAILED: sends with no rule, at admission: a false send no rule's search holds refuses the bundle, by name: None
 why: S-WORK-12: admission reads past a false send no rule's search holds, so a bundle that sends what its receiver refuses is admitted.
 
 diff --git a/crates/temper-admission/src/rules.rs b/crates/temper-admission/src/rules.rs

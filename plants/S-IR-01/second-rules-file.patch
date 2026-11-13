@@ -1,4 +1,5 @@
 check: 49-one-loader
+line: one-loader: a bundle with a second rules file beside the spec: it loads
 why: S-IR-01: the loader takes a .toml file beside the spec as a second rules file and keeps its text for the runtime, while the IR the prover reads comes from the spec alone. This is v1's cross-invariants.toml, which replaced the whole spec while verify-ioa never loaded it. A bundle is one spec plus the modules it names, so the file must be refused as not of a bundle.
 
 diff --git a/crates/temper-check/src/loader.rs b/crates/temper-check/src/loader.rs

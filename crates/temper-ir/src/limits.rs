@@ -283,14 +283,6 @@ pub const PROPOSALS_OF_ONE_REQUEST: Limit<Count> = Limit::new(
     Reason::Resource("each runs a whole admission and adds two commits to the control log"),
 );
 
-/// How many times a bundle route asks whether the node has what it just deployed, before it answers that the node has not
-/// said so yet.
-pub const DEPLOY_ANSWER_ASKS: Limit<Count> = Limit::new(
-    "asks whether a node has a deploy, from one request",
-    Count(40),
-    Reason::Resource("a request holds its connection while it asks, and a deploy stands whatever it hears"),
-);
-
 /// How long a node waits to ask an app's control actor for its pointer again, when asking failed.
 pub const POINTER_ASK_AGAIN: Limit<Milliseconds> = Limit::new(
     "a wait to ask a control actor for its pointer again",
@@ -319,13 +311,6 @@ pub const POINTER_TURN_EVERY: Limit<Milliseconds> = Limit::new(
     "a wait between a node's turns at its apps' pointers",
     Milliseconds(50),
     Reason::Resource("a turn reads the board and what is open, and a deploy waits on it"),
-);
-
-/// How long a bundle route waits to ask again whether the node has what it just deployed.
-pub const DEPLOY_ANSWER_ASK_AGAIN: Limit<Milliseconds> = Limit::new(
-    "a wait to ask again whether a node has a deploy",
-    Milliseconds(250),
-    Reason::Resource("each ask is one message to the app's control actor, and a node takes up a deploy in moments"),
 );
 
 /// How many rows one page of a list may hold. A `$top` past it is refused and never cut down to it, since a caller
@@ -923,7 +908,7 @@ pub const PROOF_CHECKER_ROWS: Limit<Count> = Limit::new(
 /// number past 1. It moves with what the encoding writes and with what that library says.
 pub const IR_ENCODING_VERSION: Limit<Count> = Limit::new(
     "version of the IR encoding",
-    Count(14),
+    Count(15),
     Reason::Spec("S-IR-03: a bundle's hash holds the encoding's version, which also versions the Temper library"),
 );
 

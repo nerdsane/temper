@@ -1,4 +1,5 @@
 check: 80-largest-future
+line: is past the budget of 24720 B: {async fn body of <temper_sim::Hosted<temper_kernel::served::ServedMachine>
 why: the kernel request handler holds a 32 KiB buffer across an await without boxing it, so its future grows past the 24,720 B budget (L2-180).
 
 diff --git a/crates/temper-host/src/lib.rs b/crates/temper-host/src/lib.rs

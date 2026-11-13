@@ -277,13 +277,19 @@ const COUNTER: Table = Table {
 
 /// The guarded counter's moves a person's kind decides alone: its stop takes the role `stopper`, which is a grant.
 const GUARDED_MOVES: &[&str] = &["start", "bump"];
-/// The guarded counter's first statement, in `scenarios/suite/apps/guarded.qnt`'s module `guarded`.
+const GUARDED_STOP: &[&str] = &["stop"];
+/// The guarded counter's two statements of moves, in `scenarios/suite/apps/guarded.qnt`'s module `guarded` (its third
+/// is of reads, which no move is), and what its default deny leaves.
 const GUARDED_STATEMENT: &str =
     "guarded's first statement: Permit CallerPerson MovesOf Counter [start, bump] when Always";
+const GUARDED_STOP_STATEMENT: &str =
+    "guarded's second statement: Permit HasRole(stopper) MovesOf Counter [stop] when Always";
+const GUARDED_STOP_LACKS: &str =
+    "no statement permits stop but to a holder of the stopper role (S-POLICY-01's default deny)";
 
-/// The guarded counter (`scenarios/suite/apps/guarded.qnt`), which only a written schedule loads. It has no row for a
-/// stop, whoever asks: its policy permits one only to a holder of the role `stopper`, which a grant on the app's control
-/// actor's log gives, and the schedule that loads it asks none, so a stop asked of it is no row's and fails closed.
+/// The guarded counter (`scenarios/suite/apps/guarded.qnt`), which only a written schedule loads: its stop's rows turn
+/// on the role `stopper`, which a grant on the app's control actor's log gives, as the ledger's post's turn on its
+/// clerk.
 const GUARDED: Table = Table {
     name: "guarded",
     loaded: apps::guarded,
@@ -332,6 +338,96 @@ const GUARDED: Table = Table {
             from: FromState::Any,
             says: Says::Refuse,
             because: NO_ONE,
+        },
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Holds("stopper"),
+            actions: GUARDED_STOP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: GUARDED_STOP_STATEMENT,
+        },
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Lacks("stopper"),
+            actions: GUARDED_STOP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: GUARDED_STOP_LACKS,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Holds("stopper"),
+            actions: GUARDED_STOP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: GUARDED_STOP_STATEMENT,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Lacks("stopper"),
+            actions: GUARDED_STOP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: GUARDED_STOP_LACKS,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Holds("stopper"),
+            actions: GUARDED_STOP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: GUARDED_STOP_STATEMENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Lacks("stopper"),
+            actions: GUARDED_STOP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: GUARDED_STOP_LACKS,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Holds("stopper"),
+            actions: GUARDED_STOP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: GUARDED_STOP_STATEMENT,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Lacks("stopper"),
+            actions: GUARDED_STOP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: GUARDED_STOP_LACKS,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Holds("stopper"),
+            actions: GUARDED_STOP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: GUARDED_STOP_STATEMENT,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Lacks("stopper"),
+            actions: GUARDED_STOP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: GUARDED_STOP_LACKS,
         },
     ],
     passes: &[

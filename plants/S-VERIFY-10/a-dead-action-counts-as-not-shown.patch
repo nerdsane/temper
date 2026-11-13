@@ -1,4 +1,5 @@
 check: 85-vacuity-and-seeds
+line: vacuity-and-seeds: dead-action.qnt was not refused for dim, with the bounds: admission: admitted
 why: S-VERIFY-10: an action no state enables is named as not shown whether or not its search went through every state of its bounds, so a dead action refuses nothing and its bundle is admitted (decision 153 read as covering every action a search did not enable).
 
 diff --git a/crates/temper-check/src/vacuity.rs b/crates/temper-check/src/vacuity.rs

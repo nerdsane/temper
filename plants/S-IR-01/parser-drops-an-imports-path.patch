@@ -1,4 +1,5 @@
 check: 49-quint-parser
+line: {"defName":"*","kind":"import","protoName":"actor_deploy_7c"}
 why: S-IR-01, the variant of a template resolved from outside the bundle, in the parser: it reads past an import's `from "../templates/member"` and leaves the path out of the tree, so an import from another file reads as an import of a module of this one, and the loader can't tell that what it names is outside the bundle and its hash. Quint's parser keeps the path, so our parser must too.
 
 diff --git a/crates/temper-quint-parser/src/parser.rs b/crates/temper-quint-parser/src/parser.rs

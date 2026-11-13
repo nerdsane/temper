@@ -1,4 +1,5 @@
 check: 48-explorer-follow-ons
+line: FAILED: the door: and asked directly, no proof of it is accepted
 why: S-WORK-12: the prover applies each intent inside the step of the move that asked for it, and never asks about the intent's action as a move of its own, so a rule that holds only when follow-ons land first, like the stale bring's, gets a proof.
 
 diff --git a/crates/temper-check/src/obligation/questions.rs b/crates/temper-check/src/obligation/questions.rs
@@ -11,7 +12,7 @@ index dd24eb4fc..8cbed7e85 100644
  use temper_ir::kinds::App;
 -use temper_ir::kinds::action::{Action, Sources};
 +use temper_ir::kinds::action::{Action, FollowOn, Sources};
- use temper_ir::kinds::expr::{BindOp, Expr, UnaryOp};
+ use temper_ir::kinds::expr::{BinaryOp, BindOp, Expr, UnaryOp};
  use temper_ir::kinds::rule::{Rule, RuleForm};
  /*@ use temper_ir::kinds::rule::HelperFact; @*/
  use temper_ir::limits::{Below, DepthLeft, RECURSION};

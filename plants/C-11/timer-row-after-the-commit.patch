@@ -1,4 +1,5 @@
 check: 72-trace-check-against-the-model
+line: the database changed as its commit
 why: SPEC's own variant of C-11: a production commit path writes a timer row after the commit, which the trace check over the simulator's run must fail.
 
 diff --git a/vendor/temperd/crates/storage/src/db.rs b/vendor/temperd/crates/storage/src/db.rs

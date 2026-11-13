@@ -1,10 +1,11 @@
+use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Sources};
-use temper_ir::kinds::expr::{BindOp, Expr, UnaryOp};
+use temper_ir::kinds::expr::{BinaryOp, BindOp, Expr, UnaryOp};
 use temper_ir::kinds::rule::{Rule, RuleForm};
 /*@ use temper_ir::kinds::rule::HelperFact; @*/
 use temper_ir::limits::{Below, DepthLeft, RECURSION};
@@ -382,7 +383,7 @@ spec fn asks_of_move<S: Texts>(
                 assumed.len() == 0 && owed.len() == 0
             }
         },
-        RuleForm::Liveness { .. } | RuleForm::Policy { .. } => false,
+        RuleForm::Liveness { .. } | RuleForm::RecordLiveness { .. } | RuleForm::Policy { .. } => false,
     }
 }
 
@@ -895,7 +896,7 @@ impl<'a, S: Asks<'a>> Reading<'a, S> {
                     nothing
                 }
             }
-            RuleForm::Liveness { .. } | RuleForm::Policy { .. } => return None,
+            RuleForm::Liveness { .. } | RuleForm::RecordLiveness { .. } | RuleForm::Policy { .. } => return None,
         };
         /*@ let ghost (asked_assumed, asked_owed) = (texts(asks.0@), texts(asks.1@)); @*/
         /*@
@@ -1276,7 +1277,7 @@ impl<'a> Asks<'a> for OnSortedTerms<'a> {
 /// Whether a rule is a safety rule or a liveness one, by its form: the one reading admission and the questions share.
 pub fn kind_of(rule: &Rule) -> RuleKind {
     match rule.form {
-        RuleForm::Liveness { .. } => RuleKind::Liveness,
+        RuleForm::Liveness { .. } | RuleForm::RecordLiveness { .. } => RuleKind::Liveness,
         RuleForm::SingleRecord { .. }
         | RuleForm::CrossRecord { .. }
         | RuleForm::Step { .. }
@@ -1294,6 +1295,20 @@ pub fn obligations_of(app: &App, asking: Asking) -> Vec<RuleObligation> {
     for rule in &app.rules {
         let questions = match &rule.form {
             RuleForm::Liveness { .. } => Err(NoQuestion::LivenessHasNoOutlineLowering),
+            // What eventually holds of a record holds at once wherever its condition does: so the questions are a
+            // single-record rule's, that `when` implies `leads_to` of every record in every state, which assumes nothing
+            // of what the kernel does. Where that is not so, it is not yet proven, as no fair step is asked of yet.
+            RuleForm::RecordLiveness { record, when, leads_to } => {
+                let at_once = Rule {
+                    form: RuleForm::SingleRecord {
+                        record: record.clone(),
+                        holds: Expr::Binary(BinaryOp::Implies, Box::new(when.clone()), Box::new(leads_to.clone())),
+                    },
+                    leads_to_outline: Vec::new(),
+                    ..rule.clone()
+                };
+                questions_of_rule(&mut reading, &at_once, &moves, &could_not_run, &before, asking, &depth)
+            }
             RuleForm::Policy { .. } => Err(NoQuestion::PolicyIsReadByItsOwnCheck),
             RuleForm::SingleRecord { .. } | RuleForm::CrossRecord { .. } | RuleForm::Step { .. } => {
                 questions_of_rule(&mut reading, rule, &moves, &could_not_run, &before, asking, &depth)
@@ -1310,7 +1325,10 @@ pub fn obligations_of(app: &App, asking: Asking) -> Vec<RuleObligation> {
 
 pub fn reach_of(app: &App, rule: &Rule) -> Reach {
     let holds = match &rule.form {
-        RuleForm::SingleRecord { .. } | RuleForm::Step { .. } | RuleForm::Policy { .. } => return Reach::OneActor,
+        RuleForm::SingleRecord { .. }
+        | RuleForm::Step { .. }
+        | RuleForm::Policy { .. }
+        | RuleForm::RecordLiveness { .. } => return Reach::OneActor,
         RuleForm::CrossRecord { holds } => holds,
         RuleForm::Liveness { when, leads_to } => {
             let mut tables = Vec::new();

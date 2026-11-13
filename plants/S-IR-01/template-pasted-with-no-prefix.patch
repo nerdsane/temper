@@ -1,4 +1,5 @@
 check: 49-one-loader
+line: one-loader: a pasted type that takes the app's own name: refused as
 why: S-IR-01: a template pasted with no prefix declares a type under a name the app already uses, and the skin lets the later declaration take the name, where it must refuse the duplicate. So a pasted Member silently becomes the app's own Member. The loader must refuse the repeated name.
 
 diff --git a/crates/temper-quint/src/program.rs b/crates/temper-quint/src/program.rs
