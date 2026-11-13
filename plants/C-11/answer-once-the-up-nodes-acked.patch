@@ -1,4 +1,5 @@
 check: 76-models-on-host-every-rule
+line: no_move_written_after_the_answer_under_old_rules_can_commit is FAILS
 why: SPEC's variant of C-11: a barrier that answers a deploy once the nodes that replied have adopted it. barrier-on-host at small must show a move committing under the old bundle after the answer.
 
 diff --git a/models/kernel/stateright/barrier-on-host/src/model.rs b/models/kernel/stateright/barrier-on-host/src/model.rs

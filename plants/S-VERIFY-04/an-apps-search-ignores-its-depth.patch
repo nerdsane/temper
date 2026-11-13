@@ -1,4 +1,5 @@
 check: 48-explorer-search
+line: FAILED: approvals: every search of an app stops at the depth its budget names, and prints it
 why: S-VERIFY-04: a search of an app goes past the depth its budget names.
 
 diff --git a/crates/temper-check/src/explorer/mod.rs b/crates/temper-check/src/explorer/mod.rs

@@ -1,4 +1,5 @@
 check: 48-explorer-search
+line: FAILED: a line with one refused send a state, beside a start of 20,000 bytes no run holds: holds: stopped
 why: S-VERIFY-04: a kept refused send looks up its start state by its move's number instead of its state's, so it spends a start its run doesn't hold: a start no run holds can stop a search that fits, and the count goes past the heap.
 
 diff --git a/crates/temper-check/src/explorer/search.rs b/crates/temper-check/src/explorer/search.rs

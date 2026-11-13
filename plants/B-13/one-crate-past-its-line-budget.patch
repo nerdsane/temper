@@ -1,4 +1,5 @@
 check: 81-lines-and-packages
+line: lines: the implementation's
 why: until a stage closes the total is the only line budget, so this adds 185,617 lines of code to one crate, each a const item the crate compiles, which takes it past that budget. Lines that hold code count; blank lines, comments and proof text do not (decision 192 (j)).
 by: plantwriter
 
