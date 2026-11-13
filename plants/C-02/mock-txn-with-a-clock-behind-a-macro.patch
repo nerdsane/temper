@@ -1,4 +1,5 @@
 check: 47-determinism
+line: crates/temper-admission/src/mock_txn.rs:24:9: nondeterministic_system_time_now: call to nondeterministic `std::time::SystemTime::now`
 why: a mock of the kernel's Txn in a production crate, over a type its caller supplies, whose now() reads
 the real clock through a macro. After expansion structure_world_reach and the determinism lints see the
 clock, and only structure_second_implementation sees the mock.

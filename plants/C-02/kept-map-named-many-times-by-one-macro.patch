@@ -1,4 +1,5 @@
 check: 47-determinism
+line: plant_hashmap_decision_changes_the_trace.rs:24:1: nondeterministic_hash_map_type: use of nondeterministic `std::collections::HashMap`
 why: findings go by place, and a macro's lint reports at its call, so one call naming the map many
 times would pass as the one finding kept.
 

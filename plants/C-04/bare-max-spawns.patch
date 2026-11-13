@@ -1,4 +1,5 @@
 check: 46-limits
+line: crates/temper-step/src/interpret.rs: the constant MAX_SPAWNS is a bare number
 why: C-04, L2-077: a bare const MAX_SPAWNS: usize = 8, with no unit and no reason, and a move's spawns past it dropped with no word said.
 
 diff --git a/crates/temper-step/src/interpret.rs b/crates/temper-step/src/interpret.rs
