@@ -36,6 +36,7 @@
 //!   its action, decision 191 (o)), under an action its bundle declares on that type as initial or opening, or a record
 //!   of a type that action spawns;
 //! - the move's own record, under an action declared initial, is one no earlier commit of that log wrote.
+//!
 //! The storm's callers ask counters' `bump` and `stop` of records no `start` may have made, `start` of records one
 //! already made, and runners' messages to desks no `open_desk` may have opened, so each kind of move reaches an absent
 //! record and an initial one a present record, on today's storm.
@@ -61,7 +62,6 @@ use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Effect, Sources};
 use temper_ir::kinds::record::STAMP_NAMES;
 use temper_ir::values::{Name, OpaqueId, Time, Value};
-use temper_kernel::Row;
 use temper_kernel::commit::{CommitRecord, WrittenRecord};
 
 use super::invariant::{Broken, Invariant, Observed, Sees, Snapshot, SpecId};
@@ -84,11 +84,18 @@ struct SoFar {
     written: BTreeMap<RecordAt, Time>,
 }
 
+/// One log's rows as a look read them, each a key and a value, as `temper_kernel::Row` is, spelled out:
+/// checks/dst-guards reads a type the end look holds by its last name, and inv_policy.rs has a `Row` of its own.
+type KeptRows = Vec<(Vec<u8>, Vec<u8>)>;
+
+/// Each log a look read, by its node and actor, with its rows judged so far and what judging them left.
+type LogsKept = BTreeMap<(u64, String), (KeptRows, SoFar)>;
+
 /// Each log a look reads, by its node and actor, with the rows judged so far and what judging them left.
 #[derive(Debug, Default)]
-struct Walked {
+struct LogWalk {
     unread: Unread,
-    logs: RefCell<BTreeMap<(u64, String), (Vec<Row>, SoFar)>>,
+    logs: RefCell<LogsKept>,
 }
 
 /// One commit of one log, with where it is and what the commits before it in that log left.
@@ -99,7 +106,7 @@ struct InALog<'a> {
     before: &'a SoFar,
 }
 
-impl Walked {
+impl LogWalk {
     /// One look: each log that reads now, and each kept from an earlier look, its commits handed to `judge` in order
     /// from the first no earlier look judged in it, each with what the commits before it left.
     fn look(&self, seen: &dyn Sees, mut judge: impl FnMut(&InALog<'_>) -> Result<(), String>) -> Result<(), String> {
@@ -145,7 +152,7 @@ impl Walked {
 /// time): see the file's head.
 #[derive(Debug, Default)]
 pub struct CommitTimeMovesOnlyForward {
-    walked: Walked,
+    walked: LogWalk,
     judged: RefCell<TimesJudged>,
 }
 
@@ -286,7 +293,7 @@ fn stamped_at(record: &WrittenRecord, time: &Time, made: Option<&Time>) -> Resul
 /// exists (S-COMMIT-04): see the file's head.
 #[derive(Debug, Default)]
 pub struct RecordsBeginWithTheirFirstMove {
-    walked: Walked,
+    walked: LogWalk,
     judged: RefCell<FirstMovesJudged>,
 }
 
