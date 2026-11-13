@@ -143,7 +143,7 @@ pub fn seeds_of(app: &App, bundle: &[u8], tools: &SeedTools, modules: &[String])
     }
     let first = finished.output.lines().next().unwrap_or_default();
     let answer = SeedAnswer::decoded(first)?;
-    if let Some(why) = answer.refusal(&hash, any_call) {
+    if let Some(why) = answer.refusal(&hash, any_call, !app.module_contracts.is_empty()) {
         return Err(why);
     }
     if finished.code != Some(0) {

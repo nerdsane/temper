@@ -22,6 +22,7 @@ pub mod values;
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use temper_ir::hash::Hash;
 use temper_ir::kinds::App;
@@ -510,6 +511,8 @@ pub struct AppModules {
     /// The app's contracts as its bundle declares them, copied whole and never changed here (S-EVOLVE-08).
     contracts: Vec<ModuleContract>,
     loaded: BTreeMap<Name, LoadedModule>,
+    /// The calls run of these modules here, each an instance its inputs started.
+    calls: AtomicU64,
 }
 
 impl Scoped for AppModules {
@@ -534,7 +537,13 @@ impl AppModules {
         Ok(Self {
             contracts: app.module_contracts.clone(),
             loaded,
+            calls: AtomicU64::new(0),
         })
+    }
+
+    /// How many calls of these modules have run here, each an instance its inputs started.
+    pub fn calls(&self) -> u64 {
+        self.calls.load(Ordering::Relaxed)
     }
 
     /// Whether this app declares no module.
@@ -559,6 +568,7 @@ impl AppModules {
             Ok(inputs) => inputs,
             Err(refused) => return Ok((ModuleEnded::Refused(refused), Count(0))),
         };
+        self.calls.fetch_add(1, Ordering::Relaxed);
         let report = if loaded.is_calling() {
             loaded.run_calling(&inputs, door).await?
         } else {

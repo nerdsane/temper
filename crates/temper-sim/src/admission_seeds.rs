@@ -156,6 +156,7 @@ pub fn run_seed<A: Asks + Debug, C: Scenario>(
                 seed,
                 trace: failure.trace,
                 commits: 0,
+                module_calls: 0,
                 failed,
             };
             return (run, BTreeMap::new(), 0);
@@ -175,6 +176,7 @@ pub fn run_seed<A: Asks + Debug, C: Scenario>(
         seed,
         trace,
         commits: commits(&run.checks),
+        module_calls: sim.module_calls_of("the-one-app"),
         failed,
     };
     let outside_faults = world.map_or(0, |world| world.faults());
