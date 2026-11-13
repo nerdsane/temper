@@ -19,6 +19,13 @@
 # below runs counts for nothing, a closure or an async block inside a function that ran counts as run
 # though it never did, and a build script or a proc macro carries no counters, since it runs in the compiler
 # and is no kernel code.
+#
+# What it costs, and how it has gone, as of 13 November. A run is the coverage build, then every scenario on seeds
+# 1, 2 and 3 and every script but those named below, and each of those runs is one thread, so it takes at least the
+# build plus its slowest run: 5,141 s, about 86 minutes, on one 4-core slot at 4ce5bbd19, and longer beside other work.
+# It has never passed on main: every run of the background checks' continuous lane failed, 16 of 16. And while a
+# script it runs is red, a function that seems not to have run ends it in exit 2, not 1, unless it finds something else
+# (`cannot_tell` at its end), so with other checks red on main an unrun function can't fail it on a finding.
 # covers = ["C-14"]
 # route = "structure"
 set -uo pipefail
@@ -141,7 +148,9 @@ while read -r name; do
 done <"$work/scenarios" | longest_first run | awk '{ print NR, $0 }' >"$work/runs"
 # A run's profile is merged as it ends into one of its own that holds only what ran, which is all the merge below reads of
 # it, so the disk holds that and not each run's whole set of counters. One that doesn't merge is left for the merge
-# below, which says so. A run starts in the foreground, as from xargs before, and says its own number before it starts.
+# below, which says so. It is moved to a name of its own first, and read under the lock the profile runtime takes to
+# write one, so a later process given the same pid writes a file of its own and none into this one. A run starts in
+# the foreground, as from xargs before, and says its own number before it starts.
 cat >"$work/run-one" <<ONE
 #!/usr/bin/env bash
 [ "\$1" != "$(wc -l <"$work/runs")" ] || : >"$work/runs-started"
@@ -152,8 +161,10 @@ run="\$(cat "$work/pid-\$\$" 2>/dev/null)"
 rm -f "$work/pid-\$\$"
 for raw in "$work/profiles/\$run-"*.profraw; do
     [ -f "\$raw" ] || continue
+    own="\$(mktemp -p "$work/profiles" run-XXXXXXXX.profraw)" || continue
+    mv -f "\$raw" "\$own" || { rm -f "\$own"; continue; }
     merged="\$(mktemp -p "$work/profiles" run-XXXXXXXX.profdata)" || continue
-    "$tools/llvm-profdata" merge -sparse "\$raw" -o "\$merged" 2>/dev/null && rm -f "\$raw" || rm -f "\$merged"
+    flock "\$own" "$tools/llvm-profdata" merge -sparse "\$own" -o "\$merged" 2>/dev/null && rm -f "\$own" || rm -f "\$merged"
 done
 echo "\$(((\$(date +%s%N) - began) / 1000000)) run \$*" >>"$work/took"
 ONE
