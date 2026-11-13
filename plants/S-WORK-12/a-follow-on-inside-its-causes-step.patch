@@ -11,7 +11,7 @@ index dd24eb4fc..8cbed7e85 100644
  use temper_ir::kinds::App;
 -use temper_ir::kinds::action::{Action, Sources};
 +use temper_ir::kinds::action::{Action, FollowOn, Sources};
- use temper_ir::kinds::expr::{BindOp, Expr, UnaryOp};
+ use temper_ir::kinds::expr::{BinaryOp, BindOp, Expr, UnaryOp};
  use temper_ir::kinds::rule::{Rule, RuleForm};
  /*@ use temper_ir::kinds::rule::HelperFact; @*/
  use temper_ir::limits::{Below, DepthLeft, RECURSION};

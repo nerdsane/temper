@@ -2306,6 +2306,7 @@ impl Canonical for RuleForm {
     //@         RuleForm::Liveness { when, leads_to } => seq![2u8] + fields2(when, leads_to),
     //@         RuleForm::Step { record, holds } => seq![3u8] + fields2(record, holds),
     //@         RuleForm::Policy { who, what, decides } => seq![4u8] + fields3(who, what, decides),
+    //@         RuleForm::RecordLiveness { record, when, leads_to } => seq![5u8] + fields3(record, when, leads_to),
     //@     }
     //@ }
     //@ open spec fn is_value(&self, levels: nat) -> bool {
@@ -2315,6 +2316,7 @@ impl Canonical for RuleForm {
     //@         RuleForm::Liveness { when, leads_to } => levels > 1 && when.is_value((levels - 2) as nat) && leads_to.is_value((levels - 2) as nat),
     //@         RuleForm::Step { record, holds } => levels > 1 && record.is_value((levels - 2) as nat) && holds.is_value((levels - 2) as nat),
     //@         RuleForm::Policy { who, what, decides } => levels > 1 && who.is_value((levels - 2) as nat) && what.is_value((levels - 2) as nat) && decides.is_value((levels - 2) as nat),
+    //@         RuleForm::RecordLiveness { record, when, leads_to } => levels > 1 && record.is_value((levels - 2) as nat) && when.is_value((levels - 2) as nat) && leads_to.is_value((levels - 2) as nat),
     //@     }
     //@ }
     //@ open spec fn same_as(&self, other: &Self) -> bool {
@@ -2324,6 +2326,7 @@ impl Canonical for RuleForm {
     //@         (RuleForm::Liveness { when, leads_to }, RuleForm::Liveness { when: when_b, leads_to: leads_to_b }) => when.same_as(&when_b) && leads_to.same_as(&leads_to_b),
     //@         (RuleForm::Step { record, holds }, RuleForm::Step { record: record_b, holds: holds_b }) => record.same_as(&record_b) && holds.same_as(&holds_b),
     //@         (RuleForm::Policy { who, what, decides }, RuleForm::Policy { who: who_b, what: what_b, decides: decides_b }) => who.same_as(&who_b) && what.same_as(&what_b) && decides.same_as(&decides_b),
+    //@         (RuleForm::RecordLiveness { record, when, leads_to }, RuleForm::RecordLiveness { record: record_b, when: when_b, leads_to: leads_to_b }) => record.same_as(&record_b) && when.same_as(&when_b) && leads_to.same_as(&leads_to_b),
     //@         _ => false,
     //@     }
     //@ }
@@ -2351,6 +2354,10 @@ impl Canonical for RuleForm {
             RuleForm::Policy { who, what, decides } => {
                 out.push(b'\x04');
                 write3(who, what, decides, out, below.child())?;
+            }
+            RuleForm::RecordLiveness { record, when, leads_to } => {
+                out.push(b'\x05');
+                write3(record, when, leads_to, out, below.child())?;
             }
         }
         //@ assert(final(out)@ =~= old(out)@ + self.encoded());
@@ -2416,6 +2423,18 @@ impl Canonical for RuleForm {
                         who: got_who,
                         what: got_what,
                         decides: got_decides,
+                    },
+                    next,
+                ))
+            }
+            b'\x05' => {
+                let ((got_record, got_when, got_leads_to), next) = read3::<Name, Expr, Expr>(input, n0, below.child())?;
+                //@ proof { lemma_subrange_join(input@, at as int, n0 as int, next as int); }
+                Ok((
+                    RuleForm::RecordLiveness {
+                        record: got_record,
+                        when: got_when,
+                        leads_to: got_leads_to,
                     },
                     next,
                 ))

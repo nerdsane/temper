@@ -12,7 +12,7 @@ use temper_ir::kinds::door::{
     Destination, Door, DoorMark, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, StatusQuery, StreamDecoder,
     Verifier, VerifierKind,
 };
-use temper_ir::kinds::expr::{BinaryOp, BindOp, MatchArm as IrArm, UnaryOp};
+use temper_ir::kinds::expr::{BinaryOp, BindOp, ManyOp, MatchArm as IrArm, UnaryOp};
 use temper_ir::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
 use temper_ir::kinds::module::{Constraint, ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{
@@ -24,7 +24,7 @@ use temper_ir::kinds::record::{AlternateId, Field, Record, ShortLived, Superstat
 use temper_ir::kinds::rule::{HelperFact, ProofStep, Rule, RuleForm};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::kinds::{App, BundleLimit, Sentence};
-use temper_ir::limits::{Bytes, Count, DepthLeft, Milliseconds, RECURSION};
+use temper_ir::limits::{Below, Bytes, Count, DepthLeft, Milliseconds, RECURSION};
 use temper_ir::schema::{InputKey, InputSchema, InputSource, ServerSource};
 use temper_ir::sorted::SortedMap;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
@@ -136,6 +136,21 @@ fn table_call<'a>(expr: &'a Expr<'a>) -> Option<(&'a str, &'a Expr<'a>, &'a Expr
 
 fn is_authored(module: &Indexed<'_>) -> bool {
     !module.is_library
+}
+
+/// What a function says of one record, read as `Expr::This`, with its type, or where and why it is no one record's.
+type OneRecord = Result<(Name, Ir), (Span, Reason)>;
+
+/// A rule with no helper facts, proof steps or outline.
+fn plain_rule(name: Name, sentence: Sentence, form: RuleForm) -> Rule {
+    Rule {
+        name,
+        sentence,
+        form,
+        helper_facts: Vec::new(),
+        proof_steps: Vec::new(),
+        leads_to_outline: Vec::new(),
+    }
 }
 
 /// Whether a module call's input, as its contract takes it, holds the own id only as it is: as the whole input, or as one
@@ -2418,36 +2433,31 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
         };
         match (form, arguments) {
-            ("rule", [condition, sentence]) => Ok(Rule {
+            ("rule", [condition, sentence]) => Ok(plain_rule(
                 name,
-                sentence: sentence_of(self, sentence)?,
-                form: self.read_condition(index, condition, below.child())?,
-                helper_facts: Vec::new(),
-                proof_steps: Vec::new(),
-                leads_to_outline: Vec::new(),
-            }),
+                sentence_of(self, sentence)?,
+                self.read_condition(index, condition, below.child())?,
+            )),
             ("rule_proved", [condition, sentence, notes]) => {
                 let (helper_facts, proof_steps) = self.read_notes(index, notes, below.child())?;
                 Ok(Rule {
-                    name,
-                    sentence: sentence_of(self, sentence)?,
-                    form: self.read_condition(index, condition, below.child())?,
                     helper_facts,
                     proof_steps,
-                    leads_to_outline: Vec::new(),
+                    ..plain_rule(
+                        name,
+                        sentence_of(self, sentence)?,
+                        self.read_condition(index, condition, below.child())?,
+                    )
                 })
             }
-            ("leads_to", [when, later, sentence]) => Ok(Rule {
+            ("leads_to", [when, later, sentence]) => Ok(plain_rule(
                 name,
-                sentence: sentence_of(self, sentence)?,
-                form: RuleForm::Liveness {
+                sentence_of(self, sentence)?,
+                RuleForm::Liveness {
                     when: self.lowering.lower_value(index, when, &env, below.child())?.expr,
                     leads_to: self.lowering.lower_value(index, later, &env, below.child())?.expr,
                 },
-                helper_facts: Vec::new(),
-                proof_steps: Vec::new(),
-                leads_to_outline: Vec::new(),
-            }),
+            )),
             ("leads_to_by", [when, later, outline, sentence]) => {
                 let Some(outline) = list_items(outline) else {
                     return self.not_literal(index, outline.span, form);
@@ -2456,16 +2466,31 @@ impl<'p, 'a> Reading<'p, 'a> {
                 for point in outline {
                     leads_to_outline.push(self.lowering.lower_value(index, point, &env, below.child())?.expr);
                 }
+                let sentence = sentence_of(self, sentence)?;
+                let when = self.lowering.lower_value(index, when, &env, below.child())?.expr;
+                let leads_to = self.lowering.lower_value(index, later, &env, below.child())?.expr;
                 Ok(Rule {
-                    name,
-                    sentence: sentence_of(self, sentence)?,
-                    form: RuleForm::Liveness {
-                        when: self.lowering.lower_value(index, when, &env, below.child())?.expr,
-                        leads_to: self.lowering.lower_value(index, later, &env, below.child())?.expr,
-                    },
-                    helper_facts: Vec::new(),
-                    proof_steps: Vec::new(),
                     leads_to_outline,
+                    ..plain_rule(name, sentence, RuleForm::Liveness { when, leads_to })
+                })
+            }
+            ("each_leads_to", [table, when, later, sentence])
+            | ("each_leads_to_by", [table, when, later, _, sentence]) => {
+                let (record, when) = self.read_of_each(index, table, when, &below)?;
+                let (_, leads_to) = self.read_of_each(index, table, later, &below)?;
+                let mut leads_to_outline = Vec::new();
+                if let [.., outline, _] = arguments
+                    && form == "each_leads_to_by"
+                {
+                    let Ir::Many(ManyOp::MakeList, points) = self.read_of_each(index, table, outline, &below)?.1 else {
+                        return self.not_literal(index, outline.span, form);
+                    };
+                    leads_to_outline = points;
+                }
+                let form = RuleForm::RecordLiveness { record, when, leads_to };
+                Ok(Rule {
+                    leads_to_outline,
+                    ..plain_rule(name, sentence_of(self, sentence)?, form)
                 })
             }
             ("policy_rule", [who, what, decide, sentence]) => {
@@ -2475,20 +2500,59 @@ impl<'p, 'a> Reading<'p, 'a> {
                     _ => return self.not_literal(index, decide.span, "decide"),
                 };
                 let (what, _) = self.read_what(index, what)?;
-                Ok(Rule {
-                    name,
-                    sentence: sentence_of(self, sentence)?,
-                    form: RuleForm::Policy {
-                        who: self.read_who(index, who)?,
-                        what,
-                        decides,
-                    },
-                    helper_facts: Vec::new(),
-                    proof_steps: Vec::new(),
-                    leads_to_outline: Vec::new(),
-                })
+                let sentence = sentence_of(self, sentence)?;
+                let who = self.read_who(index, who)?;
+                Ok(plain_rule(name, sentence, RuleForm::Policy { who, what, decides }))
             }
             _ => self.lowering.refuse_named(index, span, Reason::NotARule, form),
+        }
+    }
+
+    /// What a function of a table's record says of that record, read as `Expr::This`, with the record's type, or where
+    /// and why it is no one record's: `table` is no table, or the function reads one.
+    fn of_each_record(
+        &mut self,
+        index: usize,
+        (table, function): (&'a Expr<'a>, &'a Expr<'a>),
+        below: &Below,
+    ) -> Result<OneRecord, Refusal> {
+        let env: Env<'a> = Vec::new();
+        let Held::Value(Lowered {
+            shape: Shape::Table(record),
+            ..
+        }) = self.lowering.lower(index, table, &env, below.child())?
+        else {
+            return Ok(Err((table.span, Reason::NotATable)));
+        };
+        let before = self.lowering.tables_read;
+        let this = Held::Value(Lowered {
+            expr: Ir::This,
+            shape: Shape::Record(record.clone()),
+            nodes: 1,
+        });
+        let Held::Function(held) = self.lowering.lower(index, function, &env, below.child())? else {
+            return self.lowering.refuse(index, function.span, Reason::FunctionNotLiteral);
+        };
+        let holds = self.lowering.apply(&held, vec![this], function.span, below.child())?;
+        let holds = self.lowering.value(index, function.span, holds)?;
+        if self.lowering.tables_read != before {
+            return Ok(Err((function.span, Reason::ReadsATable)));
+        }
+        Ok(Ok((record, holds.expr)))
+    }
+
+    /// A record's own liveness rule reads that one record alone, so a function of it that reads a table is refused,
+    /// as one of what is no table is (S-IR-04).
+    fn read_of_each(
+        &mut self,
+        index: usize,
+        table: &'a Expr<'a>,
+        function: &'a Expr<'a>,
+        below: &Below,
+    ) -> Result<(Name, Ir), Refusal> {
+        match self.of_each_record(index, (table, function), below)? {
+            Ok(read) => Ok(read),
+            Err((span, reason)) => self.lowering.refuse(index, span, reason),
         }
     }
 
@@ -2496,36 +2560,14 @@ impl<'p, 'a> Reading<'p, 'a> {
         let below = depth
             .deeper()
             .map_err(|reached| self.lowering.limit_at(index, condition.span, reached))?;
-        let env: Env<'a> = Vec::new();
         if let ExprKind::Call { operator, arguments } = &condition.kind
             && operator.last().text == "every"
             && let [table, function] = arguments.as_slice()
-            && let Held::Value(Lowered {
-                shape: Shape::Table(record),
-                ..
-            }) = self.lowering.lower(index, table, &env, below.child())?
+            && let Ok((record, holds)) = self.of_each_record(index, (table, function), &below)?
         {
-            let before = self.lowering.tables_read;
-            let this = Held::Value(Lowered {
-                expr: Ir::This,
-                shape: Shape::Record(record.clone()),
-                nodes: 1,
-            });
-            let function = self.lowering.lower(index, function, &env, below.child())?;
-            let Held::Function(function) = function else {
-                return self.lowering.refuse(index, condition.span, Reason::FunctionNotLiteral);
-            };
-            let holds = self
-                .lowering
-                .apply(&function, vec![this], condition.span, below.child())?;
-            let holds = self.lowering.value(index, condition.span, holds)?;
-            if self.lowering.tables_read == before {
-                return Ok(RuleForm::SingleRecord {
-                    record,
-                    holds: holds.expr,
-                });
-            }
+            return Ok(RuleForm::SingleRecord { record, holds });
         }
+        let env: Env<'a> = Vec::new();
         let holds = self.lowering.lower_value(index, condition, &env, below.child())?;
         Ok(RuleForm::CrossRecord { holds: holds.expr })
     }
