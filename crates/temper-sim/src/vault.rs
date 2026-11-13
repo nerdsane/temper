@@ -4,9 +4,9 @@
 //! configured with wraps. Its draws are not serve's: serve's are no I/O but a derivation of its own (`ShellDraws` in
 //! temper-serve.rs, a SHA-256 of the root key's seed, the node, its boot and a count), which no run here makes. Here they
 //! are the seed's, a stream of its own for each life of each node, folding in its node and its boot as serve's do, so no
-//! life draws the keys or nonces another drew. Until serve's derivation is production code both call, DST runs none of
-//! it (audit of 13 November, A #7). A vault is made for one life of its node and dies with it, as serve's dies with its
-//! process.
+//! life draws the keys or nonces another drew. That is short of C-09, which substitutes only the I/O boundary: DST runs
+//! none of serve's derivation until it is production code both call. A vault is made for one life of its node and dies
+//! with it, as serve's dies with its process.
 
 use std::collections::BTreeMap;
 use std::fmt::{self, Debug};
@@ -45,8 +45,8 @@ impl Debug for VaultAt {
     }
 }
 
-/// The randomness one life of one node's vault draws its keys and nonces from: the seed's, as a node's shell gives its
-/// own (section 0).
+/// The randomness one life of one node's vault draws its keys and nonces from in a run: the seed's, a stream of its
+/// own, as the module doc says, where serve's shell gives its vault `ShellDraws`.
 pub struct VaultDraws(Mutex<Schedule>);
 
 impl VaultDraws {

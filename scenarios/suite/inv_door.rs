@@ -21,11 +21,14 @@
 //! What it can't judge, it counts rather than passes over: a write of a commit no request of the client's caused (a
 //! timer's fire, a delivery, a message, a module's answer, the kernel's own), or whose request the client's record
 //! doesn't hold. `door_holds` says how many of each a look found, and the seed's report says how many in all (`judged`,
-//! and `counted` beside it); nothing yet asks a floor of them at a run's end (`at_the_end` could), so a storm that judges
-//! no write is not yet caught (inventory row "inv_door write side's gaps" names it), only said. A log read that fails, whatever failed, is no look at that log, and neither is a log on
-//! a disk a fault changed where it lay, nor a node's serving none of it: it is kept, and read again at every later look
-//! until it reads, and what it holds is judged then, since what a log was judged at keeps only the commits judged. One still unread at the run's end,
-//! after the quiet phase, breaks it (`at_the_end`).
+//! and `counted` beside it); nothing yet asks a floor of them at a run's end (`at_the_end` could), so a storm that
+//! judges no write is not yet caught (inventory row "inv_door write side's gaps" names it), only said. A walk that
+//! stops at a log it can't read keeps none of what it counted on that walk, and the commits it judged are passed over
+//! when the log is walked again, so the count can be low, never high. A log read that fails, whatever failed, is no
+//! look at that log, and neither is a log on a disk a fault changed where it lay, nor a node's serving none of it: it
+//! is kept, and read again at every later look until it reads, and what it holds is judged then, since what a log was
+//! judged at keeps only the commits judged. One still unread at the run's end, after the quiet phase, breaks it
+//! (`at_the_end`).
 //!
 //! It names no SPEC promise in `covers` yet. The same defect planted at the machine's own two asks, `policy_says_first`
 //! and `ask_policy` (the kernel asking its door of an App's or a stranger's move as a person's, as
