@@ -253,8 +253,8 @@ fn lint(root: &Path, crates: &BTreeSet<String>, profiles: &[&[&str]]) -> Result<
             .into_iter()
             .filter(|f| dirs.contains(&f.dir));
         let found = found.filter(|f| !(f.lint == ENTRY_LINT && (f.in_a_program || program_dirs.contains(&f.dir))));
-        let (one_call, others): (Vec<Finding>, Vec<Finding>) =
-            found.partition(|f| f.lint == UNSAFE_LINT && !f.from_a_macro && real_path(&root.join(&f.file)) == one_call_file);
+        let (one_call, others): (Vec<Finding>, Vec<Finding>) = found
+            .partition(|f| f.lint == UNSAFE_LINT && !f.from_a_macro && real_path(&root.join(&f.file)) == one_call_file);
         if one_call.len() > 1 {
             broken.extend(one_call.into_iter().map(|f| f.shown));
         }
