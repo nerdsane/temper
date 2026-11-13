@@ -29,7 +29,7 @@ An app is one Quint file, plus any Rust modules it names. v2's own parser reads 
 | Capability | State | Evidence |
 |---|---|---|
 | The three outcomes, judged by the checker, not the solver | Works | `43-small-checker`: a Verus proof of `verdict_of`, cvc5 proofs, a mutation corpus the checker must refuse. UniKon (`604b1e7db`): one app's 5 rules proven, a per-record liveness rule among them |
-| Vacuity and seeds | Works for apps without modules | `85-vacuity-and-seeds`. Apps with modules get "seed checks not run"; the fix is reviewed, not on main |
+| Vacuity and seeds | Works | `85-vacuity-and-seeds`. Since `2f229acfe`, an app with modules runs its 8 seeds on the modules admission compiled, and is refused if no seed calls one or a fault kind it must reach is missed. The suite's apps were admitted that way on a workspace before it landed; the background checks haven't answered on it yet |
 | New versions | In part | `44-serve-evolves`: a version that would strand a record, or one proposed over a version not yet served, is refused. `49-evolution-check` covers a fixed family of changes, not every version: a new rule false for an old state, and a state that can never move, are named as not checked. Read, not run: a record takes one converter, not each later one in turn |
 | Bounded | — | The explorer's search, to the bounds it names, and 8 seeds |
 | Trusted | — | docs/TRUSTED-BASE.md: the kernel crates outside the core, Verus and its bundled Z3, rustc, Lean, Cedar, wasmtime, temperd. Rule proofs trust no solver: the checker judges cvc5's proofs, and Z3 can only refuse. Module and core proofs rest on Verus's Z3 |
@@ -129,7 +129,7 @@ docs/MODELS.md says what each model and proof states, checks and leaves out, and
 | Capability | State | Evidence |
 |---|---|---|
 | Apps admitted, deployed and answering | 38 of 44 | A full run at `3530d8075` (12 November): 37 answered, 819 of 857 moves passed, all read the same after `kill -9`. One more answered alone at `604b1e7db`. No full count since |
-| Apps with modules | 12 of the 38 | Under the stand-in reviewer, with seed checks not run. With module seeds (reviewed, not on main), 11 pass, and the 12th waits on up to 8 more seeds |
+| Apps with modules | 12 of the 38 | Under the stand-in reviewer, counted before module seeds landed (`2f229acfe`). A run of module seeds before landing passed 11 of the 12. The 12th is refused until admission may run up to 8 more seeds (decision 202), so main's count is 37 until then, not shown by a run |
 | The other 6 | Not yet | 4 use patterns v2 leaves out (text-named records, two roles in one statement, v1 id forms, two types messaging each other), to be ported the v2 way. 1 needs a child's move to read its group, v2's to fix. 1 fails the seed check, fixed on a branch |
 
 ## 12. Not built yet
