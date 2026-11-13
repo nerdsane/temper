@@ -9,7 +9,7 @@
 # covers = ["S-MODULE-09"]
 # route = "runtime"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["crate:temper-serve", "crate:temper-ir", "tools/module-compile", "checks/serve-modules", "scenarios/kernel/module-node/modules", "tools/first-run", "version:python3", ".cargo"]
+# reads = ["crate:temper-serve", "crate:temper-ir", "tools/module-compile", "checks/serve-modules", "tools/first-run", "version:python3", ".cargo"]
 set -uo pipefail
 # Beside other checks, what it builds goes to a target directory of its own, compiled in the tree's shared build
 # directory when the runner names one, so no other check's build of these crates with other features replaces
@@ -35,7 +35,7 @@ compiling="$(cd "$compiling/debug" && pwd)"
 rustc --edition 2024 --cap-lints allow -o "$work/stand_in" -L "dependency=${CARGO_BUILD_BUILD_DIR:-$target/..}/debug/deps" \
     --extern "temper_ir=$target/libtemper_ir.rlib" checks/serve-modules/stand_in.rs || exit 2
 printf '#!/bin/sh\nexec "%s" "$1" "%s" "%s"\n' "$work/stand_in" "$compiling/temper-module-compile" \
-    "$PWD/scenarios/kernel/module-node/modules" >"$work/write-the-stand-in"
+    "$PWD/checks/serve-modules/modules" >"$work/write-the-stand-in"
 chmod +x "$work/write-the-stand-in"
 
 broken=0

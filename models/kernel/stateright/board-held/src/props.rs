@@ -204,13 +204,13 @@ pub fn all() -> Vec<Property<Board>> {
             Board::a_deploy_waits(s) && (0..m.size.actors).any(|actor| m.a_handler_can_start(s, actor))
         }),
         // B-1's case: a late write of a life two or more back, behind a later life's stored snapshot, with this life's not yet
-        // stored. `../board` lands it here, and the restore of section 0 never holds it.
+        // stored. `board` lands it here, and the restore of section 0 never holds it.
         Property::sometimes("a_late_write_waits_behind_a_later_lifes_snapshot", |_: &Board, s: &State| {
             let behind = |life: u8, by: Option<u8>| by.is_some_and(|by| life < by && by < s.node.life);
             s.actors.iter().any(|actor| actor.late.iter().any(|(_, life)| behind(*life, actor.stored_by)))
                 || s.control.late.iter().any(|(_, life)| behind(*life, s.control.stored_by))
         }),
-        // The other half of B-1: a restart with nothing on its way keeps an older life's late control entry, which `../board`'s
+        // The other half of B-1: a restart with nothing on its way keeps an older life's late control entry, which `board`'s
         // `Restart` dropped.
         Property::sometimes("a_late_control_entry_outlives_the_next_restart", |_: &Board, s: &State| {
             s.control.late.iter().any(|(_, life)| *life + 1 < s.node.life)
