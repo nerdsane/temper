@@ -845,17 +845,17 @@ impl ShellsNode for OnNode {
     fn heard_no_verdict(&self, _asked: &Admitting, _hash: &str) {}
     fn heard_a_move(&self, _actor: &str, _ended: CallEnded<'_>) {}
     /// As serve's: under the window by this node's own monotonic clock, through the host's one rule.
-    fn kept(&self, actor: &str, body: &[u8]) -> Option<Vec<u8>> {
+    fn kept(&self, actor: &str, body: &[u8], claim: bool) -> Option<Vec<u8>> {
         let mono_ms = self.book.borrow().mono_of(self.node)?;
         let kept = self.claims.borrow();
         let lifes = kept.get(&self.node)?;
         let fresh = |heard_ms| heard_within_the_window(heard_ms, mono_ms);
         (Some(lifes.boots) == self.life)
-            .then(|| lifes.claims.reply_to(actor, body, fresh))
+            .then(|| lifes.claims.reply_to(actor, body, claim, fresh))
             .flatten()
     }
     /// Stamped with when its end came, as the judge heard it (`Judge::heard`), as serve's shell stamps what it hears.
-    fn heard_reply(&self, actor: &str, body: &[u8], reply: &[u8]) {
+    fn heard_reply(&self, actor: &str, body: &[u8], reply: &[u8], claim: bool) {
         let (now, mono_ms) = {
             let mut book = self.book.borrow_mut();
             let heard = book.just_heard.take().filter(|(id, _)| *id == self.asked_last.get());
@@ -872,7 +872,7 @@ impl ShellsNode for OnNode {
                 claims: NodeClaims::default(),
             };
         }
-        lifes.claims.heard(actor, body, reply, mono_ms);
+        lifes.claims.heard(actor, body, reply, claim, mono_ms);
     }
 }
 

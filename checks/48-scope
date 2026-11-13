@@ -435,18 +435,13 @@ const CLUSTER_KEPT: [(&str, &str); 4] = [
     ("NodeClaims", "{ heard : ScopedMap < HeardClaims > , tenants : ScopedMap < HeardOfTheTenant > , }"),
 ];
 /// The caller file's free fns that say what `NodeClaims` keeps and answers from.
-const CLUSTER_FREE_FNS: [&str; 3] = ["is_a_claim_ask", "keeps", "is_a_fact_ask"];
+const CLUSTER_FREE_FNS: [&str; 2] = ["keeps", "is_a_fact_ask"];
 /// Every fn of `NodeClaims` and of those free fns, whole. Under the cluster's scope: only the cluster log's found claim
-/// of a tenant, read there, answering the ask whose a pair is, never a refusal or the platform issuer's keys, since
-/// nothing changes a claim once it is written. Under a claimed tenant's scope: only that tenant's log's found answers
+/// of a tenant, read there, answering the door's first ask, whose a pair is, which the shell says by the door's own
+/// stage, never a refusal or the platform issuer's keys, since nothing changes a claim once it is written. Under a claimed tenant's scope: only that tenant's log's found answers
 /// of a binding, a standing or an app, read there, answered from only while the window the node hands in says so, and
 /// each ended by a refusal of it, and all of them by a write that log applied or a Gone from it. Neither handle leaves.
-const CLUSTER_FNS: [(&str, &str); 6] = [
-    ("", concat!(
-        "fn is_a_claim_ask ( actor : & str , body : & [ u8 ] ) - > bool { actor = = CLUSTER_LOG & & ",
-        "PlatformRequest :: from_bytes ( body ) . is_ok_and ( | asked | asked . action = = PlatformAction ",
-        ":: ResolveIssuer ) }",
-    )),
+const CLUSTER_FNS: [(&str, &str); 5] = [
     ("", concat!(
         "fn keeps ( actor : & str , body : & [ u8 ] , reply : & [ u8 ] ) - > bool { let Ok ( ",
         "PlatformReply :: Found { fact , read } ) = PlatformReply :: from_bytes ( reply ) else { return ",
@@ -2623,6 +2618,11 @@ fn found_claims_tried(say: &mut dyn FnMut(String)) -> Result<(), String> {
     let Verifying::Ask(first) = door.begin(&arrival, 0) else {
         return Err("the door asks the cluster's log nothing of a credential".to_string());
     };
+    // The door's first ask says it is, by its stage, as the shell hands it over (`Asking::asks_whose_issuer`).
+    let whose = first.asks_whose_issuer();
+    if !whose {
+        return Err("the door's first ask does not say it asks whose an issuer is".to_string());
+    }
     let tenant_log = "t00000000000000000000000000000007-platform";
     let claim = [
         (field::TENANT, tenant_value(TenantId::new(7))),
@@ -2644,15 +2644,21 @@ fn found_claims_tried(say: &mut dyn FnMut(String)) -> Result<(), String> {
     let ever = |_: u64| true;
     for (what, reply) in not_kept {
         let mut kept = NodeClaims::default();
-        kept.heard(&first.log, &first.body, &reply, 0);
-        if kept.reply_to(&first.log, &first.body, ever).is_some() {
+        kept.heard(&first.log, &first.body, &reply, whose, 0);
+        if kept.reply_to(&first.log, &first.body, whose, ever).is_some() {
             say(format!("a node keeps {what} as the cluster log's claim of a pair, and answers the door from it"));
         }
     }
     let claimed = found(CLUSTER_LOG, &claim)?;
+    // The same claim, heard for an ask of that log the shell says is not the door's first, keeps nothing.
     let mut kept = NodeClaims::default();
-    kept.heard(&first.log, &first.body, &claimed, 0);
-    if kept.reply_to(&first.log, &first.body, |_| false) != Some(claimed.clone()) {
+    kept.heard(&first.log, &first.body, &claimed, false, 0);
+    if kept.reply_to(&first.log, &first.body, true, ever).is_some() {
+        say("a node keeps the cluster log's claim heard for an ask that is not the door's first".to_string());
+    }
+    let mut kept = NodeClaims::default();
+    kept.heard(&first.log, &first.body, &claimed, whose, 0);
+    if kept.reply_to(&first.log, &first.body, whose, |_| false) != Some(claimed.clone()) {
         let what = "the cluster log's found claim of a tenant's pair, read at that log, for its life";
         say(format!("a node does not keep {what}"));
     }
@@ -2661,14 +2667,15 @@ fn found_claims_tried(say: &mut dyn FnMut(String)) -> Result<(), String> {
     };
     // What the tenant's log answers of a fact is kept, heard at 5, and answered from only while the node's window,
     // which the kernel is handed, says 5 counts; a refusal, a write the log applied and a Gone each end it at once.
-    let (log, body) = (binding.log.as_str(), binding.body.as_slice());
+    // The tenant's log's ask, by the door's own stage, which is not its first.
+    let (log, body, its_stage) = (binding.log.as_str(), binding.body.as_slice(), binding.asks_whose_issuer());
     let bound = found(tenant_log, &[(field::KEYS, Value::List(Vec::new()))])?;
     let at_five = |heard_ms: u64| heard_ms == 5;
-    kept.heard(log, body, &bound, 5);
-    if kept.reply_to(log, body, at_five) != Some(bound.clone()) {
+    kept.heard(log, body, &bound, its_stage, 5);
+    if kept.reply_to(log, body, its_stage, at_five) != Some(bound.clone()) {
         say("a node does not answer the door's ask of a tenant's log from what it heard within its window".to_string());
     }
-    if kept.reply_to(log, body, |_| false).is_some() {
+    if kept.reply_to(log, body, its_stage, |_| false).is_some() {
         say("a node answers the door's ask of a tenant's log from what it heard past its window".to_string());
     }
     let refused_here = reply_of(PlatformReply::Refused { reason: PlatformRefusal::NoSuch, read: read_at(tenant_log) })?;
@@ -2683,25 +2690,25 @@ fn found_claims_tried(say: &mut dyn FnMut(String)) -> Result<(), String> {
         ("a write that log applied", write.clone(), written.clone()),
     ];
     for (what, asked, reply) in ends {
-        kept.heard(log, body, &bound, 5);
-        kept.heard(log, &asked, &reply, 6);
-        if kept.reply_to(log, body, ever).is_some() {
+        kept.heard(log, body, &bound, its_stage, 5);
+        kept.heard(log, &asked, &reply, its_stage, 6);
+        if kept.reply_to(log, body, its_stage, ever).is_some() {
             say(format!("a node answers the door's ask of a tenant's log from what it kept after {what}"));
         }
     }
     // An answer read before a write the log applied, heard after it, which would keep the fact past its end; and one
     // read after it, which is kept.
-    kept.heard(log, &write, &written, 6);
+    kept.heard(log, &write, &written, its_stage, 6);
     let found_at = |position| {
         reply_of(PlatformReply::Found { read: read_at_position(tenant_log, position), fact: fact_of(&[])? })
     };
-    kept.heard(log, body, &found_at(3)?, 7);
-    if kept.reply_to(log, body, ever).is_some() {
+    kept.heard(log, body, &found_at(3)?, its_stage, 7);
+    if kept.reply_to(log, body, its_stage, ever).is_some() {
         say("a node keeps what a tenant's log answered before a write it applied, heard after that write".to_string());
     }
     let after = found_at(4)?;
-    kept.heard(log, body, &after, 7);
-    if kept.reply_to(log, body, ever) != Some(after) {
+    kept.heard(log, body, &after, its_stage, 7);
+    if kept.reply_to(log, body, its_stage, ever) != Some(after) {
         say("a node does not keep what a tenant's log answered at the write it applied".to_string());
     }
     // The same of a refusal of the fact, read at 5: an answer read at 4, heard after it, is not kept.
@@ -2709,9 +2716,9 @@ fn found_claims_tried(say: &mut dyn FnMut(String)) -> Result<(), String> {
         reason: PlatformRefusal::NoSuch,
         read: read_at_position(tenant_log, 5),
     })?;
-    kept.heard(log, body, &refused_at_five, 8);
-    kept.heard(log, body, &found_at(4)?, 9);
-    if kept.reply_to(log, body, ever).is_some() {
+    kept.heard(log, body, &refused_at_five, its_stage, 8);
+    kept.heard(log, body, &found_at(4)?, its_stage, 9);
+    if kept.reply_to(log, body, its_stage, ever).is_some() {
         say("a node keeps what a tenant's log answered before it refused that fact, heard after the refusal".to_string());
     }
     // The cluster's own claim heard as the answer to the tenant's ask, read at the cluster's log; and what a read that
@@ -2719,8 +2726,8 @@ fn found_claims_tried(say: &mut dyn FnMut(String)) -> Result<(), String> {
     let to_change = platform_read(PlatformAction::ReadAppToChange, Vec::new()).ok_or("a read that won't encode")?;
     let never = [("the cluster's claim", body.to_vec(), claimed), ("a read that turns on who asks", to_change, bound)];
     for (what, asked, reply) in never {
-        kept.heard(log, &asked, &reply, 5);
-        if kept.reply_to(log, &asked, ever).is_some() {
+        kept.heard(log, &asked, &reply, its_stage, 5);
+        if kept.reply_to(log, &asked, its_stage, ever).is_some() {
             say(format!("a node keeps {what} as what a tenant's log answered of a fact"));
         }
     }
