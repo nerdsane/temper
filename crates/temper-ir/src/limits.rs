@@ -1036,10 +1036,11 @@ pub const EFFECT_LONGEST_WAIT: Limit<Milliseconds> = Limit::new(
     Reason::Spec("S-WORK-07: an effect is resent at a stated backoff, so a long outage costs few attempts"),
 );
 
-/// How long after its commit an effect may begin an attempt, three days, well inside the dedup window, so no attempt
-/// outlives v2's record of its key, and with its waits that is some 25 attempts.
+/// How long after its commit an effect may begin a resend, three days, well inside the dedup window, so no resend
+/// outlives v2's record of its key, and with its waits that is some 25 attempts. A first attempt is not held to it,
+/// since nothing was sent before it (S-DOOR-12).
 pub const EFFECT_RETRY_WINDOW: Limit<Milliseconds> = Limit::new(
-    "how long after its commit an effect's attempts may begin",
+    "how long after its commit an effect's resends may begin",
     Milliseconds(259_200_000),
     Reason::Spec("S-WORK-07: retries stop at a stated bound inside the dedup window, and then the effect ends unknown"),
 );
