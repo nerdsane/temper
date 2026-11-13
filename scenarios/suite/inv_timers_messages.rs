@@ -21,9 +21,9 @@
 //! A fire and a give-up each name the arming they spend, by the position of the commit that armed it (`caused_by`) and
 //! the timer (`fired`), and a `GiveUp` commit names it in its cause as well, so two commits of one log that name one
 //! arming are two ends of it. A message is decided in its receiver under the key its sender's commit stored for it at
-//! its step (`follow_on_keys`), so its receiver is found by that key and never by a name worked out here, and the
-//! positions one log of a receiver decided a sender's messages at follow that sender's log order. A sender sends a
-//! receiver its next message only once the earlier one's outcome is in its log (S-WORK-05), so of its messages to one
+//! its step (`follow_on_keys`; a give-up's in its `GivesUp` claim fact), so its receiver is found by that key and never
+//! by a name worked out here, and the positions one log of a receiver decided a sender's messages at follow that
+//! sender's log order. A sender sends a receiver its next message only once the earlier one's outcome is in its log (S-WORK-05), so of its messages to one
 //! receiver, whose follow-ons name it by one value (a message, a make, or a key's give-up, which its commit's claim
 //! facts hold at the places after the step's follow-ons), one whose outcome its log journals has every earlier one's
 //! outcome journaled before it. A message not yet decided or ended is not judged:
