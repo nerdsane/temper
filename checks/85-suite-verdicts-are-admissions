@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# The verdicts the suite's storm installs its apps under are the real admission program's, as production reads them
-# (C-04: the simulator runs production). Each app the storm installs (scenarios/suite/apps/mod.rs) has the record admission
+# The verdicts the suite's storm installs its apps under are the real admission program's, as production reads them, so
+# the simulator runs on what production would (C-09's, which this does not cover by its route), and anyone holding an
+# app's bundle and the pinned tools gets the record admission journals on it (S-VERIFY-07). Each app the storm installs (scenarios/suite/apps/mod.rs) has the record admission
 # journals on its bundle held beside it, `<name>.verdict`, which the storm's operator puts in an app's place in the
 # storm's store before its people propose the bundle, and which the storm's nodes and the API read there, as
 # temper-serve's program reads its store. So no solver runs in a storm. This writes each app's marked part with the real
@@ -25,7 +26,7 @@
 #
 # Exit 1 means a held record is not what admission journals, and exit 2 means this could not run, as it can't where the
 # pinned tools are not.
-# covers = ["C-04"]
+# covers = ["S-VERIFY-07"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
 # reads = ["scenarios/suite/apps", "checks/suite-verdicts", "tools/seeds", "rust-toolchain.toml", "checks/admission-binary/app.qnt", "checks/authoring-pilot/fill.rs", "checks/serve-modules/bundle.rs", "tools/module-compile", "crates", "crate:temper-admission", "crate:temper-check", "crate:temper-ir", "crate:temper-sim", "version:verus", ".cargo", "outside:$TEMPER_V2_SOLVERS"]
