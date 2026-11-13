@@ -1,0 +1,19 @@
+check: a_storm_holds_every_invariant
+line: the client heard a platform read reflecting position
+by: plantwriter
+why: S-LOG-02 and S-COMMIT-02 (a read reflects only positions the bucket holds): a platform log's decision names the position after its last commit as the one it read, so every platform read's reply claims a position the log has not committed, and on an empty log one it never will.
+
+diff --git a/crates/temper-kernel/src/platform.rs b/crates/temper-kernel/src/platform.rs
+index 117fc71..db1827c 100644
+--- a/crates/temper-kernel/src/platform.rs
++++ b/crates/temper-kernel/src/platform.rs
+@@ -767,8 +767,7 @@ impl Facts {
+ 
+     /// The position of the last commit, which is what a decision here read.
+     fn read_by_a_decision(&self, log: Log<'_>) -> Vec<LogPosition> {
+-        self.next_position
+-            .checked_sub(1)
++        Some(self.next_position)
+             .map(|position| LogPosition {
+                 log: log.name(),
+                 position,
