@@ -119,8 +119,8 @@ pub struct CheckedAtItsPosition {
 struct Walks {
     /// Each node's log of each actor as the last look that read it walked it.
     walked: BTreeMap<(u64, String), Walk>,
-    /// The asks of the client's read so far, by their id.
-    asks_read: BTreeSet<u64>,
+    /// How many of the client's finished asks have been read for their moves: what it heard is only ever added to.
+    heard_read: usize,
     /// Each move the client sent, by the actor it asked and the key it was sent under: each other move under one key
     /// once.
     sent: BTreeMap<(String, String), Vec<MoveRequest>>,
@@ -428,20 +428,21 @@ impl Walks {
         Ok(found)
     }
 
-    /// Each ask of the client's not read before, the moves among them kept by their actor and key.
+    /// The moves among the client's asks not read before, kept by their actor and key: each finished ask once, as what
+    /// the client heard is only ever added to (`HeardLog`), and each ask still in flight, a few at most, again.
     fn read_asks(&mut self, seen: &dyn Sees) {
-        for heard in seen.sent() {
-            if !self.asks_read.insert(heard.id) {
-                continue;
-            }
-            let Some(request) = move_in(&heard.body) else {
+        let heard = seen.heard();
+        let finished = heard.get(self.heard_read..).unwrap_or_default();
+        for one in finished.iter().chain(seen.asking()) {
+            let Some(request) = move_in(&one.body) else {
                 continue;
             };
-            let under = self.sent.entry((heard.actor.clone(), request.key.clone())).or_default();
+            let under = self.sent.entry((one.actor.clone(), request.key.clone())).or_default();
             if !under.contains(&request) {
                 under.push(request);
             }
         }
+        self.heard_read = heard.len();
     }
 
     /// Each of the client's asks finished since the last look that it heard refused: one for a reason only the step
