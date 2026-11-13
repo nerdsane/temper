@@ -96,7 +96,8 @@ fn split(input: &[u8]) -> Split {
     }
 }
 
-fn files_of_bundle(text: &str) -> Option<Vec<BundleFile>> {
+/// A bundle's files, in the one bundle form the gate reads, or its whole text as its one spec.
+pub fn files_of_bundle(text: &str) -> Option<Vec<BundleFile>> {
     let one_spec = || {
         alloc::vec![BundleFile {
             path: THE_SPEC.to_string(),
@@ -199,6 +200,8 @@ pub struct Judged {
     pub admitted: Option<Admitted>,
     pub review: ModuleReviews,
     pub modules: Vec<String>,
+    /// Each module's line, `<name> <hash>`, with what its compiler gave under that hash, for the last step.
+    pub compiled: Vec<(String, Vec<u8>)>,
     pub trusted: Vec<String>,
     pub compared_with: Option<String>,
 }
@@ -226,6 +229,7 @@ impl Judged {
             admitted: None,
             review: ModuleReviews::default(),
             modules: Vec::new(),
+            compiled: Vec::new(),
             trusted: Vec::new(),
             compared_with: None,
         }
@@ -254,7 +258,7 @@ fn judge_loaded(
     (app, parent): (&App, Option<&Parent<'_>>),
     sources: &[BundleFile],
     rule_step: impl FnOnce(&App) -> Judged,
-    (steps, last_step): (ModuleSteps<'_>, impl FnOnce(&App) -> LastStep),
+    (steps, last_step): (ModuleSteps<'_>, impl FnOnce(&App, &[(String, Vec<u8>)]) -> LastStep),
 ) -> Judged {
     if let Some(raises) = a_move_that_raises(app) {
         return Judged::stopped_at(RULE_VERDICTS, format!("{RULE_VERDICTS}: the raising proof: {raises:?}"));
@@ -298,7 +302,8 @@ fn judge_loaded(
     if judged.refused_at.is_some() {
         return judged;
     }
-    after_the_last(judged, last_step(app))
+    let last = last_step(app, &judged.compiled);
+    after_the_last(judged, last)
 }
 
 /// Why a version does not go over the records stored under the version it replaces, in words.
@@ -799,7 +804,7 @@ fn judge_modules(app: &App, sources: &[BundleFile], steps: ModuleSteps<'_>) -> J
         stored,
     } = steps;
     let mut asks = Vec::new();
-    let mut compiled = Vec::new();
+    let (mut compiled, mut held) = (Vec::new(), Vec::new());
     let mut trusted = Vec::new();
     for contract in &app.module_contracts {
         let name = contract.name.as_str();
@@ -816,7 +821,8 @@ fn judge_modules(app: &App, sources: &[BundleFile], steps: ModuleSteps<'_>) -> J
             return Judged::stopped_at(MODULES, format!("{MODULES}: {name}: {}", on_one_line(&why.to_string())));
         }
         match tools.compile_for_a_node(contract) {
-            Ok(hash) => {
+            Ok((hash, bytes)) => {
+                held.push((format!("{name} {hash}"), bytes));
                 compiled.push(format!("{name} {hash}"));
                 trusted.extend(tools.trusted_calls(contract, source));
             }
@@ -892,10 +898,10 @@ fn judge_modules(app: &App, sources: &[BundleFile], steps: ModuleSteps<'_>) -> J
         Some(_) => [REVIEW, VACUITY].map(ToString::to_string).to_vec(),
         None => [VACUITY].map(ToString::to_string).to_vec(),
     };
-    let (modules, trusted) = if refused_at.is_none() {
-        (compiled, trusted)
+    let (modules, compiled, trusted) = if refused_at.is_none() {
+        (compiled, held, trusted)
     } else {
-        (Vec::new(), Vec::new())
+        (Vec::new(), Vec::new(), Vec::new())
     };
     Judged {
         refused_at,
@@ -905,6 +911,7 @@ fn judge_modules(app: &App, sources: &[BundleFile], steps: ModuleSteps<'_>) -> J
         admitted: None,
         review,
         modules,
+        compiled,
         trusted,
         compared_with: None,
     }
@@ -926,11 +933,12 @@ impl ModuleTools for NoModuleTools {
     }
 }
 
+/// The last step is told each module line the module step wrote, `<name> <hash>`, with what was compiled under it.
 pub fn judge_with_modules(
     bundle: &[u8],
     rule_step: impl FnOnce(&App) -> Judged,
     steps: ModuleSteps<'_>,
-    last_step: impl FnOnce(&App) -> LastStep,
+    last_step: impl FnOnce(&App, &[(String, Vec<u8>)]) -> LastStep,
 ) -> Judged {
     let Split { bundle, replaced } = split(bundle);
     let Ok(text) = core::str::from_utf8(&bundle) else {
@@ -972,7 +980,7 @@ pub fn judge_with_modules(
 pub fn judge(
     bundle: &[u8],
     rule_step: impl FnOnce(&App) -> Judged,
-    last_step: impl FnOnce(&App) -> LastStep,
+    last_step: impl FnOnce(&App, &[(String, Vec<u8>)]) -> LastStep,
 ) -> Judged {
     let steps = ModuleSteps {
         tools: &mut NoModuleTools,
@@ -986,7 +994,7 @@ pub fn verdict_on(bundle: &[u8], pinned_tools: Vec<PinnedTool>) -> VerdictRecord
     let judged = judge(
         bundle,
         |_| Judged::stopped_at(RULE_VERDICTS, NO_SOLVER.to_string()),
-        |_| LastStep::default(),
+        |_, _| LastStep::default(),
     );
     verdict_record_of(bundle, judged, pinned_tools)
 }
@@ -1104,7 +1112,8 @@ impl From<LimitReached> for ModuleStepFailed {
 
 pub trait ModuleTools {
     fn prove_and_build(&mut self, contract: &ModuleContract, source: &str) -> Result<(), ModuleStepFailed>;
-    fn compile_for_a_node(&mut self, _: &ModuleContract) -> Result<String, ModuleStepFailed> {
+    /// What was compiled of this module for a node: the hash its verdict names it by, and the bytes under that hash.
+    fn compile_for_a_node(&mut self, _: &ModuleContract) -> Result<(String, Vec<u8>), ModuleStepFailed> {
         Err(ModuleStepFailed::NoCompiler)
     }
     fn trusted_calls(&self, _: &ModuleContract, _: &str) -> Vec<String> {
@@ -1123,7 +1132,7 @@ pub fn verdict_with_modules(bundle: &[u8], pinned_tools: Vec<PinnedTool>, steps:
         bundle,
         |_| Judged::stopped_at(RULE_VERDICTS, NO_SOLVER.to_string()),
         steps,
-        |_| LastStep::default(),
+        |_, _| LastStep::default(),
     );
     verdict_record_of(bundle, judged, pinned_tools)
 }

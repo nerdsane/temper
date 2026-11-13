@@ -5,8 +5,8 @@ use wasmtime::{Config, Engine, ModuleVersionStrategy};
 pub const ENGINE_PIN: &str = "temper-v2 engine 1 on wasmtime 36.0.20";
 const ENGINE_TARGET: &str = "x86_64-unknown-linux-gnu";
 
-pub fn engine_settings() -> Result<Config, String> {
-    let refused = |error: wasmtime::Error| error.to_string();
+pub fn engine_settings() -> Result<Config, EngineRefused> {
+    let refused = |error: wasmtime::Error| EngineRefused(error.to_string());
     let mut settings = Config::new();
     settings
         .consume_fuel(true)
@@ -62,3 +62,6 @@ pub fn allowed(engine: &Engine, form: Form, component: &Component) -> Result<(),
     }
     Ok(())
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EngineRefused(pub String);
