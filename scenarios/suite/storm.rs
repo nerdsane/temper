@@ -634,7 +634,7 @@ pub struct Run {
     /// Each actor a caller has written to, with its app's place, its record's type and its id.
     written: Vec<(String, (Place, String, String))>,
     /// Each actor the client heard one of its moves commit on, so a record that is there: what a move but a make is drawn
-    /// on.
+    /// on, beside one slot for a record asked of and not heard made, or a fresh one.
     committed_on: BTreeSet<String>,
     /// Each tenant's installed apps, which the storm's callers ask of.
     pub places: Vec<Tenant>,
@@ -2058,7 +2058,7 @@ impl Run {
                 return Some(request);
             }
             // An again asks a second effect of a tell its tenant's callers made, which waits behind any of its record's
-            // still in flight.
+            // still in flight; or, by the slot beside the made ones, a tell not heard made or a fresh one.
             14 => {
                 let place = tenant.teller?;
                 let tell = record.clone();
