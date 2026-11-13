@@ -30,7 +30,8 @@ usage: temper-v2 <command>
   check [--only a,b | --skip a,b]
                              run every check in checks/ on this tree, or part of them; a name ending
                              in * is every check it starts; on main's line a part's answers count as a whole run's
-  push [--approved <text>]   check what the commits touch, merge main in, and move main
+  push [--approved <text>]   check what the commits touch, merge main in, and move main; main's own
+                             landings go through run/pushf.sh, which is in the records, not this repo
   status [--json]            the promise ledger at main's tip, each check by its newest answer on main's line
   dst <scenario|a,b|all> [--seeds N] [--seed S] [--twice | --twice-first N] [--shard i/n]
                              run DST and print each trace hash; --twice checks each seed repeats;
@@ -48,8 +49,11 @@ usage: temper-v2 <command>
 
 SPEC.md is read from the path in TEMPER_V2_SPEC, unless one is given here.
 
-A change that could loosen what judges (see push.rs) reaches main only with --approved, carrying
-Sesh's words and where they were said. Adding a check, a scenario, a plant or a model needs none.
+A change that could loosen what judges (see push.rs) reaches main only with --approved \"Per decision
+<N>[ (<item>)]; reviewed run/reviews/<name>.md\", read from the records, which are not in this repo:
+TEMPER_V2_DECISIONS names their DECISIONS.md, which must hold decision N as Sesh's, and the review must be a
+file under run/reviews beside it. With no records to read, push takes no approval. Adding a check, a
+scenario, a plant or a model needs none.
 ";
 
 const PROTECTED: &[&str] = &[
@@ -347,7 +351,12 @@ fn run_in_box() -> Result<()> {
         return Ok(());
     }
     let exe = env::current_exe().map_err(|e| e.to_string())?;
-    let status = scope_command()
+    let mut boxed = scope_command();
+    // push reads its approval's records again inside the box.
+    if let Some(records) = env::var_os("TEMPER_V2_DECISIONS") {
+        boxed.env("TEMPER_V2_DECISIONS", records);
+    }
+    let status = boxed
         .arg(exe)
         .args(env::args_os().skip(1))
         .status()
@@ -978,10 +987,17 @@ pub fn touched_cases() -> (usize, Vec<String>) {
         }
     }
     let to_the_background = [
-        ("47-sim-runs-production", true),
-        ("49-module-proofs", true),
+        ("47-sim-runs-production", false),
+        ("49-module-proofs", false),
+        ("43-proof-gate-says-no", false),
+        ("49-lean-checker", false),
+        ("78-proof-on-host-calls-and-the-link", false),
+        ("47-determinism", true),
+        ("49-lean-translation", true),
+        ("74-proof-on-host", true),
         ("60-dst", true),
-        ("49-lean-sheet", true),
+        ("44-serve-sheet", true),
+        ("49-lean-sheet", false),
         ("49-leaner", false),
         ("45-assertion-backends", false),
     ];
