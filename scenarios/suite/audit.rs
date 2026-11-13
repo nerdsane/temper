@@ -21,7 +21,10 @@
 //!   before it, so the refused or failed answer is held to it.
 //! - **A read reflects only what is confirmed (S-LOG-02).** A read's or a page's answer that reflects a position
 //!   reflects one the rebuilt log holds. The storm's read step (`Run::a_read`) asks reads through the nodes' fronts;
-//!   this counts what it judges, and the run's end says the counts.
+//!   this counts what it judges, and the run's end says the counts. A platform log's read is held by its own reply's
+//!   form (`PlatformReply`, whose `read` names each position of each platform log it decided on), at the positions of
+//!   the log asked; one naming none of that log claims nothing of it, and is counted so. A record's read reply is
+//!   another form, and a platform's reply read as one would claim a position its log never named.
 //!
 //! Each answer goes to the rule its request's form asks for, as the kernel reads the form (`Heard::is`, which the storm
 //! sets from `Asks::of(&request.body)`, storm.rs's `Run::ask`): a read's to the read rule, a write's to the write rules.
@@ -41,6 +44,7 @@ use temper_kernel::claims::GrantedMove;
 use temper_kernel::commit::{AskedOfASet, CommitKey, CommitRecord, Conditional, MoveReply, MoveRequest};
 use temper_kernel::log::{LOG_PREFIX, log_key};
 use temper_kernel::outcome::{ReadOutcome, WriteOutcome};
+use temper_kernel::platform::{PlatformReply, PlatformRequest};
 use temper_sim::{Event, Failure};
 
 use super::invariant::{Heard, Sees, Snapshot};
@@ -61,8 +65,10 @@ pub struct Judged {
     pub receipts: u64,
     /// Refused or failed writes held to no applied commit.
     pub refusals: u64,
-    /// Reads and pages held to a position the bucket holds.
+    /// Reads and pages held to a position the bucket holds, a platform log's reads among them.
     pub reads: u64,
+    /// A platform log's reads whose reply names no position of that log: they claim nothing of it.
+    pub claim_nothing: u64,
     /// Writes whose request names no key the kernel's forms read or whose end is unknown, answers the read rule can't
     /// read, and asks that ended with nothing heard.
     pub unjudged: u64,
@@ -234,6 +240,48 @@ impl Audit {
                     }
                     WriteOutcome::Unknown { .. } => judged.unjudged = judged.unjudged.saturating_add(1),
                 }
+                self.judged.insert(at);
+                continue;
+            }
+            // A platform log's read is answered by its own reply, which names each position of each platform log the read
+            // decided on (`PlatformReply`'s `read`, S-LOG-11): it is held at the positions of the log asked, and one that
+            // names none claims nothing of it. A record's read reply is another form, which the platform's must not be
+            // read as.
+            if PlatformRequest::from_bytes(body).is_ok() {
+                let Event::Answered { reply, .. } = event else {
+                    judged.unjudged = judged.unjudged.saturating_add(1);
+                    self.judged.insert(at);
+                    continue;
+                };
+                let read = match PlatformReply::from_bytes(reply) {
+                    Ok(PlatformReply::Found { read, .. } | PlatformReply::Applied { read, .. } | PlatformReply::Refused { read, .. }) => read,
+                    Err(why) => {
+                        return Err(format!(
+                            "{actor}: the client heard a platform read answered with a reply that does not read as a \
+                             platform log's: {why:?}"
+                        ));
+                    }
+                };
+                let own: Vec<u64> = read.iter().filter(|one| one.log == actor).map(|one| one.position).collect();
+                if own.is_empty() {
+                    judged.claim_nothing = judged.claim_nothing.saturating_add(1);
+                    self.judged.insert(at);
+                    continue;
+                }
+                for position in own {
+                    let heard = format!("{actor}: the client heard a platform read reflecting position {position}");
+                    if log.is_none() {
+                        return Err(none(heard));
+                    }
+                    if !held.contains_key(&position) {
+                        return Err(format!(
+                            "{heard}, and the bucket's log holds {} commits, to {:?}",
+                            held.len(),
+                            held.keys().next_back()
+                        ));
+                    }
+                }
+                judged.reads = judged.reads.saturating_add(1);
                 self.judged.insert(at);
                 continue;
             }
