@@ -33,7 +33,6 @@ use temper_ir::values::{Name, Type};
 
 use crate::opaque_core::{StandIn, asked_in, stand_ins_text};
 use crate::opaque_std::{Opaque, named_by, proof_text};
-use crate::vacuity::Compiled;
 
 /// What an author's source may not name, whatever else it does: each is a way to have Verus trust what it did not prove,
 /// or to reach past the module's one import. The door's function and the stand-ins of f64's and f32's functions, and of
@@ -1319,8 +1318,6 @@ pub struct ModuleBuilder {
     pub store: String,
     /// Where what a node runs of each module goes, by its hash: beside the verdict that names it.
     pub artefacts: String,
-    /// What the pinned compiler printed of each module it compiled, by its hash, for the seed step.
-    pub compiled: Compiled,
     /// The stand-ins of core's and alloc's Verus was given for each module it proved, by where its build goes, which its
     /// verdict names (decision 197 (a)).
     pub given: BTreeMap<String, Vec<StandIn>>,
@@ -1355,10 +1352,10 @@ impl ModuleTools for ModuleBuilder {
 
     /// The pinned compiler over what was built for this contract, for the engine a node runs it on. It writes what a node
     /// runs beside the verdict under its own hash and prints that hash, which the verdict names, then those bytes in hex.
-    /// A node loads nothing that does not come to it (C-15), and admission reads no file back (S-VERIFY-07): it keeps the
+    /// A node loads nothing that does not come to it (C-15), and admission reads no file back (S-VERIFY-07): it takes the
     /// bytes the tool printed, if they are what that hash names, only to pipe them to the seed program
     /// (`crate::vacuity::seeds_of`), so the seeds run the module a node that loads this verdict would.
-    fn compile_for_a_node(&mut self, contract: &ModuleContract) -> Result<String, ModuleStepFailed> {
+    fn compile_for_a_node(&mut self, contract: &ModuleContract) -> Result<(String, Vec<u8>), ModuleStepFailed> {
         let built = built_module_path(&self.store, contract);
         make_directories(&self.artefacts).map_err(|failure| could_not_run("admission", &failure))?;
         let (tools, args) = (&self.tools, ["artefact".to_string(), built, self.artefacts.clone()]);
@@ -1377,8 +1374,7 @@ impl ModuleTools for ModuleBuilder {
             return Err(refused(on_one_line(&hash)));
         }
         let held = held.ok_or_else(|| refused(format!("{hash}, and no artefact of that hash after it")))?;
-        self.compiled.borrow_mut().insert(hash.clone(), held);
-        Ok(hash)
+        Ok((hash, held))
     }
 
     fn trusted_calls(&self, contract: &ModuleContract, source: &str) -> Vec<String> {

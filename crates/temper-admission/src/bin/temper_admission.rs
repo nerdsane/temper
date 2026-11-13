@@ -118,12 +118,10 @@ fn run(args: &[String]) -> Result<bool, WillNotRun> {
         tools: tools_for_modules,
         store: inputs.store.to_string(),
         artefacts: format!("{}/{}", inputs.store, bundle_hash(&bundle)),
-        compiled: Default::default(),
         given: Default::default(),
     };
     let seeds = SeedTools {
         seeds: path_of("seeds"),
-        compiled: module_tools.compiled.clone(),
     };
     let modules: &mut dyn ModuleTools = &mut module_tools;
     let judges = (modules, reviewer, Some(&seeds));

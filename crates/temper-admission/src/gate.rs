@@ -100,6 +100,7 @@ fn judge_every_rule(app: &App, tools: &Tools) -> Judged {
         admitted: None,
         review: Default::default(),
         modules: Vec::new(),
+        compiled: Vec::new(),
         trusted: Vec::new(),
         compared_with: None,
     }
@@ -107,7 +108,7 @@ fn judge_every_rule(app: &App, tools: &Tools) -> Judged {
 
 /// The last step: the vacuity checks, then the seeds if the seed program was named, on what admission compiled of each
 /// module these lines name. A step that refuses stops there.
-fn last_step(app: &App, bundle: &[u8], seeds: Option<&SeedTools>, modules: &[String]) -> LastStep {
+fn last_step(app: &App, bundle: &[u8], seeds: Option<&SeedTools>, modules: &[(String, Vec<u8>)]) -> LastStep {
     let mut bounds = match vacuity_of(app) {
         Ok(lines) => lines,
         Err(why) => {
