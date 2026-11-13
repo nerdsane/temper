@@ -393,7 +393,22 @@ fn main() -> ExitCode {
         Box::new(Expr::Bound(name("o"))),
         Box::new(Expr::Literal(Value::Text("first".to_string().into()))),
     );
-    let item_of_o = Expr::Binary(BinaryOp::Get, Box::new(Expr::Table(name("Item"))), Box::new(child_of_o));
+    let item_of_o = Expr::Binary(BinaryOp::Get, Box::new(Expr::Table(name("Item"))), Box::new(child_of_o.clone()));
+    // The same lookups with the table not written in place, or with a key that is not that table's own: each may name
+    // another actor's record.
+    let either = Expr::If {
+        condition: Box::new(Expr::Literal(Value::Bool(true))),
+        then: Box::new(Expr::Table(name("Order"))),
+        otherwise: Box::new(Expr::Table(name("Order"))),
+    };
+    let put = Expr::Put {
+        map: Box::new(Expr::Table(name("Order"))),
+        key: Box::new(Expr::Bound(name("o"))),
+        value: Box::new(own()),
+    };
+    let through = |table: Expr| Expr::Binary(BinaryOp::Get, Box::new(table), Box::new(Expr::Bound(name("o"))));
+    let order_by_child_id = order_of(child_of_o);
+    let item_by_root_id = Expr::Binary(BinaryOp::Get, Box::new(Expr::Table(name("Item"))), Box::new(Expr::Bound(name("o"))));
     let childless_name = childless.as_ref().map_or("none", Name::as_str).to_string();
     let like = reaches.rules.first().cloned();
     for (called, holds) in [
@@ -404,6 +419,10 @@ fn main() -> ExitCode {
         ("orders_by_their_own_id", every_order(field_of(own(), "Order", "total"))),
         ("orders_through_a_field", every_order(field_of(through_a_field, "Order", "total"))),
         ("items_by_a_child_id", every_order(field_of(item_of_o, "Item", "quantity"))),
+        ("orders_through_a_choice", every_order(field_of(through(either), "Order", "total"))),
+        ("orders_through_a_put", every_order(field_of(through(put), "Order", "total"))),
+        ("orders_by_a_child_id", every_order(field_of(order_by_child_id, "Order", "total"))),
+        ("items_by_the_root_id", every_order(field_of(item_by_root_id, "Item", "quantity"))),
     ] {
         reaches.rules.extend(like.clone().map(|mut rule| {
             rule.name = name(called);
@@ -425,6 +444,10 @@ fn main() -> ExitCode {
         ("orders_by_their_own_id", Reach::OneActor),
         ("orders_through_a_field", Reach::AcrossActorsUncovered),
         ("items_by_a_child_id", Reach::OneActor),
+        ("orders_through_a_choice", Reach::AcrossActorsUncovered),
+        ("orders_through_a_put", Reach::AcrossActorsUncovered),
+        ("orders_by_a_child_id", Reach::AcrossActorsUncovered),
+        ("items_by_the_root_id", Reach::AcrossActorsUncovered),
     ] {
         let reach = reaches.rules.iter().find(|rule| rule.name.as_str() == called).map(|rule| reach_of(&reaches, rule));
         expect(called, reach == Some(wanted), format!("{reach:?}"));
