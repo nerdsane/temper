@@ -3192,6 +3192,16 @@ impl<M: MakesMachine> Sim<M> {
         self.outside_work.runs()
     }
 
+    /// How many calls of this actor's app's modules the nodes ran, by that app's module host's own count, which no
+    /// record of this run's keeps beside it.
+    #[must_use]
+    pub fn module_calls_of(&self, actor: &str) -> u64 {
+        match mint_running(&runtime_name(actor)) {
+            Ok(RunningScope::Actor(actor)) => self.modules.0.get(&actor.app()).map_or(0, AppModules::calls),
+            _ => 0,
+        }
+    }
+
     /// The seed this run was started with.
     #[must_use]
     pub const fn seed(&self) -> u64 {
