@@ -3282,8 +3282,9 @@ impl MoveMachine {
 
     /// Journals an attempt's start and answers with its go-ahead, or with no, if this holder may not begin it: the
     /// effect has moved on, it is not this holder's to send, or its time has not come. A resend past what its target
-    /// keeps keys for and the dedup window begins nothing, and ends unknown; a first attempt is always sent, however
-    /// long it waited behind its record's other effects, as those bound resends only (S-DOOR-12, S-WORK-07).
+    /// keeps keys for and the effects' retry window begins nothing, and ends unknown; that window never stops a first
+    /// attempt, however long it waited behind its record's other effects, as it bounds resends only (S-DOOR-12,
+    /// S-WORK-07).
     fn begin_attempt(
         &mut self,
         position: u64,
