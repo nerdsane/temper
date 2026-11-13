@@ -1,4 +1,5 @@
 check: 48-scope
+line: a shell's kept is called in
 by: plantwriter-2
 why: S-TENANT-01 and S-LOG-11: the shell answers an ask from the cluster's kept claims before `asked_or_kept` reads its stage, as though every ask were the door's first, so a kept claim answers an ask whose stage does not say it is the claim ask.
 
