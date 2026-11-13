@@ -78,8 +78,8 @@
 //!   every transition, so only a transition that both wrote it and dropped the log could do that.
 //! - A version a deploy serves is judged only once its table is here. No storm deploys a second version yet, since
 //!   production refuses one over a deployed bundle until evolution lands.
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Mutex;
 
 use super::apps::{self, Loaded};
 use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId};
@@ -1162,7 +1162,7 @@ impl From<String> for Unjudged {
 /// says, by its table here.
 #[derive(Default)]
 pub struct PolicyHolds {
-    kept: Mutex<Kept>,
+    kept: RefCell<Kept>,
 }
 
 impl Invariant for PolicyHolds {
@@ -1179,8 +1179,8 @@ impl Invariant for PolicyHolds {
         self.look(seen).map_err(|what| self.broken(what))?;
         let kept = self
             .kept
-            .lock()
-            .map_err(|_| self.broken("a check before this one panicked".to_owned()))?;
+            .try_borrow_mut()
+            .map_err(|_| self.broken("this check's state is already in use by another look".to_owned()))?;
         if let Some(((node, actor), why)) = kept.unread.iter().next() {
             return Err(self.broken(format!(
                 "{actor} on node {node}: its log never read again before the run's end, so what it holds was never \
@@ -1219,8 +1219,8 @@ impl PolicyHolds {
     fn look(&self, seen: &dyn Sees) -> Result<(), String> {
         let mut kept = self
             .kept
-            .lock()
-            .map_err(|_| "a check before this one panicked".to_owned())?;
+            .try_borrow_mut()
+            .map_err(|_| "this check's state is already in use by another look".to_owned())?;
         if kept.bundles.is_none() {
             kept.bundles = Some(bundles()?);
         }

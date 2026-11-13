@@ -44,8 +44,8 @@
 //! past them. What a look judges is then what it judged before: the first answer, in the order heard, that names a
 //! tenant told at this look, as this look writes it; and each log read now, row by row, against the tenants told now,
 //! what was sent to its actor so far, the asks going now among it, and what the messages in its log as read now named.
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Mutex;
 
 use temper_ir::kinds::principal::Cause;
 use temper_kernel::commit::{CommitKey, CommitRecord};
@@ -59,7 +59,7 @@ use super::unread::Unread;
 #[derive(Debug, Default)]
 pub struct NoTenantCrossed {
     unread: Unread,
-    kept: Mutex<Carried>,
+    kept: RefCell<Carried>,
 }
 
 /// A tenant, by the bits of its id.
@@ -440,8 +440,8 @@ impl NoTenantCrossed {
     fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
         let mut kept = self
             .kept
-            .lock()
-            .map_err(|_| self.broken("a check before this one panicked".to_owned()))?;
+            .try_borrow_mut()
+            .map_err(|_| self.broken("this check's state is already in use by another look".to_owned()))?;
         let logs = self.served(seen, &mut kept)?;
         let tenants = kept.tenants(seen);
         kept.hear(seen);
