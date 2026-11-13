@@ -26,8 +26,9 @@
 //! sender's log order. A sender sends a receiver its next message only once the earlier one's outcome is in its log
 //! (S-WORK-05), so of its messages to one receiver, whose follow-ons name it by one value (a message, a make, or a
 //! key's give-up, which its commit's claim facts hold at the places after the step's follow-ons), one whose outcome
-//! its log journals has every earlier one's outcome journaled before it. A message not yet decided or ended is not judged:
-//! delivery is at least once and takes its time. Between steps each keeps only the logs it could not read (`Unread`).
+//! its log journals has every earlier one's outcome journaled before it. A message not yet decided or ended is not
+//! judged: delivery is at least once and takes its time. Between steps each keeps only the logs it could not read
+//! (`Unread`).
 //!
 //! `each_arming_ends_once` says how many ends of an arming it judged, for the seed's report (`judged`), each commit once
 //! however many logs and looks showed it, by its actor and position.
