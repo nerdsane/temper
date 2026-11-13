@@ -24,10 +24,10 @@
 //!   a guard, a rule, a child), whose reply names the position it was decided on, is run again by the same `move_of`
 //!   and step on the records the rows to that position leave, under the bundle of the commit there, once some node's
 //!   log shows that position, and the step must refuse it there for that reason; and one refused for no such record
-//!   must not name a position whose rows hold that record. A request decided on an older state and refused for it breaks it,
-//!   "a request not decided at its position". The reply holds no time, so the move is built at the commit time of the
-//!   row it names, the earliest it can have been decided at: a guard that reads the time could differ (no app of the
-//!   storm's has one).
+//!   must not name a position whose rows hold that record. A request decided on an older state and refused for it
+//!   breaks it, "a request not decided at its position". The reply holds no time, so the move is built at the commit
+//!   time of the row it names, the earliest it can have been decided at: a guard that reads the time could differ (no
+//!   app of the storm's has one).
 //!
 //! A request's move is the one the client sent of that actor under the commit's key, with the commit's action and
 //! principal, unwrapped from every form a node's shell asks it in (plain, `Conditional`, `GrantedMove`, and either
