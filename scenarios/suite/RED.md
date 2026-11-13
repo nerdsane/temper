@@ -184,6 +184,5 @@ with them, so a seed's run is another run. On the storm's 15 background seeds at
 - `a_wait_settled_before_its_timer` seed 1: before, at ca0f6ce06, it passes, trace bb81acab36d75e11. After, it
   installs no waits: trace 38ae0a656bf54513, transition 309631, "nothing tested: nothing installed under its faults:
   seed 1's setup made 1 tries at the install path, each of up to 80 requests, and installed no waits through the
-  front", at 4b854e94b (work/inherited-fire-unjudged on f8bd81ddf, whose lines run only past the setup), and the same
-  at b87060c43 and 4cff306fb, the two items after it.
+  front", at 1f2ca4ff3, and the same at 4b854e94b, b87060c43 and 4cff306fb, the three items after it.
 Both are red as "Nothing installed under the seed's faults" above is red: the run tested nothing, and says so.
