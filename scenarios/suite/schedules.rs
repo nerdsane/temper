@@ -50,11 +50,11 @@
 //!   and a fire of the open's arming is in a log of the wait past its last poke before the stop. What it can break is
 //!   the suite's invariants' to say at each step: `every_move_checked_at_its_position` holds each poke and the fire to
 //!   the step on the rows before it, and each row to its place, so a fire decided on an older state than the position
-//!   it fills, or a fold that reads too few rows, breaks there (S-LOG-01; checks/49-log-checked-at-its-position runs
-//!   this). A try that doesn't place it says which step wasn't placed, "the takeover wasn't placed" or "the fire on the
-//!   inherited rows wasn't placed", and the next try goes on a fresh wait, its stopped holder resumed or booted again
-//!   first; with none of `MOVED_TRIES` placed, the run fails with the last try's words. It never passes on a race not
-//!   placed.
+//!   it fills, or a fold that reads too few rows, breaks there (S-LOG-01; checks/49-log-checked-at-its-position is to
+//!   run this once it places its race). A try that doesn't place it says which step wasn't placed, "the takeover wasn't
+//!   placed" or "the fire on the inherited rows wasn't placed", and the next try goes on a fresh wait, its stopped
+//!   holder resumed or booted again first; with none of `MOVED_TRIES` placed, the run fails with the last try's words.
+//!   It never passes on a race not placed.
 //!
 //! It names no SPEC promise until a plant registered for it shows it can fail (run/unit-notes/new-dst-design.md); what
 //! each of the counter's holds is S-COMMIT-03's, and what the wait's holds is S-WORK-02's.

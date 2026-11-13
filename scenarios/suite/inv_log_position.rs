@@ -1,11 +1,13 @@
 //! Every move in an actor's one log was checked against that actor's state at the exact position it fills, and a row,
-//! once written, stays where it is (S-LOG-01). This is the program half of S-LOG-01's check:
-//! `checks/49-log-checked-at-its-position` runs the storm beside its proof, and counts only a break of this invariant
-//! as a broken promise. It rebuilds what scenarios/kernel/commit-core's three S-LOG-01 scenarios judged
-//! (every_move_is_checked_at_the_position_it_fills, a_row_stays_once_written and
-//! a_fire_is_checked_at_the_position_it_fills, frozen by decision 189) on the storm's apps, nodes and faults.
+//! once written, stays where it is (S-LOG-01). It rebuilds what scenarios/kernel/commit-core's three S-LOG-01 scenarios
+//! judged (every_move_is_checked_at_the_position_it_fills, a_row_stays_once_written and
+//! a_fire_is_checked_at_the_position_it_fills, frozen by decision 189) on the storm's apps, nodes and faults, and is to
+//! be the program half of `checks/49-log-checked-at-its-position` in their place once the suite reaches what they
+//! reached: S-LOG-01's two plants caught by its name, on storm seeds and on seeds of the written schedule
+//! a_fire_on_the_rows_a_new_holder_inherited (scenarios/suite/schedules.rs) that place its race. Until then 49 runs the
+//! three scenarios, and this judges every storm and every written schedule beside the suite's other invariants.
 //!
-//! After every step, on each node's log of each app's actor, as that node serves it:
+//! After every step, on each node's log of each actor, as that node serves it (the moves run again are an app actor's):
 //! - **A row stays once written.** While one node holds an actor, by its status at the epoch the bucket's owner record
 //!   names (`Sees::holding`), from one look to the next, every row it showed is still there, the same bytes under the
 //!   same key, and its log is no shorter. A row that changed or went breaks it, "a row moved or vanished once written".
@@ -176,7 +178,7 @@ enum Verdict {
 }
 
 impl Invariant for CheckedAtItsPosition {
-    /// By this name checks/49-log-checked-at-its-position reads a storm's failure.
+    /// The name a storm's failure line gives its break, by which checks/49-log-checked-at-its-position is to read it.
     fn name(&self) -> &'static str {
         "every_move_checked_at_its_position"
     }
