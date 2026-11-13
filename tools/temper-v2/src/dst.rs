@@ -66,14 +66,14 @@ impl DstLine {
     }
 
     /// How many of this line's own seeds (`first`, then `seeds` of them) passed with this invariant saying it judged
-    /// one or more events: a seed where it judged none, or said nothing, counts for none of its covers.
+    /// one or more events, each once: a seed where it judged none, or said nothing, counts for none of its covers.
     pub fn judged_on(&self, invariant: &str) -> u64 {
         let range = self.first..self.first.saturating_add(self.seeds);
         let on = self.judged.get(invariant).into_iter().flatten();
-        let judged = on
+        let judged: BTreeSet<&u64> = on
             .filter(|seed| range.contains(*seed) && !failed_on(self, **seed))
-            .count();
-        u64::try_from(judged).unwrap_or(u64::MAX)
+            .collect();
+        u64::try_from(judged.len()).unwrap_or(u64::MAX)
     }
 
     pub fn repeated_enough(&self, twice_first: Option<u64>) -> bool {
