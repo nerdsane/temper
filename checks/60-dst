@@ -5,8 +5,9 @@
 # seed that fails or crashes, a RED.md seed included, fails this: no scenario is let off. A scenarios binary byte for
 # byte the same as one that already passed these seeds keeps that answer, since one binary and one seed give one trace,
 # and a failure is never kept. Sesh, decision 138: "per code commit, `60-dst` runs every scenario at 3 seeds, one of
-# them run twice to compare". More seeds run only in the background checks' continuous lane, whose runner is in the
-# records, not in this repo. checks/dst-seeds is the count a plant's scenario runs on.
+# them run twice to compare". Other runs take more seeds: a plant's scenario runs on the count in checks/dst-seeds, three
+# 49-* checks run their scenarios on 16, and the background checks' continuous lane, whose runner is in the records, not
+# in this repo, runs every scenario on 200 and new seeds past them.
 # covers = ["C-17"]
 # route = "structure"
 set -euo pipefail
