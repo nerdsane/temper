@@ -38,6 +38,14 @@
 //! whose request names no key the kernel's forms read, a write whose end is unknown, an answer the read rule can't
 //! read, and an ask that ended with nothing heard. The look after the storm must hold a receipt, so a storm that heard
 //! nothing is no pass, and that failure says the counts. A pass says nothing more than the storm's trace.
+//!
+//! The read rule's plant, an independent hand's (plants/S-LOG-02/a-platform-read-names-the-next-position.patch, the
+//! plant writer's): a platform decision names the position after its log's last commit as what it read. At storm seed
+//! 16 the audit catches it by name ("the client heard a platform read reflecting position 7, and the bucket's log holds
+//! 7 commits"), and the seed passes without it.
+//! check = "a_storm_holds_every_invariant"
+//! covers = ["S-LOG-02"] owner = "dstp-B"
+//! route = "dst"
 use std::collections::{BTreeMap, BTreeSet};
 
 use temper_kernel::Row;
