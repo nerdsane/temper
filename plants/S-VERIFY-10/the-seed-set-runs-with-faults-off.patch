@@ -1,4 +1,5 @@
 check: 85-vacuity-and-seeds
+line: the vacuity and seed checks: the seed set's runs reached no CrashRestart
 why: S-VERIFY-10: the fixed seed set runs with every fault off, so every seed passes and says nothing of a holder crashing, a takeover or a message late or twice, which FAULTS_TO_REACH must refuse.
 
 diff --git a/crates/temper-sim/src/admission_seeds.rs b/crates/temper-sim/src/admission_seeds.rs

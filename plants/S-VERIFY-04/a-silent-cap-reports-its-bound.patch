@@ -1,4 +1,5 @@
 check: 48-explorer-search
+line: FAILED: orders, 2 records, queued_only_when_paid (None): the search ended HitDepthBound
 why: S-VERIFY-04: a search stops at a cap of its own, four levels down, and its report says it reached the depth bound it was given, so "explored to depth N" claims levels it never went through.
 
 diff --git a/crates/temper-check/src/explorer/search.rs b/crates/temper-check/src/explorer/search.rs

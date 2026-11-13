@@ -1,4 +1,5 @@
 check: 49-quint-walks-the-step
+line: create on r0: Quint took it and the step refuses it for Guard { sentence: Sentence(Stars are never below zero.) }
 why: S-IR-04: the skin lowers >= as >, so the IR's guard refuses at equality a move Quint's simulator takes. No typecheck sees it: the two have one type.
 
 diff --git a/crates/temper-quint/src/lower.rs b/crates/temper-quint/src/lower.rs

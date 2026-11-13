@@ -1,4 +1,5 @@
 check: 49-ir-vocabulary
+line: ir-vocabulary: the field Name("count") of each option a Some must write
 why: S-IR-06: an answer writes an optional record field in the sum's form, {"Some": v} or "None", where it must write what the option holds or leave the key out.
 
 diff --git a/crates/temper-ir/src/json.rs b/crates/temper-ir/src/json.rs
