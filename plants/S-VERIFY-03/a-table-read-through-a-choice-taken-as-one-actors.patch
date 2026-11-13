@@ -4,15 +4,15 @@ by: plantwriter
 why: S-VERIFY-03 and S-VERIFY-06 (DST findings 206, gap A): a read of a group's table that is not a lookup written in place, such as one reached through an if or a put, is let through as inside the one actor, though the table it reads may be keyed by another actor's record, so such a rule reads as one actor's and would be runtime-checked where its records are not all there.
 
 diff --git a/crates/temper-check/src/obligation/questions.rs b/crates/temper-check/src/obligation/questions.rs
-index d7d611d4e..9419287e1 100644
+index 1045411..11c1a7b 100644
 --- a/crates/temper-check/src/obligation/questions.rs
 +++ b/crates/temper-check/src/obligation/questions.rs
-@@ -1370,7 +1370,7 @@ fn reach_of_tables(app: &App, tables: &[Name], over: &[&Expr]) -> Reach {
+@@ -1381,7 +1381,7 @@ fn reach_of_tables(app: &App, tables: &[Name], over: &[&Expr]) -> Reach {
          }
-         matches!(key, Expr::Bound(name) if name == bound)
+         taken == steps && matches!(key, Expr::Bound(name) if name == bound)
      };
 -    if let (1, Some(bound), false) = (binders, named, stray)
 +    if let (1, Some(bound), _) = (binders, named, stray)
-         && lookups.iter().all(|(table, key)| {
-             let own = matches!(key, Expr::Bound(name) if name == bound);
-             if *table == root { own } else { !own && from(key, bound) }
+         && lookups.iter().all(|(table, key)| from(key, bound, below(table)))
+     {
+         Reach::OneActor
