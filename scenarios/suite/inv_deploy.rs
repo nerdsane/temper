@@ -9,11 +9,12 @@
 //! `ControlRequest::AnswerOf`. It counts per HTTP request, not per caller's request: a caller's resend under its key is
 //! another HTTP request, which asks once more, as SPEC lets it. The storm's install path deploys each app's bundle
 //! through a node's front, so every seed that installs asks it, and a storm whose end finds no such ask judged nothing
-//! and fails.
+//! and fails. The seed's report says how many requests it judged (`judged`).
 //! check = "a_storm_holds_every_invariant"
 //! invariant = "a_deploy_asks_once"
 //! covers = ["S-WORK-04", "S-EVOLVE-03"] owner = "kernel-names"
 //! route = "dst"
+use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use temper_kernel::control::ControlRequest;
@@ -21,7 +22,10 @@ use temper_kernel::control::ControlRequest;
 use super::invariant::{Broken, Invariant, Observed, Sees, Snapshot, SpecId};
 
 #[derive(Debug, Default)]
-pub struct ADeployAsksOnce;
+pub struct ADeployAsksOnce {
+    /// How many requests asked whether the barrier had answered a deploy, at the last look.
+    judged: Cell<u64>,
+}
 
 impl Invariant for ADeployAsksOnce {
     fn name(&self) -> &'static str {
@@ -43,6 +47,9 @@ impl Invariant for ADeployAsksOnce {
             });
         }
         Ok(())
+    }
+    fn judged(&self) -> Vec<(&'static str, u64)> {
+        vec![("requests that asked whether the barrier answered a deploy", self.judged.get())]
     }
 }
 
@@ -74,6 +81,7 @@ impl ADeployAsksOnce {
                 });
             }
         }
+        self.judged.set(u64::try_from(asked.len()).unwrap_or(u64::MAX));
         Ok(asked.len())
     }
 }

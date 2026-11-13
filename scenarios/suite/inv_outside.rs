@@ -179,6 +179,11 @@ struct Counts {
     rebuilds: usize,
 }
 
+/// How many, as the report counts.
+fn len_of(count: usize) -> u64 {
+    u64::try_from(count).unwrap_or(u64::MAX)
+}
+
 /// A request heard under a key no log read so far showed then, kept to be judged once one does: its key, and the request.
 #[derive(Clone, Debug)]
 struct Waiting {
@@ -946,21 +951,31 @@ impl Invariant for EffectsRunAfterTheCommit {
         }
         self.unread.none_left().map_err(|what| broken(name, what))
     }
-    fn counted(&self) -> Option<String> {
+    fn judged(&self) -> Vec<(&'static str, u64)> {
         let Ok(so_far) = self.heard.try_borrow() else {
-            return Some(format!("{}: {}", self.name(), in_use()));
+            return vec![];
         };
         let Counts {
-            effects,
-            attempts,
+            effects, attempts, ..
+        } = so_far.counts;
+        vec![
+            ("effects", len_of(effects)),
+            ("attempts the outside world heard", len_of(attempts)),
+        ]
+    }
+    fn counted(&self) -> Option<String> {
+        let Ok(so_far) = self.heard.try_borrow() else {
+            return Some(in_use());
+        };
+        let Counts {
             queries,
             outcomes,
             rebuilds,
+            ..
         } = so_far.counts;
         Some(format!(
-            "effects_run_after_the_commit judged {effects} effect(s), {outcomes} outcome(s) in one log at the end, and \
-             {attempts} attempt(s) and {queries} query(ies) the outside world heard, each against the bucket \
-             ({rebuilds} rebuild(s))"
+            "{outcomes} outcome(s) in one log at the end and {queries} query(ies) the outside world heard, each \
+             against the bucket ({rebuilds} rebuild(s))"
         ))
     }
 }
@@ -1131,9 +1146,9 @@ impl Invariant for EffectsThatMayRepeatSaySo {
         }
         self.unread.none_left().map_err(|what| broken(name, what))
     }
-    fn counted(&self) -> Option<String> {
+    fn judged(&self) -> Vec<(&'static str, u64)> {
         let Ok(so_far) = self.heard.try_borrow() else {
-            return Some(format!("{}: {}", self.name(), in_use()));
+            return vec![];
         };
         let Counts {
             effects,
@@ -1141,10 +1156,10 @@ impl Invariant for EffectsThatMayRepeatSaySo {
             queries,
             ..
         } = so_far.counts;
-        Some(format!(
-            "effects_that_may_repeat_say_so judged {effects} effect(s)' labels and journals, and {attempts} attempt(s) \
-             and {queries} status query(ies) the outside world heard"
-        ))
+        vec![
+            ("effects' labels and journals", len_of(effects)),
+            ("attempts and status queries the outside world heard", len_of(attempts.saturating_add(queries))),
+        ]
     }
 }
 

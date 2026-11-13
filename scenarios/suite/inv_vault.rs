@@ -213,6 +213,10 @@ pub struct ValuesSealedAtTheirVersion {
     looked: RefCell<usize>,
     /// Each table of [`WRITERS`], by its place there, with its bundle's app as the storm loads it, once loaded.
     writers: RefCell<Option<Vec<(usize, App)>>>,
+    /// For the seed's report (`judged`): the vault writes' decisions (a) held to the policy as the asks finished, and at
+    /// the run's end the applied writes (b) held to what their commits sealed and the sealed values (c) found on the
+    /// store.
+    judged: Cell<(u64, u64, u64)>,
 }
 
 /// A fixture bundle with a statement that names a vault write, and whom that statement lets write the app's keys: data
@@ -389,6 +393,11 @@ fn built_ins_permit(principal: &Principal, user: Option<&OpaqueId>) -> bool {
     }
 }
 
+/// How many, as the report counts.
+fn len_of(count: usize) -> u64 {
+    u64::try_from(count).unwrap_or(u64::MAX)
+}
+
 impl ValuesSealedAtTheirVersion {
     fn broken(what: String) -> Broken {
         Broken {
@@ -474,9 +483,20 @@ impl Invariant for ValuesSealedAtTheirVersion {
             .try_borrow_mut()
             .map_err(|_| Self::broken("this check's state is already in use by another look".to_owned()))?;
         let heard = seen.heard();
-        self.decided_as_permitted(seen, &decisions(heard.get(*looked..).unwrap_or_default()))?;
+        let decided = decisions(heard.get(*looked..).unwrap_or_default());
+        self.decided_as_permitted(seen, &decided)?;
+        let (a, b, c) = self.judged.get();
+        self.judged.set((a.saturating_add(len_of(decided.len())), b, c));
         *looked = heard.len();
         Ok(())
+    }
+    fn judged(&self) -> Vec<(&'static str, u64)> {
+        let (decisions, writes, values) = self.judged.get();
+        vec![
+            ("vault writes' decisions held to the policy", decisions),
+            ("applied writes held to what they sealed", writes),
+            ("sealed values found on the store", values),
+        ]
     }
     fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
         let Some((cluster, root)) = seen.vault_configured() else {
@@ -555,6 +575,8 @@ impl Invariant for ValuesSealedAtTheirVersion {
                 )));
             }
         }
+        let (a, _, c) = self.judged.get();
+        self.judged.set((a, len_of(written.len()), c));
         // (c): each value sealed is on the store at its version and opens there as its own key and as no other.
         let names: BTreeSet<Name> = written.iter().filter_map(|write| write.handle.clone()).collect();
         let mut users: BTreeSet<Option<OpaqueId>> = BTreeSet::from([None]);
@@ -609,6 +631,8 @@ impl Invariant for ValuesSealedAtTheirVersion {
                 }
             }
         }
+        let (a, b, _) = self.judged.get();
+        self.judged.set((a, b, len_of(judged.len())));
         // (d): the store holds only what the commits the shell read made or sealed, each value of a write heard applied.
         let applied: BTreeSet<(&str, u64)> = written
             .iter()
