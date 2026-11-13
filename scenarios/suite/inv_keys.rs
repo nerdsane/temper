@@ -10,7 +10,7 @@
 //! What an observer sees is every whole request the run's outside world heard (`Observed::outside_heard`), every row
 //! each node's logs hold, and every answer the one client heard. This holds them to two promises:
 //! - [`KeyGoesWhereBound`], after every step:
-//!   - each request heard under `/v1/with-key/` carries the key in that one header, behind its prefix, and nothing else;
+//!   - each request heard under `/v1/with-key/` carries the key in that one header, behind its prefix, nothing else;
 //!   - each it heard under `/v1/bare/` carries no `authorization` header;
 //!   - no request the world heard holds the key elsewhere: in its target, another header or its body, plain or in hex.
 //!
