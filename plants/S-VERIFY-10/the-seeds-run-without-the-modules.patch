@@ -1,4 +1,4 @@
-check: 85-suite-verdicts-are-admissions
+check: 85-vacuity-and-seeds
 line: the seed set's runs ran no module call, so they say nothing of its modules
 by: plantwriter
 why: S-VERIFY-10 (a failing seed in a fixed simulator seed set run over its real modules): admission checks that each module it compiled reads back as its hash, but hands none of them to the seed program, so a module app's seeds run with no module loaded and its calls never run, and the bundle is admitted on seeds that ran something other than its modules.
