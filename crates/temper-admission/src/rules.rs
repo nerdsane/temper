@@ -44,6 +44,9 @@ pub struct RuleJudgement {
     pub refused: Option<RefusedProof>,
     /// What would fix it, if it was rejected.
     pub fix: Option<&'static str>,
+    /// The one record's type its search follows, for a record's liveness rule: a state that holds two is read as
+    /// answered, so a run two make is beyond what it searched (S-VERIFY-04's bound, printed).
+    pub follows: Option<String>,
 }
 
 /// What the second step made of an app.
@@ -256,6 +259,14 @@ pub fn judge_rules_under(
             not_asked,
             refused,
             fix: issued.suggested_fix(),
+            follows: match &rule.form {
+                RuleForm::RecordLiveness { record, .. } => Some(record.as_str().to_string()),
+                RuleForm::SingleRecord { .. }
+                | RuleForm::CrossRecord { .. }
+                | RuleForm::Liveness { .. }
+                | RuleForm::Step { .. }
+                | RuleForm::Policy { .. } => None,
+            },
         });
     }
     let explored = report

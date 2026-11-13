@@ -541,6 +541,7 @@ fn form_words(form: &RuleForm) -> String {
         RuleForm::SingleRecord { record, .. } => format!("each {}", record.as_str()),
         RuleForm::CrossRecord { .. } => "across records".to_string(),
         RuleForm::Liveness { .. } => "liveness".to_string(),
+        RuleForm::RecordLiveness { record, .. } => format!("liveness of each {}", record.as_str()),
         RuleForm::Step { record, .. } => format!("each move on {}", record.as_str()),
         RuleForm::Policy { who, what, decides } => format!(
             "about the policy: {} {} {}",

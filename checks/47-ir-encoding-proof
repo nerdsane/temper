@@ -126,8 +126,8 @@ const LIBRARY_FILE: &str = "crates/temper-quint/src/library.rs";
 /// Where the number `IR_VERSION` holds is written.
 const LIMITS_FILE: &str = "crates/temper-ir/src/limits.rs";
 /// The version the theorems below state the forms of, with a row of its own in `LIBRARY_BY_VERSION`.
-const STATED_VERSION: u64 = 14;
-const LIBRARY_BY_VERSION: [(u64, &str); 14] = [
+const STATED_VERSION: u64 = 15;
+const LIBRARY_BY_VERSION: [(u64, &str); 15] = [
     (1, "0e63731888669f6d151c2703478cc07c42baace3746a83b93b3941339db958bc"),
     (2, "361caee90841ae370c858c9a0980d54bbe1b7fbf12106ffdc439fb0edafba048"),
     (3, "fed582d84d1974e3be7a656f1030cc2e041b97bd51b1518498423998c491e064"),
@@ -142,6 +142,7 @@ const LIBRARY_BY_VERSION: [(u64, &str); 14] = [
     (12, "7895350095edcf5ff60cdb1ca1bfeefd62d312f44062d4bc978fc40b8adc34f4"),
     (13, "9d9fc4f96bee30b3a48b6c6859883f33eed92142c9f35d0bd86098cb8b67d803"),
     (14, "33235020bc2c6abaf278080cd429527a4e015d6de786ba1bd5da097cb03f453a"),
+    (15, "7b0634598562eef47842331748e1b6ae2fd526a1f08d3ac1d639cd2ef0906b5d"),
 ];
 /// What a signature's line starts with.
 const SIGNATURES: [&str; 6] = ["fn ", "pub fn ", "pub(crate) fn ", "const fn ", "pub const fn ", ") -> "];
@@ -1449,17 +1450,18 @@ pub mod encoding_theorems {
 
     proof fn pins_of_RuleForm()
         ensures
-            forall|one: RuleForm| #[trigger] one.encoded() == match one { RuleForm::SingleRecord { record, holds } => seq![0u8] + (record.encoded() + holds.encoded()), RuleForm::CrossRecord { holds } => seq![1u8] + (holds.encoded()), RuleForm::Liveness { when, leads_to } => seq![2u8] + (when.encoded() + leads_to.encoded()), RuleForm::Step { record, holds } => seq![3u8] + (record.encoded() + holds.encoded()), RuleForm::Policy { who, what, decides } => seq![4u8] + (who.encoded() + what.encoded() + decides.encoded()) },
-            forall|one: RuleForm, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { RuleForm::SingleRecord { record, holds } => levels > 1 && record.is_value((levels - 2) as nat) && holds.is_value((levels - 2) as nat), RuleForm::CrossRecord { holds } => levels > 0 && holds.is_value((levels - 1) as nat), RuleForm::Liveness { when, leads_to } => levels > 1 && when.is_value((levels - 2) as nat) && leads_to.is_value((levels - 2) as nat), RuleForm::Step { record, holds } => levels > 1 && record.is_value((levels - 2) as nat) && holds.is_value((levels - 2) as nat), RuleForm::Policy { who, what, decides } => levels > 1 && who.is_value((levels - 2) as nat) && what.is_value((levels - 2) as nat) && decides.is_value((levels - 2) as nat) }),
-            forall|one: RuleForm, other: RuleForm| #[trigger] one.same_as(&other) == match (one, other) { (RuleForm::SingleRecord { record, holds }, RuleForm::SingleRecord { record: record_b, holds: holds_b }) => record.same_as(&record_b) && holds.same_as(&holds_b), (RuleForm::CrossRecord { holds }, RuleForm::CrossRecord { holds: holds_b }) => holds.same_as(&holds_b), (RuleForm::Liveness { when, leads_to }, RuleForm::Liveness { when: when_b, leads_to: leads_to_b }) => when.same_as(&when_b) && leads_to.same_as(&leads_to_b), (RuleForm::Step { record, holds }, RuleForm::Step { record: record_b, holds: holds_b }) => record.same_as(&record_b) && holds.same_as(&holds_b), (RuleForm::Policy { who, what, decides }, RuleForm::Policy { who: who_b, what: what_b, decides: decides_b }) => who.same_as(&who_b) && what.same_as(&what_b) && decides.same_as(&decides_b), _ => false },
+            forall|one: RuleForm| #[trigger] one.encoded() == match one { RuleForm::SingleRecord { record, holds } => seq![0u8] + (record.encoded() + holds.encoded()), RuleForm::CrossRecord { holds } => seq![1u8] + (holds.encoded()), RuleForm::Liveness { when, leads_to } => seq![2u8] + (when.encoded() + leads_to.encoded()), RuleForm::Step { record, holds } => seq![3u8] + (record.encoded() + holds.encoded()), RuleForm::Policy { who, what, decides } => seq![4u8] + (who.encoded() + what.encoded() + decides.encoded()), RuleForm::RecordLiveness { record, when, leads_to } => seq![5u8] + (record.encoded() + when.encoded() + leads_to.encoded()) },
+            forall|one: RuleForm, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { RuleForm::SingleRecord { record, holds } => levels > 1 && record.is_value((levels - 2) as nat) && holds.is_value((levels - 2) as nat), RuleForm::CrossRecord { holds } => levels > 0 && holds.is_value((levels - 1) as nat), RuleForm::Liveness { when, leads_to } => levels > 1 && when.is_value((levels - 2) as nat) && leads_to.is_value((levels - 2) as nat), RuleForm::Step { record, holds } => levels > 1 && record.is_value((levels - 2) as nat) && holds.is_value((levels - 2) as nat), RuleForm::Policy { who, what, decides } => levels > 1 && who.is_value((levels - 2) as nat) && what.is_value((levels - 2) as nat) && decides.is_value((levels - 2) as nat), RuleForm::RecordLiveness { record, when, leads_to } => levels > 1 && record.is_value((levels - 2) as nat) && when.is_value((levels - 2) as nat) && leads_to.is_value((levels - 2) as nat) }),
+            forall|one: RuleForm, other: RuleForm| #[trigger] one.same_as(&other) == match (one, other) { (RuleForm::SingleRecord { record, holds }, RuleForm::SingleRecord { record: record_b, holds: holds_b }) => record.same_as(&record_b) && holds.same_as(&holds_b), (RuleForm::CrossRecord { holds }, RuleForm::CrossRecord { holds: holds_b }) => holds.same_as(&holds_b), (RuleForm::Liveness { when, leads_to }, RuleForm::Liveness { when: when_b, leads_to: leads_to_b }) => when.same_as(&when_b) && leads_to.same_as(&leads_to_b), (RuleForm::Step { record, holds }, RuleForm::Step { record: record_b, holds: holds_b }) => record.same_as(&record_b) && holds.same_as(&holds_b), (RuleForm::Policy { who, what, decides }, RuleForm::Policy { who: who_b, what: what_b, decides: decides_b }) => who.same_as(&who_b) && what.same_as(&what_b) && decides.same_as(&decides_b), (RuleForm::RecordLiveness { record, when, leads_to }, RuleForm::RecordLiveness { record: record_b, when: when_b, leads_to: leads_to_b }) => record.same_as(&record_b) && when.same_as(&when_b) && leads_to.same_as(&leads_to_b), _ => false },
     {
-        assert forall|one: RuleForm| #[trigger] one.encoded() == match one { RuleForm::SingleRecord { record, holds } => seq![0u8] + (record.encoded() + holds.encoded()), RuleForm::CrossRecord { holds } => seq![1u8] + (holds.encoded()), RuleForm::Liveness { when, leads_to } => seq![2u8] + (when.encoded() + leads_to.encoded()), RuleForm::Step { record, holds } => seq![3u8] + (record.encoded() + holds.encoded()), RuleForm::Policy { who, what, decides } => seq![4u8] + (who.encoded() + what.encoded() + decides.encoded()) } by {
+        assert forall|one: RuleForm| #[trigger] one.encoded() == match one { RuleForm::SingleRecord { record, holds } => seq![0u8] + (record.encoded() + holds.encoded()), RuleForm::CrossRecord { holds } => seq![1u8] + (holds.encoded()), RuleForm::Liveness { when, leads_to } => seq![2u8] + (when.encoded() + leads_to.encoded()), RuleForm::Step { record, holds } => seq![3u8] + (record.encoded() + holds.encoded()), RuleForm::Policy { who, what, decides } => seq![4u8] + (who.encoded() + what.encoded() + decides.encoded()), RuleForm::RecordLiveness { record, when, leads_to } => seq![5u8] + (record.encoded() + when.encoded() + leads_to.encoded()) } by {
             match one {
                 RuleForm::SingleRecord { record, holds } => { lemma_fields2(record, holds); }
                 RuleForm::CrossRecord { holds } => { lemma_fields1(holds); }
                 RuleForm::Liveness { when, leads_to } => { lemma_fields2(when, leads_to); }
                 RuleForm::Step { record, holds } => { lemma_fields2(record, holds); }
                 RuleForm::Policy { who, what, decides } => { lemma_fields3(who, what, decides); }
+                RuleForm::RecordLiveness { record, when, leads_to } => { lemma_fields3(record, when, leads_to); }
             }
         }
     }
