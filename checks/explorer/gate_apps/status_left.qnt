@@ -1,4 +1,4 @@
-// The pagers of scenarios/kernel/quint-apps/texts/pagers.qnt with two rules, for checks/48-explorer-follow-ons: a follow-on that
+// The pagers of checks/quint-skin/apps/pagers.qnt with two rules, for checks/48-explorer-follow-ons: a follow-on that
 // depends on the status its move leaves (decision 146), as admission's explorer and prover read it. A touch that leaves a pager
 // ringing nudges it, so `never_nudged` is false on a run the explorer finds, and no proof of it may stand. A touch that leaves it
 // quiet sends nothing, and nothing leaves a pager quiet once it has rung, so no run nudges a quiet pager: only a reading that

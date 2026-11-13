@@ -35,7 +35,7 @@ The restore window of a replaced holder (`log` holds it), message order between 
 
 ## How the code is tied
 
-Nothing on `main` makes a record by a message yet. The scenarios `a_quint_make_lands_once_under_retries_and_crashes`, `a_quint_make_if_missing_on_a_record_there_changes_nothing` and `two_quint_types_sharing_an_id_stay_two_records` under `scenarios/kernel/quint-apps/` on `work/lang-red` hold the program to the same promises, and are red there until the make is built.
+Nothing on `main` makes a record by a message yet. The scenarios meant to hold the program to the same promises, `a_quint_make_lands_once_under_retries_and_crashes`, `a_quint_make_if_missing_on_a_record_there_changes_nothing` and `two_quint_types_sharing_an_id_stay_two_records` on `work/lang-red`, are in the old scenarios' form that decision 204 (a) retired, so nothing is written to hold them yet.
 
 A make under a minted id lands in the kernel only once this model checks it (decision 191 (p) 8); the code's checks name the three minting rules above.
 

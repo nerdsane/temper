@@ -4,7 +4,7 @@ A follow-on that depends on the status its move leaves (decision 146): the step 
 
 ## What it is
 
-One pager, the one of `scenarios/kernel/quint-apps/texts/pagers.qnt`. Requests ring it, touch it and press it, up to a bound. A touch leaves it where it was, and from ringing it arms the nag and nudges the pager. A press that leaves it ringing nudges it, and the third leaves it silenced and cancels the nag. A timer's arming and cancelling ride in the commit itself. A nudge is a move of its own, delivered after its commit and after anything else that comes first, and the runtime may deliver it again. A fire spends the nag's arming and moves a ringing pager. A holder that dies loses what it held in memory, and the next works out what is pending from the log.
+One pager, the one of `checks/quint-skin/apps/pagers.qnt`. Requests ring it, touch it and press it, up to a bound. A touch leaves it where it was, and from ringing it arms the nag and nudges the pager. A press that leaves it ringing nudges it, and the third leaves it silenced and cancels the nag. A timer's arming and cancelling ride in the commit itself. A nudge is a move of its own, delivered after its commit and after anything else that comes first, and the runtime may deliver it again. A fire spends the nag's arming and moves a ringing pager. A holder that dies loses what it held in memory, and the next works out what is pending from the log.
 
 ## Promises and what fails without each rule
 
@@ -28,7 +28,7 @@ More than one record, messages to other actors, whose order `messages` holds, an
 
 ## How the code is tied
 
-Nothing on `main` takes a conditional follow-on: the Quint skin refuses it as `FollowOnNotLiteral`. `a_quint_follow_on_goes_by_the_status_its_move_left` under `scenarios/kernel/quint-apps/` on `work/lang-red` holds the program to the same promises on the same pager, and is red there until the form is built.
+Nothing on `main` takes a conditional follow-on: the Quint skin refuses it as `FollowOnNotLiteral`. The scenario meant to hold the program to the same promises on the same pager, `a_quint_follow_on_goes_by_the_status_its_move_left` on `work/lang-red`, is in the old scenarios' form that decision 204 (a) retired, so nothing is written to hold it yet.
 
 ## Runs
 
