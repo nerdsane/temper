@@ -562,8 +562,10 @@ impl Default for Options {
         Self {
             nodes: vec![1, 2, 3],
             steps: 1_500,
-            // Damage to a node's disk has a scenario of its own, since the pinned runtime does not
-            // keep its facts under it.
+            // `DiskCorrupted` is left out of these defaults, and so out of the storm: the pinned runtime lets a
+            // changed byte on a node's disk go unnoticed, and its next snapshot carries the byte to the bucket
+            // (DST-FINDINGS 6, open in the runtime). Until this kind is turned on, C-09's simulator, which "injects
+            // every fault at that boundary", torn writes and other disk faults among them, is not met for it.
             faults: FaultKind::ALL
                 .into_iter()
                 .filter(|kind| *kind != FaultKind::DiskCorrupted)

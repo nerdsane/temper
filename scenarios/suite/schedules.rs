@@ -874,9 +874,8 @@ fn taken_over_then_fired(
         }
         run.steps(1)?;
     }
-    let no_fire = |said: String| {
-        format!("the takeover was placed, and {said}, so the fire on the inherited rows didn't come")
-    };
+    let no_fire =
+        |said: String| format!("the takeover was placed, and {said}, so the fire on the inherited rows didn't come");
     if run.sim.world().wall_ms() < past {
         let said = format!("the run's clock was not past {past} after {DRIVE_STEPS} of the seed's steps");
         return Err(unjudged(run, seed, no_fire(said)));

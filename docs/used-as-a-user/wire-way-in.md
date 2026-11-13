@@ -1,5 +1,7 @@
 # wire-way-in: a message between two actors, on real nodes
 
+Recorded on 9 November 2026, at the commits named below. "Today" and "now" here mean then, and main has moved since: see `README.md` in this folder.
+
 One agent, using Temper as a person would, from `docs/FIRST-RUN.md`, `docs/first-run/errands.qnt` and `tools/first-run/errands.sh`. Everything below is real HTTP from a separate process to a real `temper-serve`, on a real SeaweedFS bucket in docker (`chrislusf/seaweedfs@sha256:ccad23e1...`, version 4.53 `4ab66fb76`), real disk and real admission, on `workspace-temper-v2-7`, 9 November 2026, about 18:45 to 19:00 UTC, whose load was between 41 and 112 on 16 threads. Keys were made for the run, in files, and never printed. The app, `errands`, is invented: an errand is sent to a desk, which is an actor of its own, so only a message reaches it, and the message's end comes back to the errand as its next move. A desk tidies itself by a timer.
 
 What this wires: a node used to start the engine alone, and its event loop dropped `Event::Deliver`, so nothing a handler sent left its node (`docs/NOT-WIRED.md`, "The way in and the node"). Now `temperd_runtime::node::Node::start` starts the router and its transport, over mutual TLS under the operator's own authority, and `temper-serve` takes `--messaging <port>`, `--node-authority`, `--node-certificate` and `--node-key`, and won't start without them. `tools/first-run/node-keys.sh` makes a node's certificate for a run, under an authority made for that run.

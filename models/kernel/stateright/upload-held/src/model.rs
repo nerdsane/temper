@@ -2,7 +2,7 @@
 //! their name, as pending work behind a wake-up. A sweep lists only the unnamed prefix and removes what has outlasted the
 //! dedup window, at most once a window. Each of those can stop at any point, and time goes on in between.
 //!
-//! `../upload` is this model before the second plant round. What is new here: an actor can fail and recover and the app can be
+//! `upload` is this model before the second plant round. What is new here: an actor can fail and recover and the app can be
 //! held, so its moves to names wait; the sweep is one of three, chosen by the size (the one built, which asks each object's
 //! actor; Sesh's pause, decision 157 item 21 (a); and a pause that also waits out a hold and a window past each recovery); each
 //! upload keeps, as a ghost, the hash of the bytes it stored (U-1); a loss of committed bytes says which step lost them (U-2);
