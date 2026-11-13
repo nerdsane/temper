@@ -28,8 +28,10 @@
 #   as anyone replaying a run gets.
 #
 # Exit 1 means one of those did not hold, and exit 2 means this could not run.
+# It is a script, not agents using a live v2 as users, which is what SPEC's route for S-VERIFY-10, qa, is, so it
+# can't meet that row.
 # covers = ["S-VERIFY-10"]
-# route = "qa"
+# route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
 # reads = ["checks/vacuity-and-seeds", "checks/authoring-pilot", "crate:temper-admission", "crate:temper-check", "crate:temper-ir", "crate:temper-sim", "version:verus", ".cargo", "outside:$TEMPER_V2_SOLVERS", "scenarios/kernel/quint-apps/table_workload.rs", "scenarios/kernel/quint-apps/watching.rs"]
 set -uo pipefail
