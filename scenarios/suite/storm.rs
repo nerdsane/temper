@@ -19,11 +19,11 @@
 use core::net::{IpAddr, Ipv4Addr};
 use std::collections::{BTreeMap, BTreeSet};
 
+use temper_check::loader_checks::sheet_reads::{StatusAfter, starting_status, status_writes};
 use temper_ir::kinds::App;
-use temper_ir::kinds::action::{Effect, Sources, Target};
-use temper_ir::kinds::expr::Expr;
-use temper_ir::values::{Name, Value};
-use temper_kernel::commit::MoveReply;
+use temper_ir::kinds::action::Sources;
+use temper_ir::values::Name;
+use temper_kernel::commit::{MoveReply, RefusedFor};
 use temper_kernel::control::{ControlReply, ControlRequest};
 use temper_kernel::platform::PlatformMachine;
 use temper_sim::outside::{Answer, Outside, Turn};
@@ -660,9 +660,12 @@ pub struct Run {
     /// on, beside one slot for a record asked of and not heard made, or a fresh one.
     committed_on: BTreeSet<String>,
     /// Each record's status as the client last heard it: the one its last committed move left, by that move's action's
-    /// effects in its app's IR, until a move on it is refused, or a step sets it by a value no literal names. A timer's
-    /// fire the client never hears can have moved it on since.
+    /// status writes in its app's IR, until a move on it is refused for its status or as of no such record, or one may
+    /// leave more than one status. What the client never hears can have moved it on since: a timer's fire, a follow-on,
+    /// another caller's move, or a move in flight beside this one, which is kept in the order its answer came.
     heard_status: BTreeMap<String, Name>,
+    /// How many moves were drawn among those their record's heard status takes, for the seed's note.
+    by_status: u64,
     /// Each tenant's installed apps, which the storm's callers ask of.
     pub places: Vec<Tenant>,
     /// Where each app a written schedule installs beyond the storm's own was installed, in the first tenant made, by
@@ -819,6 +822,7 @@ impl Run {
             written: vec![],
             committed_on: BTreeSet::new(),
             heard_status: BTreeMap::new(),
+            by_status: 0,
             places: vec![],
             more: vec![None; more.len()],
             more_names,
@@ -1581,7 +1585,14 @@ impl Run {
                     Some(None) => {}
                     None => drop(self.heard_status.remove(&request.actor)),
                 }
-            } else if matches!(outcome, Some(WriteOutcome::Refused { .. })) {
+            } else if matches!(
+                outcome,
+                Some(WriteOutcome::Refused {
+                    reason: RefusedFor::WrongStatus | RefusedFor::NoSuchRecord,
+                    ..
+                })
+            ) {
+                // A refusal for its status, or for no such record, says the status kept is not the record's now.
                 self.heard_status.remove(&request.actor);
             }
         }
@@ -1796,6 +1807,13 @@ impl Run {
         for _ in 0..self.swarm.steps {
             self.a_step()?;
         }
+        // How many of its moves the storm drew by a record's heard status: one line on stderr, which `temper-v2 dst`
+        // reads past as a note, and which the trace holds nothing of.
+        eprintln!(
+            "note: seed {} storm: {} moves drawn among those their record's heard status takes",
+            self.sim.seed(),
+            self.by_status
+        );
         // What is still in flight goes on to its end, under the faults, before anything looks at the run as the storm
         // left it.
         self.drain()
@@ -2015,10 +2033,10 @@ impl Run {
                             let by_status = status.filter(|_| self.draw.choose(BY_STATUS_ONE_IN) == 0);
                             let takes = by_status.map(|status| self.moves_its_status_takes(place, set, &status));
                             match takes.as_deref() {
-                                Some(takes) if !takes.is_empty() => (
-                                    takes.get(self.draw.choose(takes.len())).copied().unwrap_or(drawn),
-                                    id.clone(),
-                                ),
+                                Some(takes) if !takes.is_empty() => {
+                                    self.by_status = self.by_status.saturating_add(1);
+                                    (takes.get(self.draw.choose(takes.len())).copied().unwrap_or(drawn), id.clone())
+                                }
                                 _ => (drawn, id.clone()),
                             }
                         }
@@ -2396,9 +2414,11 @@ impl Run {
         self.fixtures.get(*index).map(|loaded| &loaded.app)
     }
 
-    /// The status this committed move leaves its record in, by its action's effects in its app's IR: a status named by
-    /// a literal, unchanged (`Some(None)`) when no effect sets it, and not known (`None`) when one sets it by another
-    /// value or the move's app or action can't be found.
+    /// The status this committed move leaves its record in, by its action's status writes in its app's IR, read as
+    /// the loader's checks read them (`sheet_reads::status_writes`, which takes a status by its constructor, as the
+    /// Quint generator writes it, or by a literal): one status, a first move that writes none starting in its
+    /// record's first status, unchanged (`Some(None)`) when no write sets it, and not known (`None`) when one may
+    /// leave more than one status or computes it, or the move's app or action can't be found.
     fn status_after(&self, request: &Request) -> Option<Option<Name>> {
         let asked = move_of(&request.body)?;
         let place = self
@@ -2419,20 +2439,16 @@ impl Run {
         let app = self.app_at(place)?;
         let record = app.record(&asked.set)?;
         let action = app.action(&asked.set, &asked.action)?;
+        let one = |after: StatusAfter| match after {
+            StatusAfter::OneOf(statuses) if statuses.len() == 1 => statuses.into_iter().next(),
+            StatusAfter::OneOf(_) | StatusAfter::Computed => None,
+        };
         let mut left = None;
-        for effect in &action.effects {
-            if let Effect::Set {
-                on: Target::This,
-                field,
-                value,
-            } = effect
-                && *field == record.status
-            {
-                let Expr::Literal(Value::Sum { variant, .. }) = value else {
-                    return None;
-                };
-                left = Some(variant.clone());
-            }
+        for write in status_writes(app, action).into_iter().filter(|write| write.own_record) {
+            left = Some(one(write.after)?);
+        }
+        if left.is_none() && matches!(action.sources, Sources::Absent) {
+            left = Some(one(starting_status(record))?);
         }
         Some(left)
     }
