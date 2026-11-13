@@ -24,6 +24,8 @@
 #   more and a text from a named set: admitted, the search's values holding both.
 # - unaffected-rule.qnt, whose rule reads only a field no move changes (L2-160): refused as vacuous, though its rule is
 #   proven, which is what a vacuous rule is.
+# - intent-arms.qnt, one move of which asks for an intent, whose move arms a timer: admitted, each seed holding each fire
+#   to the record the intent's commit moved, as the kernel arms it there.
 # - the suite's pager (scenarios/suite/apps/pager.qnt and its module's source, pager.rs, read where they are), a spec with
 #   a module, bundled as an author's tooling writes it (checks/serve-modules/bundle.rs) and its module passed by the
 #   stand-in module reviewer, for our own test module only (decision 115 (1)), handed its source's hash: admitted, every
@@ -177,6 +179,15 @@ case "$first" in
     *"refused "*": the vacuity and seed checks: rule maker_stays_blank is vacuous: "*"the field maker of a Lamp"*)
         echo "vacuity-and-seeds: unaffected-rule.qnt: refused as vacuous" ;;
     *) fail "unaffected-rule.qnt was not refused as vacuous: $first" ;;
+esac
+
+# A timer an intent's commit arms fires on the record that commit moved, and each seed holds its fire to that.
+said="$(admit intent-arms.qnt)" || exit 2
+first="${said%%$'\n'*}"
+case "$first" in
+    "admission: will not run"*) echo "vacuity-and-seeds: $first"; exit 2 ;;
+    "admission: admitted "*) echo "vacuity-and-seeds: intent-arms.qnt: admitted" ;;
+    *) fail "intent-arms.qnt, whose intent's move arms a timer, was not admitted: $first" ;;
 esac
 
 # A spec with a module, the suite's pager where it is: its seeds run its module, so each names the module calls its nodes
