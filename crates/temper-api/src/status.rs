@@ -306,8 +306,7 @@ fn heard_pointer(mut pointing: Box<Pointing>, reply: Option<ControlReply>) -> Tu
             };
             pointing.pointers.push((actors, adopted));
         }
-        _ if pointing.reading.asked.app.is_some() => return done(unavailable()),
-        _ => {}
+        _ => return done(unavailable()),
     }
     next_pointer(pointing)
 }
