@@ -5,8 +5,9 @@ What Temper v2 does today, and the evidence behind each claim, for the Temper v1
 The check answers cited are the background checks' run after main's landing at `2f229acfe`. That landing came after the older scenarios were retired at `96ad8e0bf`, which made `49-a-fire-applies-once`, `49-messages-between-actors`, `49-log-checked-at-its-position` and `72` run the storm, and took `71`'s 50 canaries.
 
 **Reading the evidence.**
+- **Works** means the named check passes on its test setup. Nothing here runs in service.
 - An unmarked check passed at `2f229acfe`; "red" marks one that failed there. A pass kept from an earlier commit, because nothing the check reads had changed, gives that commit.
-- **heavy** is the slow checks' machine. Its newest run is at `517d092e6`, before the retirement, so its reds ran the retired scenarios.
+- **heavy** is the slow checks' machine. Its newest finished run is at `8f0cbdd87`, after the retirement and before module seeds landed.
 - docs/DST-CLAIMS.md says, promise by promise, what the simulator's suite holds.
 - **UniKon** counts ran on the laptop that holds UniKon's apps.
 - **Read, not run**: found by reading code. **Not shown**: nothing ran.
@@ -17,8 +18,8 @@ An app is one Quint file, plus any Rust modules it names. v2's own parser reads 
 
 | Capability | State | Evidence |
 |---|---|---|
-| The parser matches the pinned Quint | Works | `49-quint-parser`. On the UniKon ports at `1fc8e1250`: Quint's answer on 480 files and 15,207 other inputs |
-| The skin lowers the subset and refuses the rest, naming line and reason | In part | `49-quint-skin` on the samples (heavy). On the UniKon ports' 645 files at `1fc8e1250`, v2 refuses 129 files and 1,573 definitions Quint accepts. It accepts one file Quint refuses as a type error, an app counted as answering |
+| The parser matches the pinned Quint | Works | `49-quint-parser`. On the UniKon ports at `9dd4631e2`: Quint's answer on 480 files and 15,207 other inputs |
+| The skin lowers the subset and refuses the rest, naming line and reason | In part | `49-quint-skin` on the samples (heavy). On the UniKon ports at `9dd4631e2`, of 641 files compared, v2 refuses 121 whole and 1,573 definitions Quint accepts. It accepts one file Quint refuses as a type error, an app counted as answering |
 | The IR: closed kinds, a canonical encoding, a content hash | Works | `49-ir-vocabulary`. `47-ir-encoding-proof` proves in Verus that decoding inverts encoding |
 | The step agrees with Quint's simulator, and with Lean's model of it | Works on the samples | `49-quint-walks-the-step` (heavy), `49-lean-meaning` |
 
@@ -42,7 +43,7 @@ A module is Rust code a move calls. Admission proves it with Verus against a spe
 | Capability | State | Evidence |
 |---|---|---|
 | Proved or refused, built, loaded by hash, run over HTTP | Works | `49-module-proofs`, `49-module-build`, `49-module-compile-pinned`, `49-module-load`, `44-serve-wasm` |
-| A source that could be proved one way and run another is refused | Works | `49-module-proofs`: `cfg!` and cfg attributes (Verus checks for the host, rustc builds wasm32), and `line!()`, `file!()`, `module_path!()` and `column!()`, also under another name. Both were found on 13 November (docs/DST-FINDINGS.md, 219 and 220). No UniKon module source uses any of them (a search of 29 files) |
+| A module source that reads where it is built is refused | Works | `49-module-proofs`: `cfg!` and cfg attributes (Verus checks for the host, rustc builds wasm32), and `line!()`, `file!()`, `module_path!()` and `column!()`, also under another name. Both were found on 13 November (docs/DST-FINDINGS.md, 219 and 220). No UniKon module source uses any of them (a search of 29 files) |
 | A fresh instance per call, holding only its declared inputs | Works | `49-module-host`, `49-module-inputs`, `49-module-imports` |
 | A trap takes the failure path; a call survives `kill -9` | Works | `44-serve-modules`, under a verdict the check writes itself |
 | Review of the source by a person | Not built | A stand-in reviewer passes modules, and each verdict says so |
@@ -62,12 +63,12 @@ Each record is a temperd actor. A move is one append to its hash-chained log, ho
 
 | Capability | State | Evidence |
 |---|---|---|
-| Commits, with reads intact after `kill -9` | In part | `44-serve-runs`, `49-log-chain`. Red (heavy): `49-log-checked-at-its-position`, that each move is checked at the position it fills |
-| Timers | In part | `44-serve-messages`: a timer fires with nothing asking, across `kill -9`. Red (heavy): `49-a-fire-applies-once`, `49-one-timer-kind` |
-| Messages within an app | In part | `44-serve-messages`. Red (heavy): `49-messages-between-actors` |
+| Commits, with reads intact after `kill -9` | In part | `44-serve-runs`, `49-log-chain`. `49-log-checked-at-its-position` (each move checked at the position it fills) is red (heavy): its proof verifies, but every storm seed failed some other way first, so its invariant judged no seed |
+| Timers | In part | `44-serve-messages`: a timer fires with nothing asking, across `kill -9`. Red (heavy): `49-a-fire-applies-once`, whose proof and model hold but whose invariant judged no storm seed, as above; and `49-one-timer-kind`, on its own finding (`commit.rs` arms a wake timer outside a commit) |
+| Messages within an app | In part | `44-serve-messages`. `49-messages-between-actors` is red (heavy) the same way: its proof and model hold, and its invariant judged no storm seed |
 | Messages between apps | Not built | Nothing delivers them (docs/NOT-WIRED.md) |
 | Claims on unique values | Not shown | Coded on main. Not shown on a node, or in the suite, whose claims judges are on a branch (docs/DST-CLAIMS.md, S-COMMIT-04) |
-| Outside calls, after the commit and to declared destinations only | In part | `44-serve-outside` (a refusal), `44-declared-destinations`. A service's reply on a node: not shown. A fix for a queued call that ends unsent is reviewed, not on main |
+| Outside calls, after the commit and to declared destinations only | In part | `44-serve-outside` (a refusal), `44-declared-destinations`. A service's reply on a node: not shown. A queued call that ended unsent is fixed (docs/DST-FINDINGS.md, 211) |
 | Keys sent only where their destination declares | Works | `44-key-places`. UniKon (`3530d8075`): no key value appeared in any log, answer, journal or store |
 | The vault: sealed, versioned keys over HTTP | Works | `44-vault-runs`, `44-serve-calls-https` |
 
@@ -77,8 +78,8 @@ Each record is a temperd actor. A move is one append to its hash-chained log, ho
 |---|---|---|
 | Two nodes on one bucket, both restarted | Works without faults | `44-serve-two-nodes` |
 | temperd's host facts: one handler at a time, all-or-nothing writes, restores, takeover | Not shown | The conformance kit was retired, since it ran a stand-in actor (docs/DST-CLAIMS.md, S-LOG-06) |
-| The barrier: a change counts once every node has it | Not built | Until then, nodes act on grants heard up to 10 s before (`temper-host`; read, not run). The same window for the tenant's log is reviewed, not on main |
-| The whole system under faults | Not shown | The storm passes 1 of its 15 seeds at `2f229acfe` (seed 2); the background record doesn't say how much that seed judged. 9 install nothing under faults, down from 12 at `12d937200` since the simulator's door lists the bucket by a node's rule (`73df9678e`). One known cause is DST finding 202: every request first asks the cluster's and its tenant's logs, so one faulted holder fails every request in flight; step 1 of its fix is on main. In the other 5, the end audit had no receipt to judge (receipts: 0), so its floor of one fails. Seeds that passed earlier committed few moves, leaving several invariants nothing to judge |
+| The barrier: a change counts once every node has it | Not built | Until then, nodes act on grants heard up to 10 s before (`temper-host`; read, not run). The same window for the tenant's log is on main since `a6063dbfa`, after the runs cited |
+| The whole system under faults | Not shown | The storm passes 1 of its 15 seeds at `2f229acfe` (seed 2). At `404fd12e2`, the outside-call judges judged nothing on that seed (docs/DST-CLAIMS.md). 9 install nothing under faults, down from 12 at `12d937200` since the simulator's door lists the bucket by a node's rule (`73df9678e`). One known cause is DST finding 202: every request first asks the cluster's and its tenant's logs, so one faulted holder fails every request in flight. Steps 1 and 2 of its fix are on main, step 2 after the runs cited. In the other 5, the end audit had no receipt to judge (receipts: 0), so its floor of one fails. Seeds that passed earlier committed few moves, leaving several invariants nothing to judge. 6 of the suite's 7 other scenarios fail seeds 0–2 at `2f229acfe`; the model-trace replay passes |
 
 ## 7. Tenants and sign-in
 
@@ -118,9 +119,9 @@ The platform makes tenants, and each binds the issuers it accepts. A caller sign
 |---|---|---|
 | Stateright models, searched in full at fixed sizes | Works | `73` and `76` (ran `2f9bdf828`), `75` (ran `10c242dab`), `79`. Read, not run: some sizes the checks pin miss what a model claims (docs/MODELS.md) |
 | A Verus proof of the protocol's safety core, for any size | In part | `74`, `77`, `78` (ran `46ecfd584`, 9 November), over a hand-written model, not the Rust. Not the barrier, message order (M-2) or liveness |
-| Verus in the core crates | In part | `49-core-proofs` (heavy) verified 2,551 with 0 errors at `28ad08a22`, failing on a missing TRUSTED-BASE row; at `517d092e6` it stopped on two changed promise pins. Both are fixed on main (`838dd8c40`), with no heavy run since. 36 of about 1,070 kernel functions are in Verus (a count, docs/MODELS.md), and the commit path isn't proved. No planted bug has yet made a core proof fail |
-| Lean | In part | `49-lean-checker`: the checker's rules. `49-lean-explorer` (ran `29edc7402`, 12 November): the safety search only. `49-lean-translation` (heavy): 4 rule forms, not tied to the Rust question builder |
-| The program checked against the protocol | In part | `72-trace-check-against-the-model`: its protocol copy agrees with the log model over 600 walks; it now judges the storm's host steps, and is red with the storm's seeds; its QA half replays two hand-written logs. `71-trace-check-canaries` is red (at `028beb1fd`), and since the retirement nothing shows that each of the trace check's guards can fail |
+| Verus in the core crates | In part | `49-core-proofs` (heavy) verified 2,551 with 0 errors at `28ad08a22`, failing on a missing TRUSTED-BASE row; at `517d092e6` it stopped on two changed promise pins. `838dd8c40` fixed both. At `8f0cbdd87`, after it, it is red again: "the Verus proof of temper-quint-parser fails: it did not get as far as a result", and the record doesn't say why. 36 of about 1,070 kernel functions are in Verus (a count, docs/MODELS.md), and the commit path isn't proved. No planted bug has yet made a core proof fail |
+| Lean | In part | `49-lean-checker`: the checker's rules. `49-lean-explorer` (ran `29edc7402`, 12 November): the safety search only. `49-lean-translation` (heavy, kept from `517d092e6`): 4 rule forms, not tied to the Rust question builder |
+| The program checked against the protocol | In part | `72-trace-check-against-the-model`: its protocol copy agrees with the log model over 600 walks. It now runs the storm's host steps through the trace check, and is red because the storm's seeds fail first, so the trace check gave no answer. Its QA half replays two hand-written logs. `71-trace-check-canaries` passes (heavy), holding only the two canaries on 72's walk, so nothing now shows that each of the trace check's guards can fail |
 | Liveness over whole runs | Not built | Read, not run: checked only where nothing is left to do. App liveness proofs assume the kernel's own (timers fire, follow-ons and outside calls end), and no check holds that over runs |
 
 docs/MODELS.md says what each model and proof states, checks and leaves out, and which are needed and not built.
@@ -129,16 +130,16 @@ docs/MODELS.md says what each model and proof states, checks and leaves out, and
 
 | Capability | State | Evidence |
 |---|---|---|
-| Apps admitted, deployed and answering | 38 of 44 | A full run at `3530d8075` (12 November): 37 answered, 819 of 857 moves passed, all read the same after `kill -9`. One more answered alone at `604b1e7db`. No full count since |
-| Apps with modules | 12 of the 38 | Under the stand-in reviewer, counted before module seeds landed (`2f229acfe`). A run of module seeds before landing passed 11 of the 12. The 12th would now be refused, until admission may run up to 8 more seeds (decision 202). No count has run since |
-| The other 6 | Not yet | 4 use patterns v2 leaves out (text-named records, two roles in one statement, v1 id forms, two types messaging each other), to be ported the v2 way. 1 needs a child's move to read its group, v2's to fix. 1 fails the seed check, fixed on a branch |
+| Apps admitted, deployed and answering | 39 of 44, at `517d092e6` | A full count through the front at `517d092e6` (13 November): 868 of 948 tried moves passed, and all 39 read the same after `kill -9` and a restart. No full count since module seeds landed |
+| Apps with modules | 13 of the 39 | Passed by the stand-in reviewer. At `ae2a7d481`, with module seeds on main, admission took 11 of the 12 module apps counted at `3530d8075`, and refused xff2f965e50a: its 8 seeds reach no takeover. Decision 202's up to 8 more seeds aren't on main. The 13th, x2bc4cf6d1c4, wasn't in that run |
+| The other 5 | Not yet | 4 use patterns v2 leaves out (a record named by text, two roles in one statement, v1 id forms, two types messaging each other), to be ported the v2 way; one of them also needs a child's move to read its group, v2's to fix. 1 fails the seed check (docs/DST-FINDINGS.md, 122), whose fix isn't on main |
 
 ## 12. Not built yet
 
 | What | Evidence |
 |---|---|
 | A tool for authors to write a spec's generated part | `temper-bundle` is not on main (docs/NOT-WIRED.md) |
-| A release | `84-release-integrity` (what ships is what was built and tested) is red (heavy, `e2cd69c67`) |
+| A release | `84-release-integrity` (what ships is what was built and tested) is red (heavy, `8f0cbdd87`): admission would not run there, since that machine's module compiler was already the build module seeds later pinned. No run since |
 | A latency ratchet for the 50 ms p99 target; a parity tool against v1 | No check runs either |
 | Other checks red | At `2f229acfe`: `45-assertion-backends` (each judgement made in one place), `46-limits` (no bare numbers in kernel code), `49-kernel-generic` (no app's names in the kernel), `49-no-waits-in-a-step` (a step waits on nothing), `60-dst` (the simulator's scenarios). Heavy: `45-app-input` (no input crashes kernel code), `49-bundle-hash` (a bundle's identity is the hash the kernel computes), `49-one-owner` (one owner per kernel concern). At `028beb1fd`: `61-no-unrun-code` (every kernel function runs in a check) and the continuous seeds. The rows above name the rest |
 
