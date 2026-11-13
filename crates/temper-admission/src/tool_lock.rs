@@ -44,13 +44,18 @@ pub struct LockedTool {
     pub used_by: UsedBy,
 }
 
-const fn admission(name: &'static str, version: &'static str, sha256: &'static str) -> LockedTool {
+/// One row of the lock, run as `used_by` says.
+const fn row(name: &'static str, version: &'static str, sha256: &'static str, used_by: UsedBy) -> LockedTool {
     LockedTool {
         name,
         version,
         sha256,
-        used_by: UsedBy::Admission,
+        used_by,
     }
+}
+
+const fn admission(name: &'static str, version: &'static str, sha256: &'static str) -> LockedTool {
+    row(name, version, sha256, UsedBy::Admission)
 }
 
 const fn beside_verus(
@@ -59,31 +64,16 @@ const fn beside_verus(
     version: &'static str,
     sha256: &'static str,
 ) -> LockedTool {
-    LockedTool {
-        name,
-        version,
-        sha256,
-        used_by: UsedBy::BesideVerus(file),
-    }
+    row(name, version, sha256, UsedBy::BesideVerus(file))
 }
 
 /// A tool admission runs that is built from this tree with it, as `temper-<name>`, its path held in the field `name`.
 const fn same_source(name: &'static str, version: &'static str, pin: &'static str) -> LockedTool {
-    LockedTool {
-        name,
-        version,
-        sha256: pin,
-        used_by: UsedBy::Admission,
-    }
+    admission(name, version, pin)
 }
 
 const fn gate(name: &'static str, version: &'static str, sha256: &'static str) -> LockedTool {
-    LockedTool {
-        name,
-        version,
-        sha256,
-        used_by: UsedBy::Gate,
-    }
+    row(name, version, sha256, UsedBy::Gate)
 }
 
 /// The lock. A change to a row is a change to what verdicts can be recomputed with.
