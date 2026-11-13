@@ -1,4 +1,4 @@
-// A note told outside on a sixth of the codes. For checks/85-vacuity-and-seeds.
+// A note told outside twice on every ask, its calls failing only now and then. For checks/85-vacuity-and-seeds.
 module note_record {
   import temper.* from "./temper"
 
@@ -26,10 +26,13 @@ module note_record {
 
   pure def write_guard(i: WriteIn, c: Ctx): bool = true
   pure def write_apply(i: WriteIn, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { phase: Open, says: i.says, why: "" }, follow: [] }
-  pure def tell_guard(t: Row, i: TellIn, c: Ctx): bool = require(i.a == 0 or i.a == 1, "A note is told only on the one code.")
+  pure def tell_guard(t: Row, i: TellIn, c: Ctx): bool = require(true, "A note is told only on the one code.")
   pure def tell_apply(t: Row, i: TellIn, c: Ctx): Move[Row, Do, Msg, Ask] = {
     next: t,
-    follow: [CallOutside({ destination: "far", request: { method: "GET", path: "", body: "" }, paths: tell_paths })],
+    follow: [
+      CallOutside({ destination: "far", request: { method: "GET", path: "", body: "" }, paths: tell_paths }),
+      CallOutside({ destination: "far", request: { method: "GET", path: "again", body: "" }, paths: tell_paths }),
+    ],
   }
   pure def told_guard(t: Row, i: NoInput, c: Ctx): bool = require(by_effect_answer(c), "Only an outside call's answer ends it.")
   pure def told_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, phase: Told }, follow: [] }

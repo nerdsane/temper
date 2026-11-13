@@ -1,4 +1,4 @@
-// A note told outside on a quarter of the codes. For checks/85-vacuity-and-seeds.
+// A note told outside on every ask under a short deadline, its calls failing only now and then. For checks/85-vacuity-and-seeds.
 module note_record {
   import temper.* from "./temper"
 
@@ -26,7 +26,7 @@ module note_record {
 
   pure def write_guard(i: WriteIn, c: Ctx): bool = true
   pure def write_apply(i: WriteIn, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { phase: Open, says: i.says, why: "" }, follow: [] }
-  pure def tell_guard(t: Row, i: TellIn, c: Ctx): bool = require(i.a <= 1, "A note is told only on the one code.")
+  pure def tell_guard(t: Row, i: TellIn, c: Ctx): bool = require(true, "A note is told only on the one code.")
   pure def tell_apply(t: Row, i: TellIn, c: Ctx): Move[Row, Do, Msg, Ask] = {
     next: t,
     follow: [CallOutside({ destination: "far", request: { method: "GET", path: "", body: "" }, paths: tell_paths })],
@@ -49,7 +49,7 @@ module notes {
 
   pure val doors: List[DoorDecl] = [
     DestinationDoor({
-      name: "far", deadline: seconds(20), honours_keys: true, may_carry_personal_data: false,
+      name: "far", deadline: seconds(5), honours_keys: true, may_carry_personal_data: false,
       keeps_keys_for: None, status_query: None, at_most_once: false,
       reach: ReachEndpoint({ scheme: PlainHttp, host: "far.invalid", port: 80, path_prefix: "/", streamed: None }),
     }),

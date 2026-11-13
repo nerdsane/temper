@@ -1,4 +1,4 @@
-// A note told outside only on one code in twelve, so its outside calls are few. For checks/85-vacuity-and-seeds.
+// A note told outside on every ask beside a pad that is only written, its calls failing only now and then. For checks/85-vacuity-and-seeds.
 module note_record {
   import temper.* from "./temper"
 
@@ -26,7 +26,7 @@ module note_record {
 
   pure def write_guard(i: WriteIn, c: Ctx): bool = true
   pure def write_apply(i: WriteIn, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { phase: Open, says: i.says, why: "" }, follow: [] }
-  pure def tell_guard(t: Row, i: TellIn, c: Ctx): bool = require(i.a == 0, "A note is told only on the one code.")
+  pure def tell_guard(t: Row, i: TellIn, c: Ctx): bool = require(true, "A note is told only on the one code.")
   pure def tell_apply(t: Row, i: TellIn, c: Ctx): Move[Row, Do, Msg, Ask] = {
     next: t,
     follow: [CallOutside({ destination: "far", request: { method: "GET", path: "", body: "" }, paths: tell_paths })],
@@ -43,9 +43,29 @@ module note_record {
   // temper:generated end
 }
 
+module pad_record {
+  import temper.* from "./temper"
+
+  type PadId = Id
+  type PadStatus = | Kept
+  type Row = { status: PadStatus, level: int }
+  type Msg = NoMsgs
+  type Ask = NoAsks
+  type AddIn = { level: int }
+
+  pure val record: RecordDecl = { name: "Pad", status: "status" }
+  pure val moves: List[MoveDecl[PadStatus]] = [{ name: "add", from: FirstMove }]
+
+  pure def add_guard(i: AddIn, c: Ctx): bool = require(i.level >= 0, "A pad is added at a level of zero or more.")
+  pure def add_apply(i: AddIn, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { status: Kept, level: i.level }, follow: [] }
+  // temper:generated begin
+  // temper:generated end
+}
+
 module notes {
   import temper.* from "./temper"
   import note_record as note_record
+  import pad_record as pad_record
 
   pure val doors: List[DoorDecl] = [
     DestinationDoor({
@@ -55,6 +75,7 @@ module notes {
     }),
   ]
   pure val statements: List[Statement] = [
+    { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Pad", moves: ["add"] }), when: Always },
     { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Note", moves: ["write", "tell", "told", "tell_failed", "tell_unknown", "tell_refused"] }), when: Always },
   ]
   // temper:generated begin
