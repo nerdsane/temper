@@ -1,4 +1,5 @@
 check: 47-determinism
+line: determinism: temper-step reads the variable HOME while it compiles
 why: no call to lint: it compiles to data, so a build's bytes depend on who built it.
 
 diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs

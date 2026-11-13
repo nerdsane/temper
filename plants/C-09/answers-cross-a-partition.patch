@@ -1,4 +1,5 @@
 check: partition_holds_through_a_restart
+line: NetAnswer(35) crossed a partition
 why: A partition stops new frames, and answers still cross it.
 
 diff --git a/crates/temper-sim/src/sustained.rs b/crates/temper-sim/src/sustained.rs

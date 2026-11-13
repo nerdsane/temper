@@ -1,4 +1,5 @@
 check: full_disk_stays_full_through_a_restart
+line: full disk ended before its time
 why: A full disk gets its room back at the first write it refuses a rebooted process.
 
 diff --git a/crates/temper-sim/src/sustained.rs b/crates/temper-sim/src/sustained.rs
