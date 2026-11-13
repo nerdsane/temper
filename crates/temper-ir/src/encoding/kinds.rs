@@ -3497,8 +3497,7 @@ impl FromTag for Context {
 
     fn of_tag(tag: u8) -> Option<Self> {
         let variants = [Self::Now, Self::Principal, Self::ActingFor];
-        let at = usize::from(tag);
-        if at < variants.len() { Some(variants[at]) } else { None }
+        variants.as_slice().get(usize::from(tag)).copied()
     }
 }
 
@@ -3531,8 +3530,7 @@ impl FromTag for CalendarPart {
             Self::Second,
             Self::Weekday,
         ];
-        let at = usize::from(tag);
-        if at < variants.len() { Some(variants[at]) } else { None }
+        variants.as_slice().get(usize::from(tag)).copied()
     }
 }
 
@@ -3563,8 +3561,7 @@ impl FromTag for AppPart {
             Self::Status,
             Self::Commits,
         ];
-        let at = usize::from(tag);
-        if at < variants.len() { Some(variants[at]) } else { None }
+        variants.as_slice().get(usize::from(tag)).copied()
     }
 }
 
@@ -3607,8 +3604,7 @@ impl FromTag for AppChange {
             Self::Delete,
             Self::WriteVaultKey,
         ];
-        let at = usize::from(tag);
-        if at < variants.len() { Some(variants[at]) } else { None }
+        variants.as_slice().get(usize::from(tag)).copied()
     }
 }
 
@@ -3643,8 +3639,7 @@ impl FromTag for UnaryOp {
             Self::Keys,
             Self::PersonOf,
         ];
-        let at = usize::from(tag);
-        if at < variants.len() { Some(variants[at]) } else { None }
+        variants.as_slice().get(usize::from(tag)).copied()
     }
 }
 
@@ -3713,8 +3708,7 @@ impl FromTag for BinaryOp {
             Self::Get,
             Self::ChildId,
         ];
-        let at = usize::from(tag);
-        if at < variants.len() { Some(variants[at]) } else { None }
+        variants.as_slice().get(usize::from(tag)).copied()
     }
 }
 
@@ -3736,8 +3730,7 @@ impl FromTag for ManyOp {
 
     fn of_tag(tag: u8) -> Option<Self> {
         let variants = [Self::And, Self::Or, Self::MakeSet, Self::MakeList];
-        let at = usize::from(tag);
-        if at < variants.len() { Some(variants[at]) } else { None }
+        variants.as_slice().get(usize::from(tag)).copied()
     }
 }
 
@@ -3759,8 +3752,7 @@ impl FromTag for BindOp {
 
     fn of_tag(tag: u8) -> Option<Self> {
         let variants = [Self::ForAll, Self::Exists, Self::Filter, Self::Transform];
-        let at = usize::from(tag);
-        if at < variants.len() { Some(variants[at]) } else { None }
+        variants.as_slice().get(usize::from(tag)).copied()
     }
 }
 
@@ -3780,8 +3772,7 @@ impl FromTag for Stamp {
 
     fn of_tag(tag: u8) -> Option<Self> {
         let variants = [Self::Created, Self::Updated];
-        let at = usize::from(tag);
-        if at < variants.len() { Some(variants[at]) } else { None }
+        variants.as_slice().get(usize::from(tag)).copied()
     }
 }
 
@@ -3810,8 +3801,7 @@ impl FromTag for CallerKind {
             Self::Platform,
             Self::Anonymous,
         ];
-        let at = usize::from(tag);
-        if at < variants.len() { Some(variants[at]) } else { None }
+        variants.as_slice().get(usize::from(tag)).copied()
     }
 }
 
@@ -3842,8 +3832,7 @@ impl FromTag for Cause {
             Self::ModuleAnswer,
             Self::EffectAnswer,
         ];
-        let at = usize::from(tag);
-        if at < variants.len() { Some(variants[at]) } else { None }
+        variants.as_slice().get(usize::from(tag)).copied()
     }
 }
 
@@ -3863,8 +3852,7 @@ impl FromTag for Decision {
 
     fn of_tag(tag: u8) -> Option<Self> {
         let variants = [Self::Permit, Self::Forbid];
-        let at = usize::from(tag);
-        if at < variants.len() { Some(variants[at]) } else { None }
+        variants.as_slice().get(usize::from(tag)).copied()
     }
 }
 
@@ -3884,8 +3872,7 @@ impl FromTag for Scheme {
 
     fn of_tag(tag: u8) -> Option<Self> {
         let variants = [Self::Http, Self::Https];
-        let at = usize::from(tag);
-        if at < variants.len() { Some(variants[at]) } else { None }
+        variants.as_slice().get(usize::from(tag)).copied()
     }
 }
 
@@ -3904,8 +3891,7 @@ impl FromTag for VerifierKind {
 
     fn of_tag(tag: u8) -> Option<Self> {
         let variants = [Self::RequestSignature];
-        let at = usize::from(tag);
-        if at < variants.len() { Some(variants[at]) } else { None }
+        variants.as_slice().get(usize::from(tag)).copied()
     }
 }
 
@@ -3928,8 +3914,7 @@ impl FromTag for StreamDecoder {
             Self::TextDeltasInServerSentEvents,
             Self::TextDeltasInNewlineDelimitedJson,
         ];
-        let at = usize::from(tag);
-        if at < variants.len() { Some(variants[at]) } else { None }
+        variants.as_slice().get(usize::from(tag)).copied()
     }
 }
 

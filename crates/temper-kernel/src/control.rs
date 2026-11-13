@@ -1733,53 +1733,35 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
             .collect())
     }
 
-    /// A caller the policy of the version the pointer names permits gives this grant (S-POLICY-03, S-POLICY-09).
-    fn give(
+    /// A caller the policy of the version the pointer names permits gives this grant, or takes it away, as `change`
+    /// says (S-POLICY-03, S-POLICY-09).
+    fn change_grant(
         &self,
         position: u64,
-        grant: &GrantAsked,
+        (grant, change): (&GrantAsked, AppChange),
         principal: &Principal,
         key: &str,
         txn: &mut impl Txn,
     ) -> Result<ControlReply, MachineError> {
+        let takes = change == AppChange::TakeGrant;
         let refused = |reason| Ok(ControlReply::Refused { reason });
-        let Some(row) = grant_row(position, grant, false) else {
+        let Some(row) = grant_row(position, grant, takes) else {
             return refused(ControlRefusal::BadGrant);
         };
-        let request = Self::asked(name(GIVE)?, Self::grant_params(&row)?, principal, key)?;
+        let moved = name(if takes { TAKE } else { GIVE })?;
+        let request = Self::asked(moved, Self::grant_params(&row)?, principal, key)?;
         if let Some(known) = self.known_key(&request)? {
             return Ok(known);
         }
-        if let Err(reason) = self.may_change(AppChange::GiveGrant, principal, &self.decided_at(txn)) {
+        if let Err(reason) = self.may_change(change, principal, &self.decided_at(txn)) {
             return refused(reason);
         }
-        if let Some(reason) = self.refuses_giving(grant) {
-            return refused(reason);
-        }
-        self.grant_move(position, &request, row, txn)
-    }
-
-    /// A caller the policy permits takes this grant away (S-POLICY-03, S-POLICY-09).
-    fn take(
-        &self,
-        position: u64,
-        grant: &GrantAsked,
-        principal: &Principal,
-        key: &str,
-        txn: &mut impl Txn,
-    ) -> Result<ControlReply, MachineError> {
-        let refused = |reason| Ok(ControlReply::Refused { reason });
-        let Some(row) = grant_row(position, grant, true) else {
-            return refused(ControlRefusal::BadGrant);
+        let refuses = if takes {
+            self.refuses_taking(grant)
+        } else {
+            self.refuses_giving(grant)
         };
-        let request = Self::asked(name(TAKE)?, Self::grant_params(&row)?, principal, key)?;
-        if let Some(known) = self.known_key(&request)? {
-            return Ok(known);
-        }
-        if let Err(reason) = self.may_change(AppChange::TakeGrant, principal, &self.decided_at(txn)) {
-            return refused(reason);
-        }
-        if let Some(reason) = self.refuses_taking(grant) {
+        if let Some(reason) = refuses {
             return refused(reason);
         }
         self.grant_move(position, &request, row, txn)
@@ -1942,14 +1924,18 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
             ControlRequest::RecordMaker { maker, principal, .. } => {
                 self.record_maker(position, maker, principal, key, txn)
             }
-            ControlRequest::Give { grant, principal, .. } => self.give(position, grant, principal, key, txn),
+            ControlRequest::Give { grant, principal, .. } => {
+                self.change_grant(position, (grant, AppChange::GiveGrant), principal, key, txn)
+            }
             ControlRequest::Change {
                 change,
                 principal,
                 user,
                 ..
             } => self.change(position, (*change, user.as_ref()), principal, key, txn),
-            ControlRequest::Take { grant, principal, .. } => self.take(position, grant, principal, key, txn),
+            ControlRequest::Take { grant, principal, .. } => {
+                self.change_grant(position, (grant, AppChange::TakeGrant), principal, key, txn)
+            }
             ControlRequest::AskDecision {
                 asked,
                 record,

@@ -157,32 +157,32 @@ enum NotLoaded {
 const NO_PARENT_HASH: &str =
     "parse and type-check into canonical IR: its parent file names no bundle's hash, in lower-case hex";
 
-fn the_version_replaced(named: Option<&str>, replaced: Option<&[u8]>) -> Result<Option<(App, Vec<u8>)>, String> {
+fn the_version_replaced(named: Option<&str>, replaced: Option<&[u8]>) -> Result<Option<(App, Vec<u8>)>, NotOverStored> {
     let (named, replaced) = match (named, replaced) {
         (None, None) => return Ok(None),
         (None, Some(_)) => {
-            return Err(format!(
+            return Err(NotOverStored(format!(
                 "these bytes hold the files of a version they replace under {REPLACED}, and the bundle names no version it replaces in a {PARENT} file"
-            ));
+            )));
         }
         (Some(named), None) => {
-            return Err(format!(
+            return Err(NotOverStored(format!(
                 "this version names {named} as the version it replaces, and admission was given none of that version's files to compare it with: give them under {REPLACED}, as that version was proposed"
-            ));
+            )));
         }
         (Some(named), Some(replaced)) => (named, replaced),
     };
     let given = temper_ir::hash::bundle_hash(replaced);
     if given != named {
-        return Err(format!(
+        return Err(NotOverStored(format!(
             "the files given under {REPLACED} as the version it replaces hash to {given}, and this version names {named}: give that version's files as it was proposed"
-        ));
+        )));
     }
     let loaded = core::str::from_utf8(replaced).ok().map(load_bundle);
     let Some(Ok((admitted, ..))) = loaded else {
-        return Err(format!(
+        return Err(NotOverStored(format!(
             "the version it replaces, {named}, does not load through the one loader"
-        ));
+        )));
     };
     let hash = Hash::of_hex(named).map(|hash| hash.0.to_vec()).unwrap_or_default();
     Ok(Some((admitted.ir, hash)))
@@ -327,6 +327,10 @@ fn judge_loaded(
     after_the_last(judged, last_step(app))
 }
 
+/// Why a version does not go over the records stored under the version it replaces, in words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotOverStored(pub String);
+
 pub struct Parent<'a> {
     pub app: &'a App,
     pub hash: &'a [u8],
@@ -336,7 +340,7 @@ const STRANDS_REFUSED: &str = "no pass after a deploy sends a stranded record to
 
 const RULES_CHANGED: &str = "a rule that is new or changed in this version would have to hold of every state the old version allows, which takes the prover over both versions, and that has not landed";
 
-pub fn compared_with(app: &App, parent: &Parent<'_>) -> Result<Vec<String>, String> {
+pub fn compared_with(app: &App, parent: &Parent<'_>) -> Result<Vec<String>, NotOverStored> {
     let compared = compare(parent.app, app, parent.hash);
     let mut said: Vec<String> = compared.refused.iter().map(|refused| refused.says()).collect();
     if !compared.strands.is_empty() {
@@ -347,7 +351,7 @@ pub fn compared_with(app: &App, parent: &Parent<'_>) -> Result<Vec<String>, Stri
         said.push(RULES_CHANGED.to_string());
     }
     if !said.is_empty() {
-        return Err(format!("{STORED_RECORDS}: {}", said.join("; ")));
+        return Err(NotOverStored(format!("{STORED_RECORDS}: {}", said.join("; "))));
     }
     let parent_hash = hex_of(parent.hash);
     Ok(alloc::vec![format!(
@@ -618,7 +622,7 @@ fn over_the_parent(app: &App, parent: &Parent<'_>, judged: Judged) -> Judged {
     let Judged { rules, mut bounds, .. } = judged;
     let compared = compared_with(app, parent);
     let mut said = Vec::new();
-    if let Err(why) = &compared {
+    if let Err(NotOverStored(why)) = &compared {
         let opening = format!("{STORED_RECORDS}: ");
         said.push(why.strip_prefix(&opening).unwrap_or(why).to_string());
     }
@@ -975,7 +979,9 @@ pub fn judge_with_modules(
         Ok((admitted, sources, named)) => {
             let replaced = match the_version_replaced(named.as_deref(), replaced.as_deref()) {
                 Ok(replaced) => replaced,
-                Err(why) => return Judged::stopped_at(RULE_VERDICTS, format!("{STORED_RECORDS}: {why}")),
+                Err(NotOverStored(why)) => {
+                    return Judged::stopped_at(RULE_VERDICTS, format!("{STORED_RECORDS}: {why}"));
+                }
             };
             let parent = replaced.as_ref().map(|(app, hash)| Parent { app, hash });
             let judged = judge_loaded((&admitted.ir, parent.as_ref()), &sources, rule_step, (steps, last_step));

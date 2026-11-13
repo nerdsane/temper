@@ -92,20 +92,30 @@ fn group_id(id: &OpaqueId) -> OpaqueId {
 }
 
 fn renamed_id(id: &OpaqueId, renaming: &Renaming) -> OpaqueId {
-    let mut parts = Vec::new();
+    let children =
+        |id: OpaqueId, parts: &[String]| parts.iter().rev().fold(id, |id, part| OpaqueId::of_child(&id, part));
+    let mut minted = Vec::new();
     let mut top = id.clone();
-    while let (Some(part), Some(parent)) = (top.own_part().map(str::to_string), top.parent_of_child()) {
-        parts.push(part);
-        top = parent;
-    }
-    let mut renamed = match (slot_of(top.as_str()), stand_in_parts(top.as_str())) {
-        (Some(slot), _) => slot_id(renaming.to(slot)),
-        // A stand-in for a minted id is its sender's, so it goes where its sender goes.
-        (None, Some((count, sender_type, sender))) => stand_in(count, sender_type, &renamed_id(&sender, renaming)),
-        (None, None) => top,
+    let mut renamed = loop {
+        let mut parts = Vec::new();
+        while let (Some(part), Some(parent)) = (top.own_part().map(str::to_string), top.parent_of_child()) {
+            parts.push(part);
+            top = parent;
+        }
+        let stand_in_of =
+            stand_in_parts(top.as_str()).map(|(count, of_type, sender)| (count, of_type.to_string(), sender));
+        match (slot_of(top.as_str()), stand_in_of) {
+            (Some(slot), _) => break children(slot_id(renaming.to(slot)), &parts),
+            // A stand-in for a minted id is its sender's, so it goes where its sender goes.
+            (None, Some((count, sender_type, sender))) => {
+                minted.push((parts, count, sender_type));
+                top = sender;
+            }
+            (None, None) => break children(top, &parts),
+        }
     };
-    for part in parts.iter().rev() {
-        renamed = OpaqueId::of_child(&renamed, part);
+    for (parts, count, sender_type) in minted.into_iter().rev() {
+        renamed = children(stand_in(count, &sender_type, &renamed), &parts);
     }
     renamed
 }
