@@ -153,3 +153,18 @@ After main f364c90c2 (module calls and the concurrent front) was merged, seed 3 
 is DST-FINDINGS 202's class above. Seed 0 there passes the setup with the vault and ends on the audit floor, where main's
 installs nothing. So no seed of these stands as the vault's own red or green after that merge; the one red-then-green is
 seed 3 at 4ac4a967e and 12feef44d.
+
+## The inherited-fire schedule places no race yet (log-position's)
+
+a_fire_on_the_rows_a_new_holder_inherited (schedules.rs) never placed its race at its first commits: on the scenarios
+binary run alone (`env -i`, an empty directory, opt-level 0, by run/ws-run on ws-7, ws-3 and ws-8), at 0f78f2707 (three
+pokes, three tries) for seeds 0-43 and at 7fdd03bd4 (one poke, twelve tries) for seeds 1, 7, 12 and 44-88, none of the
+70 runs that ended (68 seeds) passed. Most ended "nothing tested: nothing installed under its faults ... installed no
+waits" (the storm's own setup, above): the waits were installed on 8 of them (1, 7, 12, 45, 46, 56, 63, 86). On those,
+every try said "the takeover wasn't placed: w-moved-<n>'s open (or poke) under <key> was told None", or, at 56 and 86,
+"node not booted" (its own crash of a node an earlier try had crashed, fixed at ff783d1cb, which stops only a running
+holder and brings it back after each try). A scratch run that printed the front's answers (fd9020f23, never pushed,
+ws-3) saw 24 of 26 of the waits' asks at seeds 7 and 12 answered `503 {"code":"unavailable"}`, each costing a try about
+60 s of the clock, against a lapse due 30 s after its open: the "first ask after a reboot" class of DST-FINDINGS 202. No
+red line of it is here: no `temper-v2 dst` run of it is recorded, and its race not placed is no broken promise. Its
+seeds wait on the waits answering in the suite (B's made-ids fix, or a2-placement's placement).
