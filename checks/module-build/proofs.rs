@@ -51,7 +51,7 @@ pub fn call(input: Input) -> (answer: Option<Answer>)
 "##;
 
 /// Each module its contract must refuse, and what it shows.
-const REFUSED: [(&str, &str); 15] = [
+const REFUSED: [(&str, &str); 16] = [
     (
         "a module that returns a value its contract forbids",
         "pub fn call(input: Input) -> (answer: Option<Answer>)\n    ensures answer matches Some(a) ==> a >= 0,\n{\n    Some(-1)\n}\n",
@@ -111,6 +111,10 @@ const REFUSED: [(&str, &str); 15] = [
     (
         "an answer of a type its contract does not declare",
         "pub fn call(input: Input) -> (answer: Option<String>)\n{\n    None\n}\n",
+    ),
+    (
+        "a branch on the target it is built for, so that Verus, run for the host, proves the branch a node, built for wasm32, never runs",
+        "pub fn call(input: Input) -> (answer: Option<Answer>)\n    ensures answer matches Some(a) ==> a >= 0,\n{\n    if cfg!(target_arch = \"wasm32\") { Some(-1) } else { Some(1) }\n}\n",
     ),
 ];
 
