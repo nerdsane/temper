@@ -6,7 +6,8 @@
 # fail, the library decides before a scenario in both halves of a check, an event and a look at the
 # world, and hyp hears nothing the simulator did not. In the source, every way to the guest socket
 # starts from the one loop over the one list of properties, the simulator shows every kind of sighting,
-# and there is no third backend. Nothing that gates a change and no core crate names hyp, and no file in
+# no other type in the harness is named Judged or Property, the library's Judged keeps its fields
+# private, and there is no third backend. Nothing that gates a change and no core crate names hyp, and no file in
 # the tree names Antithesis, in its text or its path.
 # What this can't see: a scenario's own copy of a property. A scenario's checks are its own code, and
 # nothing here tells a copy from a rule of that scenario's own, so this holds "written once" only of the
@@ -77,6 +78,21 @@ literals="$(grep -vE '\b(struct|impl)\b[^{]*\b(Property|Judged)\b' <<<"$harness"
 exactly 2 "$library/(hyp|simulator)\.rs" "backends" '\bBackend[[:space:]]+(for|as)\b' <<<"$harness"
 exactly 1 "$library/mod\.rs" "calls of a backend's assert" '[.:]assert\b[[:space:]]*[^![:space:]]' <<<"$harness"
 exactly 1 "$library/properties\.rs" "places that make a judgement" '\bJudged[[:space:]]*\{' <<<"$literals"
+# Only the library declares a type named Judged or Property: one of either name anywhere else in the harness would be
+# counted above as the library's, or would stand beside it unseen (inv_door's and the audit's own Judged, renamed at
+# 1d3783b71, made a second place here when one was built).
+exactly 2 "$library/properties\.rs" "types named Judged or Property" \
+    '\b(struct|enum|union|trait|type)[[:space:]]+(Judged|Property)\b' <<<"$harness"
+# And the library's Judged keeps its fields private, so no code outside properties.rs can make one or change one.
+judged_fields="$(code "$library/properties.rs" | cut -d: -f2- | awk '
+    /struct Judged[[:space:]]*\{/ { inside = 1; next }
+    inside && /^\}/ { inside = 0 }
+    inside { print }')"
+if [ -z "$judged_fields" ]; then
+    rule_broken "$library/properties.rs declares no Judged with fields to read"
+elif grep -qE '^[[:space:]]*pub\b' <<<"$judged_fields"; then
+    rule_broken "the library's Judged has a public field, so code outside properties.rs could make one: $(grep -E '^[[:space:]]*pub\b' <<<"$judged_fields" | tr -s ' ' | tr '\n' ' ')"
+fi
 exactly 2 "$library/hyp\.rs" "writes to the guest socket" '\b(write|writeln)!|\.write(_all|_fmt|_vectored)?\(' \
     <<<"$(code "$library/*.rs")"
 exactly 2 "$library/hyp\.rs" "frames of an assertion" '"assert [^"]*(held|broken)' <<<"$everywhere"
