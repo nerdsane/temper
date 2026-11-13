@@ -2,7 +2,7 @@
 
 > The first `effect-slots`, which this copy began beside, was retired on 13 November (decision 204 (b)): this copy holds all it held. Where this file names `effect-slots` or `../effect-slots`, it means that copy as it stood at main `12d937200`.
 
-Run on workspace-temper-v2-3 through `run/ws-run`, under `ulimit -v 12000000`, 10 November 2026: the searches and races at 08:13 to 08:15 UTC at `19c8c2a8a` and again at 08:15 to 08:16 at `3248ba04d` (the same model source; the second commit adds only READMEs and `../roll-held`'s rule lists), and the plants at 08:16 to 08:17 UTC at `3248ba04d`. Later commits change only this folder's documents. Every search below ran to its end; none stopped and none hit the memory cap. No check runs this model yet: its rows for `checks/models-of-the-rest/results.txt` wait for Sesh's words on branch `work/models-held-c-nr-pins`.
+Run on workspace-temper-v2-3 through `run/ws-run`, under `ulimit -v 12000000`, 10 November 2026: the searches and races at 08:13 to 08:15 UTC at `19c8c2a8a` and again at 08:15 to 08:16 at `3248ba04d` (the same model source; the second commit adds only READMEs and `../roll-held`'s rule lists), and the plants at 08:16 to 08:17 UTC at `3248ba04d`. Later commits change only this folder's documents. Every search below ran to its end; none stopped and none hit the memory cap. When these ran no check ran this model; `checks/79-models-of-the-rest` has run it since. At the time: its rows for `checks/models-of-the-rest/results.txt` wait for Sesh's words on branch `work/models-held-c-nr-pins`.
 
 ## Searches
 

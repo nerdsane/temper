@@ -2,7 +2,7 @@
 
 > The first `erasure`, which this copy began beside, was retired on 13 November (decision 204 (b)): it held while ER-1 breaks S-LOG-08, since its restore was judged only at the Restore step. Where this file names `erasure` or `../erasure`, it means that copy as it stood at main `12d937200`.
 
-Every run below ran on workspace-temper-v2-4 through `ws-run`, on 10 November 2026 at 08:32 and 08:33 UTC, at commit `caa872968`. Since `f308184e7`, only `README.md` and this file have changed in this model. Each run had an address-space cap (`ulimit -v 12000000`) on a machine other work was sharing, so the seconds are only a guide. Every search ran to its end; none stopped. No check runs this model yet. Its rows for `checks/models-of-the-rest/results.txt` would pin each word and state count of the three sizes and the races, and that file is a check's own, so they wait for Sesh's words on branch `work/models-held-d-pins` (`run/LANDING.md` rule 7).
+Every run below ran on workspace-temper-v2-4 through `ws-run`, on 10 November 2026 at 08:32 and 08:33 UTC, at commit `caa872968`. Since `f308184e7`, only `README.md` and this file have changed in this model. Each run had an address-space cap (`ulimit -v 12000000`) on a machine other work was sharing, so the seconds are only a guide. Every search ran to its end; none stopped. When these ran no check ran this model; `checks/79-models-of-the-rest` has run it since. Its rows for `checks/models-of-the-rest/results.txt` would pin each word and state count of the three sizes and the races, and that file is a check's own, so they wait for Sesh's words on branch `work/models-held-d-pins` (`run/LANDING.md` rule 7).
 
 ## With no plant, at `../erasure`'s sizes
 

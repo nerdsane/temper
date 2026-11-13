@@ -43,4 +43,4 @@ cargo run --release --offline --locked -- check --size=two-armings --check=fair
 python3 -I plants.py                                                    # the round's plants, aimed at this model
 ```
 
-No check runs this model yet: its rows for `checks/models-on-host-beside/results.txt` wait for Sesh's words, on branch `work/models-held-c-ct-pins` (`run/LANDING.md`, rule 7).
+`checks/73`, `75`, `76` and `49-a-fire-applies-once` run this model, at the sizes its results file pins.

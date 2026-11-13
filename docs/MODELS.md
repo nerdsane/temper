@@ -1,6 +1,11 @@
 # Which SPEC row has a model, and what that model holds
 
 > **Out of date below this note until its rewrite lands (decision 204 (b)).** On 13 November these were retired, and stand in git at main `12d937200`: the store-fence models `barrier`, `messages`, `claims` and `calls`; the f9fix proofs and the older copy of the host proof under `models/kernel/verus/`; the first copies `barrier-on-host-asks`, `board`, `chain-bound`, `compaction`, `conversion`, `effect-slots`, `entity-groups`, `module-review`, `node-core`, `pending-work`, `permitted-follow-ons`, `platform`, `refusal-counts`, `restore-cut`, `telemetry` and `on-host/timers`, each in favour of its `-held` copy; and `roll`, `roll-held`, `other-apps`, `module-run`, `erasure` and `upload`, which state the design wrongly or hold over a known break. Rows below that name them describe them as they stood. `models/kernel/README.md` says what each check runs now.
+>
+> **Needed, and not built**, now that these are gone (each was the only statement of its design):
+> - **A model of a roll and a rollback**, with the old release booting on data the new one wrote, and a join with its journaled move: S-EVOLVE-04 (no other model states it) and S-CLUSTER-01's roll and join. `roll` and `roll-held` went because their rollback could never bring the old release back (StartNew always brought release 1) and their races and properties checked no more than their own switches.
+> - **The barrier proved for any size on the host that fences at the reply.** The retired f9fix proof was the only Verus barrier proof, and it was for the store that fences at the append; `barrier-on-host` checks the barrier to a bound only.
+> - **S-CLUSTER-01's lease rules on that host**: lease renewal as a conditional write, the twice-the-skew wait, a read decided only before its lease ends. Only the retired `barrier` model stated them, for the old host.
 
 Sesh: "good job on the models ... finish it everywhere". This goes through SPEC row by row: for each promise about order, races, crashes, or more than one actor or node, and for each row with route `proven`, is there a model under `models/` that really holds it? A model says the design is right to a stated size, and a proof says it for any size. Neither says the program does what the design does. Only the ties below speak to that.
 

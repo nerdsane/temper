@@ -38,7 +38,7 @@ Not yet: nothing on `main` commits a count (`docs/NOT-WIRED.md`, "A refused read
 
 ## Runs
 
-`RESULTS.md` has what each run found. No check runs this model yet: its rows for `checks/models-of-the-rest/results.txt` wait for Sesh's words on branch `work/models-held-d-sprt-pins`. On a workspace, never on the laptop:
+`RESULTS.md` has what each run found. `checks/79-models-of-the-rest` runs this model, at the sizes its results file pins. On a workspace, never on the laptop:
 
 ```sh
 cargo run --release --offline --locked -- check --threads=4      # about a minute
