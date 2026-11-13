@@ -189,8 +189,8 @@ impl FindsTables for AtItsTime<'_> {
     }
 }
 
-/// This node's monotonic clock, in milliseconds: what S-POLICY-04's window of its apps' grants counts on, since a wall
-/// clock can step back (DST-FINDINGS 207, 209).
+/// This node's monotonic clock, in milliseconds: what S-POLICY-04's windows count on, of its apps' grants and of what
+/// it heard of a tenant's platform log, since a wall clock can step back (DST-FINDINGS 207, 209; decision 200).
 #[must_use]
 pub fn mono_ms() -> u64 {
     Now::sample().mono_ms
@@ -207,13 +207,6 @@ struct HandlerTxn<'a> {
     /// Both of the node's clocks as this transaction began: its wall clock is the move's time, and the window of its
     /// app's grants is read on its monotonic one.
     now: Now,
-}
-
-/// This node's monotonic clock, in milliseconds: what S-POLICY-04's window counts on, since a wall clock can step back
-/// (DST-FINDINGS 207, 209).
-#[must_use]
-pub fn mono_ms() -> u64 {
-    Now::sample().mono_ms
 }
 
 impl<'a> HandlerTxn<'a> {
