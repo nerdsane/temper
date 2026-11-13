@@ -543,10 +543,7 @@ impl ARepeatGetsItsFirstReceipt {
                 }
                 judged.keys.insert((one.actor.to_owned(), commit.position));
                 if let CommitKey::Caller(key) = &commit.key {
-                    let own = commit
-                        .written
-                        .first()
-                        .map(|own| (own.record.clone(), own.id.clone()));
+                    let own = commit.written.first().map(|own| (own.record.clone(), own.id.clone()));
                     judged
                         .commits
                         .entry((one.actor.to_owned(), key.clone(), commit.position))
@@ -588,7 +585,8 @@ impl ARepeatGetsItsFirstReceipt {
             .cloned()
             .collect();
         for at in shown {
-            let (Some(write), Some((action, principal, own))) = (judged.waiting.remove(&at), judged.commits.get(&at)) else {
+            let (Some(write), Some((action, principal, own))) = (judged.waiting.remove(&at), judged.commits.get(&at))
+            else {
                 continue;
             };
             let its_own = own

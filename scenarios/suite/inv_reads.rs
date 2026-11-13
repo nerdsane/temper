@@ -194,7 +194,9 @@ impl AReadHoldsItsLogAtItsPosition {
             ))
         };
         match (&read.answer, last) {
-            (ReadSaid::Found(_), None) => Err(what("found it, and no commit of its log up to there wrote it".to_owned())),
+            (ReadSaid::Found(_), None) => Err(what(
+                "found it, and no commit of its log up to there wrote it".to_owned(),
+            )),
             (ReadSaid::Found(shown), Some((at, fields))) => {
                 for (field, value) in shown {
                     if fields.get(field) != Some(value) {
@@ -228,7 +230,8 @@ fn prefix_to(actor: &str, rows: &[KeptRow], position: u64) -> Result<Option<Vec<
     };
     let mut log = Vec::with_capacity(rows.len());
     for (at, (_, row)) in rows.iter().enumerate() {
-        let commit = CommitRecord::from_row(row).map_err(|why| format!("{actor}: row {at} does not decode: {why:?}"))?;
+        let commit =
+            CommitRecord::from_row(row).map_err(|why| format!("{actor}: row {at} does not decode: {why:?}"))?;
         if u64::try_from(at).ok() != Some(commit.position) {
             return Ok(None);
         }
