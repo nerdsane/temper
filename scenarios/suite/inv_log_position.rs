@@ -67,8 +67,9 @@
 //! - **The kernel's own commits** (conversions, give-ups, claims, bookkeeping): no app's step makes them. They fold.
 //! - **A refusal the kernel decides outside the step**, or whose reply names no position, and one at a position no look
 //!   of a node showed by the run's end.
-//! - **Each app's control actor and each tenant's platform log**: the control and platform machines decide those, not
-//!   an app's step, so they are not walked.
+//! - **The moves of each app's control actor and each tenant's platform log**: the control and platform machines
+//!   decide those, not an app's step, so none is run again. Their rows are held in place and at their positions as any
+//!   log's are.
 //! - **Rows across a change of holder**: a node that does not hold an actor at some look, or whose disk a fault
 //!   changed, is not held to the rows it showed before, since a restore may leave out a tail no one was answered for
 //!   (S-COMMIT-03): rows that are not those it walked are walked again from the first. Two looks with one node holding
@@ -254,7 +255,7 @@ impl CheckedAtItsPosition {
         }
     }
 
-    /// One look: each app actor's log that reads now, and each kept from an earlier look, walked past what was walked.
+    /// One look: each log that reads now, and each kept from an earlier look, walked past what was walked.
     fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
         let no_look = |node| seen.disk_damaged(node).then(|| damaged(node));
         let read = self.unread.look(seen, no_look).map_err(|what| self.broken(what))?;
@@ -272,12 +273,10 @@ impl CheckedAtItsPosition {
             walk.held &= holding.contains(at);
         }
         for (node, actor, rows) in read {
-            if is_an_apps_actor(&actor) {
-                let held = holding.contains(&(node, actor.clone()));
-                state
-                    .walk(seen, (node, &actor), rows, held)
-                    .map_err(|what| self.broken(what))?;
-            }
+            let held = holding.contains(&(node, actor.clone()));
+            state
+                .walk(seen, (node, &actor), rows, held)
+                .map_err(|what| self.broken(what))?;
         }
         state.hear(seen);
         state.judge_told(seen).map_err(|what| self.broken(what))
@@ -313,7 +312,7 @@ impl Walks {
                     commit.position
                 ));
             }
-            if let Some(cause) = commit.cause.of_move() {
+            if let Some(cause) = commit.cause.of_move().filter(|_| is_an_apps_actor(actor)) {
                 let verdict = self.judged_one(seen, actor, (&walk, &commit), cause).map_err(|why| {
                     let what = if cause == Cause::TimerFire {
                         "a fire"
