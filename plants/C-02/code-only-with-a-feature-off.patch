@@ -1,4 +1,5 @@
 check: 47-determinism
+line: nondeterministic_conditional_code: `cfg`: code a cfg leaves out is code no lint reads
 why: every feature is on under the linter, so this function is out there and in in a normal build.
 The map in it decides by hash order, unread.
 
@@ -17,18 +18,15 @@ index ad5591c0a..6753383a8 100644
  # The simulated world's TLS (decision 143, item 12): rustls's own server on the far side, certificates made from the
  # seed, and P-256's exchange with a secret the seed draws.
 diff --git a/crates/temper-sim/src/lib.rs b/crates/temper-sim/src/lib.rs
-index b0ab3589e..4b9f1dadd 100644
+index 562d86c8d..47a1ac683 100644
 --- a/crates/temper-sim/src/lib.rs
 +++ b/crates/temper-sim/src/lib.rs
-@@ -13,6 +13,11 @@
- //! them to their terms without asking them, and keeps a record of what each really did.
- #![forbid(unsafe_code)]
- 
+@@ -5493,3 +5493,8 @@ impl<M: MakesMachine> Sim<M> {
+         }
+     }
+ }
++
 +#[cfg(not(feature = "audit"))]
 +pub fn audit_read(m: &std::collections::HashMap<u64, u64>) -> Option<u64> {
 +    m.keys().next().copied()
 +}
-+
- pub mod admission_seeds;
- pub mod assertions;
- pub mod clients;
