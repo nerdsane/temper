@@ -605,7 +605,11 @@ impl Judge {
     /// which `temper-v2 dst` reads past as a note, and which the trace holds nothing of. One that judged nothing says so
     /// (`invariant::said_of`). A run that fails before its end look reports nothing, as it passes nothing.
     fn report(&self, seed: u64) {
-        for said in self.invariants.iter().filter_map(|invariant| invariant::said_of(invariant.as_ref())) {
+        for said in self
+            .invariants
+            .iter()
+            .filter_map(|invariant| invariant::said_of(invariant.as_ref()))
+        {
             eprintln!("note: seed {seed} judged: {said}");
         }
     }
