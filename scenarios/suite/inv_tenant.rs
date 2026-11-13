@@ -44,8 +44,8 @@
 //! past them. What a look judges is then what it judged before: the first answer, in the order heard, that names a
 //! tenant told at this look, as this look writes it; and each log read now, row by row, against the tenants told now,
 //! what was sent to its actor so far, the asks going now among it, and what the messages in its log as read now named.
-use std::collections::{BTreeMap, BTreeSet};
 use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 
 use temper_ir::kinds::principal::Cause;
 use temper_kernel::commit::{CommitKey, CommitRecord};

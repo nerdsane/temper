@@ -89,8 +89,8 @@
 //! answered, committed and adopted by the deciding node, and not yet in the log its holder serves when the move is
 //! judged (a holder that took it over and has not restored it yet, or lost it with its disk), is judged as if it never
 //! was; and a change written again otherwise after such a loss is judged by what was written later.
-use std::collections::{BTreeMap, BTreeSet};
 use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::inv_door::{Asked, WINDOW_MS, heard_committed};
 use super::invariant::{Broken, Heard, Invariant, LogUnread, Observed, Sees, Snapshot, SpecId, plain_move};

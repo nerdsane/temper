@@ -13,8 +13,8 @@
 //! once, at the first look that sees it: an answer is judged by the answers before it alone, and what the client heard
 //! is only ever added to (`HeardLog`), so a later look judges only those after the ones it judged. A look carries to
 //! the next only how many answers it has judged and the head the first of them to name each position named there.
-use std::collections::BTreeMap;
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 
 use super::invariant::{Broken, Invariant, Observed, SpecId};
 use temper_kernel::commit::MoveReply;

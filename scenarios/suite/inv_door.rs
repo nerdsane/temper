@@ -60,8 +60,8 @@
 //! is the commit there that a walk from the first row would find and pass over, writing what it wrote. Any other log, and
 //! one whose last walk broke, is walked from its first row, as before. Each control log keeps the rows it decoded and
 //! what they hold, and is decoded again only when its rows are not the same.
-use std::collections::{BTreeMap, BTreeSet};
 use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId, decoded_row, plain_move};

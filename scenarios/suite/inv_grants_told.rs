@@ -21,8 +21,8 @@
 //! production's own mapping of a refusal to its answer (`temper_api::refusal::of_control`, code `no_change`), so the
 //! kernel's no-change refusal (DST-FINDINGS 204's fix) counts here when it lands, and before then no refusal does. No
 //! grant changes a decision of the storm's apps until the ledger's roles join; this holds the grants themselves.
-use std::collections::BTreeMap;
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 
 use temper_ir::kinds::policy::Grantable;
 use temper_kernel::control::{CONTROL_ACTOR, ControlRefusal, ControlReply, ControlRequest, GrantAsked};

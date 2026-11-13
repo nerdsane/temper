@@ -78,8 +78,8 @@
 //!   every transition, so only a transition that both wrote it and dropped the log could do that.
 //! - A version a deploy serves is judged only once its table is here. No storm deploys a second version yet, since
 //!   production refuses one over a deployed bundle until evolution lands.
-use std::collections::{BTreeMap, BTreeSet};
 use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::apps::{self, Loaded};
 use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId};

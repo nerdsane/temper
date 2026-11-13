@@ -30,8 +30,8 @@
 //! their ends were heard, so a later look would judge each of them the same, and judges only those after them. What a
 //! look carries to the next is what judging those needs: how many have been judged, and for each actor, the furthest
 //! position a receipt among them names as of each receipt's end.
-use std::collections::BTreeMap;
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 
 use temper_kernel::claims::GrantedMove;
 use temper_kernel::commit::{AskedOfASet, Conditional, MoveReply, MoveRequest, RefusedFor};

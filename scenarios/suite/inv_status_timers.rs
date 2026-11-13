@@ -21,8 +21,8 @@
 //! showed it, by its actor and position: the first, each commit that moved a record into a timed status, each that moved
 //! one out by a move of its own before the timer's fire, each fire of such a timer that applied, and each of those fires
 //! it judged; the second, each end of an arming it judged.
-use std::collections::{BTreeMap, BTreeSet};
 use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::invariant::{Broken, Invariant, Observed, Sees, Snapshot, SpecId};
 use super::unread::Unread;
@@ -111,7 +111,10 @@ impl Invariant for FiresOnlyLiveArmings {
 impl FiresOnlyLiveArmings {
     /// One look: each log that reads now, and each kept from an earlier look, judged.
     fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
-        let mut ends = self.ends_judged.try_borrow_mut().map_err(|_| broken(self.name(), in_use()))?;
+        let mut ends = self
+            .ends_judged
+            .try_borrow_mut()
+            .map_err(|_| broken(self.name(), in_use()))?;
         for (node, actor, rows) in self
             .unread
             .look(seen, |_| None)
@@ -173,7 +176,10 @@ impl StatusTimersFollowTheirStatus {
     /// One look: each log that reads now, and each kept from an earlier look, of an actor whose app declares a
     /// timer on a status, judged.
     fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
-        let mut judged = self.judged.try_borrow_mut().map_err(|_| broken(self.name(), in_use()))?;
+        let mut judged = self
+            .judged
+            .try_borrow_mut()
+            .map_err(|_| broken(self.name(), in_use()))?;
         for (node, actor, rows) in self
             .unread
             .look(seen, |_| None)

@@ -13,8 +13,8 @@
 //! actor has left it, or a handler has its database open) stays on it, as inv_door keeps one: that node has shown none
 //! of what the log held, so a copy that left its node before a read of it there succeeded breaks at the run's end.
 //! Known gap: a commit compaction takes from a log before any look reads it is never seen.
-use std::collections::{BTreeMap, BTreeSet};
 use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 
 use temper_kernel::Row;
 
