@@ -107,8 +107,8 @@ for app in "${apps[@]}"; do
     # module hosts ran, and they ran one at least. A seed set that ran none says nothing of the module, and admission
     # refuses it by name, which is what $last then says.
     if [ -n "$sources" ]; then
-        calls="$(grep -E '^bound seeds: seed [0-9]+ passed trace [0-9a-f]+ commits [0-9]+ module calls [0-9]+$' "${journaled[0]}" |
-            awk '{ seeds++; calls += $NF } END { print seeds + 0, calls + 0 }')"
+        calls="$(grep -E '^bound seeds: seed [0-9]+ passed trace [0-9a-f]+ commits [0-9]+ module calls [0-9]+ takeovers [0-9]+$' "${journaled[0]}" |
+            awk '{ seeds++; calls += $(NF - 2) } END { print seeds + 0, calls + 0 }')"
         [ "${calls%% *}" = 8 ] && [ "${calls##* }" != 0 ] ||
             fail "$authored: its record does not name eight seeds passing with the module calls they ran, one at least ($calls): $last"
     fi
