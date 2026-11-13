@@ -25,8 +25,8 @@ use temper_kernel::control::{ControlReply, ControlRequest};
 use temper_kernel::platform::PlatformMachine;
 use temper_sim::outside::{Answer, Outside, Turn};
 use temper_sim::{
-    BundleStore, Event, Failure, ModulesStore, Options, OutsideWork, Request, Scenario, Schedule, Sim, Step, VaultAt,
-    World,
+    BundleStore, Event, Failure, ModulesStore, NodeView, Options, OutsideWork, Request, Scenario, Schedule, Sim, Step,
+    VaultAt, World,
 };
 
 use super::apps::{self, Loaded, Place};
@@ -268,6 +268,8 @@ pub struct Judge {
     /// The node each ask in `asking` was sent from, by its id: an end comes back to the node its ask was sent from, as
     /// a connection's answer comes back on it.
     sent_from: BTreeMap<u64, u64>,
+    /// When on its asking node's monotonic clock each end in `ends` came, by the ask's id, for the front.
+    ends_heard_at: BTreeMap<u64, u64>,
     /// Each actor a caller has asked of.
     pub actors: Vec<String>,
     /// Each app the storm loaded, by the hash of the bundle it is served under.
@@ -325,6 +327,9 @@ impl Judge {
             let mut heard = self.asking.remove(place);
             self.sent_from.remove(&id);
             book.ended(id, front::ask_ended(Some(&event)));
+            if let Some(mono_ms) = self.ends_heard_at.remove(&id) {
+                book.heard_at(id, mono_ms);
+            }
             heard.ended = Some(event);
             heard.ended_at = Some(at);
             self.by_a_shell.push(self.heard.len());
@@ -378,6 +383,17 @@ impl Scenario for Judge {
         self.ends.retain(|(one, ..)| *one != id);
         let at = self.a_moment();
         self.ends.push((id, event.clone(), at));
+        // When on the asking node's monotonic clock this end came, as serve's shell stamps the answer it hears: a held
+        // send or a wait for the next poll moves the run on, and the window counts from here (finding 202, decision 200).
+        let asking_node = self.sent_from.get(&id).copied();
+        let nodes = world.nodes();
+        let mono_ms = nodes
+            .iter()
+            .find(|view| Some(view.id()) == asking_node)
+            .and_then(NodeView::mono_ms);
+        if let Some(mono_ms) = mono_ms {
+            self.ends_heard_at.insert(id, mono_ms);
+        }
         Ok(())
     }
 
@@ -779,6 +795,7 @@ impl Run {
             ends: vec![],
             moments: 0,
             sent_from: BTreeMap::new(),
+            ends_heard_at: BTreeMap::new(),
             actors: vec![],
             apps: [&counter, &relay, &pager, &waits, &keyed, &teller]
                 .into_iter()
