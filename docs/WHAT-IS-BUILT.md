@@ -101,7 +101,7 @@ The platform makes tenants, and each binds the issuers it accepts. A caller sign
 
 ## 9. The deterministic simulator
 
-`temper-sim` runs v2's production code on temperd's engine, with a simulated bucket, disk, network and clock, under one seed. Its suite's storm draws 3–5 nodes, 6 apps and 26 fault kinds (all but disk corruption), and judges 24 invariants after every step (26 since `9dd4631e2`).
+`temper-sim` runs v2's production code on temperd's engine, with a simulated bucket, disk, network and clock, under one seed. Its suite's storm draws 3–5 nodes, 6 apps and 26 fault kinds (all but disk corruption), and judges 26 invariants after every step. The runs cited, at `2f229acfe`, had 24; the other two landed at `9dd4631e2` and name no promise yet.
 
 | Capability | State | Evidence |
 |---|---|---|
