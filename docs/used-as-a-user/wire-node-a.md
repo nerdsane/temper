@@ -1,5 +1,7 @@
 # wire-node-a: what a caller hears of a call the store could not take, and admission of a personal value by an undeclared door
 
+Recorded on 9 November 2026, at the commits named below. "Today" and "now" here mean then, and main has moved since: see `README.md` in this folder.
+
 One agent, using Temper from outside as an author and a person would. Everything below is the real `temper-admission` and real HTTP from `curl`, a separate process, to a real `temper-serve` on a real SeaweedFS bucket in docker (`chrislusf/seaweedfs@sha256:ccad23e1...`, as `checks/44-serve-runs` pins it) and real disk, on `workspace-temper-v2-7`, whose load stayed between 85 and 140 on 16 threads. What ran is `docs/used-as-a-user/wire-node-a.sh`, and its app `docs/used-as-a-user/wire-node-a.qnt`, an invented members app whose `tell` hands a member's email to a door called `mailer`. The notes app is `docs/first-run/spec.qnt`. Keys were made for each run, in files, and none was printed.
 
 The answers below are from the run on `389344a9`, about 21:00 UTC on 9 November 2026. This push holds that code merged with main once more, on which the build and both scenarios ran again (`4fa38d6e`, below); the run as a user did not.

@@ -1,5 +1,7 @@
 # wire-node-b: rows of "On a node" in `docs/NOT-WIRED.md`, wired and used from outside
 
+Recorded on 9 November 2026, at the commits named below. "Today" and "now" here mean then, and main has moved since: see `README.md` in this folder.
+
 One agent, using Temper as a person and an agent would, by `tools/first-run/orders.sh` and the steps of `docs/FIRST-RUN.md`. Everything below is real HTTP from `curl`, a separate process, to a real `temper-serve` on the real temperd runtime, with a real SeaweedFS bucket in docker (`chrislusf/seaweedfs@sha256:ccad23e1...`, the digest `checks/44-serve-runs` pins), real disk and the real `temper-admission` with its pinned tools. It ran on `workspace-temper-v2-4`, on 9 November 2026 at about 20:05 UTC, at commit `2b2acc31`, and again at `36c46ea4`, the tree pushed with this file. Keys were made for the run, in files, and none was printed. The app is invented: `docs/first-run/orders.qnt`, an order whose `total` keeps a text form and a customer whose email is a unique key, with a statement that forbids an agent `pay`. Its marked part was written at run time by the real generator (`checks/authoring-pilot/fill.rs`), as an author's tool does before proposing it.
 
 ## The rows, and the three steps of each
