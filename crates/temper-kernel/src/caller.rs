@@ -277,7 +277,10 @@ impl NodeClaims {
                 kept.replies.insert(body.to_vec(), (reply.to_vec(), heard_ms));
             }
             Ok(PlatformReply::Applied { .. }) => kept.replies.clear(),
-            Ok(PlatformReply::Refused { reason, .. }) if reason == PlatformRefusal::Gone => kept.replies.clear(),
+            Ok(PlatformReply::Refused {
+                reason: PlatformRefusal::Gone,
+                ..
+            }) => kept.replies.clear(),
             Ok(PlatformReply::Found { .. } | PlatformReply::Refused { .. }) | Err(_) if fact => {
                 kept.replies.remove(body);
             }
