@@ -33,7 +33,9 @@
 //!   production counts both from that commit; a first attempt is bound by neither, as every effect reaches its door at
 //!   least once (decision 164 (j)). Whether keeps-keys counts from the first attempt instead waits for Sesh. The time is
 //!   read from the bucket, never a node's log: only a confirmed commit is there, and a commit a holder journaled and lost
-//!   before its upload may carry the very key a retry of its move later confirms at the same position. Two ways: each
+//!   before its upload may carry the very key a retry of its move later confirms at the same position. The bucket is
+//!   read for an actor at each look its holder's log asks an effect no look has seen there yet, so the time is the first
+//!   look its asking commit is in the bucket. Two ways: each
 //!   start a holder's log shows that it did not at the last look that read it there, the same node holding the actor at
 //!   every look since, began after that look (a holder's first look as holder takes the bucket's start counts then,
 //!   since it journals nothing before it holds), so a resend that look already puts past the bound breaks, heard or
@@ -1013,6 +1015,20 @@ impl Invariant for EffectsRunAfterTheCommit {
             if let Some(node) = log.node
                 && holders.contains(&(node, log.actor.clone()))
             {
+                // An effect its holder's log asks that no look has seen in the bucket yet: the bucket is read for it at
+                // each such look, so the bound's time is the first look its asking commit is there.
+                if folded.effects.iter().any(|(key, _)| !so_far.asked_seen.contains_key(key)) {
+                    let rows = seen
+                        .bucket_rows(&log.actor)
+                        .map_err(|why| broken(name, format!("{}: the bucket's files do not rebuild: {why}", log.actor)))?
+                        .unwrap_or_default();
+                    so_far.counts.rebuilds = so_far.counts.rebuilds.saturating_add(1);
+                    let in_bucket = decode(None, &log.actor, &rows)
+                        .and_then(|log| fold(&log, app, Clause::Work07))
+                        .map_err(|what| broken(name, what))?;
+                    keep_effects(&mut so_far.effects, &in_bucket, Clause::Work07).map_err(|what| broken(name, what))?;
+                    first_seen(&mut so_far.asked_seen, &in_bucket, now);
+                }
                 judge_starts(&mut so_far, (node, &log.actor), &folded, now).map_err(|what| broken(name, what))?;
             }
         }
