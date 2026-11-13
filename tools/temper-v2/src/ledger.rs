@@ -1080,6 +1080,22 @@ impl RedCases {
         Ok(())
     }
 
+    /// A suite invariant of the scenario `it`, as its covers line declares one, counts as the rules say.
+    fn expect_invariant(&mut self, what: &str, counts: bool) -> Result<()> {
+        self.at_tip()?;
+        let decl = Decl {
+            file: OWN_FILE.to_string(),
+            check: "it".to_string(),
+            route: "dst".to_string(),
+            ids: vec!["S-X-01".to_string()],
+            invariant: Some("it_judges".to_string()),
+            owner: Some("t2".to_string()),
+        };
+        let covering = self.history.scenario(&decl);
+        self.expect_answer(what, (covering.counts, covering.stale), (counts, false));
+        Ok(())
+    }
+
     fn expect_plant(&mut self, what: &str, caught: bool, stale: bool) -> Result<()> {
         self.at_tip()?;
         let plant = plant::Plant {
@@ -1266,6 +1282,22 @@ fn answer_cases() -> Result<(usize, Vec<String>)> {
     let again = cases.commit(&[(UNREAD, "again\n")])?;
     cases.seeds_ran(&again, "seeds=3 also=150 twice=true fresh=true");
     cases.expect_scenario("that further seed passes at a newer commit", true, false)?;
+
+    // A suite invariant's seeds count for its covers only where it said it judged one or more events.
+    for (what, judged, counts) in [
+        ("a suite invariant judged on each of its seeds", " judged=it_judges:1,2,3", true),
+        ("a suite invariant judged on one of them", " judged=it_judges:2", true),
+        ("a suite invariant judged nothing on its seeds", " judged=it_judges:", false),
+        ("a suite invariant said nothing of what it judged", "", false),
+        ("only another invariant judged on its seeds", " judged=another:1,2,3", false),
+        ("a suite invariant judged only on a seed not its line's own", " judged=it_judges:7", false),
+        ("a suite invariant judged only on a seed that failed", " judged=it_judges:2 assertion=2", false),
+    ] {
+        cases.back_to(&base)?;
+        let ran = cases.commit(&[(UNREAD, "judged\n")])?;
+        cases.seeds_ran(&ran, &format!("seeds=3 also= twice=true fresh=true{judged}"));
+        cases.expect_invariant(what, counts)?;
+    }
 
     cases.history.twice_first = Some(1);
     cases.back_to(&base)?;
