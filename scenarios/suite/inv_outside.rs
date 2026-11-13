@@ -27,10 +27,15 @@
 //! - "unless the destination also declares at most once ... where a transient failure ends the effect failed": at most
 //!   one attempt starts there, the outside world hears at most one, and a transient end there is the outcome failed.
 //! - "up to a stated bound that ends inside the dedup window ... and inside the time the destination declares its
-//!   target keeps keys": no attempt starts later after its asking commit than the shorter of the two, by the commits'
-//!   own times.
+//!   target keeps keys": on the simulator's own clock, which no node's skew moves (`Sees::wall_ms`), never on a
+//!   commit's time, the outside world hears no attempt later after the first look that saw its asking commit than the
+//!   shorter of the two and the destination's deadline together: an attempt reaches its target within its deadline of
+//!   its start, or not at all. So a resend past the bound by less than the deadline is not seen; the teller's `brief`
+//!   declares one second.
 //! - "at most one effect per record is in flight ... a second effect waiting as a durable intent in log order": no
-//!   attempt of an effect starts while an effect its record asked before it has no outcome.
+//!   attempt of an effect starts while an effect its record asked before it has no outcome, each effect's record read
+//!   from its asking commit, the one record the move wrote of the type its action is declared on, and the record its
+//!   stored effect names must be that one.
 //! - "the final outcome ... is journaled with the declared move it feeds, so replay folds it and never performs the
 //!   call again": one outcome per effect, after every attempt it started ended, in the commit of the move its path
 //!   declares for that outcome, caused by the effect's answer, and nothing of that effect journaled after it.
@@ -49,15 +54,30 @@
 //!   is not asked": no query is journaled for, nor heard of, an effect there, and its unknown is its final outcome.
 //!
 //! A request whose effect no log shows at the step it is heard is held until one does; at the run's end the bucket's
-//! rebuilt logs are read too, and one still unknown breaks it.
+//! rebuilt logs are read too, and one still unknown breaks it. An effect to a destination a connection service reaches
+//! breaks S-WORK-07's invariant, named: the outside world's log is read at a destination's own endpoint, and no storm
+//! app has one yet.
 //!
-//! What neither judges: that every effect reaches the door at least once, and ends (liveness: the quiet phase has no
-//! bound for an effect's resends, which may last days); which attempt a status query the outside world heard was asked
-//! of (the journal holds each query to the unknown it settles, and one whose node never journaled its end is tied to
-//! no attempt, since a slow request may reach the far side after a later attempt began); that an answer is typed
-//! transient, unknown or failed by its status (the outside world's log holds what it read, not what it answered); a
-//! calling module's run counting as one effect of its record; the policy sheet's label; the backoff and its jitter;
-//! the deadline each destination declares.
+//! What neither judges:
+//! - that every effect reaches the door at least once, is resent after a crash or an unknown, and ends (liveness: the
+//!   quiet phase has no bound for an effect's resends, which may last days);
+//! - the status query as the kernel calls it, rather than as the journal holds it: which attempt a query the outside
+//!   world heard was asked of (one whose node never journaled its end is tied to no attempt, since a slow request may
+//!   reach the far side after a later attempt began), and a not-done query journaled with none sent;
+//! - confirmed's ownership half: that the holder still owned the actor once its write landed (temperd's own audit holds
+//!   that, and stops a run before this judge would);
+//! - "only the node that journaled a start sends that attempt" beyond the count: the outside world's log names no
+//!   sender, and one attempt sent twice while another goes unsent is the same count;
+//! - a new holder journaling a start with no end as unknown;
+//! - the last attempt's ends: an unknown last attempt waiting first for its query, and a transient last end ending the
+//!   effect unknown at once;
+//! - the outcome's kind against the last attempt's end, but at an at-most-once destination;
+//! - the typing of an answer by its status, and a response that does not decode being a typed failure (the outside
+//!   world's log holds what it read, not what it answered);
+//! - fairness across destinations: a slow or failing destination delaying only its own;
+//! - the consequence class an effect that may repeat counts in, and its label on the policy sheet;
+//! - a calling module's run counting as one effect of its record; the backoff and its jitter; the deadline each
+//!   destination declares.
 //!
 //! A log a look can't read is kept and read again, never skipped (unread.rs), and every log still kept at the run's end
 //! breaks the invariant that kept it. A row that does not decode, or a bucket that does not rebuild at a step that needs
@@ -75,6 +95,13 @@
 //! - plants/S-DOOR-12/may-repeat-only-when-sent-without-a-key.patch, an effect labelled "may repeat" only when sent with
 //!   no key, which the door never does: effects_that_may_repeat_say_so broke first, at transition 31435 ("... to bare is
 //!   labelled may repeat false, where its destination honours no keys").
+//!
+//! Its S-WORK-07 claim is partial: it rests on SPEC's at-most-once variant alone. SPEC's retry-past-the-window, fixed
+//! deadline and deadline-over-the-ceiling variants are not planted here (the storm runs no 31 days, and this judge reads
+//! no deadline; the ceiling is admission's), and its rules on one effect per record, starts in order and the outcome in
+//! its declared move have no plant behind them; so no frozen S-WORK-07 scenario outside the at-most-once part goes on it
+//! (run/unit-notes/suite-coverage.md). Its S-DOOR-12 claim leaves SPEC's third variant, a further attempt begun after
+//! the done answer is journaled, judged but not planted.
 //!
 //! SPEC's first S-WORK-07 defect, the call made while its move is still being committed, has no site this judge is the
 //! first to see: the only gate between a commit and the send is the runtime's reply fence, and a fence moved to the
@@ -98,7 +125,7 @@ use temper_ir::kinds::App;
 use temper_ir::kinds::action::{FollowOn, OutcomePaths};
 use temper_ir::kinds::door::{Destination, Door, Reach};
 use temper_ir::kinds::principal::Cause;
-use temper_ir::values::{Name, Time, Value};
+use temper_ir::values::{Name, Value};
 use temper_kernel::commit::CommitRecord;
 use temper_kernel::effects::{AttemptEnd, EffectEntry, EffectOutcome};
 use temper_sim::outside::Heard as Request;
@@ -133,6 +160,9 @@ struct HeardSoFar {
     effects: BTreeMap<String, Effect>,
     /// How many attempts the outside world heard under each key.
     attempts: BTreeMap<String, u32>,
+    /// When, on the simulator's clock, which no node's skew moves, a look first saw each key's asking commit in some log
+    /// or the bucket: no earlier than that commit, and as soon after it as a look could read a log that holds it.
+    asked_seen: BTreeMap<String, u64>,
     /// Requests whose key no log read so far shows, to be judged once one does.
     waiting: Vec<Waiting>,
     counts: Counts,
@@ -163,8 +193,6 @@ struct Effect {
     position: u64,
     /// Its place among that commit's stored effects.
     step: usize,
-    /// That commit's own time.
-    asked_at: u64,
     destination: Destination,
     /// Its destination's name.
     to: String,
@@ -207,11 +235,6 @@ fn target_of(request: &Request) -> String {
 /// What broke, as this invariant names it.
 const fn broken(invariant: &'static str, what: String) -> Broken {
     Broken { invariant, what }
-}
-
-/// The milliseconds a commit's time names.
-fn ms_of(time: &Time) -> Option<u64> {
-    time.0.small().and_then(|ms| u64::try_from(ms).ok())
 }
 
 /// A text field of a request's value.
@@ -283,8 +306,10 @@ fn asked_in(actor: &str, app: &App, commit: &CommitRecord) -> Result<Vec<Effect>
             stored.len()
         ));
     }
-    let asked_at = ms_of(&commit.commit_time)
-        .ok_or_else(|| format!("{actor} at position {}: its commit's time is no time", commit.position))?;
+    if stored.is_empty() {
+        return Ok(vec![]);
+    }
+    let record = moved_record(actor, app, commit)?;
     let mut effects = vec![];
     for (step, (one, (destination, request, paths))) in stored.iter().zip(calls).enumerate() {
         if one.destination != *destination {
@@ -304,6 +329,23 @@ fn asked_in(actor: &str, app: &App, commit: &CommitRecord) -> Result<Vec<Effect>
                 destination.as_str()
             ));
         };
+        if host.is_none() {
+            return Err(format!(
+                "{actor} at position {}: its effect {} goes to {}, which a connection service reaches: this judge reads \
+                 the outside world's requests at a destination's own endpoint, and judges none of these",
+                commit.position,
+                one.key,
+                destination.as_str()
+            ));
+        }
+        if one.record.as_str() != record {
+            return Err(format!(
+                "{actor} at position {}: its effect {} is stored as record {}'s, where its move moved record {record}",
+                commit.position,
+                one.key,
+                one.record.as_str()
+            ));
+        }
         let (Some(method), Some(path)) = (text_field(request, "method"), text_field(request, "path")) else {
             return Err(format!(
                 "{actor} at position {}: its effect {}'s request names no method and path",
@@ -315,19 +357,52 @@ fn asked_in(actor: &str, app: &App, commit: &CommitRecord) -> Result<Vec<Effect>
             actor: actor.to_owned(),
             position: commit.position,
             step,
-            asked_at,
             destination: declared.clone(),
             to: destination.as_str().to_owned(),
             host,
             prefix,
             labelled: one.may_repeat,
-            record: one.record.as_str().to_owned(),
+            record: record.clone(),
             method: method.to_owned(),
             path: path.to_owned(),
             paths: paths.clone(),
         });
     }
     Ok(effects)
+}
+
+/// The id of the record this commit's move moved, as the judge reads it from the commit itself, not from the label its
+/// stored effects carry: the one record it wrote of the type that declares its action (a commit row names its action
+/// by its name alone, so that is the one type that declares an action of that name). One it can't tell is an error.
+fn moved_record(actor: &str, app: &App, commit: &CommitRecord) -> Result<String, String> {
+    let mut types = app.actions.iter().filter(|action| action.name == commit.action);
+    let (Some(action), None) = (types.next(), types.next()) else {
+        return Err(format!(
+            "{actor} at position {}: its action {} is declared by no one record type, so which record asked its \
+             effects can't be told",
+            commit.position,
+            commit.action.as_str()
+        ));
+    };
+    let mut written = commit.written.iter().filter(|one| one.record == action.record);
+    match (written.next(), written.next()) {
+        (Some(one), None) => Ok(one.id.as_str().to_owned()),
+        _ => Err(format!(
+            "{actor} at position {}: its move {} asks effects and wrote no one record of its type {}, so which record \
+             asked them can't be told",
+            commit.position,
+            commit.action.as_str(),
+            action.record.as_str()
+        )),
+    }
+}
+
+/// Whether this app's moves ask any plain effect.
+fn asks_effects(app: &App) -> bool {
+    app.actions
+        .iter()
+        .flat_map(|action| &action.follow_ons)
+        .any(|follow_on| matches!(follow_on, FollowOn::OutsideCall { .. }))
 }
 
 /// One log's commits, decoded, with the actor and node it is of.
@@ -354,7 +429,7 @@ fn served(seen: &dyn Sees, unread: &Unread) -> Result<Vec<(Log, App)>, String> {
         let Some(app) = seen.app_served(&actor) else {
             continue;
         };
-        if effect_hosts(app).is_empty() {
+        if !asks_effects(app) {
             continue;
         }
         logs.push((decode(Some(node), &actor, &rows)?, app.clone()));
@@ -526,21 +601,6 @@ fn journal(
                     effect.to
                 ));
             }
-            let started_at =
-                ms_of(&commit.commit_time).ok_or_else(|| format!("{named} at position {at}: its time is no time"))?;
-            let kept = effect
-                .destination
-                .keeps_keys_for
-                .map_or(DEDUP_WINDOW_MS, |kept| kept.0.min(DEDUP_WINDOW_MS));
-            if started_at.saturating_sub(effect.asked_at) > kept {
-                return Err(format!(
-                    "{named} at position {at}: effect {key} starts attempt {attempt} {} ms after its asking commit at \
-                     {}, past the {kept} ms its destination {}'s target keeps keys and the dedup window allow",
-                    started_at.saturating_sub(effect.asked_at),
-                    effect.position,
-                    effect.to
-                ));
-            }
             if let Some(earlier) = &waits_behind {
                 return Err(format!(
                     "{named} at position {at}: effect {key} of record {} starts attempt {attempt} while effect \
@@ -694,6 +754,13 @@ fn keep_effects(known: &mut BTreeMap<String, Effect>, folded: &Folded, clause: C
     Ok(())
 }
 
+/// Each effect these logs ask that no look saw asked before, as first seen now.
+fn first_seen(asked_seen: &mut BTreeMap<String, u64>, folded: &Folded, now: u64) {
+    for (key, _) in &folded.effects {
+        asked_seen.entry(key.clone()).or_insert(now);
+    }
+}
+
 /// The one key a request carries, or why it carries none.
 fn key_of(request: &Request) -> Result<&str, String> {
     match request.header(KEY_HEADER).as_slice() {
@@ -750,9 +817,11 @@ impl Invariant for EffectsRunAfterTheCommit {
         let name = self.name();
         let logs = served(seen, &self.unread).map_err(|what| broken(name, what))?;
         let mut so_far = self.heard.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = seen.wall_ms();
         for (log, app) in &logs {
             let folded = fold(log, app, Clause::Work07).map_err(|what| broken(name, what))?;
             keep_effects(&mut so_far.effects, &folded, Clause::Work07).map_err(|what| broken(name, what))?;
+            first_seen(&mut so_far.asked_seen, &folded, now);
         }
         so_far.counts.effects = so_far.effects.len();
         let heard = seen.outside_heard();
@@ -822,6 +891,28 @@ impl Invariant for EffectsRunAfterTheCommit {
                     ),
                 ));
             }
+            // The retry bound, on the simulator's own clock: an attempt starts no later than the shorter of what its
+            // destination's target keeps keys for and the dedup window after its asking commit, and reaches its target
+            // within its destination's deadline of its start, or not at all, so it is heard no later than both together
+            // after that commit, which no look saw before `asked_seen`.
+            let asked_seen = so_far.asked_seen.get(&key).copied().unwrap_or(now);
+            let kept = effect
+                .destination
+                .keeps_keys_for
+                .map_or(DEDUP_WINDOW_MS, |kept| kept.0.min(DEDUP_WINDOW_MS));
+            let within = kept.saturating_add(effect.destination.deadline.0);
+            let since = now.saturating_sub(asked_seen);
+            if since > within {
+                return Err(broken(
+                    name,
+                    format!(
+                        "the outside world heard attempt {heard_attempts} of {actor}'s effect {key} to {} {since} ms \
+                         after a look first saw its asking commit, on a clock with no skew, past the {kept} ms its \
+                         target keeps keys (or the dedup window) and its {} ms deadline",
+                        effect.to, effect.destination.deadline.0
+                    ),
+                ));
+            }
             if effect.destination.at_most_once && heard_attempts > 1 {
                 return Err(broken(
                     name,
@@ -888,6 +979,7 @@ impl EffectsRunAfterTheCommit {
                 .ok_or_else(|| broken(name, format!("{actor}: no app the storm loaded serves it")))?;
             let folded = fold(&log, app, Clause::Work07).map_err(|what| broken(name, what))?;
             keep_effects(&mut so_far.effects, &folded, Clause::Work07).map_err(|what| broken(name, what))?;
+            first_seen(&mut so_far.asked_seen, &folded, seen.wall_ms());
             bucket.insert(actor.to_owned(), folded);
         }
         bucket
@@ -907,7 +999,7 @@ impl EffectsRunAfterTheCommit {
         let candidates: BTreeSet<String> = seen
             .actors()
             .iter()
-            .filter(|actor| seen.app_served(actor).is_some_and(|app| !effect_hosts(app).is_empty()))
+            .filter(|actor| seen.app_served(actor).is_some_and(asks_effects))
             .cloned()
             .collect();
         for actor in candidates {
@@ -988,7 +1080,7 @@ impl Invariant for EffectsThatMayRepeatSaySo {
             folds.push(fold(log, app, Clause::Door12).map_err(|what| broken(name, what))?);
         }
         for actor in seen.actors() {
-            let Some(app) = seen.app_served(actor).filter(|app| !effect_hosts(app).is_empty()) else {
+            let Some(app) = seen.app_served(actor).filter(|app| asks_effects(app)) else {
                 continue;
             };
             let rows = seen

@@ -2,7 +2,8 @@
 // Its first move, a tell, asks four plain outside effects, CallOutside, one of each of four destinations that declare
 // what S-DOOR-12 lets a destination declare: `queried` honours keys and has a status query, `once` is at most once and
 // has a status query too, which at most once beats, `bare` does not honour keys, so its effects may repeat, and `brief`
-// honours keys that its target keeps for ten seconds, which bounds its resends. Each tell is a record of its own, so its
+// honours keys that its target keeps for ten seconds, which bounds its resends, and declares a deadline of one second,
+// so a resend past those ten seconds can't hide inside a long deadline. Each tell is a record of its own, so its
 // four effects go one at a time in its log's order, and its again asks one more of the same record, which waits behind
 // them. How an effect ends is the move it feeds. The storm installs it through the front, and scripts what each
 // destination's target answers in its one outside world.
@@ -78,7 +79,7 @@ module teller {
       reach: ReachEndpoint({ scheme: SecureHttp, host: "bare.teller.example", port: 443, path_prefix: "/v1/", streamed: None }),
     }),
     DestinationDoor({
-      name: "brief", deadline: seconds(5), honours_keys: true, may_carry_personal_data: false,
+      name: "brief", deadline: seconds(1), honours_keys: true, may_carry_personal_data: false,
       keeps_keys_for: Some(seconds(10)), status_query: None, at_most_once: false,
       reach: ReachEndpoint({ scheme: SecureHttp, host: "brief.teller.example", port: 443, path_prefix: "/v1/", streamed: None }),
     }),
