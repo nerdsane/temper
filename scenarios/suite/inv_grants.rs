@@ -250,10 +250,11 @@ impl Invariant for GrantsReachInTime {
     }
     fn counted(&self) -> Option<String> {
         let watched = self.watched.try_borrow().ok()?;
-        let Reached { permitted, refused, unheld_at_the_end, .. } = watched.judged;
+        let Reached { permitted, refused, .. } = watched.judged;
+        let at_the_end = watched.judged.unheld_at_the_end;
         Some(format!(
             "{} moves judged in all ({permitted} let through by the policy, {refused} refused by it; \
-             {unheld_at_the_end} of them at the run's end with a log no node held then): a move under a policy that \
+             {at_the_end} of them at the run's end with a log no node held then): a move under a policy that \
              reads no grant is decided alike under every state of its control log",
             permitted.saturating_add(refused)
         ))
