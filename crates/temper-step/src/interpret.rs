@@ -4147,7 +4147,8 @@ pub enum FollowOnName<'a> {
     Timer(&'a Name),
 }
 
-fn on_record<'a>(action: &'a Action, on: &'a Target) -> &'a Name {
+/// The record type a follow-on of this action moves: its own, or the child's its target names.
+pub fn on_record<'a>(action: &'a Action, on: &'a Target) -> &'a Name {
     match on {
         Target::This => &action.record,
         Target::Child { record, .. } => record,

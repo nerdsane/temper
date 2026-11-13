@@ -1,7 +1,8 @@
 //! The scope types: what all state the kernel keeps for a tenant or an app is keyed by (S-TENANT-01).
 //!
 //! A tenant is an operator's customer, and its shared records are keyed by the tenant alone. Its apps
-//! are told apart by the app in the scope, and an actor's state by the actor in it.
+//! are told apart by the app in the scope, and an actor's state by the actor in it. What the cluster's own
+//! platform log holds is no tenant's (S-LOG-11), so it has a scope of its own, the cluster's, of which there is one.
 //!
 //! A scope here is only a value. A request or a record can name one, and that reaches nothing: state is
 //! reached through a scope handle, which only the kernel mints, and key text comes only from a handle
@@ -78,13 +79,22 @@ mod sealed {
     impl Sealed for super::TenantScope {}
     impl Sealed for super::AppScope {}
     impl Sealed for super::ActorScope {}
+    impl Sealed for super::ClusterScope {}
 }
 
-/// The three scopes, and no others.
+/// The four scopes, and no others.
 pub trait Scope: sealed::Sealed + Clone + Debug + Ord {}
 impl Scope for TenantScope {}
 impl Scope for AppScope {}
 impl Scope for ActorScope {}
+impl Scope for ClusterScope {}
+
+/// What the cluster's own state is keyed by: what its platform log holds, which belongs to no tenant (S-LOG-11). There
+/// is one cluster, so it carries nothing, and its one value is its default.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ClusterScope {
+    cluster: (),
+}
 
 /// What a tenant's shared records and its platform log are keyed by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
