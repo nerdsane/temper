@@ -11,7 +11,7 @@
 //! each node's logs hold, and every answer the one client heard. This holds them to two promises:
 //! - [`KeyGoesWhereBound`], after every step:
 //!   - each request heard under `/v1/with-key/` carries the key in that one header, behind its prefix, nothing else;
-//!   - each it heard under `/v1/bare/` carries no `authorization` header;
+//!   - each request heard under `/v1/bare/` carries no `authorization` header;
 //!   - no request the world heard holds the key elsewhere: in its target, another header or its body, plain or in hex.
 //!
 //!   A call whose key the vault holds no value for yet goes out with none and sends nothing (the door's `no_key`), so the

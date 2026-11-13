@@ -282,8 +282,8 @@ impl Audit {
                     self.judged.insert(at);
                     continue;
                 }
-                // Each position the reply names, of the log asked or of another platform log its decision read (a
-                // tenant log's binding reads the cluster log's claim), is held at that log.
+                // Each position the reply names is held at the log it names: a read's names only the log asked today,
+                // and one naming another would be held there too.
                 for one in &read {
                     let heard = format!(
                         "{actor}: the client heard a platform read reflecting position {} of {}",
