@@ -482,11 +482,15 @@ impl Walks {
     fn judge_told(&mut self, seen: &dyn Sees) -> Result<(), String> {
         let mut left = Vec::new();
         for told in core::mem::take(&mut self.told) {
+            // The log of the node that holds the actor now, if it shows the position, else any node's that shows it.
             let upto = usize::try_from(told.at).ok().and_then(|at| at.checked_add(1));
-            let shown = self.walked.iter().find_map(|((node, actor), walk)| {
-                let rows = walk.commits.get(..upto?)?;
-                (*actor == told.actor).then_some((*node, rows))
-            });
+            let showing = |held: bool| {
+                self.walked.iter().find_map(|((node, actor), walk)| {
+                    let rows = walk.commits.get(..upto?)?;
+                    (*actor == told.actor && walk.held == held).then_some((*node, rows))
+                })
+            };
+            let shown = showing(true).or_else(|| showing(false));
             let Some((node, rows)) = shown else {
                 left.push(told);
                 continue;
