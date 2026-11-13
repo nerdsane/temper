@@ -39,8 +39,8 @@ pub const STORED_RECORDS: &str = temper_ir::verdict_record::STORED_RECORDS;
 pub const MODULES: &str = "the modules the spec names, each proved and built from its own source";
 pub const REVIEW: &str = "module review";
 pub const VACUITY: &str = "the vacuity and seed checks";
-const SENDS_NOT_SEARCHED: &str =
-    "a verdict for every rule: the search over sends, which runs beside the search of each rule, and this app has none";
+const SENDS_NOT_SEARCHED: &str = "a verdict for every rule: the search over sends, of what each record sends and each child \
+     with its parent, which runs beside each rule's search: no explorer was named to run it";
 
 pub const STEPS: &[&str] = &[PARSE, RULE_VERDICTS, STORED_RECORDS, MODULES, REVIEW, VACUITY];
 
@@ -988,11 +988,11 @@ fn without_tools(app: &App) -> Judged {
     Judged::stopped_at(RULE_VERDICTS, NO_SOLVER.to_string())
 }
 
-/// What a verdict with no explorer named says of an app with no rule whose moves send: the rules' step searches the
-/// sends beside its rules, and here nothing searched them.
+/// What a verdict with no explorer named says of an app with no rule whose moves send, or with a child record: the
+/// rules' step searches the sends beside its rules, a child with its parent among them, and here nothing searched them.
 fn unsearched(mut judged: Judged) -> Judged {
-    let unruled =
-        |app: &App| app.rules.is_empty() && app.actions.iter().any(|one| !actions_it_sends_to(one).is_empty());
+    let sends = |app: &App| app.actions.iter().any(|one| !actions_it_sends_to(one).is_empty());
+    let unruled = |app: &App| app.rules.is_empty() && (sends(app) || app.records.iter().any(|one| one.parent.is_some()));
     let unsearched = judged.admitted.as_ref().is_some_and(|admitted| unruled(&admitted.ir));
     if unsearched && !judged.steps_not_run.iter().any(|step| step == RULE_VERDICTS) {
         judged.steps_not_run.insert(0, SENDS_NOT_SEARCHED.to_string());
