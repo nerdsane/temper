@@ -99,7 +99,7 @@
 //! it, breaks the run.
 //!
 //! Each names its SPEC promise on another hand's plant it catches by its name (run/unit-notes/suite-coverage.md), each
-//! by the plant writer from SPEC's own planted defects, and run here in one run at storm seed 6 on 26fd30045 (outputs in
+//! by the plant writer from SPEC's own planted defects, and run here in one run at storm seed 6 on 682cb2884 (outputs in
 //! run/logs/inv-outside/ in the records). Without a plant, seed 6 breaks at transition 24164 on DST-FINDINGS 211
 //! (effects_that_may_repeat_say_so: a tell's last `brief` comes to unknown with no attempt begun), which is open; each
 //! plant below breaks first, before that:
@@ -108,8 +108,8 @@
 //!   once, which declares at most once, starts attempt 2");
 //! - plants/S-WORK-07/resends-go-on-past-what-the-target-keeps-keys-for.patch, the resend window the longer of what the
 //!   target keeps keys for and the effects' own window, not the shorter: effects_run_after_the_commit broke first, at
-//!   transition 22396 ("... to brief begins attempt 4 no earlier than 15154 ms, on a clock with no skew, after its first
-//!   attempt had begun: past the 10000 ms its target keeps keys");
+//!   transition 22396 ("... to brief begins attempt 4 no earlier than 16154 ms, on a clock with no skew, after a look
+//!   first saw its asking commit in the bucket: past the 10000 ms its target keeps keys");
 //! - plants/S-DOOR-12/an-unknown-is-sent-again-without-its-status-query.patch, the query held due after a transient end
 //!   and not an unknown one: effects_that_may_repeat_say_so broke first, at transition 22412 ("... to queried starts
 //!   attempt 2 after attempt 1 ended unknown, and no status query of it is journaled before");
@@ -1017,10 +1017,16 @@ impl Invariant for EffectsRunAfterTheCommit {
             {
                 // An effect its holder's log asks that no look has seen in the bucket yet: the bucket is read for it at
                 // each such look, so the bound's time is the first look its asking commit is there.
-                if folded.effects.iter().any(|(key, _)| !so_far.asked_seen.contains_key(key)) {
+                if folded
+                    .effects
+                    .iter()
+                    .any(|(key, _)| !so_far.asked_seen.contains_key(key))
+                {
                     let rows = seen
                         .bucket_rows(&log.actor)
-                        .map_err(|why| broken(name, format!("{}: the bucket's files do not rebuild: {why}", log.actor)))?
+                        .map_err(|why| {
+                            broken(name, format!("{}: the bucket's files do not rebuild: {why}", log.actor))
+                        })?
                         .unwrap_or_default();
                     so_far.counts.rebuilds = so_far.counts.rebuilds.saturating_add(1);
                     let in_bucket = decode(None, &log.actor, &rows)
