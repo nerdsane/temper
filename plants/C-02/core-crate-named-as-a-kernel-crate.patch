@@ -1,4 +1,5 @@
 check: 47-determinism
+line: crates/temper-quint calls itself temper-bundle: a crate's class goes by its name
 why: a class goes by a crate's name, so a core crate that calls itself something else in its own
 manifest, which is no protected path, loses the core's rules.
 

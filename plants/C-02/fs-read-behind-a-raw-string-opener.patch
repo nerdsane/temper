@@ -1,4 +1,5 @@
 check: 47-determinism
+line: crates/temper-host/src/lib.rs:11:47: nondeterministic_world_access: reaches `std::fs::read`, outside the program
 why: what the scan is for, hidden the way a clock was: the lint reads files as well, by where the
 definition is.
 

@@ -1,4 +1,5 @@
 check: every_fault_kind_fires
+line: these did no harm to a node in its own recovery:
 why: No fault that has a target hits a node in its own recovery, though faults go on elsewhere. A recovery bug behind such a run has met nothing it would meet.
 
 diff --git a/crates/temper-sim/src/lib.rs b/crates/temper-sim/src/lib.rs
