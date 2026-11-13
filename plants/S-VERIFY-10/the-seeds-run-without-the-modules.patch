@@ -1,18 +1,19 @@
 check: 85-vacuity-and-seeds
 line: the seed set's runs ran no module call, so they say nothing of its modules
 by: plantwriter
-why: S-VERIFY-10 (a failing seed in a fixed simulator seed set run over its real modules): admission checks that each module it compiled reads back as its hash, but hands none of them to the seed program, so a module app's seeds run with no module loaded and its calls never run, and the bundle is admitted on seeds that ran something other than its modules.
+why: S-VERIFY-10 (a failing seed in a fixed simulator seed set run over its real modules): admission looks up each module it compiled, as the module step's line names it, but hands none of them to the seed program, so a module app's seeds run with no module loaded and its calls never run, and the bundle is admitted on seeds that ran something other than its modules.
+
 
 diff --git a/crates/temper-admission/src/vacuity.rs b/crates/temper-admission/src/vacuity.rs
-index c0f7d09..964af64 100644
+index 8b350a02b..379d5becc 100644
 --- a/crates/temper-admission/src/vacuity.rs
 +++ b/crates/temper-admission/src/vacuity.rs
-@@ -123,7 +123,7 @@ pub fn seeds_of(app: &App, bundle: &[u8], tools: &SeedTools, modules: &[String])
+@@ -131,7 +131,7 @@ pub fn seeds_of(app: &App, bundle: &[u8], tools: &SeedTools, modules: &[String])
          return Err(SeedStepError::NoCanonicalBytes);
      };
      for line in modules {
--        input.push_str(&SeedInput::module(&read_back(&tools.artefacts, line)?));
-+        read_back(&tools.artefacts, line)?;
+-        input.push_str(&SeedInput::module(&held(&tools.compiled, line)?));
++        held(&tools.compiled, line)?;
      }
      let finished = run_with_input(&tools.seeds, &[], &input).map_err(|failure| SeedStepError::CouldNotStart {
          doing: failure.doing,
