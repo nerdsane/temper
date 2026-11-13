@@ -2,7 +2,7 @@
 //! the policy permits can retry, cancel or fail each by a move, while the work itself goes on running, and a holder can change. The
 //! `timers`, `messages` and `calls` models hold how each ends with no one asking. This holds what happens when someone does.
 //!
-//! The held copy (C-11's default: beside `../pending-work`, which is unchanged) adds what the second plant round found nothing
+//! The held copy (C-11's default: beside `pending-work`, retired on 13 November) adds what the second plant round found nothing
 //! reads (`../plant-round-2/RESULTS-2.md`, PW-1 to PW-3): which outcome a cancel or a fail journals, that work whose outcome is
 //! journaled never goes on the wire again, and that work ends unknown only once its bound has passed. The wire's ghost is set
 //! where a copy leaves, read off each step's before and after in `next_state`, not inside any one step's guard.
@@ -265,7 +265,7 @@ impl Model for PendingWork {
 }
 
 impl PendingWork {
-    /// One step, as `../pending-work` has it, with the three guards above named.
+    /// One step, as `pending-work` has it, with the three guards above named.
     fn step(&self, s: &State, step: Step) -> Option<State> {
         let mut next = s.clone();
         match step {

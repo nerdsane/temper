@@ -1,5 +1,7 @@
 # Used as a user: a person's first time
 
+Recorded on 9 November 2026, at the commits named below. "Today" and "now" here mean then, and main has moved since: see `README.md` in this folder.
+
 A person with no help, going from nothing to a working app from `docs/FIRST-RUN.md`, `docs/first-run/spec.qnt` and `tools/first-run/run.sh`, and reading code only after something failed. The app is a shelf of tools people borrow: `Loan`, with `lend`, `renew` and `give_back`, and the rule that a loan is renewed at most twice. It is invented for this, and its four versions are in `user-first-time/apps/`.
 
 All of it ran on `workspace-temper-v2-9`, with real `curl` from another process, a real SeaweedFS in docker (`chrislusf/seaweedfs:latest`, which pulled the digest `docs/FIRST-RUN.md` names), and keys made there for the run and never printed. Findings are numbered as in `docs/DST-FINDINGS.md`.

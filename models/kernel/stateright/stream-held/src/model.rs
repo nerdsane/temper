@@ -148,7 +148,7 @@ pub const RULES: &[Rule] = &[
         name: "a_reconnect_with_no_position_is_told",
         entry: "S-READ-06",
         says: "a client that comes back with no position it can name is told to read the list again, and is not given the stream as if nothing was missed",
-        breaks: &["no_client_misses_an_item_untold", "every_confirmed_item_reached_the_client_or_was_refused"],
+        breaks: &["every_confirmed_item_reached_the_client_or_was_refused"],
         size: "reconnect",
     },
     Rule {

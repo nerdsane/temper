@@ -10,8 +10,8 @@ same step, main's search wins `registry:8`, `shop:3:3` and `shop:4:2` and loses 
 `shop` and `calls`. At 8 threads, with `explorer-speed`'s many-core search, which is not on main yet, ours wins `registry:8` and loses
 `shop` and `calls` to Stateright. On the real apps, admission at 8 threads is no faster than at 1.
 
-This file holds public results only. The private ports were measured on the laptop, by app id and counts, and those stay
-under `work/`. Every number here is from a run on the laptop, under `nice -n 5`, on a machine other agents were loading, so
+This file holds public results only. The private ports were measured on the laptop, by app id and counts, and those are kept
+outside this repo. Every number here is from a run on the laptop, under `nice -n 5`, on a machine other agents were loading, so
 a wall time is the least of its runs and two rows from different hours can differ by more than the tools do. Instructions
 do not move with load. A row that did not run says so.
 
@@ -212,7 +212,7 @@ passed on as a parameter. Ours and Stateright search the Rust model and stop at 
   number must be a literal: a rule comparing a count with a field or a sum of fields is not followed.
 - **What that cost.** Nothing on real rules: on the private ports, on the laptop, the second step before and after this gave every
   rule the same verdict, depth, states and moves tried, as none of them compares a count of records with a number. Their counts
-  are in `work/`. On the public sample `lamps` with those two rules, the second step now finds both false, at 3 and at 4 lamps, on
+  are kept outside this repo. On the public sample `lamps` with those two rules, the second step now finds both false, at 3 and at 4 lamps, on
   249 and 990 states.
 - **Not exercised:** TLC or tla-ts on a real app's rule. No tool here reads an app but through the one step, so what holds real
   rules to an outside reading is Stateright on the same step, which shares that step's meaning, and the small apps above.
@@ -290,8 +290,8 @@ question's own fact `false`, which refutes the question, as `mutation.rs` doesn'
 | Logos, instructions | 6.7 M | 83.7 M | 86.7 M |
 
 Ours runs in process and each of those starts a process. Ethos reads cvc5's rule files each run, and no proof took it under about
-200 M instructions. The largest public proof is 528 commands. Of the private ports, the same comparison and its counts are in
-`work/`: there, every proof Ethos accepts ours accepts too.
+200 M instructions. The largest public proof is 528 commands. Of the private ports, the same comparison and its counts are kept
+outside this repo: there, every proof Ethos accepts ours accepts too.
 
 **Bend: the same work, in `checks/checker-bar`.** Bend checks dependent types by reduction and ours checks the steps of a
 refutation, so `checks/checker-bar` writes Bend's own bench, `proofs_<n>`, as questions with the same rewrites, and Temper's
