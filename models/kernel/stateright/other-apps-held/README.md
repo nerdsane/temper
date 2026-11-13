@@ -1,5 +1,7 @@
 # The other-apps-held model
 
+> The first `other-apps`, which this copy began beside, was retired on 13 November (decision 204 (b)): each of its properties restated its own guard. Where this file names `other-apps` or `../other-apps`, it means that copy as it stood at main `12d937200`.
+
 `../other-apps` with what the second plant round (`../plant-round-2/RESULTS-2.md`, its OA-1 to OA-4) found it doesn't read, beside it as C-11's default puts anything new. `../other-apps` is unchanged. A message to another app, with the app around it moving: what S-WORK-06 says happens at each end. `messages` has delivery with faults, at `o0`, and an other app's deploys; `isolation` has aliases, deletes and a receiver's door. It is checked to a stated size and proves nothing for any size.
 
 ## What it is

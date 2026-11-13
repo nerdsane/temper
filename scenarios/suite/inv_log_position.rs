@@ -50,7 +50,11 @@
 //! among the rows before it or arms no such timer, a commit under a bundle the storm did not load, a row that does not
 //! decode.
 //!
-//! What this doesn't judge, each counted by name in the seed's report (`counted`), never passed over:
+//! What this doesn't judge, never passed over. The seed's report counts by name (`counted`) the moves of the other
+//! causes, the fires whose arming's record it can't name, the commits refused outside the step, the moves on a record
+//! that lacks a started field, and the refusals it can't place; the other four, what the kernel adds beside the step,
+//! the kernel's own commits, the control and platform actors' moves, and rows across a change of holder, it counts not
+//! at all, and says only here:
 //! - **Moves of the other causes**: a message's, an intent's delivery, a module's answer and an effect's answer. Their
 //!   move is built by the kernel's delivery and journal code from what another log or the journal holds, which this
 //!   does not copy. Their rows still fold into what every later move is judged on, and they stay in place like any row.
@@ -205,31 +209,21 @@ impl Invariant for CheckedAtItsPosition {
         self.look(seen)?;
         self.unread.none_left().map_err(|what| self.broken(what))
     }
+    fn judged(&self) -> Vec<(&'static str, u64)> {
+        let Ok(state) = self.state.try_borrow() else {
+            return vec![];
+        };
+        let (made, refused_fires, _) = state.tally();
+        let refusals = state.refusals.get(REFUSAL_JUDGED).copied().unwrap_or_default();
+        vec![
+            ("requests", made.0.saturating_add(refusals)),
+            ("fires", made.1.saturating_add(refused_fires)),
+            ("rows a holder showed again in place", len_of(state.kept.len())),
+        ]
+    }
     fn counted(&self) -> Option<String> {
         let state = self.state.try_borrow().ok()?;
-        let mut made = (0_u64, 0_u64);
-        let mut refused_fires = 0_u64;
-        let mut other: BTreeMap<String, u64> = BTreeMap::new();
-        for (cause, verdict) in state.judged.values() {
-            let what = match verdict {
-                Verdict::Made if *cause == Cause::Request => {
-                    made.0 = made.0.saturating_add(1);
-                    continue;
-                }
-                Verdict::Made if *cause == Cause::TimerFire => {
-                    made.1 = made.1.saturating_add(1);
-                    continue;
-                }
-                Verdict::Refused if *cause == Cause::TimerFire => {
-                    refused_fires = refused_fires.saturating_add(1);
-                    continue;
-                }
-                Verdict::Made | Verdict::Refused => format!("{cause:?} run"),
-                Verdict::Outside(why) | Verdict::Counted(why) => why.clone(),
-            };
-            let count = other.entry(what).or_default();
-            *count = count.saturating_add(1);
-        }
+        let (made, refused_fires, mut other) = state.tally();
         for (why, count) in &state.refusals {
             if why.as_str() != REFUSAL_JUDGED {
                 other.insert(format!("{why}: refused"), *count);
@@ -243,10 +237,8 @@ impl Invariant for CheckedAtItsPosition {
         }
         let other: Vec<String> = other.iter().map(|(what, count)| format!("{what}: {count}")).collect();
         Some(format!(
-            "{} judged {} request(s) and {} fire(s) made at their positions, {refused_fires} fire(s) refused \
-             there and {} request(s) heard refused there, and {} row(s) a holder showed again in place; counted, not \
-             judged: {}",
-            self.name(),
+            "{} request(s) and {} fire(s) made at their positions, {refused_fires} fire(s) refused there and {} \
+             request(s) heard refused there, and {} row(s) a holder showed again in place; counted, not judged: {}",
             made.0,
             made.1,
             state.refusals.get(REFUSAL_JUDGED).copied().unwrap_or_default(),
@@ -297,6 +289,35 @@ impl CheckedAtItsPosition {
 }
 
 impl Walks {
+    /// The commits of a move judged or counted so far: the requests and fires made at their positions, the fires refused
+    /// there, and how many of each other verdict, by what it says.
+    fn tally(&self) -> ((u64, u64), u64, BTreeMap<String, u64>) {
+        let mut made = (0_u64, 0_u64);
+        let mut refused_fires = 0_u64;
+        let mut other: BTreeMap<String, u64> = BTreeMap::new();
+        for (cause, verdict) in self.judged.values() {
+            let what = match verdict {
+                Verdict::Made if *cause == Cause::Request => {
+                    made.0 = made.0.saturating_add(1);
+                    continue;
+                }
+                Verdict::Made if *cause == Cause::TimerFire => {
+                    made.1 = made.1.saturating_add(1);
+                    continue;
+                }
+                Verdict::Refused if *cause == Cause::TimerFire => {
+                    refused_fires = refused_fires.saturating_add(1);
+                    continue;
+                }
+                Verdict::Made | Verdict::Refused => format!("{cause:?} run"),
+                Verdict::Outside(why) | Verdict::Counted(why) => why.clone(),
+            };
+            let count = other.entry(what).or_default();
+            *count = count.saturating_add(1);
+        }
+        (made, refused_fires, other)
+    }
+
     /// This node's log of this actor as it reads now: what was walked of it still in place while one holder held it,
     /// and each row past that judged at its position.
     fn walk(&mut self, seen: &dyn Sees, (node, actor): (u64, &str), rows: Vec<Row>, held: bool) -> Result<(), String> {
