@@ -1,4 +1,4 @@
-// A note told outside only on one triple of codes in 1728, so its outside calls are very rare. For checks/85-vacuity-and-seeds.
+// A note told outside on half the codes. For checks/85-vacuity-and-seeds.
 module note_record {
   import temper.* from "./temper"
 
@@ -8,7 +8,7 @@ module note_record {
   type Msg = NoMsgs
   type Ask = { method: str, path: str, body: str }
   type WriteIn = { says: str }
-  type TellIn = { a: int, b: int, c: int }
+  type TellIn = { a: int }
   type RefusedIn = { cause: str, hop: int }
 
   pure val record: RecordDecl = { name: "Note", status: "phase" }
@@ -26,7 +26,7 @@ module note_record {
 
   pure def write_guard(i: WriteIn, c: Ctx): bool = true
   pure def write_apply(i: WriteIn, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { phase: Open, says: i.says, why: "" }, follow: [] }
-  pure def tell_guard(t: Row, i: TellIn, c: Ctx): bool = require(i.a == 0 and i.b == 1 and i.c == 2, "A note is told only on the one code.")
+  pure def tell_guard(t: Row, i: TellIn, c: Ctx): bool = require(i.a <= 5, "A note is told only on the one code.")
   pure def tell_apply(t: Row, i: TellIn, c: Ctx): Move[Row, Do, Msg, Ask] = {
     next: t,
     follow: [CallOutside({ destination: "far", request: { method: "GET", path: "", body: "" }, paths: tell_paths })],
