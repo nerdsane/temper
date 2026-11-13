@@ -52,7 +52,7 @@
 //!   the position it fills, or a fold that reads too few rows, breaks there (S-LOG-01;
 //!   checks/49-log-checked-at-its-position runs this). A try that doesn't place it says which step wasn't placed, "the
 //!   takeover wasn't placed" or "the fire on the inherited rows wasn't placed", and the next try goes on a fresh wait;
-//!   with none of `TRIES` placed, the run fails with the last try's words. It never passes on a race not placed.
+//!   with none of `MOVED_TRIES` placed, the run fails with the last try's words. It never passes on a race not placed.
 //!
 //! It names no SPEC promise until a plant registered for it shows it can fail (run/unit-notes/new-dst-design.md); what
 //! each of the counter's holds is S-COMMIT-03's, and what the wait's holds is S-WORK-02's.
@@ -702,6 +702,11 @@ fn settled_before_its_timer(run: &mut Run, seed: u64, at: usize) -> Tried {
 /// reads too few would stop at, so each later one fills a position over a row that stands. A count, not a bound.
 const POKES: usize = 3;
 
+/// How many fresh waits the inherited-fire schedule places its race on before it fails, as many as
+/// tools/first-run/outside.sh tries the race checks/44-serve-outside judges: its race takes five asks through the front,
+/// any of which the seed's faults may keep from an answer, where the counter's take two or three. A count, not a bound.
+const MOVED_TRIES: usize = 12;
+
 /// The two steps of the inherited-fire schedule's race, by the words a try that didn't place one says.
 const TAKEOVER: &str = "the takeover";
 const FIRE: &str = "the fire on the inherited rows";
@@ -869,7 +874,9 @@ pub fn a_fire_on_the_rows_a_new_holder_inherited(seed: u64) -> Ending {
     if let Err(failure) = run.set_up_the_waits() {
         return run.ended(Some(failure));
     }
-    tried(run, |run, at| fire_on_the_rows_a_new_holder_inherited(run, seed, at))
+    tried_up_to(run, MOVED_TRIES, |run, at| {
+        fire_on_the_rows_a_new_holder_inherited(run, seed, at)
+    })
 }
 
 pub fn a_wait_settled_before_its_timer(seed: u64) -> Ending {
@@ -911,9 +918,14 @@ fn scheduled(seed: u64, name: &str, schedule: fn(&mut Run, u64, &str) -> Tried) 
 }
 
 /// A schedule placed on a fresh record until it is reached or `TRIES` have missed, and the run's end.
-fn tried(mut run: Run, mut schedule: impl FnMut(&mut Run, usize) -> Tried) -> Ending {
+fn tried(run: Run, schedule: impl FnMut(&mut Run, usize) -> Tried) -> Ending {
+    tried_up_to(run, TRIES, schedule)
+}
+
+/// A schedule placed on a fresh record until it is reached or `tries` have missed, and the run's end.
+fn tried_up_to(mut run: Run, tries: usize, mut schedule: impl FnMut(&mut Run, usize) -> Tried) -> Ending {
     let mut missed = vec![];
-    for at in 0..TRIES {
+    for at in 0..tries {
         match schedule(&mut run, at) {
             Ok(()) => return run.ended(None),
             Err(Missed::Broke(failure) | Missed::Unjudged(failure)) => return run.ended(Some(failure)),
@@ -921,7 +933,7 @@ fn tried(mut run: Run, mut schedule: impl FnMut(&mut Run, usize) -> Tried) -> En
         }
     }
     let last = missed.pop().map(|failure| Failure {
-        message: format!("in {TRIES} tries, none placed its race; the last: {}", failure.message),
+        message: format!("in {tries} tries, none placed its race; the last: {}", failure.message),
         ..failure
     });
     run.ended(last)
