@@ -578,7 +578,10 @@ fn held_log(seen: &dyn Sees, held_now: &HeldAt, actor: &str, bucket: Option<&Sna
 fn confirmed(bucket: &Snapshot, actor: &str) -> Read {
     let rows = match bucket.rebuilt(actor) {
         Ok(Some(rows)) => rows,
-        Ok(None) => return Ok(Err((Unread::NotShown, format!("{actor}: the bucket's files rebuild no log of it")))),
+        Ok(None) => {
+            let why = format!("{actor}: the bucket's files rebuild no log of it");
+            return Ok(Err((Unread::NotShown, why)));
+        }
         Err(why) => return Ok(Err((Unread::Failed, why))),
     };
     let mut log = vec![];
