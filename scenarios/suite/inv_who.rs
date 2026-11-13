@@ -903,11 +903,7 @@ fn log_answer(heard: &Heard) -> Option<LogAnswer> {
     };
     let at_ms = heard.ended_ms?;
     let asked = PlatformRequest::from_bytes(&heard.body).ok()?;
-    let at_this = |read: &[LogPosition]| {
-        read.iter()
-            .find(|one| one.log == heard.actor)
-            .map(|one| one.position)
-    };
+    let at_this = |read: &[LogPosition]| read.iter().find(|one| one.log == heard.actor).map(|one| one.position);
     let user = asked.input.iter().find_map(|(name, value)| match value {
         Value::User(user) if name == field::USER => Some(user.clone()),
         _ => None,
