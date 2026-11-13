@@ -277,11 +277,6 @@ pub struct Judge {
     /// Each end heard while an ask was being sent, of a call whose id had not come back, by that id, with the moment it
     /// was heard and when on the asking node's clock: it is that ask's if the ask went as that call.
     heard_while_sending: Vec<(u64, Event, usize, Option<u64>)>,
-    /// Every call the front sent, by its id, never pruned: an end of a call no ask in `asking` went as is a late end
-    /// of one of these, or else the run fails.
-    sent: BTreeSet<u64>,
-    /// An end heard while an ask was being sent of a call the front never sent, said.
-    stray: Option<String>,
     /// Each actor a caller has asked of.
     pub actors: Vec<String>,
     /// Each app the storm loaded, by the hash of the bundle it is served under.
@@ -327,7 +322,6 @@ impl Judge {
     /// was being sent is its end now.
     pub fn sent_as(&mut self, call: u64) {
         let heard = std::mem::take(&mut self.heard_while_sending);
-        self.sent.insert(call);
         let Some(id) = self.sending_now.take() else {
             return;
         };
@@ -335,8 +329,6 @@ impl Judge {
         for (one, event, at, mono_ms) in heard {
             if one == call {
                 self.ended(id, event, at, mono_ms);
-            } else if !self.sent.contains(&one) && self.stray.is_none() {
-                self.stray = Some(never_sent(one));
             }
         }
     }
@@ -399,8 +391,8 @@ impl Scenario for Judge {
     /// its own connection: several shells can ask one actor the same bytes at once (a control actor's grants, say), from
     /// one node or several, and each hears its own call's end. An end heard while its ask is being sent, before the
     /// call's id has come back, is that ask's once the id says so, in its place among the ends by when it was heard.
-    /// The end of a call the front sent that no ask in `asking` went as (one whose time ran out) is no one's, and the end
-    /// of a call the front never sent fails the run.
+    /// The end of a call no ask in `asking` went as is no one's: a late end of an ask whose time ran out, or the end of
+    /// an ask a node's outside work made, whose asker is a caller too (`Sim`'s outside turns).
     fn heard(&mut self, event: &Event, world: &World<'_>) -> Result<(), String> {
         if let Some(moved) = front::moved_by(event) {
             self.moves.push(moved);
@@ -416,12 +408,7 @@ impl Scenario for Judge {
         };
         let known = self.calls.get(call).copied();
         let Some(id) = known.or(self.sending_now) else {
-            // A late end of a call the front sent, its ask over as unheard, is no one's; one of any other call fails.
-            return if self.sent.contains(call) {
-                Ok(())
-            } else {
-                Err(never_sent(*call))
-            };
+            return Ok(());
         };
         if !self.asking.iter().any(|heard| heard.id == id) {
             return Ok(());
@@ -443,9 +430,6 @@ impl Scenario for Judge {
     }
 
     fn across_nodes(&mut self, world: &World<'_>) -> Result<(), String> {
-        if let Some(why) = self.stray.take() {
-            return Err(why);
-        }
         if let Some(watch) = self.watch.as_mut() {
             watch.look(world, &self.asking);
         }
@@ -463,12 +447,6 @@ impl Scenario for Judge {
         }
         Ok(())
     }
-}
-
-/// That the client heard the end of this call, which the front never sent: `Sim::call` or `Sim::send` said an id other
-/// than the one its call's end carries.
-fn never_sent(call: u64) -> String {
-    format!("the client heard the end of call {call}, which the front never sent")
 }
 
 /// What a storm made through the front for one tenant: the tenant as its answer named it (which names its platform log
@@ -853,8 +831,6 @@ impl Run {
             calls: BTreeMap::new(),
             sending_now: None,
             heard_while_sending: vec![],
-            sent: BTreeSet::new(),
-            stray: None,
             actors: vec![],
             apps: [&counter, &relay, &pager, &waits, &keyed, &teller]
                 .into_iter()
