@@ -8,10 +8,10 @@ checker, and Stateright and TLC, "the typescript version" (`tla-ts`), for the ex
 **Where it stands: not met.** On accuracy nothing here found a wrong answer from ours. On one core, against Stateright on the
 same step, main's search wins `registry:8`, `shop:3:3` and `shop:4:2` and loses `calls:3:3` by 8%; tpp is faster than both on
 `shop` and `calls`. At 8 threads, with `explorer-speed`'s many-core search, which is not on main yet, ours wins `registry:8` and loses
-`shop` and `calls` to Stateright.
+`shop` and `calls` to Stateright. On the real apps, admission at 8 threads is no faster than at 1.
 
-This file holds public results only: what ran on private apps is not in this repo. Every number here is from a run on the
-laptop, under `nice -n 5`, on a machine other agents were loading, so
+This file holds public results only. The private ports were measured on the laptop, by app id and counts, and those are kept
+outside this repo. Every number here is from a run on the laptop, under `nice -n 5`, on a machine other agents were loading, so
 a wall time is the least of its runs and two rows from different hours can differ by more than the tools do. Instructions
 do not move with load. A row that did not run says so.
 
@@ -119,6 +119,11 @@ Stateright 1.4 to 2.9. Where ours waits on one thread, measured on `shop:4:2` at
 they made into the store in level order (`take_made`) 0.47 s, and on `calls:3:3` building the refused runs 1.00 s of 2.22 s. Those two
 are what is left to share out.
 
+On the 113 private ports through admission's real path (`judge_rules_on`, wired over that branch), one port at a time on the laptop at
+load 3 to 11: all 342 rules' verdicts and searches the same at 1, 2, 4, 8 and 16 threads, run one search after another or side by side,
+and no faster: all ports' admission 11.0 s at 1 thread one after another, 11.3 to 14.2 s side by side at 1 to 16. Proofs are 6 to 8 s of
+it and run one after another, and a search on more threads got slower, which points at what the searches of one app share.
+
 Ours with the renaming shortcut, which is what admission runs, reaches fewer states: 3,486 of `shop:3:3`, 9,400 of `shop:4:2`
 and 49,970 of `calls:3:3`. On `registry:8` it can't rename 8 records within its limit, so it reaches them all. No other tool here
 ran with symmetry, so that column compares no like with like, and it gave the same answer as ours without it on every rule that
@@ -205,7 +210,9 @@ passed on as a parameter. Ours and Stateright search the Rust model and stop at 
   which is outside those proofs. `same_states.rs` holds each form
   to TLC at the size that finds it, on the same states and first bad run, and at too few, where TLC finds nothing either. The
   number must be a literal: a rule comparing a count with a field or a sum of fields is not followed.
-- **What that cost.** On the public sample `lamps` with those two rules, the second step now finds both false, at 3 and at 4 lamps, on
+- **What that cost.** Nothing on real rules: on the private ports, on the laptop, the second step before and after this gave every
+  rule the same verdict, depth, states and moves tried, as none of them compares a count of records with a number. Their counts
+  are kept outside this repo. On the public sample `lamps` with those two rules, the second step now finds both false, at 3 and at 4 lamps, on
   249 and 990 states.
 - **Not exercised:** TLC or tla-ts on a real app's rule. No tool here reads an app but through the one step, so what holds real
   rules to an outside reading is Stateright on the same step, which shares that step's meaning, and the small apps above.
@@ -283,7 +290,8 @@ question's own fact `false`, which refutes the question, as `mutation.rs` doesn'
 | Logos, instructions | 6.7 M | 83.7 M | 86.7 M |
 
 Ours runs in process and each of those starts a process. Ethos reads cvc5's rule files each run, and no proof took it under about
-200 M instructions. The largest public proof is 528 commands.
+200 M instructions. The largest public proof is 528 commands. Of the private ports, the same comparison and its counts are kept
+outside this repo: there, every proof Ethos accepts ours accepts too.
 
 **Bend: the same work, in `checks/checker-bar`.** Bend checks dependent types by reduction and ours checks the steps of a
 refutation, so `checks/checker-bar` writes Bend's own bench, `proofs_<n>`, as questions with the same rewrites, and Temper's
