@@ -192,10 +192,11 @@ impl SeedAnswer {
         }
     }
 
-    /// Why this answer refuses the bundle with this hash, or `None` if it admits it, when admission asked for seeds 1 to
-    /// `ran`: the set's, and any past it (decision 202). It must be of this bundle and of exactly those seeds, in turn,
-    /// with each passing, and its runs must have reached each kind of fault listed, and for an app that makes an outside
-    /// call, an outside call failing too; and for an app with modules, a module call run, asked before the faults.
+    /// Why this answer refuses the bundle with this hash, or `None` if it admits it, when admission asked for seeds
+    /// 1 to `ran`: the set's, and any past it (decision 202). It must be of this bundle and of exactly those seeds, in
+    /// turn, with each passing, and its runs must have reached each kind of fault listed, and for an app that makes an
+    /// outside call, an outside call failing too; and for an app with modules, a module call run, asked before the
+    /// faults.
     pub fn refusal(&self, bundle: &str, ran: u64, calls_out: bool, has_modules: bool) -> Option<SeedStepError> {
         if self.bundle != bundle {
             return Some(SeedStepError::OtherBundle {
