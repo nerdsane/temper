@@ -1,4 +1,5 @@
 check: 47-determinism
+line: nondeterministic_conditional_code: `cfg`: code a cfg leaves out is code no lint reads
 why: every feature is on under the linter, so this function is out there and in in a normal build.
 The map in it decides by hash order, unread.
 

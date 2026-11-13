@@ -1,4 +1,5 @@
 check: 47-determinism
+line: nondeterministic_hash_map_type: use of nondeterministic `std::collections::HashMap`
 why: no trick, outside the core: the type is written as temper_host::HashMap, and hash order
 decides. Where it is really defined is a path no list names.
 
