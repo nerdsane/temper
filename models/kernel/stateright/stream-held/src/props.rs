@@ -67,6 +67,18 @@ fn every_confirmed_item_reached_the_client_or_was_refused(m: &Stream, s: &State)
         })
 }
 
+/// S-2. A wait's answer names a position the log has confirmed (S-WORK-04: a client waits "on a node-local task that hears each commit
+/// the actor it holds confirms"; S-READ-06: "a wait's answer is decided at the position it returns"; S-LOG-02).
+fn a_wait_returns_only_a_confirmed_position(_: &Stream, s: &State) -> bool {
+    s.wait_answer.is_none_or(|(position, _)| position <= s.confirmed[0])
+}
+
+/// S-3. No preview leaves once its call's attempt has ended (S-DOOR-13: the door relays each delta as it comes and journals "the
+/// attempt's end and one final decoded outcome"). The round left whether SPEC promises this to the lead; it holds here.
+fn no_preview_after_its_call_ended(_: &Stream, s: &State) -> bool {
+    !s.preview_after_the_end
+}
+
 pub fn all() -> Vec<Property<Stream>> {
     vec![
         Property::always("no_item_leaves_after_an_answered_revocation", no_item_leaves_after_an_answered_revocation),
@@ -80,6 +92,8 @@ pub fn all() -> Vec<Property<Stream>> {
         Property::always("no_preview_leaves_from_a_node_that_cannot_reply", no_preview_leaves_from_a_node_that_cannot_reply),
         Property::always("a_preview_commits_nothing", a_preview_commits_nothing),
         Property::always("every_confirmed_item_reached_the_client_or_was_refused", every_confirmed_item_reached_the_client_or_was_refused),
+        Property::always("a_wait_returns_only_a_confirmed_position", a_wait_returns_only_a_confirmed_position),
+        Property::always("no_preview_after_its_call_ended", no_preview_after_its_call_ended),
         Property::sometimes("an_item_is_refused_at_delivery", |_: &Stream, s: &State| {
             s.adopted
                 && (0..s.seen.len()).any(|i| {

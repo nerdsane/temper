@@ -1,6 +1,6 @@
 # The made-records model
 
-> On 13 November (decision 204 (b)), `a_receiver_answers_a_key_it_holds_from_its_log`'s race is judged by `a_sender_hears_what_its_receiver_decided` alone, which compares what the sender heard with the receiver's log, in place of `each_key_is_decided_once`, the guard's own check. `docs/MODELS.md` lists this model's remaining races that only show a rule's switch exists.
+> On 13 November (decision 204 (b)), `a_receiver_answers_a_key_it_holds_from_its_log`'s race is judged by `a_sender_hears_what_its_receiver_decided` alone, which compares what the sender heard with the receiver's log, in place of `each_key_is_decided_once`, the guard's own check.
 
 Records made by messages (decision 146): a make names a record type, the id the sender gives and the inputs of that type's first move, and a make if missing on a record that is there answers that it is there already and changes nothing. One id may name a record of each type. This is the protocol of S-COMMIT-04's and S-WORK-05's words in `work/build/SPEC-DRAFT-lang-146.md`, checked to a stated size, and it proves nothing for any size.
 

@@ -2,7 +2,7 @@
 
 > The first `upload`, which this copy began beside, was retired on 13 November (decision 204 (b)): it modelled the sweep from before decision 164 (f). Where this file names `upload` or `../upload`, it means that copy as it stood at main `12d937200`.
 
-> On 13 November (decision 204 (b)), `a_commit_names_the_bytes_its_upload_stored` (U-1) went: the step stores the same hash it later compares, so it could not fail. U-1's case, a move naming another file's bytes, is not stated by this model now. `docs/MODELS.md` lists this model's remaining races that only show a rule's switch exists.
+> On 13 November (decision 204 (b)), a reading found that `a_commit_names_the_bytes_its_upload_stored` (U-1) holds with every rule in or out: the step stores the same hash it later compares. It stays: it is the only catch of a plant of the second round (`RESULTS.md`). It is caught by planted bugs (round 2), not by a race.
 
 S-READ-08: a file's bytes go first under an unnamed prefix with their upload time, a move names them by hash, the holder moves them to their name as pending work, and a sweep removes what has outlasted the dedup window. `../upload` is this model as it stood when the second independent plant round (`../plant-round-2/RESULTS.md`, 10 November, on `work/plant-round-2` until it lands) found three things it can't read, and while its finding F-1 waited for Sesh. C-11's default keeps that model's logic as it is and puts anything new beside it, so this is a copy with those findings, and with both answers to F-1: Sesh's pause and the sweep that was built. It is checked to a stated size and proves nothing for any size.
 
