@@ -41,19 +41,20 @@
 //!
 //! - A fire on the rows a new holder inherited. On the waits again: a person opens a wait, which arms its lapse, and
 //!   pokes it `POKES` times, each poke a commit that changes the record the lapse writes; the holder, as the owner
-//!   record names it, pauses or crashes, as the seed draws, while the lapse is not yet due on any clock, and the clock
-//!   moves past its lease; another poke, asked at another node, is the next holder's first move, on the rows it
-//!   inherited; then the seed's own steps run the clock past the lapse's due time by a lease and the widest skew. The
-//!   open, the pokes, the next holder's poke and the fire come to more rows than a fold that reads only the first two
-//!   stops at, each changing the wait. The race is placed when the open and every poke are told committed, the holder
-//!   stops before the lapse is due, a later epoch's holder, another node, takes the wait over, and a fire of the open's
-//!   arming is in a log of the wait past its last poke before the stop. What it can break is the suite's invariants' to
-//!   say at each step: `every_move_checked_at_its_position` holds each poke and the fire to the step on the rows before
-//!   it, and each row to its place, so a fire decided on an older state than the position it fills, or a fold that
-//!   reads too few rows, breaks there (S-LOG-01; checks/49-log-checked-at-its-position runs this). A try that doesn't
-//!   place it says which step wasn't placed, "the takeover wasn't placed" or "the fire on the inherited rows wasn't
-//!   placed", and the next try goes on a fresh wait; with none of `MOVED_TRIES` placed, the run fails with the last
-//!   try's words. It never passes on a race not placed.
+//!   record names it, if it is up and running, pauses or crashes, as the seed draws, while the lapse is not yet due on
+//!   any clock, and the clock moves past its lease; another poke, asked at another node, is the next holder's first
+//!   move, on the rows it inherited; then the seed's own steps run the clock past the lapse's due time by a lease and
+//!   the widest skew. The open, the pokes, the next holder's poke and the fire come to more rows than a fold that reads
+//!   only the first two stops at, each changing the wait. The race is placed when the open and every poke are told
+//!   committed, the holder stops before the lapse is due, a later epoch's holder, another node, takes the wait over,
+//!   and a fire of the open's arming is in a log of the wait past its last poke before the stop. What it can break is
+//!   the suite's invariants' to say at each step: `every_move_checked_at_its_position` holds each poke and the fire to
+//!   the step on the rows before it, and each row to its place, so a fire decided on an older state than the position
+//!   it fills, or a fold that reads too few rows, breaks there (S-LOG-01; checks/49-log-checked-at-its-position runs
+//!   this). A try that doesn't place it says which step wasn't placed, "the takeover wasn't placed" or "the fire on the
+//!   inherited rows wasn't placed", and the next try goes on a fresh wait, its stopped holder resumed or booted again
+//!   first; with none of `MOVED_TRIES` placed, the run fails with the last try's words. It never passes on a race not
+//!   placed.
 //!
 //! It names no SPEC promise until a plant registered for it shows it can fail (run/unit-notes/new-dst-design.md); what
 //! each of the counter's holds is S-COMMIT-03's, and what the wait's holds is S-WORK-02's.
@@ -791,6 +792,10 @@ fn fire_on_the_rows_a_new_holder_inherited(run: &mut Run, seed: u64, at: usize) 
             return Err(not_placed_at(run, seed, TAKEOVER, said));
         }
     };
+    if !running(run, old) {
+        let said = format!("{wait}'s holder, node {old}, is not up and running to stop");
+        return Err(not_placed_at(run, seed, TAKEOVER, said));
+    }
     let Some(other) = nodes(run).into_iter().find(|node| *node != old) else {
         let said = format!("no node but {wait}'s holder, node {old}, to take it over");
         return Err(not_placed_at(run, seed, TAKEOVER, said));
@@ -812,10 +817,29 @@ fn fire_on_the_rows_a_new_holder_inherited(run: &mut Run, seed: u64, at: usize) 
         (old, other, epoch),
         (armed_at, last, due),
     );
-    if stop == Stop::Pause {
-        run.apply(Step::Resume(old))?;
+    // The holder comes back, so the next try has every node: resumed from its pause, or booted again after its crash,
+    // unless the seed's own steps already have.
+    let stalled = run
+        .sim
+        .world()
+        .nodes()
+        .iter()
+        .any(|view| view.id() == old && view.stalled());
+    match stop {
+        Stop::Pause if stalled => run.apply(Step::Resume(old))?,
+        Stop::Crash if !nodes(run).contains(&old) => run.apply(Step::Boot(old))?,
+        Stop::Pause | Stop::Crash => {}
     }
     placed
+}
+
+/// This node is up, its process booted and not paused.
+fn running(run: &Run, node: u64) -> bool {
+    run.sim
+        .world()
+        .nodes()
+        .iter()
+        .any(|view| view.id() == node && !view.stalled())
 }
 
 /// Past the old holder's stop: the clock past its lease, another node's poke the next holder's first move, and the
