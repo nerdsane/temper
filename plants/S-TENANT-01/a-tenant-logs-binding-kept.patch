@@ -1,0 +1,30 @@
+check: 48-scope
+line: a node answers the door's ask of a tenant's log from what it kept
+by: plantwriter
+why: S-TENANT-01 and S-POLICY-04 (finding 202 step 1's kept claims): the door lets a node keep its tenant's log's answer to the binding read, and answer that ask from it for the rest of its life, so a tenant's keys, marks and bound app are never read again after a rotation or a delete.
+
+diff --git a/crates/temper-kernel/src/caller.rs b/crates/temper-kernel/src/caller.rs
+index f24caff2f..33fb6d2c2 100644
+--- a/crates/temper-kernel/src/caller.rs
++++ b/crates/temper-kernel/src/caller.rs
+@@ -177,9 +177,7 @@ impl VerifyingAsk {
+     /// Whether a node may answer this ask from a reply it kept to the same ask (`keeps`), and not ask again: only the
+     /// first, which asks the cluster's log whose a pair is, and nothing asked of a tenant's log.
+     fn may_be_kept(&self) -> bool {
+-        matches!(*self.stage, Stage::WhoseIssuer)
+-            && self.log == CLUSTER_LOG
+-            && PlatformRequest::from_bytes(&self.body).is_ok_and(|asked| asked.action == PlatformAction::ResolveIssuer)
++        matches!(*self.stage, Stage::WhoseIssuer | Stage::Binding { .. })
+     }
+ 
+     /// Whether a node may keep this reply to this ask for the rest of its life, and answer the same ask from it from
+@@ -191,6 +189,9 @@ impl VerifyingAsk {
+     /// may claim it later, and so is the platform issuer's keys, which the platform's own callers read (DST-FINDINGS
+     /// 202: every request asked this first).
+     fn keeps(&self, reply: &[u8]) -> bool {
++        if matches!(*self.stage, Stage::Binding { .. }) {
++            return true;
++        }
+         let Ok(PlatformReply::Found { fact, read }) = PlatformReply::from_bytes(reply) else {
+             return false;
+         };
