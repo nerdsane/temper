@@ -893,9 +893,16 @@ fn the_sheet_says_the_last_refusal(found: &mut Findings) -> Result<(), String> {
     Ok(())
 }
 
-/// An app with no rules still has its sends to search, a search the rules' step runs beside the rules' own, so a verdict
-/// on one says that search did not run (S-VERIFY-03): every step not run is named.
-fn a_search_not_run_is_named(found: &mut Findings) -> Result<(), String> {
+/// The statuses sender.qnt's move a message from its entry lands on is taken from, and statuses that refuse that
+/// message once its note was restated: the entry's message names no path for a refusal, so it claims none will come
+/// (S-WORK-12).
+const HEARS_ANY: &str = "{ name: \"noted\", from: Statuses([Current, Restated]) }";
+const HEARS_WHILE_CURRENT: &str = "{ name: \"noted\", from: Statuses([Current]) }";
+
+/// An app with no rules still has its sends to search, a search the rules' step runs beside the rules' own. Admission
+/// with its tools runs it, says what it found, and refuses a send its receiver refuses where it claims none will come;
+/// with no tools named, the verdict names that search as not run. Every step not run is named (S-VERIFY-03).
+fn the_search_over_sends_runs_without_rules(found: &mut Findings) -> Result<(), String> {
     let solvers = env::var("TEMPER_V2_SOLVERS").map_err(|_| "TEMPER_V2_SOLVERS names no solvers".to_owned())?;
     let tools = Tools {
         cvc5: format!("{solvers}/cvc5"),
@@ -911,12 +918,37 @@ fn a_search_not_run_is_named(found: &mut Findings) -> Result<(), String> {
         app.rules.is_empty() && due > 0,
         format!("{SENDER} should have no rule and sends to search, and it has {} rules and {due} searches", app.rules.len()),
     );
-    let record = verdict_with(spec_of(SENDER)?.as_bytes(), Vec::new(), &tools);
+    let spec = spec_of(SENDER)?;
+    let not_run = |record: &VerdictRecord| record.basis.steps_not_run.iter().any(|step| step.contains("search over sends"));
+    let record = verdict_with(spec.as_bytes(), Vec::new(), &tools);
+    let searched: Vec<&String> = record.basis.bounds.iter().filter(|bound| bound.starts_with("the sends of")).collect();
     found.check(
-        record.basis.steps_not_run.iter().any(|step| step.contains("search over sends")),
+        record.is_admitting() && !not_run(&record) && searched.len() == due,
         format!(
-            "{SENDER} has {due} searches of sends due and none ran, and its verdict names as not run only {:?}",
-            record.basis.steps_not_run
+            "admission should search {SENDER}'s {due} sets of sends, say how each ended and admit it, and it says {:?}, bounds {:?}, steps not run {:?}",
+            record.refused_at, record.basis.bounds, record.basis.steps_not_run
+        ),
+    );
+    let unsearched = verdict_on(spec.as_bytes(), Vec::new());
+    found.check(
+        not_run(&unsearched),
+        format!("with no tools named, {SENDER}'s verdict should name its search of sends as not run: {:?}", unsearched.basis.steps_not_run),
+    );
+    let text = fs::read_to_string(SENDER).map_err(|e| format!("{SENDER}: {e}"))?;
+    if !text.contains(HEARS_ANY) {
+        return Err(format!("{SENDER} no longer holds the move this check changes"));
+    }
+    // Its marked part written again by the loader's own generator, generate_marked_part, as the moves it is written
+    // from changed.
+    let changed = text.replace(HEARS_ANY, HEARS_WHILE_CURRENT);
+    let refusing = generate_marked_part(&changed).map_err(|refusal| format!("{SENDER}, changed: {refusal:?}"))?;
+    let refused = verdict_with(refusing.as_bytes(), Vec::new(), &tools);
+    let says = refused.refused_at.as_deref().unwrap_or_default();
+    found.check(
+        !refused.is_admitting() && says.starts_with("a verdict for every rule") && says.contains("its receiver refuses a send"),
+        format!(
+            "an app with no rule whose note refuses its entry's message once restated, where that message names no path for a refusal, should be refused at its search of sends, and it says {:?}",
+            refused.refused_at
         ),
     );
     Ok(())
@@ -1000,7 +1032,7 @@ fn run(found: &mut Findings) -> Result<(), String> {
     the_sheet_shows_each_real_verdict(found)?;
     a_module_not_built_proves_nothing(found)?;
     the_sheet_says_the_last_refusal(found)?;
-    a_search_not_run_is_named(found)?;
+    the_search_over_sends_runs_without_rules(found)?;
     the_printed_form_says_what_it_holds(found);
     owners_and_the_approver_read_it(found)
 }
