@@ -624,8 +624,8 @@ fn run_question(
         (None, Answer::BudgetExhausted, _) => ProofOutcome::BudgetExhausted,
         _ => ProofOutcome::NotTried,
     };
-    // The explorer has not landed, so a verdict is read twice: as it stands today, where no proof can be
-    // enough, and as it will be once a search has found no run.
+    // This tool runs no search over the manifest's questions, so a verdict is read twice: with no search,
+    // where no proof can be enough, and as it would be once a search found no run (`verdict-once-explored`).
     let mut facts = Facts {
         kind: row.kind,
         reach: row.reach,
