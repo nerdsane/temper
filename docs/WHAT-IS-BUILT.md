@@ -63,7 +63,7 @@ Each record is a temperd actor. A move is one append to its hash-chained log, ho
 | Timers | In part | `44-serve-messages`: a timer fires with nothing asking, across `kill -9`. Red (heavy): `49-a-fire-applies-once`, `49-one-timer-kind` |
 | Messages within an app | In part | `44-serve-messages`. Red (heavy): `49-messages-between-actors` |
 | Messages between apps | Not built | Nothing delivers them (docs/NOT-WIRED.md) |
-| Claims on unique values | In part | On main. Not shown on a node, or in the suite, whose claims judges are on a branch (docs/DST-CLAIMS.md, S-COMMIT-04) |
+| Claims on unique values | Not shown | Coded on main. Not shown on a node, or in the suite, whose claims judges are on a branch (docs/DST-CLAIMS.md, S-COMMIT-04) |
 | Outside calls, after the commit and to declared destinations only | In part | `44-serve-outside` (a refusal), `44-declared-destinations`. A service's reply on a node: not shown. A fix for a queued call that ends unsent is reviewed, not on main |
 | Keys sent only where their destination declares | Works | `44-key-places`. UniKon (`3530d8075`): no key value appeared in any log, answer, journal or store |
 | The vault: sealed, versioned keys over HTTP | Works | `44-vault-runs`, `44-serve-calls-https` |
@@ -92,7 +92,7 @@ The platform makes tenants, and each binds the issuers it accepts. A caller sign
 | Capability | State | Evidence |
 |---|---|---|
 | Moves at `<Set>('<id>')/App.<Action>`, reads by key, platform routes, typed refusals | Works | `44-serve-runs`, `44-serve-status-tenant`, docs/FIRST-RUN.md |
-| OData `$filter`, `$orderby`, `$top`, `$expand` | In part | Coded. Not shown: the two scenarios that used them, red on all 19 seeds run at main, were retired |
+| OData `$filter`, `$orderby`, `$top`, `$expand` | Not shown | Coded. Not shown: the two scenarios that used them, red on all 19 seeds run at main, were retired |
 | `temper-v2`, the repo's tool | In part | The background checks run `check` and `dst`. `70-plants`, which runs `plant`, is red |
 | A CLI for users and authors; inbound TLS | Not built | Callers use plain HTTP (`44-listener`) |
 
