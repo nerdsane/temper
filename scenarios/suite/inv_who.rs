@@ -21,7 +21,7 @@
 //!   or, for the platform's issuer, the commit is the platform's.
 //! - (b, kept) Where no try of it shows its verifying, its node decided under an answer it kept, which decision 200
 //!   allows for 10 s and no more, so that is held: its person is one a try presenting the same issuer, audience and
-//!   subject was verified as, in that tenant's log; and the try's node, in the same life (`Tried::life`), heard that log
+//!   subject was verified as, in that tenant's log; and the try's node, in the same life (`FrontTry::life`), heard that log
 //!   answer that person's standing found at most 10 s on the run's clock before the try went on past its verifying (its
 //!   first other ask's `Heard::sent_ms`), read at or past the last write or Gone of that log the node heard, with no
 //!   write, Gone or refusal of that standing heard since. Each such match is counted apart from those held to their own
@@ -77,7 +77,7 @@ use temper_sim::Event;
 
 use super::front;
 use super::inv_acts_in::{Shown, shown_in};
-use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId, Tried, decoded_row};
+use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId, FrontTry, decoded_row};
 use super::unread::Unread;
 
 #[derive(Debug, Default)]
@@ -293,7 +293,7 @@ impl MovesRecordTheirCaller {
     fn judge(
         &self,
         kept: &mut WhoSoFar,
-        asking: (&[Heard], &[Tried]),
+        asking: (&[Heard], &[FrontTry]),
         (node, actor, position): (u64, &str, u64),
     ) -> Result<(), Broken> {
         let Some(commit) = kept.commit(node, actor, position).cloned() else {
@@ -390,7 +390,7 @@ impl WhoSoFar {
     /// (a) and (b), for a request's commit in this actor's log.
     fn request(
         &mut self,
-        (asking, tried): (&[Heard], &[Tried]),
+        (asking, tried): (&[Heard], &[FrontTry]),
         actor: &str,
         commit: &CommitRecord,
     ) -> Result<(), String> {
@@ -434,7 +434,7 @@ impl WhoSoFar {
     /// neither is known. And a credential of an issuer that no try verified as the platform's never acts as the platform.
     fn as_verified(
         &self,
-        (asking, tried): (&[Heard], &[Tried]),
+        (asking, tried): (&[Heard], &[FrontTry]),
         tries: &BTreeSet<u64>,
         (actor, principal): (&str, &Principal),
     ) -> Result<HeldTo, String> {
@@ -498,7 +498,7 @@ impl WhoSoFar {
     /// no credential, or whose subject no try's verifying has shown, is `Unseen`.
     fn as_kept(
         &self,
-        (asking, tried): (&[Heard], &[Tried]),
+        (asking, tried): (&[Heard], &[FrontTry]),
         tries: &BTreeSet<u64>,
         principal: &Principal,
     ) -> Result<HeldTo, String> {
@@ -604,7 +604,7 @@ impl WhoSoFar {
     /// Each finished ask of a tenant's log, by a try's shell, read since the last look: what its node, in that try's
     /// life, heard that log answer that bears on deciding under a kept answer (`LogAnswer`). An ask whose try is not
     /// indexed yet is read at a later look.
-    fn hear_logs(&mut self, heard: &[Heard], tried: &[Tried]) {
+    fn hear_logs(&mut self, heard: &[Heard], tried: &[FrontTry]) {
         for one in heard.get(self.log_answers_read..).unwrap_or_default() {
             let Some(at) = one.front_try else {
                 self.log_answers_read = self.log_answers_read.saturating_add(1);
@@ -626,7 +626,7 @@ impl WhoSoFar {
 
     /// (a) and (b) for each move a try's shell asked, finished since the last look: the principal it asks as is whom
     /// its try verified, before any commit holds it, whatever the policy decides of it.
-    fn asks(&mut self, heard: &[Heard], tried: &[Tried]) -> Result<(), String> {
+    fn asks(&mut self, heard: &[Heard], tried: &[FrontTry]) -> Result<(), String> {
         let from = self.asks_read;
         for one in heard.get(from..).unwrap_or_default() {
             let (Some(at), Some(asked)) = (one.front_try, asked_move(&one.body)) else {
@@ -694,7 +694,7 @@ impl WhoSoFar {
     /// Each try at the nodes' fronts begun since the last look, indexed; and each person a try's shell verified since,
     /// kept by what that try's credential presents. Its verifying may end before the try is indexed, in the same
     /// transition, so one not indexed yet is learned from at a later look.
-    fn learn(&mut self, tried: &[Tried]) {
+    fn learn(&mut self, tried: &[FrontTry]) {
         for (at, one) in tried.iter().enumerate().skip(self.tries_read) {
             self.tries.insert(one.try_of, at);
             if one.request.method == "POST" && one.request.path == "/api/authorize" {
@@ -746,7 +746,7 @@ impl WhoSoFar {
     /// Each person told who they are (`POST /api/authorize`, done) is the person their credential was verified as: what
     /// the front showed them names the id its verifying of that credential's subject found. A person's credential only;
     /// an agent is told its own id. One whose subject no try's verifying has shown yet waits for a later look.
-    fn were_told(&mut self, tried: &[Tried]) -> Result<(), String> {
+    fn were_told(&mut self, tried: &[FrontTry]) -> Result<(), String> {
         let mut later = vec![];
         for at in std::mem::take(&mut self.told) {
             let Some(one) = tried.get(at) else { continue };

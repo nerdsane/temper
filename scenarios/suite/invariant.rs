@@ -99,7 +99,7 @@ pub trait Sees {
     /// `heard`.
     fn asking(&self) -> &[Heard];
     /// Each try at a node's front so far, in the order begun: the HTTP request its caller sent and the answer it was shown.
-    fn tried(&self) -> &[Tried];
+    fn tried(&self) -> &[FrontTry];
     /// The app a bundle of this hash is, as the storm loaded it.
     fn app_of(&self, bundle: &str) -> Option<&App>;
     /// The app this actor is one of, as the storm loaded it at its app's place.
@@ -183,7 +183,7 @@ pub struct Heard {
 /// credential and every header among it, and the answer it was shown, if one came. Its asks are those whose
 /// `Heard::front_try` is its `try_of`.
 #[derive(Clone, Debug)]
-pub struct Tried {
+pub struct FrontTry {
     /// The caller it is a try of (`Heard::front_request`), and which try of the run's it is (`Heard::front_try`).
     pub caller: u64,
     pub try_of: u64,
@@ -328,7 +328,7 @@ pub struct Observed<'a> {
     actors: &'a [String],
     apps: &'a Loaded,
     served: &'a ServedAt,
-    tried: &'a [Tried],
+    tried: &'a [FrontTry],
 }
 
 impl<'a> Observed<'a> {
@@ -352,7 +352,7 @@ impl<'a> Observed<'a> {
 
     /// The same, seeing these tries at the nodes' fronts.
     #[must_use]
-    pub const fn trying(self, tried: &'a [Tried]) -> Self {
+    pub const fn trying(self, tried: &'a [FrontTry]) -> Self {
         Self { tried, ..self }
     }
 
@@ -591,7 +591,7 @@ impl Sees for Observed<'_> {
     fn asking(&self) -> &[Heard] {
         self.asking
     }
-    fn tried(&self) -> &[Tried] {
+    fn tried(&self) -> &[FrontTry] {
         self.tried
     }
     fn app_of(&self, bundle: &str) -> Option<&App> {
@@ -672,7 +672,7 @@ pub struct Snapshot {
     actors: Vec<String>,
     heard: HeardLog,
     asking: Vec<Heard>,
-    tried: Vec<Tried>,
+    tried: Vec<FrontTry>,
     apps: Vec<(String, App)>,
     served: Vec<(String, String)>,
     /// Each actor it can name whose change files the bucket holds some of.
@@ -841,7 +841,7 @@ impl Sees for Snapshot {
     fn asking(&self) -> &[Heard] {
         &self.asking
     }
-    fn tried(&self) -> &[Tried] {
+    fn tried(&self) -> &[FrontTry] {
         &self.tried
     }
     fn app_of(&self, bundle: &str) -> Option<&App> {

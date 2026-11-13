@@ -49,7 +49,7 @@ use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformReply, Platfo
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_sim::Event;
 
-use super::invariant::{Broken, Heard, Invariant, LogUnread, Observed, Sees, Snapshot, SpecId, Tried};
+use super::invariant::{Broken, Heard, Invariant, LogUnread, Observed, Sees, Snapshot, SpecId, FrontTry};
 
 #[derive(Debug, Default)]
 pub struct ActsInItsTenant {
@@ -317,7 +317,7 @@ impl ActsSoFar {
 
     /// (a), each ask a try's shell sent since the last look, as soon as it is sent, and each that waited for its try's
     /// credential's pair to be resolved: a tenant's caller's try asks nothing of another tenant.
-    fn each_ask(&mut self, heard: &[Heard], asking: &[Heard], tried: &[Tried]) -> Result<(), String> {
+    fn each_ask(&mut self, heard: &[Heard], asking: &[Heard], tried: &[FrontTry]) -> Result<(), String> {
         let mut now: Vec<AskWaiting> = std::mem::take(&mut self.asks_waiting);
         let new = heard.get(self.asks_read..).unwrap_or_default().iter().chain(asking);
         for one in new {
@@ -393,7 +393,7 @@ impl ActsSoFar {
     }
 
     /// One try that has ended, by its place among the tries, or set aside if its credential's pair is not resolved yet.
-    fn judge(&mut self, (at, one): (usize, &Tried), asking: &[Heard]) -> Result<(), String> {
+    fn judge(&mut self, (at, one): (usize, &FrontTry), asking: &[Heard]) -> Result<(), String> {
         let Some(shown) = shown_in(&one.request) else {
             self.counts.anonymous = self.counts.anonymous.saturating_add(1);
             return Ok(());
@@ -448,7 +448,7 @@ impl ActsSoFar {
     }
 
     /// (c), for a try of the platform's: a binding done names a pair no other tenant's binding done named.
-    fn binding(&mut self, one: &Tried) -> Result<(), String> {
+    fn binding(&mut self, one: &FrontTry) -> Result<(), String> {
         let Some(tenant) = one
             .request
             .path

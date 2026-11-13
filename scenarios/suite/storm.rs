@@ -290,7 +290,7 @@ pub struct Judge {
     /// take once a transition is over (`settle`), as a held status wait hears it.
     moves: Vec<(u64, temper_api::StatusMoved)>,
     /// Each try at a node's front, as its caller sees it (front.rs).
-    pub tried: Vec<invariant::Tried>,
+    pub tried: Vec<invariant::FrontTry>,
 }
 
 impl Judge {

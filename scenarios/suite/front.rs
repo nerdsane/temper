@@ -34,7 +34,7 @@ use temper_kernel::status::{ActorReport, AppServed, KernelCommit, NodeReport};
 use temper_sim::{ASK_HEAR_ITS_END_MS, ASK_WITHIN_MS, Event, Failure, NodeVault, Schedule, Sim};
 
 use super::apps;
-use super::invariant::{Heard, Tried};
+use super::invariant::{Heard, FrontTry};
 use super::storm::Judge;
 use crate::client::{self, Ask, Asks, To, Tries, Turn, Way};
 
@@ -352,7 +352,7 @@ impl Front {
         &mut self,
         calling: &mut Calling,
         world: &temper_sim::World<'_>,
-        tried: &mut Vec<Tried>,
+        tried: &mut Vec<FrontTry>,
     ) -> (bool, Option<Option<ApiAnswer>>) {
         let mut context = Context::from_waker(Waker::noop());
         let mut moved = false;
@@ -415,7 +415,7 @@ impl Front {
             };
             let request = (calling.request)(world.elapsed_ms());
             calling.tried = Some(tried.len());
-            tried.push(Tried {
+            tried.push(FrontTry {
                 caller: calling.id,
                 try_of: self.tries_begun,
                 node,
