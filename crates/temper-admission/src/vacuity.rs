@@ -135,14 +135,14 @@ pub fn seeds_of(
     // A set that passed but did not reach a kind of fault it must runs seeds past it, one at a time, until its runs
     // reach every kind, each of which must pass too (Sesh, decision 202).
     let (set, most) = (SEEDS_AT_ADMISSION.value().0, SEEDS_PAST_THE_SET.value().0);
-    let missed = match answer.refusal(&hash, any_call, has_modules) {
-        Some(SeedStepError::FaultNotReached { kind, .. }) if passed => Some(kind),
+    let missed = match answer.refusal(&hash, set, any_call, has_modules) {
+        Some(SeedStepError::FaultNotReached { missed, .. }) if passed => Some(missed),
         _ => None,
     };
     let mut ran = set;
     while missed.is_some()
         && ran < set.saturating_add(most)
-        && let Some(SeedStepError::FaultNotReached { .. }) = answer.refusal(&hash, any_call, has_modules)
+        && let Some(SeedStepError::FaultNotReached { .. }) = answer.refusal(&hash, ran, any_call, has_modules)
     {
         ran = ran.saturating_add(1);
         let (more, its) = answer_of(&tools.seeds, &["--seed".to_string(), ran.to_string()], &input)?;
@@ -152,7 +152,7 @@ pub fn seeds_of(
         answer.add(more);
         passed &= its;
     }
-    if let Some(why) = answer.refusal(&hash, any_call, has_modules) {
+    if let Some(why) = answer.refusal(&hash, ran, any_call, has_modules) {
         return Err(why);
     }
     if !passed {
@@ -163,11 +163,12 @@ pub fn seeds_of(
         .into_iter()
         .map(|line| format!("seeds: {line}"))
         .collect();
-    if let Some(kind) = missed {
+    if let Some(missed) = missed {
         let first = set.saturating_add(1);
-        lines.push(format!(
-            "seeds: seeds {first} to {ran} ran past the set, since by seed {set} its runs reached no {kind}"
-        ));
+        let past = if ran == first { format!("seed {ran}") } else { format!("seeds {first} to {ran}") };
+        let kinds: Vec<&str> = missed.iter().map(|(kind, _)| *kind).collect();
+        let kinds = kinds.join(" nor ");
+        lines.push(format!("seeds: {past} ran past the set, since by seed {set} its runs reached no {kinds}"));
     }
     lines.extend(
         FAULTS_NOT_RUN

@@ -192,24 +192,20 @@ impl SeedAnswer {
         }
     }
 
-    /// Why this answer refuses the bundle with this hash, or `None` if it admits it: it must be of this bundle and of
-    /// every seed of the set, in order, and of any seeds past it in turn (decision 202), with each passing, and its runs
-    /// must have reached each kind of fault listed, and
-    /// for an app that makes an outside call, an outside call failing too; and for an app with modules, a module call run,
-    /// asked before the faults.
-    pub fn refusal(&self, bundle: &str, calls_out: bool, has_modules: bool) -> Option<SeedStepError> {
+    /// Why this answer refuses the bundle with this hash, or `None` if it admits it, when admission asked for seeds 1 to
+    /// `ran`: the set's, and any past it (decision 202). It must be of this bundle and of exactly those seeds, in turn,
+    /// with each passing, and its runs must have reached each kind of fault listed, and for an app that makes an outside
+    /// call, an outside call failing too; and for an app with modules, a module call run, asked before the faults.
+    pub fn refusal(&self, bundle: &str, ran: u64, calls_out: bool, has_modules: bool) -> Option<SeedStepError> {
         if self.bundle != bundle {
             return Some(SeedStepError::OtherBundle {
                 answered: self.bundle.clone(),
             });
         }
         let seeds: Vec<u64> = self.runs.iter().map(|run| run.seed).collect();
-        let set = seed_set();
-        let ran = u64::try_from(seeds.len()).unwrap_or(u64::MAX);
-        let least = SEEDS_AT_ADMISSION.value().0;
-        let in_turn = seeds == (1..=ran).collect::<Vec<u64>>();
-        if !in_turn || ran < least || ran > least.saturating_add(SEEDS_PAST_THE_SET.value().0) {
-            return Some(SeedStepError::OtherSeeds { ran: seeds, set });
+        let (asked, least): (Vec<u64>, u64) = ((1..=ran).collect(), SEEDS_AT_ADMISSION.value().0);
+        if seeds != asked || ran < least || ran > least.saturating_add(SEEDS_PAST_THE_SET.value().0) {
+            return Some(SeedStepError::OtherSeeds { ran: seeds, asked });
         }
         if let Some(run) = self.runs.iter().find(|run| run.failed.is_some()) {
             let (transition, why) = run.failed.clone().unwrap_or_default();
@@ -226,16 +222,13 @@ impl SeedAnswer {
             return Some(SeedStepError::NoModuleCall);
         }
         let calling_out = FAULTS_TO_REACH_CALLING_OUT.iter().filter(|_| calls_out);
-        for &(fault, kind) in FAULTS_TO_REACH.iter().chain(calling_out) {
-            let reached = self
-                .landed
-                .iter()
-                .any(|(name, times)| name.as_str() == kind && *times > 0);
-            if !reached {
-                return Some(SeedStepError::FaultNotReached { kind, fault });
-            }
-        }
-        None
+        let missed: Vec<(&'static str, &'static str)> = FAULTS_TO_REACH
+            .iter()
+            .chain(calling_out)
+            .filter(|&&(_, kind)| !self.landed.iter().any(|(name, times)| name.as_str() == kind && *times > 0))
+            .map(|&(fault, kind)| (kind, fault))
+            .collect();
+        (!missed.is_empty()).then_some(SeedStepError::FaultNotReached { missed, ran })
     }
 }
 
