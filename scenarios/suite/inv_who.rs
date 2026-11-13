@@ -90,7 +90,7 @@ pub struct MovesRecordTheirCaller {
 #[derive(Debug, Default)]
 struct WhoSoFar {
     /// Each node's log of each actor, as a look last read it: each row as the node holds it, and the commit it reads as.
-    logs: BTreeMap<(u64, String), Vec<(temper_kernel::Row, CommitRecord)>>,
+    logs: BTreeMap<(u64, String), Vec<((Vec<u8>, Vec<u8>), CommitRecord)>>,
     /// Each follow-on key a commit read so far stored, with the actor whose log holds that commit and its principal.
     sent: BTreeMap<CommitKey, Vec<(String, Principal)>>,
     /// Each follow-on whose cause no log read so far held, by its node, actor and position.
@@ -846,11 +846,11 @@ fn is_an_apps_record(actor: &str) -> bool {
 
 /// Whether these two actors are of one app.
 fn same_app(one: &str, other: &str) -> bool {
-    let app = |actor: &str| match mint_running(actor) {
+    let its_app = |actor: &str| match mint_running(actor) {
         Ok(RunningScope::Actor(handle)) => Some(handle.app().app_key_prefix()),
         Ok(RunningScope::PlatformLog(_)) | Err(_) => None,
     };
-    app(one).is_some() && app(one) == app(other)
+    its_app(one).is_some() && its_app(one) == its_app(other)
 }
 
 /// The tenant this actor, or this platform log, is held under, by the bits of its id.

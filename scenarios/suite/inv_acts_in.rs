@@ -68,7 +68,7 @@ struct ActsSoFar {
     /// Each pair bound in a tenant's log, with each tenant, by its id's bits, whose log holds a binding of it.
     bindings: BTreeMap<(String, String), BTreeSet<u128>>,
     /// Each node's platform log, as a look last read it: its rows, each as the node holds it.
-    platform_logs: BTreeMap<(u64, String), Vec<temper_kernel::Row>>,
+    platform_logs: BTreeMap<(u64, String), Vec<(Vec<u8>, Vec<u8>)>>,
     /// Each node's platform log a look could not read since, with why.
     platform_unread: BTreeMap<(u64, String), String>,
     /// How many of the client's finished asks have been read.
