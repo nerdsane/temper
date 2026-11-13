@@ -1,7 +1,8 @@
 //! One typed status per app, and what a cluster says of itself (S-CLUSTER-07): what a node reports of what it holds, and
 //! what an app's state comes to from every node's word. A status is no log line and no free text. Each word of it is one
 //! of these types, and [`KernelCommit`] has no way to say it does not know. None of it is a fact of any log, so reading
-//! it adds no move and wakes no actor. What a node reports dies with it, and each node's own is the only word on it.
+//! it adds no move. A read of an app none of whose actors its node holds asks its control actor what that actor's node
+//! has adopted, which loads that actor. What a node reports dies with it, and each node's own is the only word on it.
 //!
 //! An app's state goes by the latest start of each of its actors, whichever node ran it, since a node keeps the word of
 //! a start it ran for as long as it lives, and that actor may have moved on.
@@ -149,7 +150,8 @@ pub struct AppReading {
     /// The latest position of its control log that every node holding any of its actors serves under, which is what a
     /// deploy's caller waits for (S-EVOLVE-03, decision 191 (o)): none while one of them serves none of its bundles,
     /// or while no node serves it at all. A node that holds none of its actors decides nothing for it, so it doesn't
-    /// count.
+    /// count. With none holding any, what the node holding its control actor has adopted, if the read asked it
+    /// (decision 198 (d)): never a position no node has adopted.
     pub adopted_through: Option<u64>,
     /// The earliest timer any node knows of among its actors. An actor no node holds has none to say.
     pub next_due_ms: Option<u64>,
@@ -240,10 +242,9 @@ pub fn holds_any_of(node: &NodeReport, actors: &str) -> bool {
     node.actors.iter().any(held)
 }
 
-/// What every node's word comes to for the app each of whose actors' names starts with `actors`, with what its control
-/// actor's pointer names, if that was asked (S-CLUSTER-07): with no node holding any of its actors, that is what the
-/// next to load one of them reads (S-EVOLVE-03).
-pub fn reading_of<'a>(actors: &str, nodes: &'a [NodeReport], pointer: Option<u64>) -> AppReading {
+/// What every node's word comes to for the app each of whose actors' names starts with `actors`, with what the node
+/// holding its control actor has adopted of its pointer, if that was asked (S-CLUSTER-07).
+pub fn reading_of<'a>(actors: &str, nodes: &'a [NodeReport], adopted: Option<&'a Serving>) -> AppReading {
     let latest = latest_of(actors, nodes);
     let failed_actors = latest
         .iter()
@@ -269,16 +270,21 @@ pub fn reading_of<'a>(actors: &str, nodes: &'a [NodeReport], pointer: Option<u64
         .iter()
         .filter_map(served_by)
         .max_by_key(|serving| serving.control_position);
-    let bundle = latest_served.map(|serving| serving.bundle.clone());
-    // Each node that holds any of its actors, by what it serves the app under; with none holding any, what the next to
-    // load one of them reads: what its control actor's pointer names, or else whatever the latest any node serves.
+    // Each node that holds any of its actors, by what it serves the app under. With none holding any, what the node
+    // holding its control actor has adopted, if that was asked, both its bundle and its position, and none at position
+    // zero, where nothing is deployed; or else whatever the latest any node serves.
     let held_under: Vec<Option<u64>> = nodes
         .iter()
         .filter(holds_any)
         .map(|node| served_by(node).map(|serving| serving.control_position))
         .collect();
+    let named = match adopted {
+        Some(adopted) if held_under.is_empty() => Some(adopted).filter(|one| one.control_position > 0),
+        Some(_) | None => latest_served,
+    };
+    let bundle = named.map(|serving| serving.bundle.clone());
     let adopted_through = if held_under.is_empty() {
-        pointer.or_else(|| latest_served.map(|serving| serving.control_position))
+        named.map(|serving| serving.control_position)
     } else {
         let positions: Option<Vec<u64>> = held_under.into_iter().collect();
         positions.and_then(|positions| positions.into_iter().min())

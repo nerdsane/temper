@@ -5,6 +5,7 @@ use temper_ir::scope::{AppId, TenantId};
 use temper_ir::sorted::SortedMap;
 use temper_ir::values::{Name, Value};
 use temper_kernel::caller::platform_read;
+use temper_kernel::commit::Serving;
 use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest};
 use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformRefusal, PlatformReply, app_in, field, tenant_in};
 use temper_kernel::status::{
@@ -68,7 +69,7 @@ impl StatusHeard {
     }
 
     #[must_use]
-    pub fn look(&self, looked: u64, moved: &dyn Fn(&NodeHeard<'_>) -> bool) -> Option<u64> {
+    pub fn still_holds(&self, looked: u64, moved: &dyn Fn(&NodeHeard<'_>) -> bool) -> Option<u64> {
         let missed = self.heard > looked.saturating_add(1);
         let latest_moves = self.heard > looked && self.latest.as_ref().is_some_and(|one| moved(&one.as_heard()));
         (!missed && !latest_moves).then_some(self.heard)
@@ -149,7 +150,7 @@ impl Waiting {
 pub struct Pointing {
     reading: Box<Reading>,
     nodes: Vec<NodeReport>,
-    pointers: Vec<(String, u64)>,
+    pointers: Vec<(String, Serving)>,
     left: Vec<String>,
 }
 
@@ -296,15 +297,23 @@ pub fn heard(at: StatusAt, reply: Option<&[u8]>) -> Turn {
 }
 
 fn heard_pointer(mut pointing: Box<Pointing>, reply: Option<ControlReply>) -> Turn {
-    if let (Some(actors), Some(ControlReply::Pointer { position, .. })) = (pointing.left.pop(), reply) {
-        pointing.pointers.push((actors, position));
+    let asked = pointing.left.pop();
+    match (asked, reply) {
+        (Some(actors), Some(ControlReply::Pointer { bundle, position })) => {
+            pointing.pointers.push((actors, Serving { bundle, control_position: position }));
+        }
+        _ if pointing.reading.asked.app.is_some() => return done(unavailable()),
+        _ => {}
     }
     next_pointer(pointing)
 }
 
 fn next_pointer(pointing: Box<Pointing>) -> Turn {
-    let (Some(actors), Ok(body)) = (pointing.left.last(), ControlRequest::Pointer.to_bytes()) else {
+    let Some(actors) = pointing.left.last() else {
         return answered(&pointing.reading, &pointing.nodes, &pointing.pointers);
+    };
+    let Ok(body) = ControlRequest::Adopted.to_bytes() else {
+        return done(unavailable());
     };
     let control = format!("{actors}{CONTROL_ACTOR}");
     status_ask(&control, body, StatusAt::Pointers(pointing))
@@ -357,10 +366,10 @@ fn app_fields(app: &ListedApp, reading: &AppReading) -> Vec<(&'static str, Strin
 fn fields_of_status(
     reading: &Reading,
     nodes: &[NodeReport],
-    pointers: &[(String, u64)],
+    pointers: &[(String, Serving)],
 ) -> Result<Vec<(&'static str, String)>, ApiAnswer> {
     let named = |app: &ListedApp| pointers.iter().find(|(actors, _)| *actors == app.actors);
-    let pointer_of = |app: &ListedApp| named(app).map(|(_, at)| *at);
+    let pointer_of = |app: &ListedApp| named(app).map(|(_, adopted)| adopted);
     let read = |app: &ListedApp| app_fields(app, &reading_of(&app.actors, nodes, pointer_of(app)));
     if let Some(wanted) = reading.asked.app {
         return match reading.apps.iter().find(|app| app.app == wanted) {
@@ -416,7 +425,7 @@ pub fn reported(reading: &Reading, nodes: &[NodeReport]) -> Turn {
     }))
 }
 
-fn answered(reading: &Reading, nodes: &[NodeReport], pointers: &[(String, u64)]) -> Turn {
+fn answered(reading: &Reading, nodes: &[NodeReport], pointers: &[(String, Serving)]) -> Turn {
     let mut fields = match fields_of_status(reading, nodes, pointers) {
         Ok(fields) => fields,
         Err(refused) => return done(refused),

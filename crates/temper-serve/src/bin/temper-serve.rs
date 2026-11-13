@@ -427,7 +427,7 @@ impl StatusHearing {
         let mut heard = self.held();
         let mut looked = heard.count();
         loop {
-            let Some(now_looked) = heard.look(looked, moved) else {
+            let Some(now_looked) = heard.still_holds(looked, moved) else {
                 return;
             };
             looked = now_looked;

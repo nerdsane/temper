@@ -697,7 +697,7 @@ impl Future for Carrying {
 }
 
 /// A status wait a shell holds (`?after=`), as serve's holds one: until what its node has heard since the wait last
-/// looked may have moved what it reads, by production's rule (`temper_api::StatusHeard::look`), or the longest a wait
+/// looked may have moved what it reads, by production's rule (`temper_api::StatusHeard::still_holds`), or the longest a wait
 /// is held passes on the node's own clock (`STATUS_WAIT_HELD`), or the run, asked for a transition, takes none, as the
 /// one client's wait ends then (`client::wait`). If the node's life that kept its vault ends while it holds, its caller
 /// hears nothing, as serve's held thread dies with its process.
@@ -727,7 +727,7 @@ impl Future for HeldWait<'_> {
             return Poll::Pending;
         }
         let looked = match book.heard.get(&held.node) {
-            Some(heard) => heard.look(held.looked, held.moved),
+            Some(heard) => heard.still_holds(held.looked, held.moved),
             None => Some(held.looked),
         };
         let Some(looked) = looked else {
