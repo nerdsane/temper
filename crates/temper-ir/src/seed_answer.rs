@@ -12,7 +12,7 @@ use crate::encoding::{Canonical, from_ir_bytes, value_to_ir_bytes};
 use crate::errors::SeedStepError;
 use crate::hash::{Hash, bytes_of_hex, hex_of};
 use crate::kinds::App;
-use crate::limits::{DepthLeft, RECURSION, SEEDS_AT_ADMISSION};
+use crate::limits::{DepthLeft, RECURSION, SEEDS_AT_ADMISSION, SEEDS_PAST_THE_SET};
 use crate::values::{Name, Text};
 
 /// The fixed seeds every bundle runs on, each on the kernel's own simulator with its faults on: from one, as many as
@@ -187,8 +187,20 @@ impl SeedAnswer {
         Ok(answer)
     }
 
+    /// This answer with another run's after it: that run's seeds in turn, and its landings added to each kind's.
+    pub fn add(&mut self, more: SeedAnswer) {
+        self.runs.extend(more.runs);
+        for (kind, times) in more.landed {
+            match self.landed.iter_mut().find(|(known, _)| *known == kind) {
+                Some((_, sum)) => *sum = sum.saturating_add(times),
+                None => self.landed.push((kind, times)),
+            }
+        }
+    }
+
     /// Why this answer refuses the bundle with this hash, or `None` if it admits it: it must be of this bundle and of
-    /// every seed of the set, in order, with each passing, and its runs must have reached each kind of fault listed, and
+    /// every seed of the set, in order, and of any seeds past it in turn (decision 202), with each passing, and its runs
+    /// must have reached each kind of fault listed, and
     /// for an app that makes an outside call, an outside call failing too; and for an app with modules, a module call run,
     /// asked before the faults.
     pub fn refusal(&self, bundle: &str, calls_out: bool, has_modules: bool) -> Option<SeedStepError> {
@@ -199,7 +211,9 @@ impl SeedAnswer {
         }
         let seeds: Vec<u64> = self.runs.iter().map(|run| run.seed).collect();
         let set = seed_set();
-        if seeds != set {
+        let ran = u64::try_from(seeds.len()).unwrap_or(u64::MAX);
+        let most = SEEDS_AT_ADMISSION.value().0.saturating_add(SEEDS_PAST_THE_SET.value().0);
+        if ran < SEEDS_AT_ADMISSION.value().0 || ran > most || seeds != (1..=ran).collect::<Vec<u64>>() {
             return Some(SeedStepError::OtherSeeds { ran: seeds, set });
         }
         if let Some(run) = self.runs.iter().find(|run| run.failed.is_some()) {
