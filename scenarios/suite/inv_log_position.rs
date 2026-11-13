@@ -31,12 +31,13 @@
 //!
 //! A request's move is the one the client sent of that actor under the commit's key, with the commit's action and
 //! principal, unwrapped from every form a node's shell asks it in (plain, `Conditional`, `GrantedMove`, and either
-//! under `AskedOfASet`); if several asks carry that key with other moves, the commit holds if it is the step's for one
-//! of them. A fire's move is the one its arming commit stored for it, as the machine's `fire_of` builds it: the commit
-//! at `caused_by`, which must be among the rows before it, arms the timer the fire names (`fired`), and the fire runs
-//! that timer's declared action on the record of the move that armed it, with the input that arming gave it, as the
-//! principal that arming commit holds, under the key `fire_key` gives that arming. The record of the move that armed it
-//! is the record of the request it was, or of the fire it was, found again the same way.
+//! under `AskedOfASet`, by the storm's own `storm::move_of`); if several asks carry that key with other moves, the
+//! commit holds if it is the step's for one of them. A fire's move is the one its arming commit stored for it, as the
+//! machine's `fire_of` builds it: the commit at `caused_by`, which must be among the rows before it, arms the timer the
+//! fire names (`fired`), and the fire runs that timer's declared action on the record of the move that armed it, with
+//! the input that arming gave it, as the principal that arming commit holds, under the key `fire_key` gives that
+//! arming. The record of the move that armed it is the record of the request it was, or of the fire it was, found again
+//! the same way.
 //!
 //! The rows a move is checked on are folded here, each row's written records stored as it holds them
 //! (`ActorRecords::with_stored`), the fold the three scenarios made: so a defect in the kernel's own fold
@@ -67,9 +68,9 @@
 //! - **The kernel's own commits** (conversions, give-ups, claims, bookkeeping): no app's step makes them. They fold.
 //! - **A refusal the kernel decides outside the step**, or whose reply names no position, and one at a position no look
 //!   of a node showed by the run's end.
-//! - **The moves of each app's control actor and each tenant's platform log**: the control and platform machines
-//!   decide those, not an app's step, so none is run again. Their rows are held in place and at their positions as any
-//!   log's are.
+//! - **The moves of each app's control actor and each tenant's platform log**: the control and platform machines decide
+//!   those, not an app's step, so none is run again. Their rows are held in place and at their positions as any log's
+//!   are.
 //! - **Rows across a change of holder**: a node that does not hold an actor at some look, or whose disk a fault
 //!   changed, is not held to the rows it showed before, since a restore may leave out a tail no one was answered for
 //!   (S-COMMIT-03): rows that are not those it walked are walked again from the first. Two looks with one node holding
@@ -96,10 +97,8 @@ use temper_ir::kinds::action::Action;
 use temper_ir::kinds::principal::Cause;
 use temper_ir::values::{OpaqueId, Time, Value};
 use temper_kernel::Row;
-use temper_kernel::claims::GrantedMove;
 use temper_kernel::commit::{
-    AskedOfASet, CommitKey, CommitRecord, Conditional, MoveReply, MoveRequest, RefusedFor, WrittenRecord, fire_key,
-    move_of,
+    CommitKey, CommitRecord, MoveReply, MoveRequest, RefusedFor, WrittenRecord, fire_key, move_of,
 };
 use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::scope::{RunningScope, mint_running};
@@ -432,7 +431,7 @@ impl Walks {
         let heard = seen.heard();
         let finished = heard.get(self.heard_read..).unwrap_or_default();
         for one in finished.iter().chain(seen.asking()) {
-            let Some(request) = move_in(&one.body) else {
+            let Some(request) = super::storm::move_of(&one.body) else {
                 continue;
             };
             let under = self.sent.entry((one.actor.clone(), request.key.clone())).or_default();
@@ -448,7 +447,8 @@ impl Walks {
     fn hear(&mut self, seen: &dyn Sees) {
         let heard = seen.heard();
         for one in heard.get(self.answers_read..).unwrap_or_default() {
-            let (Some(Event::Answered { reply, .. }), Some(request)) = (&one.ended, move_in(&one.body)) else {
+            let (Some(Event::Answered { reply, .. }), Some(request)) = (&one.ended, super::storm::move_of(&one.body))
+            else {
                 continue;
             };
             let Ok((MoveReply::Refused { reason }, at)) = MoveReply::reflecting(reply) else {
@@ -609,23 +609,6 @@ impl Walks {
             }
         }
     }
-}
-
-/// The move a body the client sent asks, in every form a node's shell asks one: as it is, under a condition, with its
-/// claims granted, or any of these asked of its record's set.
-fn move_in(body: &[u8]) -> Option<MoveRequest> {
-    if let Ok(asked) = MoveRequest::from_bytes(body) {
-        return Some(asked);
-    }
-    if let Ok(asked) = Conditional::from_bytes(body) {
-        return Some(asked.request);
-    }
-    if let Ok(asked) = GrantedMove::from_bytes(body) {
-        return Some(asked.request);
-    }
-    AskedOfASet::from_bytes(body)
-        .ok()
-        .and_then(|asked| move_in(&asked.asked))
 }
 
 /// What this move comes to at this commit's position: its move built by production's `move_of` at the commit's time,
