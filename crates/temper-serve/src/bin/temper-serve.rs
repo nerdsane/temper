@@ -17,7 +17,8 @@
 use core::future::Future;
 use core::sync::atomic::{AtomicU64, Ordering};
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use temper_api::http::{Framing, frame, framed};
 use temper_api::shell::{self, AskEnded, ShellsNode};
@@ -404,12 +405,18 @@ fn hear_grants(node: &Node<Hosted<PlatformMachine>>, grants: NodeGrants) -> impl
 /// it while nothing does.
 #[derive(Default)]
 struct StatusHearing {
-    heard: temper_io::shared::Watched<StatusHeard>,
+    heard: Mutex<StatusHeard>,
+    moved: Condvar,
 }
 
 impl StatusHearing {
+    fn held(&self) -> MutexGuard<'_, StatusHeard> {
+        self.heard.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn tell(&self, moved: StatusMoved) {
-        self.heard.change(|heard| heard.tell(moved));
+        self.held().tell(moved);
+        self.moved.notify_all();
     }
 
     /// Holds until something heard from now on may have moved this wait, or until the longest a wait is held.
@@ -417,12 +424,23 @@ impl StatusHearing {
         let Milliseconds(longest) = STATUS_WAIT_HELD.value();
         let now_ms = Node::<Hosted<PlatformMachine>>::now_ms;
         let until = now_ms().saturating_add(longest);
-        let mut looked = None;
-        self.heard.wait_while(|heard| {
-            let since = *looked.get_or_insert_with(|| heard.count());
-            looked = Some(heard.still_holds(since, moved)?);
-            Some(until.saturating_sub(now_ms())).filter(|left| *left > 0)
-        });
+        let mut heard = self.held();
+        let mut looked = heard.count();
+        loop {
+            let Some(now_looked) = heard.still_holds(looked, moved) else {
+                return;
+            };
+            looked = now_looked;
+            let left = until.saturating_sub(now_ms());
+            if left == 0 {
+                return;
+            }
+            heard = self
+                .moved
+                .wait_timeout(heard, Duration::from_millis(left))
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
     }
 }
 
@@ -443,7 +461,7 @@ impl Scoped for ActorEnded {
 }
 
 /// How the latest start of each actor here ended, each under its own scope.
-type StartsHere = Arc<temper_io::shared::Shared<ScopedMap<ActorEnded>>>;
+type StartsHere = Arc<Mutex<ScopedMap<ActorEnded>>>;
 
 /// The scope of an app's actor, by the name the runtime holds it under, if it is an app's.
 fn actor_of(actor: &str) -> Option<ScopeHandle<ActorScope>> {
@@ -477,7 +495,7 @@ struct Shell {
     requests: AtomicU64,
     /// What this life of the node keeps of what the cluster's log and its claimed tenants' logs answered (`NodeClaims`):
     /// this process's, so it goes when the process does.
-    claims: temper_io::shared::Shared<NodeClaims>,
+    claims: Mutex<NodeClaims>,
 }
 
 impl Shell {
@@ -656,16 +674,15 @@ impl ShellsNode for Shell {
             .collect();
         // Each actor this node has a place for, by how its latest start here ended, each read by its own scope. One the
         // runtime has no place for any more isn't listed, since nothing here walks every scope (docs/NOT-WIRED.md).
-        let actors: Vec<ActorReport> = self.starts.with(|starts| {
-            placed
-                .into_iter()
-                .map(|one| {
-                    let ended =
-                        actor_of(&one.actor).and_then(|actor| starts.get(&actor).map(|ActorEnded(ended)| *ended));
-                    actor_report(one, ended)
-                })
-                .collect()
-        });
+        let starts = self.starts.lock().unwrap_or_else(PoisonError::into_inner);
+        let actors: Vec<ActorReport> = placed
+            .into_iter()
+            .map(|one| {
+                let ended = actor_of(&one.actor).and_then(|actor| starts.get(&actor).map(|ActorEnded(ended)| *ended));
+                actor_report(one, ended)
+            })
+            .collect();
+        drop(starts);
         let board = self.node.board_rows();
         Some(vec![node_report(self.node_number, commit, actors, (apps, &board))])
     }
@@ -679,16 +696,14 @@ impl ShellsNode for Shell {
     /// A lock some other thread's panic poisoned keeps nothing: the ask is asked again. The clock is read once the lock
     /// is held, so a wait for the lock can't age the window's check.
     fn kept(&self, actor: &str, body: &[u8]) -> Option<Vec<u8>> {
-        self.claims
-            .with_unbroken(|claims| {
-                let mono_ms = temper_host::mono_ms();
-                claims.reply_to(actor, body, |heard_ms| heard_within_the_window(heard_ms, mono_ms))
-            })
-            .flatten()
+        let claims = self.claims.lock().ok()?;
+        let mono_ms = temper_host::mono_ms();
+        claims.reply_to(actor, body, |heard_ms| heard_within_the_window(heard_ms, mono_ms))
     }
     fn heard_reply(&self, actor: &str, body: &[u8], reply: &[u8]) {
-        self.claims
-            .with_unbroken(|claims| claims.heard(actor, body, reply, temper_host::mono_ms()));
+        if let Ok(mut claims) = self.claims.lock() {
+            claims.heard(actor, body, reply, temper_host::mono_ms());
+        }
     }
 }
 
@@ -928,7 +943,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         api.find_others_in(Box::new(AdmissionStores(stores.clone())));
     }
     // How each start here ends and each unload, for a status (S-CLUSTER-07): told from the node's first start on.
-    let starts: StartsHere = Arc::new(temper_io::shared::Shared::new(ScopedMap::new()));
+    let starts: StartsHere = Arc::new(Mutex::new(ScopedMap::new()));
     let status = Arc::new(StatusHearing::default());
     let (heard_starts, told) = (starts.clone(), status.clone());
     let hear = move |heard: StartHeard| {
@@ -951,7 +966,8 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
             StartHeard::Unloaded { .. } => None,
         };
         if let (Some(scope), Some(ended)) = (actor_of(&actor), ended) {
-            heard_starts.with(|starts| starts.insert(&scope, ActorEnded(ended)));
+            let mut starts = heard_starts.lock().unwrap_or_else(PoisonError::into_inner);
+            starts.insert(&scope, ActorEnded(ended));
         }
         told.tell(StatusMoved::Start(actor));
     };
@@ -995,7 +1011,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         node_number,
         boot,
         requests: AtomicU64::new(0),
-        claims: temper_io::shared::Shared::default(),
+        claims: Mutex::new(NodeClaims::default()),
     };
     // What the program below reads of the node and of each app's following, its own handles on the same, so the shell
     // goes to the listener now.
