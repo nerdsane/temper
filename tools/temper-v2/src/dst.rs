@@ -70,7 +70,8 @@ impl DstLine {
     pub fn judged_on(&self, invariant: &str) -> u64 {
         let range = self.first..self.first.saturating_add(self.seeds);
         let on = self.judged.get(invariant).into_iter().flatten();
-        on.filter(|seed| range.contains(*seed) && !failed_on(self, **seed)).count() as u64
+        let judged = on.filter(|seed| range.contains(*seed) && !failed_on(self, **seed)).count();
+        u64::try_from(judged).unwrap_or(u64::MAX)
     }
 
     pub fn repeated_enough(&self, twice_first: Option<u64>) -> bool {
@@ -151,7 +152,7 @@ fn judged_text(judged: &BTreeMap<String, Vec<u64>>) -> String {
 /// What `judged_text` wrote, read back; a part that does not read is left out.
 fn judged_of(text: &str) -> BTreeMap<String, Vec<u64>> {
     let parts = text.split(';').filter_map(|part| part.split_once(':'));
-    let read = |seeds: &str| seeds.split(',').filter_map(|seed| seed.parse().ok()).collect();
+    let read = |seeds: &str| -> Vec<u64> { seeds.split(',').filter_map(|seed| seed.parse().ok()).collect() };
     parts
         .filter(|(invariant, _)| !invariant.is_empty())
         .map(|(invariant, seeds)| (invariant.to_string(), read(seeds)))
@@ -161,7 +162,7 @@ fn judged_of(text: &str) -> BTreeMap<String, Vec<u64>> {
 /// What a seed said on stderr of the events each invariant that covers a SPEC ID judged (`JUDGED`).
 fn judged_said(stderr: &str) -> Vec<(String, u64)> {
     let said = stderr.lines().filter_map(|line| line.strip_prefix(JUDGED));
-    let read = |rest: &str| {
+    let read = |rest: &str| -> Option<(String, u64)> {
         let (invariant, count) = rest.trim().split_once(' ')?;
         Some((invariant.to_string(), count.parse().ok()?))
     };
