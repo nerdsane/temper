@@ -68,7 +68,7 @@ struct ActsSoFar {
     /// Each pair bound in a tenant's log, with each tenant, by its id's bits, whose log holds a binding of it.
     bindings: BTreeMap<(String, String), BTreeSet<u128>>,
     /// Each node's platform log, as a look last read it: its rows, each as the node holds it.
-    platform_logs: BTreeMap<(u64, String), Vec<(Vec<u8>, Vec<u8>)>>,
+    platform_logs: BTreeMap<(u64, String), ActsRows>,
     /// Each node's platform log a look could not read since, with why.
     platform_unread: BTreeMap<(u64, String), String>,
     /// How many of the client's finished asks have been read.
@@ -92,6 +92,9 @@ struct ActsSoFar {
     counts: ActsCounts,
 }
 
+/// One node's platform log as a look last read it: its rows, each as the node holds it.
+type ActsRows = Vec<(Vec<u8>, Vec<u8>)>;
+
 /// An ask sent, by its id, the try that asked it, its actor and its body, waiting for its try's pair to be known.
 type AskWaiting = (u64, u64, String, Vec<u8>);
 
@@ -99,7 +102,7 @@ type AskWaiting = (u64, u64, String, Vec<u8>);
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Whose {
     /// A tenant's, by its platform log's name.
-    Tenant(String),
+    TenantsLog(String),
     /// The platform issuer's.
     Platform,
 }
@@ -217,7 +220,7 @@ impl ActsSoFar {
     fn whose_is(&self, issuer: &str, audience: &str) -> Option<Whose> {
         let pair = (issuer.to_owned(), audience.to_owned());
         if let Some(log) = self.claims.get(&pair) {
-            return Some(Whose::Tenant(log.clone()));
+            return Some(Whose::TenantsLog(log.clone()));
         }
         if let Some(whose) = self.whose.get(&pair) {
             return Some(whose.clone());
@@ -343,7 +346,7 @@ impl ActsSoFar {
             // (a'): its own pair's binding is read only where the claim of it names.
             if let Some(read_in) = binding_read((&actor, &body), (&shown.issuer, &shown.audience)) {
                 let claimed = match &whose {
-                    Whose::Tenant(log) => Some(log.as_str()),
+                    Whose::TenantsLog(log) => Some(log.as_str()),
                     Whose::Platform => None,
                 };
                 if claimed != Some(read_in.as_str()) {
@@ -362,7 +365,7 @@ impl ActsSoFar {
                     ));
                 }
             }
-            let Whose::Tenant(log) = whose else { continue };
+            let Whose::TenantsLog(log) = whose else { continue };
             self.counts.asks = self.counts.asks.saturating_add(1);
             let tenant = tenant_of(&log);
             if actor != CLUSTER_LOG && (tenant.is_none() || tenant_of(&actor) != tenant) {
@@ -410,7 +413,7 @@ impl ActsSoFar {
                 self.counts.platform = self.counts.platform.saturating_add(1);
                 return self.binding(one).map_err(said);
             }
-            Whose::Tenant(log) => log,
+            Whose::TenantsLog(log) => log,
         };
         self.counts.tenants = self.counts.tenants.saturating_add(1);
         let tenant = tenant_of(&log);
@@ -528,7 +531,7 @@ fn resolved(heard: &Heard) -> Option<((String, String), Whose)> {
         return Some((pair, Whose::Platform));
     }
     match at(field::LOG)? {
-        Value::Text(log) => Some((pair, Whose::Tenant(log.as_str().to_owned()))),
+        Value::Text(log) => Some((pair, Whose::TenantsLog(log.as_str().to_owned()))),
         _ => None,
     }
 }

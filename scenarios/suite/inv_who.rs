@@ -90,7 +90,7 @@ pub struct MovesRecordTheirCaller {
 #[derive(Debug, Default)]
 struct WhoSoFar {
     /// Each node's log of each actor, as a look last read it: each row as the node holds it, and the commit it reads as.
-    logs: BTreeMap<(u64, String), Vec<((Vec<u8>, Vec<u8>), CommitRecord)>>,
+    logs: BTreeMap<(u64, String), WhoRows>,
     /// Each follow-on key a commit read so far stored, with the actor whose log holds that commit and its principal.
     sent: BTreeMap<CommitKey, Vec<(String, Principal)>>,
     /// Each follow-on whose cause no log read so far held, by its node, actor and position.
@@ -127,6 +127,9 @@ struct WhoSoFar {
     counts: WhoCounts,
 }
 
+/// One node's log of one actor as a look last read it: each row as the node holds it, and the commit it reads as.
+type WhoRows = Vec<((Vec<u8>, Vec<u8>), CommitRecord)>;
+
 /// What a try's shell asked to verify its caller, as far as its finished asks show: who it verified, and whether it has
 /// asked anything else since, after which no ask of the platform logs is its caller's verifying (a route may then ask the
 /// standing of another person, as a grant by subject does).
@@ -153,7 +156,7 @@ enum HeldTo {
     /// To whom its own try's shell verified.
     Own,
     /// To an answer its try's node kept within decision 200's window.
-    Kept,
+    FromWhatItKept,
     /// Neither could be seen: no credential, or nothing of its try's.
     Unseen,
 }
@@ -413,7 +416,7 @@ impl WhoSoFar {
             .map_err(|what| format!("is a request under {key}, {what}"))?;
         if held == HeldTo::Own {
             self.counts.verified = self.counts.verified.saturating_add(1);
-        } else if held == HeldTo::Kept {
+        } else if held == HeldTo::FromWhatItKept {
             self.counts.kept = self.counts.kept.saturating_add(1);
         } else if is_an_apps_record(actor) {
             self.counts.unverified = self.counts.unverified.saturating_add(1);
@@ -539,7 +542,7 @@ impl WhoSoFar {
                         user.as_str()
                     )
                 })?;
-            held = HeldTo::Kept;
+            held = HeldTo::FromWhatItKept;
         }
         Ok(held)
     }
@@ -646,7 +649,7 @@ impl WhoSoFar {
                 .map_err(|what| said(format!("one {what}")))?;
             match held {
                 HeldTo::Own => self.counts.asks = self.counts.asks.saturating_add(1),
-                HeldTo::Kept => self.counts.asks_kept = self.counts.asks_kept.saturating_add(1),
+                HeldTo::FromWhatItKept => self.counts.asks_kept = self.counts.asks_kept.saturating_add(1),
                 HeldTo::Unseen => self.counts.asks_unverified = self.counts.asks_unverified.saturating_add(1),
             }
         }
