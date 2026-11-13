@@ -1373,7 +1373,7 @@ fn reach_of_tables(app: &App, tables: &[Name], over: &[&Expr]) -> Reach {
     if let (1, Some(bound), false) = (binders, named, stray)
         && lookups.iter().all(|(table, key)| {
             let own = matches!(key, Expr::Bound(name) if name == bound);
-            if *table == root { own } else { !own && from(*key, bound) }
+            if *table == root { own } else { !own && from(key, bound) }
         })
     {
         Reach::OneActor
