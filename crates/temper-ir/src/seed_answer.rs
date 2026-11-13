@@ -77,7 +77,8 @@ impl SeedAnswer {
     pub fn lines(&self) -> Vec<String> {
         let mut lines = Vec::from([format!("seeds bundle {}", self.bundle)]);
         for run in &self.runs {
-            let (seed, trace, commits, calls, takeovers) = (run.seed, &run.trace, run.commits, run.module_calls, run.takeovers);
+            let (seed, trace, commits) = (run.seed, &run.trace, run.commits);
+            let (calls, takeovers) = (run.module_calls, run.takeovers);
             let ran = format!("trace {trace} commits {commits} module calls {calls} takeovers {takeovers}");
             lines.push(match &run.failed {
                 None => format!("seed {seed} passed {ran}"),
