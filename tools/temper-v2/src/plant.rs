@@ -21,6 +21,9 @@ use crate::{
 const NOT_A_PLANT: [&str; 6] = ["checks/", "tools/", "plants/", "promises/", ".claude/", "AGENTS.md"];
 const SCENARIO_ITSELF: [&str; 2] = ["scenarios/", "crates/temper-scenarios/"];
 const HEADER_KEYS: [&str; 5] = ["check:", "why:", "invariant:", "by:", "line:"];
+/// The verdict of a plant that names no line and no invariant when its check exits 1: red, but nothing shows the plant's
+/// bug is what failed it, so it is never caught and no row counts it.
+pub const UNCONFIRMED: &str = "red-reason-unconfirmed";
 
 pub fn slots() -> usize {
     thread::available_parallelism().map_or(1, |n| (n.get() / 4).max(1))
@@ -435,12 +438,12 @@ pub fn judged_cases() -> (usize, Vec<String>) {
                    x trace h FAILED: transition 3: one_holder_at_a_position (S-LOG-01) broke: two";
     let cases: [Case<'_>; 12] = [
         (
-            "an assertion, for a plant that names no invariant",
+            "an assertion, for a plant that names no invariant and no line",
             storm,
             None,
             1,
             failed,
-            "caught",
+            UNCONFIRMED,
         ),
         (
             "its invariant broke",
