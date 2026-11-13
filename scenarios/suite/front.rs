@@ -214,9 +214,8 @@ impl Front {
     }
 
     /// Each ask whose end no one heard in the time a node promises it, or, where the run was asked for a transition and
-    /// took none (`moved` false), every ask going on, ended unheard, as the one client's own wait for an end ends
-    /// (`client::ask_to`): it looks before each transition it would wait on, so an ask whose time ran out while it was
-    /// being sent waits on no transition more.
+    /// took none (`moved` false), every ask going on, ended unheard: it looks before each transition it would wait on,
+    /// so an ask whose time ran out while it was being sent waits on no transition more.
     fn unheard(&self, judge: &mut Judge, now_ms: u64, moved: bool) {
         let mut book = self.book.borrow_mut();
         let unheard: Vec<u64> = book
@@ -639,8 +638,7 @@ impl Future for Awaiting {
     }
 }
 
-/// A shell's wait, until the run's clock reaches `until_ms`, or the run, asked for a transition, takes none, as the
-/// one client's wait ends then (`client::wait`).
+/// A shell's wait, until the run's clock reaches `until_ms`, or the run, asked for a transition, takes none.
 struct Until {
     book: Rc<RefCell<Book>>,
     until_ms: u64,
@@ -697,9 +695,9 @@ impl Future for Carrying {
 
 /// A status wait a shell holds (`?after=`), as serve's holds one: until what its node has heard since the wait last
 /// looked may have moved what it reads, by production's rule (`temper_api::StatusHeard::still_holds`), or the longest a wait
-/// is held passes on the node's own clock (`STATUS_WAIT_HELD`), or the run, asked for a transition, takes none, as the
-/// one client's wait ends then (`client::wait`). If the node's life that kept its vault ends while it holds, its caller
-/// hears nothing, as serve's held thread dies with its process.
+/// is held passes on the node's own clock (`STATUS_WAIT_HELD`), or the run, asked for a transition, takes none. If the
+/// node's life that kept its vault ends while it holds, its caller hears nothing, as serve's held thread dies with its
+/// process.
 struct HeldWait<'a> {
     book: Rc<RefCell<Book>>,
     node: u64,
