@@ -96,7 +96,7 @@ echo "exit ${PIPESTATUS[0]}"
 hash=$(sed -n 's/^admission: admitted \([0-9a-f]*\):.*/\1/p' "$base/out/admission")
 [ -n "$hash" ] || { kill -9 "$pid"; exit 1; }
 echo "\$ the verdict's module lines and review"
-grep -E '^(module|review-answer|step-not-run) |^bound seed checks' "$store/$hash"/*.verdict
+grep -E '^(module|review-answer|step-not-run) |^bound seeds: seed ' "$store/$hash"/*.verdict
 
 serving=(--app "$prefix" "$hash" "$store/$hash")
 echo "\$ kill -9 $pid"; kill -9 "$pid"; wait "$pid" 2>/dev/null

@@ -1,12 +1,12 @@
 // A teller, written for scenarios/suite (S-WORK-07, S-DOOR-12): real Quint through the one loader and real admission.
-// Its first move, a tell, asks four plain outside effects, CallOutside, one of each of four destinations that declare
-// what S-DOOR-12 lets a destination declare: `queried` honours keys and has a status query, `once` is at most once and
-// has a status query too, which at most once beats, `bare` does not honour keys, so its effects may repeat, and `brief`
-// honours keys that its target keeps for ten seconds, which bounds its resends, and declares a deadline of one second,
-// so a resend past those ten seconds can't hide inside a long deadline. Each tell is a record of its own, so its
-// four effects go one at a time in its log's order, and its again asks one more of the same record, which waits behind
-// them. How an effect ends is the move it feeds. The storm installs it through the front, and scripts what each
-// destination's target answers in its one outside world.
+// Its first move, a tell, asks five plain outside effects, CallOutside, of four destinations that declare what S-DOOR-12
+// lets a destination declare: `brief` honours keys that its target keeps for ten seconds, which bounds its resends, and
+// declares a deadline of one second; `queried` honours keys and has a status query; `once` is at most once and has a
+// status query too, which at most once beats; `bare` does not honour keys, so its effects may repeat; and `brief` again.
+// Each tell is a record of its own, so its five effects go one at a time in its log's order: the first `brief`'s resends
+// run at once, and the last waits behind the others longer than its target keeps keys, so it is first sent late. Its
+// again asks one more of the same record, which waits behind them. How an effect ends is the move it feeds. The storm
+// installs it through the front, and scripts what each destination's target answers in its one outside world.
 module tell_record {
   import temper.* from "./temper"
 
@@ -33,8 +33,9 @@ module tell_record {
 
   pure def tell_guard(i: TellIn, c: Ctx): bool = true
   pure def tell_apply(i: TellIn, c: Ctx): Move[Row, Do, Msg, Ask] = {
-    next: { phase: Asked, path: i.path, asked: 4 },
+    next: { phase: Asked, path: i.path, asked: 5 },
     follow: [
+      CallOutside({ destination: "brief", request: { method: "POST", path: i.path, body: "tell" }, paths: tell_paths }),
       CallOutside({ destination: "queried", request: { method: "POST", path: i.path, body: "tell" }, paths: tell_paths }),
       CallOutside({ destination: "once", request: { method: "POST", path: i.path, body: "tell" }, paths: tell_paths }),
       CallOutside({ destination: "bare", request: { method: "POST", path: i.path, body: "tell" }, paths: tell_paths }),
