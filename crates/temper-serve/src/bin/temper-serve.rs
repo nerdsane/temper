@@ -687,7 +687,8 @@ impl ShellsNode for Shell {
             .flatten()
     }
     fn heard_reply(&self, actor: &str, body: &[u8], reply: &[u8]) {
-        self.claims.with_unbroken(|claims| claims.heard(actor, body, reply, temper_host::mono_ms()));
+        self.claims
+            .with_unbroken(|claims| claims.heard(actor, body, reply, temper_host::mono_ms()));
     }
 }
 
