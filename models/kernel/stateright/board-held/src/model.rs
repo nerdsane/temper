@@ -8,7 +8,7 @@
 //! the newest area that holds a snapshot). Each late write carries the life that wrote it, and each actor the newest life
 //! whose first snapshot of it is stored, so the window holds across any number of lives (plant-round-2's B-1).
 //!
-//! This is `../board` with plant-round-2's findings B-1 and B-2 in, as C-11's default puts anything new beside the old.
+//! This is `board` with plant-round-2's findings B-1 and B-2 in, as C-11's default puts anything new beside the old.
 
 use small::{Rule, Small};
 use stateright::{Model, Property};

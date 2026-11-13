@@ -49,4 +49,4 @@ cargo run --release --offline --locked -- check --size=reply-d1 --check=all --mo
 python3 -I plants.py                                                                                # the round's plants
 ```
 
-No check runs this model yet: its rows for `checks/models-on-host-beside/results.txt` wait for Sesh's words, on branch `work/models-held-c-ct-pins` (`run/LANDING.md`, rule 7).
+`checks/75` runs this model, at the sizes its results file pins.

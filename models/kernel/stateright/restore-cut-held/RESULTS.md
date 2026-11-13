@@ -1,6 +1,8 @@
 # Results of restore-cut-held
 
-Every run below ran on workspace-temper-v2-4 through `ws-run`, on 10 November 2026 from 08:33 to 08:35 UTC, at commit `5cba01bdb`. Since `caa872968`, only `README.md` and this file have changed in this model. Each run had an address-space cap (`ulimit -v 12000000`) on a machine other work was sharing, so the seconds are only a guide. Every search ran to its end; none stopped. No check runs this model yet. Its rows for `checks/models-of-the-rest/results.txt` would pin each word and state count of `default` and `erasure` and the races, as `../restore-cut`'s do, and that file is a check's own, so they wait for Sesh's words on branch `work/models-held-d-pins` (`run/LANDING.md` rule 7).
+> The first `restore-cut`, which this copy began beside, was retired on 13 November (decision 204 (b)): this copy holds all it held. Where this file names `restore-cut` or `../restore-cut`, it means that copy as it stood at main `12d937200`.
+
+Every run below ran on workspace-temper-v2-4 through `ws-run`, on 10 November 2026 from 08:33 to 08:35 UTC, at commit `5cba01bdb`. Since `caa872968`, only `README.md` and this file have changed in this model. Each run had an address-space cap (`ulimit -v 12000000`) on a machine other work was sharing, so the seconds are only a guide. Every search ran to its end; none stopped. When these ran no check ran this model; `checks/79-models-of-the-rest` has run it since. Its rows for `checks/models-of-the-rest/results.txt` would pin each word and state count of `default` and `erasure` and the races, as `../restore-cut`'s do, and that file is a check's own, so they wait for Sesh's words on branch `work/models-held-d-pins` (`run/LANDING.md` rule 7).
 
 ## With no plant, at `../restore-cut`'s sizes
 
