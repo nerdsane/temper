@@ -104,7 +104,7 @@ The platform makes tenants, and each binds the issuers it accepts. A caller sign
 
 | Capability | State | Evidence |
 |---|---|---|
-| Runs production code | Works, with differences | `47-sim-runs-production`. Read, not run: unlike a node, the simulator lists the bucket on every request, draws nonces and vault values from the seed, and asks for grants before every door ask. No suite file runs the listener or HTTP parsing |
+| Runs production code | Works, with differences | `47-sim-runs-production`. Read, not run: unlike a node, the simulator draws nonces and vault values from the seed, and asks for grants before every door ask. No suite file runs the listener or HTTP parsing |
 | One seed gives one trace | In part | `60-dst` ran each first seed and red seed twice, and no trace differed. Red (heavy): `47-determinism`, the linter that keeps outside values out |
 | The storm's invariants | Not shown | Section 6 |
 | The older scenarios | Retired | At main, 325 of the 450 had a red seed. docs/DST-CLAIMS.md replaces them |
@@ -115,12 +115,14 @@ The platform makes tenants, and each binds the issuers it accepts. A caller sign
 
 | Capability | State | Evidence |
 |---|---|---|
-| Stateright models, searched in full at fixed sizes | Works | `73`, `75`, `76` (ran `28dd061cb`, 12 November), `79`. Read, not run: some pinned sizes miss what a model claims, and some checks run copies with known holes |
+| Stateright models, searched in full at fixed sizes | Works | `73`, `75`, `76` (ran `28dd061cb`, 12 November), `79`. Read, not run: some sizes the checks pin miss what a model claims (docs/MODELS.md) |
 | A Verus proof of the protocol's safety core, for any size | In part | `74`, `77`, `78` (ran `46ecfd584`, 9 November), over a hand-written model, not the Rust. Not the barrier, message order (M-2) or liveness |
-| Verus in the core crates | In part | `49-core-proofs` (heavy): 2,551 verified, 0 errors; it fails on a missing TRUSTED-BASE row. About 36 of about 1,100 kernel functions are in Verus (a scan), and the commit path isn't proved. No planted bug has yet made a core proof fail |
+| Verus in the core crates | In part | `49-core-proofs` (heavy): 2,551 verified, 0 errors; it fails on a missing TRUSTED-BASE row. 36 of about 1,070 kernel functions are in Verus (a count, docs/MODELS.md), and the commit path isn't proved. No planted bug has yet made a core proof fail |
 | Lean | In part | `49-lean-checker`: the checker's rules. `49-lean-explorer` (ran `29edc7402`, 12 November): the safety search only. `49-lean-translation` (heavy, ran `23179cd67`, 9 November): 4 rule forms, not tied to the Rust question builder |
 | The program checked against the protocol | In part | `72-trace-check-against-the-model`: the simulator's host steps only; its QA half replays two hand-written logs. Red (`028beb1fd`): `71-trace-check-canaries`. Since the retirement, nothing shows that each of the trace check's guards can fail |
 | Liveness over whole runs | Not built | Read, not run: checked only where nothing is left to do. App liveness proofs assume the kernel's own (timers fire, follow-ons and outside calls end), and no check holds that over runs |
+
+docs/MODELS.md says what each model and proof states, checks and leaves out, and which are needed and not built.
 
 ## 11. UniKon
 
