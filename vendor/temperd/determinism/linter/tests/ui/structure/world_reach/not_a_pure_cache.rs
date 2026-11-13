@@ -146,3 +146,45 @@ pub fn by_seed(seed: u64) -> u64 {
     //~^ ERROR: reaches `std::sync::once_lock::OnceLock::get_or_init`
     //~| ERROR: reaches `std::sync::once_lock::OnceLock`
 }
+
+/// Input, through a trait's method named as the initialiser: `Default::default` is core's, and the impl it lands on
+/// reads the program's arguments.
+pub struct Arguments(Vec<String>);
+
+impl Default for Arguments {
+    fn default() -> Self {
+        Self(std::env::args().collect())
+    }
+}
+
+pub fn input_by_a_trait_method() -> &'static Arguments {
+    static HELD: OnceLock<Arguments> = OnceLock::new();
+    //~^ ERROR: reaches `std::sync::once_lock::OnceLock`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock::new`
+    HELD.get_or_init(Arguments::default)
+    //~^ ERROR: reaches `std::sync::once_lock::OnceLock::get_or_init`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock`
+}
+
+/// Input, through an outside trait's impl for an outside type whose trait names a local type: `String::from(Seed)`
+/// lands on `impl From<Seed> for String`, which reads the program's arguments.
+pub struct Seed;
+
+impl From<Seed> for String {
+    fn from(_: Seed) -> Self {
+        std::env::args().collect()
+    }
+}
+
+pub fn input_by_an_outside_impl() -> &'static String {
+    static HELD: OnceLock<String> = OnceLock::new();
+    //~^ ERROR: reaches `std::sync::once_lock::OnceLock`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock::new`
+    HELD.get_or_init(|| String::from(Seed))
+    //~^ ERROR: reaches `std::sync::once_lock::OnceLock::get_or_init`
+    //~| ERROR: reaches `std::sync::once_lock::OnceLock`
+}
