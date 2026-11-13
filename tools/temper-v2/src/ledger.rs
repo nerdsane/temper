@@ -1322,9 +1322,21 @@ fn answer_cases() -> Result<(usize, Vec<String>)> {
     let needed = cases.history.seeds_needed;
     cases.history.seeds_needed = 3;
     for (what, judged, counts) in [
-        ("a suite invariant judged on 1 of 3 seeds needed", " judged=it_judges:2", false),
-        ("a suite invariant judged on 1 of 3 seeds needed, named thrice", " judged=it_judges:2,2,2", false),
-        ("a suite invariant judged on 3 of 3 seeds needed", " judged=it_judges:1,2,3", true),
+        (
+            "a suite invariant judged on 1 of 3 seeds needed",
+            " judged=it_judges:2",
+            false,
+        ),
+        (
+            "a suite invariant judged on 1 of 3 seeds needed, named thrice",
+            " judged=it_judges:2,2,2",
+            false,
+        ),
+        (
+            "a suite invariant judged on 3 of 3 seeds needed",
+            " judged=it_judges:1,2,3",
+            true,
+        ),
     ] {
         cases.back_to(&base)?;
         let ran = cases.commit(&[(UNREAD, "judged of three\n")])?;
