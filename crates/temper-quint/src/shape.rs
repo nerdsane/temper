@@ -173,7 +173,7 @@ fn check_rule_form(program: &Program<'_>, index: usize, definition: &OperatorDef
     let text = program.module(index).map_or("", |module| module.text);
     let is_rule = definition.body.as_ref().is_some_and(|body| {
         matches!(&body.kind, ExprKind::Call { operator, .. }
-            if matches!(operator.last().text, "rule" | "rule_proved" | "leads_to" | "leads_to_by" | "policy_rule"))
+            if matches!(operator.last().text, "rule" | "rule_proved" | "leads_to" | "leads_to_by" | "each_leads_to" | "each_leads_to_by" | "policy_rule"))
     });
     if is_rule {
         Ok(())

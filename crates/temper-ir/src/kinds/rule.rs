@@ -1,4 +1,4 @@
-//! Rule: single-record, cross-record, liveness or step, each with its sentence and with any helper
+//! Rule: single-record, cross-record, liveness, a record's liveness or step, each with its sentence and with any helper
 //! facts, proof steps or leads-to outline an agent adds (S-IR-04).
 //!
 //! Default until Sesh answers: a step rule is a pure value over one actor's records before and after one
@@ -38,6 +38,9 @@ pub enum RuleForm {
     CrossRecord { holds: Expr },
     /// The library's leads-to form: from any state where `when` holds, `leads_to` eventually does.
     Liveness { when: Expr, leads_to: Expr },
+    /// The library's leads-to over each record of one type, each read as `Expr::This`: from any state where `when`
+    /// holds of a record, `leads_to` eventually holds of that record. It reads that one record alone, so one actor.
+    RecordLiveness { record: Name, when: Expr, leads_to: Expr },
     /// A pure value over one actor's records before and after one move, `record` naming a type of its
     /// entity group.
     Step { record: Name, holds: Expr },
