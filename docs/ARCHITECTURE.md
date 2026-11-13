@@ -29,13 +29,13 @@ Everything that decides anything is a pure step: `(state, input) -> (state, effe
 | App source | A program outside the node, which no node links: it resolves a ref to one immutable id and the bundle's bytes, and claims their hash, which the bundle route recomputes (decision 190). Its first source is a git directory on disk, read by the git binary | `temper-source` |
 | Module compiler | Compiles a module for the engine a node runs it on, a program in a workspace of its own, so no feature in the root workspace can bring a compiler into serving | `tools/module-compile` |
 
-Core crates: `temper-ir`, `temper-step`, `temper-check`, `temper-kernel`, `temper-quint`, `temper-quint-parser`. They are no_std with alloc and declare no features. Beyond each other, a core crate may use only the outside no_std crates on its `uses` line in `checks/crates.txt`. So they can be built for a target with no operating system, and proved with Verus except for what those crates do.
+Core crates: `temper-ir`, `temper-step`, `temper-check`, `temper-kernel`, `temper-quint`, `temper-quint-parser`. They are no_std with alloc and declare no features. Beyond each other, a core crate may use only the outside no_std crates on its `uses` line in `checks/crates.txt`. So they can be built for a target with no operating system, and so Verus can read them. Much of them is not proved yet: `checks/49-core-proofs` prints what is not, and `docs/TRUSTED-BASE.md` lists what a proof trusts.
 
 ## The seam
 
 The actor machine sees only this, in two parts. The transaction: run one request or one due timer in one transaction, with `now`, `epoch`, get, put, delete, list, send, set timer and cancel timer. A refused request returns Ok and writes nothing of its own; a refused message returns Ok and commits a record holding its key (S-COMMIT-02, S-WORK-05). Err means the machine could not run, and nothing commits. Writes and timers take effect together, only on Ok. A reply leaves only once they are durable and the holder still owns the actor, and a reply the runtime blocks reaches its caller as a typed unknown. Sends leave after that same check and may be lost, so a message's durable copy is in the commit that holds it, and what is pending is what folding the log gives. The node part: lease state and revocation; a start hook that can store the first snapshot, recheck ownership and read the app's pointer from the control actor's holder; membership and placement; drain, and unload or pin; the record of a give-up; the barrier's signal; a lost-ownership signal; and a way for a node-local task to ask an actor it holds through the transaction, which is how outside attempts and calling modules' runs journal and get their go-ahead.
 
-What the machine relies on from the host, each with a conformance scenario:
+What the machine relies on from the host, each with a conformance scenario but the last:
 
 - One handler at a time per node. After a takeover an old handler may still run, but its replies and unconfirmed sends never leave; a copy of a confirmed message, or one attempt already journaled, that passed the check may still leave. Its late writes can be restored in two ways: if the next owner dies before its first snapshot, and, with no failure at all, if a file lands after the claim but before the new owner's listing. The machine must cope with both.
 - Writes and timers are all-or-nothing.
@@ -43,9 +43,9 @@ What the machine relies on from the host, each with a conformance scenario:
 - A timer is delivered at least once while set, even on an unloaded actor, and a give-up is recorded.
 - A lost node's actors with pending work, idle ones included, are taken over with nothing else asking.
 - For one app, a way to tell that every node has adopted a change or can no longer reply for that app's actors.
-- The node transport keeps SPEC's mutual TLS, timeouts, caps and versioned protocol (S-CLUSTER-01).
+- The node transport keeps SPEC's mutual TLS, timeouts, caps and versioned protocol (S-CLUSTER-01). No scenario or check holds this yet: the simulator replaces the transport, so it needs a check on a running cluster of nodes, which is not built yet (`scenarios/host/conformance/KNOWN-FAILING.md`, "Not run").
 
-The scenarios also cover the node part. They count in the ledger by their newest answer on main, until what they read changes, and a known-failing one carries its state until it passes (S-LOG-06).
+The scenarios also cover the node part, but for what that same "Not run" list names: hearing each commit an actor confirms, a point-in-time read, membership and pin. They count in the ledger by their newest answer on main, until what they read changes, and a known-failing one carries its state until it passes (S-LOG-06).
 
 ## Rules that the checks enforce
 
