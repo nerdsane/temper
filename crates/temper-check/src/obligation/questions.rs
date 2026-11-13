@@ -1347,8 +1347,8 @@ fn reach_of_tables(app: &App, tables: &[Name], over: &[&Expr]) -> Reach {
         return Reach::OneActor;
     };
     let root = app.group_root(first);
-    // A childless root's records are each one actor's, but a rule bound once over its keys may still reach another
-    // through a field that holds its id, which counting keys does not see (DST findings 206), so it stays across.
+    // A childless root's rules stay across actors, as before DST findings 205 and 206: with every lookup now keyed by
+    // the bound id they could be one actor's, which is not yet decided.
     let has_children = app
         .records
         .iter()
@@ -1359,12 +1359,34 @@ fn reach_of_tables(app: &App, tables: &[Name], over: &[&Expr]) -> Reach {
     // One actor holds one record of the root and its group's children of it, so a rule is one actor's when it ranges
     // over the root's keys by one binder and reads no table's keys otherwise: a count, a sum, or a binder over a child's
     // keys alone, reads every actor's records (DST findings 205).
-    let mut counts = (0_u64, 0_u64);
+    // And every lookup of a table is keyed by that one bound id, or a child's id made from it: a key read from a field
+    // may hold another actor's record's id (DST findings 206).
+    let mut counts = (0_u64, 0_u64, None);
     over.iter().for_each(|expr| count_binders_over(root, expr, &mut counts));
-    match counts {
-        (1, 1) => Reach::OneActor,
-        _ => Reach::AcrossActorsUncovered,
+    if let (1, 1, Some(bound)) = counts
+        && over.iter().all(|expr| keyed_by(expr, bound))
+    {
+        Reach::OneActor
+    } else {
+        Reach::AcrossActorsUncovered
     }
+}
+
+/// Whether every lookup of a table here is keyed by this bound id, or by a child's id made from it.
+fn keyed_by(expr: &Expr, bound: &Name) -> bool {
+    let own = |key: &Expr| matches!(key, Expr::Bound(name) if name == bound);
+    let mut pending = alloc::vec![expr];
+    while let Some(current) = pending.pop() {
+        if let Expr::Binary(BinaryOp::Get, table, key) = current
+            && let Expr::Table(_) | Expr::NextTable(_) = table.as_ref()
+            && !own(key)
+            && !matches!(key.as_ref(), Expr::Binary(BinaryOp::ChildId, parent, _) if own(parent))
+        {
+            return false;
+        }
+        pending.extend(current.parts());
+    }
+    true
 }
 
 fn tables_read(expr: &Expr, tables: &mut Vec<Name>) {
@@ -1379,14 +1401,15 @@ fn tables_read(expr: &Expr, tables: &mut Vec<Name>) {
     }
 }
 
-/// How many binders range over the root's keys, and how many times any table's keys are read, the binders' own
-/// included: a count or a sum reads them too.
-fn count_binders_over(root: &Name, expr: &Expr, (binders, keys_read): &mut (u64, u64)) {
+/// How many binders range over the root's keys, and the name the last binds, and how many times any table's keys are
+/// read, the binders' own included: a count or a sum reads them too.
+fn count_binders_over<'e>(root: &Name, expr: &'e Expr, (binders, keys_read, named): &mut (u64, u64, Option<&'e Name>)) {
     let mut pending = alloc::vec![expr];
     while let Some(current) = pending.pop() {
         if let Expr::Bind {
             op: BindOp::ForAll | BindOp::Exists,
             over,
+            bound,
             ..
         } = current
             && let Expr::Unary(UnaryOp::Keys, table) = over.as_ref()
@@ -1394,6 +1417,7 @@ fn count_binders_over(root: &Name, expr: &Expr, (binders, keys_read): &mut (u64,
             && record == root
         {
             *binders = binders.saturating_add(1);
+            *named = Some(bound);
         }
         if let Expr::Unary(UnaryOp::Keys, table) = current
             && let Expr::Table(_) | Expr::NextTable(_) = table.as_ref()

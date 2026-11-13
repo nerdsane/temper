@@ -1080,14 +1080,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** `QueuedRow` and `finds_its_record` in `crates/temper-admission/src/explore_app.rs`.
 - **Fixed:** in the push that adds this entry. A queued row marks a make if missing by a flag of its own, `if_missing`, in place of `on_there`; one that finds its record there is no refused send and goes back by its applied path alone, none where it names none. The pending's key reads the same answer (`finds_its_record`), so it holds the records for such a row too. At cff733228 (this fix on 980f3e53c), the probe's two searches end `RanOutOfBudget` with no refused send, and `a_box_never_misses` is not found broken.
 
-## 206. A rule bound once over a group's root reads as one actor's though it reaches another root record through a field that holds its id
+## 206. A rule bound once over a group's root read as one actor's though it reached another root record through a field that held its id
 
-- **Scenario:** none yet; by reading. A rule such as `every o: Order.get(Order.get(o).other).total >= 0` binds Order once and reads Order's keys once, so `reach_of_tables` gives `OneActor`, though `Order.get(o).other` names another order, another actor.
+- **Scenario:** `checks/49-paths-nothing-else-runs` (`checks/paths-nothing-else-runs/paths.rs`), on the whole-form fixture's IR: Order bound once as o, with its total read through a lookup of Order keyed by a field of o's (`orders_through_a_field`), beside Order looked up by o itself and Item by a child's id made from o. Red at 680b0f744 on `work/unikon-features-206`: `reach_of` gave `OneActor`, and `verdict_of`, unproven, runtime-enforced.
 - **Found at:** main e93126f26, by the rule-11 review of 205's fix (run/reviews/work-unikon-features-liveness-dde92b19e.md), 12 November. The code is older.
-- **Found by:** (b) reading.
-- **Wrong:** S-VERIFY-03 and S-VERIFY-06, as in 205: unproven, such a rule would be runtime-enforced on one actor's tables, where the other order is not there to read.
-- **Where:** our code: `crates/temper-check/src/obligation/questions.rs`, `reach_of_tables`, which counts binders and keys read but not what a lookup's key comes from.
-- **Not fixed:** a rule is one actor's only where every lookup of the group's tables is keyed by the bound id or a child's id made from it; that is the fix, with a red first, and it is the lead's to schedule. Until then a childless root stays across actors, so this reaches no new rule (205's entry).
+- **Found by:** (b) reading; then shown by the check.
+- **Wrong:** S-VERIFY-03 and S-VERIFY-06, as in 205: a safety rule is runtime-enforced only where its reads stay inside one actor, and the runtime checks a cross-record rule on one actor's tables, where another order a field names is not there to read. `reach_of_tables` counted binders and keys read, but not what a lookup was keyed by.
+- **Where:** our code: `crates/temper-check/src/obligation/questions.rs`, `reach_of_tables`.
+- **Fixed:** in the push that adds this line. A rule over one group's tables is one actor's only where, beside 205's one binder and one read of keys, every lookup of a table is keyed by that binder's id or by a child's id made from it (`keyed_by`); a key read from a field, or any other, makes it across actors. A record's own liveness rule reads one record and no table, so it stays one actor's by its form. A childless root stays across actors, as before.
 
 ## 205. A count or a sum over a group's records, with no binder over its root, read as one actor's, so an unproven one would be held only to each actor's own records
 
