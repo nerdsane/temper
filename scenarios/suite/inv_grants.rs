@@ -47,8 +47,8 @@
 //! but for the one class below. At the end, a log no node holds while the bucket holds some of it, its actor's or its
 //! app's control log, is read as the bucket's files rebuilt it (`Snapshot::rebuilt`): by temperd's own harness reader
 //! (`restorable_rows`), the one the audit's look after the quiet phase reads, not production's restore path; a move
-//! judged so is counted. A read that fails on a lock a handler's panic poisoned breaks it at once. A control log no node
-//! holds and the bucket holds none of is empty, as an app's whose control actor never committed.
+//! judged so is counted. A read that fails on a lock a handler's panic poisoned breaks it at once. A control log no
+//! node holds and the bucket holds none of is empty, as an app's whose control actor never committed.
 //!
 //! It fails closed (the lead's ruling, 11 November): a move it takes up and can never judge breaks it. Each of these
 //! signals something wrong: a reply that doesn't read as a move's, an actor in no scope, an actor of no app the storm
