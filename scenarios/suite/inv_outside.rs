@@ -28,10 +28,12 @@
 //!   one attempt starts there, the outside world hears at most one, and a transient end there is the outcome failed.
 //! - "up to a stated bound that ends inside the dedup window ... and inside the time the destination declares its
 //!   target keeps keys": on the simulator's own clock, which no node's skew moves (`Sees::wall_ms`), never on a
-//!   commit's time, the outside world hears no attempt later after the first look that saw its asking commit than the
-//!   shorter of the two and the destination's deadline together: an attempt reaches its target within its deadline of
-//!   its start, or not at all. So a resend past the bound by less than the deadline is not seen; the teller's `brief`
-//!   declares one second.
+//!   commit's time, two ways. Each start a holder's log shows that it did not at the look before, when the same node held
+//!   the actor, began after that look, so if that look is already past the shorter of the two after the first look that
+//!   saw its asking commit, it breaks, whether or not its request is ever heard. And the outside world hears no attempt
+//!   later than that bound and the destination's deadline together after that first look: an attempt reaches its target
+//!   within its deadline of its start, or not at all. A start first shown on another node, or after a look that read no
+//!   log of the actor on its holder, is held only by the second.
 //! - "at most one effect per record is in flight ... a second effect waiting as a durable intent in log order": no
 //!   attempt of an effect starts while an effect its record asked before it has no outcome, each effect's record read
 //!   from its asking commit, the one record the move wrote of the type its action is declared on, and the record its
@@ -80,7 +82,8 @@
 //!   destination declares.
 //!
 //! A log a look can't read is kept and read again, never skipped (unread.rs), and every log still kept at the run's end
-//! breaks the invariant that kept it. A row that does not decode, or a bucket that does not rebuild at a step that needs
+//! breaks the invariant that kept it. At the run's end both read each asked actor's log as the bucket's files rebuild it
+//! too, so a log no look read is judged. A row that does not decode, or a bucket that does not rebuild at a step that needs
 //! it, breaks the run.
 //!
 //! Each names its SPEC promise on another hand's plant it catches by its name (run/unit-notes/suite-coverage.md), each
@@ -164,9 +167,22 @@ struct HeardSoFar {
     /// When, on the simulator's clock, which no node's skew moves, a look first saw each key's asking commit in some log
     /// or the bucket: no earlier than that commit, and as soon after it as a look could read a log that holds it.
     asked_seen: BTreeMap<String, u64>,
+    /// How many looks this invariant has taken, and for each actor whose log a look read on the node that holds it, that
+    /// node, the look and its time, and how many attempts of each effect that log showed started then.
+    looks: u64,
+    held: BTreeMap<String, Holder>,
     /// Requests whose key no log read so far shows, to be judged once one does.
     waiting: Vec<Waiting>,
     counts: Counts,
+}
+
+/// What a look read of one actor's log on the node that holds it.
+#[derive(Debug)]
+struct Holder {
+    node: u64,
+    look: u64,
+    wall: u64,
+    started: BTreeMap<String, u32>,
 }
 
 /// How much was judged, for the run's report.
@@ -177,6 +193,9 @@ struct Counts {
     queries: usize,
     outcomes: usize,
     rebuilds: usize,
+    /// Starts whose time a look could bound from below: each first shown by its holder's log at the look after one
+    /// where that same node held the actor and its log showed it not yet begun.
+    starts_timed: usize,
 }
 
 /// A request heard under a key no log read so far showed then, kept to be judged once one does: its key, and the request.
@@ -760,6 +779,62 @@ fn keep_effects(known: &mut BTreeMap<String, Effect>, folded: &Folded, clause: C
     Ok(())
 }
 
+/// Each start this holder's log shows that it did not at the look before, when the same node held the actor, held to
+/// the retry bound on the simulator's clock: such a start began after that earlier look, and its asking commit no later
+/// than the first look that saw it, so one that earlier look already puts past the bound is past it. A start first shown
+/// on another node, or after a look that read no log of the actor there, is judged by its attempt as heard alone.
+fn judge_starts(
+    so_far: &mut HeardSoFar,
+    (node, actor): (u64, &str),
+    folded: &Folded,
+    (look, now): (u64, u64),
+) -> Result<(), String> {
+    let started: BTreeMap<String, u32> = folded
+        .journaled
+        .iter()
+        .map(|(key, journaled)| (key.clone(), journaled.started))
+        .collect();
+    if let Some(before) = so_far.held.get(actor)
+        && before.node == node
+        && before.look.saturating_add(1) == look
+    {
+        for (key, started_now) in &started {
+            let was = before.started.get(key).copied().unwrap_or(0);
+            if *started_now <= was {
+                continue;
+            }
+            let (Some(effect), Some(asked_seen)) = (so_far.effects.get(key), so_far.asked_seen.get(key)) else {
+                continue;
+            };
+            let kept = effect
+                .destination
+                .keeps_keys_for
+                .map_or(DEDUP_WINDOW_MS, |kept| kept.0.min(DEDUP_WINDOW_MS));
+            let since = before.wall.saturating_sub(*asked_seen);
+            if since > kept {
+                return Err(format!(
+                    "{actor} on node {node}: effect {key} to {} begins attempt {started_now} no earlier than {since} ms, on \
+                     a clock with no skew, after a look first saw its asking commit: past the {kept} ms its target \
+                     keeps keys (or the dedup window)",
+                    effect.to
+                ));
+            }
+            let timed = usize::try_from(started_now.saturating_sub(was)).unwrap_or(usize::MAX);
+            so_far.counts.starts_timed = so_far.counts.starts_timed.saturating_add(timed);
+        }
+    }
+    so_far.held.insert(
+        actor.to_owned(),
+        Holder {
+            node,
+            look,
+            wall: now,
+            started,
+        },
+    );
+    Ok(())
+}
+
 /// Each effect these logs ask that no look saw asked before, as first seen now.
 fn first_seen(asked_seen: &mut BTreeMap<String, u64>, folded: &Folded, now: u64) {
     for (key, _) in &folded.effects {
@@ -824,10 +899,26 @@ impl Invariant for EffectsRunAfterTheCommit {
         let logs = served(seen, &self.unread).map_err(|what| broken(name, what))?;
         let mut so_far = self.heard.try_borrow_mut().map_err(|_| broken(name, in_use()))?;
         let now = seen.wall_ms();
+        so_far.looks = so_far.looks.saturating_add(1);
+        let look = so_far.looks;
+        // Which node holds each actor now, read only when a log of an actor asking effects was read.
+        let holders: BTreeSet<(u64, String)> = if logs.is_empty() {
+            BTreeSet::new()
+        } else {
+            seen.nodes()
+                .into_iter()
+                .flat_map(|node| seen.holding(node).into_iter().map(move |actor| (node, actor)))
+                .collect()
+        };
         for (log, app) in &logs {
             let folded = fold(log, app, Clause::Work07).map_err(|what| broken(name, what))?;
             keep_effects(&mut so_far.effects, &folded, Clause::Work07).map_err(|what| broken(name, what))?;
             first_seen(&mut so_far.asked_seen, &folded, now);
+            if let Some(node) = log.node
+                && holders.contains(&(node, log.actor.clone()))
+            {
+                judge_starts(&mut so_far, (node, &log.actor), &folded, (look, now)).map_err(|what| broken(name, what))?;
+            }
         }
         so_far.counts.effects = so_far.effects.len();
         let heard = seen.outside_heard();
@@ -944,6 +1035,20 @@ impl Invariant for EffectsRunAfterTheCommit {
                 .outcomes
                 .max(folded.journaled.values().filter(|one| one.outcome.is_some()).count());
         }
+        // Each actor a caller asked of whose app asks effects, as the bucket's files rebuild it at the end, held to the
+        // same rules: so a log no look read, and no heard request brought in from the bucket, is judged too.
+        for actor in seen.actors() {
+            let Some(app) = seen.app_served(actor).filter(|app| asks_effects(app)) else {
+                continue;
+            };
+            let rows = seen
+                .rebuilt(actor)
+                .map_err(|why| broken(name, format!("{actor}: the bucket's files do not rebuild at the end: {why}")))?
+                .unwrap_or_default();
+            let log = decode(None, actor, &rows).map_err(|what| broken(name, what))?;
+            let folded = fold(&log, app, Clause::Work07).map_err(|what| broken(name, what))?;
+            keep_effects(&mut so_far.effects, &folded, Clause::Work07).map_err(|what| broken(name, what))?;
+        }
         self.unread.none_left().map_err(|what| broken(name, what))
     }
     fn counted(&self) -> Option<String> {
@@ -956,11 +1061,12 @@ impl Invariant for EffectsRunAfterTheCommit {
             queries,
             outcomes,
             rebuilds,
+            starts_timed,
         } = so_far.counts;
         Some(format!(
-            "effects_run_after_the_commit judged {effects} effect(s), {outcomes} outcome(s) in one log at the end, and \
-             {attempts} attempt(s) and {queries} query(ies) the outside world heard, each against the bucket \
-             ({rebuilds} rebuild(s))"
+            "effects_run_after_the_commit judged {effects} effect(s), {outcomes} outcome(s) in one log at the end, \
+             {starts_timed} start(s) timed on its holder, and {attempts} attempt(s) and {queries} query(ies) the outside \
+             world heard, each against the bucket ({rebuilds} rebuild(s))"
         ))
     }
 }
