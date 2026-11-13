@@ -23,10 +23,10 @@
 //! arming are two ends of it. A message is decided in its receiver under the key its sender's commit stored for it at
 //! its step (`follow_on_keys`; a give-up's in its `GivesUp` claim fact), so its receiver is found by that key and never
 //! by a name worked out here, and the positions one log of a receiver decided a sender's messages at follow that
-//! sender's log order. A sender sends a receiver its next message only once the earlier one's outcome is in its log (S-WORK-05), so of its messages to one
-//! receiver, whose follow-ons name it by one value (a message, a make, or a key's give-up, which its commit's claim
-//! facts hold at the places after the step's follow-ons), one whose outcome its log journals has every earlier one's
-//! outcome journaled before it. A message not yet decided or ended is not judged:
+//! sender's log order. A sender sends a receiver its next message only once the earlier one's outcome is in its log
+//! (S-WORK-05), so of its messages to one receiver, whose follow-ons name it by one value (a message, a make, or a
+//! key's give-up, which its commit's claim facts hold at the places after the step's follow-ons), one whose outcome
+//! its log journals has every earlier one's outcome journaled before it. A message not yet decided or ended is not judged:
 //! delivery is at least once and takes its time. Between steps each keeps only the logs it could not read (`Unread`).
 //!
 //! `each_arming_ends_once` says how many ends of an arming it judged, for the seed's report (`judged`), each commit once
