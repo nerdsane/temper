@@ -70,6 +70,7 @@ bound seeds: landed SlowStore 1
 bound seeds: landed SlowNetwork 3
 bound seeds: seeds end
 bound seeds: a fault not run: nodes adopting a deploy at different moments: no seed's workload deploys a second version yet
+step-not-run a verdict for every rule: the search over sends, which runs beside the search of each rule, and this app has none
 sheet # Policy sheet of bundle 4b22e3e24a4a3e10292668f8fd4e60652bce4f32be32a37a92b6890cfff93add
 sheet Rendered from this bundle's IR by admission. Nothing here is written by hand.
 sheet Admission admitted this bundle.
@@ -143,7 +144,9 @@ sheet ## Rules, each by its sentence and with its verdict
 sheet None.
 sheet 
 sheet ## Steps not run
-sheet None.
+sheet | Steps not run |
+sheet | --- |
+sheet | a verdict for every rule: the search over sends, which runs beside the search of each rule, and this app has none |
 sheet 
 sheet ## Pinned tools
 sheet | Pinned tools |

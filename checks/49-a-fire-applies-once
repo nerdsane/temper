@@ -14,14 +14,17 @@
 # checks/75-models-on-host-beside runs the sizes that cancel and replace.
 #
 # The program, since a proof of the design says nothing of the code: SPEC has this defect planted in production
-# caught by a scenario naming this ID. a_delivery_fires_only_a_live_due_arming has the simulator's host deliver what
-# the seam lets it, and reads what survives in the log.
+# caught by a scenario naming this ID. That is the suite's storm (decision 204 (a) took the old scenario,
+# a_delivery_fires_only_a_live_due_arming, away), whose invariant fires_only_live_armings
+# (scenarios/suite/inv_status_timers.rs) holds, of every app's timers in every log a node serves, that a commit
+# ending an arming, a fire or a give-up, finds that arming live: not fired, cancelled or armed again since. It does
+# not judge a fire's due time, and no plant of this ID is filed against it yet.
 #
 # A fire sends nothing itself: its follow-on messages go from the fold by S-WORK-05's rule, and
 # checks/49-messages-between-actors holds that.
 #
-# Exit 1 means the proof or a model failed or the scenario found a broken promise. Anything else that stops this is
-# no finding, and exits 2.
+# Exit 1 means the proof or a model failed or that invariant found a broken promise on a seed. Anything else that
+# stops this is no finding, and exits 2.
 # covers = ["S-WORK-02"]
 # route = "proven"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
@@ -106,17 +109,22 @@ if [ "$code" -ne 0 ] || ! grep -q 'as required' <<<"$said"; then
 fi
 echo "the model's races: each holds with its rule and fails without it"
 
-# Only the scenario's own word counts: any other failure is a crash of this check.
-scenario=a_delivery_fires_only_a_live_due_arming
+# Only the invariant's own word counts: a seed whose failure names it is a broken promise. A seed that failed any
+# other way, another of the storm's invariants breaking first included, was not judged to its end by it, so this
+# says so and exits 2: it is no finding, and no pass either.
 cd "$root" || exit 2
+scenario=a_storm_holds_every_invariant
+invariant=fires_only_live_armings
 code=0
 said="$(cargo run -q --locked -p temper-v2 -- dst "$scenario" --seeds 16 2>&1)" || code=$?
 if [ "$code" -ne 0 ]; then
     tail -n 5 <<<"$said" | cut -c1-400
-    grep -qE "^$scenario seed [0-9]+ trace [0-9a-f-]+ FAILED: " <<<"$said" && exit 1
+    broke="^$scenario seed [0-9]+ trace [0-9a-f-]+ FAILED: transition [0-9]+: $invariant \([^)]*\) broke( at the run's end)?: "
+    grep -qE "$broke" <<<"$said" && exit 1
+    echo "the program: $scenario failed on a seed by something other than $invariant, so that seed is not judged"
     exit 2
 fi
-echo "the program: $scenario on 16 seeds"
+echo "the program: $scenario on 16 seeds, judged by $invariant"
 exit 0
 
 # ---- what S-WORK-02 asks of the proof ----

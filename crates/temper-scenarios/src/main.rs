@@ -1,6 +1,5 @@
 //! `temper-scenarios --list`, and `temper-scenarios --run <name> --seed <n>`, which prints
 //! `trace <hash>` and exits nonzero if the scenario's assertions fail.
-//! `temper-scenarios --known-failing` lists scenarios that fail on the pinned runtime, by fact.
 //! `temper-scenarios --invariants` lists the suite storm's invariants, each with the IDs its `covers()` names.
 //! `temper-scenarios --coverage <name> --seed <n>` runs as `--run` does, and each run says its fault coverage on
 //! stderr.
@@ -8,78 +7,9 @@
 
 use std::process::ExitCode;
 
-#[path = "../../../scenarios/auth/agent-kind/mod.rs"]
-mod auth_agent_kind;
-#[path = "../../../scenarios/auth/caller-identity/mod.rs"]
-mod auth_caller_identity;
 mod client;
-#[path = "../../../scenarios/door/declared-destinations/mod.rs"]
-mod door_declared_destinations;
-mod grants;
-mod heavy;
-#[path = "../../../scenarios/host/conformance/mod.rs"]
-mod host_conformance;
-#[path = "../../../scenarios/host/host-conformance-kit/mod.rs"]
-mod host_conformance_kit;
-#[path = "../../../scenarios/kernel/app-input/mod.rs"]
-mod kernel_app_input;
-#[path = "../../../scenarios/kernel/commit-core/mod.rs"]
-mod kernel_commit_core;
-#[path = "../../../scenarios/kernel/confirmed-outcomes/mod.rs"]
-mod kernel_confirmed_outcomes;
-#[path = "../../../scenarios/kernel/deploy-one-node/mod.rs"]
-mod kernel_deploy_one_node;
-#[path = "../../../scenarios/kernel/idempotent-retries/mod.rs"]
-mod kernel_idempotent_retries;
-#[path = "../../../scenarios/kernel/log-chain/mod.rs"]
-mod kernel_log_chain;
-#[path = "../../../scenarios/kernel/messages-between-actors/mod.rs"]
-mod kernel_messages_between_actors;
-#[path = "../../../scenarios/kernel/module-node/mod.rs"]
-mod kernel_module_node;
-#[path = "../../../scenarios/kernel/outside-effects/mod.rs"]
-mod kernel_outside_effects;
-#[path = "../../../scenarios/kernel/quint-apps/mod.rs"]
-mod kernel_quint_apps;
-#[path = "../../../scenarios/kernel/start-path/mod.rs"]
-mod kernel_start_path;
-#[path = "../../../scenarios/kernel/timers/mod.rs"]
-mod kernel_timers;
-#[path = "../../../scenarios/kernel/typed-status/mod.rs"]
-mod kernel_typed_status;
-#[path = "../../../scenarios/kernel/unique-key-claims/mod.rs"]
-mod kernel_unique_key_claims;
-#[path = "../../../scenarios/policy/authorized-door/mod.rs"]
-mod policy_authorized_door;
-#[path = "../../../scenarios/policy/policy-engine/mod.rs"]
-mod policy_policy_engine;
-#[path = "../../../scenarios/policy/policy-first/mod.rs"]
-mod policy_policy_first;
-#[path = "../../../scenarios/policy/typed-refusals/mod.rs"]
-mod policy_typed_refusals;
-#[path = "../../../scenarios/read/api-and-install/mod.rs"]
-mod read_api_and_install;
-#[path = "../../../scenarios/read/first-path/mod.rs"]
-mod read_first_path;
-#[path = "../../../scenarios/read/history-reads/mod.rs"]
-mod read_history_reads;
-#[path = "../../../scenarios/read/read-door/mod.rs"]
-mod read_read_door;
-#[path = "../../../scenarios/read/real-app-inputs/mod.rs"]
-mod read_real_app_inputs;
-mod sample;
-#[path = "../../../scenarios/sim/foundation/mod.rs"]
-mod sim_foundation;
-#[path = "../../../scenarios/sim/trace_check/mod.rs"]
-mod sim_trace_check;
 #[path = "../../../scenarios/suite/mod.rs"]
 mod suite;
-#[path = "../../../scenarios/tenant/platform-logs-and-apps/mod.rs"]
-mod tenant_platform_logs_and_apps;
-mod trace_check;
-#[path = "../../../scenarios/verify/one-meaning-cross-checks/mod.rs"]
-mod verify_one_meaning;
-mod workload;
 
 /// A scenario's ending: its trace hash, and what failed if something did.
 pub struct Ending {
@@ -105,46 +35,11 @@ pub struct Entry {
 }
 
 fn every_scenario() -> impl Iterator<Item = &'static Entry> {
-    sim_foundation::SCENARIOS
-        .iter()
-        .chain(host_conformance::SCENARIOS)
-        .chain(host_conformance_kit::SCENARIOS)
-        .chain(sim_trace_check::SCENARIOS)
-        .chain(tenant_platform_logs_and_apps::SCENARIOS)
-        .chain(door_declared_destinations::SCENARIOS)
-        .chain(policy_policy_engine::SCENARIOS)
-        .chain(policy_typed_refusals::SCENARIOS)
-        .chain(policy_policy_first::SCENARIOS)
-        .chain(read_read_door::SCENARIOS)
-        .chain(read_history_reads::SCENARIOS)
-        .chain(kernel_app_input::SCENARIOS)
-        .chain(kernel_commit_core::SCENARIOS)
-        .chain(verify_one_meaning::SCENARIOS)
-        .chain(kernel_confirmed_outcomes::SCENARIOS)
-        .chain(kernel_deploy_one_node::SCENARIOS)
-        .chain(auth_caller_identity::SCENARIOS)
-        .chain(kernel_idempotent_retries::SCENARIOS)
-        .chain(kernel_outside_effects::SCENARIOS)
-        .chain(kernel_module_node::SCENARIOS)
-        .chain(kernel_timers::SCENARIOS)
-        .chain(policy_authorized_door::SCENARIOS)
-        .chain(kernel_messages_between_actors::SCENARIOS)
-        .chain(kernel_log_chain::SCENARIOS)
-        .chain(kernel_unique_key_claims::SCENARIOS)
-        .chain(kernel_typed_status::SCENARIOS)
-        .chain(read_first_path::SCENARIOS)
-        .chain(read_real_app_inputs::SCENARIOS)
-        .chain(read_api_and_install::SCENARIOS)
-        .chain(kernel_start_path::SCENARIOS)
-        .chain(auth_agent_kind::SCENARIOS)
-        .chain(kernel_quint_apps::SCENARIOS)
-        .chain(suite::SCENARIOS)
+    suite::SCENARIOS.iter()
 }
 
 fn run(name: &str, seed: u64) -> ExitCode {
-    let listed = every_scenario().find(|e| e.name == name).map(|e| e.run);
-    let known = host_conformance::KNOWN_FAILING.iter().find(|k| k.scenario == name);
-    let Some(scenario) = listed.or_else(|| known.map(|k| k.run)) else {
+    let Some(scenario) = every_scenario().find(|e| e.name == name).map(|e| e.run) else {
         eprintln!("no scenario named {name}");
         return ExitCode::from(2);
     };
@@ -176,15 +71,6 @@ fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        ["--known-failing"] => {
-            for known in host_conformance::KNOWN_FAILING {
-                println!(
-                    "{}\t{}\t{}\t{}",
-                    known.scenario, known.fact, known.seed, known.description
-                );
-            }
-            ExitCode::SUCCESS
-        }
         ["--run", name, "--seed", seed] => match seed.parse() {
             Ok(seed) => run(name, seed),
             Err(_) => {
@@ -209,7 +95,7 @@ fn main() -> ExitCode {
             }
         },
         _ => {
-            eprintln!("usage: temper-scenarios --list | --known-failing | --run <name> --seed <n>");
+            eprintln!("usage: temper-scenarios --list | --run <name> --seed <n>");
             ExitCode::from(2)
         }
     }

@@ -28,7 +28,11 @@
 //! facts hold at the places after the step's follow-ons), one whose outcome its log journals has every earlier one's
 //! outcome journaled before it. A message not yet decided or ended is not judged:
 //! delivery is at least once and takes its time. Between steps each keeps only the logs it could not read (`Unread`).
-use std::collections::BTreeMap;
+//!
+//! `each_arming_ends_once` says how many ends of an arming it judged, for the seed's report (`judged`), each commit once
+//! however many logs and looks showed it, by its actor and position.
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::invariant::{Broken, Invariant, Observed, Sees, Snapshot, SpecId};
 use super::unread::Unread;
@@ -41,6 +45,8 @@ use temper_step::Planned;
 #[derive(Debug, Default)]
 pub struct EachArmingEndsOnce {
     unread: Unread,
+    /// Each end of an arming judged, by its actor and position.
+    ends_judged: RefCell<BTreeSet<(String, u64)>>,
 }
 
 #[derive(Debug, Default)]
@@ -62,13 +68,28 @@ impl Invariant for EachArmingEndsOnce {
         self.look(seen)?;
         self.unread.none_left().map_err(|what| broken(self.name(), what))
     }
+    fn judged(&self) -> Vec<(&'static str, u64)> {
+        let Ok(ends) = self.ends_judged.try_borrow() else {
+            return vec![];
+        };
+        vec![("ends of an arming", u64::try_from(ends.len()).unwrap_or(u64::MAX))]
+    }
 }
 
 impl EachArmingEndsOnce {
     /// One look: each log that reads now, and each kept from an earlier look, judged.
     fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
+        let mut ends = self.ends_judged.try_borrow_mut().map_err(|_| {
+            broken(
+                self.name(),
+                "this check's state is already in use by another look".to_owned(),
+            )
+        })?;
         for (node, actor, log) in served(seen, &self.unread).map_err(|what| broken(self.name(), what))? {
-            armings_end_once(&actor, &log).map_err(|what| broken(self.name(), format!("{what}, on node {node}")))?;
+            armings_end_once(&actor, &log, |end| {
+                ends.insert((actor.clone(), end));
+            })
+            .map_err(|what| broken(self.name(), format!("{what}, on node {node}")))?;
         }
         Ok(())
     }
@@ -129,8 +150,9 @@ fn served(seen: &dyn Sees, unread: &Unread) -> Result<Vec<(u64, String, Vec<Comm
     Ok(logs)
 }
 
-/// Two commits of this log that end one arming, or an end of an arming this log holds and that arms no such timer.
-fn armings_end_once(actor: &str, log: &[CommitRecord]) -> Result<(), String> {
+/// Two commits of this log that end one arming, or an end of an arming this log holds and that arms no such timer; each
+/// end judged is handed to `judged` by its position.
+fn armings_end_once(actor: &str, log: &[CommitRecord], mut judged: impl FnMut(u64)) -> Result<(), String> {
     let mut ended: BTreeMap<(u64, &str), u64> = BTreeMap::new();
     for commit in log {
         let give_up = match commit.cause {
@@ -180,6 +202,7 @@ fn armings_end_once(actor: &str, log: &[CommitRecord]) -> Result<(), String> {
                 ));
             }
         }
+        judged(commit.position);
     }
     Ok(())
 }

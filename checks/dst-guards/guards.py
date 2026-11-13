@@ -59,6 +59,13 @@ HERE = "checks/dst-guards"
 SIM = "crates/temper-sim/src"
 SUITE = "scenarios/suite"
 SCENARIO_CODE = ("scenarios", "crates/temper-scenarios/src")
+# The files a walk of the simulator and the scenarios must read, or it read nothing to judge by. A count of files said
+# that while the old scenarios stood; decision 204 (a) left the suite alone under scenarios/, so the tree as it stands
+# names its files, and BASE, from before the suite, keeps the count it always met.
+SCENARIO_FILES_NAMED = ("scenarios/suite/mod.rs", "scenarios/suite/storm.rs", "scenarios/suite/quiet.rs",
+                        "scenarios/suite/mbt.rs", "crates/temper-scenarios/src/main.rs")
+SIM_FILES_NAMED = ("crates/temper-sim/src/lib.rs",)
+FILES_AT_BASE = 100
 NOT_PRODUCTION = {"temper-sim", "temper-scenarios"}
 VENDOR = "vendor/temperd/crates"
 VENDOR_NOT_PRODUCTION = {"dst", "simdisk", "testing", "probe", "loopback", "macros"}
@@ -87,8 +94,7 @@ SEAMS = {
 READ_OVER_A_PARAMETER = {"NodeFacts", "NodeReads"}
 # The files of temper-sim that may implement the kernel's traits: the assertion library's doctored machines, each
 # breaking one property so that the library shows it can fail (the determinism linter's SAMPLE_FOLDERS name it too).
-SAMPLES = ("crates/temper-sim/src/assertions/report.rs", "crates/temper-scenarios/src/sample.rs", "scenarios/sim/foundation/",
-           "scenarios/host/conformance/")
+SAMPLES = ("crates/temper-sim/src/assertions/report.rs",)
 STD_TRAITS = {"Debug", "Display", "Write", "Default", "Clone", "Iterator", "Drop", "From", "Future", "Read", "Hash",
               "PartialEq", "Eq", "PartialOrd", "Ord", "AsRef", "Deref", "Error", "FromStr", "TryFrom"}
 SHORTEST_COPY = 60
@@ -489,8 +495,9 @@ def copies(tree):
     """What `copies` finds: one line per copy."""
     sim_files = tree.files(SIM, ".rs") + scenario_files(tree)
     prod_files = production_files(tree)
-    if len(sim_files) < 100 or len(prod_files) < 50:
-        fail(f"read {len(sim_files)} simulator files and {len(prod_files)} production files, too few to judge by")
+    read_what_it_must(tree, sim_files, SIM_FILES_NAMED + SCENARIO_FILES_NAMED, "simulator and scenario", (SIM,) + SCENARIO_CODE)
+    if len(prod_files) < 50:
+        fail(f"read {len(prod_files)} production files, too few to judge by")
     found = set()
     production_crates = {n for n in tree.dirs("crates") if n not in NOT_PRODUCTION}
     production_crates |= {"temperd-" + n for n in tree.dirs(VENDOR) if n not in VENDOR_NOT_PRODUCTION}
@@ -561,12 +568,32 @@ def copies(tree):
     return found
 
 
+def read_what_it_must(tree, files, named, what, roots):
+    """Stops unless the walk read the files it must: at BASE as many as it always held, and in the tree as it stands each
+    file `named` lists and every `.rs` git tracks under `roots` that is on disk, outside the folders the walk skips."""
+    if isinstance(tree, AtBase):
+        if len(files) < FILES_AT_BASE:
+            fail(f"read only {len(files)} {what} files at {BASE[:9]}")
+        return
+    missing = [name for name in named if name not in files]
+    if missing:
+        fail(f"read no {', '.join(missing)} among the {what} files, so it read nothing to judge by")
+    listed = subprocess.run(["git", "-C", tree.root, "ls-files", "-z", "--", *roots], capture_output=True)
+    if listed.returncode != 0:
+        fail(f"git can't list the {what} files it tracks, so the walk can't be held to them")
+    skipped = {"target", "tests", "benches", "examples", ".git"}
+    tracked = [p for p in listed.stdout.decode("utf-8", "replace").split("\0") if p.endswith(".rs")
+               and not skipped & set(p.split("/")[:-1]) and os.path.exists(os.path.join(tree.root, p))]
+    unread = sorted(set(tracked) - set(files))
+    if unread:
+        fail(f"read {len(files)} {what} files, and git tracks {len(unread)} more it did not read, first {unread[0]}")
+
+
 def scenario_files(tree):
     files = []
     for directory in SCENARIO_CODE:
         files += tree.files(directory, ".rs")
-    if len(files) < 100:
-        fail(f"read only {len(files)} scenario files")
+    read_what_it_must(tree, files, SCENARIO_FILES_NAMED, "scenario", SCENARIO_CODE)
     return files
 
 

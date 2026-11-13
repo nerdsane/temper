@@ -562,12 +562,20 @@ fn rule_shown(rule: &Rule, record: &VerdictRecord) -> RuleShown {
     }
 }
 
-fn module_shown(contract: &ModuleContract) -> ModuleShown {
+const NOT_PROVED: &str =
+    "not proved by this verdict, which holds no build of it, and what follows is only what its contract claims";
+
+fn module_shown(contract: &ModuleContract, record: &VerdictRecord) -> ModuleShown {
     let mut proves = vec![format!(
         "given any {}, it answers only a {}",
         type_shown(&contract.input),
         type_shown(&contract.answer)
     )];
+    // A module whose step did not run, or refused it, is proved of nothing here, whatever its contract claims.
+    let named = contract.name.as_str();
+    if !record.modules.iter().any(|line| line.split(' ').next() == Some(named)) {
+        proves.insert(0, NOT_PROVED.to_string());
+    }
     let mut checked_at_the_boundary = Vec::new();
     for constraint in &contract.constraints {
         let says = format!("{}: {}", constraint.answer.as_str(), printed(&constraint.holds));
@@ -793,7 +801,11 @@ pub fn policy_sheet(facts: &SheetFacts<'_>) -> PolicySheet {
             })
             .collect(),
         rules: app.rules.iter().map(|rule| rule_shown(rule, facts.record)).collect(),
-        modules: app.module_contracts.iter().map(module_shown).collect(),
+        modules: app
+            .module_contracts
+            .iter()
+            .map(|contract| module_shown(contract, facts.record))
+            .collect(),
         doors,
         flows: flows_shown(app),
         secrets: secrets_shown(app),
