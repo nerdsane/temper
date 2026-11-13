@@ -279,6 +279,18 @@ pub struct GrantsAsk {
     marked: bool,
 }
 
+impl GrantsAsk {
+    /// This ask of this app's control actor, by the name the runtime holds it under, and whether a mark sent it.
+    fn of(app: &ScopeHandle<AppScope>, body: Vec<u8>, marked: bool) -> Self {
+        Self {
+            control: control_of(app),
+            body,
+            app: app.clone(),
+            marked,
+        }
+    }
+}
+
 /// The name the runtime holds this app's control actor under.
 fn control_of(app: &ScopeHandle<AppScope>) -> String {
     format!("{}{CONTROL_ACTOR}", app.app_key_prefix())
@@ -438,12 +450,7 @@ impl NodeGrants {
             let asked = asks_on_a_commit(followings, &control);
             return asked
                 .into_iter()
-                .map(|(_, body)| GrantsAsk {
-                    control: control.clone(),
-                    body,
-                    app: app.clone(),
-                    marked: false,
-                })
+                .map(|(_, body)| GrantsAsk::of(&app, body, false))
                 .collect();
         }
         if !self.finds {
@@ -451,14 +458,7 @@ impl NodeGrants {
         }
         self.found_place(&app);
         let body = locked(&self.found).get(&app).and_then(|one| one.followed.ask());
-        body.map(|body| GrantsAsk {
-            control,
-            body,
-            app,
-            marked: false,
-        })
-        .into_iter()
-        .collect()
+        body.map(|body| GrantsAsk::of(&app, body, false)).into_iter().collect()
     }
 
     /// What to ask before answering what a caller asks, at this time on the node's clock: each app it was started with
@@ -473,12 +473,7 @@ impl NodeGrants {
                     .started
                     .iter()
                     .find(|(_, followed)| followed.control() == one.control())?;
-                Some(GrantsAsk {
-                    control: one.control().to_owned(),
-                    body,
-                    app: app.clone(),
-                    marked: false,
-                })
+                Some(GrantsAsk::of(app, body, false))
             })
             .collect()
     }
@@ -503,12 +498,7 @@ impl NodeGrants {
             (vec![one], vec![])
         };
         let (_, body) = asks_before_a_request(due, unheard, now_ms).into_iter().next()?;
-        Some(GrantsAsk {
-            control: control_of(&app),
-            body,
-            app,
-            marked: false,
-        })
+        Some(GrantsAsk::of(&app, body, false))
     }
 
     /// What to ask now, by this reading of the node's monotonic clock, because a machine of an app here was asked
@@ -544,12 +534,7 @@ impl NodeGrants {
             .iter()
             .filter_map(|(app, followed)| {
                 let body = followed.ask()?;
-                self.place(app).wanted_now(mono_ms).then(|| GrantsAsk {
-                    control: followed.control().to_owned(),
-                    body,
-                    app: app.clone(),
-                    marked: true,
-                })
+                self.place(app).wanted_now(mono_ms).then(|| GrantsAsk::of(app, body, true))
             })
             .collect();
         if !self.finds || !self.wanting.swap(false, Ordering::Acquire) {
@@ -568,12 +553,7 @@ impl NodeGrants {
                 continue;
             };
             if self.place(&app).wanted_now(mono_ms) {
-                asks.push(GrantsAsk {
-                    control: control_of(&app),
-                    body,
-                    app,
-                    marked: true,
-                });
+                asks.push(GrantsAsk::of(&app, body, true));
             }
         }
         asks
