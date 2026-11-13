@@ -1,4 +1,5 @@
 check: fence_holds_under_the_fault_list
+line: trace check: G-RECHECK is broken
 why: Every ownership check reads as passing, so a replaced holder's reply leaves.
 
 diff --git a/vendor/temperd/crates/dst/src/lib.rs b/vendor/temperd/crates/dst/src/lib.rs
