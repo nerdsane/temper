@@ -658,6 +658,19 @@ fn check_records(app: &App) -> Result<(), LoaderRefusal> {
     Ok(())
 }
 
+/// The field this names as a value's owner is one of the record's own, and holds a user.
+fn owned_by_a_user(record: &Record, owner: &Name, kind: Kind) -> Result<(), LoaderRefusal> {
+    let Some(owner_field) = record.field(owner) else {
+        return refuse(kind, &record.name, Problem::Undeclared(owner.clone()));
+    };
+    refuse_if(
+        owner_field.ty != Type::User,
+        kind,
+        &record.name,
+        Problem::PersonalOwnerNotAUser(owner.clone()),
+    )
+}
+
 fn check_field_marks(app: &App, record: &Record, field: &Field) -> Result<(), LoaderRefusal> {
     let kind = Kind::Record;
     refuse_if(
@@ -668,15 +681,7 @@ fn check_field_marks(app: &App, record: &Record, field: &Field) -> Result<(), Lo
     )?;
     check_type(app, &field.ty, kind, &record.name)?;
     if let Some(owner) = &field.personal_to {
-        let Some(owner_field) = record.field(owner) else {
-            return refuse(kind, &record.name, Problem::Undeclared(owner.clone()));
-        };
-        refuse_if(
-            owner_field.ty != Type::User,
-            kind,
-            &record.name,
-            Problem::PersonalOwnerNotAUser(owner.clone()),
-        )?;
+        owned_by_a_user(record, owner, kind)?;
         refuse_if(
             !field.ty.includes_erased_value(),
             kind,
@@ -706,15 +711,7 @@ fn check_field_marks(app: &App, record: &Record, field: &Field) -> Result<(), Lo
             &third_party.destroyed_by,
         )?;
         if let Some(owner) = &third_party.owner {
-            let Some(owner_field) = record.field(owner) else {
-                return refuse(kind, &record.name, Problem::Undeclared(owner.clone()));
-            };
-            refuse_if(
-                owner_field.ty != Type::User,
-                kind,
-                &record.name,
-                Problem::PersonalOwnerNotAUser(owner.clone()),
-            )?;
+            owned_by_a_user(record, owner, kind)?;
         }
     }
     if let Some(short_lived) = &field.short_lived {
