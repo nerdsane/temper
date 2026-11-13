@@ -12,7 +12,7 @@
 //! run. A resend under the same key is not built for a module's door call (docs/NOT-WIRED.md), so a call is heard at
 //! most once; once it is, this counts the starts journaled per key instead.
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Mutex, PoisonError};
+use std::cell::RefCell;
 
 use super::invariant::{Broken, Invariant, LogUnread, Observed, Sees, Snapshot, SpecId};
 use super::unread::Unread;
@@ -44,7 +44,7 @@ pub struct EachCallEndsOnce {
 pub struct SendsOnceAJournaledStart {
     unread: Unread,
     /// Each door call's key a look has seen journaled as started.
-    started: Mutex<BTreeSet<String>>,
+    started: RefCell<BTreeSet<String>>,
 }
 
 impl Invariant for DoorCallsJournaledOnce {
@@ -108,7 +108,7 @@ impl Invariant for SendsOnceAJournaledStart {
     }
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
         let logs = served(seen, &self.unread).map_err(|what| broken(self.name(), what))?;
-        let mut started = self.started.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut started = self.started.try_borrow_mut().map_err(|_| broken(self.name(), "this check's state is already in use by another look".to_owned()))?;
         let mut hosts: BTreeSet<String> = BTreeSet::new();
         for Log { actor, commits, .. } in &logs {
             hosts.extend(calling_hosts(seen, actor));

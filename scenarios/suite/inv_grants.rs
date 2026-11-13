@@ -90,7 +90,7 @@
 //! judged (a holder that took it over and has not restored it yet, or lost it with its disk), is judged as if it never
 //! was; and a change written again otherwise after such a loss is judged by what was written later.
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Mutex;
+use std::cell::RefCell;
 
 use super::inv_door::{Asked, WINDOW_MS, heard_committed};
 use super::invariant::{Broken, Heard, Invariant, LogUnread, Observed, Sees, Snapshot, SpecId, plain_move};
@@ -186,7 +186,7 @@ fn control_of(actor: &str) -> Option<String> {
 /// Each change of an app's grants reaches every move of it in its window, and none before it (the doc above).
 #[derive(Debug, Default)]
 pub struct GrantsReachInTime {
-    watched: Mutex<Watched>,
+    watched: RefCell<Watched>,
 }
 
 impl Invariant for GrantsReachInTime {
@@ -203,8 +203,8 @@ impl Invariant for GrantsReachInTime {
         self.look(seen).map_err(|what| self.broken(what))?;
         let watched = self
             .watched
-            .lock()
-            .map_err(|_| self.broken("a check before this one panicked".to_owned()))?;
+            .try_borrow_mut()
+            .map_err(|_| self.broken("this check's state is already in use by another look".to_owned()))?;
         // What no node shows at the run's end, of a move first taken up at the end look or the one before, which no
         // look found failed to read or shown short, is the one class left unjudged here: no later look comes for it.
         let kept: Vec<&(Decided, Wait)> = watched
@@ -249,8 +249,8 @@ impl GrantsReachInTime {
             .collect();
         let mut watched = self
             .watched
-            .lock()
-            .map_err(|_| "a check before this one panicked".to_owned())?;
+            .try_borrow_mut()
+            .map_err(|_| "this check's state is already in use by another look".to_owned())?;
         watched.looks = watched.looks.saturating_add(1);
         // Before the first look nothing is known of when anything was sent.
         let before = watched.last.unwrap_or_default();
