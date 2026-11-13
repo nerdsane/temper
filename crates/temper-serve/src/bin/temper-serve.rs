@@ -661,7 +661,8 @@ impl ShellsNode for Shell {
             placed
                 .into_iter()
                 .map(|one| {
-                    let ended = actor_of(&one.actor).and_then(|actor| starts.get(&actor).map(|ActorEnded(ended)| *ended));
+                    let ended =
+                        actor_of(&one.actor).and_then(|actor| starts.get(&actor).map(|ActorEnded(ended)| *ended));
                     actor_report(one, ended)
                 })
                 .collect()
