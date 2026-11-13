@@ -1,4 +1,5 @@
 check: 47-determinism
+line: crates/temper-step/src/lib.rs:5:5: nondeterministic_pointer_value: value holds a raw pointer
 why: a stack address changes on every run, so this is randomness in a core crate with no std,
 no unsafe and no cast.
 

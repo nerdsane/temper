@@ -1,4 +1,5 @@
 check: 45-app-input
+line: crates/temper-kernel/src/read_models.rs:34:31: clippy::as_conversions
 why: C-03: the position a read of the log starts from is written as an i64 with `as`, which turns a position past i64::MAX negative with no word said.
 
 diff --git a/crates/temper-kernel/src/read_models.rs b/crates/temper-kernel/src/read_models.rs

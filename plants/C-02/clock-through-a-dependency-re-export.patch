@@ -1,4 +1,5 @@
 check: 47-determinism
+line: crates/temper-step/src/lib.rs:4:13: nondeterministic_instant_now: call to nondeterministic `std::time::Instant::now`
 why: rustc prints the shortest public path across direct dependencies, so a re-export at a
 dependency's root turns the call into temper_ir::Instant::now.
 

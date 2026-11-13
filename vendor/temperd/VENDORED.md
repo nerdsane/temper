@@ -238,6 +238,20 @@ production code run in DST, and none copies temperd's logic into v2. Each is dro
   every message delivery's handler panic in temper-kernel's `MoveMachine::handle`, `a_storm_holds_every_invariant`
   passed all of seeds 0-15 (ws-10); with this patch and the invariant (0c050b2a4 and the plant), it broke at 14 of
   them, each "no_handler_panicked () broke: <actor> on node <n>: a handler or start hook panicked: <its words>".
+- **The suite's three judges may reach the truth they read, file by file**
+  (determinism/linter/src/structure.rs: `JUDGE_REACH`, `written_in`, `judge_may_reach`; structure/harness_reach.rs:
+  `HarnessReach::check`). Three files of temper-scenarios, and no other, may reach exactly these paths past the
+  package's row, each item alone (the `$` form): scenarios/suite/invariant.rs `temperd_dst::HandlerPanic`,
+  `temperd_dst::ReadFailed` and its `Poisoned` and `Storage`, `temperd_storage::failure::Failure`, and
+  `temperd_storage::failure::FailureKind` and its `DiskRefused`; scenarios/suite/inv_no_panic.rs
+  `temperd_dst::HandlerPanic`; scenarios/suite/inv_vault.rs `temper_egress::vault::object_named`, `opened` and
+  `VaultFailed`, and `temper_egress::secret::value::Secret`. A judge holds a run to what the runtime and the vault
+  record, read with their own types (decision 189's independent audit), so the reach is by design; a row for the whole
+  package would let any scenario drive a run by hand. Red first: `checks/47-determinism` reported those 26
+  `structure_harness_reach` findings in the three files at nerdsane/temper-v2 bfdaccfb3 and at f276135fe, the suite's
+  RefCell sweep (run/logs/dstp-B/47-before-bfdaccfb3.log and 47-after-f276135fe.log in Temper v2's records); with this
+  patch, in the `$` form, at 03321b194, they are gone and nothing is new but main's own lines
+  (47-judge-reach-vs-cells.log). Offered to Arun in `run/for-arun.md`'s decision 188 section.
 
 ### Kept, frozen, because Temper v2 can't build or run without them
 
@@ -452,6 +466,7 @@ Each is one commit on this repo's history, small enough to offer back.
 | Vendored harness: a committed read says how it failed (v2's own patch, decision 188) | `crates/dst/src/lib.rs`: `Cluster::committed_rows_or_failure`, `ReadFailed`, `slot_to_read` | `committed_rows` gave a failed read back as text, so a log an invariant keeps unread could not say which way its read failed: the disk refused it, or a handler's panic poisoned its lock |
 | Vendored runtime: a node's program hears how each start ended and each unload, and reads how it holds each actor (v2's own patch, decision 188; commits 20a786640, 3f5bad029, c317d001a, 00c810b1c, and the reviews' fixes f21403f58 and 26129f3f5) | `crates/runtime/src/node.rs`: `Node::start_hearing`, which `Node::start` calls with no hearer, handing the node a hearer told on the events thread of each `Event::StartEnded`, `Event::StoreFailed`, `Event::Unloaded` and `Event::HandedOff` as a `StartHeard` (`Ended`, `StoreFailed`, `Unloaded`), from its first start on; `StartFailed`, `FailedAs`; `ActorHeld` and `Node::actors_held`, which says nothing when the runtime does not answer within an ask's time. `crates/runtime/src/lib.rs`: `Event::StoreFailed` carries its activation's epoch, and `Event::Unloaded { actor, epoch }` is told from the ownership's `Effect::Evicted`. The tests' matches on `Event`: `tests/node_start.rs`, `tests/messaging.rs`, `tests/real_threads.rs`, `tests/localstack_support/mod.rs`. A new variant and field break any exhaustive match on `Event` downstream | A node's status says how each actor's start ended (S-CLUSTER-07, S-TENANT-05), and a wait on a status wakes when an actor starts or goes. `hear_events` printed a failed start and dropped a finished one, so a program could not say an actor was ready; a store's give-up named no epoch to say which start it ended; and no program heard of an eviction, which the engine told only its own core and timers, so a program never heard that an actor went. The types are the node part's own, so a program reaches nothing of the engine's views or the store's failure. Not done: a test of the runtime's own that fails without the unload |
 | Vendored harness: a caught panic is kept (v2's own patch, decision 188) | `crates/dst/src/lib.rs`: `Cluster::panics`, `HandlerPanic`; `crates/dst/src/exec.rs`: `Cluster::poll` | A panic caught at a poll left only a coverage name, so nothing that judges a run could see that production code had panicked |
+| Vendored linter: the suite's three judges may reach the truth they read, file by file (v2's own patch, decision 188) | `determinism/linter/src/structure.rs`: `JUDGE_REACH`, `written_in`, `judge_may_reach`, `in_a_sample_folder` over `written_in`; `determinism/linter/src/structure/harness_reach.rs`: `HarnessReach::check` | The suite's judges read the runtime's and the vault's truth with their own types, and temper-scenarios' row lets no file reach them; a row for the package would let any scenario drive a run by hand |
 
 Five more commits touch this tree and are not for offering, because they cancel out. "Red, for one commit: a wake loops back to its scanner, as the runtime came" put one line of `crates/messaging/src/router.rs` back so that the scenarios could fail on the tree merged with foundation-sim, and "Vendored messaging: a wake goes to its owner again" took it out. On the tree merged with main, "Red, for one commit: the runtime's wake as it came, looped back to its scanner and going no further" and "Red, for one commit: a wake goes nowhere" changed the same file so that the scenarios could fail in `temper-v2 dst`'s format, and "Vendored messaging: a wake goes to its owner again, and a load's refusal sends it on" took both out.
 

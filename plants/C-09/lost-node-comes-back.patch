@@ -1,4 +1,5 @@
 check: node_lost_with_its_disk_restores_from_the_bucket
+line: was lost for good, and it booted
 why: A node lost for good boots again.
 
 diff --git a/crates/temper-sim/src/lib.rs b/crates/temper-sim/src/lib.rs

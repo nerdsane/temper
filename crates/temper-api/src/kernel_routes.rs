@@ -34,6 +34,17 @@ use crate::source::{CLAIMED_BUNDLE_HEADER, CLAIMED_HASH_DIFFERS};
 const GET: &str = "GET";
 const POST: &str = "POST";
 
+/// What a write of a vault key answers, a person's or the platform's.
+const VAULT_WRITE_OUTCOMES: &[&str] = &[
+    "version",
+    "stale_version",
+    "key_conflict",
+    "not_allowed",
+    "no_such",
+    "gone",
+    "unavailable",
+];
+
 const GRANT_OUTCOMES: &[&str] = &[
     "position",
     "bad_grant",
@@ -154,15 +165,7 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         body: RouteBody::Bytes,
         options: &[],
         headers: &[VAULT_EXPECTED_HEADER, VAULT_USER_HEADER],
-        outcomes: &[
-            "version",
-            "stale_version",
-            "key_conflict",
-            "not_allowed",
-            "no_such",
-            "gone",
-            "unavailable",
-        ],
+        outcomes: VAULT_WRITE_OUTCOMES,
     },
     KernelRoute {
         method: POST,
@@ -173,15 +176,7 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         body: RouteBody::Bytes,
         options: &[],
         headers: &[VAULT_EXPECTED_HEADER, VAULT_USER_HEADER],
-        outcomes: &[
-            "version",
-            "stale_version",
-            "key_conflict",
-            "not_allowed",
-            "no_such",
-            "gone",
-            "unavailable",
-        ],
+        outcomes: VAULT_WRITE_OUTCOMES,
     },
     KernelRoute {
         method: GET,
