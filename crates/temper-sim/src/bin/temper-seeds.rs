@@ -10,7 +10,8 @@
 //! Its input is what admission hands it (`temper_ir::seed_answer::SeedInput`): the bundle's hash, the app the one
 //! loader made of it as the IR's canonical bytes, and what admission compiled of each of its modules, so it links no
 //! loader and reads nothing else of the machine. Its nodes load those modules as a node loads a verdict's.
-//! `checks/vacuity-and-seeds/seed_input.rs` writes that input from a bundle, for anyone replaying a run. It prints the answer
+//! `checks/vacuity-and-seeds/seed_input.rs` writes that input from a bundle and the verdict journaled on it, for anyone
+//! replaying a run. It prints the answer
 //! `temper_ir::seed_answer::SeedAnswer` decodes on its first line, then the same in words, one line each, and exits 0 when every seed passed, 1 when one failed, and
 //! 2 when it could not run. The checks each run holds are the quint-apps scenarios', compiled here from their own files,
 //! so there is one copy of them.
