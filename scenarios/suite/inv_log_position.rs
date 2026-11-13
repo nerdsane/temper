@@ -19,6 +19,15 @@
 //!   reason, and one the step makes must not be. A move decided on any other state is one the step refuses at its
 //!   position, or one that writes or plans something else there, and breaks it, "a request not decided at its position"
 //!   or "a fire not decided at its position".
+//! - **Each request refused by its step was refused at its position.** A refused request commits nothing, so its reply
+//!   is what shows it: one the client heard refused for a reason only the step gives (a status, a record there already,
+//!   a guard, a rule, a child), whose reply names the position it was decided on, is run again by the same `move_of`
+//!   and step on the records the rows to that position leave, under the bundle of the commit there, once some node's
+//!   log shows that position, and the step must refuse it there for that reason; and one refused for no such record
+//!   must not name a position whose rows hold that record. A request decided on an older state and refused for it breaks it,
+//!   "a request not decided at its position". The reply holds no time, so the move is built at the commit time of the
+//!   row it names, the earliest it can have been decided at: a guard that reads the time could differ (no app of the
+//!   storm's has one).
 //!
 //! A request's move is the one the client sent of that actor under the commit's key, with the commit's action and
 //! principal, unwrapped from every form a node's shell asks it in (plain, `Conditional`, `GrantedMove`, and either
@@ -56,6 +65,8 @@
 //!   field (S-EVOLVE-02) and this fold doesn't, so the move is counted, not run. A first move's step fills them, so
 //!   only a deploy that adds a field leaves one; other records a guard reads are not looked at for this.
 //! - **The kernel's own commits** (conversions, give-ups, claims, bookkeeping): no app's step makes them. They fold.
+//! - **A refusal the kernel decides outside the step**, or whose reply names no position, and one at a position no look
+//!   of a node showed by the run's end.
 //! - **Each app's control actor and each tenant's platform log**: the control and platform machines decide those, not
 //!   an app's step, so they are not walked.
 //! - **Rows across a change of holder**: a node that does not hold an actor at some look, or whose disk a fault
@@ -82,14 +93,16 @@ use super::unread::Unread;
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::Action;
 use temper_ir::kinds::principal::Cause;
-use temper_ir::values::{OpaqueId, Value};
+use temper_ir::values::{OpaqueId, Time, Value};
 use temper_kernel::Row;
 use temper_kernel::claims::GrantedMove;
 use temper_kernel::commit::{
-    AskedOfASet, CommitKey, CommitRecord, Conditional, MoveRequest, RefusedFor, WrittenRecord, fire_key, move_of,
+    AskedOfASet, CommitKey, CommitRecord, Conditional, MoveReply, MoveRequest, RefusedFor, WrittenRecord, fire_key,
+    move_of,
 };
 use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::scope::{RunningScope, mint_running};
+use temper_sim::Event;
 use temper_step::{ActorRecords, Moved, Planned, StepOutcome, TransitionTable, step};
 
 /// The invariant's name, by which checks/49-log-checked-at-its-position reads a storm's failure.
@@ -117,7 +130,27 @@ struct Walks {
     judged: BTreeMap<(String, u64), (Cause, Verdict)>,
     /// Each row a holder showed again unmoved at a later look, by its actor and position.
     kept: BTreeSet<(String, u64)>,
+    /// How many of the client's finished asks have been read for a refusal.
+    answers_read: usize,
+    /// Each refusal the client heard that says what the records at its position were, not yet judged: no log a look
+    /// walked showed its position.
+    told: Vec<Told>,
+    /// How many refusals were judged at their position, and how many were counted, by why.
+    refusals: BTreeMap<&'static str, u64>,
 }
+
+/// A request the client heard refused for a reason only the step gives, with the position its reply says it was decided
+/// on.
+#[derive(Debug)]
+struct Told {
+    actor: String,
+    request: MoveRequest,
+    reason: RefusedFor,
+    at: u64,
+}
+
+/// How a refusal judged at its position is counted.
+const REFUSAL_JUDGED: &str = "judged";
 
 /// One node's log of one actor, as a look walked it.
 #[derive(Debug, Default)]
@@ -182,12 +215,25 @@ impl Invariant for CheckedAtItsPosition {
             let count = other.entry(what).or_default();
             *count = count.saturating_add(1);
         }
+        for (why, count) in &state.refusals {
+            if *why != REFUSAL_JUDGED {
+                other.insert(format!("{why}: refused"), *count);
+            }
+        }
+        if !state.told.is_empty() {
+            other.insert(
+                "a refusal at a position no look showed".to_owned(),
+                len_of(state.told.len()),
+            );
+        }
         let other: Vec<String> = other.iter().map(|(what, count)| format!("{what}: {count}")).collect();
         Some(format!(
-            "{NAME} judged {} request(s) and {} fire(s) made at their positions and {refused_fires} fire(s) refused \
-             there, and {} row(s) a holder showed again in place; counted, not judged: {}",
+            "{NAME} judged {} request(s) and {} fire(s) made at their positions, {refused_fires} fire(s) refused \
+             there and {} request(s) heard refused there, and {} row(s) a holder showed again in place; counted, not \
+             judged: {}",
             made.0,
             made.1,
+            state.refusals.get(REFUSAL_JUDGED).copied().unwrap_or_default(),
             state.kept.len(),
             if other.is_empty() {
                 "none".to_owned()
@@ -231,7 +277,8 @@ impl CheckedAtItsPosition {
                     .map_err(|what| self.broken(what))?;
             }
         }
-        Ok(())
+        state.hear(seen);
+        state.judge_told(seen).map_err(|what| self.broken(what))
     }
 }
 
@@ -391,6 +438,87 @@ impl Walks {
                 under.push(request);
             }
         }
+    }
+
+    /// Each of the client's asks finished since the last look that it heard refused: one for a reason only the step
+    /// gives, kept to judge at its position, and any other counted.
+    fn hear(&mut self, seen: &dyn Sees) {
+        let heard = seen.heard();
+        for one in heard.get(self.answers_read..).unwrap_or_default() {
+            let (Some(Event::Answered { reply, .. }), Some(request)) = (&one.ended, move_in(&one.body)) else {
+                continue;
+            };
+            let Ok((MoveReply::Refused { reason }, at)) = MoveReply::reflecting(reply) else {
+                continue;
+            };
+            if !is_an_apps_actor(&one.actor) {
+                continue;
+            }
+            let counted = match (says_what_its_position_held(&reason), at) {
+                (true, Some(at)) => {
+                    self.told.push(Told {
+                        actor: one.actor.clone(),
+                        request,
+                        reason,
+                        at,
+                    });
+                    continue;
+                }
+                (true, None) => "a refusal whose reply names no position",
+                (false, _) => "a refusal the kernel decides outside the step",
+            };
+            let count = self.refusals.entry(counted).or_default();
+            *count = count.saturating_add(1);
+        }
+        self.answers_read = heard.len();
+    }
+
+    /// Each refusal kept whose position some node's log a look walked shows, judged there by the one step; the rest
+    /// kept for a later look.
+    fn judge_told(&mut self, seen: &dyn Sees) -> Result<(), String> {
+        let mut left = Vec::new();
+        for told in core::mem::take(&mut self.told) {
+            let upto = usize::try_from(told.at).ok().and_then(|at| at.checked_add(1));
+            let shown = self.walked.iter().find_map(|((node, actor), walk)| {
+                let rows = walk.commits.get(..upto?)?;
+                (*actor == told.actor).then_some((*node, rows))
+            });
+            let Some((node, rows)) = shown else {
+                left.push(told);
+                continue;
+            };
+            let Some(last) = rows.last() else {
+                left.push(told);
+                continue;
+            };
+            let Some(app) = seen.app_of(&last.bundle) else {
+                return Err(format!(
+                    "{} on node {node}: the commit at position {} names the bundle {:?}, which is none the storm \
+                     loaded",
+                    told.actor, told.at, last.bundle
+                ));
+            };
+            let mut records = ActorRecords::new();
+            for written in rows.iter().flat_map(|commit| &commit.written) {
+                records = records.with_stored(&written.record, &written.id, written.fields.clone());
+            }
+            let table = self
+                .tables
+                .entry(last.bundle.clone())
+                .or_insert_with(|| TransitionTable::new(app.clone()));
+            let judged = refused_at(table, &told, &last.commit_time, &records).map_err(|why| {
+                format!(
+                    "a request not decided at its position: {} on node {node}, {} heard refused at position {}: {why}",
+                    told.actor,
+                    told.request.action.as_str(),
+                    told.at
+                )
+            })?;
+            let count = self.refusals.entry(judged).or_default();
+            *count = count.saturating_add(1);
+        }
+        self.told = left;
+        Ok(())
     }
 
     /// The move this fire's arming stored for it, as the machine's `fire_of` builds it, or `None` if the record of the
@@ -638,6 +766,86 @@ fn refused_beside_the_step(
              refused request commits nothing"
         )),
     }
+}
+
+/// Whether a refusal for this says what the records at its position were: one only the step refuses for, or no such
+/// record, which the kernel's may-hold rule gives beside the step only for a record its actor's rows don't hold.
+const fn says_what_its_position_held(reason: &RefusedFor) -> bool {
+    match reason {
+        RefusedFor::RecordExists
+        | RefusedFor::WrongStatus
+        | RefusedFor::Guard { .. }
+        | RefusedFor::NoSuchChild { .. }
+        | RefusedFor::ChildExists { .. }
+        | RefusedFor::RuleBroken { .. }
+        | RefusedFor::RuleUnreadable { .. }
+        | RefusedFor::CouldNotRun { .. }
+        | RefusedFor::NoSuchRecord => true,
+        RefusedFor::UndeclaredAction
+        | RefusedFor::InvalidId
+        | RefusedFor::BadInput { .. }
+        | RefusedFor::ChildOfAnother { .. }
+        | RefusedFor::EffectCannotApply { .. }
+        | RefusedFor::NeedsClaims { .. }
+        | RefusedFor::KeyHeld { .. }
+        | RefusedFor::DispatchTransient
+        | RefusedFor::PolicyRefused
+        | RefusedFor::EngineError { .. }
+        | RefusedFor::NoKey
+        | RefusedFor::KeyConflict
+        | RefusedFor::RecordMoved => false,
+    }
+}
+
+/// A request heard refused, run again at the position its reply names: the step on the records the rows to there leave
+/// must refuse it for the reason heard, and a refusal for no such record must name a position whose rows don't hold it,
+/// which the kernel's may-hold rule refuses beside the step. Comes back with how it is counted.
+fn refused_at(
+    table: &TransitionTable,
+    told: &Told,
+    now: &Time,
+    records: &ActorRecords,
+) -> Result<&'static str, String> {
+    let (app, request, reason) = (table.app(), &told.request, &told.reason);
+    let Some(declared) = app.action(&request.set, &request.action) else {
+        return Err(format!(
+            "its reply says refused for {reason:?}, and its bundle there declares no {} of {}",
+            request.action.as_str(),
+            request.set.as_str()
+        ));
+    };
+    if *reason == RefusedFor::NoSuchRecord {
+        if records.record(&declared.record, &request.record).is_some() {
+            return Err(format!(
+                "its reply says there is no such record, and the rows to that position hold {} {}",
+                declared.record.as_str(),
+                request.record
+            ));
+        }
+        return Ok("refused for a record its actor may not hold");
+    }
+    let one = move_of(app, request, declared, Cause::Request, now).map_err(|why| {
+        format!("its reply says refused for {reason:?}, and there its schema refuses its input first ({why:?})")
+    })?;
+    if lacks_a_started_field(app, declared, records, request) {
+        return Ok("a refusal on a record that lacks a field its bundle starts with a value");
+    }
+    match step(table, records, &one) {
+        StepOutcome::Refused(refused) if RefusedFor::from(refused.refusal.clone()) == *reason => Ok(REFUSAL_JUDGED),
+        StepOutcome::Refused(refused) => Err(format!(
+            "its reply says refused for {reason:?}, and at that position the step refuses it for {:?}",
+            refused.refusal
+        )),
+        StepOutcome::Applied(moved) => Err(format!(
+            "its reply says refused for {reason:?}, and at that position the step makes it, writing {:?}",
+            what_it_wrote(&moved)
+        )),
+    }
+}
+
+/// A count as a number of things counted.
+fn len_of(count: usize) -> u64 {
+    u64::try_from(count).unwrap_or(u64::MAX)
 }
 
 /// Whether the record this move names, as the rows before it leave it, lacks a field its bundle declares a starting
