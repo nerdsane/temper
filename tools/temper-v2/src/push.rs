@@ -257,12 +257,14 @@ fn fast_check(root: &Path, changed: &[String]) -> Result<bool> {
 }
 
 const DECISIONS: &str = "TEMPER_V2_DECISIONS";
+/// What run/pushf.sh holds of an approval, which this repo can't see unless it is told where the records are.
+const RECORDS: &str = "An approval is read from the records, which are not in this repo: TEMPER_V2_DECISIONS names \
+                       their DECISIONS.md, which must hold decision <N> as Sesh's, and the review must be a file under \
+                       run/reviews beside it. With no records to read, push takes no approval. Main's own landings go \
+                       through the records' run/pushf.sh, which holds the same.";
 
-fn approval(words: &str, decisions: Option<&str>) -> std::result::Result<String, String> {
+fn approval(words: &str, decisions: Option<&str>, has_review: &dyn Fn(&str) -> bool) -> Result<String> {
     let words = words.trim();
-    if words.starts_with("Sesh, ") {
-        return Ok(format!("Approved: {words}"));
-    }
     let cited = words
         .strip_prefix("Per decision ")
         .and_then(|rest| rest.split_once("; reviewed "));
@@ -290,26 +292,30 @@ fn approval(words: &str, decisions: Option<&str>) -> std::result::Result<String,
         ));
     }
     let heading = format!("{number}. ");
-    if let Some(text) = decisions {
-        let Some(title) = text.lines().find(|line| line.starts_with(&heading)) else {
-            return Err(format!(
-                "{words:?} cites decision {number}, which DECISIONS.md does not hold"
-            ));
-        };
-        let bold = title.split("**").nth(1).unwrap_or_default();
-        let brackets = bold
-            .split('(')
-            .skip(1)
-            .map(|rest| rest.split(')').next().unwrap_or_default());
-        let says_lead = |text: &str| {
-            text.split(|c: char| !c.is_ascii_alphanumeric())
-                .any(|word| word == "lead")
-        };
-        if brackets.into_iter().any(says_lead) {
-            return Err(format!(
-                "{words:?} cites decision {number}, which is the lead's ruling, not Sesh's words"
-            ));
-        }
+    let Some(text) = decisions else {
+        return Err(format!("{words:?} can't be read here. {RECORDS}"));
+    };
+    let Some(title) = text.lines().find(|line| line.starts_with(&heading)) else {
+        return Err(format!(
+            "{words:?} cites decision {number}, which DECISIONS.md does not hold"
+        ));
+    };
+    let bold = title.split("**").nth(1).unwrap_or_default();
+    let brackets = bold
+        .split('(')
+        .skip(1)
+        .map(|rest| rest.split(')').next().unwrap_or_default());
+    let says_lead = |text: &str| {
+        text.split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|word| word == "lead")
+    };
+    if brackets.into_iter().any(says_lead) {
+        return Err(format!(
+            "{words:?} cites decision {number}, which is the lead's ruling, not Sesh's words"
+        ));
+    }
+    if !has_review(review) {
+        return Err(format!("{words:?} cites {review}, which is no file in the records"));
     }
     Ok(words.to_string())
 }
@@ -321,6 +327,7 @@ pub fn approval_cases() -> (usize, Vec<String>) {
     );
     let cases = [
         ("Per decision 192 (h); reviewed run/reviews/x.md", decisions, true),
+        ("Per decision 192 (h); reviewed run/reviews/gone.md", decisions, false),
         ("Per decision 192 (h); reviewed run/reviews/x.md", None, false),
         (
             "Sesh, \"raise\", decision 192 (a); reviewed run/reviews/x.md",
@@ -349,8 +356,9 @@ pub fn approval_cases() -> (usize, Vec<String>) {
         ("looks good", decisions, false),
     ];
     let mut broken = vec![];
+    let has_review = |file: &str| file == "run/reviews/x.md";
     for (words, decisions, takes) in cases {
-        if approval(words, decisions).is_ok() != takes {
+        if approval(words, decisions, &has_review).is_ok() != takes {
             broken.push(format!(
                 "push's approvals: {words:?} must be taken: {takes}, and is not"
             ));
@@ -364,28 +372,26 @@ pub fn push_cmd(args: &[String]) -> Result<bool> {
         [] => String::new(),
         ["--approved", words] => words.to_string(),
         _ => {
-            return Err(
-                "usage: temper-v2 push [--approved \"Per decision <N> (<item>); reviewed <review file>\"]".to_string(),
-            );
+            return Err(format!(
+                "usage: temper-v2 push [--approved \"Per decision <N>[ (<item>)]; reviewed run/reviews/<name>.md\"]\n{RECORDS}"
+            ));
         }
     };
-    let decisions = match env::var_os(DECISIONS) {
+    let path = env::var_os(DECISIONS);
+    let decisions = match &path {
         None => None,
         Some(path) => {
-            Some(fs::read_to_string(&path).map_err(|e| format!("{DECISIONS}: {}: {e}", Path::new(&path).display()))?)
+            Some(fs::read_to_string(path).map_err(|e| format!("{DECISIONS}: {}: {e}", Path::new(path).display()))?)
         }
     };
+    let records = path.as_ref().and_then(|path| Path::new(path).parent());
+    let has_review = |file: &str| records.is_some_and(|records| records.join(file).is_file());
     let approved = if words.trim().is_empty() {
         String::new()
     } else {
-        let line = approval(&words, decisions.as_deref())?;
-        match (words.trim().starts_with("Sesh, "), &decisions, env::var_os(IN_BOX)) {
-            (_, _, Some(_)) => {}
-            (true, _, None) => println!("push: the approval is in the older form, and its decision is not checked"),
-            (false, Some(_), None) => println!("push: the approval cites a decision of Sesh's that DECISIONS.md holds"),
-            (false, None, None) => {
-                println!("push: the approval's form is checked, not its number: {DECISIONS} names no file")
-            }
+        let line = approval(&words, decisions.as_deref(), &has_review)?;
+        if env::var_os(IN_BOX).is_none() {
+            println!("push: the approval cites a decision of Sesh's that DECISIONS.md holds, and a review beside it");
         }
         line
     };
