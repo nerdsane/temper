@@ -73,7 +73,9 @@
 //!   which no look found failed to read or shown short: a log no node shows is no failed read, and no later look comes
 //!   to read it (the schedules end right after their last ask, with no quiet phase).
 //!
-//! Nothing yet asks a floor of what it judged.
+//! Nothing yet asks a floor of what it judged. The seed's report says how many moves it judged under a policy that
+//! reads a grant (`judged`), the one kind a state of a control log can decide otherwise than another, and beside them
+//! how many it judged in all.
 //!
 //! It names no SPEC promise in `covers` yet: the storm's apps read no grant and give or take none, so every state of a
 //! control log answers alike and nothing here can fail on the window (run/unit-notes/dst-pathologies.md, rows FR-1 and
@@ -89,8 +91,8 @@
 //! answered, committed and adopted by the deciding node, and not yet in the log its holder serves when the move is
 //! judged (a holder that took it over and has not restored it yet, or lost it with its disk), is judged as if it never
 //! was; and a change written again otherwise after such a loss is judged by what was written later.
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Mutex;
 
 use super::inv_door::{Asked, WINDOW_MS, heard_committed};
 use super::invariant::{Broken, Heard, Invariant, LogUnread, Observed, Sees, Snapshot, SpecId, plain_move};
@@ -98,7 +100,7 @@ use super::invariant::{Broken, Heard, Invariant, LogUnread, Observed, Sees, Snap
 use temper_kernel::asks::Asks;
 use temper_kernel::commit::{CommitKey, CommitRecord, MoveReply, MoveRequest, RefusedFor};
 use temper_kernel::control::{CONTROL_ACTOR, ControlRequest, grants_in};
-use temper_kernel::grants::AdoptedGrants;
+use temper_kernel::grants::{AdoptedGrants, reads_grants};
 use temper_kernel::platform::CLUSTER_LOG;
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_sim::Event;
@@ -111,11 +113,12 @@ pub const fn covers() -> &'static [SpecId] {
 /// The actors each node held at one look, by their runtime names.
 type HeldAt = BTreeMap<u64, BTreeSet<String>>;
 
-/// How many moves were judged, by what the client heard of each.
+/// How many moves were judged, by what the client heard of each, and how many of them under a policy that reads a grant.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Reached {
     pub permitted: u64,
     pub refused: u64,
+    pub under_grants: u64,
 }
 
 /// What this keeps between looks, each by the clock with no skew.
@@ -186,7 +189,7 @@ fn control_of(actor: &str) -> Option<String> {
 /// Each change of an app's grants reaches every move of it in its window, and none before it (the doc above).
 #[derive(Debug, Default)]
 pub struct GrantsReachInTime {
-    watched: Mutex<Watched>,
+    watched: RefCell<Watched>,
 }
 
 impl Invariant for GrantsReachInTime {
@@ -203,8 +206,8 @@ impl Invariant for GrantsReachInTime {
         self.look(seen).map_err(|what| self.broken(what))?;
         let watched = self
             .watched
-            .lock()
-            .map_err(|_| self.broken("a check before this one panicked".to_owned()))?;
+            .try_borrow_mut()
+            .map_err(|_| self.broken("this check's state is already in use by another look".to_owned()))?;
         // What no node shows at the run's end, of a move first taken up at the end look or the one before, which no
         // look found failed to read or shown short, is the one class left unjudged here: no later look comes for it.
         let kept: Vec<&(Decided, Wait)> = watched
@@ -229,6 +232,21 @@ impl Invariant for GrantsReachInTime {
             None => Ok(()),
         }
     }
+    fn judged(&self) -> Vec<(&'static str, u64)> {
+        let Ok(watched) = self.watched.try_borrow() else {
+            return vec![];
+        };
+        vec![("moves under a policy that reads a grant", watched.judged.under_grants)]
+    }
+    fn counted(&self) -> Option<String> {
+        let watched = self.watched.try_borrow().ok()?;
+        let Reached { permitted, refused, .. } = watched.judged;
+        Some(format!(
+            "{} moves judged in all ({permitted} let through by the policy, {refused} refused by it): a move under a \
+             policy that reads no grant is decided alike under every state of its control log",
+            permitted.saturating_add(refused)
+        ))
+    }
 }
 
 impl GrantsReachInTime {
@@ -249,8 +267,8 @@ impl GrantsReachInTime {
             .collect();
         let mut watched = self
             .watched
-            .lock()
-            .map_err(|_| "a check before this one panicked".to_owned())?;
+            .try_borrow_mut()
+            .map_err(|_| "this check's state is already in use by another look".to_owned())?;
         watched.looks = watched.looks.saturating_add(1);
         // Before the first look nothing is known of when anything was sent.
         let before = watched.last.unwrap_or_default();
@@ -289,6 +307,12 @@ impl GrantsReachInTime {
                         &mut watched.judged.refused
                     };
                     *count = count.saturating_add(1);
+                    if seen
+                        .app_served(&decided.actor)
+                        .is_some_and(|app| reads_grants(&app.policy))
+                    {
+                        watched.judged.under_grants = watched.judged.under_grants.saturating_add(1);
+                    }
                 }
                 Verdict::NotYet(kind, why) => {
                     let stuck = stuck_before || kind != Unread::NotShown;

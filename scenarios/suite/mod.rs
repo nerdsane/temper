@@ -15,9 +15,11 @@ mod inv_grants;
 mod inv_grants_told;
 mod inv_holder;
 mod inv_keys;
+mod inv_log_position;
 mod inv_modules;
 mod inv_no_gap;
 mod inv_no_panic;
+mod inv_outside;
 mod inv_policy;
 mod inv_status_timers;
 mod inv_tenant;
@@ -62,6 +64,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_wait_settled_before_its_timer",
         run: schedules::a_wait_settled_before_its_timer,
+    },
+    Entry {
+        name: "a_fire_on_the_rows_a_new_holder_inherited",
+        run: schedules::a_fire_on_the_rows_a_new_holder_inherited,
     },
 ];
 

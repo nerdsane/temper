@@ -4,7 +4,7 @@
 //! a proof, which `checks/77-proof-on-host-keeps-compaction` runs: this model's job is the order among the steps that proof takes as given,
 //! and the columnar copy and the window, which that proof has no word for.
 //!
-//! `../compaction` is this model before the second plant round. What is new here: what the bucket holds of the snapshot and the copy is kept
+//! `compaction` is this model before the second plant round. What is new here: what the bucket holds of the snapshot and the copy is kept
 //! apart from what the holder believes, so the properties read what a crash leaves (C-1); a repeat past the window is decided as new, and
 //! read (C-2); and a load is a step of its own that compacts what it may (C-3).
 

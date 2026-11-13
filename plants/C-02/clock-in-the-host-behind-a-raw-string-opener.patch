@@ -1,4 +1,5 @@
 check: 47-determinism
+line: crates/temper-host/src/lib.rs:11:61: nondeterministic_instant_now: call to nondeterministic `std::time::Instant::now`
 why: a lifetime named r, then a string, in a macro call: a token scan can read a raw string opener,
 lose its place among the quotes and take the clock read for a string. rustc reads the code.
 

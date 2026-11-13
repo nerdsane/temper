@@ -1,5 +1,7 @@
 # user-team: Temper used by a team
 
+Recorded on 9 November 2026, at the commits named below. "Today" and "now" here mean then, and main has moved since: see `README.md` in this folder.
+
 One agent using Temper as a team would: two tenants, several people and their programs, grants, and a policy on moves and reads. Learned from `docs/FIRST-RUN.md`, `docs/first-run/spec.qnt` and `tools/first-run/run.sh`; code read only after something failed, to say why. Everything below is real HTTP from another process (`curl`, and the app's own generated `client.py`) to a real `temper-serve`, on a real SeaweedFS bucket in docker (`chrislusf/seaweedfs@sha256:ccad23e1...`, the digest FIRST-RUN names), real disk and real admission, on `workspace-temper-v2-9`, whose load stayed between 55 and 120 on 16 threads. Keys and credentials were made there for each run, in files, and never printed. The app is invented. Findings are numbered as in `docs/DST-FINDINGS.md`.
 
 ## The team and its app

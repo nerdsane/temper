@@ -30,8 +30,8 @@
 //! their ends were heard, so a later look would judge each of them the same, and judges only those after them. What a
 //! look carries to the next is what judging those needs: how many have been judged, and for each actor, the furthest
 //! position a receipt among them names as of each receipt's end.
+use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::sync::Mutex;
 
 use temper_kernel::claims::GrantedMove;
 use temper_kernel::commit::{AskedOfASet, Conditional, MoveReply, MoveRequest, RefusedFor};
@@ -42,7 +42,7 @@ use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecI
 
 #[derive(Debug, Default)]
 pub struct LaterAnswersSeeAReceipt {
-    judged: Mutex<Furthest>,
+    judged: RefCell<Furthest>,
 }
 
 /// The answers judged so far, from the first: how many of them are judged, and for each actor, each receipt among those
@@ -88,8 +88,8 @@ impl LaterAnswersSeeAReceipt {
         };
         let mut judged = self
             .judged
-            .lock()
-            .map_err(|_| broken("a check before this one panicked".to_owned()))?;
+            .try_borrow_mut()
+            .map_err(|_| broken("this check's state is already in use by another look".to_owned()))?;
         let heard = seen.heard();
         let so_far = judged.judged;
         for heard in heard.get(so_far..).unwrap_or_default() {

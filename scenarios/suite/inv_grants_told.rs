@@ -21,8 +21,8 @@
 //! production's own mapping of a refusal to its answer (`temper_api::refusal::of_control`, code `no_change`), so the
 //! kernel's no-change refusal (DST-FINDINGS 204's fix) counts here when it lands, and before then no refusal does. No
 //! grant changes a decision of the storm's apps until the ledger's roles join; this holds the grants themselves.
+use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::sync::Mutex;
 
 use temper_ir::kinds::policy::Grantable;
 use temper_kernel::control::{CONTROL_ACTOR, ControlRefusal, ControlReply, ControlRequest, GrantAsked};
@@ -35,7 +35,7 @@ use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecI
 
 #[derive(Debug, Default)]
 pub struct GrantsHeldAsTold {
-    kept: Mutex<Kept>,
+    kept: RefCell<Kept>,
 }
 
 /// What the looks so far carry: how many finished asks they read, what each grant is as told, and each key a give or
@@ -95,8 +95,8 @@ impl GrantsHeldAsTold {
         };
         let mut kept = self
             .kept
-            .lock()
-            .map_err(|_| broken("a check before this one panicked".to_owned()))?;
+            .try_borrow_mut()
+            .map_err(|_| broken("this check's state is already in use by another look".to_owned()))?;
         let heard = seen.heard();
         let from = kept.looked;
         for one in heard
