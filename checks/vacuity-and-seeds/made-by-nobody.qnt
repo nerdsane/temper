@@ -1,4 +1,4 @@
-// A tag made only with one mark in twelve, so few records are made, few actors are held, and a takeover is rare. For checks/85-vacuity-and-seeds.
+// A tag no caller may make, so no record is made, no actor is held, and no seed can reach a takeover. For checks/85-vacuity-and-seeds.
 module tag_record {
   import temper.* from "./temper"
 
@@ -14,7 +14,7 @@ module tag_record {
     { name: "make", from: FirstMove },
   ]
 
-  pure def make_guard(i: MakeIn, c: Ctx): bool = require(i.mark == 1001, "A tag is made only with its one mark.")
+  pure def make_guard(i: MakeIn, c: Ctx): bool = require(i.mark >= 0, "A tag is made with a mark of zero or more.")
   pure def make_apply(i: MakeIn, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { phase: Made, mark: i.mark }, follow: [] }
   // temper:generated begin
   // temper:generated end
@@ -25,7 +25,10 @@ module tag {
   import tag_record as tag_record
 
   pure val statements: List[Statement] = [
-    { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Tag", moves: ["make"] }), when: Always },
+    { decide: Forbid, who: CallerPerson, what: MovesOf({ record: "Tag", moves: ["make"] }), when: Always },
+    { decide: Forbid, who: CallerAgent, what: MovesOf({ record: "Tag", moves: ["make"] }), when: Always },
+    { decide: Forbid, who: CallerApp, what: MovesOf({ record: "Tag", moves: ["make"] }), when: Always },
+    { decide: Forbid, who: CallerAnonymous, what: MovesOf({ record: "Tag", moves: ["make"] }), when: Always },
   ]
   // temper:generated begin
   // temper:generated end
