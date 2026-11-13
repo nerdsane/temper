@@ -247,10 +247,11 @@ production code run in DST, and none copies temperd's logic into v2. Each is dro
   `temperd_dst::HandlerPanic`; scenarios/suite/inv_vault.rs `temper_egress::vault::object_named`, `opened` and
   `VaultFailed`, and `temper_egress::secret::value::Secret`. A judge holds a run to what the runtime and the vault
   record, read with their own types (decision 189's independent audit), so the reach is by design; a row for the whole
-  package would let any scenario drive a run by hand. Red first: `checks/47-determinism` at nerdsane/temper-v2
-  bfdaccfb3 reported those 26 `structure_harness_reach` findings in the three files (run/logs/dstp-B/47-after-f276135fe.log
-  in Temper v2's records, after the suite's RefCell sweep); with this patch they are gone and none is new
-  (47-gone-judge-reach.log). Offered to Arun in `run/for-arun.md`'s decision 188 section.
+  package would let any scenario drive a run by hand. Red first: `checks/47-determinism` reported those 26
+  `structure_harness_reach` findings in the three files at nerdsane/temper-v2 bfdaccfb3 and at f276135fe, the suite's
+  RefCell sweep (run/logs/dstp-B/47-before-bfdaccfb3.log and 47-after-f276135fe.log in Temper v2's records); with this
+  patch, in the `$` form, at 03321b194, they are gone and nothing is new but main's own lines
+  (47-judge-reach-vs-cells.log). Offered to Arun in `run/for-arun.md`'s decision 188 section.
 
 ### Kept, frozen, because Temper v2 can't build or run without them
 
