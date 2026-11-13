@@ -321,11 +321,11 @@ pub fn approval_cases() -> (usize, Vec<String>) {
     );
     let cases = [
         ("Per decision 192 (h); reviewed run/reviews/x.md", decisions, true),
-        ("Per decision 192 (h); reviewed run/reviews/x.md", None, true),
+        ("Per decision 192 (h); reviewed run/reviews/x.md", None, false),
         (
             "Sesh, \"raise\", decision 192 (a); reviewed run/reviews/x.md",
             decisions,
-            true,
+            false,
         ),
         ("Per decision 999 (a); reviewed run/reviews/x.md", decisions, false),
         ("Per decision 190 (a); reviewed run/reviews/x.md", decisions, false),
