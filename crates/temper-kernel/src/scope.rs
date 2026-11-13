@@ -15,6 +15,10 @@
 //! - an actor: `t<tenant>-a<app>-<actor>/`, and the runtime holds it under the same text with no `/`
 //! - a tenant's platform log: the runtime holds it under `t<tenant>-platform`
 //!
+//! The cluster's own state, what its platform log holds, belongs to no tenant (S-LOG-11) and writes no key here. Its
+//! handle comes from `mint_cluster`, which takes nothing, so no request or record picks it, and which only a node's
+//! keeping of what that log said of claimed pairs calls (`caller::NodeClaims`).
+//!
 //! Tenant and app ids are written at one width, so one tenant's or app's prefix never starts another's.
 
 use alloc::collections::BTreeMap;
@@ -22,7 +26,7 @@ use alloc::format;
 use alloc::string::String;
 
 pub use temper_ir::errors::InputError;
-pub use temper_ir::scope::{ActorId, ActorScope, AppId, AppScope, Scope, TenantId, TenantScope};
+pub use temper_ir::scope::{ActorId, ActorScope, AppId, AppScope, ClusterScope, Scope, TenantId, TenantScope};
 
 /// What follows a tenant's prefix in the name of its platform log. An app's name has `a` there.
 const PLATFORM_LOG: &str = "platform";
@@ -133,6 +137,15 @@ pub(crate) fn mint_drawn_tenant(tenant: TenantId) -> ScopeHandle<TenantScope> {
 pub(crate) fn mint_drawn_app(tenant: &ScopeHandle<TenantScope>, app: AppId) -> ScopeHandle<AppScope> {
     ScopeHandle {
         scope: AppScope::new(tenant.scope, app),
+    }
+}
+
+/// The handle of the cluster's own state. There is one cluster, so this takes nothing, and no request or record picks
+/// it. It stays private to this crate, and `checks/48-scope` lists it whole and holds its calls to what a node keeps of
+/// the cluster log's claims (`caller::NodeClaims`).
+pub(crate) fn mint_cluster() -> ScopeHandle<ClusterScope> {
+    ScopeHandle {
+        scope: ClusterScope::default(),
     }
 }
 
