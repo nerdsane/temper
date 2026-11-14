@@ -48,9 +48,11 @@ the audit's floor (below), and 14 passes.
 From decision 207, at fd400c4c6 (`work/dstp-B-setup-first`), the storm installs its apps before any fault, as temperd's
 own storm starts from ready actors, so no storm seed installs nothing there: every seed's setup of 0-63 went through
 with no faults on, 63 asking each request of the install path once and seed 9 asking two adoption reads twice
-(DST-FINDINGS 230). The class stays the written schedules': their setups install under the seed's faults (`Run::start`,
-`Run::start_holding`), and their lines here and in 60-dst say so. The storm's lines this section held, at 1be88eb66, are
-gone with the class; seeds 8, 18, 25 and 27 pass at fd400c4c6, and 0, 13, 22 and 61 hold no receipt (below).
+(DST-FINDINGS 230). The class stays the written schedules': their setups ask the install path under the seed's faults
+(`Run::start`, `Run::start_holding`), and their lines here and in 60-dst say so. No schedule's subject is installing
+under faults: that is the design's installs-under-faults storm's, not built yet. The storm's lines this section held, at
+1be88eb66, are gone with the class; seeds 8, 18, 25 and 27 pass at fd400c4c6, and 0, 13, 22 and 61 hold no receipt
+(below).
 
 ## The storm committed nothing (B, the suite's base)
 
@@ -97,8 +99,9 @@ and seed 27 installs nothing.
 At fd400c4c6, with the setup before the faults, 24 of seeds 0-63 hold no receipt after the storm (0, 1, 5, 12, 13, 21,
 22, 26, 31, 32, 34, 36, 37, 39, 44, 47, 48, 49, 50, 51, 52, 55, 61 and 63), against 8 at its base, status draws
 c28a0cf2e, whose 34 seeds that installed nothing now install: every one of them installed its apps, and the storm's
-moves under its faults committed nothing the client heard, DST-FINDINGS 202's class. Seeds 2, 9 and 14 pass there. The
-seeds' runs: run/logs/dstp-B/setup-first-storm-0-63.log in the records.
+moves under its faults committed nothing the client heard; the logs show only `receipts: 0`, and no trace at fd400c4c6
+is taken, so whether this is DST-FINDINGS 202's class there is not shown. Seeds 2, 9 and 14 pass there. The seeds' runs:
+run/logs/dstp-B/setup-first-storm-0-63.log in the records.
 
 scenario=a_storm_holds_every_invariant seed=0 commit=fd400c4c6882ef5210642043463c12a89471cca6 assertion=transition 22929: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: AuditCounts { receipts: 0, refusals: 0, reads: 569, claim_nothing: 0, unjudged: 355 }
 scenario=a_storm_holds_every_invariant seed=1 commit=fd400c4c6882ef5210642043463c12a89471cca6 assertion=transition 37377: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: AuditCounts { receipts: 0, refusals: 0, reads: 475, claim_nothing: 0, unjudged: 296 }
