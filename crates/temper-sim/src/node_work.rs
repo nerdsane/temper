@@ -15,7 +15,6 @@ use std::task::{Context, Poll, Waker};
 use temper_egress::client::Client;
 use temper_egress::door::EgressDoor;
 use temper_egress::effects::{DoorCall, DoorCalling};
-use temper_egress::vault::VaultFailed;
 use temper_host::grants::FollowedGrants;
 use temper_host::modules::{FoundApp, FoundBundles, FoundIn};
 use temper_host::node_task::{AskFailed, Asking, Keying, NodeSeam, OutsideWork, Running, Waiting};
@@ -228,12 +227,12 @@ impl NodeSeam for Seam {
     /// This life of the node's own vault reads the value off the run's store, over the run's outside world, as serve's
     /// does over its sockets, its steps going on as the run moves. A node of a run that keeps no vault, as one started with
     /// no `--vault-store`, holds no value.
-    fn read_key<'a>(&'a self, key: &'a VaultKey, version: u64) -> Keying<'a> {
+    fn read_key<'a>(&'a self, key: &'a VaultKey, version: u64, call: DoorCall) -> Keying<'a> {
         let vault = self.vault.clone();
         Box::pin(async move {
             match vault {
-                Some(vault) => vault.0.read(key, version).await,
-                None => Err(VaultFailed::NoSuchValue),
+                Some(vault) => vault.0.key(key, version, call).await,
+                None => Some(call),
             }
         })
     }
