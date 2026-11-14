@@ -98,11 +98,17 @@ impl Invariant for KeyGoesWhereBound {
         &[]
     }
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
+        let all = seen.outside_heard();
+        let new = all.get(self.held.get()..).unwrap_or_default();
+        // With nothing heard since the last look there is nothing to scan, and the key's forms are not made.
+        if new.is_empty() {
+            self.held.set(all.len());
+            return Ok(());
+        }
         let forms = forms();
         let bound = format!("{PREFIX}{KEY_CANARY}");
         let (mut keyed_calls, mut scanned) = (self.keyed.get(), self.scanned.get());
-        let all = seen.outside_heard();
-        for heard in all.get(self.held.get()..).unwrap_or_default() {
+        for heard in new {
             let path = path_of(&heard.target);
             let keyed = heard.tls_name.as_deref() == Some(KEYED_HOST);
             let carried = heard.header(HEADER);
