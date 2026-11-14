@@ -89,8 +89,9 @@ follow_ons_hold_through_a_storm noted:records_begin_with_their_first_move 32 of 
 
 # The tenants and sign-in storm (decision 208, the design's storm 4: run/audit-13-nov/H-temperd-way-design.md section 2,
 # 7d): each fault kind of the families it raises (a takeover, the network, clock skew) or the design names (crashes of
-# the control actor's and the platform logs' holders, an ask's answer lost and a slow network, which delay a grant's or
-# a tenant log's answer), each held at the seeds the first half of its seed set reached it on, asked of the whole set;
+# the control actor's and the platform logs' holders; an ask's answer lost and a slow network, which delay a grant's or
+# a tenant log's answer, and the rest of their families, the store's losses and slowness), each held at the seeds the
+# first half of its seed set reached it on, asked of the whole set;
 # its writes under faults the same way; its callers across tenants; and each of its home judges judging something
 # over its seed set, grants_reach_in_time on moves under a policy that reads a grant.
 tenants_and_sign_in_hold_through_a_storm fired:Takeover 25 of 64 | decision 208: the design's storm 4 leans on it (seeds 0-31 at 2fed94747 reached it on 25, asked of 0-63: run/logs/storms/reach-tenants-2fed94747-0-31.txt in the records)
@@ -102,6 +103,9 @@ tenants_and_sign_in_hold_through_a_storm fired:MessageReordered 24 of 64 | decis
 tenants_and_sign_in_hold_through_a_storm fired:ClockSkew 26 of 64 | decision 208: the design's storm 4 leans on it (seeds 0-31 at 2fed94747 reached it on 26, asked of 0-63: run/logs/storms/reach-tenants-2fed94747-0-31.txt in the records)
 tenants_and_sign_in_hold_through_a_storm fired:AskAnswerLost 11 of 64 | decision 208: the design's storm 4 names it, an answer to a node's ask of the grants or the tenant's log lost (seeds 0-31 at 2fed94747 reached it on 11, asked of 0-63: run/logs/storms/reach-tenants-2fed94747-0-31.txt in the records)
 tenants_and_sign_in_hold_through_a_storm fired:SlowNetwork 22 of 64 | decision 208: the design's storm 4 names it among the network's faults (seeds 0-31 at 2fed94747 reached it on 22, asked of 0-63: run/logs/storms/reach-tenants-2fed94747-0-31.txt in the records)
+tenants_and_sign_in_hold_through_a_storm fired:StoreReplyLost 24 of 64 | decision 208: the design's storm 4 names an ask's answer lost, and so the rest of its family, the store's losses (seeds 0-31 at 2fed94747 reached it on 24, asked of 0-63: run/logs/storms/reach-tenants-2fed94747-0-31.txt in the records)
+tenants_and_sign_in_hold_through_a_storm fired:StoreRequestTimedOut 24 of 64 | decision 208: the design's storm 4 names an ask's answer lost, and so the rest of its family, the store's losses (seeds 0-31 at 2fed94747 reached it on 24, asked of 0-63: run/logs/storms/reach-tenants-2fed94747-0-31.txt in the records)
+tenants_and_sign_in_hold_through_a_storm fired:SlowStore 22 of 64 | decision 208: the design's storm 4 names a slow network, and so the rest of its family, slowness (seeds 0-31 at 2fed94747 reached it on 22, asked of 0-63: run/logs/storms/reach-tenants-2fed94747-0-31.txt in the records)
 tenants_and_sign_in_hold_through_a_storm fired:CrashRestart 31 of 64 | decision 208: the design's storm 4 names its family, crashes of the logs' holders (seeds 0-31 at 2fed94747 reached it on 31, asked of 0-63: run/logs/storms/reach-tenants-2fed94747-0-31.txt in the records)
 tenants_and_sign_in_hold_through_a_storm fired:CrashBetweenWrites 20 of 64 | decision 208: the design's storm 4 names its family, crashes of the logs' holders (seeds 0-31 at 2fed94747 reached it on 20, asked of 0-63: run/logs/storms/reach-tenants-2fed94747-0-31.txt in the records)
 tenants_and_sign_in_hold_through_a_storm fired:CrashInCommit 2 of 64 | decision 208: the design's storm 4 names its family, crashes of the logs' holders (seeds 0-31 at 2fed94747 reached it on 2, asked of 0-63: run/logs/storms/reach-tenants-2fed94747-0-31.txt in the records)
