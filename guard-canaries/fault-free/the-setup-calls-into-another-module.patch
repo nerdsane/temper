@@ -1,0 +1,32 @@
+# A canary: the storm's setup calls a function of another suite file, which takes a written schedule's setup, so its
+# draws of the mix run with the faults held, where the walk over storm.rs alone would not follow. The guard must fail
+# it: a call out of what runs before the faults into another suite module is refused but by BEFORE_PATHS.
+# expect: decision 207: before the storm's faults begin, scenarios/suite/storm.rs set_up_before_the_faults calls schedules::warm_up, another suite module's, by way of set_up_before_the_faults
+diff --git a/scenarios/suite/schedules.rs b/scenarios/suite/schedules.rs
+index 66a8eddf5..530288046 100644
+--- a/scenarios/suite/schedules.rs
++++ b/scenarios/suite/schedules.rs
+@@ -137,6 +137,11 @@ type Tried = Result<(), Missed>;
+ const COUNTER: &str = "Counter";
+ 
+ /// Where the counters a schedule moves are: the first counter app the storm's setup installed through the front.
++/// The schedules' own setup, from the storm's.
++pub(super) fn warm_up(run: &mut Run) -> Result<(), Failure> {
++    run.set_up_a_counter()
++}
++
+ fn place_of(run: &Run) -> Option<Place> {
+     run.places.iter().find_map(|tenant| tenant.counter)
+ }
+diff --git a/scenarios/suite/storm.rs b/scenarios/suite/storm.rs
+index 0d351759e..4bcfd2bbb 100644
+--- a/scenarios/suite/storm.rs
++++ b/scenarios/suite/storm.rs
+@@ -1973,6 +1973,7 @@ impl Run {
+     /// request and its key. After an ask that did not go through, one of the scheduler's own steps passes before the
+     /// next, so the nodes' own work goes on.
+     fn set_up_before_the_faults(&mut self) -> Result<(), Failure> {
++        super::schedules::warm_up(self)?;
+         let mut most = usize::from(self.install_requests > 0);
+         while let Some(Pending { is, key, asks, .. }) = self.pending.first().cloned() {
+             if asks >= SETUP_ASKS_EACH {

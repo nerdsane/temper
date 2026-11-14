@@ -1,4 +1,5 @@
-//! What one commit holds of its move, read from every log a node serves, after every step. Three judges, each written
+//! What one commit holds of its move, read from each node's log once each commit or restore there changes it, as it
+//! comes (decision 208), and from every log a node serves at the run's end. Three judges, each written
 //! from its SPEC entry's words and naming that entry once another hand's plant of it is caught here (run/unit-notes/
 //! suite-coverage.md); until then each names none.
 //!
@@ -83,13 +84,19 @@
 //! (the kernel's own, which a judge would have to compute again), a repeat refused where it should have its receipt, a
 //! repeat past If-Match or a pin, and a caller's key that equals a follow-on's.
 //!
-//! Each judges each log from the first row no earlier look judged in it, when its rows begin with the rows judged
-//! before, with what judging those left; any other log is judged again from its first row. A log a look can't read, and
-//! every log of a node whose disk a fault changed where it lay, is kept and read again, never skipped (unread.rs), and
-//! each still kept at the run's end breaks the judge that kept it. A row that does not decode breaks it.
+//! While the run goes on, each judges, after each transition, the node's log of each actor that a commit or a restore
+//! of that transition changed or may have (a run's transaction about to commit there, rolled back, its node's report
+//! that it committed, or a restore: `Seen::changed`), read from that node as it serves it (`Seen::shown`,
+//! `Unread::look_at`), not every log after every step. Each judges each such log from the first row no earlier look
+//! judged in it, when its rows begin with the rows judged before, with what judging those left; any other log is judged
+//! again from its first row. A log a look can't read, and every log of a node whose disk a fault changed where it lay,
+//! is kept and read again at every later look, never skipped (unread.rs). At the run's end, after the quiet phase, each
+//! judges every log a node serves, as a look after every step did before, and each still kept then breaks the judge
+//! that kept it. A row that does not decode breaks it. A log changed with no commit or restore heard, by a restore
+//! before its report or by a fault on its node's disk, is read at every look while that lasts (`Seen::changed`).
 //!
-//! Each says how much it judged, for the seed's report (`counted`), each commit once however many logs and looks showed
-//! it, by its actor and position.
+//! Each says how much it judged, for the seed's report (`judged`, and `counted` beside it), each commit once however
+//! many logs and looks showed it, by its actor and position.
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -102,7 +109,7 @@ use temper_kernel::claims::GrantedMove;
 use temper_kernel::commit::{AskedOfASet, CommitKey, CommitRecord, Conditional, MoveReply, MoveRequest, WrittenRecord};
 use temper_sim::Event;
 
-use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId};
+use super::invariant::{Broken, Heard, Invariant, Observed, Seen, Sees, Snapshot, SpecId};
 use super::unread::Unread;
 
 /// One commit, by its actor and position.
@@ -147,12 +154,23 @@ struct InALog<'a> {
 }
 
 impl LogWalk {
-    /// One look: each log that reads now, and each kept from an earlier look, its commits handed to `judge` in order
-    /// from the first no earlier look judged in it, each with what the commits before it left.
-    fn look(&self, seen: &dyn Sees, mut judge: impl FnMut(&InALog<'_>) -> Result<(), String>) -> Result<(), String> {
+    /// One look: the logs it reads, their commits handed to `judge` in order from the first no earlier look judged in
+    /// each, each with what the commits before it left. While the run goes on, those are the logs a commit or a restore
+    /// of this transition changed (`Seen::shown`), and each kept from an earlier look, read from their nodes now; at
+    /// the run's end (`new` none), every log the snapshot holds, and each kept.
+    fn look(
+        &self,
+        new: Option<&Seen<'_>>,
+        seen: &dyn Sees,
+        mut judge: impl FnMut(&InALog<'_>) -> Result<(), String>,
+    ) -> Result<(), String> {
         let mut logs = self.logs.try_borrow_mut().map_err(|_| in_use())?;
         let no_look = |node| seen.disk_damaged(node).then(|| damaged(node));
-        for (node, actor, rows) in self.unread.look(seen, no_look)? {
+        let read = match new {
+            None => self.unread.look(seen, no_look)?,
+            Some(new) => self.unread.look_at(new, seen, no_look)?,
+        };
+        for (node, actor, rows) in read {
             let (start, mut so_far) = match logs.remove(&(node, actor.clone())) {
                 Some((judged, so_far)) if rows.starts_with(&judged) => (judged.len(), so_far),
                 Some(_) | None => (0, SoFar::default()),
@@ -215,11 +233,14 @@ impl Invariant for CommitTimeMovesOnlyForward {
     fn covers(&self) -> &'static [SpecId] {
         &["S-COMMIT-01"]
     }
-    fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
-        self.look(seen)
+    fn saw(&self, new: &Seen<'_>, now: &Observed<'_>) -> Result<(), Broken> {
+        self.look(Some(new), now)
+    }
+    fn check(&self, _seen: &Observed<'_>) -> Result<(), Broken> {
+        Ok(())
     }
     fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
-        self.look(seen)?;
+        self.look(None, seen)?;
         self.walked.none_left().map_err(|what| self.broken(what))
     }
     fn counted(&self) -> Option<String> {
@@ -255,10 +276,10 @@ impl CommitTimeMovesOnlyForward {
         }
     }
 
-    fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
+    fn look(&self, new: Option<&Seen<'_>>, seen: &dyn Sees) -> Result<(), Broken> {
         let mut judged = self.judged.try_borrow_mut().map_err(|_| self.broken(in_use()))?;
         self.walked
-            .look(seen, |one| {
+            .look(new, seen, |one| {
                 let (commit, at) = (one.commit, (one.actor.to_owned(), one.commit.position));
                 if let Some(before) = &one.before.last_time {
                     if commit.commit_time < *before {
@@ -369,21 +390,32 @@ impl Invariant for RecordsBeginWithTheirFirstMove {
     fn covers(&self) -> &'static [SpecId] {
         &[]
     }
-    fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
-        self.look(seen)
+    fn saw(&self, new: &Seen<'_>, now: &Observed<'_>) -> Result<(), Broken> {
+        self.look(Some(new), now)
+    }
+    fn check(&self, _seen: &Observed<'_>) -> Result<(), Broken> {
+        Ok(())
     }
     fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
-        self.look(seen)?;
+        self.look(None, seen)?;
         self.walked.none_left().map_err(|what| self.broken(what))
+    }
+    fn judged(&self) -> Vec<(&'static str, u64)> {
+        let Ok(judged) = self.judged.try_borrow() else {
+            return vec![];
+        };
+        vec![
+            ("records begun", u64::try_from(judged.begun.len()).unwrap_or(u64::MAX)),
+            (
+                "moves under an initial action held to an absent record",
+                u64::try_from(judged.initial.len()).unwrap_or(u64::MAX),
+            ),
+        ]
     }
     fn counted(&self) -> Option<String> {
         let judged = self.judged.try_borrow().ok()?;
         Some(format!(
-            "{}: {} records begun, {} moves under an initial action held to an absent record, {} commits under a \
-             bundle not loaded",
-            self.name(),
-            judged.begun.len(),
-            judged.initial.len(),
+            "{} commits under a bundle not loaded",
             judged.unknown_bundle.len()
         ))
     }
@@ -397,10 +429,10 @@ impl RecordsBeginWithTheirFirstMove {
         }
     }
 
-    fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
+    fn look(&self, new: Option<&Seen<'_>>, seen: &dyn Sees) -> Result<(), Broken> {
         let mut judged = self.judged.try_borrow_mut().map_err(|_| self.broken(in_use()))?;
         self.walked
-            .look(seen, |one| {
+            .look(new, seen, |one| {
                 let (commit, at) = (one.commit, (one.actor.to_owned(), one.commit.position));
                 if commit.refused.is_some() && !commit.written.is_empty() {
                     return Err(format!(
@@ -529,24 +561,38 @@ impl Invariant for ARepeatGetsItsFirstReceipt {
     fn covers(&self) -> &'static [SpecId] {
         &[]
     }
-    fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
-        self.look(seen)
+    fn saw(&self, new: &Seen<'_>, now: &Observed<'_>) -> Result<(), Broken> {
+        self.look(Some(new), now)
+    }
+    fn check(&self, _seen: &Observed<'_>) -> Result<(), Broken> {
+        Ok(())
     }
     fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
-        self.look(seen)?;
+        self.look(None, seen)?;
         self.walked.none_left().map_err(|what| self.broken(what))
+    }
+    fn judged(&self) -> Vec<(&'static str, u64)> {
+        let Ok(judged) = self.judged.try_borrow() else {
+            return vec![];
+        };
+        vec![
+            (
+                "commits' keys held to their logs",
+                u64::try_from(judged.keys.len()).unwrap_or(u64::MAX),
+            ),
+            (
+                "repeats held to their key's first receipt",
+                u64::try_from(judged.repeats).unwrap_or(u64::MAX),
+            ),
+            (
+                "receipts held to the commit they name",
+                u64::try_from(judged.matched.len()).unwrap_or(u64::MAX),
+            ),
+        ]
     }
     fn counted(&self) -> Option<String> {
         let judged = self.judged.try_borrow().ok()?;
-        Some(format!(
-            "{}: {} commits' keys held to their logs, {} repeats held to their key's first receipt, {} receipts held \
-             to the commit they name, {} receipts whose commit no look read",
-            self.name(),
-            judged.keys.len(),
-            judged.repeats,
-            judged.matched.len(),
-            judged.waiting.len()
-        ))
+        Some(format!("{} receipts whose commit no look read", judged.waiting.len()))
     }
 }
 
@@ -558,11 +604,11 @@ impl ARepeatGetsItsFirstReceipt {
         }
     }
 
-    fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
+    fn look(&self, new: Option<&Seen<'_>>, seen: &dyn Sees) -> Result<(), Broken> {
         let mut judged = self.judged.try_borrow_mut().map_err(|_| self.broken(in_use()))?;
         // Each log: no key in two of its commits, and what each commit under a caller's key was the write of.
         self.walked
-            .look(seen, |one| {
+            .look(new, seen, |one| {
                 let commit = one.commit;
                 if let Some(earlier) = one.before.keys.get(&commit.key) {
                     return Err(format!(

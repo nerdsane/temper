@@ -4,13 +4,16 @@
 //! call's request at most once, and only one a log journaled as started. These name no SPEC promise in `covers` until a
 //! plant another hand writes shows each failing within the checks' seeds (run/unit-notes/suite-coverage.md).
 //!
-//! Each node's log of each actor it holds is read, as that node serves it (`Sees::held`), so a run's record that no client
-//! asked of is judged too. A log a look can't read is deferred, never skipped (scenarios/suite/unread.rs): it is kept and
-//! read again at every later look, and at the run's end every log still kept must read. Whether a request the outside
-//! world heard has a journaled start is judged at a look that leaves no log kept, as it needs every log; the starts
-//! seen so far are kept between looks, since a journaled start stays in its log. A row that does not decode breaks the
-//! run. A resend under the same key is not built for a module's door call (docs/NOT-WIRED.md), so a call is heard at
-//! most once; once it is, this counts the starts journaled per key instead.
+//! Each node's log of each actor it holds is read, as that node serves it (`Sees::held`), so a run's record that no
+//! client asked of is judged too: while the run goes on, after each transition that a commit or a restore changed it in
+//! (decision 208: `Seen::shown`, `Unread::look_at`), and at the run's end every log. The destinations a calling module
+//! declares are kept from each log read, so each look holds the outside world's requests to every one seen so far. A
+//! log a look can't read is deferred, never skipped (scenarios/suite/unread.rs): it is kept and read again at every
+//! later look, and at the run's end every log still kept must read. Whether a request the outside world heard has a
+//! journaled start is judged at a look that leaves no log kept, as it needs every log; the starts seen so far are kept
+//! between looks, since a journaled start stays in its log. A row that does not decode breaks the run. A resend under
+//! the same key is not built for a module's door call (docs/NOT-WIRED.md), so a call is heard at most once; once it is,
+//! this counts the starts journaled per key instead.
 //!
 //! Each says how much it judged, for the seed's report (`judged`): the door calls whose journal it read, by actor, run
 //! and place; the module calls whose outcome it read, by actor and call; and the door calls the outside world heard at
@@ -19,7 +22,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use super::invariant::{Broken, Invariant, LogUnread, Observed, Sees, Snapshot, SpecId};
+use super::invariant::{Broken, Invariant, LogUnread, Observed, Seen, Sees, Snapshot, SpecId};
 use super::unread::Unread;
 use temper_egress::effects::KEY_HEADER;
 use temper_ir::kinds::door::{Door, Reach};
@@ -56,6 +59,8 @@ pub struct SendsOnceAJournaledStart {
     started: RefCell<BTreeSet<String>>,
     /// How many door calls' keys the outside world had heard at a calling module's destination, at the last look.
     heard: Cell<u64>,
+    /// The hosts of the destinations a calling module of each actor a look read declares, kept from look to look.
+    hosts: RefCell<BTreeSet<String>>,
 }
 
 impl Invariant for DoorCallsJournaledOnce {
@@ -65,11 +70,14 @@ impl Invariant for DoorCallsJournaledOnce {
     fn covers(&self) -> &'static [SpecId] {
         &[]
     }
-    fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
-        self.look(seen)
+    fn saw(&self, new: &Seen<'_>, now: &Observed<'_>) -> Result<(), Broken> {
+        self.look(Some(new), now)
+    }
+    fn check(&self, _seen: &Observed<'_>) -> Result<(), Broken> {
+        Ok(())
     }
     fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
-        self.look(seen)?;
+        self.look(None, seen)?;
         self.unread.none_left().map_err(|what| broken(self.name(), what))
     }
     fn judged(&self) -> Vec<(&'static str, u64)> {
@@ -81,10 +89,11 @@ impl Invariant for DoorCallsJournaledOnce {
 }
 
 impl DoorCallsJournaledOnce {
-    /// One look: each log that reads now, and each kept from an earlier look, judged.
-    fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
+    /// One look: each log a commit or a restore of this transition changed (`new`), or at the run's end each log every
+    /// node serves, and each kept from an earlier look, judged.
+    fn look(&self, new: Option<&Seen<'_>>, seen: &dyn Sees) -> Result<(), Broken> {
         let mut calls = self.calls.try_borrow_mut().map_err(|_| broken(self.name(), in_use()))?;
-        for Log { node, actor, commits } in served(seen, &self.unread).map_err(|what| broken(self.name(), what))? {
+        for Log { node, actor, commits } in served(new, seen, &self.unread).map_err(|what| broken(self.name(), what))? {
             door_calls_once(&commits, |key, place| {
                 calls.insert((actor.clone(), key.to_owned(), place));
             })
@@ -101,11 +110,14 @@ impl Invariant for EachCallEndsOnce {
     fn covers(&self) -> &'static [SpecId] {
         &[]
     }
-    fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
-        self.look(seen)
+    fn saw(&self, new: &Seen<'_>, now: &Observed<'_>) -> Result<(), Broken> {
+        self.look(Some(new), now)
+    }
+    fn check(&self, _seen: &Observed<'_>) -> Result<(), Broken> {
+        Ok(())
     }
     fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
-        self.look(seen)?;
+        self.look(None, seen)?;
         self.unread.none_left().map_err(|what| broken(self.name(), what))
     }
     fn judged(&self) -> Vec<(&'static str, u64)> {
@@ -117,10 +129,11 @@ impl Invariant for EachCallEndsOnce {
 }
 
 impl EachCallEndsOnce {
-    /// One look: each log that reads now, and each kept from an earlier look, judged.
-    fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
+    /// One look: each log a commit or a restore of this transition changed (`new`), or at the run's end each log every
+    /// node serves, and each kept from an earlier look, judged.
+    fn look(&self, new: Option<&Seen<'_>>, seen: &dyn Sees) -> Result<(), Broken> {
         let mut ends = self.ends.try_borrow_mut().map_err(|_| broken(self.name(), in_use()))?;
-        for Log { node, actor, commits } in served(seen, &self.unread).map_err(|what| broken(self.name(), what))? {
+        for Log { node, actor, commits } in served(new, seen, &self.unread).map_err(|what| broken(self.name(), what))? {
             calls_end_once(&commits, |key| {
                 ends.insert((actor.clone(), key.to_owned()));
             })
@@ -137,13 +150,32 @@ impl Invariant for SendsOnceAJournaledStart {
     fn covers(&self) -> &'static [SpecId] {
         &[]
     }
-    fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
-        let logs = served(seen, &self.unread).map_err(|what| broken(self.name(), what))?;
+    fn saw(&self, new: &Seen<'_>, now: &Observed<'_>) -> Result<(), Broken> {
+        self.look(Some(new), now)
+    }
+    fn check(&self, _seen: &Observed<'_>) -> Result<(), Broken> {
+        Ok(())
+    }
+    fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
+        served(None, seen, &self.unread).map_err(|what| broken(self.name(), what))?;
+        self.unread.none_left().map_err(|what| broken(self.name(), what))
+    }
+    fn judged(&self) -> Vec<(&'static str, u64)> {
+        vec![("door calls the outside world heard", self.heard.get())]
+    }
+}
+
+impl SendsOnceAJournaledStart {
+    /// One look: the starts journaled in each log a commit or a restore of this transition changed, and in each kept
+    /// from an earlier look, and the hosts of the destinations its actor's calling modules declare, kept; then every
+    /// request the outside world heard at one of those hosts, held to them.
+    fn look(&self, new: Option<&Seen<'_>>, seen: &Observed<'_>) -> Result<(), Broken> {
+        let logs = served(new, seen, &self.unread).map_err(|what| broken(self.name(), what))?;
         let mut started = self
             .started
             .try_borrow_mut()
             .map_err(|_| broken(self.name(), in_use()))?;
-        let mut hosts: BTreeSet<String> = BTreeSet::new();
+        let mut hosts = self.hosts.try_borrow_mut().map_err(|_| broken(self.name(), in_use()))?;
         for Log { actor, commits, .. } in &logs {
             hosts.extend(calling_hosts(seen, actor));
             for commit in commits.iter() {
@@ -184,13 +216,6 @@ impl Invariant for SendsOnceAJournaledStart {
             }
         }
         Ok(())
-    }
-    fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
-        served(seen, &self.unread).map_err(|what| broken(self.name(), what))?;
-        self.unread.none_left().map_err(|what| broken(self.name(), what))
-    }
-    fn judged(&self) -> Vec<(&'static str, u64)> {
-        vec![("door calls the outside world heard", self.heard.get())]
     }
 }
 
@@ -245,9 +270,13 @@ struct Log {
 /// Each node's log of each actor it holds, as that node serves it, and each one an earlier look could not read: a read
 /// that fails, whatever failed, is kept for a later look (`Unread::look`), and a row that does not decode is broken.
 /// Every row read is decoded, through what the run's looks decoded before (`Sees::commits_of`).
-fn served(seen: &dyn Sees, unread: &Unread) -> Result<Vec<Log>, String> {
+fn served(new: Option<&Seen<'_>>, seen: &dyn Sees, unread: &Unread) -> Result<Vec<Log>, String> {
+    let read = match new {
+        Some(new) => unread.look_at(new, seen, |_| None)?,
+        None => unread.look(seen, |_| None)?,
+    };
     let mut logs = vec![];
-    for (node, actor, rows) in unread.look(seen, |_| None)? {
+    for (node, actor, rows) in read {
         let (commits, failed) = seen.commits_of(node, &actor, &rows);
         if let Some((at, why)) = failed {
             return Err(format!("{actor} on node {node}: row {at} does not decode: {why:?}"));

@@ -68,7 +68,9 @@ use temper_ir::kinds::policy::{AppPart, Policy};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::kinds::{App, Sentence};
-use temper_ir::limits::{CHAIN_RANGE_COMMITS, CLAIM_CHECK_AFTER, Count, EFFECT_WAKE_AFTER, TIMER_DELIVERY_RETRIES};
+use temper_ir::limits::{
+    CHAIN_RANGE_COMMITS, CLAIM_CHECK_AFTER, Count, EFFECT_WAKE_AFTER, Milliseconds, TIMER_DELIVERY_RETRIES,
+};
 use temper_ir::schema::{InputKey, InputRefusal, InputRefusalReason, InputSchema, InputSource, ServerValues};
 use temper_ir::values::{Int, Name, OpaqueId, Text, Time, Value};
 /*@ use temper_ir::values::{lemma_place_grows, magnitude_of, place}; @*/
@@ -3282,7 +3284,8 @@ impl MoveMachine {
     /// effect has moved on, it is not this holder's to send, or its time has not come. A resend past what its target
     /// keeps keys for and the effects' retry window begins nothing, and ends unknown; that window never stops a first
     /// attempt, however long it waited behind its record's other effects, as it bounds resends only (S-DOOR-12,
-    /// S-WORK-07).
+    /// S-WORK-07). A resend's go-ahead says how much of that window is left at this commit's time, since the reply gate
+    /// may let it go long after this start, and its node sends nothing once that much has passed on its own clocks.
     fn begin_attempt(
         &mut self,
         position: u64,
@@ -3317,6 +3320,7 @@ impl MoveMachine {
             request: effect.request.clone(),
             refused_path: effect.paths.refused.clone(),
             deadline: deadline_of(declared),
+            window_left: (attempt > 1).then(|| Milliseconds(effect.window_left(now_ms, declared))),
         };
         let started = EffectEntry::Started {
             key: effect.asked.key.clone(),

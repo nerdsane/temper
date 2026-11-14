@@ -679,6 +679,12 @@ pub enum GoAhead {
         /// The move a refusal goes on to, if the effect declares one.
         refused_path: Option<Name>,
         deadline: Milliseconds,
+        /// For a resend, how long the window of what its target keeps keys for and the effects' retry window has left at
+        /// its start's commit time. The reply gate may let the go-ahead go long after the start, and a resend is sent
+        /// only "inside the time the destination declares its target keeps keys (S-DOOR-12), after which the effect
+        /// ends unknown" (S-WORK-07), so its node sends nothing once that much has passed on its clocks since it asked
+        /// to begin. A first attempt has none, as the window bounds resends only.
+        window_left: Option<Milliseconds>,
     },
     No,
 }
@@ -692,6 +698,7 @@ impl GoAhead {
                 request,
                 refused_path,
                 deadline,
+                window_left,
             } => {
                 out.push(b's');
                 put_text(destination.as_str(), &mut out)?;
@@ -704,6 +711,13 @@ impl GoAhead {
                     None => out.push(0),
                 }
                 put_number(deadline.0, &mut out);
+                match window_left {
+                    Some(left) => {
+                        out.push(1);
+                        put_number(left.0, &mut out);
+                    }
+                    None => out.push(0),
+                }
             }
             Self::No => out.push(b'n'),
         }
@@ -718,6 +732,11 @@ impl GoAhead {
                 request: read_value(&mut reader)?,
                 refused_path: if reader.present()? { Some(reader.name()?) } else { None },
                 deadline: Milliseconds(reader.number()?),
+                window_left: if reader.present()? {
+                    Some(Milliseconds(reader.number()?))
+                } else {
+                    None
+                },
             },
             b'n' => Self::No,
             _ => {
@@ -802,6 +821,13 @@ impl WaitingEffect {
     /// An attempt begun at this time is inside what the destination's target keeps keys for and the dedup window.
     pub(crate) fn may_begin_at(&self, at: u64, destination: Option<&Destination>) -> bool {
         at.saturating_sub(self.asked_at) <= resend_window(destination)
+    }
+
+    /// How long after this time an attempt may still begin inside that window: none once it has ended.
+    pub(crate) fn window_left(&self, at: u64, destination: Option<&Destination>) -> u64 {
+        self.asked_at
+            .saturating_add(resend_window(destination))
+            .saturating_sub(at)
     }
 
     /// This attempt ended unknown and its destination's query has yet to end.
