@@ -371,6 +371,21 @@ impl Bench {
         self.target.join(RAISED_TARGET)
     }
 
+    /// Builds what a seed's run builds, the plant tool and the scenarios binary, each as `run_seed`'s `cargo run` and
+    /// `dst` build them, so that no seed's time bound counts a build.
+    fn build_for_seeds(&self) -> Result<()> {
+        let built = self
+            .command("cargo")
+            .args(["build", "-q", "--locked", "-p", "temper-v2"])
+            .env("CARGO_PROFILE_DEV_OPT_LEVEL", "0")
+            .output()
+            .map_err(|e| format!("cargo build: {e}"))?;
+        if !built.status.success() {
+            return Err(failure("the plant tool did not build", &built.stderr));
+        }
+        crate::dst::build(&self.worktree, &self.raised(), true)
+    }
+
     /// The hash of the scenarios binary as it is built now.
     fn binary_hash(&self) -> Result<String> {
         let built = self.raised().join("debug").join(BINARY);
@@ -393,7 +408,7 @@ impl Bench {
         let of = self.count("checks/dst-seeds")?;
         let want = usize::try_from(self.count(CLEAN_SEEDS)?).unwrap_or(usize::MAX);
         self.reset()?;
-        crate::dst::build(&self.worktree, &self.raised(), true)?;
+        self.build_for_seeds()?;
         let answers = self.answers(check, &self.binary_hash()?);
         let earlier = answers.seeds();
         let known: BTreeMap<u64, bool> = earlier.iter().map(|(seed, run)| (*seed, run.code == 0)).collect();
@@ -578,6 +593,9 @@ impl Bench {
             }
             None
         };
+        if let Err(error) = self.build_for_seeds() {
+            return Ok(("error", format!("with the plant in, {error}"), None));
+        }
         let runs = self.run_seeds(check, seeds, |_, _| false, |ended| first_catch(ended).is_some(), None)?;
         let (verdict, why) = judged_on_seeds(check, invariant, line, seeds, &runs);
         let Some(seed) = first_catch(&runs) else {
@@ -771,6 +789,7 @@ impl Bench {
             Some((code, text)) => vec![Seed { seed, code, text }],
             None => {
                 self.reset()?;
+                self.build_for_seeds()?;
                 let ran = self.run_seeds(&plant.check, &[seed], |_, _| false, |_| false, None)?;
                 if let Some(run) = ran.first()
                     && self.binary_hash()? == clean.answers.binary
