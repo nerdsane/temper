@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The simulator holds every simulated node's asks to the numbers a real node's `Node::ask` holds its own to:
+# The simulator holds every simulated node's asks to the numbers a production node's `Node::ask` holds its own to:
 # `ASK_WITHIN_MS` and `HEAR_ITS_END_MS`, defined once in vendor/temperd/crates/messaging/src/retry.rs beside the send they
 # budget, public by v2's own patch (decision 188), which vendor/temperd/crates/runtime/src/node.rs's `Node::ask` takes from
 # there and defines neither of itself. temper-sim names both and states no number of its own for either: in
@@ -36,7 +36,7 @@ for row in "ASK_WITHIN_MS ASK_WITHIN_MS 60000" "HEAR_ITS_END_MS ASK_HEAR_ITS_END
     fi
     theirs=$(sed -n "s/^pub const $1: u64 = \([0-9_]*\);.*/\1/p" "$budget" | tr -d _)
     if [ "$theirs" != "$3" ]; then
-        echo "ask limits: a real node's Node::ask holds $1 at $theirs ms ($budget), and its pin here is $3 ms: a change to it moves every scenario's ask bound, so it comes with its pin"
+        echo "ask limits: a production node's Node::ask holds $1 at $theirs ms ($budget), and its pin here is $3 ms: a change to it moves every scenario's ask bound, so it comes with its pin"
         ok=1
     fi
     if grep -qE "^[[:space:]]*(pub(\([a-z]+\))? )?(const|static) $1\b" "$node"; then

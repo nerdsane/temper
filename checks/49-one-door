@@ -6,8 +6,8 @@
 # compiles. From the compiler's dump of every body of every target of every crate: only the policy crate's door calls
 # the mint, only the mint builds an Authorized value, only the door's function builds an AuthorizedMove, and among the
 # kernel crates only what that let through becomes what a commit writes, what reads a row back and what writes no
-# record of the app aside. Through the real door on a real app: one value for each record written, a spawned child's
-# too, bound to its record and position, and anything but a permit stops the move.
+# record of the app aside. Through the production door on an IR app: one value for each record written, a spawned
+# child's too, bound to its record and position, and anything but a permit stops the move.
 #
 # Not yet: an approver's answer's own Authorized kind, since that move does not exist yet (S-POLICY-10), and a conversion
 # move's own kind: it passes through this door as a write, under the one kernel action, from its version's converters

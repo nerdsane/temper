@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # A skin enters only through v2's own Rust parser and typechecker, and fails closed: each thing S-IR-02 refuses is
-# refused by the real skin for its reason at its line and column, naming what it names, a form is read only in the
+# refused by the production skin for its reason at its line and column, naming what it names, a form is read only in the
 # kind of module it belongs to, a wire name or a mark that names nothing is refused, a spec whose generated part was
 # edited is refused, the
 # library's closed operators are what the skin lowers, and the pinned Quint runs as a cross-check: a file v2 takes
 # and Quint refuses, types differently or reads different state for, fails this. Every ill-typed file in the tree
 # is refused by both, and each closed operator and declaration form has one. The checks give it the Quint files in this repo. Private apps stay off the background checks' machines, so
 # the private corpus is held on the laptop, by `checks/49-quint-skin <corpus>`. A missing path or Quint fails this.
-# Through the real loader and the real step: an action declared opening, the digest and the calendar parts do what
+# Through the production loader and step: an action declared opening, the digest and the calendar parts do what
 # the library's file says, and a rule that reads what those built is refused. And each form, each mark and every
 # literal they hold is read: the whole-form fixture without it, or with it changed, reads differently or is refused.
 # That shows a key's value reaches the IR, and not that anything reads it from there at run time: a key stored and

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A user's driver: real HTTP from outside the process, no key or token ever printed."""
+"""A user's driver: HTTP over a socket from outside the process, no key or token ever printed."""
 import http.client, json, os, re, signal, socket, subprocess, sys, threading, time
 
 REPO = os.path.expanduser("~/wt/user-breaker")

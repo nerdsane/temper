@@ -1,6 +1,6 @@
 check: 44-serve-own-api
 line: a call to this cluster's own API reached the door's address check
-why: S-DOOR-07: serve still takes and checks each --api-name and carries the names to every app's outside work, but makes that app's egress door with none of them, as before decision 191 (h), so an app's call to this cluster's own API is never refused as the cluster's API; the real-node check must fail.
+why: S-DOOR-07: serve still takes and checks each --api-name and carries the names to every app's outside work, but makes that app's egress door with none of them, as before decision 191 (h), so an app's call to this cluster's own API is never refused as the cluster's API; the check on a running node must fail.
 
 diff --git a/crates/temper-serve/src/bin/temper-serve.rs b/crates/temper-serve/src/bin/temper-serve.rs
 index 02277f90d..93831ab30 100644

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# One assertion library with two backends. Real runs of the simulator with every fault landing evaluate
+# One assertion library with two backends. Runs of the simulator with every fault landing evaluate
 # every registered property with no scenario asking, each property can say broken through each backend,
-# each breaks on a real run by each route a run takes to it, the kernel's own machine among them, every
+# each breaks on a run of the simulator by each route a run takes to it, the kernel's own machine among them, every
 # reply's own write is held as owed with no commit unread, the runs include machines that send and then
 # fail, the library decides before a scenario in both halves of a check, an event and a look at the
 # world, and hyp hears nothing the simulator did not. In the source, every way to the guest socket
@@ -114,7 +114,7 @@ for sighting in $sightings; do
     fi
 done
 
-# ---- only the simulator gates, and hyp stays out of the core ----
+# ---- only the simulator judges in the checks, and hyp stays out of the core ----
 core_crates="$(awk '$1 == "crate" && $3 == "core" { print "crates/" $2 }' checks/crates.txt)"
 if [ -z "$core_crates" ]; then
     cannot_tell "checks/crates.txt names no core crate"
@@ -128,7 +128,7 @@ gates="checks tools scenarios crates/temper-scenarios crates/temper-sim $core_cr
 # shellcheck disable=SC2086
 named="$(search -iE "$any_case" -- $gates ":!$this_check" ":!$library")$(search -E "$by_case" -- $gates ":!$this_check" ":!$library")"
 if [ -n "$named" ]; then
-    rule_broken "what gates a change and the core crates do not name hyp: $named"
+    rule_broken "what the checks run and the core crates do not name hyp: $named"
 fi
 
 # ---- no Antithesis, by any name, in any crate or lock ----
@@ -141,7 +141,7 @@ if [ -n "$named" ]; then
     rule_broken "Antithesis is not in v2, and these paths name it: $named"
 fi
 
-# ---- the real runs ----
+# ---- the simulator's runs ----
 run_code=0
 report="$(cargo run -q --locked -p temper-sim --bin temper-sim 2>&1)" || run_code=$?
 case "$run_code" in

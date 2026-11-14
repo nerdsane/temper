@@ -385,6 +385,9 @@ pub struct Judge {
     /// What the invariants' looks while the run goes on have decoded of each node's log of each actor, so a look decodes
     /// again only the rows that are not as they were (`invariant::commits_of`).
     decoded: invariant::DecodedLogs,
+    /// Every request the outside world's services have read, as the last look found it: each look adds what they read
+    /// since (`World::outside_heard_since`), which is all that is new, as what they have read only grows.
+    outside: Vec<temper_sim::outside::Heard>,
     /// Each commit a node's report said committed since the last look, for the invariants to hear once (`Seen`).
     committed: Vec<invariant::Committed>,
     /// Each node's log of an actor an event since the last look changed or may have (`Seen::changed`).
@@ -631,6 +634,8 @@ impl Scenario for Judge {
         if let Some(watch) = self.watch.as_mut() {
             watch.look(world, &self.asking);
         }
+        let more = world.outside_heard_since(self.outside.len());
+        self.outside.extend(more);
         let seen = Observed::of(
             world,
             (&self.heard, &self.asking, (&self.runs, &self.control_commits)),
@@ -638,7 +643,8 @@ impl Scenario for Judge {
             (&self.apps, &self.served),
         )
         .trying(&self.tried, &self.taken)
-        .decoding(&self.decoded);
+        .decoding(&self.decoded)
+        .hearing(&self.outside);
         let commits = std::mem::take(&mut self.committed);
         let mut changed = std::mem::take(&mut self.changed);
         // Each log whose database's commit number moved since the last look, or that a node newly has a place for; each
@@ -791,7 +797,7 @@ impl Signer {
 }
 
 /// A request of the install path the storm has not yet heard go through, under the key it was first sent with, which
-/// each later try of it carries, as a real operator's does; for a status read, the version its last read answered,
+/// each later try of it carries, as an operator's does; for a status read, the version its last read answered,
 /// which its next read waits to see change (`?after=`); and how many times it has been asked, the start's own pass
 /// (`found`) among them, which the storm's setup before its faults holds to `SETUP_ASKS_EACH`.
 #[derive(Clone, Debug)]
@@ -1071,7 +1077,7 @@ impl Run {
             read: apps::stored,
         };
         // The run's one outside world, under the seed's faults: the pager's destination answers there, an app a node
-        // finds in its store reaches its own declared doors in it, as a real node's outside work does, and the operator's
+        // finds in its store reaches its own declared doors in it, as outside work does in production, and the operator's
         // store is in it, which each node's vault reaches. The root key every node is configured with is what its routes,
         // its key table and its vault read.
         let world = Outside::new(seed);
@@ -1140,6 +1146,7 @@ impl Run {
             tried: vec![],
             taken: vec![],
             decoded: invariant::DecodedLogs::default(),
+            outside: vec![],
             committed: vec![],
             changed: BTreeSet::new(),
             restoring: BTreeSet::new(),
@@ -2040,7 +2047,7 @@ impl Run {
 
     /// A written schedule's request at exactly this node's front, once: production's shell asks its record's actor
     /// through that node's door and answers when its own bound runs out, and the schedule's race happens in that
-    /// window, as a real client sees it (the lead, 12 November: no request skips the shell, a schedule's included). A
+    /// window, as a user's client sees it (the lead, 12 November: no request skips the shell, a schedule's included). A
     /// schedule that means to hear its end asks it again under its key.
     pub fn send_now(&mut self, node: u64, request: &Request) -> Result<(), Failure> {
         let (path, key, signer, body) = self.at_its_front(request)?;
@@ -2104,7 +2111,7 @@ impl Run {
     }
 
     /// The first request of the install path not yet gone through, sent again under its key, once: whether it went
-    /// through, or none is left. Its caller asks again by its request, as a real operator does.
+    /// through, or none is left. Its caller asks again by its request, as an operator does.
     pub fn install_the_first(&mut self) -> Result<bool, Failure> {
         if self.pending.is_empty() {
             return Ok(true);

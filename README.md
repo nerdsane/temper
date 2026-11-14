@@ -41,6 +41,8 @@ cargo run -q --locked -p temper-v2 -- check --only 49-ir-vocabulary
 - Quint 0.33.0 on the `PATH`, for `checks/49-quint-parser` and the walks;
 - the nightly toolchain `nightly-2026-02-08` with rustc-dev, llvm-tools and rust-src, for the checks that read the compiler's own view of the code.
 
+`tools/setup/setup.sh` installs these on another machine, each from its public source at the pinned version, and checks each against its pins. `docs/SETUP.md` says where each comes from, and which tools it can't install at the pinned bytes.
+
 ## Run an app on a node
 
 `tools/first-run/run.sh` builds nothing itself: from a checkout with `temper-serve`, `temper-admission` and `temper-seeds` built, and given a bucket's endpoint and keys, it admits `docs/first-run/spec.qnt`, starts a node on that bucket, makes the credentials for that run, and drives moves over HTTP with `curl`, bucket, admission and node each a process of its own. `docs/FIRST-RUN.md` gives the run as it went on 9 November, and `checks/44-serve-runs`, which drives a node through the same script on a SeaweedFS bucket in Docker, passes at `a1a013eeb` on ws-1.

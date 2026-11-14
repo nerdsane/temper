@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Malformed JSON and huge inputs through a real client. What is answered, and is the node still there?
+# Malformed JSON and huge inputs through an HTTP client outside the node. What is answered, and is the node still there?
 import json, os, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ub import *

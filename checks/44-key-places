@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# A key goes where its destination declares and nowhere else: run against the real door over a network at the I/O
-# boundary, with a real secret, in each of the closed set of places, on every hop that stays on its destination, and
+# A key goes where its destination declares and nowhere else: run against the production door over a network at the I/O
+# boundary, with an actual secret, in each of the closed set of places, on every hop that stays on its destination, and
 # refused anywhere else. What comes back holds nothing of it. Route qa is what counts for this ID: this holds the door's
-# part of it for every push, which no agent can yet reach through a real node, since a node runs no outside effect.
+# part of it for every push, which no agent can yet reach through a running node, since a node runs no outside effect.
 # covers = ["S-DOOR-10"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
@@ -36,7 +36,7 @@ rustc --edition 2024 --cap-lints allow "${links[@]}" -o "$built/key_places" "$bu
 "$built/key_places"
 exit 0
 # ---- the program ----
-//! `checks/44-key-places` (S-DOOR-10), over the real door. The only thing stood in for is the network.
+//! `checks/44-key-places` (S-DOOR-10), over the production door. The only thing stood in for is the network.
 
 use std::collections::VecDeque;
 use std::future::Future;
@@ -61,7 +61,7 @@ use temper_ir::values::Name;
 
 /// What a far side hears and what it answers, a connection each, over TLS: the simulator's own seeded server, with a
 /// certificate for both declared hosts from the simulator's authority, which the client is told to trust, so a key is
-/// placed on its real path (decision 143, item 12).
+/// placed on its production path (decision 143, item 12).
 #[derive(Clone)]
 struct Boundary {
     heard: Arc<Mutex<Vec<Vec<u8>>>>,

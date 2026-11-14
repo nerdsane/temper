@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# The verdicts the suite's storm installs its apps under are the real admission program's, as production reads them, so
-# the simulator runs on what production would (C-09's, which this does not cover by its route), and anyone holding an
-# app's bundle and the pinned tools gets the record admission journals on it (S-VERIFY-07). Each app the storm installs (scenarios/suite/apps/mod.rs) has the record admission
-# journals on its bundle held beside it, `<name>.verdict`, which the storm's operator puts in an app's place in the
-# storm's store before its people propose the bundle, and which the storm's nodes and the API read there, as
-# temper-serve's program reads its store. So no solver runs in a storm. This writes each app's marked part with the real
-# generator (checks/authoring-pilot/fill.rs, as an author's tool does), runs the real `temper-admission` on it with its
+# The verdicts the suite's storm installs its apps under are the production admission program's, as production reads
+# them, so the simulator runs on what production would (C-09's, which this does not cover by its route), and anyone
+# holding an app's bundle and the pinned tools gets the record admission journals on it (S-VERIFY-07). Each app the
+# storm installs (scenarios/suite/apps/mod.rs) has the record admission journals on its bundle held beside it,
+# `<name>.verdict`, which the storm's operator puts in an app's place in the storm's store before its people propose
+# the bundle, and which the storm's nodes and the API read there, as temper-serve's program reads its store. So no
+# solver runs in a storm. This writes each app's marked part with the production generator
+# (checks/authoring-pilot/fill.rs, as an author's tool does), runs the production `temper-admission` on it with its
 # pinned tools and the seed program first on the search path, built by tools/seeds/pinned.sh so that its bytes, and so
 # the sha256 each record names, are the same from any tree on any machine (DST-FINDINGS 186), and holds
 # the one record it journals to the one held as production reads them (checks/suite-verdicts/as-production-reads.rs):
@@ -87,7 +88,7 @@ for app in "${apps[@]}"; do
         bundle="$scratch/$name.qnt"
     else
         # A spec with its modules' sources, as an author's tooling writes them into one bundle: its marked part by the
-        # one generator, and each file in the one bundle form the gate reads.
+        # one generator, and each file in the one bundle form the install checks read.
         bundle="$scratch/$name.bundle"
         # shellcheck disable=SC2086
         "$built/bundle" "$authored" "$bundle" $sources >/dev/null || exit 2
