@@ -1,8 +1,8 @@
-# admit-with-rules: an app with rules, taken to a real node as its author would
+# admit-with-rules: an app with rules, taken to a running node as its author would
 
 Recorded on 9 November 2026, at the commits named below. "Today" and "now" here mean then, and main has moved since: see `README.md` in this folder.
 
-One agent, `admit-with-rules`, wrote an app of its own with two rules and took it to the real `temper-admission` and `temper-serve` over HTTP, by `tools/first-run/with-rules.sh`, which follows `docs/FIRST-RUN.md`. The app is `docs/used-as-a-user/admit-with-rules.qnt`: a show sells seats up to its capacity. Its rules are `never_oversold` ("A show never sells more seats than it has.") and `sold_is_never_negative`. It names no module. What ran, on what, and what didn't, is below.
+One agent, `admit-with-rules`, wrote an app of its own with two rules and took it to the built `temper-admission` and `temper-serve` over HTTP, by `tools/first-run/with-rules.sh`, which follows `docs/FIRST-RUN.md`. The app is `docs/used-as-a-user/admit-with-rules.qnt`: a show sells seats up to its capacity. Its rules are `never_oversold` ("A show never sells more seats than it has.") and `sold_is_never_negative`. It names no module. What ran, on what, and what didn't, is below.
 
 ## Writing it
 
@@ -41,9 +41,9 @@ Run 3 is printed below. Run 4, at `2bc74b2ed`, holding main as of `f0af5c571` wi
 ## What did not run
 
 - The vacuity and seed checks: they have not landed, and the verdict says so.
-- No fault: one run on one loaded machine, and a `kill -9` between lives. The simulator is where the faults are, and `a_first_version_is_compared_with_nothing_stored` runs this gate's step there through the real API under the seed's faults.
+- No fault: one run on one loaded machine, and a `kill -9` between lives. The simulator is where the faults are, and `a_first_version_is_compared_with_nothing_stored` runs this admission step there through the production API under the seed's faults.
 - No second version: a proposal over a deployed app is refused at its route, `new_version_not_checked_yet`, and that scenario shows it. Nothing here proposes one over HTTP.
-- No real user's app. UniKon apps are tried on the laptop by the ports agent, not here.
+- No app from an actual user. UniKon apps are tried on the laptop by the ports agent, not here.
 
 ## The run, as it printed
 
