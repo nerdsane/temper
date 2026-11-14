@@ -16,9 +16,9 @@ use temper_kernel::outside::{Journaled, OutsideChange};
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, NonceBytes, open};
 
 use crate::client::{Addresses, Bounds, Client, ClientError, Method, ParseRefused, Request, Target};
-use crate::{effects::DoorCall, secret::Secret};
 use crate::secret::inbound::presented;
 use crate::secret::vault::{send_sealed, unsealed};
+use crate::{effects::DoorCall, secret::Secret};
 
 /// The store is an operator's endpoint, which may sit on the cluster's own network (S-DOOR-01).
 const STORE_BOUNDS: Bounds = Bounds {
