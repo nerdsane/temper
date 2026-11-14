@@ -16,6 +16,7 @@ use temper_kernel::commit::{AskedOfASet, CommitRecord, Conditional, MoveRequest}
 use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::log::{LOG_PREFIX, log_key};
 use temper_kernel::scope::{RunningScope, mint_running};
+use temper_kernel::start::Holding;
 use temper_sim::{
     Event, GrantsHeard, HandlerPanic, NodeView, ReadFailed, Request, StoreFailure, StoreFailureKind, StoredFile, World,
 };
