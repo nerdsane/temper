@@ -485,3 +485,5 @@ Marked **Sesh** where Sesh said it. Marked **lead** where Sesh left it to me; ev
    - (e) TLC isn't put into GitHub. docs/SETUP.md notes where the pinned jar came from and that it has no public source.
    - (f) Work not landed today keeps landing on main through pushf, as now.
    - (g) The pre-push hook allows main, refs/heads/records and branch removals, and nothing else.
+
+219. **Sesh's yes, 14 November, about 12:39 PM New York: "yes to spec on min", then "on main".** Asked as: may two checks skip the root's SPEC.md and DECISIONS.md when they search the whole tree? checks/45-assertion-backends would otherwise find C-10's "antithesis" lines, and 50-ledger's MAY_MENTION_COVERS would otherwise find SPEC's example covers line. Held by review run/reviews/work-spec-on-main-a4a8739d7.md under rule 11's questions 1 and 3. So SPEC.md and DECISIONS.md land on main at the root (work/spec-on-main), with DECISIONS.md re-copied from the records at landing.
