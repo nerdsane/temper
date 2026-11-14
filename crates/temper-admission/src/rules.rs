@@ -15,6 +15,7 @@ use temper_check::explorer::report::{Ending, Report};
 use temper_check::explorer::{AppReport, Budget, explore_app};
 use temper_check::obligation::{Asking, NoQuestion, kind_of, obligations_of, reach_of};
 use temper_ir::kinds::App;
+use temper_ir::kinds::principal::Cause;
 use temper_ir::kinds::rule::{Rule, RuleForm};
 use temper_ir::verdict_record::{RuleOutcome, RuleVerdict};
 
@@ -117,9 +118,20 @@ fn no_question_text(why: NoQuestion) -> &'static str {
     }
 }
 
-/// What fixes a rule whose search found a send its receiver refuses, where the send names no path for a refusal.
-const SEND_FIX: &str = "its search found a send its receiver refuses, where the send names no path for a refusal: guard \
-    the move, give the send a path, or mark it journal-only";
+/// What fixes a rule whose search found a send its receiver refuses, where the send names no path for a refusal. A
+/// message or a make may be given one; an intent and a timer's fire have none, so only a guard is open to them.
+const MESSAGE_FIX: &str = "its search found a message its receiver refuses, where the message names no path for a \
+    refusal: guard the move that sends it, or give the message a path for a refusal";
+const GUARD_FIX: &str = "its search found an intent or a timer's fire its receiver refuses, and neither has a path for \
+    a refusal: guard the move that asks for it";
+
+/// The fix for a run that ends on this refused send, by what the send is.
+fn send_fix(run: &[AppMove]) -> &'static str {
+    match run.last() {
+        Some(AppMove::Deliver { row, .. }) if row.cause == Cause::Message => MESSAGE_FIX,
+        Some(_) | None => GUARD_FIX,
+    }
+}
 
 /// A search's first line, with no line's end in it.
 fn said_by(report: &Report<AppMove>) -> String {
@@ -271,9 +283,10 @@ pub fn judge_rules_under(
             not_asked,
             refused,
             // A run that ends on a send its receiver refuses shows the send's claim false, so the fix is the send's.
-            fix: matches!(searched.ending, Ending::SendRefused(_))
-                .then_some(SEND_FIX)
-                .or(issued.suggested_fix()),
+            fix: match &searched.ending {
+                Ending::SendRefused(run) => Some(send_fix(&run.moves)),
+                _ => issued.suggested_fix(),
+            },
             follows: match &rule.form {
                 RuleForm::RecordLiveness { record, .. } => Some(record.as_str().to_string()),
                 RuleForm::SingleRecord { .. }
