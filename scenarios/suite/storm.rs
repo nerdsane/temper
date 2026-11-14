@@ -587,7 +587,7 @@ impl Scenario for Judge {
         // A commit, kept with the life of its node it came in, for the next look's invariants to hear once.
         if let Event::Committed { node, actor, made } = event {
             let nodes = world.nodes();
-            let Some(life) = nodes.iter().find(|view| view.id() == *node).map(NodeView::boots) else {
+            let Some(life) = nodes.iter().find(|view| view.id() == *node).map(temper_sim::NodeView::boots) else {
                 return Err(format!(
                     "a commit of {actor} on node {node} was reported while no node up is node {node}, so it is of no \
                      life an observer can name"
