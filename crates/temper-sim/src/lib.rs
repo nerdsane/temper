@@ -1063,14 +1063,17 @@ impl<A: SimActor> Peek for Cluster<A> {
     fn engine(&self, node: u64) -> Option<&Engine> {
         Self::engine(self, node)
     }
+    /// An observer's read of the node's committed rows (decision 217): from its disk's files, outside every connection
+    /// the node has, so a judge's read changes nothing of the run (`Cluster::observed_rows`).
     fn rows(&self, node: u64, actor: &str, prefix: &[u8]) -> Rows {
-        self.committed_rows(node, &runtime_name(actor), prefix)
+        self.observed_rows(node, &runtime_name(actor), prefix)
     }
     fn commit_now(&self, node: u64, actor: &str) -> Option<u64> {
         Self::commit_now(self, node, &runtime_name(actor))
     }
+    /// The same, saying how a read the disk fails now fails (`Cluster::observed_rows_or_failure`).
     fn rows_or_failure(&self, node: u64, actor: &str, prefix: &[u8]) -> RowsOrFailure {
-        self.committed_rows_or_failure(node, &runtime_name(actor), prefix)
+        self.observed_rows_or_failure(node, &runtime_name(actor), prefix)
     }
     fn timers(&self, node: u64, actor: &str) -> Result<Option<Vec<String>>, String> {
         self.committed_timers(node, &runtime_name(actor))
