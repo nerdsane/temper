@@ -195,6 +195,9 @@ enum Kind {
     /// A person makes a new record: the counter's first move on an id none of the storm's records has had, under the
     /// faults (`Run::a_make`), so a seed never runs out of live records and makes are part of the workload (S-COMMIT-04).
     Make,
+    /// Time passes on the run's clock for a drawn number of ms, the seed's faults drawn meanwhile (`Sim::pass`), so the
+    /// storm's timers come due under them (`Run::time_passes`): temperd's Timer, Advance and MinuteJump steps.
+    Time,
 }
 
 /// How often a storm draws each kind, out of 11,500, before its seed scales the mix: a storm draw.
@@ -279,6 +282,45 @@ pub const COMMITS_AND_LOGS: Storm = Storm {
     steps: &COMMITS_STEPS,
     asks_again_in_the_quiet: true,
 };
+/// The follow-ons storm (decision 208, the design's storm 2: run/audit-13-nov/H-temperd-way-design.md in the records):
+/// one tenant's relay and waits, a few records of each, its callers' moves at the nodes' fronts, time passing so the
+/// waits' status timer comes due (`Kind::Time`), and the seed's own schedule, leaning on what moves a message and a
+/// timer's fire (the network, stalls, takeovers, clock skew and a store's conflict on timer entries). Every invariant
+/// judges it; it is the home of those of armings, fires and messages.
+pub const FOLLOW_ONS: Storm = Storm {
+    apps: &["relay", "waits"],
+    tenants: &FOLLOW_ONS_TENANTS,
+    records: &FOLLOW_ONS_RECORDS,
+    kinds: &FOLLOW_ONS_KINDS,
+    reads: FOLLOW_ONS_READS,
+    focus: Focus {
+        families: FOLLOW_ONS_FAMILIES,
+        corrupts_disks: false,
+    },
+    judges: invariant::every,
+    steps: &FOLLOW_ONS_STEPS,
+    asks_again_in_the_quiet: true,
+};
+/// How many steps the follow-ons storm draws, each as likely: the commits storm's 160 (its reach floors are held over
+/// the seed set, checks/62-storm-reach).
+const FOLLOW_ONS_STEPS: [usize; 1] = [160];
+/// How many tenants the follow-ons storm's platform makes: one, so its runners' messages and its waits' fires land on
+/// few actors.
+const FOLLOW_ONS_TENANTS: [usize; 1] = [1];
+/// How many records of each app its callers ask of, each as likely: few, so a desk's runners and a wait's moves land on
+/// few records, and a wait is moved and fired on more than once.
+const FOLLOW_ONS_RECORDS: [usize; 2] = [2, 4];
+/// How often the follow-ons storm draws each kind of step but a read, on `KINDS`' scale: its callers' moves, the seed's
+/// own schedule, and time passing (`Kind::Time`); its apps install before any fault, and neither reads a grant.
+const FOLLOW_ONS_KINDS: [(Kind, u32); 3] = [(Kind::Request, 2_000), (Kind::Schedule, 8_000), (Kind::Time, 1_000)];
+/// How often it draws a read, on the same scale: the storm of every invariant's.
+const FOLLOW_ONS_READS: u32 = 2_000;
+/// The factor of each family of faults for the follow-ons storm, by `Focus`'s places: stalls, a takeover, the network,
+/// clock skew and a store's conflict 2, every other family 1, none 0.
+const FOLLOW_ONS_FAMILIES: [u32; 12] = [1, 1, 2, 2, 2, 1, 1, 1, 2, 2, 1, 1];
+/// How long a time step passes, each as likely: from a second to past the waits' 30 s lapse (apps/waits.qnt), so a
+/// wait left waiting lapses under the faults.
+const TIME_MS: [u64; 4] = [1_000, 5_000, 15_000, 35_000];
 /// How many steps the commits storm draws: 160, the shortest that met its reach targets, the make step drawing new
 /// records under its faults (run/logs/storm-reshape/ in the records, decision 208).
 const COMMITS_STEPS: [usize; 1] = [160];
@@ -1041,6 +1083,8 @@ pub struct Run {
     /// What each step that makes a new record asks, on a stream of its own, and how many such steps it has made, which
     /// names each one's record.
     make_draw: Schedule,
+    /// The time step's draws (`Run::time_passes`), from a stream of their own, so no other draw moves.
+    time_draw: Schedule,
     made_new: u64,
     asked: u64,
     /// Each actor a caller has written to, with its app's place, its record's type and its id.
@@ -1282,6 +1326,7 @@ impl Run {
             reads_draw: Schedule::stream(seed, "suite storm reads"),
             again_draw: Schedule::stream(seed, "suite storm key again"),
             make_draw: Schedule::stream(seed, "suite storm make"),
+            time_draw: Schedule::stream(seed, "suite storm time"),
             made_new: 0,
             asked: 0,
             written: vec![],
@@ -2554,8 +2599,19 @@ impl Run {
             Kind::Read => self.a_read()?,
             Kind::KeyAgain => self.a_key_again()?,
             Kind::Make => self.a_make()?,
+            Kind::Time => self.time_passes()?,
         }
         Ok(())
+    }
+
+    /// Time passes for one of `TIME_MS`, drawn from a stream of its own (`time_draw`), with every node's timers running,
+    /// its work done and the seed's faults drawn meanwhile (`Sim::pass`), so that a timer the storm's apps arm comes due
+    /// under them. It names every node of the run, not only those up as it begins, so that one that comes back meanwhile
+    /// runs as soon as it is up, as grants_wait.rs passes its time. The fronts take no turn until the pass ends.
+    fn time_passes(&mut self) -> Result<(), Failure> {
+        let ms = TIME_MS[self.time_draw.choose(TIME_MS.len())];
+        let every = self.swarm.nodes.clone();
+        self.sim.pass(ms, &every, &mut self.judge)
     }
 
     /// A caller asks again, at a node's front, a move of the storm's the client finished, under its own key (decision 208,
