@@ -530,7 +530,9 @@ impl NoTenantCrossed {
         };
         self.commits(seen, &logs, &mut kept, &tenants)?;
         let mut receivers = logs;
-        let unsent = held.iter().filter(|log| kept.unsent.contains(*log) && !receivers.contains(*log));
+        let unsent = held
+            .iter()
+            .filter(|log| kept.unsent.contains(*log) && !receivers.contains(*log));
         let unsent: Vec<ReadNow> = unsent.cloned().collect();
         receivers.extend(unsent);
         self.messages((&receivers, &held), &mut kept)

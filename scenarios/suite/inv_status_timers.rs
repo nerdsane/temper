@@ -202,7 +202,9 @@ impl StatusTimersFollowTheirStatus {
             // A log whose app no node serves yet is read again at every look until one does, while the run goes on.
             let Some(app) = seen.app_served(&actor) else {
                 if new.is_some() {
-                    self.unread.again(seen, (node, &actor)).map_err(|what| broken(self.name(), what))?;
+                    self.unread
+                        .again(seen, (node, &actor))
+                        .map_err(|what| broken(self.name(), what))?;
                 }
                 continue;
             };

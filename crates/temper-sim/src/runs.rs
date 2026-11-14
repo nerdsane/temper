@@ -177,7 +177,10 @@ impl Runs {
     /// A run's rollback, as its report says: what it left, if its database read at the run's start and reads now.
     fn rolled_back<A: SimActor>(&mut self, node: u64, work: u64, cluster: &Cluster<A>) -> Option<Event> {
         let open = self.open.remove(&(node, work))?;
-        let left = open.began.as_ref().and_then(|began| self.left_by(&open.actor, began, (node, cluster)));
+        let left = open
+            .began
+            .as_ref()
+            .and_then(|began| self.left_by(&open.actor, began, (node, cluster)));
         Some(Event::RolledBack {
             node,
             left,
@@ -186,7 +189,12 @@ impl Runs {
     }
     /// The keys a failed run's rollback left that did not show, or held something else, when the run began, and each
     /// timer setting it left, if the database reads now.
-    fn left_by<A: SimActor>(&mut self, actor: &str, began: &Began, (node, cluster): (u64, &Cluster<A>)) -> Option<Vec<String>> {
+    fn left_by<A: SimActor>(
+        &mut self,
+        actor: &str,
+        began: &Began,
+        (node, cluster): (u64, &Cluster<A>),
+    ) -> Option<Vec<String>> {
         let rows = cluster.rows_now(node, actor, b"")?;
         let timers = timers_now(cluster, node, actor)?;
         for (name, generation) in timers.difference(&began.timers) {
@@ -194,6 +202,9 @@ impl Runs {
             self.left_by_failed_runs.insert(setting);
         }
         let left = rows.into_iter().filter(|row| !began.rows.contains(row));
-        Some(left.map(|(key, _)| String::from_utf8_lossy(&key).into_owned()).collect())
+        Some(
+            left.map(|(key, _)| String::from_utf8_lossy(&key).into_owned())
+                .collect(),
+        )
     }
 }
