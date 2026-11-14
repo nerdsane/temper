@@ -1373,8 +1373,14 @@ impl EffectsRunAfterTheCommit {
 /// The hosts plain effects reach: those every app a caller asked of declares for them (`effect_hosts`), and that of
 /// each effect a commit read so far asks.
 fn hosts_of(seen: &dyn Sees, known: &BTreeMap<String, Effect>) -> BTreeSet<String> {
-    let declared = seen.actors().iter().filter_map(|actor| seen.app_served(actor)).flat_map(effect_hosts);
-    declared.chain(known.values().filter_map(|effect| effect.host.clone())).collect()
+    let declared = seen
+        .actors()
+        .iter()
+        .filter_map(|actor| seen.app_served(actor))
+        .flat_map(effect_hosts);
+    declared
+        .chain(known.values().filter_map(|effect| effect.host.clone()))
+        .collect()
 }
 
 impl Invariant for EffectsThatMayRepeatSaySo {

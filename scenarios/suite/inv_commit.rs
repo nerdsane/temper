@@ -729,7 +729,10 @@ fn declares(app: &App, record: &Name) -> bool {
 
 /// This action spawns a record of this type in its move's entity group, by what the one step reads of it.
 fn spawns(action: &Action, record: &Name) -> bool {
-    ActionParts::of(action).spawns.iter().any(|(spawned, _)| spawned == record)
+    ActionParts::of(action)
+        .spawns
+        .iter()
+        .any(|(spawned, _)| spawned == record)
 }
 
 /// Why a node's log is no look now: a fault changed its disk where it lay.
