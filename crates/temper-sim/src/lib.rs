@@ -1330,7 +1330,7 @@ pub struct World<'a> {
 /// transition the door decided it. An observer holds what the door decides under to that time, as it holds a run's.
 #[derive(Clone, Debug)]
 pub struct DoorAnswered {
-    pub call: u64,
+    pub call_id: u64,
     pub node: u64,
     pub life: u64,
     pub mono_ms: u64,
@@ -2818,7 +2818,7 @@ impl<M: MakesMachine> Sim<M> {
                         let (life, transition) = (self.cluster.boots(from), self.cluster.transitions());
                         let call = self.next_call.saturating_add(1);
                         self.doors_answered.push(DoorAnswered {
-                            call,
+                            call_id: call,
                             node: from,
                             life,
                             mono_ms: at.1,
