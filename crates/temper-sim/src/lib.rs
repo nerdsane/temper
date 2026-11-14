@@ -4811,10 +4811,14 @@ impl<M: MakesMachine> Sim<M> {
             for node in self.options.nodes.clone() {
                 // A node's outside work begins once its program runs it off its handlers (`temper_host::program`).
                 if self.cluster.booted(node) && !self.cluster.paused(node) && self.runs_off_handlers(node) {
-                    // What the node's work reads of time itself is its node's clock, as anything a node runs reads.
+                    // What the node's work reads of time itself is its node's clock, as anything a node runs reads. A
+                    // node with no clock now has no process, so its work takes no turn, as its program takes none.
+                    if self.wall_on(node).is_none() {
+                        continue;
+                    }
+                    let mono_ms = self.cluster.mono_ms(node);
                     let (cluster, work) = (&self.cluster, &mut self.outside_work);
-                    let wall = cluster.now_on(node).map_or(0, |now| now.wall_ms);
-                    let asks = cluster.on_its_clock(node, || work.turn(node, (cluster.elapsed_ms(), wall)));
+                    let asks = cluster.on_its_clock(node, || work.turn(node, (cluster.elapsed_ms(), mono_ms)));
                     asked.extend(asks.into_iter().map(|ask| (node, ask)));
                     // What the work said to keep loaded reaches the node's engine as `Node::keep_loaded` sends it there.
                     for (actor, keep) in self.outside_work.kept(node) {

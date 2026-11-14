@@ -1188,8 +1188,8 @@ mod outside {
             Box::pin(on_a_thread(move || ThisNode::wait_ms(wait.0)))
         }
 
-        fn now_ms(&self) -> u64 {
-            ThisNode::now_ms()
+        fn mono_ms(&self) -> u64 {
+            temper_host::mono_ms()
         }
 
         fn random(&self) -> u64 {

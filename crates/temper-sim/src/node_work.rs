@@ -66,8 +66,8 @@ struct Desk {
     answers: BTreeMap<u64, Result<Vec<u8>, AskFailed>>,
     /// The run's clock, which a wait reads.
     elapsed_ms: u64,
-    /// Its node's wall clock, skew and all, as that node's transactions read `now`.
-    wall_ms: u64,
+    /// Its node's monotonic clock, as `temper_host::mono_ms` reads it on a node.
+    mono_ms: u64,
     random: Schedule,
     /// Which module calls this node has run, since it was last asked.
     runs: Vec<ModuleRun>,
@@ -130,8 +130,8 @@ impl NodeSeam for Seam {
         }))
     }
 
-    fn now_ms(&self) -> u64 {
-        self.desk().wall_ms
+    fn mono_ms(&self) -> u64 {
+        self.desk().mono_ms
     }
 
     fn after(&self, wait: Milliseconds) -> Waiting<'_> {
@@ -302,7 +302,7 @@ impl NodesWork {
                 kept: vec![],
                 answers: BTreeMap::new(),
                 elapsed_ms: 0,
-                wall_ms: 0,
+                mono_ms: 0,
                 random: Schedule::stream(seed.wrapping_add(node), "effects"),
                 runs: vec![],
             }));
@@ -353,13 +353,13 @@ impl NodesWork {
         self.on_node(node, seed, reach).work.heard(actor, epoch);
     }
 
-    /// This node's turn, at this time and at this reading of its node's wall clock. Comes back with what it asked.
-    pub(crate) fn turn(&mut self, node: u64, (elapsed_ms, wall_ms): (u64, u64)) -> Vec<Ask> {
+    /// This node's turn, at this time and at this reading of its node's monotonic clock. Comes back with what it asked.
+    pub(crate) fn turn(&mut self, node: u64, (elapsed_ms, mono_ms): (u64, u64)) -> Vec<Ask> {
         let Some(on) = self.on.get_mut(&node) else {
             return vec![];
         };
         on.desk().elapsed_ms = elapsed_ms;
-        on.desk().wall_ms = wall_ms;
+        on.desk().mono_ms = mono_ms;
         on.work.turn(&mut Context::from_waker(Waker::noop()));
         std::mem::take(&mut on.desk().asked)
     }

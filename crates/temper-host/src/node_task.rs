@@ -55,8 +55,9 @@ pub trait NodeSeam: Send + Sync {
     fn ask<'a>(&'a self, actor: &'a str, body: Vec<u8>) -> Asking<'a>;
     /// Ends this long from now, on this node's clock.
     fn after(&self, wait: Milliseconds) -> Waiting<'_>;
-    /// This node's wall clock, in milliseconds, as the transactions it runs read `now`.
-    fn now_ms(&self) -> u64;
+    /// This node's monotonic clock, in milliseconds, which a span counts on, since a wall clock can step back (DST-FINDINGS
+    /// 207, 209).
+    fn mono_ms(&self) -> u64;
     /// Randomness for a backoff's jitter, which the core takes as input (C-02).
     fn random(&self) -> u64;
     /// This node keeps this actor loaded, or stops doing so, however long it is idle. It unloads an actor only when nothing
@@ -469,9 +470,10 @@ async fn close(
     ask_again(seam, actor, &asked).await
 }
 
-/// Journals a start, and on its go-ahead sends that attempt, once, and journals how it ended. A resend whose go-ahead
-/// comes after the last moment it may be sent, on this node's clock, is not sent, and ends as nothing sent does
-/// (S-WORK-07: an attempt with no time left is not sent).
+/// Journals a start, and on its go-ahead sends that attempt, once, and journals how it ended. A resend goes only "inside
+/// the time the destination declares its target keeps keys (S-DOOR-12), after which the effect ends unknown"
+/// (S-WORK-07): one whose window has run out by the send, counted on this node's monotonic clock from before it asked to
+/// begin, so from no later than its start, is not sent, and ends as nothing sent does.
 async fn attempt_once(
     seam: &dyn NodeSeam,
     actor: &str,
@@ -484,21 +486,24 @@ async fn attempt_once(
         epoch,
     };
     let body = asked.to_bytes().map_err(|_| AskFailed)?;
+    let asked_at = seam.mono_ms();
     let said = seam.ask(actor, body).await?;
     let GoAhead::Send {
         destination,
         request,
         refused_path,
         deadline,
-        send_by,
+        window_left,
     } = GoAhead::from_bytes(&said).map_err(|_| AskFailed)?
     else {
         return Ok(Vec::new());
     };
     let heard = match DoorCall::of_attempt((&destination, &request), &key) {
         Some(call) => match keyed(seam, actor, call).await {
-            // A resend with no time left: nothing is sent, as if no connection could be made.
-            Some(_) if send_by.is_some_and(|by| seam.now_ms() > by) => AttemptHeard::Transient,
+            // A resend whose window has run out: nothing is sent, as if no connection could be made.
+            Some(_) if window_left.is_some_and(|left| seam.mono_ms().saturating_sub(asked_at) > left.0) => {
+                AttemptHeard::Transient
+            }
             Some(call) => attempt_heard(seam.send(call), refused_path.as_ref(), seam.after(deadline)).await,
             // Nothing was sent, and the same attempt can go again.
             None => AttemptHeard::Transient,

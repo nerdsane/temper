@@ -679,11 +679,12 @@ pub enum GoAhead {
         /// The move a refusal goes on to, if the effect declares one.
         refused_path: Option<Name>,
         deadline: Milliseconds,
-        /// For a resend, the last moment it may be sent, on the clock of the holder that journaled its start: where the
-        /// window of what its target keeps keys for and the effects' retry window ends (S-WORK-07, S-DOOR-12). The gate
-        /// may let the go-ahead go long after the start, and an attempt with no time left is not sent. A first attempt
-        /// has none, as the window bounds resends only.
-        send_by: Option<u64>,
+        /// For a resend, how long the window of what its target keeps keys for and the effects' retry window has left at
+        /// its start's commit time. The reply gate may let the go-ahead go long after the start, and a resend is sent
+        /// only "inside the time the destination declares its target keeps keys (S-DOOR-12), after which the effect
+        /// ends unknown" (S-WORK-07), so its node sends nothing once that much has passed on its monotonic clock since it
+        /// asked to begin. A first attempt has none, as the window bounds resends only.
+        window_left: Option<Milliseconds>,
     },
     No,
 }
@@ -697,7 +698,7 @@ impl GoAhead {
                 request,
                 refused_path,
                 deadline,
-                send_by,
+                window_left,
             } => {
                 out.push(b's');
                 put_text(destination.as_str(), &mut out)?;
@@ -710,10 +711,10 @@ impl GoAhead {
                     None => out.push(0),
                 }
                 put_number(deadline.0, &mut out);
-                match send_by {
-                    Some(at) => {
+                match window_left {
+                    Some(left) => {
                         out.push(1);
-                        put_number(*at, &mut out);
+                        put_number(left.0, &mut out);
                     }
                     None => out.push(0),
                 }
@@ -731,8 +732,8 @@ impl GoAhead {
                 request: read_value(&mut reader)?,
                 refused_path: if reader.present()? { Some(reader.name()?) } else { None },
                 deadline: Milliseconds(reader.number()?),
-                send_by: if reader.present()? {
-                    Some(reader.number()?)
+                window_left: if reader.present()? {
+                    Some(Milliseconds(reader.number()?))
                 } else {
                     None
                 },
