@@ -753,7 +753,7 @@ fn window_states(
         // An answer short of what its client heard committed before its ask was sent is no state it may be decided
         // under: it is said, and breaks this only where no other stands.
         let (whole, short): (Vec<_>, Vec<_>) =
-            in_window.iter().partition(|(one, at)| *at >= committed_before(one.asked.1));
+            in_window.iter().copied().partition(|(one, at)| *at >= committed_before(one.asked.1));
         for (one, at) in &short {
             let floor = committed_before(one.asked.1);
             short_of.push(format!(

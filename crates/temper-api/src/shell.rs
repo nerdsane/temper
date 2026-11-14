@@ -111,7 +111,8 @@ async fn asked_or_kept(node: &impl ShellsNode, asking: &Asking) -> AskEnded {
     let asked_ms = node.mono_ms();
     let asked = node.ask(&asking.actor, &asking.body).await;
     if let AskEnded::Replied(reply) = &asked {
-        node.heard_reply(&asking.actor, &asking.body, reply, (asking.asks_whose_issuer(), asked_ms));
+        let claim = asking.asks_whose_issuer();
+        node.heard_reply(&asking.actor, &asking.body, reply, (claim, asked_ms));
     }
     asked
 }
