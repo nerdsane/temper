@@ -262,7 +262,8 @@ At main 14d8963e0, `temper-v2 dst` on ws-8 printed the line below, trace 8a60982
 (run/logs/triage-storm54/dst54-14d8963e0-run.log in the records).
 
 Red, then green, the storm's binary run alone as above at opt-level 1, by run/ws-run on ws-7, one log each (in the
-records, run/logs/triage-storm54/):
+records, run/logs/triage-storm54/). Each trace is the named commit's: serve's nonces (the section above) moved every
+seed's trace on main after them, and inv_outside.rs is the same there as at 2ab2ae1e6.
 - Seed 54 (rg2-1f927ceee-run.log). At 14d8963e0 it fails as above, trace 8a609823c6ff1125, the trace `temper-v2 dst`
   gave there at opt-level 2. With inv_outside.rs as 1f927ceee holds it, on 14d8963e0, it passes, trace
   6664114a840014c7: effects_run_after_the_commit judged 11 effects, 12 attempts and 6 outcomes over 86 bucket
