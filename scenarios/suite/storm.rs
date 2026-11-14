@@ -2214,8 +2214,9 @@ impl Run {
                 && (!heard.answered() || stopped_before_its_key(heard) || told_nothing.contains(at))
                 && !by_a_shell.contains(at)
         });
-        let mut open: Vec<(To, Request, Asks, bool)> =
-            open.map(|(_, heard)| (heard.to, heard.request(), heard.is, false)).collect();
+        let mut open: Vec<(To, Request, Asks, bool)> = open
+            .map(|(_, heard)| (heard.to, heard.request(), heard.is, false))
+            .collect();
         if self.shape.asks_again_in_the_quiet {
             for (to, request) in &self.told_nothing {
                 let key = move_of(&request.body).map(|asked| asked.key);
