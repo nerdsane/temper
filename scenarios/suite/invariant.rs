@@ -5,7 +5,7 @@
     dead_code,
     reason = "what an observer sees, for the suite's invariants that come next (run/unit-notes/new-dst-design.md)"
 )]
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -493,6 +493,50 @@ pub struct Observed<'a> {
     tried: &'a [FrontTry],
     taken: &'a [(u64, u64)],
     decoded: Option<&'a DecodedLogs>,
+    /// What the outside world's services have read so far, as the storm's judge keeps it (`hearing`), so a look reads
+    /// only what is new since the last one; `None` reads it from the world.
+    outside: Option<&'a [temper_sim::outside::Heard]>,
+    /// What this look has read once, for the rest of its life ([`Look`]).
+    look: Look,
+}
+
+/// What one look read, answered again from what it read: an `Observed` holds a shared borrow of the run's world, so no
+/// step can be taken while it lives, and what a read finds is what the same read would find again before the next step.
+/// A read of a node's log is kept only when it read rows: one that failed is made again at each ask, so each ask sees
+/// how the storage answers it, as before. A repeat of a read that read rows is one that would read them again, the same
+/// rows, since nothing between the two can move what the node's database holds or how its disk answers: the disk's
+/// flags change only at a step, its one-shot refusal has gone to the first read of its disk if it was on, and a
+/// read that read rows found it off. The one difference is the disk's count of reads served, which nothing reads.
+struct Look {
+    rows: RefCell<BTreeMap<(u64, String), Vec<temper_kernel::Row>>>,
+    nodes: OnceCell<Vec<u64>>,
+    held: RefCell<BTreeMap<u64, Vec<String>>>,
+    holding: RefCell<BTreeMap<u64, Vec<String>>>,
+    outside: OnceCell<Vec<temper_sim::outside::Heard>>,
+}
+
+/// What `make` makes, made at the first ask under `key` in a look and the same at every later one (`Look`).
+fn once<V: Clone>(kept: &RefCell<BTreeMap<u64, V>>, key: u64, make: impl FnOnce() -> V) -> V {
+    if let Some(made) = kept.try_borrow().ok().and_then(|kept| kept.get(&key).cloned()) {
+        return made;
+    }
+    let made = make();
+    if let Ok(mut kept) = kept.try_borrow_mut() {
+        kept.insert(key, made.clone());
+    }
+    made
+}
+
+impl Look {
+    const fn new() -> Self {
+        Self {
+            rows: RefCell::new(BTreeMap::new()),
+            nodes: OnceCell::new(),
+            held: RefCell::new(BTreeMap::new()),
+            holding: RefCell::new(BTreeMap::new()),
+            outside: OnceCell::new(),
+        }
+    }
 }
 
 impl<'a> Observed<'a> {
@@ -515,6 +559,8 @@ impl<'a> Observed<'a> {
             tried: &[],
             taken: &[],
             decoded: None,
+            outside: None,
+            look: Look::new(),
         }
     }
 
@@ -533,6 +579,45 @@ impl<'a> Observed<'a> {
         }
     }
 
+    /// The same, with what the outside world's services have read so far as the storm's judge has kept it, every
+    /// request they read, in order (`World::outside_heard_since`).
+    #[must_use]
+    pub const fn hearing(self, outside: &'a [temper_sim::outside::Heard]) -> Self {
+        Self {
+            outside: Some(outside),
+            ..self
+        }
+    }
+
+    /// A node's log of an actor, read once in this look: rows that `read` read at this node are what every later read
+    /// of them in the look finds (`Look`); a read that read none, or failed, is made again at each ask.
+    fn rows_read<E>(
+        &self,
+        node: u64,
+        actor: &str,
+        read: impl FnOnce(&NodeView<'_>) -> Result<Option<Vec<temper_kernel::Row>>, E>,
+    ) -> Result<Option<Vec<temper_kernel::Row>>, E> {
+        let key = (node, actor.to_owned());
+        if let Some(rows) = self
+            .look
+            .rows
+            .try_borrow()
+            .ok()
+            .and_then(|kept| kept.get(&key).cloned())
+        {
+            return Ok(Some(rows));
+        }
+        let nodes = self.world.nodes();
+        let Some(view) = nodes.iter().find(|view| view.id() == node) else {
+            return Ok(None);
+        };
+        let rows = read(view)?;
+        if let (Some(rows), Ok(mut kept)) = (&rows, self.look.rows.try_borrow_mut()) {
+            kept.insert(key, rows.clone());
+        }
+        Ok(rows)
+    }
+
     /// The run's clock.
     #[must_use]
     pub fn now_ms(&self) -> u64 {
@@ -548,7 +633,10 @@ impl<'a> Observed<'a> {
     /// The nodes there are.
     #[must_use]
     pub fn nodes(&self) -> Vec<u64> {
-        self.world.nodes().iter().map(temper_sim::NodeView::id).collect()
+        self.look
+            .nodes
+            .get_or_init(|| self.world.nodes().iter().map(temper_sim::NodeView::id).collect())
+            .clone()
     }
 
     /// Each actor a client has asked of, by its runtime name: its tenant's and app's scope, then the name its app's door
@@ -562,11 +650,13 @@ impl<'a> Observed<'a> {
     /// may have asked of.
     #[must_use]
     pub fn held(&self, node: u64) -> Vec<String> {
-        let nodes = self.world.nodes();
-        nodes
-            .iter()
-            .find(|view| view.id() == node)
-            .map_or_else(Vec::new, temper_sim::NodeView::actors)
+        once(&self.look.held, node, || {
+            let nodes = self.world.nodes();
+            nodes
+                .iter()
+                .find(|view| view.id() == node)
+                .map_or_else(Vec::new, temper_sim::NodeView::actors)
+        })
     }
 
     /// Each ask the one client has finished, and how its last try ended.
@@ -599,11 +689,13 @@ impl<'a> Observed<'a> {
     /// the bucket's owner record names, so the one node the runtime says owns it.
     #[must_use]
     pub fn holding(&self, node: u64) -> Vec<String> {
-        let nodes = self.world.nodes();
-        nodes
-            .iter()
-            .find(|view| view.id() == node)
-            .map_or_else(Vec::new, |view| holding_on(self.world, view))
+        once(&self.look.holding, node, || {
+            let nodes = self.world.nodes();
+            nodes
+                .iter()
+                .find(|view| view.id() == node)
+                .map_or_else(Vec::new, |view| holding_on(self.world, view))
+        })
     }
 
     /// The change files the bucket holds for this actor.
@@ -624,11 +716,7 @@ impl<'a> Observed<'a> {
     /// This node's rows of this actor's log as it serves them, undecoded: `Err` if the node's read of them fails, and
     /// `None` if the node holds no such log now.
     pub fn served_rows(&self, node: u64, actor: &str) -> temper_sim::Rows {
-        let nodes = self.world.nodes();
-        let Some(view) = nodes.iter().find(|view| view.id() == node) else {
-            return Ok(None);
-        };
-        view.rows(actor, LOG_PREFIX)
+        self.rows_read(node, actor, |view| view.rows(actor, LOG_PREFIX))
     }
 
     /// This node's rows of this actor's log as it serves them, undecoded, for an invariant to judge: `None` if the node
@@ -637,18 +725,15 @@ impl<'a> Observed<'a> {
     /// storage's own failure. No cause is weighed here: an invariant keeps a log whose read failed for its later looks
     /// and the run's end (scenarios/suite/unread.rs).
     pub fn log_rows(&self, node: u64, actor: &str) -> Result<Option<Vec<temper_kernel::Row>>, LogUnread> {
-        let nodes = self.world.nodes();
-        let Some(view) = nodes.iter().find(|view| view.id() == node) else {
-            return Ok(None);
-        };
-        view.rows_or_failure(actor, LOG_PREFIX).map_err(|failed| match failed {
-            ReadFailed::Poisoned(failure) => LogUnread::Poisoned(format!(
-                "{actor} on node {node}: its log does not read, its lock poisoned by a panic: {failure}"
-            )),
-            ReadFailed::Storage(failure) => {
-                LogUnread::Failed(format!("{actor} on node {node}: its log does not read: {failure}"))
-            }
-        })
+        self.rows_read(node, actor, |view| view.rows_or_failure(actor, LOG_PREFIX))
+            .map_err(|failed| match failed {
+                ReadFailed::Poisoned(failure) => LogUnread::Poisoned(format!(
+                    "{actor} on node {node}: its log does not read, its lock poisoned by a panic: {failure}"
+                )),
+                ReadFailed::Storage(failure) => {
+                    LogUnread::Failed(format!("{actor} on node {node}: its log does not read: {failure}"))
+                }
+            })
     }
 
     /// This node's log of this actor as it serves it, each row by the key it is under and the commit it holds, as
@@ -675,12 +760,8 @@ impl<'a> Observed<'a> {
 
     /// The read [`Self::log`] makes, as main made it: see there.
     fn rows_as_before(&self, node: u64, actor: &str) -> Result<Option<Vec<temper_kernel::Row>>, String> {
-        let nodes = self.world.nodes();
-        let Some(view) = nodes.iter().find(|view| view.id() == node) else {
-            return Ok(None);
-        };
         let unread = |failure: &StoreFailure| format!("{actor} on node {node}: its log does not read: {failure}");
-        match view.rows_or_failure(actor, LOG_PREFIX) {
+        self.rows_read(node, actor, |view| match view.rows_or_failure(actor, LOG_PREFIX) {
             Ok(rows) => Ok(rows),
             Err(ReadFailed::Poisoned(failure)) => Err(unread(&failure)),
             Err(ReadFailed::Storage(failure))
@@ -690,7 +771,7 @@ impl<'a> Observed<'a> {
                 Ok(None)
             }
             Err(ReadFailed::Storage(failure)) => Err(unread(&failure)),
-        }
+        })
     }
 
     /// Each panic of a production handler or start hook so far, in order, as a node's operator sees it in its log: the
@@ -710,8 +791,11 @@ impl<'a> Observed<'a> {
     /// Every whole request the outside world's services read, in the order they read them: what each service's own log
     /// would show of what reached it, below the I/O boundary (`World::outside_heard`). None in a run with no outside world.
     #[must_use]
-    pub fn outside_heard(&self) -> Vec<temper_sim::outside::Heard> {
-        self.world.outside_heard()
+    pub fn outside_heard(&self) -> &[temper_sim::outside::Heard] {
+        match self.outside {
+            Some(kept) => kept,
+            None => self.look.outside.get_or_init(|| self.world.outside_heard()),
+        }
     }
 
     /// This actor's rows as the bucket's files rebuild them at this step, by temperd's own reader (`World::rebuilt_rows`):

@@ -149,6 +149,7 @@
 //! route = "dst"
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use temper_egress::effects::KEY_HEADER;
 use temper_ir::kinds::App;
@@ -486,7 +487,7 @@ fn asks_effects(app: &App) -> bool {
 struct Log {
     node: Option<u64>,
     actor: String,
-    commits: Vec<CommitRecord>,
+    commits: Rc<Vec<CommitRecord>>,
     /// Each commit's row as the log holds it, by the commit's place among `commits`.
     rows: Vec<Vec<u8>>,
 }
@@ -519,7 +520,21 @@ fn served(seen: &dyn Sees, unread: &Unread) -> Result<Vec<(Log, App)>, String> {
         if !asks_effects(app) {
             continue;
         }
-        logs.push((decode(Some(node), &actor, &rows)?, app.clone()));
+        // Each row decoded as `decode` decodes it, through what the run's looks decoded of this log before (`commits_of`).
+        let (commits, failed) = seen.commits_of(node, &actor, &rows);
+        if let Some((at, why)) = failed {
+            return Err(format!("{actor} on node {node}: row {at} does not decode: {why:?}"));
+        }
+        let rows = rows.into_iter().map(|(_, row)| row).collect();
+        logs.push((
+            Log {
+                node: Some(node),
+                actor,
+                commits,
+                rows,
+            },
+            app.clone(),
+        ));
     }
     Ok(logs)
 }
@@ -553,7 +568,7 @@ fn decode(node: Option<u64>, actor: &str, rows: &[temper_kernel::Row]) -> Result
     Ok(Log {
         node,
         actor: actor.to_owned(),
-        commits,
+        commits: Rc::new(commits),
         rows: held,
     })
 }
@@ -596,7 +611,7 @@ enum Clause {
 fn fold(log: &Log, app: &App, clause: Clause) -> Result<Folded, String> {
     let mut folded = Folded::default();
     let named = log.named();
-    for commit in &log.commits {
+    for commit in log.commits.iter() {
         let at = commit.position;
         let asked = asked_in(&log.actor, app, commit);
         let asked = match (asked, clause) {
