@@ -12,6 +12,16 @@
 //! (`client::Tries`). The front sends each ask a shell makes, once, as it makes it, and every shell and caller goes on
 //! after each transition of the run, those that can in an order the seed draws (`Front::drive`). Nothing waits for
 //! another request's end: two callers' moves of one record can be at their actor at once, from two nodes.
+//!
+//! While the run's faults are held (decision 207), the fronts send no try of a caller not marked as the install path's
+//! (`storm::OfTheInstallPath`, which only `install` makes): `Front::drive` fails the run, naming the request, so no
+//! request of the storm's own runs under no fault, whatever way the code began it. Its plant, the dodge of the guard's
+//! walk the setup-first review found (plants/C-09/a-move-sent-through-a-caller-before-the-faults.patch): the storm's
+//! setup sends a move through `a_caller`, which the walk allows, and the run fails "a storm request was sent before the
+//! faults began".
+//! check = "a_storm_holds_every_invariant"
+//! covers = ["C-09"] owner = "dstp-B"
+//! route = "dst"
 use core::future::Future;
 use core::pin::Pin;
 use core::task::{Context, Poll, Waker};
