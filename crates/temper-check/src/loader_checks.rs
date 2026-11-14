@@ -1105,7 +1105,7 @@ fn check_effects(app: &App, action: &Action, record: &Record, site: &Site<'_>) -
                 id,
                 fields,
             } => {
-                check_spawn(app, action, spawned, fields)?;
+                check_spawn(app, action, spawned, id, fields)?;
                 site.check(id)?;
                 for value in fields.values() {
                     site.check(value)?;
@@ -1149,6 +1149,7 @@ fn check_spawn(
     app: &App,
     action: &Action,
     spawned: &Name,
+    id: &Expr,
     fields: &SortedMap<Name, Expr>,
 ) -> Result<(), LoaderRefusal> {
     let kind = Kind::Action;
@@ -1166,6 +1167,15 @@ fn check_spawn(
         kind,
         &action.name,
         Problem::OutsideItsActor(spawned.clone()),
+    )?;
+    // A child's id is its parent's and a part (S-COMMIT-04), so a record spawns only its own type's children, under its
+    // own id: `child_id(v.id, part)`, which names it as their parent and their actor as its.
+    let own = matches!(id, Expr::Binary(BinaryOp::ChildId, of, _) if **of == Expr::This);
+    refuse_if(
+        !own || record.parent.as_ref() != Some(&action.record),
+        kind,
+        &action.name,
+        Problem::SpawnsNonChild(spawned.clone()),
     )?;
     for (name, value) in fields {
         let Some(field) = record.field(name) else {
