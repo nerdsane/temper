@@ -724,7 +724,7 @@ fn shelves(broken: &mut Vec<String>) -> Result<(), Stopped> {
         "One book of a shelf is lent at a time.",
         broken,
     );
-    applied("the first book's give_back", &shelf.ask("Book", "give_back", "s1.a", Vec::new())?, "give_back", broken);
+    applied("the first book's bring_back", &shelf.ask("Book", "bring_back", "s1.a", Vec::new())?, "bring_back", broken);
     applied("the second book's lend, the first back", &shelf.ask("Book", "lend", "s1.b", Vec::new())?, "lend", broken);
     Ok(())
 }

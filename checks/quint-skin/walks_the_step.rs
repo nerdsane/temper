@@ -58,8 +58,8 @@ const STEPS: usize = 40;
 /// So few moves compared would say nothing of the step.
 const MOVES_AT_LEAST: u64 = 100;
 /// Later moves of a child, which Quint takes only on the ids of the children its parent made: a book's two, which read
-/// the other books of its shelf, and a label's scan.
-const CHILD_MOVES: [&str; 3] = ["lend", "give_back", "scan"];
+/// the other books of its shelf, and a label's scan, names no other sample's move has.
+const CHILD_MOVES: [&str; 3] = ["lend", "bring_back", "scan"];
 /// The times the kernel keeps on a record, which are not Quint's: its stubs read as this.
 const STAMPS: [&str; 2] = ["created", "updated"];
 

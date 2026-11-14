@@ -15,7 +15,7 @@ module book_record {
   pure val record: RecordDecl = { name: "Book", status: "status" }
   pure val moves: List[MoveDecl[Status]] = [
     { name: "lend", from: Statuses([In]) },
-    { name: "give_back", from: Statuses([Lent]) },
+    { name: "bring_back", from: Statuses([Lent]) },
   ]
   pure val marks: List[Mark] = [ChildOf("Shelf")]
 
@@ -24,8 +24,8 @@ module book_record {
     "One book of a shelf is lent at a time."
   )
   pure def lend_apply(v: View, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...v.self, status: Lent }, follow: [] }
-  pure def give_back_guard(v: View, i: NoInput, c: Ctx): bool = true
-  pure def give_back_apply(v: View, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...v.self, status: In }, follow: [] }
+  pure def bring_back_guard(v: View, i: NoInput, c: Ctx): bool = true
+  pure def bring_back_apply(v: View, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...v.self, status: In }, follow: [] }
 }
 
 module shelf_record {
@@ -64,7 +64,7 @@ module shelf {
 
   pure val statements: List[Statement] = [
     { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Shelf", moves: ["put_up", "shelve"] }), when: Always },
-    { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Book", moves: ["lend", "give_back"] }), when: Always },
+    { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Book", moves: ["lend", "bring_back"] }), when: Always },
     { decide: Permit, who: CallerPerson, what: ReadsOf({ record: "Shelf", fields: AllFields }), when: Always },
     { decide: Permit, who: CallerPerson, what: ReadsOf({ record: "Book", fields: AllFields }), when: Always },
   ]
