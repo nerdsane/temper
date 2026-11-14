@@ -75,6 +75,8 @@ pub struct Lowering<'p, 'a> {
     pub tables_read: u64,
     pub used: BTreeSet<(usize, &'a str)>,
     pub own_id_readable: bool,
+    /// Whether the moves being read are a child's, which may name their parent by `parent_of(v.id)` (decision 204 (c)).
+    pub moves_a_child: bool,
 }
 
 impl<'p, 'a> Lowering<'p, 'a> {
@@ -91,6 +93,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
             tables_read: 0,
             used: BTreeSet::new(),
             own_id_readable: false,
+            moves_a_child: false,
         }
     }
 
@@ -1275,6 +1278,18 @@ impl<'p, 'a> Lowering<'p, 'a> {
                 Shape::Plain,
                 &[],
             )?)));
+        }
+        // The parent's id, as the kernel reads it: the one loader's checks take it only as the key of a lookup of the
+        // parent's table or as an intent's target, so no field, answer or comparison reads it (decision 204 (c)).
+        if named == "parent_of" {
+            let [of] = arguments else {
+                return self.refuse_named(module, span, Reason::WrongArgumentCount, named);
+            };
+            if !self.moves_a_child || !matches!(self.lower(module, of, env, below.child())?, Held::OwnId) {
+                return self.refuse_named(module, span, Reason::OwnIdRead, named);
+            }
+            let made = Ir::Unary(UnaryOp::ParentOf, Box::new(Ir::OwnId));
+            return Ok(Some(Held::Value(self.node(module, span, made, Shape::Plain, &[])?)));
         }
         if named == "sender" {
             let [of] = arguments else {

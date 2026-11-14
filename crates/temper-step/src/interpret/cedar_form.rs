@@ -146,9 +146,8 @@ fn unary(op: UnaryOp, one: CedarForm<'_>) -> CedarForm<'_> {
     match op {
         UnaryOp::Not => CedarForm::Not(Box::new(one)),
         UnaryOp::Negate => CedarForm::Negate(Box::new(one)),
-        UnaryOp::PersonOf | UnaryOp::Size | UnaryOp::Length | UnaryOp::Head | UnaryOp::Tail | UnaryOp::Keys => {
-            CedarForm::NoForm
-        }
+        UnaryOp::PersonOf | UnaryOp::ParentOf | UnaryOp::Size | UnaryOp::Length => CedarForm::NoForm,
+        UnaryOp::Head | UnaryOp::Tail | UnaryOp::Keys => CedarForm::NoForm,
     }
 }
 

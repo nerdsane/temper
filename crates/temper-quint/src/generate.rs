@@ -126,6 +126,31 @@ fn children_of<'p, 'a>(program: &'p Program<'a>, wire_name: &str) -> Vec<&'p Ind
         .collect()
 }
 
+fn imports(program: &Program<'_>, module: &Indexed<'_>, other: &Indexed<'_>) -> bool {
+    let at = program.module_named(other.name);
+    let all = module.qualifiers.values().chain(module.members.values());
+    all.chain(&module.everything_of).any(|index| Some(*index) == at)
+}
+
+/// The records whose tables a View holds: a parent's children, or a child's parent and siblings, that its module imports,
+/// so a child that reads its parent imports it and the parent leaves that child out (decision 204 (c)).
+fn viewed<'p, 'a>(program: &'p Program<'a>, module: &Indexed<'a>, wire_name: &str) -> Vec<&'p Indexed<'a>> {
+    let mut viewed = children_of(program, wire_name);
+    if viewed.is_empty()
+        && let Some(parent) = parent_of(module)
+    {
+        viewed = children_of(program, parent);
+        viewed.extend(
+            program
+                .modules
+                .iter()
+                .filter(|other| record_of(other).is_some_and(|(wire, _)| wire == parent)),
+        );
+    }
+    viewed.retain(|other| other.name != module.name && imports(program, module, other));
+    viewed
+}
+
 pub fn generated_part(program: &Program<'_>, index: usize) -> Result<String, Refusal> {
     let Some(module) = program.module(index) else {
         return Ok(String::new());
@@ -157,7 +182,8 @@ fn write_record_part(program: &Program<'_>, module: &Indexed<'_>, out: &mut Stri
             "moves",
         ));
     };
-    let children = children_of(program, wire_name);
+    let has_children = !children_of(program, wire_name).is_empty();
+    let children = viewed(program, module, wire_name);
     let Some(timers) = status_timers_of(module) else {
         return Err(Refusal::at(
             module.text,
@@ -171,6 +197,7 @@ fn write_record_part(program: &Program<'_>, module: &Indexed<'_>, out: &mut Stri
     id_type.push_str("Id");
 
     let mut inputs: Vec<(&str, String)> = Vec::new();
+    let mut takes_view = has_children;
     for one in &moves {
         if !one.name.chars().next().is_some_and(char::is_lowercase) {
             return Err(Refusal::at(module.text, one.span, Reason::MoveNotLowerCase, one.name));
@@ -186,6 +213,7 @@ fn write_record_part(program: &Program<'_>, module: &Indexed<'_>, out: &mut Stri
         let Some(input) = parameters.iter().rev().nth(1) else {
             return Err(Refusal::at(module.text, definition.span, Reason::ApplyNotAMove, &apply));
         };
+        takes_view |= crate::forms::takes_a_view(definition);
         inputs.push((one.name, written(module.text, input.span).to_string()));
     }
 
@@ -221,7 +249,7 @@ fn write_record_part(program: &Program<'_>, module: &Indexed<'_>, out: &mut Stri
             ]);
         }
     }
-    if !children.is_empty() {
+    if takes_view {
         out.push_str("  type View = {\n    id: ");
         out.push_str(&id_type);
         out.push_str(",\n    self: Row,\n");
@@ -262,6 +290,7 @@ fn write_record_part(program: &Program<'_>, module: &Indexed<'_>, out: &mut Stri
         status,
         children: &children,
         on_status: &on_status,
+        view: (takes_view, has_children),
     };
     for (one, (_, input)) in moves.iter().zip(&inputs) {
         let start = one.from.map_or(Start::Absent, Start::Present);
@@ -296,6 +325,8 @@ struct RecordPart<'p, 'a> {
     status: &'a str,
     children: &'p [&'p Indexed<'a>],
     on_status: &'p [OnStatus<'a>],
+    /// Whether its moves take a View, and whether their next state is one: a parent's is, and a child's is its own row.
+    view: (bool, bool),
 }
 
 struct OnStatus<'a> {
@@ -384,6 +415,7 @@ fn write_template(
         status,
         children,
         on_status: _,
+        view: (takes_view, has_children),
     } = *part;
     let table = module.name;
     let name = one.name;
@@ -405,7 +437,8 @@ fn write_template(
         Start::Blank => "initial",
     };
     let reads_a_record = !matches!(start, Start::Absent);
-    let has_view = reads_a_record && !children.is_empty();
+    let has_view = reads_a_record && takes_view;
+    let writes_view = has_view && has_children;
     let view = if has_view {
         out.push_str("    val v: View = {\n      id: id,\n      self: ");
         out.push_str(row);
@@ -414,7 +447,11 @@ fn write_template(
             out.extend([
                 "      ",
                 child.name,
-                "_rows: children_of(",
+                if has_children {
+                    "_rows: children_of("
+                } else {
+                    "_rows: in_group("
+                },
                 child.name,
                 "::",
                 child.name,
@@ -480,7 +517,7 @@ fn write_template(
     out.push_str("_rows.put(id, ");
     out.push_str(&call);
     out.push_str(".next");
-    if has_view {
+    if writes_view {
         out.push_str(".self");
     }
     out.push_str("),\n      ");
@@ -495,15 +532,15 @@ fn write_template(
     }
     let mut now = call.clone();
     now.push_str(".next");
-    if has_view {
+    if writes_view {
         now.push_str(".self");
     }
     now.extend([".", status]);
     write_on_status(part, (!was.is_empty()).then_some(was.as_str()), &now, out);
     out.push_str(",\n");
-    for child in children {
+    for child in children.iter().filter(|_| has_children) {
         out.extend(["      ", child.name, "::", child.name, "_rows' = "]);
-        if has_view {
+        if writes_view {
             out.extend([
                 "written_over(",
                 child.name,
@@ -706,7 +743,8 @@ fn write_app_part(program: &Program<'_>, out: &mut String) {
     out.push_str("      now' = after(now, seconds(1)),\n      any {\n");
     for moved in &records {
         let wire_name = record_of(moved).map_or("", |(wire_name, _)| wire_name);
-        let children = children_of(program, wire_name);
+        let mut children = children_of(program, wire_name);
+        children.retain(|child| imports(program, moved, child));
         out.extend(["        all {\n          ", moved.name, "::", moved.name, "_step(c),\n"]);
         for other in &records {
             let takes_it = other.name == moved.name || children.iter().any(|child| child.name == other.name);
