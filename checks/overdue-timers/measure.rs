@@ -1,6 +1,6 @@
 //! `checks/84-overdue-timers` (B-10): how a node fires an outage's backlog, and how late every due timer commits.
 //!
-//! This runs the real machine on real nodes through the simulator, on the slow-drive profile, and reads what they do
+//! This runs v2's machine on v2's nodes through the simulator, on the slow-drive profile, and reads what they do
 //! from what they say as they do it and from the commit records they write, never from the count the pace keeps. Three
 //! runs, each on the one seed below:
 //!
@@ -15,12 +15,12 @@
 //!
 //! A run that never reaches a number tested nothing, so it fails too.
 //!
-//! What this can't see: the simulator charges only the store for time, so a burst slows nothing by using up a real
-//! machine, and "other moves" reads how long a move waits behind the fires and the store. The confirming-bucket profile
-//! has no charge until a real run sets one (B-03), so only the slow drive is measured. Quarantine doesn't exist yet
+//! What this can't see: the simulator charges only the store for time, so a burst slows nothing by using up a
+//! CPU, and "other moves" reads how long a move waits behind the fires and the store. The confirming-bucket profile
+//! has no charge until a run measures one (B-03), so only the slow drive is measured. Quarantine doesn't exist yet
 //! (S-EVOLVE-15), so nothing here is held on a quarantined record. Each actor here holds several timers, because a run of the checks
 //! can't afford a simulated actor per timer: it wakes fewer actors than production's records would be, so the backlog is
-//! measured over a few of the runtime's scans and not as many as a real one would take.
+//! measured over a few of the runtime's scans and not as many as production's would take.
 //!
 //! Exit 0 means within budget, exit 1 past it or a rule broken on the way. The script builds this file alone, as a
 //! program.
