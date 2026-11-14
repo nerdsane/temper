@@ -55,6 +55,20 @@ committed under faults on 44 seeds (300 in all), key-again's other input and ano
 41, key reuses judged on 46, new records made on 61 (725, 148 told committed), and each other home judge judging on 51
 to 61 seeds.
 
+At 1e2cdbb41 (7a with the review's two tightenings and main 337f6f0e2 merged;
+run/logs/storms/commits-storm-0-63-tip.log) the same 64 seeds end each with the exit and trace they had at a1db72c52.
+
+Its plants, on the 19 seeds the clean tree passes, at 513ddea68 and again at 313d856c0 with the same endings
+(run/logs/storms/plant7a-*.log in the records): plants/S-COMMIT-02/a-key-conflict-that-commits-anyway.patch is caught on
+15 (`a_repeat_gets_its_first_receipt`: a log holds one key at two positions) and missed on 21, 28, 39 and 47; an
+independent writer's S-COMMIT-03 plant that takes a key naming another write as no repeat is caught on 14 the same way,
+cut short on 21, 39 and 56 by the audit (the bucket holds applied a move the client heard refused as RecordExists or
+WrongStatus) and missed on 28 and 47; and the same writer's plant that compares a repeat without its action is missed on
+all 19. The storm never asks the case that plant breaks: the key-again step's other action always carries other input (a
+bump asked again as a stop, a start or a stop as a bump), and the counter has no two actions that take one input, so the
+params' digest tells the writes apart with the action or without it. S-COMMIT-03's own defect needs an app with two such
+actions in this storm.
+
 scenario=commits_and_logs_hold_through_a_storm seed=0 commit=a1db72c52 assertion=transition 57342: a_log_has_no_gap () broke at the run's end: teaca29d548843eae4646f3be4859ff31-platform on node 1: its log never read again before the run's end, so what it holds was never judged: node 1's disk was changed by a fault where it lay, so its rows show nothing of what a commit left (21 log(s) unread in all)
 scenario=commits_and_logs_hold_through_a_storm seed=1 commit=a1db72c52 assertion=transition 55178: a_log_has_no_gap () broke at the run's end: cluster-platform on node 1: its log never read again before the run's end, so what it holds was never judged: node 1's disk was changed by a fault where it lay, so its rows show nothing of what a commit left (26 log(s) unread in all)
 scenario=commits_and_logs_hold_through_a_storm seed=2 commit=a1db72c52 assertion=transition 22664: a_log_has_no_gap () broke at the run's end: cluster-platform on node 1: its log never read again before the run's end, so what it holds was never judged: node 1's disk was changed by a fault where it lay, so its rows show nothing of what a commit left (23 log(s) unread in all)
