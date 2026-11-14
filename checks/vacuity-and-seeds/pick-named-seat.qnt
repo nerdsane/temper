@@ -49,7 +49,7 @@ module space_record {
     follow: [],
   }
   pure def pick_guard(v: View, i: PickIn, c: Ctx): bool =
-    require(format("{}", [as_text(i.seat)]) == format("{}.{}", [as_text(v.id), i.part]), "It is this space's seat at that part.")
+    require(format("{}", [as_text(i.seat)]) == format("{}", [as_text(child_id(v.id, i.part))]), "It is this space's seat at that part.")
   pure def pick_apply(v: View, i: PickIn, c: Ctx): Move[View, Do, Msg, Ask] = {
     next: { ...v, self: { ...v.self, status: Open } },
     follow: [IntentOnChild({ child: i.seat, msg: DoTake(Nothing) })],
