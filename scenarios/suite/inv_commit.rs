@@ -243,21 +243,6 @@ impl Invariant for CommitTimeMovesOnlyForward {
         self.look(None, seen)?;
         self.walked.none_left().map_err(|what| self.broken(what))
     }
-    fn judged(&self) -> Vec<(&'static str, u64)> {
-        let Ok(judged) = self.judged.try_borrow() else {
-            return vec![];
-        };
-        vec![
-            (
-                "commits held to the time of the one before",
-                u64::try_from(judged.after_another.len()).unwrap_or(u64::MAX),
-            ),
-            (
-                "records' stamps held to their commit's time",
-                u64::try_from(judged.stamped.len()).unwrap_or(u64::MAX),
-            ),
-        ]
-    }
     fn counted(&self) -> Option<String> {
         let judged = self.judged.try_borrow().ok()?;
         Some(format!(

@@ -278,13 +278,13 @@ pub struct Tenant {
 impl Swarm {
     /// This seed's run of this storm.
     #[must_use]
-    pub fn of(seed: u64, storm: &Storm) -> Self {
+    pub fn of(seed: u64, shape: &Storm) -> Self {
         let mut draw = Schedule::stream(seed, "suite storm");
         let count = NODES[draw.choose(NODES.len())];
         let steps = STEPS[draw.choose(STEPS.len())];
         let records = RECORDS[draw.choose(RECORDS.len())];
         let tenants = TENANTS[draw.choose(TENANTS.len())];
-        let mut kinds: Vec<(Kind, u32)> = storm
+        let mut kinds: Vec<(Kind, u32)> = shape
             .kinds
             .iter()
             .map(|(kind, weight)| (*kind, weight.saturating_mul(SCALES[draw.choose(SCALES.len())])))
@@ -296,7 +296,7 @@ impl Swarm {
         let flying = FLYING[Schedule::stream(seed, "suite storm flying").choose(FLYING.len())];
         // The reads' scale from a stream of its own as well.
         let scale = SCALES[Schedule::stream(seed, "suite storm reads mix").choose(SCALES.len())];
-        kinds.push((Kind::Read, storm.reads.saturating_mul(scale)));
+        kinds.push((Kind::Read, shape.reads.saturating_mul(scale)));
         Self {
             seed,
             nodes: (1..=count).collect(),
@@ -854,7 +854,7 @@ pub struct Run {
     pub sim: Sim<PlatformMachine>,
     pub judge: Judge,
     /// The storm it is a run of: its apps, its mix of steps and its invariants.
-    storm: &'static Storm,
+    shape: &'static Storm,
     pub swarm: Swarm,
     /// The run's one outside world, the same the nodes reach, where the keyed app's destination is told how to answer.
     outside: Outside,
@@ -957,11 +957,11 @@ impl Run {
     /// under the seed's faults from its first step, or, for the storm alone, with them held (`start_for_the_storm`).
     fn starting(
         seed: u64,
-        storm: &'static Storm,
+        shape: &'static Storm,
         more: Vec<(&'static str, Loaded)>,
         start: SimStart,
     ) -> Result<Self, Ending> {
-        let swarm = Swarm::of(seed, storm);
+        let swarm = Swarm::of(seed, shape);
         let refused = |why: String| Ending::failed(String::new(), why);
         let (counter, relay) = (apps::counter().map_err(refused)?, apps::relay().map_err(refused)?);
         let pager = apps::pager().map_err(refused)?;
@@ -1028,7 +1028,7 @@ impl Run {
             ..Options::weighted_for_a_storm(seed)
         };
         let mut judge = Judge {
-            invariants: (storm.judges)(),
+            invariants: (shape.judges)(),
             heard: HeardLog::default(),
             asking: vec![],
             ends: vec![],
@@ -1070,7 +1070,7 @@ impl Run {
         let mut run = Self {
             sim,
             judge,
-            storm,
+            shape,
             front: Front::of(seed, root, &at),
             platform,
             made: vec![],
@@ -1393,13 +1393,13 @@ impl Run {
             Install::Issuer(tenant) => {
                 // The first tenant made installs a written schedule's own apps too.
                 let more = if tenant == 0 { self.more_names.len() } else { 0 };
-                let storm = self.storm;
+                let shape = self.shape;
                 let apps =
-                    (0..APP_NAMES.len().saturating_add(more)).filter(|app| *app != PAGER && storm.installs(*app));
+                    (0..APP_NAMES.len().saturating_add(more)).filter(|app| *app != PAGER && shape.installs(*app));
                 for app in apps {
                     self.pending_install(Install::App(tenant, app));
                 }
-                if storm.installs(PAGER) {
+                if shape.installs(PAGER) {
                     if self.first_pass_over {
                         self.pending_install(Install::App(tenant, PAGER));
                     } else {
@@ -2044,7 +2044,7 @@ impl Run {
     pub fn install_tree_holds(&self) -> usize {
         let (of_apps, of_its_own): (Vec<Install>, Vec<Install>) =
             Install::every_kind().into_iter().partition(|kind| kind.of_an_app());
-        let apps = self.storm.installed().saturating_add(self.more_names.len());
+        let apps = self.shape.installed().saturating_add(self.more_names.len());
         let of_a_tenant = of_its_own.len().saturating_add(apps.saturating_mul(of_apps.len()));
         self.swarm.tenants.saturating_mul(of_a_tenant)
     }
