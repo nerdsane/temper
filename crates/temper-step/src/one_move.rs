@@ -2,7 +2,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use temper_ir::kinds::App;
-use temper_ir::kinds::action::Action;
+use temper_ir::kinds::action::{Action, Sources};
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::expr::{CalendarPart, Expr};
 use temper_ir::kinds::principal::{Cause, Principal};
@@ -510,12 +510,15 @@ pub fn step_on_message(table: &TransitionTable, actor: &ActorRecords, one: &Move
     step_named(table, actor, one, Some(sender))
 }
 
-/// A record of a child type is named by its parent's id and its own part, as the kernel reads its group's actor from
-/// it (S-IR-04), so a move on an id that names fewer parents than its type declares names no record: none runs, and no
-/// such record is made, so a child's parent is always in its actor.
+/// A record of a child type is named by its parent's id and its own part (S-COMMIT-04), as the kernel reads its group's
+/// actor from it (S-IR-04), so a make on an id that names fewer parents than its type declares is refused and no such
+/// record is made: a child's parent is always in its actor, and any other move on such an id is not found, as on any
+/// absent id.
 fn step_named(table: &TransitionTable, actor: &ActorRecords, one: &Move, sender: Option<&Value>) -> StepOutcome {
     let app = table.app();
-    let (mut parent, mut id) = (app.record(&one.set).and_then(|declared| declared.parent.as_ref()), one.record.clone());
+    let makes = app.action(&one.set, &one.action).is_some_and(|action| !matches!(action.sources, Sources::Statuses(_)));
+    let declared = app.record(&one.set).and_then(|declared| declared.parent.as_ref());
+    let (mut parent, mut id) = (declared.filter(|_| makes), one.record.clone());
     while let Some(above) = parent {
         let Some(up) = id.parent_of_child() else {
             return refused(one, Refusal::CouldNotRun(StepError::NotAChildId));
