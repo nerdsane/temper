@@ -154,10 +154,12 @@ impl MessagesInTheirSendersOrder {
     /// log a node had a place for to every other: a pair neither of whose logs changed was held so before.
     fn look(&self, new: Option<&Seen<'_>>, seen: &dyn Sees) -> Result<(), Broken> {
         let logs = served(new, seen, &self.unread).map_err(|what| broken(self.name(), what))?;
-        let mut kept = self
-            .kept
-            .try_borrow_mut()
-            .map_err(|_| broken(self.name(), "this check's state is already in use by another look".to_owned()))?;
+        let mut kept = self.kept.try_borrow_mut().map_err(|_| {
+            broken(
+                self.name(),
+                "this check's state is already in use by another look".to_owned(),
+            )
+        })?;
         let mut places: BTreeSet<(u64, String)> = BTreeSet::new();
         for node in seen.nodes() {
             places.extend(seen.held(node).into_iter().map(|actor| (node, actor)));
