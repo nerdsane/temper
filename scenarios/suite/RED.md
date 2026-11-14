@@ -258,8 +258,9 @@ an empty directory, opt-level 0), on main's commits, in one run on ws-7 through 
   (5e9e173febf06f9f); at 8f0cbdd87, after inv_outside's starts and finding 211's fix (713c4414ada1f6cc); and at
   2f229acfe and ae2a7d481 (ffa8e6c24b919a8a);
 - fails as above at 036447c3e (1f0338a419404340), and at 9dd4631e2 with the same trace.
-At main 14d8963e0, `temper-v2 dst` on ws-8 printed the line below, trace 8a609823c6ff1125
-(run/logs/triage-storm54/dst54-14d8963e0-run.log in the records).
+At main 14d8963e0, `temper-v2 dst` on ws-8 failed seed 54 with that same assertion at transition 32351, trace
+8a609823c6ff1125 (run/logs/triage-storm54/dst54-14d8963e0-run.log in the records). Its red line is not kept here: this
+push fixes the class, and on main seed 54 no longer reads Tell-t87's log from the bucket past position 32.
 
 Red, then green, the storm's binary run alone as above at opt-level 1, by run/ws-run on ws-7, one log each (in the
 records, run/logs/triage-storm54/). Each trace is the named commit's: serve's nonces (the section above) moved every
@@ -268,8 +269,9 @@ seed's trace on main after them, and inv_outside.rs is the same there as at 2ab2
   gave there at opt-level 2. With inv_outside.rs as 1f927ceee holds it, on 14d8963e0, it passes, trace
   6664114a840014c7: effects_run_after_the_commit judged 11 effects, 12 attempts and 6 outcomes over 86 bucket
   rebuilds, and effects_that_may_repeat_say_so 11 effects' labels and 14 attempts and queries. That is the fix's own
-  file: inv_outside.rs is the same at 14d8963e0 and at 2ab2ae1e6, 1f927ceee's parent. At 2ab2ae1e6 seed 54 no longer
-  makes that read, and it passes there and at 1f927ceee with one trace, c7af8dc67cfa321b. Its run moved between
+  file: inv_outside.rs is the same at 14d8963e0 and at 2ab2ae1e6, the fix's base on main (1f927ceee's grandparent;
+  the commit between changes only RED.md). At 2ab2ae1e6 seed 54 no longer reads Tell-t87's log from the bucket past
+  position 32, and it passes there and at 1f927ceee with one trace, c7af8dc67cfa321b. Its run moved between
   14d8963e0 and 2ab2ae1e6, where the storm's pairing of ends by call id (DST-FINDINGS 222) and job 4's seed answers
   landed; which of them moved it was not bisected.
 - Seeds 0-63 at 2ab2ae1e6 and at 1f927ceee (rg-1f927ceee-run.log: audit A's 15 and 54; rg2-1f927ceee-run.log: the
@@ -284,5 +286,3 @@ seed's trace on main after them, and inv_outside.rs is the same there as at 2ab2
   with effects_run_after_the_commit judging 25 effects. So on seed 16 it was this class that failed the planted run,
   not a_caller_acts_in_its_issuers_tenant, which passes there having judged 1149 asks, 1 try naming another tenant.
   Without the plant, seed 16 passes there under either judge, trace f06814e0f5b50b65.
-
-scenario=a_storm_holds_every_invariant seed=54 commit=14d8963e0820a63bacfe48d1d5bc494596aaf2de assertion=transition 32351: effects_run_after_the_commit (S-WORK-07) broke: teaca29d548843eae4646f3be4859ff31-a7993ddda98ea052ab8754bd52bdf9b74-Tell-t87 in the bucket: row 33 does not decode: MachineError("Malformed { reading: \"a commit row's schema version\" }")
