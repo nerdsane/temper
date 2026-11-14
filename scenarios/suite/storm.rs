@@ -179,6 +179,9 @@ enum Kind {
     /// A person reads one of its tenant's installed apps through a node's front, by production's GET routes
     /// (`Run::a_read`).
     Read,
+    /// A caller asks again, under its key, a move the client finished, with the same request or another body under that
+    /// key (`Run::a_key_again`): S-COMMIT-03's repeat, and a write under another write's key.
+    KeyAgain,
 }
 
 /// How often a storm draws each kind, out of 11,500, before its seed scales the mix: a storm draw.
@@ -253,9 +256,9 @@ pub const COMMITS_AND_LOGS: Storm = Storm {
 const COMMITS_TENANTS: [usize; 1] = [1];
 /// How many records of the counter its callers ask of, each as likely: few, so races land on one record.
 const COMMITS_RECORDS: [usize; 2] = [2, 4];
-/// How often the commits storm draws each kind of step but a read, on `KINDS`' scale: its callers' moves and the seed's
-/// own schedule; its apps install before any fault, and its counter reads no grant.
-const COMMITS_KINDS: [(Kind, u32); 2] = [(Kind::Request, 2_000), (Kind::Schedule, 8_000)];
+/// How often the commits storm draws each kind of step but a read, on `KINDS`' scale: its callers' moves, the seed's own
+/// schedule, and a move asked again under its key; its apps install before any fault, and its counter reads no grant.
+const COMMITS_KINDS: [(Kind, u32); 3] = [(Kind::Request, 2_000), (Kind::Schedule, 8_000), (Kind::KeyAgain, 1_000)];
 /// How often it draws a read, on the same scale: as often as a move and more, for the reads' judges.
 const COMMITS_READS: u32 = 4_000;
 /// The factor of each family of faults for the commits storm, by `Focus`'s places: crashes 2, torn writes and lost syncs
@@ -878,6 +881,8 @@ pub struct Run {
     grants_draw: Schedule,
     /// What each read step asks, on a stream of its own.
     reads_draw: Schedule,
+    /// What each step that asks a move again under its key asks, on a stream of its own.
+    again_draw: Schedule,
     asked: u64,
     /// Each actor a caller has written to, with its app's place, its record's type and its id.
     written: Vec<(String, (Place, String, String))>,
@@ -1084,6 +1089,7 @@ impl Run {
             people_draw: Schedule::stream(seed, "suite storm people"),
             grants_draw: Schedule::stream(seed, "suite storm grants"),
             reads_draw: Schedule::stream(seed, "suite storm reads"),
+            again_draw: Schedule::stream(seed, "suite storm key again"),
             asked: 0,
             written: vec![],
             committed_on: BTreeSet::new(),
@@ -2260,6 +2266,58 @@ impl Run {
             Kind::Deploy => self.install_next(|is| matches!(is, Install::Deploy(..) | Install::Adopted(..)))?,
             Kind::Grant => self.a_grant()?,
             Kind::Read => self.a_read()?,
+            Kind::KeyAgain => self.a_key_again()?,
+        }
+        Ok(())
+    }
+
+    /// A caller asks again, at a node's front, a move of the storm's the client finished, under its own key (decision 208,
+    /// S-COMMIT-03): as likely the same request, which may only get its first receipt, as another body under that key,
+    /// which may not commit as a second write. Another body is of the same record and caller: a counter's bump by one
+    /// more than the move bumped, or by one where it was no bump; a move of another app is asked again the same. With no
+    /// move finished, a step of the seed's own schedule.
+    fn a_key_again(&mut self) -> Result<(), Failure> {
+        let earlier: Vec<(Request, MoveRequest)> = self
+            .judge
+            .heard
+            .iter()
+            .filter(|heard| heard.is == Asks::UnderItsKey)
+            .filter_map(|heard| Some((heard.request(), move_of(&heard.body)?)))
+            .filter(|(_, asked)| asked.key.starts_with("storm-"))
+            .collect();
+        let Some((same, asked)) = earlier.get(self.again_draw.choose(earlier.len().max(1))).cloned() else {
+            return self.steps(1);
+        };
+        let another = self.again_draw.choose(2) == 0;
+        let at = self.written.iter().find(|(actor, _)| *actor == same.actor).map(|(_, at)| at.clone());
+        let request = match at {
+            Some((place, set, record)) if another && set == COUNTER_SET => {
+                let bumped = asked.input.iter().find_map(|(field, value)| match value {
+                    temper_ir::values::Value::Int(amount) if field == "amount" && asked.action.as_str() == "bump" => {
+                        amount.to_decimal().parse::<i128>().ok()
+                    }
+                    _ => None,
+                });
+                let amount = bumped.map_or(1, |amount| amount.saturating_add(1));
+                let input = vec![("amount".to_owned(), apps::int(amount))];
+                let made = apps::a_move(place, (set.as_str(), record.as_str()), ("bump", input), asked.principal, &asked.key);
+                made.map_err(|why| self.failed(format!("another body under {}'s key: {why}", asked.key)))?
+            }
+            _ => same,
+        };
+        let nodes = self.sim.world().nodes().iter().map(NodeView::id).collect::<Vec<_>>();
+        let to = nodes
+            .get(self.again_draw.choose(nodes.len().max(1)))
+            .map_or(To::Any, |node| To::Prefer(*node));
+        if self.swarm.flying == 1 {
+            drop(self.ask(to, &request)?);
+            return Ok(());
+        }
+        self.begin(to, &request)?;
+        while self.front.in_flight() >= self.swarm.flying {
+            if let Some(over) = self.drive()?.0.first() {
+                return Err(self.unawaited(over));
+            }
         }
         Ok(())
     }
