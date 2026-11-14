@@ -1,20 +1,23 @@
 //! A log has no gap: on every node that serves an actor's log, its commits are at positions 0, 1, 2 and on, one after
-//! another, after every step. The simulator's assertion library holds the other half at each commit and restore, each
+//! another, as each commit and restore there shows it, as it comes (decision 208), and at the run's end. The simulator's assertion library holds the other half at each commit and restore, each
 //! row under its own position's key (`a_commit_is_all_or_nothing`), and no property of it holds this one. It names no
 //! SPEC promise until a plant shows it can fail (run/unit-notes/new-dst-design.md).
 //!
-//! A log a look can't read, whatever failed, and every log of a node whose disk a fault changed where it lay (which shows
-//! nothing of what a commit left, as the assertion library holds), is deferred, never skipped (scenarios/suite/unread.rs):
-//! read again at every later look and judged whole at the first that reads it, and at the run's end, after the quiet
-//! phase, one still unread breaks this, a log that left its node before a read of it there succeeded among them. Known
-//! gap: a commit compaction takes from a log before any look reads it is never seen.
+//! While the run goes on it judges, after each transition, the node's log of each actor that a commit or a restore of
+//! that transition showed, as that event read it (`Seen::logs`). A log shown by a commit whose rows did not read, and
+//! every log shown on a node whose disk a fault changed where it lay (which shows nothing of what a commit left, as the
+//! assertion library holds), is deferred, never skipped (scenarios/suite/unread.rs): read from its node again at every
+//! later look and judged whole at the first that reads it. At the run's end, after the quiet phase, it judges every log
+//! a node serves, and one still unread breaks this, a log that left its node before a read of it there succeeded among
+//! them. What changes a log with no commit or restore, if anything did, is seen at that log's next commit or at the
+//! end.
 //!
 //! It says how much it judged, for the seed's report (`judged`): the commits it held to their place, each once by its
 //! node, actor and position, however many looks showed it.
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
-use super::invariant::{Broken, Invariant, Observed, Sees, Snapshot, SpecId};
+use super::invariant::{Broken, Invariant, Observed, Sees, Seen, Snapshot, SpecId};
 use super::unread::{Read, Unread};
 
 #[derive(Debug, Default)]
@@ -32,11 +35,14 @@ impl Invariant for NoGap {
     fn covers(&self) -> &'static [SpecId] {
         &[]
     }
-    fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
-        self.look(seen)
+    fn saw(&self, new: &Seen<'_>, now: &Observed<'_>) -> Result<(), Broken> {
+        self.look(Some(new), now)
+    }
+    fn check(&self, _seen: &Observed<'_>) -> Result<(), Broken> {
+        Ok(())
     }
     fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
-        self.look(seen)?;
+        self.look(None, seen)?;
         self.unread.none_left().map_err(|what| self.broken(what))
     }
     fn judged(&self) -> Vec<(&'static str, u64)> {
@@ -58,10 +64,32 @@ impl NoGap {
         }
     }
 
-    /// One look: each log that reads now, and each kept from an earlier look, judged.
-    fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
+    /// One look: while the run goes on (`new`), each log this transition's events showed, and each kept from an earlier
+    /// look, read now; at the run's end, each log every node serves, and each kept. Each judged.
+    fn look(&self, new: Option<&Seen<'_>>, seen: &dyn Sees) -> Result<(), Broken> {
         let no_look = |node| seen.disk_damaged(node).then(|| damaged(node));
-        let read = self.unread.look(seen, no_look).map_err(|what| self.broken(what))?;
+        let read = match new {
+            None => self.unread.look(seen, no_look).map_err(|what| self.broken(what))?,
+            Some(new) => {
+                let mut read = vec![];
+                for (node, actor, rows) in new.logs() {
+                    let kept = match (rows, no_look(node)) {
+                        (Some(rows), None) => {
+                            read.push((node, actor.to_owned(), rows));
+                            Ok(())
+                        }
+                        (None, _) => self.unread.keep(
+                            (node, actor),
+                            format!("{actor} on node {node}: a commit there was reported with its rows unread"),
+                        ),
+                        (Some(_), Some(why)) => self.unread.keep((node, actor), why),
+                    };
+                    kept.map_err(|what| self.broken(what))?;
+                }
+                read.extend(self.unread.look_kept(seen, no_look).map_err(|what| self.broken(what))?);
+                read
+            }
+        };
         self.judge(seen, &read)
     }
 

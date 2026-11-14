@@ -35,10 +35,31 @@ impl Unread {
     /// nothing now, with its why; but a read that fails on a lock a handler's panic poisoned is `Err` at once. One kept
     /// whose node shows none of it now stays kept: it has been read nowhere.
     pub fn look(&self, seen: &dyn Sees, no_look: impl Fn(u64) -> Option<String>) -> Result<Vec<Read>, String> {
+        self.read(seen, no_look, true)
+    }
+
+    /// A look at the logs kept alone, read as `look` reads them: for an invariant that hears each node's log as an event
+    /// shows it (`Seen::logs`), and reads a node's log itself only where an event showed it none it could judge.
+    pub fn look_kept(&self, seen: &dyn Sees, no_look: impl Fn(u64) -> Option<String>) -> Result<Vec<Read>, String> {
+        self.read(seen, no_look, false)
+    }
+
+    /// This node's log of this actor, which an event showed and a look could not judge as it showed it, kept with why,
+    /// as a log whose read failed is, for every later look and the run's end.
+    pub fn keep(&self, (node, actor): (u64, &str), why: String) -> Result<(), String> {
+        let mut kept = self.kept.try_borrow_mut().map_err(|_| in_use())?;
+        kept.insert((node, actor.to_owned()), why);
+        Ok(())
+    }
+
+    /// The logs kept, and with `held` each log each node holds now, read.
+    fn read(&self, seen: &dyn Sees, no_look: impl Fn(u64) -> Option<String>, held: bool) -> Result<Vec<Read>, String> {
         let mut kept = self.kept.try_borrow_mut().map_err(|_| in_use())?;
         let mut to_read: BTreeSet<(u64, String)> = kept.keys().cloned().collect();
-        for node in seen.nodes() {
-            to_read.extend(seen.held(node).into_iter().map(|actor| (node, actor)));
+        if held {
+            for node in seen.nodes() {
+                to_read.extend(seen.held(node).into_iter().map(|actor| (node, actor)));
+            }
         }
         let mut read = vec![];
         for (node, actor) in to_read {

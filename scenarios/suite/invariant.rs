@@ -92,11 +92,35 @@ pub trait Invariant {
 pub struct Seen<'a> {
     /// Each commit of the transition, in the order their reports came.
     pub commits: &'a [Committed],
+    /// Each restore of the transition that made a holder's database ready, in the order they came.
+    pub restored: &'a [Restored],
     /// How many of the asks the one client finished (`Sees::heard`), of the tries at the nodes' fronts (`Sees::tried`)
     /// and of the ends the shells took (`Sees::taken`) the last look had: those past them are new.
     pub heard_before: usize,
     pub tried_before: usize,
     pub taken_before: usize,
+}
+
+impl Seen<'_> {
+    /// Each node's log of an actor as an event of this transition showed it: each restore's first, as a holder's
+    /// database is restored before anything commits there, then each commit's, in their order; its rows as the event
+    /// read them, `None` for a commit whose rows did not read.
+    pub fn logs(&self) -> impl Iterator<Item = (u64, &str, Option<Vec<temper_kernel::Row>>)> {
+        let restored = self
+            .restored
+            .iter()
+            .map(|one| (one.node, one.actor.as_str(), Some(log_of(&one.rows))));
+        let committed = self
+            .commits
+            .iter()
+            .map(|one| (one.node, one.actor.as_str(), one.rows.as_deref().map(log_of)));
+        restored.chain(committed)
+    }
+}
+
+/// The rows of an actor's log among these rows of its database, in their order.
+fn log_of(rows: &[temper_kernel::Row]) -> Vec<temper_kernel::Row> {
+    rows.iter().filter(|(key, _)| key.starts_with(LOG_PREFIX)).cloned().collect()
 }
 
 /// One commit, as its node's report said it committed (`temper_sim::Event::Committed`), with the life of its node it
@@ -109,6 +133,16 @@ pub struct Committed {
     /// Every row the commit left, if they could be read, and the keys of those it wrote.
     pub rows: Option<Vec<temper_kernel::Row>>,
     pub made: Vec<Vec<u8>>,
+}
+
+/// One restore that made a holder's database ready (`temper_sim::Event::Restored`), with the life of its node it came in:
+/// every row the restore gave it, each a key and a value, spelled out as `Committed::rows` is.
+#[derive(Clone, Debug)]
+pub struct Restored {
+    pub node: u64,
+    pub life: u64,
+    pub actor: String,
+    pub rows: Vec<(Vec<u8>, Vec<u8>)>,
 }
 
 /// One invariant's line of the run's report: how many events of each kind it judged, and what else it counts, or, if

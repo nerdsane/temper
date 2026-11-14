@@ -366,8 +366,10 @@ pub struct Judge {
     /// What the invariants' looks while the run goes on have decoded of each node's log of each actor, so a look decodes
     /// again only the rows that are not as they were (`invariant::commits_of`).
     decoded: invariant::DecodedLogs,
-    /// Each commit a node's report said committed since the last look, for the invariants to hear once (`Seen`).
+    /// Each commit a node's report said committed since the last look, and each restore that made a holder's database
+    /// ready, for the invariants to hear once (`Seen`).
     committed: Vec<invariant::Committed>,
+    restored: Vec<invariant::Restored>,
     /// How many of `heard`, `tried` and `taken` the last look had.
     looked: (usize, usize, usize),
 }
@@ -494,6 +496,23 @@ impl Scenario for Judge {
             });
             return Ok(());
         }
+        // A restore that made a holder's database ready, kept the same way.
+        if let Event::Restored { node, actor, rows, .. } = event {
+            let nodes = world.nodes();
+            let Some(life) = nodes.iter().find(|view| view.id() == *node).map(NodeView::boots) else {
+                return Err(format!(
+                    "a restore of {actor} on node {node} came while no node up is node {node}, so it is of no life \
+                     an observer can name"
+                ));
+            };
+            self.restored.push(invariant::Restored {
+                node: *node,
+                life,
+                actor: actor.clone(),
+                rows: rows.clone(),
+            });
+            return Ok(());
+        }
         let (Event::Answered { call, .. } | Event::NotAnswered { call, .. }) = event else {
             return Ok(());
         };
@@ -533,9 +552,11 @@ impl Scenario for Judge {
         .trying(&self.tried, &self.taken)
         .decoding(&self.decoded);
         let commits = std::mem::take(&mut self.committed);
+        let restored = std::mem::take(&mut self.restored);
         let (heard_before, tried_before, taken_before) = self.looked;
         let new = invariant::Seen {
             commits: &commits,
+            restored: &restored,
             heard_before,
             tried_before,
             taken_before,
@@ -977,6 +998,7 @@ impl Run {
             taken: vec![],
             decoded: invariant::DecodedLogs::default(),
             committed: vec![],
+            restored: vec![],
             looked: (0, 0, 0),
         };
         let started = if faults_held {

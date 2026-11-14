@@ -1,4 +1,5 @@
-//! What one commit holds of its move, read from every log a node serves, after every step. Three judges, each written
+//! What one commit holds of its move, read from each node's log as each commit and restore there shows it, as it comes
+//! (decision 208), and from every log a node serves at the run's end. Three judges, each written
 //! from its SPEC entry's words and naming that entry once another hand's plant of it is caught here (run/unit-notes/
 //! suite-coverage.md); until then each names none.
 //!
@@ -66,10 +67,15 @@
 //! (the kernel's own, which a judge would have to compute again), a repeat refused where it should have its receipt, a
 //! repeat past If-Match or a pin, and a caller's key that equals a follow-on's.
 //!
-//! Each judges each log from the first row no earlier look judged in it, when its rows begin with the rows judged
-//! before, with what judging those left; any other log is judged again from its first row. A log a look can't read, and
-//! every log of a node whose disk a fault changed where it lay, is kept and read again, never skipped (unread.rs), and
-//! each still kept at the run's end breaks the judge that kept it. A row that does not decode breaks it.
+//! While the run goes on, each judges, after each transition, the node's log of each actor that a commit or a restore
+//! of that transition showed, as that event read it (`Seen::logs`): a commit's, as its `Committing` read the rows it
+//! would leave and its node's report then said it committed, and a restore's, as the restore gave them. Each judges each
+//! such log from the first row no earlier look judged in it, when its rows begin with the rows judged before, with what
+//! judging those left; any other log is judged again from its first row. A log shown by a commit whose rows did not
+//! read, or on a node whose disk a fault changed where it lay, is kept and read from its node at every later look, never
+//! skipped (unread.rs). At the run's end, after the quiet phase, each judges every log a node serves, as a look after
+//! every step did before, and each still kept then breaks the judge that kept it. A row that does not decode breaks it.
+//! What changes a log with no commit or restore, if anything did, is seen at that log's next commit or at the end.
 //!
 //! Each says how much it judged, for the seed's report (`judged`, and `counted` beside it), each commit once however
 //! many logs and looks showed it, by its actor and position.
@@ -85,7 +91,7 @@ use temper_kernel::claims::GrantedMove;
 use temper_kernel::commit::{AskedOfASet, CommitKey, CommitRecord, Conditional, MoveReply, MoveRequest, WrittenRecord};
 use temper_sim::Event;
 
-use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId};
+use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Seen, Snapshot, SpecId};
 use super::unread::Unread;
 
 /// One commit, by its actor and position.
@@ -130,12 +136,35 @@ struct InALog<'a> {
 }
 
 impl LogWalk {
-    /// One look: each log that reads now, and each kept from an earlier look, its commits handed to `judge` in order
-    /// from the first no earlier look judged in it, each with what the commits before it left.
-    fn look(&self, seen: &dyn Sees, mut judge: impl FnMut(&InALog<'_>) -> Result<(), String>) -> Result<(), String> {
+    /// One look: the logs it reads, their commits handed to `judge` in order from the first no earlier look judged in
+    /// each, each with what the commits before it left. While the run goes on, those are the logs this transition's
+    /// events showed (`Seen::logs`: each restore's, then each commit's, as the event read it), and each kept from an
+    /// earlier look, read now; a log an event showed with no rows that read, or on a disk a fault changed where it lay,
+    /// is kept (`Unread::keep`). At the run's end (`new` none), every log the snapshot holds, and each kept.
+    fn look(
+        &self,
+        new: Option<&Seen<'_>>,
+        seen: &dyn Sees,
+        mut judge: impl FnMut(&InALog<'_>) -> Result<(), String>,
+    ) -> Result<(), String> {
         let mut logs = self.logs.try_borrow_mut().map_err(|_| in_use())?;
         let no_look = |node| seen.disk_damaged(node).then(|| damaged(node));
-        for (node, actor, rows) in self.unread.look(seen, no_look)? {
+        let read = match new {
+            None => self.unread.look(seen, no_look)?,
+            Some(new) => {
+                let mut read = vec![];
+                for (node, actor, rows) in new.logs() {
+                    match (rows, no_look(node)) {
+                        (Some(rows), None) => read.push((node, actor.to_owned(), rows)),
+                        (None, _) => self.unread.keep((node, actor), unread_commit(node, actor))?,
+                        (Some(_), Some(why)) => self.unread.keep((node, actor), why)?,
+                    }
+                }
+                read.extend(self.unread.look_kept(seen, no_look)?);
+                read
+            }
+        };
+        for (node, actor, rows) in read {
             let (start, mut so_far) = match logs.remove(&(node, actor.clone())) {
                 Some((judged, so_far)) if rows.starts_with(&judged) => (judged.len(), so_far),
                 Some(_) | None => (0, SoFar::default()),
@@ -198,11 +227,14 @@ impl Invariant for CommitTimeMovesOnlyForward {
     fn covers(&self) -> &'static [SpecId] {
         &[]
     }
-    fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
-        self.look(seen)
+    fn saw(&self, new: &Seen<'_>, now: &Observed<'_>) -> Result<(), Broken> {
+        self.look(Some(new), now)
+    }
+    fn check(&self, _seen: &Observed<'_>) -> Result<(), Broken> {
+        Ok(())
     }
     fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
-        self.look(seen)?;
+        self.look(None, seen)?;
         self.walked.none_left().map_err(|what| self.broken(what))
     }
     fn judged(&self) -> Vec<(&'static str, u64)> {
@@ -237,10 +269,10 @@ impl CommitTimeMovesOnlyForward {
         }
     }
 
-    fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
+    fn look(&self, new: Option<&Seen<'_>>, seen: &dyn Sees) -> Result<(), Broken> {
         let mut judged = self.judged.try_borrow_mut().map_err(|_| self.broken(in_use()))?;
         self.walked
-            .look(seen, |one| {
+            .look(new, seen, |one| {
                 let (commit, at) = (one.commit, (one.actor.to_owned(), one.commit.position));
                 if let Some(before) = &one.before.last_time {
                     if commit.commit_time < *before {
@@ -351,11 +383,14 @@ impl Invariant for RecordsBeginWithTheirFirstMove {
     fn covers(&self) -> &'static [SpecId] {
         &[]
     }
-    fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
-        self.look(seen)
+    fn saw(&self, new: &Seen<'_>, now: &Observed<'_>) -> Result<(), Broken> {
+        self.look(Some(new), now)
+    }
+    fn check(&self, _seen: &Observed<'_>) -> Result<(), Broken> {
+        Ok(())
     }
     fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
-        self.look(seen)?;
+        self.look(None, seen)?;
         self.walked.none_left().map_err(|what| self.broken(what))
     }
     fn judged(&self) -> Vec<(&'static str, u64)> {
@@ -387,10 +422,10 @@ impl RecordsBeginWithTheirFirstMove {
         }
     }
 
-    fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
+    fn look(&self, new: Option<&Seen<'_>>, seen: &dyn Sees) -> Result<(), Broken> {
         let mut judged = self.judged.try_borrow_mut().map_err(|_| self.broken(in_use()))?;
         self.walked
-            .look(seen, |one| {
+            .look(new, seen, |one| {
                 let (commit, at) = (one.commit, (one.actor.to_owned(), one.commit.position));
                 if commit.refused.is_some() && !commit.written.is_empty() {
                     return Err(format!(
@@ -519,11 +554,14 @@ impl Invariant for ARepeatGetsItsFirstReceipt {
     fn covers(&self) -> &'static [SpecId] {
         &[]
     }
-    fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
-        self.look(seen)
+    fn saw(&self, new: &Seen<'_>, now: &Observed<'_>) -> Result<(), Broken> {
+        self.look(Some(new), now)
+    }
+    fn check(&self, _seen: &Observed<'_>) -> Result<(), Broken> {
+        Ok(())
     }
     fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
-        self.look(seen)?;
+        self.look(None, seen)?;
         self.walked.none_left().map_err(|what| self.broken(what))
     }
     fn judged(&self) -> Vec<(&'static str, u64)> {
@@ -559,11 +597,11 @@ impl ARepeatGetsItsFirstReceipt {
         }
     }
 
-    fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
+    fn look(&self, new: Option<&Seen<'_>>, seen: &dyn Sees) -> Result<(), Broken> {
         let mut judged = self.judged.try_borrow_mut().map_err(|_| self.broken(in_use()))?;
         // Each log: no key in two of its commits, and what each commit under a caller's key was the write of.
         self.walked
-            .look(seen, |one| {
+            .look(new, seen, |one| {
                 let commit = one.commit;
                 if let Some(earlier) = one.before.keys.get(&commit.key) {
                     return Err(format!(
@@ -687,6 +725,11 @@ fn spawns(action: &Action, record: &Name) -> bool {
         .effects
         .iter()
         .any(|effect| matches!(effect, Effect::Spawn { record: spawned, .. } if spawned == record))
+}
+
+/// Why a node's log an event showed is kept for a later look: its commit's rows did not read.
+fn unread_commit(node: u64, actor: &str) -> String {
+    format!("{actor} on node {node}: a commit there was reported with its rows unread, so its log is read at a later look")
 }
 
 /// Why a node's log is no look now: a fault changed its disk where it lay.
