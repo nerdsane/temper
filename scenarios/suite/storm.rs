@@ -25,7 +25,7 @@ use temper_kernel::control::{ControlReply, ControlRequest};
 use temper_kernel::platform::PlatformMachine;
 use temper_sim::outside::{Answer, Outside, Turn};
 use temper_sim::{
-    BundleStore, Event, Failure, ModulesStore, NodeView, Options, OutsideWork, Request, Scenario, Schedule, Sim, Step,
+    BundleStore, Event, Failure, ModulesStore, Options, OutsideWork, Request, Scenario, Schedule, Sim, Step,
     VaultAt, World,
 };
 
@@ -319,6 +319,60 @@ impl Judge {
         self.moments
     }
 
+    /// What an observer keeps of each run of an actor a caller asked of: when it began on its node's monotonic clock,
+    /// and when it finished; each request a node's door answered itself, as a run that began and finished at once; and
+    /// each commit of a control actor its client heard answered, with the transition it was heard at (inv_grants).
+    fn ran(&mut self, event: &Event, world: &World<'_>) {
+        let on = |node: u64| world.nodes().into_iter().find(|view| view.id() == node);
+        let started = |this: &Self, (node, actor, body, epoch): (u64, &String, &Vec<u8>, Option<u64>), mono_ms| {
+            let view = on(node)?;
+            let control = super::inv_grants::control_of(actor);
+            let held_its_control = control.is_some_and(|control| invariant::holding_on(world, &view).contains(&control));
+            Some(RunStarted {
+                node,
+                life: view.boots(),
+                mono_ms,
+                transition: world.transition(),
+                actor: actor.clone(),
+                body: body.clone(),
+                after: this.moments,
+                epoch,
+                ended: None,
+                held_its_control,
+            })
+        };
+        match event {
+            Event::Started { node, actor, body, epoch } if self.actors.contains(actor) => {
+                let mono_ms = on(*node).and_then(|view| view.mono_ms());
+                if let Some(run) = mono_ms.and_then(|mono_ms| started(self, (*node, actor, body, Some(*epoch)), mono_ms)) {
+                    self.runs.push(run);
+                }
+            }
+            Event::Finished { node, actor, epoch, .. } => {
+                let mono_ms = on(*node).and_then(|view| view.mono_ms());
+                let open = |run: &&mut RunStarted| {
+                    run.node == *node && run.actor == *actor && run.epoch == Some(*epoch) && run.ended.is_none()
+                };
+                if let (Some(run), Some(mono_ms)) = (self.runs.iter_mut().rev().find(open), mono_ms) {
+                    run.ended = Some((mono_ms, world.transition()));
+                }
+            }
+            Event::Answered { node, call, actor, body, reply } => {
+                let door = world.doors_answered().iter().find(|one| one.call == *call);
+                if let Some(door) = door.filter(|_| self.actors.contains(actor)) {
+                    if let Some(mut run) = started(self, (*node, actor, body, None), door.mono_ms) {
+                        run.ended = Some((door.mono_ms, door.transition));
+                        self.runs.push(run);
+                    }
+                }
+                if let Ok(ControlReply::Committed { position }) = ControlReply::from_bytes(reply) {
+                    self.control_commits.push((actor.clone(), world.transition(), position));
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// The front sends this ask now, from this node.
     pub fn sending(&mut self, mut heard: Heard, from: u64) {
         heard.sent_at = self.a_moment();
@@ -423,60 +477,6 @@ impl Scenario for Judge {
             None => self.heard_while_sending.push((*call, event.clone(), at)),
         }
         Ok(())
-    }
-
-    /// What an observer keeps of each run of an actor a caller asked of: when it began on its node's monotonic clock,
-    /// and when it finished; each request a node's door answered itself, as a run that began and finished at once; and
-    /// each commit of a control actor its client heard answered, with the transition it was heard at (inv_grants).
-    fn ran(&mut self, event: &Event, world: &World<'_>) {
-        let on = |node: u64| world.nodes().into_iter().find(|view| view.id() == node);
-        let started = |this: &Self, (node, actor, body, epoch): (u64, &String, &Vec<u8>, Option<u64>), mono_ms| {
-            let view = on(node)?;
-            let control = super::inv_grants::control_of(actor);
-            let held_its_control = control.is_some_and(|control| invariant::holding_on(world, &view).contains(&control));
-            Some(RunStarted {
-                node,
-                life: view.boots(),
-                mono_ms,
-                transition: world.transition(),
-                actor: actor.clone(),
-                body: body.clone(),
-                after: this.moments,
-                epoch,
-                ended: None,
-                held_its_control,
-            })
-        };
-        match event {
-            Event::Started { node, actor, body, epoch } if self.actors.contains(actor) => {
-                let mono_ms = on(*node).and_then(|view| view.mono_ms());
-                if let Some(run) = mono_ms.and_then(|mono_ms| started(self, (*node, actor, body, Some(*epoch)), mono_ms)) {
-                    self.runs.push(run);
-                }
-            }
-            Event::Finished { node, actor, epoch, .. } => {
-                let mono_ms = on(*node).and_then(|view| view.mono_ms());
-                let open = |run: &&mut RunStarted| {
-                    run.node == *node && run.actor == *actor && run.epoch == Some(*epoch) && run.ended.is_none()
-                };
-                if let (Some(run), Some(mono_ms)) = (self.runs.iter_mut().rev().find(open), mono_ms) {
-                    run.ended = Some((mono_ms, world.transition()));
-                }
-            }
-            Event::Answered { node, call, actor, body, reply } => {
-                let door = world.doors_answered().iter().find(|one| one.call == *call);
-                if let Some(door) = door.filter(|_| self.actors.contains(actor)) {
-                    if let Some(mut run) = started(self, (*node, actor, body, None), door.mono_ms) {
-                        run.ended = Some((door.mono_ms, door.transition));
-                        self.runs.push(run);
-                    }
-                }
-                if let Ok(ControlReply::Committed { position }) = ControlReply::from_bytes(reply) {
-                    self.control_commits.push((actor.clone(), world.transition(), position));
-                }
-            }
-            _ => {}
-        }
     }
 
     fn across_nodes(&mut self, world: &World<'_>) -> Result<(), String> {
