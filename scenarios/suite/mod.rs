@@ -83,6 +83,10 @@ pub const SCENARIOS: &[Entry] = &[
         name: "a_fire_on_the_rows_a_new_holder_inherited",
         run: schedules::a_fire_on_the_rows_a_new_holder_inherited,
     },
+    Entry {
+        name: "a_commit_after_its_new_holders_clock_steps_back",
+        run: schedules::a_commit_after_its_new_holders_clock_steps_back,
+    },
 ];
 
 /// One seed's storm, judged after every step, then its audit (audit.rs), and then its quiet phase (quiet.rs). The suite's

@@ -179,6 +179,21 @@ is DST-FINDINGS 202's class above. Seed 0 there passes the setup with the vault 
 installs nothing. So no seed of these stands as the vault's own red or green after that merge; the one red-then-green is
 seed 3 at 4ac4a967e and 12feef44d.
 
+## A made app with no data key on the store (`made_keys_in_the_table` at the run's end; clock-back's, DST-FINDINGS 227, cause not yet known)
+
+`a_commit_after_its_new_holders_clock_steps_back` seed 2 placed its race and then failed at the run's end on another
+invariant. This is the scenarios binary's line, run as `temper-v2 dst` runs it (opt-level 2, `env -i`, an empty
+directory), at 1fd15f4e6, whose tree is the clock-back schedule's at c1d3c8b0c (records:
+run/logs/clock-back/clock-back-clean-and-planted-1fd15f4e6.log), trace 0a9b6fecffc5e362:
+
+a_commit_after_its_new_holders_clock_steps_back seed 2: transition 17314: made_keys_in_the_table () broke at the run's end: the app t124b1606ae8ba24fce646592a1506a6d-a817f9f16c50bfa575fc7386e2c991657-control made at 4 of t124b1606ae8ba24fce646592a1506a6d-platform has no data key on the store: nothing holds /suite-cluster/keys/t124b1606ae8ba24fce646592a1506a6d-a817f9f16c50bfa575fc7386e2c991657-/app, so nothing sealed under it opens anywhere
+
+The client heard an app made at position 4 of its tenant's platform log, and at the run's end the operator's store
+holds no data key for that app (S-DOOR-03: a made app's key is in the key table). The cause hasn't been read yet: the
+app's key write may never have been carried out, or may have been lost with its node, after the platform log answered
+the make. It is a red of its own, not the schedule's race: `commit_time_moves_only_forward` passed the placed commit
+on that seed, and seeds 6, 16 and 19, which placed the same race, pass. Cause not yet known (DST-FINDINGS 227).
+
 ## The inherited-fire schedule places no race yet (log-position's)
 
 a_fire_on_the_rows_a_new_holder_inherited (schedules.rs) never placed its race at its first commits: on the scenarios
