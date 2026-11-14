@@ -65,7 +65,14 @@
 //! S-AUTH-01's planted defect, an `X-Acting-For` header or a record field named `acting_for` copied into the move's
 //! acting_for, is reached by callers_across.rs's header; no storm app has a field named `acting_for`.
 //!
-//! It names no SPEC promise in `covers()` until another hand's plant of S-AUTH-01's own defect is caught against it.
+//! It names S-AUTH-08 in `covers()`: plantwriter-2's plant of that entry's defect, a credential whose subject starts
+//! `service:` read as the kernel's own principal (plants/S-AUTH-08/a-service-subject-acts-as-the-platform.patch),
+//! broke it on storm seeds 16 and 35 at 61de4d1e2 (main f78996eb0). S-AUTH-01 waits for a plant of its own defect
+//! caught against it.
+//! check = "a_storm_holds_every_invariant"
+//! invariant = "a_move_records_its_caller"
+//! covers = ["S-AUTH-08"] owner = "suite-tenant-auth"
+//! route = "dst"
 //!
 //! A log a look can't read, whatever failed, and every log of a node whose disk a fault changed where it lay, is deferred,
 //! never skipped (scenarios/suite/unread.rs): read again at every later look and judged at the first that reads it; at
@@ -228,7 +235,7 @@ impl Invariant for MovesRecordTheirCaller {
         "a_move_records_its_caller"
     }
     fn covers(&self) -> &'static [SpecId] {
-        &[]
+        &["S-AUTH-08"]
     }
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
         self.look(seen)

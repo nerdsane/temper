@@ -39,7 +39,14 @@
 //! audience a credential presents from its claims, as the caller wrote them (scenarios/suite/caller.rs); whether its
 //! signature verifies is the door's.
 //!
-//! It names no SPEC promise in `covers()` until another hand's plant of S-AUTH-02's own defect is caught against it.
+//! It names S-AUTH-02 in `covers()`: plantwriter-2's plant of that entry's defect, the request's tenant taken from its
+//! `X-Tenant-Id` header instead of the verified issuer's binding
+//! (plants/S-AUTH-02/the-tenant-header-names-the-tenant.patch), broke it on storm seed 6 at 61de4d1e2 (main
+//! f78996eb0). SPEC's variants of that defect have no plant yet.
+//! check = "a_storm_holds_every_invariant"
+//! invariant = "a_caller_acts_in_its_issuers_tenant"
+//! covers = ["S-AUTH-02"] owner = "suite-tenant-auth"
+//! route = "dst"
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -129,7 +136,7 @@ impl Invariant for ActsInItsTenant {
         "a_caller_acts_in_its_issuers_tenant"
     }
     fn covers(&self) -> &'static [SpecId] {
-        &[]
+        &["S-AUTH-02"]
     }
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
         self.look(seen)
