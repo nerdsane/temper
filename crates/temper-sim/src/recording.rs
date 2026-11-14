@@ -276,8 +276,10 @@ const fn found_of(owner: &Owner) -> EpochRecord {
 
 impl Recording {
     fn rows_of<A: SimActor>(&self, node: u64, actor: &str, cluster: &Cluster<A>) -> Option<u64> {
+        // On a node whose disk a fault changed, a read held to what the node's process wrote, which shows nothing
+        // where it met anything else (`Cluster::rows_digest_held`), so a database that reads as written is judged.
         if self.damaged.contains(&node) {
-            None
+            cluster.rows_digest_held(node, actor)
         } else {
             cluster.rows_digest(node, actor)
         }

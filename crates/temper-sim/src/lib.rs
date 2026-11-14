@@ -567,10 +567,11 @@ impl Default for Options {
         Self {
             nodes: vec![1, 2, 3],
             steps: 1_500,
-            // `DiskCorrupted` is left out of these defaults, and so out of the storm: the pinned runtime lets a
-            // changed byte on a node's disk go unnoticed, and its next snapshot carries the byte to the bucket
-            // (DST-FINDINGS 6, open in the runtime). Until this kind is turned on, C-09's simulator, which "injects
-            // every fault at that boundary", torn writes and other disk faults among them, is not met for it.
+            // `DiskCorrupted` is left out of these defaults, and so out of a storm that does not turn it on. The
+            // vendored storage now fails an actor whose reads, capturer or scrub meet a changed byte on a node's
+            // disk, and its next claim restores it from the bucket (DST-FINDINGS 6); in a storm that leaves this kind
+            // out, C-09's simulator, which "injects every fault at that boundary", torn writes and other disk faults
+            // among them, is not met for it.
             faults: FaultKind::ALL
                 .into_iter()
                 .filter(|kind| *kind != FaultKind::DiskCorrupted)
@@ -1304,6 +1305,23 @@ impl NodeView<'_> {
         });
         self.starts
             .map_or_else(Vec::new, |starts| starts.actor_reports(placed.collect()))
+    }
+    /// Each actor [`Self::actor_reports`] says this node serves (`Holding::Serving`), by its runtime name, with the epoch
+    /// it serves it under, in that order: the same reports' holdings, read without the timers and starts a report adds,
+    /// which a holding does not depend on (`temper_host::status::placed`, `temper_kernel::start::actor_report`).
+    #[must_use]
+    pub fn serving(&self) -> Vec<(String, u64)> {
+        if self.starts.is_none() {
+            return Vec::new();
+        }
+        let serving = self.actors().into_iter().filter_map(|actor| {
+            let placed = self.placed(&actor, None)?;
+            match placed.holding {
+                Holding::Serving { epoch } => Some((placed.actor, epoch)),
+                Holding::NotHeld | Holding::InItsHook | Holding::OnItsWay => None,
+            }
+        });
+        serving.collect()
     }
     /// What this node says of each actor it has a place for, as a production node's status says it: how its runtime
     /// holds each one, by production's rule (`temper_host::status::placed`), read against how its latest start here

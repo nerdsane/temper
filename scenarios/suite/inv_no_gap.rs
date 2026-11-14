@@ -69,7 +69,7 @@ impl NoGap {
     /// kept from an earlier look, read from their nodes now; at the run's end, each log every node serves, and each
     /// kept. Each judged.
     fn look(&self, new: Option<&Seen<'_>>, seen: &dyn Sees) -> Result<(), Broken> {
-        let no_look = |node| seen.disk_damaged(node).then(|| damaged(node));
+        let no_look = |_| None;
         let read = match new {
             None => self.unread.look(seen, no_look),
             Some(new) => self.unread.look_at(new, seen, no_look),
@@ -103,9 +103,4 @@ impl NoGap {
         }
         Ok(())
     }
-}
-
-/// Why a node's log is no look now: a fault changed its disk where it lay.
-fn damaged(node: u64) -> String {
-    format!("node {node}'s disk was changed by a fault where it lay, so its rows show nothing of what a commit left")
 }

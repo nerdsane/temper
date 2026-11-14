@@ -720,7 +720,7 @@ impl<A: SimActor> Cluster<A> {
         let Some(slot) = self.nodes.get(&node).and_then(|h| h.local.slot(actor).ok()) else {
             return Ok(None);
         };
-        slot.call(true, |txn| txn.get(key))
+        slot.observe(|txn| txn.get(key))
             .map(Some)
             .map_err(String::from)
     }
@@ -733,7 +733,7 @@ impl<A: SimActor> Cluster<A> {
         let Some(slot) = self.nodes.get(&node).and_then(|h| h.local.slot(actor).ok()) else {
             return Ok(None);
         };
-        slot.call(true, |txn| txn.timers())
+        slot.observe(|txn| txn.timers())
             .map(Some)
             .map_err(String::from)
     }
