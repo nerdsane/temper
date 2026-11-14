@@ -19,7 +19,7 @@ One actor's log on the host as it is, in a small Stateright model of its own. It
 | SC-2r | `a_write_stored_after_a_later_snap_is_never_restored` | SC-2 as FENCE's row replaces it |
 | SC-3 | `one_commit_per_key` | SC-3, WINDOW none, over `restore(a)` |
 | S-4 | `a_holder_has_loaded_everything_before_it_serves` | S-4: a loaded Holder of the current epoch holds `restore(a)`, less only its own write in flight |
-| R-1 | `a_read_sees_every_earlier_answer` | the gate on reads (G-RECHECK) |
+| R-1 | `a_read_sees_every_earlier_answer` | the recheck on reads (G-RECHECK) |
 | L-2q | `at_rest_every_key_has_its_receipt` | L-1 and L-2 as quiescence (5.3) |
 | X-1 | `no_client_is_told_of_a_write_stored_after_its_holder_was_replaced` | not a protocol property: the check of the seam's words "a replaced holder's work never becomes visible". It fails: finding F-L1. |
 
@@ -34,7 +34,7 @@ One actor's log on the host as it is, in a small Stateright model of its own. It
 - **`Snapshot` and `Compact` as steps.** The `Snap` carries the whole list, so with their rules in place they change no restored list. Their rules are race models.
 - **Pipelined writes.** One write in flight, as protocol section 7 says. The rule pipelining adds is a race model.
 - **The local disk.** No step reads it. The rule is a race model.
-- **Restore as one atomic read.** A restore that reads in parts is safe by argument, not by a run: whatever it misses landed after the epoch moved, so no gate released it.
+- **Restore as one atomic read.** A restore that reads in parts is safe by argument, not by a run: whatever it misses landed after the epoch moved, so no recheck released it.
 
 ## Not checked against the host's code
 
