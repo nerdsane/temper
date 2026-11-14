@@ -1,7 +1,9 @@
-check: a_storm_holds_every_invariant
-line: a storm request was sent before the faults began
-by: dstp-B
-why: C-09 and decision 207: the storm's setup sends a move of its own through `a_caller`, the sender the install path's requests and the mix's moves share, with the seed's faults held, so the move would run under no fault; the guard's walk allows `a_caller`, so only the fronts' refusal at run time (Front::drive, storm::OfTheInstallPath) can catch it.
+# A canary the guard's walk can't see, which only the fronts' refusal at run time catches (decision 207): the
+# storm's setup sends a move of its own through `a_caller`, the sender the install path's requests and the mix's
+# moves share, with the seed's faults held. The guard passes it (its walk allows `a_caller`); the storm with it
+# fails every seed at its setup, "a storm request was sent before the faults began" (Front::drive). No check
+# runs it on its own: a plant may not edit the suite, which judges the code. Its run is kept in the records,
+# run/logs/dstp-B/runtime-hold-canary.log.
 
 diff --git a/scenarios/suite/storm.rs b/scenarios/suite/storm.rs
 index bf1663cbc..e7467dc05 100644
