@@ -4,14 +4,14 @@ by: plantwriter-2
 why: S-VERIFY-10 (admission's seed set holds each commit to what the step does on its record): the seed watcher takes a commit an intent ran as moving no record, so a timer that commit arms is tied to no record, and its fire is not held to the record the intent's move moved.
 
 diff --git a/scenarios/suite/seeds/watching.rs b/scenarios/suite/seeds/watching.rs
-index 8ef5502d7..0d93be434 100644
+index 4bb6bff99..764147d56 100644
 --- a/scenarios/suite/seeds/watching.rs
 +++ b/scenarios/suite/seeds/watching.rs
-@@ -463,6 +463,7 @@ impl Watching {
+@@ -465,6 +465,7 @@ impl Watching {
              CommitCause::Move(Cause::TimerFire) => {
                  fire_behind(self.table.app(), commit, fold).map(|fire| Some(fire.record))
              }
 +            CommitCause::Move(Cause::IntentDelivery) => Ok(None),
-             _ => Ok(commit.written.first().map(|own| own.id.clone())),
-         }
-     }
+             CommitCause::Move(_) => {
+                 let Some(own) = commit.written.first() else {
+                     return Ok(None);
