@@ -617,11 +617,76 @@ faults" above, which the other written schedules that set up under faults share,
 and judged by `a_nonce_seals_under_a_key_once` and `values_sealed_at_their_version`. That is what this schedule does
 from 5068c5c26 until its set-up-before-the-faults start, held for Sesh, lands, as the cut-off schedules' does.
 
+## The tenants and sign-in storm (decision 208's storm 4, 7d; work/storm-tenants)
+
+`tenants_and_sign_in_hold_through_a_storm` installs the relay and the ledger in each of two or three tenants, two or
+three people each, before its faults. Its grant step gives and takes the ledger's clerk role, which the ledger's policy
+lets post an entry, and every move of an entry is decided by a policy that reads a grant, so it is the one storm where
+`grants_reach_in_time` can fail (audit row 12, run/audit-14-nov/dst-recheck.md in the records). One post in two is
+asked by the person the client last heard given or taken the clerk role there (`BY_A_CLERK_ONE_IN`), and one heard
+change of that role in two is followed by time past the grants' window and that person's post (`CLERK_POSTS_ONE_IN`,
+`CLERK_WAIT_MS`).
+
+Seeds 0-63 at b41c850d7 (main 1a02bacbc merged), opt-level 1, 300 s each, on ws-2
+(run/logs/storms/tenants-b41c850d7-64.log in the records): 62 pass, the longest in 98 s, and 42 and 53 fail
+`policy_holds` (below). Its 26 reach floors hold (reach-tenants-b41c850d7-64.txt), set by the rule from seeds 0-31's
+counts (reach-tenants-b41c850d7-0-31.txt). `grants_reach_in_time` judged moves under a policy that reads a grant on all
+62 (2,219 in all), `grants_held_as_told` gives and takes on 50. No seed is red on DST-FINDINGS 179 or 181, which
+inv_grants' header expects once a grant changes a decision.
+
+Its plants on the 62 clean seeds (the same log): plants/S-POLICY-04/a-grants-window-four-times-as-long.patch
+(plantwriter-7d's: a node decides under the grants it last adopted for up to 40 s from that answer's ask) is caught by
+`grants_reach_in_time` on 44, each as a move decided past its window, and by no other judge first; the same 44 at
+23ac41e14, one commit before main's merge (run/logs/storms/plants-7d-window-tenants-*.log). A grants change not
+followed, a node keeping its life's first answer while the later ones keep its window open
+(run/logs/storms/plants-7d/a-grants-change-not-followed.patch, plantwriter-7d's re-cut), is caught on none, each trace
+the clean one's: a scratch count over seeds 0-15 at 23ac41e14 (temper-host's adoption printed, never to land;
+run/logs/storms/tenants-grants-adoptions-23ac41e14.log) found 393
+first adoptions and 1,056 later answers adopted, 8 of them with changed grants, so a node rarely hears a changed grant
+within one life here, and no post is decided under one it held before the change. It stays in the records until a
+storm reaches it.
+
+`one_holder_at_a_position`, the other judge of audit row 12, is shown failing on the commits storm by
+plantwriter-7d's run/logs/storms/plants-7d/a-new-holders-first-write-reads-its-log-one-row-short.patch: first on 18 of
+that storm's 61 clean seeds at main bbbf169cc's code, and other judges first on 25 more
+(run/logs/storms/plants-7d-holder-v1-commits-*.log). Its IDs are routed `proven`, so it is kept in the records, not
+filed (inv_holder.rs).
+
+A repeat's receipt judged under its record's later state (held for Sesh, run/held-for-sesh.md, 14 Nov, 4:28 PM): seeds
+42 and 53 fail `policy_holds` on an amend heard `Replayed`, "where the ledger table refuses it under every grant state
+and record state it may have been decided under (… still_draft, holds of no posted entry …)". The amend committed while
+its entry was a draft; the entry was then posted; the amend was asked again under its key and answered its first
+receipt, as S-COMMIT-03 says a repeat is. The judge holds a heard answer to the record's states since the look before
+its ask (inv_policy.rs `states_since`), which for a repeat's receipt are those after the commit it names. A post after
+every heard clerk change brings more posted entries, so these two seeds reach it. Judging a repeat's receipt by the
+state before its first commit would pass what the judge failed before, so it waits for Sesh.
+
+A judge's answers rule stricter than its commits rule (latent; held for Sesh, run/held-for-sesh.md, 14 Nov, 3:35 PM):
+at a026624e1, an earlier shape of this storm, seed 21 failed `no_tenant_crossed` at transition 31171: a `$history` read
+of a runner, `Runner('r0')` in tenant 6f57…, answered the runner's row, whose `desk` field holds `teaca29d…-Desk-r1`, the
+desk of another tenant an earlier `send_run` of the same runner named (the relay's runners name another tenant's desk
+one time in `ONE_IN`). The judge's commit rule lets a log hold text a request brought in ("A caller may give an id that
+holds another tenant's name"), but its answer rule lets an answer name only what its own request named, so the read
+broke it. Nothing crossed tenants: the runner's own tenant wrote the text and read it back. Traced by a scratch print
+of the read's request and reply (scratch afb2939e1, never to land). Letting the answer rule take what the commit rule
+takes would pass what the judge failed before, so it waits for Sesh. At b41c850d7 no seed of 0-63 draws it; one that
+does stays red with this cause.
+
+## Check 72's clean run and C-11's plant (audit row 1's class)
+
+checks/72-trace-check-against-the-model runs `dst a_storm_holds_every_invariant --seeds 4`, seeds 0-3 of the storm of
+every invariant, and only the trace check's own word counts there: any other failure is a crash of the check (exit 2),
+which catches no plant. Storm seed 2 holds no receipt for the end audit (this file's "The storm committed nothing"
+class; the background checks' 60-dst at 32cc28d58, docs/WHAT-IS-BUILT.md), so 72's clean run exits 2 and
+plants/C-11/timer-row-after-the-commit.patch can't be judged by it (the lead's reading of 70-plants at main, 14 Nov;
+this landing ran neither). 72's own rules name no other seed set, so it waits on that class (audit row 1): until the
+big storm's seed 2 passes, or 72 names a focused storm, as the design's landing 9 has it ("checks/49-* and 72 name the
+focused storms"), under its own review.
 ## The outside-work storm (decision 208's storm 3, 7c)
 
 `outside_work_holds_through_a_storm` installs one tenant's pager, keyed app and teller before its faults, and its
 callers ask tells, pages and jobs under them. Seeds 0-63 at 67806429d (main 20eca1a7c beneath), opt-level 1, 300 s each,
-on ws-5 (run/logs/storms/outside-67806429d-64.log in the records): 63 pass, the longest in 291 s, and seed 60 fails its
+on ws-5 (run/logs/storms/outside-67806429d-64.log in the records): 63 pass, the longest in 215 s, and seed 60 fails its
 setup (below). Each seed's trace is the one it had at 46cc355ac, the same storm over the tenants storm's branch. Its 25
 reach floors hold (run/logs/storms/reach-outside-46cc355ac-64.txt), set by the rule from seeds 0-31's counts there
 (reach-outside-46cc355ac-0-31.txt). Its effects judges judge on all 63 seeds that pass: `effects_run_after_the_commit`

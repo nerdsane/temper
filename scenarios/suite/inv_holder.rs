@@ -1,9 +1,14 @@
 //! At most one holder's work is visible at any position of an actor's log: what the callers of one actor were told of
-//! one position names one commit there. That is part of S-CLUSTER-05 and S-LOG-01, which it names in `covers` once a
-//! plant shows it failing within the checks' seeds (run/unit-notes/new-dst-design.md): a reply fence that passes any owner
-//! record (vendor/temperd/crates/ownership/src/actor.rs, `check_result`) was caught by it at seed 2 of seeds 0 to 9 on
-//! the log-chain folder's world and workload, in a run never landed with the simulator's own checks set aside, but not
-//! yet by the storm: no plant of the storm's has shown it failing, so it names nothing in `covers`.
+//! one position names one commit there. That is part of S-CLUSTER-05 and S-LOG-01. The commits storm shows it failing:
+//! a plant in which each new holder's first write reads its actor's log one row short, so it is checked one row back and
+//! commits over the last row's position (plantwriter-7d's, kept in the records as
+//! run/logs/storms/plants-7d/a-new-holders-first-write-reads-its-log-one-row-short.patch), breaks this first on 18 of
+//! that storm's 61 clean seeds 0-63 at main bbbf169cc's code, and other judges first on 25 more
+//! (run/logs/storms/plants-7d-holder-v1-commits-*.log). It names nothing in `covers` all the same: both IDs are routed
+//! `proven` (promises/routes.txt), so their program parts are checks of their own, and no suite covers line, which is
+//! `dst`'s, can name them (docs/DST-CLAIMS.md). Before, a reply fence that passes any owner record
+//! (vendor/temperd/crates/ownership/src/actor.rs, `check_result`) was caught by it at seed 2 of seeds 0 to 9 on the
+//! log-chain folder's world and workload, in a run never landed with the simulator's own checks set aside.
 //!
 //! A receipt, a repeat's receipt and a read each name the chain head of the position they say they reflect (S-LOG-07).
 //! So two answers that name two heads at one position are two holders' work made visible at it: a holder that lost the

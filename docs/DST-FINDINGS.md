@@ -16,11 +16,12 @@ Part 1 is bugs in the implementation, our code and the pinned runtime, whatever 
 
 This record starts from what was written down by 9 November, so some details are missing, and it says so where they are.
 
-**Held for Sesh, as of Sat 14 Nov 2026, 5:32 pm New York** (the build records' run/held-for-sesh.md):
+**Held for Sesh, as of Sat 14 Nov 2026, 6:14 pm New York** (the build records' run/held-for-sesh.md):
 - **234:** a vault write its tenant's platform log applied is left with no sealed value when the shell's read of its commit or its seal fails and its caller's tries end, so the key reads as no value until it is written again. `values_sealed_at_their_version` found it on `a_wait_settled_before_its_timer` seeds 1 and 6 at 8286c9383 (work/dst-time-pace-only, not on main). It is numbered in the records (run/finding-numbers.txt) and has no entry here yet: its fix waits on Sesh's choice among three designs (run/unit-notes/finding-234-design.md in the records).
 - **235:** check 45's floor that every fault kind lands on some run of its 64 plain seeds is met for AskAnswerLost by one landing at main. Its fix, holding that floor and the other reach rules over the seed set, up to 1,024 seeds, landed with its entry at d24a80f96 and was reverted with it at a7dbc26cd, since its review read it as raising a bound.
 - **236:** a node whose wall clock crept ahead stamped an effect's asking commit in the future, and once the clock went back a resend began 17.4 s after the ask (228's open edge, below). Its fix, the window counted on the node's monotonic clock handed to the kernel, is a SPEC change, and is not on main.
 - **230:** whether an app no node has adopted yet should name no bundle in its status, a SPEC question (S-CLUSTER-07), on which the outside-work storm's seed 60 fails its setup (230's entry, below).
+- **The tenants and sign-in storm's seeds 42 and 53** (on main since 7b48d5832): `policy_holds` judges a repeat's receipt (`Replayed`) under the entry's state when the repeat was asked, posted, where the ledger's policy refuses an amend, not under the state before the commit the receipt names; whether it may judge it that second way is a suite question, not a finding of production's (run/held-for-sesh.md, 14 Nov, 4:28 PM).
 - **6's latent class:** the commits storm's seeds 28, 34 and 59 fail `a_log_has_no_gap` at the run's end on a copy a fault changed that its node never read again (6's entry, below).
 
 # Part 1: bugs in the implementation, and what found each
