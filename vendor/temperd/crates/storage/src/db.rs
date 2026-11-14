@@ -617,10 +617,11 @@ impl Capturer {
         self.damage.refused()?;
         let bytes = self.disk.files.read(&self.wal_path());
         let wal = Wal::parse(&bytes);
-        // The read transaction holds the log: SQLite resets it under no frame it can see. So a log that now parses
-        // to fewer committed frames, or under other salts, than it did as the read began was changed where it lay,
-        // and nothing after the change is copied.
-        if wal.salts != self.salts || wal.committed() < self.mark {
+        // With frames still to copy, the read transaction holds the log: SQLite resets it under no frame it can see.
+        // So a log that now parses to fewer committed frames, or under other salts, than it did as the read began was
+        // changed where it lay, and nothing after the change is copied. (A read that began on a log copied whole holds
+        // nothing back, and a commit may reset the log under it; it has nothing to copy.)
+        if self.captured < self.mark && (wal.salts != self.salts || wal.committed() < self.mark) {
             return Err(self.damage.found(format!(
                 "the log parses to {} committed frames, and the read began on {}",
                 wal.committed(),
