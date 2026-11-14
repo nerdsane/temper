@@ -495,3 +495,9 @@ those seeds installed nothing under their faults (run/logs/boot-draws/tip-5068c5
 plants/S-DOOR-03/a-nodes-vault-draws-alike-in-every-life.patch, on 5068c5c26 fails every seed of 0-15 on this judge, in
 their setups, where nodes restart under the faults and every life of a node then draws alike
 (run/logs/boot-draws/plant-5068c5c26.log).
+
+In the background checks' after-each-landing 60-dst at 08325faba (and at 1c563c3e3), both holding 918d8fba9, seeds 0
+and 1 of 0-2 end "nothing tested: nothing installed under its faults", the class of "Nothing installed under the seed's
+faults" above, which the other written schedules that set up under faults share, and seed 2 passes, its race placed
+and judged by `a_nonce_seals_under_a_key_once` and `values_sealed_at_their_version`. That is what this schedule does
+from 5068c5c26 until its set-up-before-the-faults start, held for Sesh, lands, as the cut-off schedules' does.
