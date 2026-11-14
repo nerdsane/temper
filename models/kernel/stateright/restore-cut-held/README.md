@@ -14,7 +14,7 @@ What changed, for RX-1. In `../restore-cut`, what a copy holds was measured only
 
 - a ghost, `log_at_copy`, holds how long each actor's log was when its copy was last taken. `RestoreCut::observe` sets it after every step, from any change to a copy, whatever branch made it;
 - `each_copy_holds_its_actors_log_as_it_stood_when_taken` reads the ghost. It is the round's stronger form, and covers commits in the copy's own tick;
-- `a_copy_reaches_every_move_before_it_was_taken` is the round's probe as proposed: every commit made at a tick before the copy lies within it;
+- `a_copy_reaches_every_move_before_it_was_taken` is the round's probe as proposed: every commit made at a tick before the copy is within it;
 - `a_loss_loses_only_the_moves_of_the_last_interval` is S-LOG-12's words read off the logs: every commit made more than one interval ago is in its actor's copy;
 - a rule, `a_copy_holds_its_actors_whole_log`, whose removal is a copy that leaves out the newest entry, so the race shows the new property is what reads it.
 

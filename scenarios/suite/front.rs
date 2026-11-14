@@ -297,12 +297,6 @@ impl Front {
                 judge.actors.push(ask.actor.clone());
             }
             let is = Asks::of(&ask.body);
-            let until_ms = sim
-                .world()
-                .elapsed_ms()
-                .saturating_add(ASK_WITHIN_MS)
-                .saturating_add(ASK_HEAR_ITS_END_MS);
-            self.book.borrow_mut().until.insert(ask.id, until_ms);
             judge.sending(
                 Heard {
                     actor: ask.actor.clone(),
@@ -331,6 +325,15 @@ impl Front {
                 None => client::send_now(sim, judge, ask.node, sent)?,
             };
             judge.sent_as(call);
+            // Its time runs from here, once the door has handed it to its actor: `Sim::call` first asks the node's grants
+            // and lists the actor's files, with the schedule going on, as serve's `Shell::ask` does before `Node::ask`,
+            // whose own time begins only then.
+            let until_ms = sim
+                .world()
+                .elapsed_ms()
+                .saturating_add(ASK_WITHIN_MS)
+                .saturating_add(ASK_HEAR_ITS_END_MS);
+            self.book.borrow_mut().until.insert(ask.id, until_ms);
         }
     }
 
@@ -374,7 +377,7 @@ impl Front {
                 node: view.id(),
                 boots: view.boots(),
                 mono_ms: view.mono_ms().unwrap_or_default(),
-                boot_ms: view.boot_ms(),
+                life: view.life(),
             })
             .collect();
         let lives = book.lives.clone();
@@ -560,7 +563,8 @@ pub struct Book {
     queued: Vec<Queued>,
     /// What each ask sent came to, by its id, until its shell takes it.
     ended: BTreeMap<u64, AskEnded>,
-    /// When each ask sent stops being awaited, by its id: the time a node promises an ask, and its end's.
+    /// When each ask sent stops being awaited, by its id: the time a node promises an ask, and its end's, from when the
+    /// door handed it to its actor.
     until: BTreeMap<u64, u64>,
     /// The clock of each node, and the run's, as the front last read them.
     clocks: Vec<(u64, u64)>,
@@ -605,8 +609,8 @@ struct Life {
     node: u64,
     boots: u64,
     mono_ms: u64,
-    /// Its wall clock when its program began (`NodeView::boot_ms`).
-    boot_ms: Option<u64>,
+    /// The number its program drew as it began (`NodeView::life`).
+    life: Option<u64>,
 }
 
 /// What one life of a node keeps of the cluster log's claims of pairs, with which of the node's processes it is.
@@ -732,8 +736,8 @@ struct OnNode {
     life: Option<u64>,
     /// What each node's life keeps of what the cluster's log and its claimed tenants' logs answered (`Front::claims`).
     claims: Rc<RefCell<BTreeMap<u64, LifesClaims>>>,
-    /// The life of its node its request began in and that life's boot, once it has begun (`begun`): what its nonces
-    /// are derived under, as serve's shell derives them under its own process's.
+    /// The life of its node its request began in and the number that life drew, once it has begun (`begun`): what its
+    /// nonces are derived under, as serve's shell derives them under its own process's.
     began_in: Cell<(u64, u64)>,
 }
 
@@ -798,7 +802,7 @@ impl Future for Beginning<'_> {
             .lives
             .iter()
             .find(|life| life.node == on.node && Some(life.boots) == on.life)
-            .and_then(|life| Some((life.boots, life.boot_ms?)));
+            .and_then(|life| Some((life.boots, life.life?)));
         match (begun, life) {
             (Some(Begun::Goes), Some(began_in)) => {
                 on.began_in.set(began_in);
@@ -941,14 +945,14 @@ impl ShellsNode for OnNode {
         self.book.borrow().clock_of(self.node)
     }
     /// As serve's shell takes each nonce (`temper_host::request_nonce`): under the cluster's root key, for this node,
-    /// the boot of the life its request began in, and how many nonces that life made before.
+    /// the number the life its request began in drew, and how many nonces that life made before.
     fn nonce(&self) -> Nonce {
-        let (boots, boot_ms) = self.began_in.get();
+        let (boots, drawn) = self.began_in.get();
         let mut book = self.book.borrow_mut();
         let made = book.nonces_made.entry((self.node, boots)).or_default();
         let count = *made;
         *made = made.saturating_add(1);
-        request_nonce(&self.root, self.node, boot_ms, count)
+        request_nonce(&self.root, self.node, drawn, count)
     }
     fn wait_ms(&self, ms: u64) -> impl Future<Output = ()> {
         let book = self.book.borrow();

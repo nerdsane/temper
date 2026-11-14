@@ -2,8 +2,9 @@
 //! starts, `temper_host::program::node_program` ([`ProgramOfALife`]), and the outside work it then runs off its handlers
 //! (S-WORK-07), [`OutsideWork`], app by app over each app's own door. A listing and an ask are steps the seed's schedule
 //! hears of, a wait reads the run's clock, and what a node hears of a commit is the engine's own word that it is
-//! confirmed. Each takes a turn on every transition unless its node is stalled, dies with its node, and starts again when
-//! the node boots.
+//! confirmed. A backoff's jitter is no I/O, and is serve's own: each app's seam draws from a [`Jitter`] of the run's
+//! root key, its node and the life its program drew, and a copy of a seam from its own, as serve's seams draw. Each takes a turn on every
+//! transition unless its node is stalled, dies with its node, and starts again when the node boots.
 
 use std::collections::BTreeMap;
 use std::fmt::{self, Debug};
@@ -15,6 +16,7 @@ use std::task::{Context, Poll, Waker};
 use temper_egress::client::Client;
 use temper_egress::door::EgressDoor;
 use temper_egress::effects::{DoorCall, DoorCalling};
+use temper_host::Jitter;
 use temper_host::grants::FollowedGrants;
 use temper_host::modules::{FoundApp, FoundBundles, FoundIn};
 use temper_host::node_task::{AskFailed, Asking, Keying, NodeSeam, OutsideWork, Running, Waiting};
@@ -28,9 +30,9 @@ use temper_kernel::keys::VaultKey;
 use temper_kernel::module_call::ModuleEnded;
 use temper_kernel::platform::CLUSTER_LOG;
 use temper_kernel::scope::{AppScope, InputError, RunningScope, ScopeHandle, ScopedMap, mint_running};
+use temper_kernel::seal::KeyBytes;
 use temper_kernel::start::{OperatorConfig, StartReport};
 use temper_wasm::{AppModules, ModuleDoor, ModuleHost, NamedArtefact, run_in_its_app};
-use temperd_dst::Schedule;
 
 use crate::vault::NodeVault;
 use crate::{ModuleRun, scenario_name};
@@ -69,7 +71,6 @@ struct Desk {
     mono_ms: u64,
     /// Its node's wall clock, skew and all, as that node's transactions read `now`.
     wall_ms: u64,
-    random: Schedule,
     /// Which module calls this node has run, since it was last asked.
     runs: Vec<ModuleRun>,
 }
@@ -96,6 +97,9 @@ struct Seam {
     api_names: Vec<String>,
     /// The vault this life of the node keeps, if the run tells its nodes of one, which a call that asks for a key reads.
     vault: Option<NodeVault>,
+    /// What its jitter draws from, as serve's seam's: the root key and its node's boot, or the seam it was copied from,
+    /// since a copy of a [`Jitter`] draws its own seed.
+    jitter: Jitter,
 }
 
 impl Seam {
@@ -156,9 +160,9 @@ impl NodeSeam for Seam {
         self.desk().kept.push((actor.to_owned(), keep));
     }
 
+    /// As serve's seam draws it, from its own [`Jitter`].
     fn random(&self) -> u64 {
-        let mut desk = self.desk();
-        desk.random.choose(usize::MAX) as u64
+        self.jitter.random()
     }
 
     /// The run's network holds no thread, so a call goes on here, under the seed's schedule.
@@ -210,6 +214,7 @@ impl NodeSeam for Seam {
             found: self.found.clone(),
             api_names: self.api_names.clone(),
             vault: self.vault.clone(),
+            jitter: self.jitter.clone(),
         })
     }
 
@@ -263,6 +268,9 @@ pub(crate) struct Reach<'a> {
     pub(crate) finding: Option<(FoundIn, FoundBundles, &'a Arc<FoundEngine>)>,
     /// The vault this life of the node keeps, if the run tells its nodes of one (`Options::vault`).
     pub(crate) vault: Option<NodeVault>,
+    /// The root key its node is configured with, and the number this life's program drew as it began, which serve's
+    /// outside work draws its jitter under, with its node (`Jitter::of_a_life`).
+    pub(crate) life: (KeyBytes, u64),
 }
 
 /// Every node's outside work in a run.
@@ -299,7 +307,7 @@ impl NodesWork {
         self.runs.iter().cloned().chain(still_up).collect()
     }
 
-    fn on_node(&mut self, node: u64, seed: u64, reach: &Reach<'_>) -> &mut OnNode {
+    fn on_node(&mut self, node: u64, reach: &Reach<'_>) -> &mut OnNode {
         self.on.entry(node).or_insert_with(|| {
             let desk = Arc::new(Mutex::new(Desk {
                 next_ticket: 0,
@@ -309,9 +317,11 @@ impl NodesWork {
                 elapsed_ms: 0,
                 mono_ms: 0,
                 wall_ms: 0,
-                random: Schedule::stream(seed.wrapping_add(node), "effects"),
                 runs: vec![],
             }));
+            // Each seam begins its draws from this node's and this life's seed, as each of serve's does.
+            let (root, life) = reach.life;
+            let jitter = Jitter::of_a_life(&root, node, life);
             // Each app's seam reaches that app's doors alone, as serve's does. Its calls share one door, where serve
             // builds one for each call. Each refuses the cluster's own API, by the names its operator gave (S-DOOR-07).
             let refused: Vec<&str> = reach.api_names.iter().map(String::as_str).collect();
@@ -327,6 +337,7 @@ impl NodesWork {
                     found: None,
                     api_names: reach.api_names.to_vec(),
                     vault: reach.vault.clone(),
+                    jitter: Jitter::from_seed(jitter),
                 };
                 (prefix.clone(), seam)
             });
@@ -346,6 +357,7 @@ impl NodesWork {
                     found: Some(found.clone()),
                     api_names: reach.api_names.to_vec(),
                     vault: reach.vault.clone(),
+                    jitter: Jitter::from_seed(jitter),
                 };
                 work = work.finding_others_by(found_in.clone(), seam);
             }
@@ -355,8 +367,8 @@ impl NodesWork {
 
     /// This node holds this actor, by the name the runtime holds it under, under this epoch, and a commit of it is
     /// confirmed.
-    pub(crate) fn heard(&mut self, (node, seed): (u64, u64), reach: &Reach<'_>, actor: &str, epoch: u64) {
-        self.on_node(node, seed, reach).work.heard(actor, epoch);
+    pub(crate) fn heard(&mut self, node: u64, reach: &Reach<'_>, actor: &str, epoch: u64) {
+        self.on_node(node, reach).work.heard(actor, epoch);
     }
 
     /// This node's turn, at this time and at these readings of its node's monotonic and wall clocks. Comes back with
@@ -560,8 +572,9 @@ type Underway = Pin<Box<dyn Future<Output = (Vec<StartReport>, Result<(), core::
 /// One life of one node's program: its seam, the program while it starts, and what its start said once it has ended.
 pub(crate) struct ProgramOfALife {
     pub(crate) boots: u64,
-    /// Its node's wall clock as it began, as serve reads `Node::now_ms` once `Node::start` returns.
-    pub(crate) boot_ms: Option<u64>,
+    /// The number it drew as it began, as serve draws its life once `Node::start` returns: from the randomness at the I/O
+    /// boundary, here the run's seed (`Sim::a_life_drawn`). None for a node with no process.
+    pub(crate) life: Option<u64>,
     seam: ProgramSeamHere,
     starting: Option<Underway>,
     pub(crate) reports: Option<Vec<StartReport>>,
@@ -586,10 +599,10 @@ pub(crate) struct ProgramAsked {
 }
 
 impl ProgramOfALife {
-    /// A node's program begins for this life of it, at this time on its node's wall clock, as `temper-serve` runs it,
+    /// A node's program begins for this life of it, under the number it drew, as `temper-serve` runs it,
     /// with this configuration, following the grants of each app it was started with whose policy reads one.
     pub(crate) fn begins(
-        (boots, boot_ms): (u64, Option<u64>),
+        (boots, life): (u64, Option<u64>),
         config: OperatorConfig,
         followed: Vec<FollowedGrants>,
     ) -> Self {
@@ -597,7 +610,7 @@ impl ProgramOfALife {
         let starting: Underway = Box::pin(program::node_program(seam.clone(), config, followed, ()));
         Self {
             boots,
-            boot_ms,
+            life,
             seam,
             starting: Some(starting),
             reports: None,

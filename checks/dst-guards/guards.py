@@ -77,7 +77,7 @@ OTHER_DEPENDENCIES = {
     "time": "the simulated world's TLS: a certificate's dates from the run's clock (decision 143, item 12)",
 }
 SEAMS = {
-    "temper_host::node_task::NodeSeam": "a node's outside work's I/O: asks, waits, randomness, sends, module runs",
+    "temper_host::node_task::NodeSeam": "a node's outside work's I/O: asks, waits, sends, module runs; its jitter is no I/O, and both sides draw it from temper_host::Jitter",
     "temper_io::net::Network": "the network",
     "temper_io::net::Stream": "a connection on the network",
     "temper_egress::client::World": "the network an egress client goes out on",
@@ -86,7 +86,6 @@ SEAMS = {
     "temper_io::listen::Connection": "one caller's connection to the listener",
     "temper_io::listen::Turns": "how the listener's work takes its turns, which the run's scheduler gives it",
     "temper_host::program::ProgramSeam": "a node's program's I/O and threads as it starts: its clock, listings, asks, waits, and its long-running parts begun",
-    "temper_egress::vault::Draws": "the vault's randomness, which a node's shell gives it and the seed draws here",
     "temper_api::shell::ShellsNode": "what a node's shell meets of its node while it answers one request: its clock, a nonce, waits, asks through its door and past it, its vault, the verdicts admission wrote",
     "temperd_execution::facts::NodeReads": "what a node's pointer turn reads of its own node: its clock, what its execution holds, and its store's answer to a read; the rules over them are temperd_execution::facts'",
 }

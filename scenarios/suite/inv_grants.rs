@@ -48,7 +48,7 @@
 //! key, so off the holder.
 //!
 //! A log a look can't read is put off, never skipped (decision 191 (n)). A move is kept, and judged again at every
-//! later look, while a log it needs: doesn't read, whatever failed, or lies on a disk a fault changed where it lay; is
+//! later look, while a log it needs: doesn't read, whatever failed, or sits on a disk a fault changed where it sat; is
 //! shown and short of what the move needs (a control log shorter than the changes the client heard committed before it,
 //! or the holder's copy of its actor's log short of the position its reply names); or is shown by no node (none holds
 //! the actor while the bucket holds some of its log, or the one that holds it shows no log of it now, as while a
@@ -527,7 +527,7 @@ fn by_the_policy(reason: &RefusedFor) -> ByThePolicy {
 /// Why a move waits for a later look.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Unread {
-    /// A read it needs failed, or lies on a disk a fault changed where it lay.
+    /// A read it needs failed, or sits on a disk a fault changed where it sat.
     Failed,
     /// A log it needs is shown, and short of what the move needs: behind what the client heard committed, or of the
     /// position the reply names.
@@ -557,7 +557,7 @@ enum Verdict {
 /// A log as a look reads it: its commits, or why a later look must read it again; `Err` where the read breaks this.
 type Read = Result<Result<Vec<CommitRecord>, (Unread, String)>, String>;
 
-/// This node's log of this actor as it serves it, its commits only, or why not now: the read failed or the log lies on
+/// This node's log of this actor as it serves it, its commits only, or why not now: the read failed or the log sits on
 /// a disk a fault changed, or the node shows none; `Err` where the read failed on a lock a handler's panic poisoned, or
 /// a row doesn't decode.
 fn served(seen: &dyn Sees, node: u64, actor: &str) -> Read {
