@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# A real node refuses an app's call to this cluster's own API (S-DOOR-07; Sesh, decision 191 (h)), as a real process on a
-# real bucket, by tools/first-run/outside.sh: the node is told with --api-name that localhost, where a first-run node's own
-# API answers, is this cluster's API, so the door refuses the bundle's destination there as the cluster's API before any
-# socket opens, and that refusal is the record's next move, through a kill -9 as well. A node not told so refuses the same
-# call only for its private address, which is what a door that drops the names it was told gives. A name the door could
-# never match, with a scheme or a port, stops the node at its start. Nothing leaves this machine.
+# A temper-serve node refuses an app's call to this cluster's own API (S-DOOR-07; Sesh, decision 191 (h)), as an OS
+# process on a SeaweedFS bucket, by tools/first-run/outside.sh: the node is told with --api-name that localhost, where a
+# first-run node's own API answers, is this cluster's API, so the door refuses the bundle's destination there as the
+# cluster's API before any socket opens, and that refusal is the record's next move, through a kill -9 as well. A node
+# not told so refuses the same call only for its private address, which is what a door that drops the names it was told
+# gives. A name the door could never match, with a scheme or a port, stops the node at its start. Nothing leaves this
+# machine.
 # The bucket is docker's SeaweedFS, pinned by its digest, so a machine this runs on needs docker and that image or a way
 # to pull it. Exit 1 means a promise is broken, and exit 2 means this could not run.
 # covers = ["S-DOOR-07"]

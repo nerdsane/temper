@@ -93,7 +93,7 @@ impl Ready {
         *self.0.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn wait_within(&self, within: Duration) {
+    pub fn wait_within(&self, within: Duration) {
         let (open, opened) = &*self.0;
         let held = open.lock().unwrap_or_else(PoisonError::into_inner);
         drop(opened.wait_timeout_while(held, within, |open| !*open));
@@ -117,13 +117,14 @@ pub async fn held_for_its_node(turns: &dyn Turns, ready: &Ready, until_ms: u64) 
     if ready.is_open() { Held::Goes } else { Held::NeverRuns }
 }
 
-pub type Answers<R> = Arc<dyn Fn(R) -> Pin<Box<dyn Future<Output = Vec<u8>> + Send>> + Send + Sync>;
+/// What answers one whole request, once it is answered.
+pub type Answer = Pin<Box<dyn Future<Output = Vec<u8>> + Send>>;
 
 async fn one_request<R>(
     connection: &mut dyn Connection,
     turns: &dyn Turns,
     reading: Reads<R>,
-    answering: &Answers<R>,
+    answering: &impl Fn(R) -> Answer,
     (ready, not_ready): (&Ready, &[u8]),
 ) {
     let read_until = deadline_from(turns.now_ms());
@@ -179,7 +180,7 @@ pub async fn take_connections<R: Send + 'static, T: Turns + Clone + 'static>(
     turns: T,
     (busy, not_ready): (Arc<Vec<u8>>, Arc<Vec<u8>>),
     reading: Reads<R>,
-    answering: Answers<R>,
+    answering: impl Fn(R) -> Answer + Clone + Send + Sync + 'static,
     ready: Ready,
 ) -> Result<(), Ended> {
     let out = Arc::new(AtomicU64::new(0));
@@ -254,10 +255,7 @@ fn take_on<R: Send + 'static>(
 ) -> Result<(), IoFailure> {
     let turns = OsTurns { began: Instant::now() };
     let answering = Arc::new(answering);
-    let answers: Answers<R> = Arc::new(move |request| {
-        let answer = answering(request);
-        Box::pin(ready_now(answer))
-    });
+    let answers = move |request| -> Answer { Box::pin(ready_now(answering(request))) };
     let taken = on_this_thread(Box::pin(take_connections(
         listener,
         turns,

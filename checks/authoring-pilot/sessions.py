@@ -7,12 +7,13 @@
 
 Each session is one `claude -p` with no tools, no settings and no files, from an empty directory, so all it knows is what it
 is told here: the reference a skin's authors get, one small app, and the description. Each reply holding the app is one try:
-a Quint file goes through the real generator and `temper-admission`, on a machine with the pinned tools, by way of `admit`, and
-a v1 directory through v1's real `temper verify`. What they say goes back word for word until one passes or the tries run out.
+a Quint file goes through the production generator and `temper-admission`, on a machine with the pinned tools, by way of
+`admit`, and a v1 directory through v1's own `temper verify`. What they say goes back word for word until one passes or the
+tries run out.
 
 Two sets. The plain one is the description alone, and a try passes when admission says `admitted`, which is what a bundle with
-no rule and no module can come to today. With `--rules` the description also says what must always hold: the rules get real
-verdicts from real solvers, and a try passes when admission stops it only at the step that hasn't landed, which is as far as a
+no rule and no module can come to today. With `--rules` the description also says what must always hold: the rules get verdicts
+from the actual solvers, and a try passes when admission stops it only at the step that hasn't landed, which is as far as a
 bundle with a rule can get. Its rows are named `<app>+rules`.
 
 This never runs in the checks: sessions cost money and differ from run to run. `report` is what the checks run, on the rows they
@@ -121,8 +122,8 @@ def library_text():
 
 
 def quint_example(rules):
-    """A small real app, from its first module on, so that nothing of the repository comes with it, and with no rule when
-    the session is told to write none."""
+    """A small complete app, from its first module on, so that nothing of the repository comes with it, and with no rule
+    when the session is told to write none."""
     text = (ROOT / "checks/explorer/gate_apps/all_proven.qnt").read_text()
     text = text[text.index("module "):]
     return text if rules else re.sub(r"^  val .*\n\n?", "", text, flags=re.MULTILINE)
@@ -237,7 +238,7 @@ class Toml:
         )
         said = done.stdout + done.stderr
         passed = done.returncode == 0
-        # What's past this much is more of the same, and a real author would read its end.
+        # What's past this much is more of the same, and an author outside the pilot would read its end.
         words = said if len(said) < 8000 else "[...]\n" + said[-8000:]
         return dict(passed=passed, classes=[] if passed else toml_classes(said), said=words, share=toml_share(specs))
 

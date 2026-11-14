@@ -5,7 +5,7 @@
 # the actor under, or in a create move from the id that move drew, or for the cluster and for a tenant a kept claim
 # names from the two mints only NodeClaims uses, and the host mints one for each move, whose reads and writes reach only
 # the database that name holds. It reads every kernel crate's source, and compiles
-# and runs small programs against the real temper-kernel.
+# and runs small programs against temper-kernel itself.
 # covers = ["S-TENANT-01"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
@@ -22,7 +22,7 @@ rustc --edition 2024 -o "$built/scope" "$built/scope.rs" || exit 2
 exit 0
 # ---- the program ----
 //! `checks/48-scope` (S-TENANT-01). It reads every file of every kernel crate as tokens, so a comment or
-//! a string can't hide or fake what a rule looks for, and `static` in a macro's input is still `static`.
+//! a string can't hide or imitate what a rule looks for, and `static` in a macro's input is still `static`.
 //!
 //! Process-wide state is what a static or a shared holder reaches, so a value made and dropped within one
 //! run may hold what it likes:
@@ -67,7 +67,7 @@ exit 0
 //! key does, with `:032x}`, since the door would mint whatever scope that text named, and nothing calls `.bits()`,
 //! which is how a key would drop part of its scope.
 //!
-//! The door is on the real path (SPEC, and the model's `mint_scope_handle`). The host's transaction is made
+//! The door is on the production path (SPEC, and the model's `mint_scope_handle`). The host's transaction is made
 //! only with the handle minted for its move, from the name the runtime holds the actor under, and a machine
 //! reaches state only through `Txn`, on the one database the runtime holds under that name. The seam's `send` is
 //! the one send there is, so a bare name stays under the handle and no move names an actor by its runtime name: a
@@ -89,11 +89,11 @@ exit 0
 //! app's grants; and the catalog holds exactly its two `ScopedMap`s, each app's bundle and each app's pace under that
 //! app's scope (L2-186: v1's catalog keyed by bare app name).
 //!
-//! By compiling against the real crate: a value can't become a handle, a handle can't be re-pointed and
+//! By compiling against the crate itself: a value can't become a handle, a handle can't be re-pointed and
 //! reaches no sibling or narrower scope, and a `ScopedMap` can't be walked or reached with anything but its
 //! scope's handle.
 //!
-//! By running the real crate: every name the door takes comes back the same from its handle, distinct
+//! By running the crate itself: every name the door takes comes back the same from its handle, distinct
 //! names give distinct scopes, one scope's prefix never starts another's, what is not a name the kernel
 //! wrote is refused, an actor id stays one segment, a `ScopedMap` keeps each scope's entry apart, and what a node
 //! keeps of the cluster's claims, through the door's own asks, is that log's found claim of a tenant read at that log:
@@ -194,8 +194,9 @@ const RUNNING_CALL: &str = "running_scope";
 const RUNTIME_HOLDER: &str = "Activation";
 const SCOPES: [&str; 4] = ["TenantScope", "AppScope", "ActorScope", "ClusterScope"];
 
-/// What one value is shared through.
-const HOLDERS: [&str; 7] = ["Arc", "Rc", "Mutex", "RwLock", "OnceLock", "LazyLock", "Weak"];
+/// What one value is shared through. `Latest` is the vendored runtime's value a program's threads share
+/// (`temperd_runtime::node::Latest`, an `Arc` over a `Mutex`), which no kernel crate's tokens define.
+const HOLDERS: [&str; 8] = ["Arc", "Rc", "Mutex", "RwLock", "OnceLock", "LazyLock", "Weak", "Latest"];
 /// The IR's two values that hold an `Arc` only so that a copy costs a count, by Sesh's "3 yes" (decision 112): by crate, by
 /// name, and by what each holds, to the token. Each holds plain text that nothing writes once it is made, and has no way to,
 /// and is no holder as long as its body is this. Any other type, crate or body is one, and a static or a holder that keeps
@@ -538,9 +539,9 @@ const CLAIM_ASK_FNS: [(&str, &str, &str); 5] = [
         "ShellsNode for Shell",
         concat!(
             "fn kept ( & self , actor : & str , body : & [ u8 ] , claim : bool ) - > Option < Vec < u8 > > { ",
-            "let claims = self . claims . lock ( ) . ok ( ) ? ; let fresh = | heard_ms | ",
-            "heard_within_the_window ( heard_ms , temper_host :: mono_ms ( ) ) ; claims . reply_to ( actor , ",
-            "body , claim , fresh ) }",
+            "let fresh = | heard_ms | heard_within_the_window ( heard_ms , temper_host :: mono_ms ( ) ) ; self . ",
+            "claims . with_unbroken ( | claims | claims . reply_to ( actor , body , claim , fresh ) ) . flatten ( ",
+            ") }",
         ),
     ),
     (
@@ -548,8 +549,8 @@ const CLAIM_ASK_FNS: [(&str, &str, &str); 5] = [
         "ShellsNode for Shell",
         concat!(
             "fn heard_reply ( & self , actor : & str , body : & [ u8 ] , reply : & [ u8 ] , ( claim , asked_ms ",
-            ") : ( bool , u64 ) ) { if let Ok ( mut claims ) = self . claims . lock ( ) { claims . heard ( ",
-            "actor , body , reply , claim , asked_ms ) ; } }",
+            ") : ( bool , u64 ) ) { self . claims . with_unbroken ( | claims | claims . heard ( actor , body , ",
+            "reply , claim , asked_ms ) ) ; }",
         ),
     ),
 ];
@@ -2424,7 +2425,7 @@ fn host_module(source: &Source) -> Vec<String> {
     vec![format!("`{HOST_MOD}` must be here, or the compiler never reads {HOST_FILE} and its rules hold nothing")]
 }
 
-// ---- against the real crate ----
+// ---- against the crate itself ----
 
 /// What must not compile, with the error that says why. Each body runs in a function that has
 /// `tenant`, `app` and `actor` handles, an app's `scope` and a `map` of app state in hand.

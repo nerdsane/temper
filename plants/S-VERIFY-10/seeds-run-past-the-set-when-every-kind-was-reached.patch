@@ -17,5 +17,5 @@ index 049622fa7..ee5424c48 100644
 -    {
 +    while passed && ran < set.saturating_add(most) {
          ran = ran.saturating_add(1);
-         let (more, its) = answer_of(&tools.seeds, &["--seed".to_string(), ran.to_string()], &input)?;
+         let (more, its) = answer_of(tools, &["--seed".to_string(), ran.to_string()], &input)?;
          if more.bundle != hash {

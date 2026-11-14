@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # One meaning, past what a scenario can run, since a scenario's binary takes nothing from the OS. An app in the IR with
-# every operation of the value trait, and each way a move stops, through the real step over values and the real step
-# over solver terms, which must agree on every move and part on every second meaning. The small evaluator against Z3 on
-# those terms, under definitions of the signature's functions in Z3's own language, with what the sample leaves out
-# said by the run. The fixture's fixed list against the key written by hand, through the explorer's replay on the real
-# step it drives and as Quint tests on the pinned official Quint simulator's TypeScript backend, and random traces of the
-# fixture and of every other Quint file in the tree an app loads from, from that simulator, replayed through the step.
-# Each path admission's search reports on those apps, as a Quint test on that simulator, and the proofs the gate's rule
-# step stores for them, through Ethos and Logos. What waits, it prints as not yet (C-07's default): the policy encoding
-# against Cedar, on the prover's encoding of policy, and Stateright and TLC on the corpus apps.
+# every operation of the value trait, and each way a move stops, through the production step over values and the
+# production step over solver terms, which must agree on every move and part on every second meaning. The small
+# evaluator against Z3 on those terms, under definitions of the signature's functions in Z3's own language, with what
+# the sample leaves out said by the run. The fixture's fixed list against the key written by hand, through the
+# explorer's replay on the production step it drives and as Quint tests on the pinned official Quint simulator's
+# TypeScript backend, and random traces of the fixture and of every other Quint file in the tree an app loads from, from
+# that simulator, replayed through the step.
+# Each path admission's search reports on those apps, as a Quint test on that simulator, and the proofs the install
+# checks' rule step stores for them, through Ethos and Logos. What waits, it prints as not yet (C-07's default): the
+# policy encoding against Cedar, on the prover's encoding of policy, and Stateright and TLC on the corpus apps.
 # Exit 1 means a promise is broken, and exit 2 means this could not run.
 # covers = ["S-VERIFY-05"]
 # route = "structure"

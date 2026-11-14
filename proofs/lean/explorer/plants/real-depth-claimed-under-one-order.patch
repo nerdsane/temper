@@ -1,4 +1,4 @@
-wrong: a reduced search to depth N is claimed to cover N real moves
+wrong: a reduced search to depth N is claimed to cover N actual moves
 must-break: one_order_finds_a_violation
 --- a/Explorer/OneOrder.lean
 +++ b/Explorer/OneOrder.lean
