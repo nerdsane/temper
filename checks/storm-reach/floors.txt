@@ -31,7 +31,14 @@
 
 # The commits and logs storm (decision 208's storm 1, 7a). Its floors are the coordinator's targets
 # (run/logs/storm-reshape/landings.log in the records, "Reach floors assigned so far", and 7a's calibration below it).
-commits_and_logs_hold_through_a_storm fired:CrashInCommit 25 of 64 | decision 208: CrashInCommit on 25 or more of 64 seeds, the coordinator's floor for 7a, main's big storm's reach before setup-first (25 of seeds 0-63 at e58e930bb); decision 213's update names how it is to be met, a CrashInCommit drawn with no commit job outstanding armed to land on the next one, which 7a's uniform draw does not do
+# CrashInCommit's floor, 25 of 64 (main's big storm's reach before setup-first, when the install path's first commits
+# ran under faults), is the installs storm's, not this one's (the lead's ruling under decision 213, 14 November): a
+# commit job of an actor that has committed before writes nothing to the simulated disk while it runs, so a crash
+# drawn into it lands only on an actor's first commit (run/logs/storms/cic-diag.log in the records: 359 of 359). Until
+# the installs storm lands with that floor, it is met nowhere (scenarios/suite/RED.md). This storm floors its first
+# commits under faults and the crashes between a sync's, a checkpoint's or a compaction's writes instead.
+commits_and_logs_hold_through_a_storm reach:new records made, told committed 31 of 64 | decision 208: first commits made under the faults (the make step's new records told committed), where a crash in a commit can land; the lead's ruling under decision 213 sets it from the measure at a1db72c52 (31 of 64 seeds, 148 in all), not above it
+commits_and_logs_hold_through_a_storm fired:CrashBetweenWrites 39 of 64 | decision 208: a crash between a sync's, a checkpoint's or a compaction's writes, where a commit's bytes reach the disk; the lead's ruling under decision 213 sets it from the measure (39 of 58 finished seeds at 57d1a8578; 41 of 64 at a1db72c52)
 commits_and_logs_hold_through_a_storm reach:committed under faults 33 of 64 | decision 208: writes committed under faults on most seeds, more than half of 64
 commits_and_logs_hold_through_a_storm reach:key again: other input on a committed key 24 of 64 | decision 208: key again's other input on a committed key on a stated number of seeds; the calibration saw it on 23 of 38 seeds (961faf7f0, the make step at 160 steps), so 24 of 64 asks no more seeds than were seen, over more seeds
 commits_and_logs_hold_through_a_storm reach:key again: another action on a committed key 24 of 64 | decision 208: key again's another action on a committed key on a stated number of seeds; the calibration saw it on 24 of 38 seeds (961faf7f0), so 24 of 64 asks no more seeds than were seen
