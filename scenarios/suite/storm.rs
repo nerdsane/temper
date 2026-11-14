@@ -1335,9 +1335,7 @@ impl Run {
         } else {
             None
         };
-        let ledger_at = ledger
-            .as_ref()
-            .map(|_| APP_NAMES.len().saturating_add(more.len()));
+        let ledger_at = ledger.as_ref().map(|_| APP_NAMES.len().saturating_add(more.len()));
         // Every node is configured with the platform's issuer, and its own start records it (S-CLUSTER-02).
         let platform = Issuer::drawn(seed, "https://operator.example/", 1);
         let operator = OperatorConfig {
@@ -3081,7 +3079,12 @@ impl Run {
             15..=18 => {
                 let ledger = tenant.ledger?;
                 // A post, now and then, by the person whose clerk role the client last heard given or taken there.
-                let clerk = self.clerks_told.iter().rev().find(|(at, ..)| *at == ledger).map(|(_, who, _)| *who);
+                let clerk = self
+                    .clerks_told
+                    .iter()
+                    .rev()
+                    .find(|(at, ..)| *at == ledger)
+                    .map(|(_, who, _)| *who);
                 if let (17, Some(clerk)) = (drawn, clerk)
                     && self.clerk_draw.choose(BY_A_CLERK_ONE_IN) == 0
                 {
