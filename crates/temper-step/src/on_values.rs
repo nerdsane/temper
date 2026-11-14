@@ -1890,6 +1890,18 @@ impl ValueSide for OnValues<'_> {
         person_of_value(principal)
     }
 
+    fn parent_of(&mut self, child: &Value) -> Step<Value> {
+        self.charge(0)?;
+        let Value::Id { record, id } = child else {
+            return wrong_type("a child's id");
+        };
+        let parent = id.parent_of_child().ok_or(StepError::NotAChildId)?;
+        Ok(Value::Id {
+            record: record.clone(),
+            id: parent,
+        })
+    }
+
     fn format(&mut self, template: &Text, values: Vec<Value>) -> Step<Value> {
         let mut pieces = template.split("{}");
         let mut text = String::from(pieces.next().unwrap_or_default());
