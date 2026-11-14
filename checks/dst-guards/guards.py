@@ -987,7 +987,9 @@ def held_pass_rules(tree):
     for i in range(1, len(toks) - 1):
         if toks[i][1] == "of_the_install_path" and toks[i - 1][1] != "fn":
             broken.append(f"decision 207: {lib} {enclosing(functions, i)} names of_the_install_path, which only the storm's install may")
-        if (toks[i][1] == "passes_open" and toks[i - 1][1] == "." and toks[i + 1][1] in ("=", "+=", "-=")
+        nxt = [toks[k][1] for k in range(i + 1, min(i + 3, len(toks)))]
+        writes = nxt[:1] in (["="], ["+="], ["-="]) and nxt[1:2] != ["="] or nxt[:2] in (["+", "="], ["-", "="])
+        if (toks[i][1] == "passes_open" and toks[i - 1][1] == "." and writes
                 and enclosing(functions, i) != "with_held_pass"):
             broken.append(f"decision 207: {lib} {enclosing(functions, i)} writes passes_open, which only with_held_pass may")
     for name in ("call", "send", "before_a_request"):
