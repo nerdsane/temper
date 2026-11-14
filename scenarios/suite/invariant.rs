@@ -505,6 +505,7 @@ pub struct Observed<'a> {
 /// outside world heard, which are read from memory alone, are the same at every ask before the next step. A node's log
 /// is read again at each ask: a read of its database goes through SQLite's page cache, which every connection in the
 /// process shares, so a read made or left out changes which pages later reads find there.
+#[derive(Default)]
 struct Look {
     nodes: OnceCell<Vec<u64>>,
     held: RefCell<BTreeMap<u64, Vec<String>>>,
@@ -522,17 +523,6 @@ fn once<V: Clone>(kept: &RefCell<BTreeMap<u64, V>>, key: u64, make: impl FnOnce(
         kept.insert(key, made.clone());
     }
     made
-}
-
-impl Look {
-    const fn new() -> Self {
-        Self {
-            nodes: OnceCell::new(),
-            held: RefCell::new(BTreeMap::new()),
-            holding: RefCell::new(BTreeMap::new()),
-            outside: OnceCell::new(),
-        }
-    }
 }
 
 impl<'a> Observed<'a> {
@@ -556,7 +546,7 @@ impl<'a> Observed<'a> {
             taken: &[],
             decoded: None,
             outside: None,
-            look: Look::new(),
+            look: Look::default(),
         }
     }
 
