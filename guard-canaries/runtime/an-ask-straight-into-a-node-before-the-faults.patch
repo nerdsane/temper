@@ -1,7 +1,7 @@
 # A runtime canary, past the fronts (the review of the runtime hold): the storm's setup asks a node straight through
 # `Sim::call`, with the seed's faults held, which neither the fronts nor the guard's walk see. The simulator refuses it
 # at the ask's entry (Sim::refuse_while_held). checks/60-no-phase-without-faults runs it on storm seed 0.
-# expect: an ask entered a node before the faults began: Counter-r0
+# expect: an ask entered a node before the faults began, by Sim::call: Counter-r0
 diff --git a/scenarios/suite/storm.rs b/scenarios/suite/storm.rs
 index 85f79700a..ebb205285 100644
 --- a/scenarios/suite/storm.rs
