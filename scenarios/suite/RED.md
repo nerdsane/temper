@@ -59,14 +59,15 @@ not landed). The floor goes with the installs storm (the design's 7e), where the
 again, and 7e does not land without it; until it is on main, CrashInCommit's 25 of 64 is met nowhere. This storm's floor
 is on new records under its faults instead: made on 64 of 64 seeds and told committed on 32 of 64 (154 in all), and
 CrashBetweenWrites on 40 (the floors were set from the measure: 61 and 31 at a1db72c52, 39 at 57d1a8578,
-checks/storm-reach/floors.txt). `a_read_holds_its_log_at_its_position`, one of this storm's home judges, judged no read
-on any of the 64: its floor of 1 seed is not met. The counter's policy has no read statement, so its default deny
-refuses every read the storm asks (run/logs/storms/reads-judge-redgreen-8cb3d163b.log in the records; the counter's read
-statement waits for Sesh, run/held-for-sesh.md, 14 Nov, 10:49 AM), and with the waits beside the counter, whose persons
-may read a Wait, it judged reads on 12 of 64 seeds at ee3f26ed4 (run/logs/storms/reach-commits-storm-ee3f26ed4-64.txt),
-the next landing's. The other floors hold: a write committed under faults on 48 seeds (319 in all), key-again's other
-input on a committed key on 46 and another action on 45, key reuses judged on 51, and each other home judge judging on
-all 64.
+checks/storm-reach/floors.txt on work/storm-reach 8e7adac4f, which lands after this).
+`a_read_holds_its_log_at_its_position`, one of this storm's home judges, judged no read on any of the 64: its floor of 1
+seed is not met. The counter's policy has no read statement, so its default deny refuses every read the storm asks
+(run/logs/storms/reads-judge-redgreen-8cb3d163b.log in the records; the counter's read statement waits for Sesh,
+run/held-for-sesh.md, 14 Nov, 10:49 AM), and with the waits beside the counter, whose persons may read a Wait, it judged
+reads on 12 of 64 seeds at ee3f26ed4, a scratch merge of the next landing's ffd98fc3d with finding 6's 68eea5bff
+(run/logs/storms/reach-commits-storm-ee3f26ed4-64.txt). The other floors hold: a write committed under faults on 48
+seeds (319 in all), key-again's other input on a committed key on 46 and another action on 45, key reuses judged on 51,
+and each other home judge judging on all 64.
 
 Its plants on those 61 clean seeds at 91537d884 (the same log), each with the plant applied and nothing else changed:
 plants/S-COMMIT-02/a-key-conflict-that-commits-anyway.patch (and its copy under plants/S-COMMIT-03/, the same diff) is
