@@ -2318,10 +2318,10 @@ impl Run {
     pub fn storm(&mut self) -> Result<(), Failure> {
         self.set_up_before_the_faults()?;
         self.sim.begin_faults().map_err(|why| self.failed(why))?;
+        self.across.begin();
         if self.shape.asks_again_in_the_quiet {
             self.reach = Some(Reach::default());
         }
-        self.across.begin();
         for _ in 0..self.swarm.steps {
             self.a_step()?;
         }
