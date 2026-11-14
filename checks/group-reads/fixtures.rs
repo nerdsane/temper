@@ -712,6 +712,11 @@ fn shelves(broken: &mut Vec<String>) -> Result<(), Stopped> {
         applied("the shelf's shelve", &shelf.ask("Shelf", "shelve", "s1", part(book))?, "shelve", broken);
     }
     applied("a book's lend", &shelf.ask("Book", "lend", "s1.a", Vec::new())?, "lend", broken);
+    // Another shelf is a group of its own, in an actor of its own, so its book is lent while s1's is.
+    let mut other = Group::of(&app);
+    applied("another shelf's put_up", &other.ask("Shelf", "put_up", "s2", Vec::new())?, "put_up", broken);
+    applied("another shelf's shelve", &other.ask("Shelf", "shelve", "s2", part("a"))?, "shelve", broken);
+    applied("a book of another shelf's lend", &other.ask("Book", "lend", "s2.a", Vec::new())?, "lend", broken);
     let second = shelf.ask("Book", "lend", "s1.b", Vec::new())?;
     refused_by(
         "a second book's lend while the first is lent",

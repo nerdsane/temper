@@ -22,8 +22,11 @@ pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 1
 //                                                        A first move takes (i: In, c: Ctx). A record that owns children takes
 //                                                        the generated `v: View` in place of `t`, with `v.id`, `v.self` and
 //                                                        one `v.<child module>_rows` per child type it imports; a child
-//                                                        may take one too, of its parent and siblings it imports, and
-//                                                        read its parent as `v.<parent>_rows.get(parent_of(v.id))`.
+//                                                        may take one too, of its parent and siblings it imports and of
+//                                                        its own type's records in its group, itself among them, as
+//                                                        `v.<own module>_rows`, whose keys `v.id` is never compared with
+//                                                        (decision 164 (s)), and read its parent as
+//                                                        `v.<parent>_rows.get(parent_of(v.id))`.
 //   pure val marks: List[Mark]                           what its fields and moves carry beyond their types
 //   pure val initial: { ... }                            literal values for a record that has none yet
 //   pure val timers: List[TimerDecl]                     the one timer kind; `WaitFromRecord` reads <timer>_wait(t: Row): Millis
