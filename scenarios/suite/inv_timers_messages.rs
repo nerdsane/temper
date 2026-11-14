@@ -20,8 +20,9 @@
 //! run goes on, `each_arming_ends_once` reads, after each transition, each node's log of each actor a commit or a
 //! restore of that transition changed (decision 208: `Seen::shown`), and every log at the run's end; what changes a log
 //! with no commit or restore, if anything did, it sees at that log's next commit or at the end.
-//! `messages_in_their_senders_order` reads every log each node holds at every look, since it holds each receiver's log
-//! to every sender's. Known gap: a commit compaction takes from a log before any look reads it is never seen.
+//! `messages_in_their_senders_order` reads the same logs, and keeps each it read, while its node has a place for its
+//! actor, so that each receiver's log is held to every sender's whenever either changes. Known gap: a commit compaction
+//! takes from a log before any look reads it is never seen.
 //! A fire and a give-up each name the arming they spend, by the position of the commit that armed it (`caused_by`) and
 //! the timer (`fired`), and a `GiveUp` commit names it in its cause as well, so two commits of one log that name one
 //! arming are two ends of it. A message is decided in its receiver under the key its sender's commit stored for it at
@@ -61,7 +62,14 @@ pub struct MessagesInTheirSendersOrder {
     /// position that sent it and its step there.
     decisions_judged: RefCell<BTreeSet<(String, u64)>>,
     outcomes_judged: RefCell<BTreeSet<(String, u64, u64)>>,
+    /// Each node's log of each actor as a look last read it, with where it decided each message, while that node has a
+    /// place for that actor: what a receiver's log is held to, sender by sender, at a look that reads only the logs a
+    /// commit or a restore changed.
+    kept: RefCell<BTreeMap<(u64, String), KeptLog>>,
 }
+
+/// One log as a look last read it: its commits, and where it decided each message, by the message's key.
+type KeptLog = (Rc<Vec<CommitRecord>>, BTreeMap<CommitKey, u64>);
 
 impl Invariant for EachArmingEndsOnce {
     fn name(&self) -> &'static str {
@@ -115,11 +123,14 @@ impl Invariant for MessagesInTheirSendersOrder {
     fn covers(&self) -> &'static [SpecId] {
         &[]
     }
-    fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
-        self.look(seen)
+    fn saw(&self, new: &Seen<'_>, now: &Observed<'_>) -> Result<(), Broken> {
+        self.look(Some(new), now)
+    }
+    fn check(&self, _seen: &Observed<'_>) -> Result<(), Broken> {
+        Ok(())
     }
     fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
-        self.look(seen)?;
+        self.look(None, seen)?;
         self.unread.none_left().map_err(|what| broken(self.name(), what))
     }
     fn judged(&self) -> Vec<(&'static str, u64)> {
@@ -136,17 +147,27 @@ impl Invariant for MessagesInTheirSendersOrder {
 }
 
 impl MessagesInTheirSendersOrder {
-    /// One look: each log that reads now, and each kept from an earlier look, judged.
-    fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
-        let logs = served(None, seen, &self.unread).map_err(|what| broken(self.name(), what))?;
-        for (node, receiver, log) in &logs {
+    /// One look. The logs it reads: while the run goes on (`new`), each a commit or a restore of this transition changed,
+    /// and at the run's end each every node serves; each with each kept from an earlier look. Each log read is kept, with
+    /// where it decided each message, beside each kept before whose node still has a place for its actor. Each kept
+    /// receiver's log is held to each kept sender's, where either was read now, as a look after every step held every
+    /// log a node had a place for to every other: a pair neither of whose logs changed was held so before.
+    fn look(&self, new: Option<&Seen<'_>>, seen: &dyn Sees) -> Result<(), Broken> {
+        let logs = served(new, seen, &self.unread).map_err(|what| broken(self.name(), what))?;
+        let mut kept = self
+            .kept
+            .try_borrow_mut()
+            .map_err(|_| broken(self.name(), "this check's state is already in use by another look".to_owned()))?;
+        let mut places: BTreeSet<(u64, String)> = BTreeSet::new();
+        for node in seen.nodes() {
+            places.extend(seen.held(node).into_iter().map(|actor| (node, actor)));
+        }
+        kept.retain(|at, _| places.contains(at));
+        let mut read: BTreeSet<(u64, String)> = BTreeSet::new();
+        for (node, receiver, log) in logs {
             let decided =
-                decisions(receiver, log).map_err(|what| broken(self.name(), format!("{what}, on node {node}")))?;
-            for (_, sender, sent) in &logs {
-                in_log_order(sender, sent, receiver, &decided)
-                    .map_err(|what| broken(self.name(), format!("{what}, as node {node} serves {receiver}")))?;
-            }
-            ended_in_order(receiver, log).map_err(|what| broken(self.name(), format!("{what}, on node {node}")))?;
+                decisions(&receiver, &log).map_err(|what| broken(self.name(), format!("{what}, on node {node}")))?;
+            ended_in_order(&receiver, &log).map_err(|what| broken(self.name(), format!("{what}, on node {node}")))?;
             if let (Ok(mut decisions), Ok(mut outcomes)) = (
                 self.decisions_judged.try_borrow_mut(),
                 self.outcomes_judged.try_borrow_mut(),
@@ -154,6 +175,18 @@ impl MessagesInTheirSendersOrder {
                 decisions.extend(decided.values().map(|at| (receiver.clone(), *at)));
                 let ended = log.iter().filter_map(|commit| commit.message_outcome.as_ref());
                 outcomes.extend(ended.map(|outcome| (receiver.clone(), outcome.sent_at, outcome.step)));
+            }
+            read.insert((node, receiver.clone()));
+            kept.insert((node, receiver), (log, decided));
+        }
+        for ((node, receiver), (_, decided)) in kept.iter() {
+            let receiver_read = read.contains(&(*node, receiver.clone()));
+            for (at, (sent, _)) in kept.iter() {
+                if !receiver_read && !read.contains(at) {
+                    continue;
+                }
+                in_log_order(&at.1, sent, receiver, decided)
+                    .map_err(|what| broken(self.name(), format!("{what}, as node {node} serves {receiver}")))?;
             }
         }
         Ok(())
@@ -171,9 +204,7 @@ type HeldLog = (u64, String, Rc<Vec<CommitRecord>>);
 /// Each node's log of each actor it holds, as that node serves it, or, while the run goes on (`new`), each a commit or a
 /// restore of this transition changed (`Seen::shown`, `Unread::look_at`), and each one an earlier look could not read: a
 /// read that fails, whatever failed, is kept for a later look (`Unread::look`), and a row that does not decode is broken.
-/// Every row read is decoded, through what the run's looks decoded before (`Sees::commits_of`). Of the two invariants
-/// here, `messages_in_their_senders_order` still reads every log at every look, since it holds each receiver's log to
-/// every sender's.
+/// Every row read is decoded, through what the run's looks decoded before (`Sees::commits_of`).
 fn served(new: Option<&Seen<'_>>, seen: &dyn Sees, unread: &Unread) -> Result<Vec<HeldLog>, String> {
     let mut logs = vec![];
     let read = match new {
