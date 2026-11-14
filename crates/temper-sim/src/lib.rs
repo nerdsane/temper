@@ -4550,7 +4550,8 @@ impl<M: MakesMachine> Sim<M> {
             // The creep is a fault being carried out: no other is drawn inside it.
             self.drive_drawing(scenario, leases_only, |_| false, false)?;
             if self.up().contains(&node) {
-                self.take(Step::ClockAhead(node, (creeps * lease / 3).min(WIDEST_CREEP_MS)), scenario)?;
+                let ahead = (creeps * lease / 3).min(WIDEST_CREEP_MS);
+                self.take(Step::ClockAhead(node, ahead), scenario)?;
             }
         }
         for peer in self.options.nodes.clone() {
