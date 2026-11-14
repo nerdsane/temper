@@ -969,6 +969,9 @@ pub struct Run {
     /// where it was sent, in the order its caller's tries ended: what a storm that recovers asks again in its quiet
     /// phase (`Storm::recovers`), its shell's asks of its record or not.
     told_nothing: Vec<(To, Request)>,
+    /// How far a storm that recovers reached under its faults (`Reach`), from the faults' start to the storm's end: `None`
+    /// before and after, and for a storm that doesn't recover.
+    reach: Option<Reach>,
     /// Which of its tenant's people first asked each move under its key, as the front signs it in.
     asked_as: BTreeMap<String, usize>,
     /// Each made tenant whose pager is to be made once the start's first pass at the install path is over.
@@ -1157,6 +1160,7 @@ impl Run {
             last_install_heard: None,
             flying: vec![],
             told_nothing: vec![],
+            reach: None,
             asked_as: BTreeMap::new(),
             pagers_after_the_first_pass: vec![],
             first_pass_over: false,
@@ -1887,10 +1891,20 @@ impl Run {
         answer: Option<&temper_api::ApiAnswer>,
     ) -> Result<Asked, Failure> {
         let told = answer.is_some_and(|answer| !front::unavailable(answer));
-        if !told && Asks::of(&request.body) == Asks::UnderItsKey {
+        let keyed = Asks::of(&request.body) == Asks::UnderItsKey;
+        if !told && keyed {
             self.told_nothing.push((to, request.clone()));
         }
         let its_own = |heard: &Heard| heard.front_request == Some(caller) && heard.actor == request.actor;
+        if let Some(reach) = self.reach.as_mut().filter(|_| keyed) {
+            reach.writes = reach.writes.saturating_add(1);
+            reach.reached = reach
+                .reached
+                .saturating_add(u64::from(self.judge.heard.iter().any(its_own)));
+            reach.committed = reach
+                .committed
+                .saturating_add(u64::from(answer.is_some_and(|answer| told && front::done(answer))));
+        }
         if let Some(answer) = answer.filter(|_| told) {
             let last = self.judge.heard.iter().rev().find(|heard| its_own(heard));
             let outcome = last.and_then(|heard| {
@@ -2168,6 +2182,9 @@ impl Run {
     pub fn storm(&mut self) -> Result<(), Failure> {
         self.set_up_before_the_faults()?;
         self.sim.begin_faults().map_err(|why| self.failed(why))?;
+        if self.storm.recovers {
+            self.reach = Some(Reach::default());
+        }
         self.across.begin();
         for _ in 0..self.swarm.steps {
             self.a_step()?;
@@ -2181,7 +2198,13 @@ impl Run {
         );
         // What is still in flight goes on to its end, under the faults, before anything looks at the run as the storm
         // left it.
-        self.drain()
+        self.drain()?;
+        // How far a storm that recovers reached under its faults: one line on stderr, which `temper-v2 dst` reads past as
+        // a note, and which the trace holds nothing of (the reach floors read it).
+        if let Some(reach) = self.reach.take() {
+            eprintln!("note: seed {} reach: {}", self.swarm.seed, reach.said());
+        }
+        Ok(())
     }
 
     /// The storm's setup, before any fault (decision 207): its own mix of steps until the whole install path has gone
@@ -2349,15 +2372,21 @@ impl Run {
     /// none, is asked as another action instead; another action is a stop for a bump, and a bump by one for a start or a
     /// stop. A move of another app is asked again the same. With no move finished, a step of the seed's own schedule.
     fn a_key_again(&mut self) -> Result<(), Failure> {
-        let earlier: Vec<(Request, MoveRequest)> = self
+        // Each storm move the client finished under its key, and whether it heard it committed. A key the client heard
+        // commit is asked again whenever there is one, so another body meets the commit under its key, where S-COMMIT-03's
+        // typed conflict is: a key with no commit behind it says nothing of a repeat.
+        let earlier: Vec<(Request, MoveRequest, bool)> = self
             .judge
             .heard
             .iter()
             .filter(|heard| heard.is == Asks::UnderItsKey)
-            .filter_map(|heard| Some((heard.request(), move_of(&heard.body)?)))
-            .filter(|(_, asked)| asked.key.starts_with("storm-"))
+            .filter_map(|heard| Some((heard.request(), move_of(&heard.body)?, receipt_heard(heard))))
+            .filter(|(_, asked, _)| asked.key.starts_with("storm-"))
             .collect();
-        let Some((same, asked)) = earlier.get(self.again_draw.choose(earlier.len().max(1))).cloned() else {
+        let committed: Vec<(Request, MoveRequest, bool)> =
+            earlier.iter().filter(|(_, _, committed)| *committed).cloned().collect();
+        let earlier = if committed.is_empty() { earlier } else { committed };
+        let Some((same, asked, on_a_commit)) = earlier.get(self.again_draw.choose(earlier.len().max(1))).cloned() else {
             return self.steps(1);
         };
         let how = self.again_draw.choose(3);
@@ -2394,9 +2423,19 @@ impl Run {
                     asked.principal,
                     &asked.key,
                 );
+                // What it asked again: the same action with other input, or another action.
+                let variant = if action == asked.action.as_str() { 1 } else { 2 };
+                if let Some(reach) = self.reach.as_mut() {
+                    reach.again(variant, on_a_commit);
+                }
                 made.map_err(|why| self.failed(format!("another body under {}'s key: {why}", asked.key)))?
             }
-            _ => same,
+            _ => {
+                if let Some(reach) = self.reach.as_mut() {
+                    reach.again(0, on_a_commit);
+                }
+                same
+            }
         };
         let nodes = self.sim.world().nodes().iter().map(NodeView::id).collect::<Vec<_>>();
         let to = nodes
@@ -2996,6 +3035,49 @@ impl Run {
 
 /// The caller's move an ask carries, in whichever of the kernel's forms the shell asked it: as it came, under a
 /// condition, with the claims it was granted, or of its record's set. The quiet phase asks again by the caller's move.
+/// How far a storm that recovers reached under its faults (`Storm::recovers`), for the reach floors (decision 208): its
+/// keyed moves at the nodes' fronts, how many of them its shell asked of their record's actor, and how many were told
+/// committed; and its key-again steps by what they asked again (the same request, the same action with other input, or
+/// another action), each drawn and drawn on a key the client had heard commit.
+#[derive(Clone, Copy, Debug, Default)]
+struct Reach {
+    writes: u64,
+    reached: u64,
+    committed: u64,
+    again: [(u64, u64); 3],
+}
+
+impl Reach {
+    /// One key-again step, by what it asked again (`how`: 0 the same request, 1 other input, 2 another action), and
+    /// whether the key it asked under had a commit the client heard.
+    fn again(&mut self, how: usize, on_a_commit: bool) {
+        if let Some((drawn, committed)) = self.again.get_mut(how) {
+            *drawn = drawn.saturating_add(1);
+            *committed = committed.saturating_add(u64::from(on_a_commit));
+        }
+    }
+
+    fn said(&self) -> String {
+        let [same, input, action] = self.again;
+        format!(
+            "storm writes {}, reached their record {}, committed under faults {}; key again: the same request {} ({} on a \
+             committed key), other input {} ({}), another action {} ({})",
+            self.writes, self.reached, self.committed, same.0, same.1, input.0, input.1, action.0, action.1
+        )
+    }
+}
+
+/// Whether the client heard this ask told a receipt: committed, the first time or as a repeat.
+fn receipt_heard(heard: &Heard) -> bool {
+    let Some(Event::Answered { reply, .. }) = heard.ended.as_ref() else {
+        return false;
+    };
+    matches!(
+        MoveReply::from_bytes(reply),
+        Ok(MoveReply::Applied { .. } | MoveReply::Replayed { .. })
+    )
+}
+
 pub fn move_of(body: &[u8]) -> Option<MoveRequest> {
     if let Ok(asked) = MoveRequest::from_bytes(body) {
         return Some(asked);
