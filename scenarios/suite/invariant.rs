@@ -509,6 +509,8 @@ pub struct Observed<'a> {
 /// which changes nothing of the run, so a read made once and answered again changes no later read.
 #[derive(Default)]
 struct Look<'a> {
+    /// The nodes up, as the world views them (`World::nodes`), which every ask of a node in a look reads.
+    views: OnceCell<Vec<temper_sim::NodeView<'a>>>,
     nodes: OnceCell<Vec<u64>>,
     held: RefCell<BTreeMap<u64, Vec<String>>>,
     holding: RefCell<BTreeMap<u64, Vec<String>>>,
@@ -615,8 +617,18 @@ impl<'a> Observed<'a> {
     pub fn nodes(&self) -> Vec<u64> {
         self.look
             .nodes
-            .get_or_init(|| self.world.nodes().iter().map(temper_sim::NodeView::id).collect())
+            .get_or_init(|| self.views().iter().map(temper_sim::NodeView::id).collect())
             .clone()
+    }
+
+    /// The world's view of each node up now (`World::nodes`), made once a look ([`Look`]).
+    fn views(&self) -> &[temper_sim::NodeView<'a>] {
+        self.look.views.get_or_init(|| self.world.nodes())
+    }
+
+    /// The world's view of this node, while it is up.
+    fn view(&self, node: u64) -> Option<&temper_sim::NodeView<'a>> {
+        self.views().iter().find(|view| view.id() == node)
     }
 
     /// Each actor a client has asked of, by its runtime name: its tenant's and app's scope, then the name its app's door
@@ -631,11 +643,7 @@ impl<'a> Observed<'a> {
     #[must_use]
     pub fn held(&self, node: u64) -> Vec<String> {
         once(&self.look.held, node, || {
-            let nodes = self.world.nodes();
-            nodes
-                .iter()
-                .find(|view| view.id() == node)
-                .map_or_else(Vec::new, temper_sim::NodeView::actors)
+            self.view(node).map_or_else(Vec::new, temper_sim::NodeView::actors)
         })
     }
 
@@ -684,10 +692,7 @@ impl<'a> Observed<'a> {
     #[must_use]
     pub fn holding(&self, node: u64) -> Vec<String> {
         once(&self.look.holding, node, || {
-            let nodes = self.world.nodes();
-            nodes
-                .iter()
-                .find(|view| view.id() == node)
+            self.view(node)
                 .map_or_else(Vec::new, |view| holding_on(self.world, view))
         })
     }
@@ -695,8 +700,7 @@ impl<'a> Observed<'a> {
     /// Each actor this node serves at the epoch the bucket's owner record names (`holding`), with that epoch.
     #[must_use]
     pub fn serving(&self, node: u64) -> Vec<(String, u64)> {
-        let nodes = self.world.nodes();
-        let Some(view) = nodes.iter().find(|view| view.id() == node) else {
+        let Some(view) = self.view(node) else {
             return vec![];
         };
         let owns = |actor: &str, epoch: u64| self.world.owner_epoch(actor) == Some(epoch);
@@ -713,11 +717,7 @@ impl<'a> Observed<'a> {
     /// This node's life now, by how many processes it has had (`NodeView::boots`), or `None` while it is down.
     #[must_use]
     pub fn life(&self, node: u64) -> Option<u64> {
-        let nodes = self.world.nodes();
-        nodes
-            .iter()
-            .find(|view| view.id() == node)
-            .map(temper_sim::NodeView::boots)
+        self.view(node).map(temper_sim::NodeView::boots)
     }
 
     /// The change files the bucket holds for this actor.
@@ -757,8 +757,7 @@ impl<'a> Observed<'a> {
             return read.clone();
         }
         drop(kept);
-        let nodes = self.world.nodes();
-        let read = match nodes.iter().find(|view| view.id() == node) {
+        let read = match self.view(node) {
             Some(view) => view.rows_or_failure(actor, LOG_PREFIX).map(|rows| rows.map(Rc::new)),
             None => Ok(None),
         };
