@@ -1337,6 +1337,10 @@ pub struct DoorAnswered {
     pub transition: usize,
 }
 
+/// What came of a node's ask of a control actor's grants, for that life's next turn: the node, the ask, the reply if one
+/// came, and when on the node's monotonic clock and at which transition the ask was sent.
+type GrantReply = (u64, GrantsAsk, Option<Vec<u8>>, (u64, usize));
+
 /// One answer of an app's control actor to a node's ask of its grants, as that node's following heard it
 /// (`NodeGrants::heard`): which life of which node, when on that node's monotonic clock and at which transition, when
 /// and at which transition its ask was sent, of which control actor by its runtime name, and the reply, if one came. An
@@ -1909,7 +1913,7 @@ pub struct Sim<M: MakesMachine> {
     /// and at which transition it was sent.
     grant_calls: BTreeMap<u64, (u64, u64, GrantsAsk, (u64, usize))>,
     /// What came of those asks, for that life's next turn, each with when it was sent.
-    grant_replies: Vec<(u64, GrantsAsk, Option<Vec<u8>>, (u64, usize))>,
+    grant_replies: Vec<GrantReply>,
     /// Each answer of those asks a node's following heard, in the order heard, for an observer (`World::grants_heard`).
     grants_heard: Vec<GrantsHeard>,
     /// Each request a node's door answered itself, with no run of its actor, for an observer (`World::doors_answered`).
