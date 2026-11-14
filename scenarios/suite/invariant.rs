@@ -94,9 +94,11 @@ pub struct Seen<'a> {
     pub commits: &'a [Committed],
     /// Each restore of the transition that made a holder's database ready, in the order they came.
     pub restored: &'a [Restored],
-    /// Each node's log of an actor that an event of this transition changed or may have: one a run's transaction was
-    /// about to commit to (`Event::Committing`, after whose step its node's database holds the commit, as a look after
-    /// every step saw it), rolled back (`Event::RolledBack`), committed (`Event::Committed`), or restored.
+    /// Each node's log of an actor that this transition changed or may have: one whose database's commit number moved
+    /// since the last look, or that its node newly has a place for (`NodeView::commit_now`: whatever moved it, a run of
+    /// the kernel's own as much as a caller's), and one a run's transaction was about to commit to (`Event::Committing`,
+    /// after whose step its node's database holds the commit, as a look after every step saw it), rolled back
+    /// (`Event::RolledBack`), committed (`Event::Committed`), or restored.
     pub changed: &'a BTreeSet<(u64, String)>,
     /// How many of the asks the one client finished (`Sees::heard`), of the tries at the nodes' fronts (`Sees::tried`)
     /// and of the ends the shells took (`Sees::taken`) the last look had: those past them are new.

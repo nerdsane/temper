@@ -378,6 +378,10 @@ pub struct Judge {
     restored: Vec<invariant::Restored>,
     /// Each node's log of an actor an event since the last look changed or may have (`Seen::changed`).
     changed: BTreeSet<(u64, String)>,
+    /// The commit each node's database of each actor it has a place for stood at, as its writer counts them, at the last
+    /// look: a log whose number moved since is changed, whatever moved it (a run of the kernel's own as much as a
+    /// caller's), and is read again (`Seen::changed`).
+    commits_at: BTreeMap<(u64, String), u64>,
     /// How many of `heard`, `tried` and `taken` the last look had.
     looked: (usize, usize, usize),
 }
@@ -566,7 +570,22 @@ impl Scenario for Judge {
         .decoding(&self.decoded);
         let commits = std::mem::take(&mut self.committed);
         let restored = std::mem::take(&mut self.restored);
-        let changed = std::mem::take(&mut self.changed);
+        let mut changed = std::mem::take(&mut self.changed);
+        // Each log whose database's commit number moved since the last look, or that a node newly has a place for.
+        let mut now = BTreeMap::new();
+        for view in world.nodes() {
+            for actor in view.actors() {
+                if let Some(at) = view.commit_now(&actor) {
+                    now.insert((view.id(), actor), at);
+                }
+            }
+        }
+        for (log, at) in &now {
+            if self.commits_at.get(log) != Some(at) {
+                changed.insert(log.clone());
+            }
+        }
+        self.commits_at = now;
         let (heard_before, tried_before, taken_before) = self.looked;
         let new = invariant::Seen {
             commits: &commits,
@@ -1015,6 +1034,7 @@ impl Run {
             committed: vec![],
             restored: vec![],
             changed: BTreeSet::new(),
+            commits_at: BTreeMap::new(),
             looked: (0, 0, 0),
         };
         let started = if faults_held {
