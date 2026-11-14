@@ -24,14 +24,16 @@
 # whose invariant messages_in_their_senders_order (scenarios/suite/inv_timers_messages.rs) holds that a receiver's
 # log decides each message once, and a sender's messages in its log order. What the old ones held beyond that (a
 # refusal committing its key, a resend meeting the dedup index, a restored commit delivering what it holds) no suite
-# invariant names yet, and no plant of this ID is filed against this one.
+# invariant names yet, and no plant of this ID is filed against this one. No app the storm installs chains intents, so
+# the program on the production machine, through a seam, on checks/messages-between-actors/chain.qnt: a move an intent
+# ran that asks another intent of its record leaves that one to run after it.
 #
-# Exit 1 means the proof or the model failed or that invariant found a broken promise on a seed. Anything else that
-# stops this is no finding, and exits 2.
+# Exit 1 means the proof or the model failed, the program on the production machine found a broken promise, or that
+# invariant found one on a seed. Anything else that stops this is no finding, and exits 2.
 # covers = ["S-WORK-05"]
 # route = "proven"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["models/kernel/verus/on-host", "models/kernel/stateright/on-host/messages-held", "scenarios", "crate:temper-scenarios", "version:verus", "checks/admission-binary/app.qnt"]
+# reads = ["models/kernel/verus/on-host", "models/kernel/stateright/on-host/messages-held", "scenarios", "crate:temper-scenarios", "version:verus", "checks/admission-binary/app.qnt", "checks/messages-between-actors", "checks/one-door/under_the_door.rs", "crate:temper-check", "crate:temper-kernel", "crate:temper-policy", "crate:temper-step", "crate:temper-ir", ".cargo"]
 set -uo pipefail
 
 root="$(git rev-parse --show-toplevel)"
@@ -126,6 +128,11 @@ must_fail() {
 must_fail M-2 reply-slice MSG_ORDER=Unordered
 must_fail M-3 reply-s1 MSG_REFUSAL=AppliedIdsOnly
 must_fail M-2 reply-slice MSG_SEND=AtMostOnce
+
+cd "$root" || exit 2
+CARGO_BUILD_BUILD_DIR="$model_build" CARGO_TARGET_DIR="$model_target" cargo build -q --locked -p temper-check -p temper-kernel -p temper-policy -p temper-step -p temper-ir || exit 2
+rustc --edition 2024 --cap-lints allow -o "$work/chain" -L "dependency=$model_build/debug/deps" $(for one in check ir kernel policy step; do printf -- '--extern temper_%s=%s ' "$one" "$model_target/debug/libtemper_$one.rlib"; done) checks/messages-between-actors/chain.rs || exit 2
+"$work/chain" || { code=$?; [ "$code" -eq 1 ] && exit 1; exit 2; }
 
 # Only the invariant's own word counts: a seed whose failure names it is a broken promise. A seed that failed any
 # other way, another of the storm's invariants breaking first included, was not judged to its end by it, so this
