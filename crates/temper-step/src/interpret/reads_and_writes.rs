@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Effect, FollowOn, Target};
-use temper_ir::kinds::expr::Expr;
+use temper_ir::kinds::expr::{BinaryOp, Expr, UnaryOp};
 use temper_ir::values::Name;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -68,6 +68,22 @@ impl Reads {
 
 pub fn is_literal(expr: &Expr) -> bool {
     matches!(expr, Expr::Literal(_))
+}
+
+/// A lookup by key, `table.get(key)`'s operator.
+pub const fn is_lookup(op: BinaryOp) -> bool {
+    matches!(op, BinaryOp::Get)
+}
+
+/// The parent of an id, `parent_of(v.id)`'s operator.
+pub const fn is_parent_of(op: UnaryOp) -> bool {
+    matches!(op, UnaryOp::ParentOf)
+}
+
+/// The id of the move's own record's parent, which only the kernel reads: the key of a lookup of the parent's table, or
+/// an intent's target, in a move of a child type (S-IR-04, decision 204 (c)).
+pub fn is_the_parent_id(expr: &Expr) -> bool {
+    matches!(expr, Expr::Unary(op, of) if is_parent_of(*op) && matches!(of.as_ref(), Expr::OwnId))
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
