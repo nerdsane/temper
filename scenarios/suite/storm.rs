@@ -482,13 +482,7 @@ impl Scenario for Judge {
             watch.heard(event, world.transition());
         }
         // A commit, kept with the life of its node it came in, for the next look's invariants to hear once.
-        if let Event::Committed {
-            node,
-            actor,
-            rows,
-            made,
-        } = event
-        {
+        if let Event::Committed { node, actor, made } = event {
             let nodes = world.nodes();
             let Some(life) = nodes.iter().find(|view| view.id() == *node).map(NodeView::boots) else {
                 return Err(format!(
@@ -500,7 +494,6 @@ impl Scenario for Judge {
                 node: *node,
                 life,
                 actor: actor.clone(),
-                rows: rows.clone(),
                 made: made.clone(),
             });
             return Ok(());

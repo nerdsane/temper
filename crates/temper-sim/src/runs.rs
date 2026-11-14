@@ -38,14 +38,10 @@ pub struct Runs {
     open: BTreeMap<(u64, u64), Open>,
     /// By actor, name and generation.
     left_by_failed_runs: BTreeSet<(String, String, u64)>,
-    /// Each commit on its way, by node and work: its actor, and what its `Committing` read that it will leave and
-    /// write, until its report says whether it committed.
-    on_its_way: BTreeMap<(u64, u64), OnItsWay>,
+    /// Each commit on its way, by node and work: its actor, and the keys its `Committing` read that it writes, until its
+    /// report says whether it committed.
+    on_its_way: BTreeMap<(u64, u64), (String, Vec<Vec<u8>>)>,
 }
-
-/// A commit on its way, as its `Committing` read it: its actor, every row it will leave if they could be read, and the
-/// keys of those it writes.
-type OnItsWay = (String, Option<Vec<Row>>, Vec<Vec<u8>>);
 
 fn timers_now<A: SimActor>(cluster: &Cluster<A>, node: u64, actor: &str) -> Option<BTreeSet<(String, u64)>> {
     let rows = cluster.timers_now(node, actor)?;
@@ -161,24 +157,19 @@ impl Runs {
         let event = Event::Committing {
             node,
             made: made.clone(),
-            rows: rows.clone(),
+            rows,
             request: open.and_then(|open| open.request.clone()),
             sends: open.map_or_else(Vec::new, |open| open.sends.clone()),
             actor: actor.clone(),
         };
-        self.on_its_way.insert((node, work), (actor, rows, made));
+        self.on_its_way.insert((node, work), (actor, made));
         Some(event)
     }
     /// A commit its report says committed, as its `Committing` read it (decision 208: an observer hears each commit once,
     /// as it commits, as temperd's audit hears each store operation once, as it is applied). It reads nothing more.
     fn committed(&mut self, node: u64, work: u64) -> Option<Event> {
-        let (actor, rows, made) = self.on_its_way.remove(&(node, work))?;
-        Some(Event::Committed {
-            node,
-            actor,
-            rows,
-            made,
-        })
+        let (actor, made) = self.on_its_way.remove(&(node, work))?;
+        Some(Event::Committed { node, actor, made })
     }
     fn rolled_back<A: SimActor>(&mut self, node: u64, work: u64, cluster: &Cluster<A>) -> Option<Event> {
         let open = self.open.remove(&(node, work))?;
