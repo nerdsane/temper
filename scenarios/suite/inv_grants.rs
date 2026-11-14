@@ -782,12 +782,24 @@ fn window_states(
         // What it had adopted while a whole answer held the window open: the newest it had heard by the later of the
         // run's start and that answer's hearing, and the newest by each answer it heard from then to the earlier of the
         // run's end and the window's end after that answer's ask. None it adopted before or after counts.
-        let newest_by = |t: u64| answers.iter().filter(|(one, _)| one.mono_ms <= t).map(|(_, at)| *at).max();
+        let newest_by = |t: u64| {
+            answers
+                .iter()
+                .filter(|(one, _)| one.mono_ms <= t)
+                .map(|(_, at)| *at)
+                .max()
+        };
         for (one, _) in &whole {
             let from = run.mono_ms.max(one.mono_ms);
             let until = end_mono.min(one.asked.0.saturating_add(WINDOW_MS));
-            let later = answers.iter().filter(|(heard, _)| heard.mono_ms > from && heard.mono_ms <= until);
-            states.extend(newest_by(from).into_iter().chain(later.filter_map(|(heard, _)| newest_by(heard.mono_ms))));
+            let later = answers
+                .iter()
+                .filter(|(heard, _)| heard.mono_ms > from && heard.mono_ms <= until);
+            states.extend(
+                newest_by(from)
+                    .into_iter()
+                    .chain(later.filter_map(|(heard, _)| newest_by(heard.mono_ms))),
+            );
         }
     }
     if states.is_empty() {
