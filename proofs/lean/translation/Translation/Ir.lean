@@ -105,7 +105,7 @@ exist in one of the action's source statuses (S-IR-02's two templates).
 
 `initial` is the row a first move starts from: what its record type declares a record starts with
 (`Field.initial` in `temper-ir`). A field that declares nothing still has a value here, since a row
-gives every field one. No real app can depend on that value: the loader refuses a first move that
+gives every field one. No app can depend on that value: the loader refuses a first move that
 leaves such a field unset, and refuses one that reads the record it is making. -/
 inductive Start where
   | firstMove (initial : Row)
@@ -149,7 +149,7 @@ inductive FollowOnKind (Wait To Request : Type) where
 
 /-- A follow-on an action declares. `input` is what its move gets, fixed by the commit that arms it. A
 timer's `wait` also reads `.record`, there meaning the record after the move. A call's move gets its answer, so
-a real call has no `input`: what it sends is its `request`. -/
+a call has no `input` of its own: what it sends is its `request`. -/
 structure FollowOn where
   name : String
   kind : FollowOnKind (Expr MoveSlot .int) (Expr MoveSlot .recordId) RequestExpr
