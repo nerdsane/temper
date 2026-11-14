@@ -26,8 +26,11 @@
 //!   one's end was heard, and its action or caller is not the refused write's, or the client heard the other write told
 //!   a receipt at the commit's position. Two applied commits under one key never pass so (a key commits at most once,
 //!   S-COMMIT-03, and one may be the refused write's own), and neither does a commit the bucket can't tell apart from
-//!   the refused write's own: a conflict whose own write committed is broken as any refused write that committed is
-//!   (plants/S-COMMIT-02/a-key-conflict-that-commits-anyway.patch). Such a conflict, held, counts among the refusals.
+//!   the refused write's own: a conflict whose own write committed is broken as any refused write that committed is.
+//!   plants/S-COMMIT-02/a-key-conflict-that-commits-anyway.patch puts that case in production, and
+//!   `a_repeat_gets_its_first_receipt` meets it first, at the look where the key's second commit shows (commits storm
+//!   seeds 42 and 45 at fb033ce3f; at seed 2 the quiet phase's repeat of the conflict is answered its receipt). Such a
+//!   conflict, held, counts among the refusals.
 //! - **A read reflects only what is confirmed (S-LOG-02).** A read's or a page's answer that reflects a position
 //!   reflects one the rebuilt log holds. The storm's read step (`Run::a_read`) asks reads through the nodes' fronts;
 //!   this counts what it judges, and the run's end says the counts. A platform log's read is held by its own reply's
