@@ -477,10 +477,9 @@ impl MoveMachine {
                 break;
             }
         }
-        let left = log.pending.len() > 1 || log.effects.waits() || log.calls.first().is_some();
         if let Some(one) = past_its_bound {
             self.end_message(log, &one, MessageEnded::Unknown, txn)?;
-            return set_wake(left.then_some(now_ms), txn);
+            return self.wake_for_what_is_left(now_ms, txn);
         }
         let me = named(&log)?;
         let intent = {
@@ -501,10 +500,16 @@ impl MoveMachine {
             return set_wake(Some(log.next_wake_ms(now_ms)?), txn);
         };
         self.run_intent(log, &intent, txn)?;
-        // The intent's own commit may ask more work, a later intent of its own among it, which set a wake-up for it: one
-        // left with nothing else pending would otherwise take that wake-up back (DST findings 225).
+        self.wake_for_what_is_left(now_ms, txn)
+    }
+
+    /// The wake-up after a run that ended one intent or message: at this time while anything is left, read from the log as
+    /// the run's own commit left it. That commit may ask more work, an intent, a message, an outside call or a module call,
+    /// and set a wake-up for it, which a wake-up worked out before the run would take back (DST findings 225).
+    fn wake_for_what_is_left(&self, now_ms: u64, txn: &mut impl Txn) -> Result<(), MachineError> {
         let after = LogSoFar::read(self.table.app(), txn)?;
-        set_wake((left || after.has_work_pending()).then_some(now_ms), txn)
+        let left = after.has_work_pending() || after.effects.waits() || after.calls.first().is_some();
+        set_wake(left.then_some(now_ms), txn)
     }
 
     /// The host has spent the wake-up's retries on a run that failed. No intent or message is ended by that, so with any
