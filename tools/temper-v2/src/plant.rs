@@ -2009,23 +2009,34 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
     for stray in &strays {
         println!("plant: {stray} would never run: a plant is plants/<ID>/<name>.patch, in plain words");
     }
-    let secs = last_secs(&state);
     let chosen = match share {
         Some((at, of)) => {
-            let checks = share_of(&chosen, &secs, at, of);
+            // The split reads every record but this commit's own, which a share's run adds to as it ends.
+            let (checks, split) = share_of(&chosen, &last_secs(&state, Some(head.as_str())), at, of);
             let named: Vec<&str> = checks
                 .iter()
                 .map(|check| if check.is_empty() { "-" } else { check })
                 .collect();
             println!(
-                "plant: share {at} of {of} takes {} checks: {}",
+                "plant: share {at} of {of}, of {} checks weighing {} s by the records, takes {} of them: {}",
+                split.0,
+                split.1,
                 named.len(),
                 named.join(" ")
             );
-            chosen
-                .into_iter()
+            let taken: Vec<&Plant> = chosen
+                .iter()
+                .copied()
                 .filter(|plant| checks.contains(plant.check.as_str()))
-                .collect()
+                .collect();
+            if taken.is_empty() && !chosen.is_empty() {
+                println!(
+                    "plant: share {at} of {of} takes none of the {} plants of {target}",
+                    chosen.len()
+                );
+                return Ok(strays.is_empty());
+            }
+            taken
         }
         None => chosen,
     };
@@ -2073,6 +2084,7 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
         .collect();
     // The longest first, by each plant's seconds in the newest record of it here, and one with none before all of
     // those; the clean runs before any plant, each ordered by the seconds of the plants that wait on it.
+    let secs = last_secs(&state, None);
     let took = |plant: &Plant| {
         secs.get(&format!("{}/{}", plant.id, plant.name))
             .copied()
@@ -2264,7 +2276,12 @@ fn share_arg(rest: &[String]) -> Result<Option<(usize, usize)>> {
 /// commit, and the same records once the background checks give each machine the records of the machine that keeps
 /// them, so the shares together take each check once. Which share takes a check changes how its plants are judged in
 /// nothing: it is the split of one run's work over machines, as the benches split a run's on one machine.
-fn share_of<'a>(chosen: &[&'a Plant], secs: &HashMap<String, u64>, at: usize, of: usize) -> BTreeSet<&'a str> {
+fn share_of<'a>(
+    chosen: &[&'a Plant],
+    secs: &HashMap<String, u64>,
+    at: usize,
+    of: usize,
+) -> (BTreeSet<&'a str>, (usize, u64)) {
     let recorded = |plant: &Plant| secs.get(&format!("{}/{}", plant.id, plant.name)).copied();
     let mut known: Vec<u64> = chosen.iter().filter_map(|plant| recorded(plant)).collect();
     known.sort_unstable();
@@ -2286,22 +2303,32 @@ fn share_of<'a>(chosen: &[&'a Plant], secs: &HashMap<String, u64>, at: usize, of
     }
     let mut checks: Vec<(&str, u64)> = by_check.into_iter().collect();
     checks.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
-    let mut loads = vec![0u64; of];
+    let split = (
+        checks.len(),
+        checks.iter().fold(0u64, |all, (_, sum)| all.saturating_add(*sum)),
+    );
+    // A share past the number of checks takes none, as it would among `of` shares: each check goes to a share that
+    // holds none while one does.
+    let mut loads = vec![0u64; of.min(checks.len())];
     let mut taken = BTreeSet::new();
     for (check, sum) in checks {
-        let least = (0..of).min_by_key(|share| (loads[*share], *share)).unwrap_or(0);
+        let least = (0..loads.len())
+            .min_by_key(|share| (loads[*share], *share))
+            .unwrap_or(0);
         loads[least] = loads[least].saturating_add(sum);
         if least + 1 == at {
             taken.insert(check);
         }
     }
-    taken
+    (taken, split)
 }
 
-/// Each plant's seconds as the newest record of it here gives them (`record`), by its ID and name. Only the order the
-/// work starts in, and which share of a split run takes each check (`share_of`), read them, never a verdict.
-fn last_secs(state: &Path) -> HashMap<String, u64> {
+/// Each plant's seconds as the newest record of it here gives them (`record`), by its ID and name, but for the record of
+/// the commit `leave_out` names. Only the order the work starts in, and which share of a split run takes each check
+/// (`share_of`), read them, never a verdict.
+fn last_secs(state: &Path, leave_out: Option<&str>) -> HashMap<String, u64> {
     let entries = fs::read_dir(state.join("plants")).into_iter().flatten().flatten();
+    let entries = entries.filter(|entry| leave_out.is_none_or(|commit| entry.file_name() != commit));
     let mut records: Vec<(SystemTime, PathBuf)> = entries
         .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
         .collect();
