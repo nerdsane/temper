@@ -913,13 +913,9 @@ def suite_rules(tree, counts):
             # nothing else (no re-export, no value passed on, no other call).
             if kind == "id" and t in stems - {"quiet"} and path == SUITE_ENTRY and (i == 0 or toks[i - 1][1] != "."):
                 declared = i > 0 and toks[i - 1][1] == "mod" and toks[i + 1][1] == ";"
-                # The registry's own entry only: `Entry { name: "..", run: mbt::run, }`, its function `run`; for the
-                # cut-off schedules (decision 207, above), each of their entries, one of their own functions.
-                runs = {"run"} if f"{SUITE}/{t}.rs" != SUITE_CUT_OFF else {
-                    name for name, _, _, _, _ in functions_of(tokens_of(tree.read(SUITE_CUT_OFF)))
-                }
+                # The registry's own entry only: `Entry { name: "..", run: mbt::run, }`, its function `run`.
                 registered = (i > 1 and toks[i - 1][1] == ":" and toks[i - 2][1] == "run" and toks[i + 1][1] == "::"
-                              and i + 3 < len(toks) and toks[i + 2][1] in runs and toks[i + 3][1] in (",", "}")
+                              and i + 3 < len(toks) and toks[i + 2][1] == "run" and toks[i + 3][1] in (",", "}")
                               and any(toks[k][1] == "Entry" and toks[k + 1][1] == "{" for k in range(max(0, i - 12), i - 2)))
                 if not (declared or registered):
                     broken.append(f"{path} names {t} other than as `mod {t};` or a registry's `run: {t}::f,`, at token {i}")
