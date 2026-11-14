@@ -21,22 +21,26 @@
 //! A fire and a give-up each name the arming they spend, by the position of the commit that armed it (`caused_by`) and
 //! the timer (`fired`), and a `GiveUp` commit names it in its cause as well, so two commits of one log that name one
 //! arming are two ends of it. A message is decided in its receiver under the key its sender's commit stored for it at
-//! its step (`follow_on_keys`), so its receiver is found by that key and never by a name worked out here, and the
-//! positions one log of a receiver decided a sender's messages at follow that sender's log order. A sender sends a
-//! receiver its next message only once the earlier one's outcome is in its log (S-WORK-05), so of its messages to one
-//! receiver, whose follow-ons name it by one value (a message, a make, or a key's give-up), one whose outcome its log
-//! journals has every earlier one's outcome journaled before it. A message not yet decided or ended is not judged:
-//! delivery is at least once and takes its time. Between steps each keeps only the logs it could not read (`Unread`).
+//! its step (`follow_on_keys`; a give-up's in its `GivesUp` claim fact), so its receiver is found by that key and never
+//! by a name worked out here, and the positions one log of a receiver decided a sender's messages at follow that
+//! sender's log order. A sender sends a receiver its next message only once the earlier one's outcome is in its log
+//! (S-WORK-05), so of its messages to one receiver, whose follow-ons name it by one value (a message, a make, or a
+//! key's give-up, which its commit's claim facts hold at the places after the step's follow-ons), one whose outcome
+//! its log journals has every earlier one's outcome journaled before it. A message not yet decided or ended is not
+//! judged: delivery is at least once and takes its time. Between steps each keeps only the logs it could not read
+//! (`Unread`).
 //!
 //! `each_arming_ends_once` says how many ends of an arming it judged, for the seed's report (`judged`), each commit once
 //! however many logs and looks showed it, by its actor and position.
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use super::invariant::{Broken, Invariant, Observed, Sees, Snapshot, SpecId};
 use super::unread::Unread;
 use temper_ir::kinds::principal::Cause;
 use temper_ir::values::Value;
+use temper_kernel::claims::{give_up_message, give_ups_in};
 use temper_kernel::commit::{CommitCause, CommitKey, CommitRecord, KernelCause};
 use temper_step::Planned;
 
@@ -131,17 +135,18 @@ const fn broken(invariant: &'static str, what: String) -> Broken {
     Broken { invariant, what }
 }
 
+/// One log `served` gives: the node that serves it, its actor, and its commits.
+type HeldLog = (u64, String, Rc<Vec<CommitRecord>>);
+
 /// Each node's log of each actor it holds, as that node serves it, and each one an earlier look could not read: a read
 /// that fails, whatever failed, is kept for a later look (`Unread::look`), and a row that does not decode is broken.
-fn served(seen: &dyn Sees, unread: &Unread) -> Result<Vec<(u64, String, Vec<CommitRecord>)>, String> {
+/// Every row read is decoded, through what the run's looks decoded before (`Sees::commits_of`).
+fn served(seen: &dyn Sees, unread: &Unread) -> Result<Vec<HeldLog>, String> {
     let mut logs = vec![];
     for (node, actor, rows) in unread.look(seen, |_| None)? {
-        let mut log = Vec::with_capacity(rows.len());
-        for (at, (_, row)) in rows.iter().enumerate() {
-            log.push(
-                CommitRecord::from_row(row)
-                    .map_err(|why| format!("{actor} on node {node}: row {at} does not decode: {why:?}"))?,
-            );
+        let (log, failed) = seen.commits_of(node, &actor, &rows);
+        if let Some((at, why)) = failed {
+            return Err(format!("{actor} on node {node}: row {at} does not decode: {why:?}"));
         }
         logs.push((node, actor, log));
     }
@@ -276,14 +281,19 @@ fn ended_in_order(sender: &str, log: &[CommitRecord]) -> Result<(), String> {
         }
     }
     // Each receiver, by the value its follow-ons name it by, with the outcome of the last of its messages so far.
-    let mut lanes: Vec<(&Value, Option<u64>, (u64, u64))> = vec![];
+    let mut lanes: Vec<(Value, Option<u64>, (u64, u64))> = vec![];
     for commit in log {
-        for (step, follow_on) in commit.follow_ons.iter().enumerate() {
+        // The step's own follow-ons, and then the kernel's give-ups, which its claim facts hold at the places after them
+        // (`claims::give_ups_in`), each as the message production sends (`claims::give_up_message`).
+        let planned = commit.follow_ons.iter().cloned().enumerate();
+        let planned = planned.map(|(step, one)| (u64::try_from(step).unwrap_or(u64::MAX), one));
+        let given_up = give_ups_in(commit).filter_map(|(step, fact)| Some((step, give_up_message(fact)?.0)));
+        for (step, follow_on) in planned.chain(given_up) {
             let to = match follow_on {
                 Planned::Message { to, .. } | Planned::Make { to, .. } | Planned::GiveUp { to, .. } => to,
                 _ => continue,
             };
-            let here = (commit.position, u64::try_from(step).unwrap_or(u64::MAX));
+            let here = (commit.position, step);
             let outcome = ended.get(&here).copied();
             let lane = lanes.iter_mut().find(|(of, _, _)| *of == to);
             if let Some((_, last, last_sent)) = lane {

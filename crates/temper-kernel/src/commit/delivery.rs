@@ -43,7 +43,7 @@ use super::{
     Carried, CommitCause, CommitKey, CommitRecord, KernelCause, LogSoFar, MessageEnded, MessageOutcome, MoveMachine,
     MoveReply, MoveRequest, RefusedFor, Slot, Stored, kernel_request, seam_ms, set_wake,
 };
-use crate::claims::{ClaimFact, name_to_send_to};
+use crate::claims::{ClaimFact, give_up_message, give_ups_in, name_to_send_to};
 use crate::dedup::{Settled, minted_id, outcome_key};
 use crate::log::{Reader, put_bytes, put_text, read_value, write_value};
 use crate::{MachineError, Txn};
@@ -348,8 +348,13 @@ impl LogSoFar {
         if commit.cause == CommitCause::Move(Cause::IntentDelivery) {
             self.pending.retain(|_, one| one.key != commit.key);
         }
-        for ((step, follow_on), key) in (0_u64..).zip(&commit.follow_ons).zip(&commit.follow_on_keys) {
-            if !is_work(follow_on) {
+        let steps = (0_u64..).zip(&commit.follow_ons).zip(&commit.follow_on_keys);
+        let steps = steps.map(|((step, follow_on), key)| (step, follow_on.clone(), key.clone()));
+        // The kernel's own messages, which give values up, at their places after the step's follow-ons (S-WORK-05).
+        let give_ups = give_ups_in(commit)
+            .filter_map(|(step, fact)| give_up_message(fact).map(|(follow_on, key)| (step, follow_on, key)));
+        for (step, follow_on, key) in steps.chain(give_ups) {
+            if !is_work(&follow_on) {
                 continue;
             }
             // A move writes its own record first, whatever else it writes.
@@ -364,8 +369,8 @@ impl LogSoFar {
                 Pending {
                     position: commit.position,
                     step,
-                    key: key.clone(),
-                    follow_on: as_it_goes(follow_on, key)?,
+                    follow_on: as_it_goes(&follow_on, &key)?,
+                    key,
                     record: own.id.clone(),
                     of_type: own.record.clone(),
                     at: commit.commit_time.clone(),
@@ -477,10 +482,9 @@ impl MoveMachine {
                 break;
             }
         }
-        let left = log.pending.len() > 1 || log.effects.waits() || log.calls.first().is_some();
         if let Some(one) = past_its_bound {
             self.end_message(log, &one, MessageEnded::Unknown, txn)?;
-            return set_wake(left.then_some(now_ms), txn);
+            return self.wake_for_what_is_left(now_ms, txn);
         }
         let me = named(&log)?;
         let intent = {
@@ -501,6 +505,15 @@ impl MoveMachine {
             return set_wake(Some(log.next_wake_ms(now_ms)?), txn);
         };
         self.run_intent(log, &intent, txn)?;
+        self.wake_for_what_is_left(now_ms, txn)
+    }
+
+    /// The wake-up after a run that ended one intent or message: at this time while anything is left, read from the log as
+    /// the run's own commit left it. That commit may ask more work, an intent, a message, an outside call or a module call,
+    /// and set a wake-up for it, which a wake-up worked out before the run would take back (DST findings 225).
+    fn wake_for_what_is_left(&self, now_ms: u64, txn: &mut impl Txn) -> Result<(), MachineError> {
+        let after = LogSoFar::read(self.table.app(), txn)?;
+        let left = after.has_work_pending() || after.effects.waits() || after.calls.first().is_some();
         set_wake(left.then_some(now_ms), txn)
     }
 
