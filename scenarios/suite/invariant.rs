@@ -715,7 +715,9 @@ impl<'a> Observed<'a> {
     pub fn served_rows(&self, node: u64, actor: &str) -> temper_sim::Rows {
         // As `NodeView::rows` says a failed read: what the storage's failure says, whichever way it failed.
         self.log_read(node, actor).map_err(|failed| match failed {
-            ReadFailed::Poisoned(failure) | ReadFailed::Storage(failure) => failure.to_string(),
+            ReadFailed::Poisoned(failure) | ReadFailed::Storage(failure) | ReadFailed::Damaged(failure) => {
+                failure.to_string()
+            }
         })
     }
 
