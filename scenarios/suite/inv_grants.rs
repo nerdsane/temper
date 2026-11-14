@@ -102,10 +102,16 @@
 //! there every state answers alike. A grants change not followed (`AdoptedGrants::heard` keeping a life's first
 //! answer while the later ones keep its window open) is caught on no seed there yet, since its nodes rarely hear a
 //! changed grant within one life: that plant is kept in the records, run/logs/storms/plants-7d/, until a storm reaches
-//! it. Reds from open cases of DST-FINDINGS 181 and 179 are to be expected there, true ones against SPEC's words: a move decided by its actor's holder, whose grants only requests that come in at its own door refresh; an ask
-//! with no answer, which leaves a node on its older grants for another `GRANTS_ASK_AGAIN`; on the control actor's
+//! it. Reds from open cases of DST-FINDINGS 181 and 179 are to be expected there, true ones against SPEC's words: a
+//! move decided by its actor's holder, whose grants only requests that come in at its own door refresh; an ask with no
+//! answer, which leaves a node on its older grants for another `GRANTS_ASK_AGAIN`; on the control actor's
 //! holder, an ask before a request that finds no answer (179's case 2), and a node that took the control actor over and
 //! has confirmed no commit of it in this life, which asks only on 181's 10 s (179's case 6).
+//!
+//! check = "tenants_and_sign_in_hold_through_a_storm"
+//! invariant = "grants_reach_in_time"
+//! covers = ["S-POLICY-04"] owner = "storm-tenants"
+//! route = "dst"
 //!
 //! Known gaps, beside inv_door's own (its fold of a log, `now` taken at the look): a change whose ask was never
 //! answered, committed and adopted by the deciding node, and not yet in the log its holder serves when the move is
