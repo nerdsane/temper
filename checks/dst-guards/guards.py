@@ -46,7 +46,7 @@ that names no decision saying so. Exit 1 is a finding, exit 2 that this could no
 can't see: a copy with its shape changed or under `SHORTEST_COPY`, a rule re-derived in other words, a trait
 implemented through a macro, a fault-free wait under another name or inside a helper (a helper that quiets is counted
 once, where it calls), a floor written as a literal in an assertion, and whether a decision row says what its pin
-says; the inventory in the records (run/unit-notes/dst-pathologies.md) and the reviews are what catch those.
+says; the simulator inventory in the records and the reviews are what catch those.
 """
 import hashlib
 import os
