@@ -321,6 +321,9 @@ pub enum ReadFailed {
     Poisoned(temperd_storage::failure::Failure),
     /// The storage's own failure, whose kind says whether the disk refused the read.
     Storage(temperd_storage::failure::Failure),
+    /// The database read back what its process never wrote to it, so nothing more of it is served or stored
+    /// (`temperd_storage::written`): its activation fails, and the next claim restores the actor from the bucket.
+    Damaged(temperd_storage::failure::Failure),
 }
 
 /// What a fault did to the system, recorded where it happened. A fault that changed nothing leaves
@@ -1214,7 +1217,7 @@ impl<A: SimActor> Cluster<A> {
         let Some(slot) = self.slot_to_read(node, actor)? else {
             return Ok(None);
         };
-        Ok(Some(slot.call(true, |txn| txn.list(prefix))?))
+        Ok(Some(slot.observe(|txn| txn.list(prefix))?))
     }
     /// As [`Self::committed_rows`], with how the read failed as the storage has it: a lock a handler's panic poisoned,
     /// which fails every call on this database until a rollback, or else the storage's own failure, whose kind says
@@ -1238,9 +1241,32 @@ impl<A: SimActor> Cluster<A> {
         if let Err(failure) = slot.writer() {
             return Err(ReadFailed::Poisoned(failure));
         }
-        slot.call(true, |txn| txn.list(prefix))
-            .map(Some)
-            .map_err(ReadFailed::Storage)
+        // A read that met what the node's process never wrote, on a disk this run's record says a fault changed, is
+        // `Damaged`. On any other disk such a read is the program's own doing, and the rows are what the files hold, as
+        // main read them, for the judges to judge.
+        let (read, seen) = slot.observe_seen(|txn| txn.list(prefix));
+        match read {
+            Ok(rows) => Ok(Some(rows)),
+            Err(failure) if seen && self.disk_changed(node) => Err(ReadFailed::Damaged(failure)),
+            Err(_) if seen => slot
+                .observe_unheld(|txn| txn.list(prefix))
+                .map(Some)
+                .map_err(ReadFailed::Storage),
+            Err(failure) => Err(ReadFailed::Storage(failure)),
+        }
+    }
+    /// A fault has changed this node's disk where it lay since the disk was last lost, by the records of what landed.
+    #[must_use]
+    pub fn disk_changed(&self, node: u64) -> bool {
+        let mut changed = false;
+        for record in self.landed.iter().filter(|record| record.node == node) {
+            match record.harm {
+                Harm::DiskCorrupted => changed = true,
+                Harm::LostWithDisk => changed = false,
+                _ => {}
+            }
+        }
+        changed
     }
     /// As [`Self::committed_rows_or_failure`], read as an observer of the node reads it (v2's own patch, decision 217):
     /// from the node's disk, outside every connection the node has, so that no read is counted against the disk, no
@@ -1312,13 +1338,24 @@ impl<A: SimActor> Cluster<A> {
             }
             seen.changes = Some(changes);
         }
-        Ok(Some(
-            seen.rows
-                .iter()
-                .filter(|(key, _)| key.starts_with(prefix))
-                .cloned()
-                .collect(),
-        ))
+        let rows: Vec<Row> = seen
+            .rows
+            .iter()
+            .filter(|(key, _)| key.starts_with(prefix))
+            .cloned()
+            .collect();
+        drop(observed);
+        // Held to what the node's process committed (DST-FINDINGS 6), from its record in memory, which reads no disk
+        // and no page cache: rows it never wrote, on a disk this run's record says a fault changed, are `Damaged`; on
+        // any other disk they are the program's own doing, and the rows are given as read, as main gave them.
+        let held = slot
+            .writer()
+            .map_err(ReadFailed::Poisoned)?
+            .holds_committed(prefix, &rows);
+        match held {
+            Err(failure) if self.disk_changed(node) => Err(ReadFailed::Damaged(failure)),
+            _ => Ok(Some(rows)),
+        }
     }
     /// As [`Self::committed_rows`], read as an observer reads it ([`Self::observed_rows_or_failure`]).
     pub fn observed_rows(
@@ -1329,9 +1366,11 @@ impl<A: SimActor> Cluster<A> {
     ) -> Result<Option<Vec<Row>>, String> {
         match self.observed_rows_or_failure(node, actor, prefix) {
             Ok(rows) => Ok(rows),
-            Err(ReadFailed::Poisoned(failure) | ReadFailed::Storage(failure)) => {
-                Err(failure.to_string())
-            }
+            Err(
+                ReadFailed::Poisoned(failure)
+                | ReadFailed::Storage(failure)
+                | ReadFailed::Damaged(failure),
+            ) => Err(failure.to_string()),
         }
     }
     /// The database of this actor on this node, if it is here and no handler has it open.
@@ -1357,7 +1396,7 @@ impl<A: SimActor> Cluster<A> {
         if !h.local.has(actor) || h.local.in_handler(actor) {
             return Ok(None);
         }
-        let rows = h.local.slot(actor)?.call(true, |txn| txn.timers())?;
+        let rows = h.local.slot(actor)?.observe(|txn| txn.timers())?;
         Ok(Some(rows.into_iter().map(|row| row.name).collect()))
     }
     /// This, run under this node's own clock, as what runs on that node reads time. A node that never booted has no clock,
@@ -2688,7 +2727,7 @@ impl<A: SimActor> Cluster<A> {
         let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
         let local = h.local.inspect(actor, replay::read_state)?;
         if self.router_log.is_some() {
-            let rows = h.local.slot(actor)?.call(true, |txn| txn.list(b""))?;
+            let rows = h.local.slot(actor)?.observe(|txn| txn.list(b""))?;
             self.restored_rows.push((activation.clone(), rows));
         }
         let seq = h.node.status(actor).committed_seq;

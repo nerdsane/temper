@@ -330,10 +330,6 @@ impl DoorHolds {
         let held: Vec<(u64, Vec<String>)> = seen.nodes().into_iter().map(|node| (node, seen.held(node))).collect();
         let controls = controls_held(&held);
         for (node, actor) in to_read {
-            if seen.disk_damaged(node) {
-                unread.insert((node, actor), damaged(node));
-                continue;
-            }
             let Ok(RunningScope::Actor(handle)) = mint_running(&actor) else {
                 unread.remove(&(node, actor));
                 continue;
@@ -592,11 +588,6 @@ impl Door {
     }
 }
 
-/// Why a node's log is no look at what its commits left: a fault changed its disk where it lay.
-fn damaged(node: u64) -> String {
-    format!("node {node}'s disk was changed by a fault where it lay, so its rows show nothing of what a commit left")
-}
-
 /// Each app's control actor each node has a place for, by the app's key prefix: each node in turn, and each such actor in
 /// the order the node gives them.
 fn controls_held(held: &[(u64, Vec<String>)]) -> BTreeMap<String, Vec<(u64, String)>> {
@@ -627,9 +618,6 @@ fn control_log_of(
     let app = actor.app().app_key_prefix();
     let mut longest: Option<Arc<Vec<CommitRecord>>> = None;
     for (node, control) in controls.get(&app).map(Vec::as_slice).unwrap_or_default() {
-        if seen.disk_damaged(*node) {
-            return Err(damaged(*node));
-        }
         if let Some(rows) = seen.served_rows(*node, control)? {
             let log = decoded
                 .entry((*node, control.clone()))

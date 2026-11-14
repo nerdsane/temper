@@ -272,7 +272,7 @@ impl CheckedAtItsPosition {
     /// each log it walked is read at every look, so a log one holder held at every look between two reads of it is held
     /// to the rows it showed at the first.
     fn look(&self, new: Option<&Seen<'_>>, seen: &dyn Sees) -> Result<(), Broken> {
-        let no_look = |node| seen.disk_damaged(node).then(|| damaged(node));
+        let no_look = |_| None;
         let read = match new {
             Some(new) => self.unread.look_at(new, seen, no_look),
             None => self.unread.look(seen, no_look),
@@ -284,9 +284,7 @@ impl CheckedAtItsPosition {
             .map_err(|_| self.broken("this check's state is already in use by another look".to_owned()))?;
         let mut holding: BTreeSet<(u64, String)> = BTreeSet::new();
         for node in seen.nodes() {
-            if !seen.disk_damaged(node) {
-                holding.extend(seen.holding(node).into_iter().map(|actor| (node, actor)));
-            }
+            holding.extend(seen.holding(node).into_iter().map(|actor| (node, actor)));
         }
         for (at, walk) in &mut state.walked {
             walk.held &= holding.contains(at);
@@ -964,9 +962,4 @@ fn is_an_apps_actor(actor: &str) -> bool {
         return false;
     };
     actor != format!("{}{CONTROL_ACTOR}", scope.app().app_key_prefix())
-}
-
-/// Why a node's log is no look now: a fault changed its disk where it lay.
-fn damaged(node: u64) -> String {
-    format!("node {node}'s disk was changed by a fault where it lay, so its rows show nothing of what a commit left")
 }
