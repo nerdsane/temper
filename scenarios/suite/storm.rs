@@ -217,7 +217,7 @@ pub struct Storm {
     /// How often it draws each kind of step but a read, and a read, on one scale, before its seed scales them.
     kinds: &'static [(Kind, u32)],
     reads: u32,
-    /// What faults it leans on (`Options::weighted_for_a_focused_storm`).
+    /// What faults it leans on (`Options::weighted_for_a_storm`).
     focus: Focus,
     /// The invariants it holds every step of its run to, and the end look.
     judges: fn() -> Vec<Box<dyn Invariant>>,
@@ -1033,7 +1033,7 @@ impl Run {
                 cluster: CLUSTER.to_owned(),
                 world,
             }),
-            ..Options::weighted_for_a_focused_storm(seed, storm.focus)
+            ..Options::weighted_for_a_storm(seed, storm.focus)
         };
         let mut judge = Judge {
             invariants: (storm.judges)(),

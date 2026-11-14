@@ -607,7 +607,7 @@ impl Default for Options {
     }
 }
 
-/// What one of the suite's focused storms leans on (decision 208, `Options::weighted_for_a_focused_storm`): a factor
+/// What one of the suite's focused storms leans on (decision 208, `Options::weighted_for_a_storm`): a factor
 /// for each family of faults, by the family's place (crashes and a node lost, torn writes and lost syncs, stalls, a
 /// takeover, the network, the store's losses, a corrupted upload, the disk, clock skew, a store's conflict, slowness, a
 /// roll), which multiplies its kinds' weights, 1 leaving it as the storm of every invariant has it and none turning it
@@ -633,18 +633,15 @@ impl Options {
     /// kinds' usual weights times 1, 2 or 4. A seed that drew no fault family on gets one (a roll is none), so no seed
     /// runs without faults.
     /// The kinds are `default`'s, and a family that is off has its kinds off and weighed nothing. Only the suite's
-    /// storm runs this: the frozen scenarios keep `default`'s faults at their usual weights and the seed's rate.
+    /// storms run this: the frozen scenarios keep `default`'s faults at their usual weights and the seed's rate.
+    /// A focused storm (decision 208) leans on its own families (`Focus`): the seed draws each family on or off, and its
+    /// factor, as for any storm, and then each family's weights are multiplied by the storm's own factor for it
+    /// (`Focus::families`), so a storm leans on the faults its promises turn on and turns none off; and with
+    /// `Focus::corrupts_disks` disk corruption is drawn among the disk's faults (decision 209: the commits storm draws it,
+    /// though the pinned runtime does not keep its facts under it, DST-FINDINGS 6). `Focus::NONE` is the storm of every
+    /// invariant's mix, as this was before focused storms.
     #[must_use]
-    pub fn weighted_for_a_storm(seed: u64) -> Self {
-        Self::weighted_for_a_focused_storm(seed, Focus::NONE)
-    }
-    /// The same, for one of the suite's focused storms (decision 208): the seed draws each family on or off, and its
-    /// factor, exactly as `weighted_for_a_storm` draws them, and then each family's weights are multiplied by the
-    /// storm's own factor for it (`Focus::families`), so a storm leans on the faults its promises turn on and turns
-    /// none off; and with `Focus::corrupts_disks` disk corruption is drawn among the disk's faults (decision 209: the
-    /// commits storm draws it, though the pinned runtime does not keep its facts under it, DST-FINDINGS 6).
-    #[must_use]
-    pub fn weighted_for_a_focused_storm(seed: u64, focus: Focus) -> Self {
+    pub fn weighted_for_a_storm(seed: u64, focus: Focus) -> Self {
         // Each kind's family, as temperd's storm groups its own kinds of step (crashes, power loss, pauses, handoffs,
         // the network, the store's losses, damage, the disk, skew): a match, so every kind has one.
         let family = |kind: FaultKind| -> usize {
