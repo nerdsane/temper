@@ -2,7 +2,7 @@
 
 Sesh, 8 November: "all bugs found by proper DST setup need to be recorded".
 
-An entry is a bug in code that already existed when it was found. Not every entry was found by DST: Part 1's table below says what found each, and only those classed S and R were found by a scenario with faults drawn from the seed. A red before the code exists doesn't count. A mistake in the scenario itself doesn't count unless it hid a real bug.
+An entry is a bug in code that already existed when it was found, or, in 21 and 202, a behaviour held for Sesh as a question of what SPEC promises rather than a bug in the code. Not every entry was found by DST. Part 1's table below gives the class of what found each, with its numbers, and only classes S and R were found by a scenario on production code with faults drawn from the seed, not counting the two R whose fault the script placed (47, 95). A red before the code exists doesn't count. A mistake in the scenario itself doesn't count unless it hid a bug in the implementation.
 
 - **Scenario:** with the seed on record. Seeds move when a schedule changes.
 - **Found at:** the earliest commit on record. "First listed" means the commit that first wrote it in `scenarios/host/conformance/KNOWN-FAILING.md`.
@@ -18,19 +18,36 @@ This record starts from what was written down by 9 November, so some details are
 
 # Part 1: bugs in the implementation, and what found each
 
-Read again on 13 November, from each entry's own Scenario, Found by and Where lines, the history of its fix in git, and each retired scenario's file at the commit the entry names. Nothing was run again for this. Decision 204 (a) retired every scenario outside `scenarios/suite` at `96ad8e0bf`, and no entry below has been run again since, so no count here says what today's suite would find.
+Read again on 13 November, in audit G (in the build records, outside this repo: `run/audit-13-nov/G-findings-part1.md`), from each entry's own Scenario, Found at, Found by and Where lines; the files each named fix commit changed; and, for each retired scenario, its folder, its `//!` doc and its covers line, at the commit before the retirement (`c800b9577^`) or at the commit the entry names, with how the fault came for each entry that needed one. Nothing was run again for this. Decision 204 (a) retired every scenario outside `scenarios/suite` at `96ad8e0bf`, so the scenarios behind most R, F and X entries can't run on main now, and no count here says what today's suite would find.
 
-| What found it | Entries |
-|---|---|
-| Today's suite: the storm or one of its written schedules | 7 |
-| A retired scenario on production code, under faults the seed drew | 11 |
-| A retired scenario on production code, under a fault its script placed | 2 |
-| A retired scenario, a check's measure or a scratch scenario that needed no fault | 34 |
-| A stand-in or a parallel implementation: the host conformance kit's sample actor (S-LOG-06), the Takeover fault's re-aiming of a request, or `Sim::call`'s own listing | 9 |
-| Not DST: use of a running node, a check over sockets, the model checker, a program check, a review, an audit or a probe, with any scenario written after | 52 |
-| The entry doesn't say | 0 |
+| Class | What found it | Entries | Numbers |
+|---|---|---|---|
+| S | Today's suite: the storm or one of its written schedules | 6 | 185, 198, 202, 207, 208, 211 |
+| R | A retired scenario on production code, under the fault the bug needed, drawn from the seed | 11 | 20, 21, 25, 41, 161, 165, 170, 176, 180, 181, 212 |
+| R | A retired scenario on production code, under the fault the bug needed, placed by its script (`Step::FillDisk`, `Step::CorruptDiskBytes`) | 2 | 47, 95 |
+| F | A retired scenario, a check's fault-free measure or a scratch scenario, that needed no fault | 34 | 7, 22, 23, 28, 33, 34, 35, 36, 44, 46, 48, 49, 56, 69, 78, 86, 88, 97, 99, 100, 116, 117, 118, 119, 125, 142, 169, 174, 179, 187, 213, 214, 215, 216 |
+| X | A stand-in or a parallel implementation on the path that found it: the host conformance kit's sample actor (S-LOG-06), the Takeover fault's re-aiming of a request, or `Sim::call`'s own listing | 9 | 1, 2, 3, 4, 5, 6, 9, 40, 114 |
+| H | Not DST: use of a running node, a check over sockets, the model checker, a program check, a review, an audit or an audit's probe, with any scenario written after | 52 | 8, 10, 32, 45, 51, 52, 54, 55, 57, 58, 59, 60, 62, 63, 64, 65, 68, 70, 74, 75, 76, 77, 79, 80, 84, 85, 107, 109, 122, 124, 130, 132, 155, 171, 173, 177, 184, 186, 189, 192, 194, 195, 196, 197, 199, 204, 205, 206, 219, 220, 221, 225 |
+| ? | The entry doesn't say | 0 | none |
 
-Of the 115, 93 have a fix on main in production code (`crates/` but `temper-sim` and the scenarios, or `vendor/temperd` but its `dst` crate), 11 of them with a change to the simulator or to `vendor/temperd/crates/dst` beside it. 20 have no fix on main. 201's fix is in the suite's audit alone, so it moves to Part 2 (its Filed line), and 186's is in `tools/`. By `docs/DST-CLAIMS.md`, today's suite has a judge that names the bug's SPEC ID, or would see the bug, for 10 of the 115, in part for 11, and for 93 none; for 201 the judge was what was wrong. Each entry's row is in the build records, outside this repo (`run/audit-13-nov/G-findings-part1.md`).
+By AGENTS.md's definition of DST, production code under faults drawn from the seed, S and R found 17 of the 114, and 19 with the two placed faults.
+
+- **S** is what the storm found, whether or not the bug needed a fault: 208 and 211 needed none, by their own Found by lines. For a retired scenario, R and F part on that: R where the bug needed a fault, drawn from the seed or placed by the script, and F where it needed none.
+- **R and F:** each retired world but the host conformance kit drove production code through a client of its own, and the HTTP worlds, first-path's among them, through their own copy of serve's shell as well. Audit G didn't count that as X where the bug sat in the production code the world drove; a stricter reading would move most of R and F to X. 95's path ran through one, the HTTP world's own copy of serve's shell. Audit G didn't read each retired world's client code to see whether it shaped any other R or F entry.
+- **X:** 9 was first seen in a soak of the vendored harness's storm over Messaging (`vendor/temperd/crates/dst`, 979dc5cbd's message), and the kit's scenario was written red after it. Either way it is X or H, not S or R.
+- **H:** three entries were an audit's probes run as scratch DST scenarios. 51 and 52 needed no fault, and 54's stall and rotted files were placed by its script (`Step::Pause` and `rot_stored_files`, at fad711fa). Audit G classed all three H, as its brief said, and none of them would count toward S and R's 17 either way.
+- **Open:** audit G left three questions that bear on S and R: how many of 202's 503s come from `Sim::call`'s own listings (if many do, 202 leans X); 47's cached page was left by the simulator's own look at a restore; and 180's order of events came from the simulator waking timers late after a resume.
+
+Of the 114, 93 have a fix on main in production code (`crates/` but `temper-sim` and the scenarios, or `vendor/temperd` but its `dst` crate), 3 of them in part (181, 189, 202). By the files that each fix commit named in the entry or by audit G changed (for a merge, the branch it merged), at least 17 of the 93 also change `crates/temper-sim` or `vendor/temperd/crates/dst`: 1, 2, 9, 52, 54, 55, 78, 79, 114, 161, 169, 174, 184, 185, 202, 212 and 213. Where a Fixed line says "this push", only the commit audit G found for it was read, not the whole push, so 17 is a floor, and 76 with a fix in production code alone a ceiling. 20 have no fix on main, and 186's fix is in `tools/` alone. 201, a bug in the suite's own audit whose fix is in the suite alone, was filed here until 13 November and is in Part 2 now.
+
+Whether today's suite has a judge for each entry is audit G's reading of each entry's own lines, `scenarios/suite/RED.md`, the simulator audit (audit A, in the build records) and `docs/DST-CLAIMS.md`. DST-CLAIMS alone doesn't name most of the judges below.
+
+- **Shown, 8:** a suite judge or the storm's own rule showed the bug, by the entry's own lines or RED.md: 184, 185, 198, 202, 204, 207, 208 and 211.
+- **A rule that holds it, 2:** a judge's rule holds what the bug breaks, but no run shows the storm reaching its shape: 20 (the audit's rule B, whose line names S-COMMIT-02) and 180 (temperd's `validate_cores`, which the simulator runs after every step, and which caught it in a retired scenario).
+- **In part, 11:** a judge holds part of what the bug breaks, or judges it in code that DST-CLAIMS or audit A says the storm doesn't reach: 7, 21, 28, 32, 34, 70, 95, 142, 161, 179 and 181.
+- **None, 93:** DST-CLAIMS says nothing in the suite holds the entry's SPEC ID, or the bug is in code no suite scenario runs, such as admission, the listener and sockets.
+
+Each entry's row is in audit G.
 
 ## 1. A timer on an unloaded actor another node owns never ran
 
@@ -930,19 +947,6 @@ Of the 115, 93 have a fix on main in production code (`crates/` but `temper-sim`
 - **Fixed:** this push. The skin reads the module contracts before any action, and a module call's input is taken as its contract takes it (`input_as_its_contract_takes`): as written where the record's `Ask` is the contract's input type, or the payload of the variant the call names where `Ask` is a sum and that payload is the contract's input type. Any other input is refused, `ModuleInputNotItsContract`, naming the module (checks/quint-skin/refused/module_input_not_its_contract.qnt). No text changes, and what the kernel stores and runs is the contract's input.
 - **Also seen:** the own id (decision 193 (a)) was judged on the input as written, before it was taken as its contract takes it. So a call where the record's `Ask` is a sum, handing its module the own id as one whole field of the variant's payload, was refused `OwnIdRead`, though what the module is given is the payload, where the own id stands as 193 (a) allows (`checks/quint-skin/forms/own_id_in_a_sum_module_input.qnt`, red at f8d583016). Fixed in the push that adds this line: `RunModule`'s lowering takes the input as its contract takes it first, then judges the own id there. An input that is not its contract's is refused `ModuleInputNotItsContract` before its own id is judged.
 
-## 201. The audit held a shell's failed try against its key's commit, though its caller was told the commit
-
-- **Scenario:** the suite's storm, `a_storm_holds_every_invariant`, seed 11 at f09d84ed5 on `work/unikon-features-calls` (the pager installed through the front), at the audit's look after the storm, rule B ("a refused or failed write committed nothing"): "Page-r1: the client heard storm-64 refused or failed, and the bucket holds its move applied at 0: Failed { code: Store, ... }".
-- **Found at:** f09d84ed5, by the storm's seed scan for module calls' landing.
-- **Found by:** (a) DST, with the fault it needed: a disk I/O error in a handler. Traced on a scratch build (6394f16af on ws-10, prints in the storm's `Judge` and `Run::the_callers`, never pushed):
-  - at transition 11365, node 1's handler for Page-r1's first move, under the key storm-64, failed with `Handler("disk I/O error")`, which a shell's write outcome reads as `Failed { code: Store }`;
-  - the shell asked again under storm-64, and at 11522 node 3 answered `Applied { position: 0 }`;
-  - the front answered its caller 200, at position 0. The caller was never told the failure.
-- **Wrong:** the audit's rule B takes each of the shell's asks as an answer the client heard (`Judge::heard`), so the first try's failure is held against the commit its own retry made. Its one exception, "a later ask under its key told Applied at that very position", counts only at the look after the quiet phase, not at the look after the storm. S-COMMIT-02 is about what a caller is told, and this caller was told the commit. The kernel and the shell told no lie here.
-- **Where:** the suite's audit (`scenarios/suite/audit.rs`, rule B and `made_later`), the storm's harness. Neither module calls' code nor the kernel's outcomes. The pager makes it reachable: a page's first move took the disk fault.
-- **Fixed:** f364c90c2 (the concurrent front's landing, under decision 191 (n)): the later-ask exception counts at both looks, a later ask under the key, sent after the failed answer's end was heard, told `Applied` at that very position. Rule B still judges every refused or failed answer the kernel gave, so a retry told `Replayed` onto a commit the failed try made still fails it (S-COMMIT-02's "every kernel operation"; judging only what a caller was told was a loosening, and was taken back before the landing). Red then green on one base: seed 11 at f09d84ed5 is red as above (trace 30a99d0291ad46ae, transition 12047), and green with only that exception's change over it (scratch c5b656f02, never pushed; trace b8f96ac3faa45865), both on ws-9 at opt-level 0 (run/logs/dstp-B/finding-201-seed11.log in the records). On main seed 11 passes at both c64b2f138 (trace 7a3736ddb879b17e) and f364c90c2 (2f9c1ddf01f323c3): the merges after f09d84ed5 moved its draw off the fault, so main has no red of it to turn green.
-- **Filed:** in Part 1, though its fix is in the suite's audit alone (`scenarios/suite/audit.rs`), which is part of the harness, and the kernel and the shell told the caller no more than they knew. It moves to Part 2.
-
 ## 185. A write under its caller's key whose try never ran, or stopped before its key was looked up, was answered failed, though an earlier try under its key had committed
 
 - **Scenario:** the suite's storm, `a_storm_holds_every_invariant`, under the suite's audit (scenarios/suite/audit.rs, rule B: "a refused or failed write committed nothing").
@@ -1283,6 +1287,18 @@ Of the 115, 93 have a fix on main in production code (`crates/` but `temper-sim`
 - **Wrong:** the harness, not the node. `control_log_of` (`scenarios/suite/inv_door.rs`) said it returns `Err` when the longest control log isn't known, but returned an empty log when no node served one now. A write a grant may have let through then had only the no-grants state to be judged under, and door_holds broke.
 - **Where:** the suite: `scenarios/suite/inv_door.rs` (`control_log_of`, `door_holds`, `DoorHolds::look`).
 - **Fixed:** in the push that adds this entry. `control_log_of` says when no node serves the control log now (`None`), and door_holds still judges each write under the states it knows, no grants among them. Only a write that no known state lets through, while no node serves its control log, waits unread (`Stopped::Unread`). The next look that reads that log judges it, and the run's end (`at_the_end`) breaks on one still unread after the quiet phase. A write that needs no grant is judged as before, so an app whose control actor no node ever loads defers none of its writes that need no grant. At a21807049 with this fix merged (53fdedd3e, which also brings main's commits since f3e0775fa), seed 1 no longer breaks door_holds at transition 23681. The run stops at that same transition on policy_holds, over its guarded table's missing row for a Person's `stop` of a Counter from `Counting`, which is inv_policy's, not this entry's. So that the deferred write is judged at a later look, or at the run's end, is not shown (run/logs/suite-refusal/210-red-a21807049.log, 210-green.log). Left as before: a node serving an empty control log counts as serving one.
+
+## 201. The audit held a shell's failed try against its key's commit, though its caller was told the commit (in Part 1 until 13 November)
+
+- **Scenario:** the suite's storm, `a_storm_holds_every_invariant`, seed 11 at f09d84ed5 on `work/unikon-features-calls` (the pager installed through the front), at the audit's look after the storm, rule B ("a refused or failed write committed nothing"): "Page-r1: the client heard storm-64 refused or failed, and the bucket holds its move applied at 0: Failed { code: Store, ... }".
+- **Found at:** f09d84ed5, by the storm's seed scan for module calls' landing.
+- **Found by:** (a) DST, with the fault it needed: a disk I/O error in a handler. Traced on a scratch build (6394f16af on ws-10, prints in the storm's `Judge` and `Run::the_callers`, never pushed):
+  - at transition 11365, node 1's handler for Page-r1's first move, under the key storm-64, failed with `Handler("disk I/O error")`, which a shell's write outcome reads as `Failed { code: Store }`;
+  - the shell asked again under storm-64, and at 11522 node 3 answered `Applied { position: 0 }`;
+  - the front answered its caller 200, at position 0. The caller was never told the failure.
+- **Wrong:** the audit's rule B takes each of the shell's asks as an answer the client heard (`Judge::heard`), so the first try's failure is held against the commit its own retry made. Its one exception, "a later ask under its key told Applied at that very position", counts only at the look after the quiet phase, not at the look after the storm. S-COMMIT-02 is about what a caller is told, and this caller was told the commit. The kernel and the shell told the caller no more than they knew.
+- **Where:** the suite's audit (`scenarios/suite/audit.rs`, rule B and `made_later`), the storm's harness. Neither module calls' code nor the kernel's outcomes. The pager makes it reachable: a page's first move took the disk fault.
+- **Fixed:** f364c90c2 (the concurrent front's landing, under decision 191 (n)): the later-ask exception counts at both looks, a later ask under the key, sent after the failed answer's end was heard, told `Applied` at that very position. Rule B still judges every refused or failed answer the kernel gave, so a retry told `Replayed` onto a commit the failed try made still fails it (S-COMMIT-02's "every kernel operation"; judging only what a caller was told was a loosening, and was taken back before the landing). Red then green on one base: seed 11 at f09d84ed5 is red as above (trace 30a99d0291ad46ae, transition 12047), and green with only that exception's change over it (scratch c5b656f02, never pushed; trace b8f96ac3faa45865), both on ws-9 at opt-level 0 (run/logs/dstp-B/finding-201-seed11.log in the records). On main seed 11 passes at both c64b2f138 (trace 7a3736ddb879b17e) and f364c90c2 (2f9c1ddf01f323c3): the merges after f09d84ed5 moved its draw off the fault, so main has no red of it to turn green.
 
 ## 200. The simulator let the run's clock stand in for the wall clock of a node with no process
 
