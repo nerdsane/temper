@@ -16,7 +16,6 @@ use temper_kernel::commit::{AskedOfASet, CommitRecord, Conditional, MoveRequest}
 use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::log::{LOG_PREFIX, log_key};
 use temper_kernel::scope::{RunningScope, mint_running};
-use temper_kernel::start::Holding;
 use temper_sim::{
     Event, GrantsHeard, HandlerPanic, NodeView, ReadFailed, Request, StoreFailure, StoreFailureKind, StoredFile, World,
 };
@@ -175,12 +174,11 @@ pub fn said_of(invariant: &dyn Invariant) -> Option<String> {
 /// bucket's owner record names, so the one node the runtime says owns it.
 #[must_use]
 pub fn holding_on(world: &World<'_>, view: &NodeView<'_>) -> Vec<String> {
-    let owns = |actor: &str, epoch: u64| world.owner_epoch(actor) == Some(epoch);
-    let holds = view.actor_reports().into_iter().filter(|report| match report.holding {
-        Holding::Serving { epoch } => owns(&report.actor, epoch),
-        Holding::NotHeld | Holding::InItsHook | Holding::OnItsWay => false,
-    });
-    holds.map(|report| report.actor).collect()
+    let holds = view
+        .serving()
+        .into_iter()
+        .filter(|(actor, epoch)| world.owner_epoch(actor) == Some(*epoch));
+    holds.map(|(actor, _)| actor).collect()
 }
 
 /// A commit of a control actor its client heard answered: the actor, the transition it was heard at, and its position.
