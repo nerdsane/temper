@@ -1869,10 +1869,15 @@ impl Run {
                     .map_or_else(|| "nothing".to_owned(), |status| status.to_string()),
             ));
             if tries.len() >= SETUP_TRIES || self.pending.is_empty() {
+                // A setup with the faults held back that installs nothing failed as a setup (decision 207).
+                let failed = if self.sim.faults_on() {
+                    "nothing tested: nothing installed under its faults"
+                } else {
+                    "the setup failed with no fault drawn"
+                };
                 return Err(self.failed(format!(
-                    "nothing tested: nothing installed under its faults: seed {}'s setup made {} tries at the install \
-                     path, each of up to {} requests, and installed no {what} through the front, so no caller asked \
-                     anything of one: {}",
+                    "{failed}: seed {}'s setup made {} tries at the install path, each of up to {} requests, and \
+                     installed no {what} through the front, so no caller asked anything of one: {}",
                     self.swarm.seed,
                     tries.len(),
                     self.swarm.setup,

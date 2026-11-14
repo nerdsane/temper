@@ -5,9 +5,10 @@
 //! out of that window; a caller's request is in it, on whichever node decides it.
 //!
 //! Its app is the guarded counter (apps/guarded.qnt), which the run's first tenant installs through the front as
-//! grants_wait.rs's run does (`run_of`): a person starts and bumps one, and only a holder of the role "stopper" stops
-//! it, so a stop is permitted by a grant alone. A try, under the seed's faults throughout, the suite's invariants judging
-//! every step as in the storm:
+//! grants_wait.rs's run does (`run_of`), before any fault is drawn (decision 207: a schedule whose subject isn't
+//! installing sets up its apps first, as temperd's scripted scenarios set up their actors): a person starts and bumps
+//! one, and only a holder of the role "stopper" stops it, so a stop is permitted by a grant alone. A try, under the seed's
+//! faults throughout, the suite's invariants judging every step as in the storm:
 //! - The platform gives one of the tenant's people, one no try before asked for, the stopper role through a node's front,
 //!   as the storm's grant step gives one (`POST /tenants/<tenant>/apps/<app>/grants`), and is told 200.
 //! - Two fresh guarded counters are started. A fresh actor goes where the runtime places it, not to the door that asked,
@@ -125,7 +126,13 @@ fn scheduled(seed: u64, clock: Clock) -> Ending {
 }
 
 fn tries(run: &mut Run, clock: Clock) -> Result<(), Failure> {
-    run.set_up_its_own()?;
+    // The guarded counter is installed before any fault, as temperd's scripted scenarios set up their actors first: this
+    // schedule's subject is a grant's window, not installing, which the storm's install path judges under faults
+    // (decision 207). Then the faults, and every try under them.
+    run.sim.faults_end();
+    let set_up = run.set_up_its_own();
+    run.sim.faults_begin();
+    set_up?;
     let Some(place) = run.more.first().copied().flatten() else {
         return Err(failed(
             run,

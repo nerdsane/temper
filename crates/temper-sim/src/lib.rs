@@ -3203,6 +3203,19 @@ impl<M: MakesMachine> Sim<M> {
         self.options.faults.clear();
     }
 
+    /// The seed's faults drawn from here on, as the run was made with them: a written schedule's own steps, once its
+    /// setup has installed its apps with none drawn ([`Self::faults_end`] before it), as temperd's scripted scenarios set
+    /// up their actors first (decision 207).
+    pub fn faults_begin(&mut self) {
+        self.options.faults.clone_from(&self.kinds_on);
+    }
+
+    /// Whether the seed's faults are drawn now.
+    #[must_use]
+    pub fn faults_on(&self) -> bool {
+        !self.options.faults.is_empty()
+    }
+
     /// Every node's clock goes back to agreeing, which no fault's end does: a skew is the machine's, and it stays.
     /// For a liveness tail too: an operator puts a clock right, and what waited on a clock's time then comes.
     pub fn clocks_agree(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
