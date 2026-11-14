@@ -57,6 +57,10 @@ pub const SCENARIOS: &[Entry] = &[
         run: |seed| a_storm(seed, &storm::FOLLOW_ONS),
     },
     Entry {
+        name: "tenants_and_sign_in_hold_through_a_storm",
+        run: |seed| a_storm(seed, &storm::TENANTS_AND_SIGN_IN),
+    },
+    Entry {
         name: "the_log_models_traces_replay_on_the_cluster",
         run: mbt::run,
     },
