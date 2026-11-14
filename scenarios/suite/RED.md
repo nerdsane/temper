@@ -25,60 +25,71 @@ the same three at opt-level 2 on ws-8 (run/logs/dstp-B/ in the records).
 ## The commits storm and disk corruption (decision 209, DST-FINDINGS 6)
 
 The commits and logs storm (`commits_and_logs_hold_through_a_storm`, decision 208's storm 1; storm.rs
-`COMMITS_AND_LOGS`) draws disk corruption among its disk's faults, as decision 209 asks (`Focus::corrupts_disks`). With
-finding 6 open (a changed byte on a node's disk goes unnoticed: the pinned runtime keeps no check of its facts under
-it), a seed whose node takes `DiskCorrupted` ends red, and the red is finding 6's, which is the pinned temperd's to fix.
-Nothing in the storm, its judges or its bounds steps around it.
+`COMMITS_AND_LOGS`) draws disk corruption among its disk's faults, as decision 209 asks (`Focus::corrupts_disks`).
+Finding 6's fix is on main (6c4355918, decision 216): the storage holds each read of the rows it owns to what its own
+process wrote, so a changed byte a node reads is kept as a failed read and not taken for its write (DST-FINDINGS 6,
+"Fixed"). What stays red is the latent class the recovery stream traced and holds for Sesh (run/held-for-sesh.md, 14
+Nov, 11:33 AM New York, its seeds 30, 48 and 50 among them): a judge's read of a node's copy of a log met a byte a
+landed fault changed, so the judge keeps that log until that same copy reads again, as every failed read is kept; a copy
+production never reads again is never restored there, so `a_log_has_no_gap` breaks at the run's end. Production never
+served or stored the changed bytes (that row's "Why it is safe"). Its question for Sesh is whether a judge may let go of
+such a copy once a copy restored from the bucket has read at a later owner epoch, or else a periodic scrub; the storm's
+end onto a blank disk does not clear it (seeds 2 and 14 with it merged, the same row). Until Sesh answers, the three
+seeds stay red with this cause. Nothing in the storm, its judges or its bounds steps around it.
 
-Seeds 0-63 at a1db72c52 (7a's tip, main 422462e97 merged), each bounded at 300 s, run as `temper-v2 dst` runs a seed
-with `--coverage` (run/logs/storms/commits-storm-0-63-a1db72c52.log in the records, each seed's stderr kept on
-workspace-temper-v2-5): all 64 ended within the bound, the longest in 155 s. 19 passed (3, 4, 8, 11, 19, 21, 26, 28, 29,
-39, 40, 41, 42, 45, 47, 53, 54, 56 and 57). 42 failed `a_log_has_no_gap` at the run's end on a log no look read again,
-each on a node whose disk a `DiskCorrupted` fault changed where the log lay, so its rows show nothing of what a commit
-left and what it holds is not judged; 3 (38, 43 and 55) failed in the storm on a row of a changed disk that does not
-decode. No seed ended any other way.
+Seeds 0-63 at 91537d884 (7a, main 6c4355918 merged), each bounded at 300 s, run as `temper-v2 dst` runs a seed with
+`--coverage`, at opt-level 1 (run/logs/storms/7a-final-91537d884-64.log in the records, each seed's stderr kept on
+workspace-temper-v2-5): all 64 ended within the bound, the longest in 99 s. 61 passed. 3 failed `a_log_has_no_gap` at
+the run's end, the latent class: 30 and 50 on cluster-platform's log, 48 on a counter's, each "its log read back what
+that node never wrote". No seed ended any other way. Seed 1, red on the audit's key conflict before d0feebf0a's order
+proof for either write (run/logs/storms/seed1-keyconflict-red-green.log), passes.
 
-Its reach floors over those 64 seeds (checks/62-storm-reach's reader, when it lands, over the same files): CrashInCommit
-landed on 6 seeds (23, 39, 42, 51, 53 and 60; 8 times). Its floor of 25 of 64, measured when the install path's first
-commits ran under faults, is not this storm's to hold, by the lead's ruling under decision 213 (14 November), a ruling
-and no change of code: over seeds 0-7 on a scratch print (329cbb740, never to land, over work/crash-in-commit's
-fcf2c3da8, the crash armed for the next commit job, which was not landed; the harness's commit jobs are the same), each
-of the 359 crashes run inside a commit job found the job landing no write on the simulated disk and the disk not run
-out, so it came after the commit and not inside it (run/logs/storms/cic-diag-tally.txt in the records; of the 33 run
-inside install jobs, 16 came between two of the job's writes). Neither decision 213's per-kind factor (withdrawn) nor a
-crash armed for the next commit job, its write drawn below that node's last commit's, raised it (1 of 40 finished seeds,
-work/crash-in-commit, not landed). The floor goes with the installs storm (the design's 7e), where the install path's
-commits run under faults again, and 7e does not land without it; until it is on main, CrashInCommit's 25 of 64 is met
-nowhere. This storm's floor is on new records under its faults instead: made on 61 of 64 seeds and told committed on 31
-of 64 (148 in all), and CrashBetweenWrites on 41 (run/logs/storms/reach-commits-storm-a1db72c52-64.txt and
--1e2cdbb41-64.txt in the records, checks/62-storm-reach's reader). `a_read_holds_its_log_at_its_position`, one of this
-storm's home judges, judged no read on any of the 64, nor on any of the 38 calibration seeds at 961faf7f0: its floor of
-1 seed is not met, and the storm's reads are not yet reaching it (not traced). The other floors hold: a write committed
-under faults on 44 seeds (300 in all), key-again's other input and another action each on a committed key on 41, key
-reuses judged on 46, new records made on 61 (725, 148 told committed), and each other home judge judging on 51 to 61
-seeds.
+Its reach floors over those 64 seeds (checks/62-storm-reach's reader, when it lands, over the same files:
+run/logs/storms/reach-commits-storm-91537d884-64.txt in the records): CrashInCommit landed on 6 seeds (23, 39, 42, 51,
+53 and 60; 7 times, by the seeds' coverage lines on workspace-temper-v2-5, ~/logs/storms/c-91537d884/), the same 6 as at
+a1db72c52 before finding 6's fix. Its floor of 25 of 64, measured when the install path's first commits ran under
+faults, is not this storm's to hold, by the lead's ruling under decision 213 (14 November), a ruling and no change of
+code: over seeds 0-7 on a scratch print (329cbb740, never to land, over work/crash-in-commit's fcf2c3da8, the crash
+armed for the next commit job, which was not landed; the harness's commit jobs are the same), each of the 359 crashes
+run inside a commit job found the job landing no write on the simulated disk and the disk not run out, so it came after
+the commit and not inside it (run/logs/storms/cic-diag-tally.txt in the records; of the 33 run inside install jobs, 16
+came between two of the job's writes). Neither decision 213's per-kind factor (withdrawn) nor a crash armed for the next
+commit job, its write drawn below that node's last commit's, raised it (1 of 40 finished seeds, work/crash-in-commit,
+not landed). The floor goes with the installs storm (the design's 7e), where the install path's commits run under faults
+again, and 7e does not land without it; until it is on main, CrashInCommit's 25 of 64 is met nowhere. This storm's floor
+is on new records under its faults instead: made on 64 of 64 seeds and told committed on 32 of 64 (154 in all), and
+CrashBetweenWrites on 40 (the floors were set from the measure: 61 and 31 at a1db72c52, 39 at 57d1a8578,
+checks/storm-reach/floors.txt on work/storm-reach 8e7adac4f, which lands after this).
+`a_read_holds_its_log_at_its_position`, one of this storm's home judges, judged no read on any of the 64: its floor of 1
+seed is not met. The counter's policy has no read statement, so its default deny refuses every read the storm asks
+(run/logs/storms/reads-judge-redgreen-8cb3d163b.log in the records; the counter's read statement waits for Sesh,
+run/held-for-sesh.md, 14 Nov, 10:49 AM), and with the waits beside the counter, whose persons may read a Wait, it judged
+reads on 12 of 64 seeds at ee3f26ed4, a scratch merge of the next landing's ffd98fc3d with finding 6's 68eea5bff
+(run/logs/storms/reach-commits-storm-ee3f26ed4-64.txt). The other floors hold: a write committed under faults on 48
+seeds (319 in all), key-again's other input on a committed key on 46 and another action on 45, key reuses judged on 51,
+and each other home judge judging on all 64.
 
-At 3e0a4eda3 (7a with its reviews' tightenings, main ad6cde0d8 merged; run/logs/storms/plant7a-clean-3e0a4eda3.log in
-the records, seeds 0-63 at opt-level 1, 300 s each, none past it) the same 64 seeds end each with the exit and trace
-they had at a1db72c52: 19 pass, 42 fail `a_log_has_no_gap` on a log of a changed disk, 3 fail `each_arming_ends_once` on
-a changed disk's row.
+Its plants on those 61 clean seeds at 91537d884 (the same log), each with the plant applied and nothing else changed:
+plants/S-COMMIT-02/a-key-conflict-that-commits-anyway.patch (and its copy under plants/S-COMMIT-03/, the same diff) is
+caught on 33 (2, 3, 4, 6, 8, 11, 12, 14, 15, 16, 19, 20, 24, 25, 26, 29, 35, 37, 38, 40, 41, 42, 45, 46, 49, 51, 52, 53,
+54, 56, 57, 58 and 61), 32 by `a_repeat_gets_its_first_receipt` (a log holds one key at two positions) and 1 by the
+audit, and missed on the other 28; plants/S-COMMIT-03/a-key-reused-with-other-params-is-a-new-write.patch
+(plantwriter-2's) is caught on 48, 30 by `a_repeat_gets_its_first_receipt` and 18 by the audit, and missed on 13;
+plants/S-DOOR-03/a-nodes-vault-draws-alike-in-every-life.patch is caught on 18 by `a_nonce_seals_under_a_key_once` (5,
+8, 9, 18, 24, 25, 33, 35, 37, 41, 45, 49, 51, 53, 55, 58, 59 and 60). plants/S-COMMIT-02/a-failed-listing-reads-as-no-
+files.patch, filed against the storm of every invariant, is missed on all 61 (why, not traced: its case is a read of a
+record that exists answered absent, and the counter's policy refuses every read this storm asks; the waits landing after
+this one asks reads its policy answers).
 
-Its plants on those 19 clean seeds at 3e0a4eda3 (run/logs/storms/plant7a-*-3e0a4eda3.log), each ending as it did at
-313d856c0: plants/S-COMMIT-02/a-key-conflict-that-commits-anyway.patch (and its copy under plants/S-COMMIT-03/, the same
-diff) is caught on 15, 3, 4, 8, 11, 19, 26, 29, 40, 41, 42, 45, 53, 54, 56 and 57, by `a_repeat_gets_its_first_receipt`
-(a log holds one key at two positions), and missed on 21, 28, 39 and 47;
-plants/S-COMMIT-03/a-key-reused-with-other-params-is-a-new-write.patch (plantwriter-2's) is caught on 14, the same less
-56, cut short on 21, 39 and 56 by the audit (the bucket holds applied a move the client heard refused as RecordExists or
-WrongStatus), and missed on 28 and 47. The same writer's plant that compares a repeat without its action is missed on
-all 19: the storm never asks that plant's case, another action with the same input under one key, since the key-again
-step sends input its own action takes and no two of the counter's actions take one input (with the input carried over
-unchanged, the kernel refused it as bad input before the key's dedup: DST-FINDINGS 232). S-COMMIT-03's own defect needs
-an app with two such actions in this storm, which is the next landing's.
+The same writer's plant that compares a repeat without its action was missed on all 19 clean seeds at 3e0a4eda3
+(run/logs/storms/plant7a-2-3e0a4eda3.log): the storm never asks that plant's case, another action with the same input
+under one key, since the key-again step sends input its own action takes and no two of the counter's actions take one
+input (with the input carried over unchanged, the kernel refused it as bad input before the key's dedup: DST-FINDINGS
+232). S-COMMIT-03's own defect needs an app with two such actions in this storm, which is the next landing's.
 
-scenario=commits_and_logs_hold_through_a_storm seed=0 commit=a1db72c52 assertion=transition 57342: a_log_has_no_gap () broke at the run's end: teaca29d548843eae4646f3be4859ff31-platform on node 1: its log never read again before the run's end, so what it holds was never judged: node 1's disk was changed by a fault where it lay, so its rows show nothing of what a commit left (21 log(s) unread in all)
-scenario=commits_and_logs_hold_through_a_storm seed=1 commit=a1db72c52 assertion=transition 55178: a_log_has_no_gap () broke at the run's end: cluster-platform on node 1: its log never read again before the run's end, so what it holds was never judged: node 1's disk was changed by a fault where it lay, so its rows show nothing of what a commit left (26 log(s) unread in all)
-scenario=commits_and_logs_hold_through_a_storm seed=2 commit=a1db72c52 assertion=transition 22664: a_log_has_no_gap () broke at the run's end: cluster-platform on node 1: its log never read again before the run's end, so what it holds was never judged: node 1's disk was changed by a fault where it lay, so its rows show nothing of what a commit left (23 log(s) unread in all)
-scenario=commits_and_logs_hold_through_a_storm seed=38 commit=a1db72c52 assertion=transition 7143: each_arming_ends_once () broke: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-control on node 2: row 2 does not decode: MachineError("Malformed { reading: \"a byte\" }")
+scenario=commits_and_logs_hold_through_a_storm seed=30 commit=91537d884 assertion=transition 19093: a_log_has_no_gap () broke at the run's end: cluster-platform on node 1: its log never read again before the run's end, so what it holds was never judged: cluster-platform on node 1: its log read back what that node never wrote: this database read back what this process never wrote to it: the committed files under [99, 111, 109, 109, 105, 116, 47] hold 3 rows, and 3 were committed there, or a row this process never wrote (1 log(s) unread in all)
+scenario=commits_and_logs_hold_through_a_storm seed=48 commit=91537d884 assertion=transition 91503: a_log_has_no_gap () broke at the run's end: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Counter-n1 on node 1: its log never read again before the run's end, so what it holds was never judged: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Counter-n1 on node 1: its log read back what that node never wrote: this database read back what this process never wrote to it: the committed files under [99, 111, 109, 109, 105, 116, 47] hold 0 rows, and 1 were committed there, or a row this process never wrote (1 log(s) unread in all)
+scenario=commits_and_logs_hold_through_a_storm seed=50 commit=91537d884 assertion=transition 47537: a_log_has_no_gap () broke at the run's end: cluster-platform on node 4: its log never read again before the run's end, so what it holds was never judged: cluster-platform on node 4: its log read back what that node never wrote: this database read back what this process never wrote to it: the committed files under [99, 111, 109, 109, 105, 116, 47] hold 3 rows, and 3 were committed there, or a row this process never wrote (1 log(s) unread in all)
 
 ## Nothing installed under the seed's faults
 
@@ -553,3 +564,9 @@ those seeds installed nothing under their faults (run/logs/boot-draws/tip-5068c5
 plants/S-DOOR-03/a-nodes-vault-draws-alike-in-every-life.patch, on 5068c5c26 fails every seed of 0-15 on this judge, in
 their setups, where nodes restart under the faults and every life of a node then draws alike
 (run/logs/boot-draws/plant-5068c5c26.log).
+
+In the background checks' after-each-landing 60-dst at 08325faba (and at 1c563c3e3), both holding 918d8fba9, seeds 0
+and 1 of 0-2 end "nothing tested: nothing installed under its faults", the class of "Nothing installed under the seed's
+faults" above, which the other written schedules that set up under faults share, and seed 2 passes, its race placed
+and judged by `a_nonce_seals_under_a_key_once` and `values_sealed_at_their_version`. That is what this schedule does
+from 5068c5c26 until its set-up-before-the-faults start, held for Sesh, lands, as the cut-off schedules' does.

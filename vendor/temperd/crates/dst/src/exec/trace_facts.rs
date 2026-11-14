@@ -61,7 +61,7 @@ impl<A: SimActor> Cluster<A> {
             return None;
         }
         let slot = h.local.slot(actor).ok()?;
-        slot.call(true, |txn| txn.timers()).ok()
+        slot.observe_unheld(|txn| txn.timers()).ok()
     }
     /// The rows under a prefix that this node's database shows now, through its own connection, so an
     /// open run's writes count. `None` when the database is not here or has been closed.
@@ -77,7 +77,7 @@ impl<A: SimActor> Cluster<A> {
             return None;
         }
         let slot = h.local.slot(actor).ok()?;
-        slot.call(true, |txn| txn.list(prefix)).ok()
+        slot.observe_unheld(|txn| txn.list(prefix)).ok()
     }
     /// Every row a commit that has not run yet will leave, read through its own slot, which is where it
     /// lands even after a fence has closed that slot to anything else.
@@ -88,7 +88,7 @@ impl<A: SimActor> Cluster<A> {
         work: u64,
     ) -> Option<Vec<(Vec<u8>, Vec<u8>)>> {
         match self.nodes.get(&node)?.exec.jobs.get(&work)? {
-            Job::Commit { slot, .. } => slot.writer().ok()?.reader().list(b"").ok(),
+            Job::Commit { slot, .. } => slot.writer().ok()?.unheld_observer().list(b"").ok(),
             _ => None,
         }
     }
@@ -101,14 +101,18 @@ impl<A: SimActor> Cluster<A> {
             return None;
         }
         let slot = h.local.slot(actor).ok()?;
-        slot.call(true, |txn| {
-            let mut digest = ShownDigest(0xcbf2_9ce4_8422_2325);
-            digest.rows(&txn.list(b"")?);
-            digest.text(b" ");
-            write!(digest, "{:?}", txn.timers()?).map_err(|e| e.to_string())?;
-            Ok(digest.0)
-        })
-        .ok()
+        slot.observe_unheld(digest_of).ok()
+    }
+    /// As [`Self::rows_digest`], but read held to what the node's process wrote, so `None` where the read met anything
+    /// else: for the recording's read at a run's start on a node whose disk a fault changed, which read nothing at all
+    /// there before reads were held. It marks nothing.
+    #[must_use]
+    pub fn rows_digest_held(&self, node: u64, actor: &str) -> Option<u64> {
+        let h = self.nodes.get(&node)?;
+        if !h.local.has(actor) {
+            return None;
+        }
+        h.local.slot(actor).ok()?.observe(digest_of).ok()
     }
 }
 
@@ -147,4 +151,15 @@ impl Write for ShownDigest {
         self.text(text.as_bytes());
         Ok(())
     }
+}
+
+/// A digest of every row and timer a read of a database shows.
+fn digest_of(
+    txn: &mut temperd_storage::db::Txn<'_>,
+) -> Result<u64, temperd_storage::failure::Failure> {
+    let mut digest = ShownDigest(0xcbf2_9ce4_8422_2325);
+    digest.rows(&txn.list(b"")?);
+    digest.text(b" ");
+    write!(digest, "{:?}", txn.timers()?).map_err(|e| e.to_string())?;
+    Ok(digest.0)
 }

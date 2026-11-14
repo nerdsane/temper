@@ -7,7 +7,8 @@ use std::fmt;
 pub enum FailureKind {
     /// A stored file does not read as one, so it says something of what the actor holds.
     FileUnreadable,
-    /// The disk has no room, or SQLite met an I/O error on it. Neither says anything of what the actor holds.
+    /// The disk has no room, SQLite met an I/O error on it, or it gave back what this process never wrote there
+    /// (`crate::written`). None says anything of what the actor holds: the bucket holds that.
     DiskRefused,
     /// Anything else.
     Other,

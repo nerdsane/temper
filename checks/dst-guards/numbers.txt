@@ -40,6 +40,7 @@ crates/temper-sim/src/lib.rs STALL_SPREAD_MS 2_900 | new: and up to this much lo
 crates/temper-sim/src/lib.rs STEPS_IN_A_TICK_ON_A_FULL_DISK 500 | base
 crates/temper-sim/src/lib.rs TICK_MS 1_000 | base
 crates/temper-sim/src/lib.rs WAITING_RESUME 15 | base
+crates/temper-sim/src/lib.rs WIDEST_CREEP_MS ALLOWED_CLOCK_SKEW.value().0.saturating_sub(2*WIDEST_SKEW_MS) | new: decision 208 (no fault past SPEC's model): a creep's ClockAhead goes at most this far ahead, so that with WIDEST_SKEW_MS each way on the creeping node and another no two nodes' clocks are further apart than the stated skew C-09 and S-WORK-02 hold the simulator's clocks within, ALLOWED_CLOCK_SKEW in temper-ir limits.rs (30,000 ms); at a lease of 20 s the fourth creep went 26,666 ms ahead (DST-FINDINGS 236)
 crates/temper-sim/src/lib.rs WIDEST_SKEW_MS 4_000 | base
 crates/temper-sim/src/lib.rs WOKEN_TIMERS_LATE 200 | base
 crates/temper-sim/src/lib.rs default.faults sha256:a1d34254cd6be5fa | base
