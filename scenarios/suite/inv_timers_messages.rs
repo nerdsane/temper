@@ -32,6 +32,7 @@
 //! however many logs and looks showed it, by its actor and position.
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use super::invariant::{Broken, Invariant, Observed, Sees, Snapshot, SpecId};
 use super::unread::Unread;
@@ -133,15 +134,13 @@ const fn broken(invariant: &'static str, what: String) -> Broken {
 
 /// Each node's log of each actor it holds, as that node serves it, and each one an earlier look could not read: a read
 /// that fails, whatever failed, is kept for a later look (`Unread::look`), and a row that does not decode is broken.
-fn served(seen: &dyn Sees, unread: &Unread) -> Result<Vec<(u64, String, Vec<CommitRecord>)>, String> {
+/// Every row read is decoded, through what the run's looks decoded before (`Sees::commits_of`).
+fn served(seen: &dyn Sees, unread: &Unread) -> Result<Vec<(u64, String, Rc<Vec<CommitRecord>>)>, String> {
     let mut logs = vec![];
     for (node, actor, rows) in unread.look(seen, |_| None)? {
-        let mut log = Vec::with_capacity(rows.len());
-        for (at, (_, row)) in rows.iter().enumerate() {
-            log.push(
-                CommitRecord::from_row(row)
-                    .map_err(|why| format!("{actor} on node {node}: row {at} does not decode: {why:?}"))?,
-            );
+        let (log, failed) = seen.commits_of(node, &actor, &rows);
+        if let Some((at, why)) = failed {
+            return Err(format!("{actor} on node {node}: row {at} does not decode: {why:?}"));
         }
         logs.push((node, actor, log));
     }
