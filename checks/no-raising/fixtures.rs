@@ -1,6 +1,6 @@
-//! `checks/49-no-raising` (S-POLICY-03): the real install gate, the real loader and the real Cedar door, with no mock.
+//! `checks/49-no-raising` (S-POLICY-03): the install checks, the one loader and the Cedar door, with no mock.
 //!
-//! The script builds this file against the real crates and runs it.
+//! The script builds this file against v2's crates and runs it.
 
 use std::collections::BTreeMap;
 use std::process::ExitCode;
@@ -26,7 +26,7 @@ const GIVE_LOW: &str = "give_low";
 const GIVE_HIGH: &str = "give_high";
 const LOW: &str = "low";
 const HIGH: &str = "high";
-/// How the gate says it stopped at this proof.
+/// How the install checks say they stopped at this proof.
 const IN_THE_PROOF: &str = "a verdict for every rule: the raising proof";
 
 fn name(text: &str) -> Name {
@@ -104,7 +104,7 @@ fn the_gate_refuses(what: &str, bundle: &str, naming: &[&str], broken: &mut Vec<
     let record = verdict_on(bundle.as_bytes(), Vec::new());
     let refused = record.refused_at.as_deref().unwrap_or_default();
     if !refused.starts_with(IN_THE_PROOF) {
-        broken.push(format!("{what} must be refused by the raising proof, and the gate said: {refused}"));
+        broken.push(format!("{what} must be refused by the raising proof, and the install checks said: {refused}"));
         return;
     }
     for shown in naming {
@@ -123,12 +123,12 @@ fn the_gate_passes(what: &str, bundle: &str, broken: &mut Vec<String>) {
     if let Some(refused) = record.refused_at.as_deref()
         && (refused.starts_with(IN_THE_PROOF) || STEPS.first().is_some_and(|first| refused.starts_with(first)))
     {
-        broken.push(format!("{what} must get past the raising proof, and the gate said: {refused}"));
+        broken.push(format!("{what} must get past the raising proof, and the install checks said: {refused}"));
     }
 }
 
 /// What the entry names: a member adding itself above itself, two members each adding the other, and the same by a
-/// role and by an agent, each refused through the gate, with the move that raises.
+/// role and by an agent, each refused through the install checks, with the move that raises.
 fn what_raises(broken: &mut Vec<String>) {
     let group_high = "GrantGroup(\"high\")";
     let holders_post = permit("InGroup(\"high\")", &moves("\"post\""));
@@ -204,7 +204,7 @@ fn what_raises(broken: &mut Vec<String>) {
             broken,
         );
     }
-    // The path the real binary takes, which stops here with no solver to ask.
+    // The path the production binary takes, which stops here with no solver to ask.
     let tools = Tools {
         cvc5: "/no/cvc5".to_owned(),
         z3: "/no/z3".to_owned(),
@@ -423,7 +423,7 @@ fn what_only_the_ir_says(broken: &mut Vec<String>) {
     }
 }
 
-// ---- every policy of a small vocabulary, on the real door ----
+// ---- every policy of a small vocabulary, on the one door ----
 
 /// A person holding these groups, and an owner if said.
 fn asker(groups: &[&str], owner: bool) -> RequestPrincipal {
@@ -531,7 +531,7 @@ fn every_small_policy(broken: &mut Vec<String>) {
         broken.push(format!("the small policies must hold both: {refused} refused, {passed} passed"));
     }
     println!(
-        "no-raising: {} small policies on the real door: {refused} refused, {passed} passed, {undecided_kept} refused where the door shows none",
+        "no-raising: {} small policies on the one door: {refused} refused, {passed} passed, {undecided_kept} refused where the door shows none",
         refused + passed
     );
 }

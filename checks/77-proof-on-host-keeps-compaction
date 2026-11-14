@@ -8,8 +8,8 @@
 # The file changes only with the protocol, so what passed is kept under the hash of what it read.
 #
 # It is S-LOG-10's check by that row's route, proven: the rule for any log size over the host's facts, as the entry asks. The
-# row still waits for what compacts on a real node, which nothing on main does yet, and for its planted defect there, so it is
-# held (promises/held.txt) until the compaction unit lands both.
+# row still waits for what compacts on a production node, which nothing on main does yet, and for its planted defect
+# there, so it is held (promises/held.txt) until the compaction unit lands both.
 # covers = ["C-11", "S-LOG-10"]
 # route = "proven"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).

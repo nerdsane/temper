@@ -4,7 +4,7 @@
 //! a calling module's run, pager.rs, of two door calls), and the waits of checks/49-status-timers (a timer declared on
 //! a status, which the step arms and cancels, decision 191 (p) item 4), and the teller (teller.qnt: moves that each ask
 //! one plain outside effect, S-WORK-07, S-DOOR-12). Each of a storm's tenants installs one of each
-//! through the front, under the verdict the real admission program journals on it, which is held beside it
+//! through the front, under the verdict the production admission program journals on it, which is held beside it
 //! (`counter.verdict`, `relay.verdict`, `pager.verdict`, `waits.verdict`), with what admission compiled of each module
 //! it names (`pager.artefact`, hex as admission writes it), and which checks/85-suite-verdicts-are-admissions holds to
 //! what admission journals now, as production reads it, so no solver and no compiler runs in a storm. A node reads a bundle it was not started with,
@@ -33,17 +33,17 @@ use temper_sim::{BesideABundle, Request};
 
 /// The counter's text, as its author's file has it, its marked part left for the generator.
 const COUNTER: &str = include_str!("../../../checks/admission-binary/app.qnt");
-/// What the real admission program journals on the counter's bundle.
+/// What the production admission program journals on the counter's bundle.
 const COUNTER_VERDICT: &str = include_str!("counter.verdict");
 /// The relay's text.
 const RELAY: &str = include_str!("relay.qnt");
-/// What the real admission program journals on the relay's bundle.
+/// What the production admission program journals on the relay's bundle.
 const RELAY_VERDICT: &str = include_str!("relay.verdict");
 /// The pager's text.
 const PAGER: &str = include_str!("pager.qnt");
 /// The pager's calling module, as its author wrote it.
 const PAGER_SOURCE: &str = include_str!("pager.rs");
-/// What the real admission program journals on the pager's bundle.
+/// What the production admission program journals on the pager's bundle.
 const PAGER_VERDICT: &str = include_str!("pager.verdict");
 /// What admission compiled of the pager's module, as it writes it beside that verdict.
 const PAGER_ARTEFACT: &str = include_str!("pager.artefact");
@@ -59,20 +59,20 @@ const KEYED_ARTEFACT: &str = include_str!("keyed.artefact");
 /// The teller's text: moves that each ask one plain outside effect of one of four destinations, each declaring what a
 /// destination may of its target (S-WORK-07, S-DOOR-12).
 const TELLER: &str = include_str!("teller.qnt");
-/// What the real admission program journals on the teller's bundle.
+/// What the production admission program journals on the teller's bundle.
 const TELLER_VERDICT: &str = include_str!("teller.verdict");
 /// The ledger's text.
 const LEDGER: &str = include_str!("ledger.qnt");
-/// What the real admission program journals on the ledger's bundle.
+/// What the production admission program journals on the ledger's bundle.
 const LEDGER_VERDICT: &str = include_str!("ledger.verdict");
 /// The guarded counter's text.
 const GUARDED: &str = include_str!("guarded.qnt");
-/// What the real admission program journals on the guarded counter's bundle.
+/// What the production admission program journals on the guarded counter's bundle.
 const GUARDED_VERDICT: &str = include_str!("guarded.verdict");
 /// The waits' text: the authored part of checks/status-timers/waits.qnt, its marked part left for the generator as
 /// relay.qnt's is, which checks/49-status-timers holds byte for byte to that file's.
 const WAITS: &str = include_str!("waits.qnt");
-/// What the real admission program journals on the waits' bundle.
+/// What the production admission program journals on the waits' bundle.
 const WAITS_VERDICT: &str = include_str!("waits.verdict");
 
 /// An app a storm can install, as the one loader made it, with what admission journals on it.
@@ -89,22 +89,22 @@ pub struct Loaded {
     pub artefacts: Vec<(String, String)>,
 }
 
-/// The counter, through the real generator and the one loader.
+/// The counter, through the one generator and the one loader.
 pub fn counter() -> Result<Loaded, String> {
     loaded(("counter.qnt", COUNTER), &[], (COUNTER_VERDICT, &[]))
 }
 
-/// The relay, through the real generator and the one loader.
+/// The relay, through the one generator and the one loader.
 pub fn relay() -> Result<Loaded, String> {
     loaded(("relay.qnt", RELAY), &[], (RELAY_VERDICT, &[]))
 }
 
-/// The waits, through the real generator and the one loader.
+/// The waits, through the one generator and the one loader.
 pub fn waits() -> Result<Loaded, String> {
     loaded(("waits.qnt", WAITS), &[], (WAITS_VERDICT, &[]))
 }
 
-/// The pager and its module's source, one bundle, through the real generator and the one loader.
+/// The pager and its module's source, one bundle, through the one generator and the one loader.
 pub fn pager() -> Result<Loaded, String> {
     loaded(
         ("pager.qnt", PAGER),
@@ -113,7 +113,7 @@ pub fn pager() -> Result<Loaded, String> {
     )
 }
 
-/// The keyed app and its module's source, one bundle, through the real generator and the one loader.
+/// The keyed app and its module's source, one bundle, through the one generator and the one loader.
 pub fn keyed() -> Result<Loaded, String> {
     loaded(
         ("keyed.qnt", KEYED),
@@ -122,22 +122,22 @@ pub fn keyed() -> Result<Loaded, String> {
     )
 }
 
-/// The teller, through the real generator and the one loader.
+/// The teller, through the one generator and the one loader.
 pub fn teller() -> Result<Loaded, String> {
     loaded(("teller.qnt", TELLER), &[], (TELLER_VERDICT, &[]))
 }
 
-/// The ledger, through the real generator and the one loader.
+/// The ledger, through the one generator and the one loader.
 pub fn ledger() -> Result<Loaded, String> {
     loaded(("ledger.qnt", LEDGER), &[], (LEDGER_VERDICT, &[]))
 }
 
-/// The guarded counter, through the real generator and the one loader.
+/// The guarded counter, through the one generator and the one loader.
 pub fn guarded() -> Result<Loaded, String> {
     loaded(("guarded.qnt", GUARDED), &[], (GUARDED_VERDICT, &[]))
 }
 
-/// An app's text and its modules' sources, one bundle as its author proposes it, through the real generator and the one
+/// An app's text and its modules' sources, one bundle as its author proposes it, through the one generator and the one
 /// loader, with the verdict admission journals on it and what admission compiled of each module that verdict names. A
 /// verdict on another bundle, one that does not admit it, one whose IR is not the one loader's on its text (which the
 /// storm's invariants judge by), or one naming a module with no compiled artefact held beside it is refused here, so a

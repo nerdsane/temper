@@ -53,7 +53,7 @@ out, how, el = recv_all(s, 90); print("slow header ->", out[:200], how, round(el
 s = sock(60); s.sendall(req("POST", p + "/App.add", rid + "-slowb", b'{"amount":1}').replace(b'{"amount":1}', b''))
 out, how, el = recv_all(s, 90); print("headers then no body ->", out[:200], how, round(el, 1)); s.close()
 print(" count", count())
-# 6. Many idle connections, while a real call happens
+# 6. Many idle connections, while a read and a move are asked
 idle = []
 try:
     for i in range(3000):

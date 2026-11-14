@@ -1,5 +1,5 @@
 //! `checks/49-quint-forms` (S-IR-02): what `forms/forms.qnt` writes and what `forms/operators.qnt` works out, through
-//! the real loader and the real step, and what a spec past a limit comes to. The script builds this against the real
+//! the one loader and the one step, and what a spec past a limit comes to. The script builds this against v2's
 //! crates.
 //!
 //! Each move's result is worked out by hand here, and every closed operator has an answer here: a skin that lowers one
@@ -206,7 +206,7 @@ fn sums_field(actor: &ActorRecords, called: &str) -> Option<Value> {
     actor.record(&name("Sums"), &OpaqueId::new("r".to_string()))?.get(&name(called)).cloned()
 }
 
-/// Each closed operator through the real step, against what it comes to by hand. Returns the operators answered.
+/// Each closed operator through the one step, against what it comes to by hand. Returns the operators answered.
 fn the_operators(table: &TransitionTable, broken: &mut Vec<String>) -> BTreeSet<&'static str> {
     let mut answered: BTreeSet<&'static str> = ANSWERED_ON_THE_WHOLE_FORM.into_iter().collect();
     let person = Principal::verified(CallerKind::Person, OpaqueId::new("someone".to_string()), None);
@@ -338,7 +338,7 @@ fn the_operators(table: &TransitionTable, broken: &mut Vec<String>) -> BTreeSet<
 /// first move, which that make caused, answers the record the kernel hands it as its sender, the note, whatever the note
 /// wrote; the same move with no message behind it is refused by its guard, and with no sender handed it is refused by the
 /// name of the answer it can't plan. The
-/// note, told so by a message, keeps who told it. Each comes out of the real step as worked out by hand here.
+/// note, told so by a message, keeps who told it. Each comes out of the one step as worked out by hand here.
 fn the_own_id_and_sender(dir: &Path, answered: &mut BTreeSet<&'static str>, broken: &mut Vec<String>) {
     let read = fs::read_to_string(dir.join("forms/sender.qnt")).map_err(|why| why.to_string());
     let written = read.and_then(|text| generate_marked_part(&text).map_err(|why| format!("{why:?}")));
@@ -458,7 +458,7 @@ fn the_parent_of(dir: &Path, answered: &mut BTreeSet<&'static str>, broken: &mut
     }
 }
 
-/// `sender`, on the entry and the note of `forms/sender.qnt`, through the real step as the kernel runs a move a message
+/// `sender`, on the entry and the note of `forms/sender.qnt`, through the one step as the kernel runs a move a message
 /// caused, handed the record that sent it (decision 191 (j)).
 fn the_sender(table: &TransitionTable, notes: &ActorRecords, answered: &mut BTreeSet<&'static str>, broken: &mut Vec<String>) {
     let id = |record: &str, of: &str| Value::Id { record: name(record), id: OpaqueId::new(of.to_string()) };
@@ -533,8 +533,8 @@ fn the_sender(table: &TransitionTable, notes: &ActorRecords, answered: &mut BTre
     }
 }
 
-/// What the entry's commit left when its first move came as a make through the kernel's own path, each machine the real
-/// one under the real door: a note's commit, as its log holds it, wrote note n7 and left the make of entry n1; the note's
+/// What the entry's commit left when its first move came as a make through the kernel's own path, each machine v2's
+/// own under the one door: a note's commit, as its log holds it, wrote note n7 and left the make of entry n1; the note's
 /// wake-up sends the make's copy; the entry's machine receives it. The sender is of another type than its receiver, so
 /// a kernel that named the receiver's type, or the receiver, as the sender is seen here. S-VERIFY-05's watch hears the
 /// entry's machine, as the simulator's does, so a watch that can't read a move a message caused as it was decided is seen
@@ -648,11 +648,11 @@ impl MoveWatch for BothReadings {
     }
 }
 
-/// `minted_id`, on `forms/minted.qnt`, through the real loader, the real step and the kernel's own commit and delivery
+/// `minted_id`, on `forms/minted.qnt`, through the one loader, the one step and the kernel's own commit and delivery
 /// (decisions 174 and 191 (p) 8; the made-records model's rules `a_minted_id_takes_the_senders_full_name`,
 /// `the_commit_stores_the_made_type` and `a_given_id_in_the_minted_form_is_refused`). A desk's first move makes a note
 /// under its own id and two under ids it leaves to the kernel, called and as a method: the loader holds the two as no id,
-/// the step plans them by the type they make, and the desk's commit, decided by the real machine under the real door,
+/// the step plans them by the type they make, and the desk's commit, decided by the kernel machine under the one door,
 /// stores them so, with a key each, which is the follow-on key of the desk's actor by its type and id, the caller's key,
 /// the position and the step, worked out here apart from the commit. Its wake-up sends each to the id that make's stored
 /// key mints, of the type its commit stored, the two apart and apart from the own id's, and a second holder reading the
@@ -716,7 +716,7 @@ fn the_minted_id(dir: &Path, answered: &mut BTreeSet<&'static str>, broken: &mut
     }
 }
 
-/// The desk's commit through the real machine, its wake-up's copies, another holder's under another bundle, a shelf's
+/// The desk's commit through the kernel machine, its wake-up's copies, another holder's under another bundle, a shelf's
 /// commit under the same id and key, and a caller's first moves.
 fn the_minted_ids_delivered(table: &TransitionTable, another: &TransitionTable) -> Result<(), String> {
     let serving = Serving {

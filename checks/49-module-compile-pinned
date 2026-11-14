@@ -2,8 +2,8 @@
 # What compiles a module for a node is the one the lock pins (S-MODULE-03; Sesh, decision 118: "yes, PIN uh was a module
 # compiler to latest"). A pinned build of this tree's tools/module-compile, by tools/module-compile/pinned.sh, comes to the
 # sha256 that crates/temper-admission/src/tool_lock.rs pins for `module_compile`, so the row moves whenever the tool, what
-# it links or the toolchain does. And the real admission program, with another build of it first on its search path, does
-# not run, naming the tool.
+# it links or the toolchain does. And the production admission program, with another build of it first on its search
+# path, does not run, naming the tool.
 # covers = ["S-MODULE-03"]
 # route = "structure"
 set -uo pipefail
@@ -22,7 +22,7 @@ if [ "$made" != "$pinned" ]; then
     broken=1
 fi
 
-# Another build first on admission's search path: the real program stops, and says which tool.
+# Another build first on admission's search path: the production program stops, and says which tool.
 cargo build -q --locked -p temper-admission || exit 2
 admission="${CARGO_TARGET_DIR:-target}/debug/temper-admission"
 mkdir -p "$built/other"

@@ -1,5 +1,5 @@
-//! `checks/49-rules-on-every-move` (S-VERIFY-06): the real generator and the real step on fixture apps
-//! that the real loader admits, with no mock.
+//! `checks/49-rules-on-every-move` (S-VERIFY-06): the one generator and the one step on fixture apps
+//! that the one loader admits, with no mock.
 //!
 //! Every safety rule whose reads stay in one actor has one check, whose reads and whose expression are the
 //! rule's own in the IR, as this program reads them for itself. For each such rule a move that breaks it
@@ -8,7 +8,7 @@
 //! field, reads the request, or reads the records before the move, fails here. The apps stand in for the
 //! corpus until the skin and the corpus land.
 //!
-//! Each of those moves also goes through the real actor machine, over rows behind its transaction, the one
+//! Each of those moves also goes through the kernel's actor machine, over rows behind its transaction, the one
 //! thing this program stands in for, each by the path its cause takes on a node: a request through the seam, a
 //! fire as its arming's timer, and an intent, a message, a module's answer and an effect's answer from the commit
 //! that left it, stored in the log (`delivered.rs`). A request is answered with the rule's name and writes
@@ -22,7 +22,7 @@
 //! another actor of the same app is applied, under every cause, though a group's rules read records it does
 //! not hold: a rule runs on its own actor's moves and on no other's.
 //!
-//! The script builds this file against the real crates and runs it.
+//! The script builds this file against v2's crates and runs it.
 
 #[path = "../one-door/under_the_door.rs"]
 mod under_the_door;
@@ -1009,7 +1009,7 @@ fn broke(rule: &str) -> RefusedFor {
     }
 }
 
-/// The breach through the real machine, where it must break its rule.
+/// The breach through the kernel machine, where it must break its rule.
 fn breach_on_the_machine(table: &TransitionTable, breach: &Breach, broken: &mut Vec<String>) -> Result<(), MachineError> {
     refused_on_the_machine(table, breach, &broke(breach.rule), broken)
 }

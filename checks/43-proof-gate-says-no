@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# What the small checker's gate does when it can't run, or when what it finds is not what its manifest says.
+# What the proof check does when it can't run, or when what it finds is not what its manifest says.
 # `checks/43-small-checker` holds it on a corpus that passes, so it never takes these paths. It must say which
 # of the two it is: a manifest it can't read, a tool the lock doesn't pin, a file it can't read and a solver that
 # gives no answer are "could-not-run", which is no result, and a question whose answer is not its row's is "fail".

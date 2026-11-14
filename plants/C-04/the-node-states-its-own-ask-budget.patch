@@ -1,6 +1,6 @@
 check: 46-ask-limits-are-the-nodes
 line: vendor/temperd/crates/runtime/src/node.rs defines ASK_WITHIN_MS of its own
-why: C-04: the node part states its own ask budget (30 s) in place of taking the one temperd_messaging::retry defines beside the send it budgets, so a real node's Node::ask would give up sooner than the simulator's asks, which name the budget's own (60 s).
+why: C-04: the node part states its own ask budget (30 s) in place of taking the one temperd_messaging::retry defines beside the send it budgets, so a production node's Node::ask would give up sooner than the simulator's asks, which name the budget's own (60 s).
 
 diff --git a/vendor/temperd/crates/runtime/src/node.rs b/vendor/temperd/crates/runtime/src/node.rs
 index 00a4ce388..927e892c1 100644

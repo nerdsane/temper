@@ -1,5 +1,5 @@
-//! `checks/49-calling-module-build` (S-MODULE-02, S-MODULE-08, S-MODULE-11), through the real build step, the pinned Verus
-//! and rustc, the program that compiles and the real engine. Exit 1 is a broken rule, and exit 2 means this could not run.
+//! `checks/49-calling-module-build` (S-MODULE-02, S-MODULE-08, S-MODULE-11), through the build step, the pinned Verus and
+//! rustc, the program that compiles and the node's engine. Exit 1 is a broken rule, and exit 2 means this could not run.
 
 use std::collections::BTreeMap;
 use std::fs;
