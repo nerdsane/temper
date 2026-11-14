@@ -1,0 +1,18 @@
+check: 48-scope
+line: the door's ask of a tenant's log says, by its stage, that it is the door's first
+by: plantwriter-2
+why: S-TENANT-01 and S-LOG-11: the door takes each of its asks, at every stage, as its first ask, of the cluster's log, so a node answers a tenant's log's facts only from what it kept as the cluster's claims, and keeps for its life, under the cluster's scope, any reply of a tenant's log that `keeps` takes.
+
+diff --git a/crates/temper-kernel/src/caller.rs b/crates/temper-kernel/src/caller.rs
+index aac78b855..53d4b05ba 100644
+--- a/crates/temper-kernel/src/caller.rs
++++ b/crates/temper-kernel/src/caller.rs
+@@ -177,7 +177,7 @@ impl VerifyingAsk {
+     /// Whether this is the door's first ask, of the cluster's log, whose a pair is: the one ask whose reply a node may
+     /// keep for its life (`NodeClaims`), known by its stage, with no name the kernel holds.
+     pub fn asks_whose_issuer(&self) -> bool {
+-        matches!(*self.stage, Stage::WhoseIssuer)
++        matches!(*self.stage, Stage::WhoseIssuer | Stage::Binding { .. } | Stage::Standing { .. })
+     }
+ }
+ 

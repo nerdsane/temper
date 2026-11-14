@@ -12,7 +12,7 @@ use crate::encoding::{Canonical, from_ir_bytes, value_to_ir_bytes};
 use crate::errors::SeedStepError;
 use crate::hash::{Hash, bytes_of_hex, hex_of};
 use crate::kinds::App;
-use crate::limits::{DepthLeft, RECURSION, SEEDS_AT_ADMISSION};
+use crate::limits::{DepthLeft, RECURSION, SEEDS_AT_ADMISSION, SEEDS_PAST_THE_SET};
 use crate::values::{Name, Text};
 
 /// The fixed seeds every bundle runs on, each on the kernel's own simulator with its faults on: from one, as many as
@@ -77,16 +77,10 @@ impl SeedAnswer {
     pub fn lines(&self) -> Vec<String> {
         let mut lines = Vec::from([format!("seeds bundle {}", self.bundle)]);
         for run in &self.runs {
-            let SeedRun {
-                seed,
-                trace,
-                commits,
-                module_calls: calls,
-                takeovers,
-                failed,
-            } = run;
+            let (seed, trace, commits) = (run.seed, &run.trace, run.commits);
+            let (calls, takeovers) = (run.module_calls, run.takeovers);
             let ran = format!("trace {trace} commits {commits} module calls {calls} takeovers {takeovers}");
-            lines.push(match failed {
+            lines.push(match &run.failed {
                 None => format!("seed {seed} passed {ran}"),
                 Some((at, why)) => format!("seed {seed} failed {ran} transition {at}: {}", one_line(why)),
             });
@@ -103,24 +97,24 @@ impl SeedAnswer {
     pub fn encoded(&self) -> Option<String> {
         let depth = || DepthLeft::of(RECURSION);
         let mut out = Vec::new();
-        Text::from(self.bundle.as_str()).encode(&mut out, depth()).ok()?;
         let seeds: Vec<u64> = self.runs.iter().map(|run| run.seed).collect();
-        let traces: Vec<Text> = self.runs.iter().map(|run| Text::from(run.trace.as_str())).collect();
         let commits: Vec<u64> = self.runs.iter().map(|run| run.commits).collect();
         let calls: Vec<u64> = self.runs.iter().map(|run| run.module_calls).collect();
         let takeovers: Vec<u64> = self.runs.iter().map(|run| run.takeovers).collect();
-        let failed_at: Vec<Option<u64>> = self
+        let traces: Vec<Text> = self.runs.iter().map(|run| Text::from(run.trace.as_str())).collect();
+        let (failed_at, failed_why): (Vec<Option<u64>>, Vec<Option<Text>>) = self
             .runs
             .iter()
-            .map(|run| run.failed.as_ref().map(|(at, _)| *at))
-            .collect();
-        let failed_why: Vec<Option<Text>> = self
-            .runs
-            .iter()
-            .map(|run| run.failed.as_ref().map(|(_, why)| Text::from(why.as_str())))
-            .collect();
+            .map(|run| {
+                run.failed
+                    .as_ref()
+                    .map(|(at, why)| (*at, Text::from(why.as_str())))
+                    .unzip()
+            })
+            .unzip();
         let kinds: Vec<Text> = self.landed.iter().map(|(kind, _)| Text::from(kind.as_str())).collect();
         let times: Vec<u64> = self.landed.iter().map(|(_, times)| *times).collect();
+        Text::from(self.bundle.as_str()).encode(&mut out, depth()).ok()?;
         seeds.encode(&mut out, depth()).ok()?;
         traces.encode(&mut out, depth()).ok()?;
         commits.encode(&mut out, depth()).ok()?;
@@ -187,20 +181,32 @@ impl SeedAnswer {
         Ok(answer)
     }
 
-    /// Why this answer refuses the bundle with this hash, or `None` if it admits it: it must be of this bundle and of
-    /// every seed of the set, in order, with each passing, and its runs must have reached each kind of fault listed, and
-    /// for an app that makes an outside call, an outside call failing too; and for an app with modules, a module call run,
-    /// asked before the faults.
-    pub fn refusal(&self, bundle: &str, calls_out: bool, has_modules: bool) -> Option<SeedStepError> {
+    /// This answer with another run's after it: that run's seeds in turn, and its landings added to each kind's.
+    pub fn add(&mut self, more: SeedAnswer) {
+        self.runs.extend(more.runs);
+        for (kind, times) in more.landed {
+            match self.landed.iter_mut().find(|(known, _)| *known == kind) {
+                Some((_, sum)) => *sum = sum.saturating_add(times),
+                None => self.landed.push((kind, times)),
+            }
+        }
+    }
+
+    /// Why this answer refuses the bundle with this hash, or `None` if it admits it, when admission asked for seeds
+    /// 1 to `ran`: the set's, and any past it (decision 202). It must be of this bundle and of exactly those seeds, in
+    /// turn, with each passing, and its runs must have reached each kind of fault listed, and for an app that makes an
+    /// outside call, an outside call failing too; and for an app with modules, a module call run, asked before the
+    /// faults.
+    pub fn refusal(&self, bundle: &str, ran: u64, calls_out: bool, has_modules: bool) -> Option<SeedStepError> {
         if self.bundle != bundle {
             return Some(SeedStepError::OtherBundle {
                 answered: self.bundle.clone(),
             });
         }
         let seeds: Vec<u64> = self.runs.iter().map(|run| run.seed).collect();
-        let set = seed_set();
-        if seeds != set {
-            return Some(SeedStepError::OtherSeeds { ran: seeds, set });
+        let (asked, least): (Vec<u64>, u64) = ((1..=ran).collect(), SEEDS_AT_ADMISSION.value().0);
+        if seeds != asked || ran < least || ran > least.saturating_add(SEEDS_PAST_THE_SET.value().0) {
+            return Some(SeedStepError::OtherSeeds { ran: seeds, asked });
         }
         if let Some(run) = self.runs.iter().find(|run| run.failed.is_some()) {
             let (transition, why) = run.failed.clone().unwrap_or_default();
@@ -217,16 +223,14 @@ impl SeedAnswer {
             return Some(SeedStepError::NoModuleCall);
         }
         let calling_out = FAULTS_TO_REACH_CALLING_OUT.iter().filter(|_| calls_out);
-        for &(fault, kind) in FAULTS_TO_REACH.iter().chain(calling_out) {
-            let reached = self
-                .landed
-                .iter()
-                .any(|(name, times)| name.as_str() == kind && *times > 0);
-            if !reached {
-                return Some(SeedStepError::FaultNotReached { kind, fault });
-            }
-        }
-        None
+        let reached = |kind: &str| self.landed.iter().any(|(name, times)| name == kind && *times > 0);
+        let missed: Vec<(&'static str, &'static str)> = FAULTS_TO_REACH
+            .iter()
+            .chain(calling_out)
+            .filter(|&&(_, kind)| !reached(kind))
+            .map(|&(fault, kind)| (kind, fault))
+            .collect();
+        (!missed.is_empty()).then_some(SeedStepError::FaultNotReached { missed, ran })
     }
 }
 

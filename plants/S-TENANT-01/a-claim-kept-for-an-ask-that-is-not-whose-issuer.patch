@@ -1,0 +1,24 @@
+check: 48-scope
+line: a node keeps the cluster log's claim heard for an ask of no ResolveIssuer that its caller says is the claim ask
+by: plantwriter-2
+why: S-TENANT-01 and S-LOG-11: `keeps` no longer asks that the ask was of whose an issuer is, so a found reply heard for any ask its caller says is the claim ask, read at the log asked and naming a tenant and its log with no keys, is kept under the cluster's scope for the node's life and answers that ask from then on.
+
+diff --git a/crates/temper-kernel/src/caller.rs b/crates/temper-kernel/src/caller.rs
+index fe034d4f2..48ebe6673 100644
+--- a/crates/temper-kernel/src/caller.rs
++++ b/crates/temper-kernel/src/caller.rs
+@@ -190,12 +190,11 @@ impl VerifyingAsk {
+ /// of a tenant's caller is read from its tenant's log. A pair no tenant has claimed is asked again, since one may claim
+ /// it later, and so is the platform issuer's keys, which the platform's own callers read (DST-FINDINGS 202: every
+ /// request asked this first).
+-fn keeps(actor: &str, body: &[u8], reply: &[u8]) -> bool {
++fn keeps(actor: &str, _body: &[u8], reply: &[u8]) -> bool {
+     let Ok(PlatformReply::Found { fact, read }) = PlatformReply::from_bytes(reply) else {
+         return false;
+     };
+-    PlatformRequest::from_bytes(body).is_ok_and(|asked| asked.action == PlatformAction::ResolveIssuer)
+-        && read.iter().any(|one| one.log == actor)
++    read.iter().any(|one| one.log == actor)
+         && field_in(&fact, field::KEYS).is_none()
+         && field_in(&fact, field::TENANT).and_then(tenant_in).is_some()
+         && matches!(field_in(&fact, field::LOG), Some(Value::Text(_)))

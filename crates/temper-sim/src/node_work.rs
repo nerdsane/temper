@@ -540,6 +540,8 @@ type Underway = Pin<Box<dyn Future<Output = (Vec<StartReport>, Result<(), core::
 /// One life of one node's program: its seam, the program while it starts, and what its start said once it has ended.
 pub(crate) struct ProgramOfALife {
     pub(crate) boots: u64,
+    /// Its node's wall clock as it began, as serve reads `Node::now_ms` once `Node::start` returns.
+    pub(crate) boot_ms: Option<u64>,
     seam: ProgramSeamHere,
     starting: Option<Underway>,
     pub(crate) reports: Option<Vec<StartReport>>,
@@ -564,13 +566,18 @@ pub(crate) struct ProgramAsked {
 }
 
 impl ProgramOfALife {
-    /// A node's program begins for this life of it, as `temper-serve` runs it, with this configuration, following the
-    /// grants of each app it was started with whose policy reads one.
-    pub(crate) fn begins(boots: u64, config: OperatorConfig, followed: Vec<FollowedGrants>) -> Self {
+    /// A node's program begins for this life of it, at this time on its node's wall clock, as `temper-serve` runs it,
+    /// with this configuration, following the grants of each app it was started with whose policy reads one.
+    pub(crate) fn begins(
+        (boots, boot_ms): (u64, Option<u64>),
+        config: OperatorConfig,
+        followed: Vec<FollowedGrants>,
+    ) -> Self {
         let seam = ProgramSeamHere::default();
         let starting: Underway = Box::pin(program::node_program(seam.clone(), config, followed, ()));
         Self {
             boots,
+            boot_ms,
             seam,
             starting: Some(starting),
             reports: None,
