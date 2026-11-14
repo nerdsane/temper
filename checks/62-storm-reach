@@ -16,7 +16,7 @@
 # covers = ["C-09"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["crate:temper-scenarios", "crates/temper-scenarios", "scenarios", "checks/storm-reach", "version:python3"]
+# reads = ["crate:temper-scenarios", "crates/temper-scenarios", "scenarios", "checks/storm-reach", "checks/admission-binary/app.qnt", "version:python3"]
 set -uo pipefail
 floors=checks/storm-reach/floors.txt
 reader=checks/storm-reach/reach.py
