@@ -91,7 +91,7 @@ No covers line named these, in the retired scenarios or in the suite.
 
 | ID | Promise | What holds it now |
 |---|---|---|
-| S-VERIFY-08 | Module review is a required step of the install gate | nothing |
+| S-VERIFY-08 | Module review is a required step of admission | nothing |
 | S-LOG-12 | An app's data is one unit: copies, a restore that builds a new app, an export | nothing. No restore or export exists yet (`docs/NOT-WIRED.md`, restore-and-export), and no copy to a second place
 | S-WORK-06 | Other apps are reached only by messages | nothing. No cross-app message is delivered yet |
 | S-WORK-10 | Cron is a next-time function over pinned time-zone rules | nothing |
