@@ -1374,7 +1374,9 @@ fn facts_of(
             action_inputs.push((index, inputs.len()));
             let stored = child_type(app, ty).map(|(child, parent)| {
                 let (child, parent) = (child.as_str(), parent.as_str());
-                format!(" (each {child} under these {parent} slots at each text the search tries, and each a state names)")
+                format!(
+                    " (each {child} under these {parent} slots at each text the search tries, and each a state names)"
+                )
             });
             let stored = stored.unwrap_or_default();
             inputs.push(InputFacts {
@@ -2243,14 +2245,19 @@ impl AppOnTheStep {
 /// An action's assignments in this state, where a key names a child, or `None` where none does. Such a key holds its
 /// parent's slot; it takes instead each id a caller could give it: a child under that parent at each text the search
 /// tries, absent or not, and each child of its type a record or a field of this state holds (S-IR-05, S-WORK-12).
-fn children_named(app: &App, action: &Action, offered: &Offered, at: usize, state: &AppState) -> Option<Vec<Input>> {
+fn children_named(
+    app: &App,
+    action: &Action,
+    (assignments, texts): (&[Input], &BTreeSet<String>),
+    state: &AppState,
+) -> Option<Vec<Input>> {
     let mut all: Option<Vec<BTreeMap<Name, Value>>> = None;
     for (key, (record, _)) in caller_keys(&action.input).filter_map(|(key, ty)| Some((key, child_type(app, ty)?))) {
-        let all = all.get_or_insert_with(|| offered.actions[at].assignments.iter().map(|input| (**input).clone()).collect());
+        let all = all.get_or_insert_with(|| assignments.iter().map(|input| (**input).clone()).collect());
         let mut ids: BTreeSet<OpaqueId> = BTreeSet::new();
         let parents = all.iter().filter_map(|one| one.get(key));
         for parent in parents.filter_map(|one| if let Value::Id { id, .. } = one { Some(id) } else { None }) {
-            ids.extend(offered.texts.iter().map(|text| OpaqueId::of_child(parent, text)));
+            ids.extend(texts.iter().map(|text| OpaqueId::of_child(parent, text)));
         }
         for (of_type, rows) in state.records.iter() {
             ids.extend(rows.keys().filter(|_| of_type == record).cloned());
@@ -2258,7 +2265,13 @@ fn children_named(app: &App, action: &Action, offered: &Offered, at: usize, stat
                 ids_held(field, record, DepthLeft::of(RECURSION), &mut ids);
             }
         }
-        let ids: Vec<Value> = ids.into_iter().map(|id| Value::Id { record: record.clone(), id }).collect();
+        let ids: Vec<Value> = ids
+            .into_iter()
+            .map(|id| Value::Id {
+                record: record.clone(),
+                id,
+            })
+            .collect();
         let mut named = extended(all, key, &ids);
         named.sort();
         named.dedup();
@@ -2383,12 +2396,12 @@ impl ExploreStep for AppOnTheStep {
 
     fn app_moves(&self, instance: &Instance<Pick>, state: &AppState, moves: &mut Vec<AppMove>) {
         let offered = self.offered_on(instance);
-        for (at, (action, one)) in self.app().actions.iter().zip(&offered.actions).enumerate() {
+        for (action, one) in self.app().actions.iter().zip(&offered.actions) {
             // A child's id is made of its parent's, so its records are those its parent's moves made, and an input that
             // names one takes what this state gives it.
             let stored = state.records.get(&action.record).into_iter().flat_map(BTreeMap::keys);
             let mut records: Vec<&OpaqueId> = stored.filter(|id| !one.records.contains(id)).collect();
-            let widened = children_named(self.app(), action, &offered, at, state);
+            let widened = children_named(self.app(), action, (&one.assignments, &offered.texts), state);
             // Where a key names a child, its slots' moves are offered with what this state gives it; if not, as the
             // instance gave them.
             records.extend(widened.iter().flat_map(|_| &one.records));
