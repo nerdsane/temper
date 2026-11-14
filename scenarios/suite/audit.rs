@@ -18,7 +18,9 @@
 //!   within the storm by the one client's tries (a handler that failed on a node's disk, its request asked again and
 //!   committed on another node: DST-FINDINGS 201) and in the quiet phase for every keyed write the storm left with no
 //!   answer, which may then commit. A later ask told `Replayed` onto that commit is no such ask: the commit was there
-//!   before it, so the refused or failed answer is held to it.
+//!   before it, so the refused or failed answer is held to it. Nor is the commit of another write under the same key
+//!   held against a write refused as that key's conflict (S-COMMIT-03), where the client asked that other write under
+//!   it first, as a focused storm's key-again step does (decision 208): that commit is the other write's.
 //! - **A read reflects only what is confirmed (S-LOG-02).** A read's or a page's answer that reflects a position
 //!   reflects one the rebuilt log holds. The storm's read step (`Run::a_read`) asks reads through the nodes' fronts;
 //!   this counts what it judges, and the run's end says the counts. A platform log's read is held by its own reply's
@@ -50,7 +52,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use temper_kernel::Row;
 use temper_kernel::claims::GrantedMove;
-use temper_kernel::commit::{AskedOfASet, CommitKey, CommitRecord, Conditional, MoveReply, MoveRequest};
+use temper_kernel::commit::{AskedOfASet, CommitKey, CommitRecord, Conditional, MoveReply, MoveRequest, RefusedFor};
 use temper_kernel::log::{LOG_PREFIX, log_key};
 use temper_kernel::outcome::{ReadOutcome, WriteOutcome};
 use temper_kernel::platform::{PlatformReply, PlatformRequest};
@@ -104,6 +106,29 @@ fn key_of(body: &[u8]) -> Option<String> {
         return key_of(&asked.asked);
     }
     None
+}
+
+/// One write as S-COMMIT-03 tells it from another under one key: its record's type, its action, its record and its input.
+type Write = (String, String, String, Vec<(String, temper_ir::values::Value)>);
+
+/// The write a body asks, by the kernel's own forms (`Write`). Its principal is the one its caller's credential gave, as
+/// the shell asks, not what the body names, so it is left out.
+fn write_of(body: &[u8]) -> Option<Write> {
+    let asked = if let Ok(asked) = MoveRequest::from_bytes(body) {
+        asked
+    } else if let Ok(asked) = Conditional::from_bytes(body) {
+        asked.request
+    } else if let Ok(asked) = GrantedMove::from_bytes(body) {
+        asked.request
+    } else {
+        return write_of(&AskedOfASet::from_bytes(body).ok()?.asked);
+    };
+    Some((
+        asked.set.as_str().to_owned(),
+        asked.action.as_str().to_owned(),
+        asked.record.as_str().to_owned(),
+        asked.input,
+    ))
 }
 
 /// An actor's log as these rows hold it, by position, each commit as its row's bytes.
@@ -234,8 +259,28 @@ impl Audit {
                                     && applied_by(later) == Some(applied)
                             })
                         };
+                        // Or another write's: refused as its key's conflict (S-COMMIT-03: the key already names another
+                        // write on this actor, another action, other params or another principal), where the client
+                        // asked another write under that key on that actor before this one's end was heard, as the
+                        // storms' key-again step does. Then the commit under the key is that write's, and this write's
+                        // own committed nothing; that the commit is the first write's is the repeat judge's to hold
+                        // (inv_commit.rs, `a_repeat_gets_its_first_receipt`). A conflict told with no other write asked
+                        // under the key is no such refusal, and is held to the bucket as any other.
+                        let another_writes = matches!(
+                            outcome,
+                            WriteOutcome::Refused {
+                                reason: RefusedFor::KeyConflict,
+                                ..
+                            }
+                        ) && heard.iter().any(|other| {
+                            other.id != one.id
+                                && !other.sent_after_the_end_of(one)
+                                && other.actor == one.actor
+                                && key_of(&other.body).as_ref() == Some(&key)
+                                && write_of(&other.body) != write_of(&one.body)
+                        });
                         match applied_under(held, &key) {
-                            Some(applied) if made_later(applied) => {
+                            Some(applied) if made_later(applied) || another_writes => {
                                 judged.unjudged = judged.unjudged.saturating_add(1);
                             }
                             Some(applied) => {
