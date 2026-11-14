@@ -49,15 +49,6 @@ pub struct Closure<'a> {
     env: Env<'a>,
 }
 
-impl<'a> Closure<'a> {
-    /// This function once for each item its body lists as written, with that item as its body, or nothing if its body is
-    /// no list as written.
-    pub fn each_listed(&self) -> Option<Vec<Self>> {
-        let items = crate::forms::list_items(self.body)?;
-        Some(items.iter().map(|body| Self { body, ..self.clone() }).collect())
-    }
-}
-
 #[derive(Clone, Debug)]
 pub enum Held<'a> {
     Value(Lowered),
@@ -126,6 +117,20 @@ impl<'p, 'a> Lowering<'p, 'a> {
     /// recursive function spends its own depth, so it calls `deeper` itself and hands only what that gave.
     pub fn below(&self, module: usize, span: Span, deeper: Result<Below, LimitReached>) -> Result<Below, Refusal> {
         deeper.map_err(|reached| self.limit_at(module, span, reached))
+    }
+
+    /// This function once for each item its body lists as written, with that item as its body, as this lowering reads
+    /// a list: `[..]`, or a call of `List` that reaches the library's, so no binding around the function and no
+    /// definition of the program names it. Nothing if its body is no such list.
+    pub fn each_listed(&self, function: &Closure<'a>) -> Option<Vec<Closure<'a>>> {
+        let items = crate::forms::list_items(function.body)?;
+        if let ExprKind::Call { operator, .. } = &function.body.kind
+            && (function.env.iter().any(|(bound, _)| *bound == operator.last().text)
+                || self.program.find_value(function.module, operator).is_some())
+        {
+            return None;
+        }
+        Some(items.iter().map(|body| Closure { body, ..function.clone() }).collect())
     }
 
     pub fn wire(&self, module: usize, quint: &str, span: Span) -> Result<Name, Refusal> {

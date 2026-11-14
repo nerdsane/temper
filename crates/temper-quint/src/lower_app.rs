@@ -2407,7 +2407,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 if let [.., outline, _] = arguments
                     && form == "each_leads_to_by"
                 {
-                    let Some(points) = self.points_of(index, &record, outline, &below)? else {
+                    let Some(points) = self.points_of(index, (table, outline), &below)? else {
                         return self.not_literal(index, outline.span, form);
                     };
                     leads_to_outline = points;
@@ -2462,24 +2462,33 @@ impl<'p, 'a> Reading<'p, 'a> {
         Ok(Ok((record, holds.expr)))
     }
 
-    /// The points of an outline of each record: a function of the record whose body lists them as written, each point
-    /// read of the record as `of_each_record` reads a function's value, so no lowered kind is read back, and as there,
-    /// one that reads a table is refused.
-    fn points_of(&mut self, index: usize, record: &Name, of: &'a Expr<'a>, below: &Below) -> Result<Points, Refusal> {
-        let before = self.lowering.tables_read;
-        let Held::Function(held) = self.lowering.lower(index, of, &Vec::new(), below.child())? else {
-            return self.refuse(index, of.span, Reason::FunctionNotLiteral);
+    /// The points of an outline of each record: a function of the table's record whose body lists them as written,
+    /// each point read of the record as `of_each_record` reads a function's value, the table and the function read as
+    /// there, so no lowered kind is read back and the lowering counts and names as it did. Nothing if the body is no
+    /// list as written.
+    fn points_of(&mut self, index: usize, of: (&'a Expr<'a>, &'a Expr<'a>), below: &Below) -> Result<Points, Refusal> {
+        let (table, outline) = of;
+        let Held::Value(Lowered {
+            shape: Shape::Table(record),
+            ..
+        }) = self.lowering.lower(index, table, &Vec::new(), below.child())?
+        else {
+            return self.refuse(index, table.span, Reason::NotATable);
         };
-        let Some(points) = held.each_listed() else {
+        let before = self.lowering.tables_read;
+        let Held::Function(held) = self.lowering.lower(index, outline, &Vec::new(), below.child())? else {
+            return self.refuse(index, outline.span, Reason::FunctionNotLiteral);
+        };
+        let Some(points) = self.lowering.each_listed(&held) else {
             return Ok(None);
         };
-        let (this, mut read) = (as_this(record), Vec::new());
+        let (this, mut read) = (as_this(&record), Vec::new());
         for one in &points {
-            let held = self.lowering.apply(one, vec![this.clone()], of.span, below.child())?;
-            read.push(self.lowering.value(index, of.span, held)?.expr);
+            let held = self.lowering.apply(one, vec![this.clone()], outline.span, below.child())?;
+            read.push(self.lowering.value(index, outline.span, held)?.expr);
         }
         if self.lowering.tables_read != before {
-            return self.refuse(index, of.span, Reason::ReadsATable);
+            return self.refuse(index, outline.span, Reason::ReadsATable);
         }
         Ok(Some(read))
     }
