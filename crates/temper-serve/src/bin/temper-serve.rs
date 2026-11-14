@@ -1017,7 +1017,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         framed(&answer)
     };
     let ready = Ready::not_yet();
-    let said = (temper_api::http::busy(), temper_api::http::not_ready());
+    let said = (temper_api::http::busy(), framed(&temper_api::http::not_ready()));
     let listening =
         listen_from_now(&settings.listen, said, reading, answering, ready.clone()).map_err(WillNotServe::Listener)?;
     say(&format!("serve: listening on {}", settings.listen));

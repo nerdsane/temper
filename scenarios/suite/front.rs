@@ -31,7 +31,7 @@ use temper_ir::verdict_record::VerdictRecord;
 use temper_kernel::Row;
 use temper_kernel::admitted::verdicts_among;
 use temper_kernel::caller::NodeClaims;
-use temper_kernel::outcome::{CallEnded, FailureCode};
+use temper_kernel::outcome::CallEnded;
 use temper_kernel::outside::Journaled;
 use temper_kernel::platform::PlatformMachine;
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce};
@@ -239,8 +239,8 @@ impl Front {
     /// listener's hold, and the node's asks of its grants before a request); then each ask the shells made, sent once, in
     /// the order they made them.
     fn send(&self, (sim, judge): (&mut Sim<PlatformMachine>, &mut Judge)) -> Result<(), Failure> {
-        while let Some((try_of, node)) = self.next_beginning() {
-            let begun = sim.before_a_request(node, judge)?;
+        while let Some((try_of, node, life)) = self.next_beginning() {
+            let begun = sim.before_a_request(node, life, judge)?;
             self.book.borrow_mut().begun.insert(try_of, begun);
         }
         loop {
@@ -285,8 +285,9 @@ impl Front {
         }
     }
 
-    /// The first request whose shell is to begin, taken off the queue: its try's number and its node.
-    fn next_beginning(&self) -> Option<(u64, u64)> {
+    /// The first request whose shell is to begin, taken off the queue: its try's number, its node and the life of the
+    /// node it came to.
+    fn next_beginning(&self) -> Option<(u64, u64, Option<u64>)> {
         let mut book = self.book.borrow_mut();
         (!book.beginning.is_empty()).then(|| book.beginning.remove(0))
     }
@@ -409,6 +410,7 @@ impl Front {
                 life: self.book.borrow().life_of(node),
                 claims: Rc::clone(&self.claims),
                 asked_last: Cell::new(0),
+                began_in: Cell::new((0, 0)),
             };
             let request = (calling.request)(world.elapsed_ms());
             let reads_a_status = matches!(
@@ -423,7 +425,7 @@ impl Front {
                 if on.begun().await {
                     shell::answer(&api, &on, &request).await
                 } else {
-                    temper_api::refusal::failed(FailureCode::Runtime)
+                    temper_api::http::not_ready()
                 }
             }));
             moved = true;
@@ -501,8 +503,9 @@ pub struct Book {
     heard_mono: BTreeMap<u64, u64>,
     /// The ask a shell has just taken the end of, and when that end was heard, for its `heard_reply`.
     just_heard: Option<(u64, u64)>,
-    /// Each try whose shell is to begin, by the front's count of tries, at its node, in the order they came.
-    beginning: Vec<(u64, u64)>,
+    /// Each try whose shell is to begin, by the front's count of tries, at its node and the life of the node it came to,
+    /// in the order they came.
+    beginning: Vec<(u64, u64, Option<u64>)>,
     /// How each try's beginning ended, by the front's count of tries, until its shell takes it.
     begun: BTreeMap<u64, Begun>,
     /// How many nonces each life of each node has made, by the node and its count of processes, as serve's shell counts
@@ -648,18 +651,20 @@ struct OnNode {
     claims: Rc<RefCell<BTreeMap<u64, LifesClaims>>>,
     /// The id of the ask its shell made last, whose end `heard_reply` is told of.
     asked_last: Cell<u64>,
+    /// The life of its node its request began in and that life's boot, once it has begun (`begun`): what its nonces
+    /// are derived under, as serve's shell derives them under its own process's.
+    began_in: Cell<(u64, u64)>,
 }
 
 impl OnNode {
-    /// Its request begins at its node, once, as serve's listener hands it on and its shell asks its grants: the front
-    /// begins it (`Front::send`), and this awaits how that ended.
-    fn begun(&self) -> Beginning {
-        self.book.borrow_mut().beginning.push((self.try_of, self.node));
-        Beginning {
-            book: Rc::clone(&self.book),
-            try_of: self.try_of,
-            caller: self.caller,
-        }
+    /// Its request begins at its node, once, in the life of the node it came to, as serve's listener hands it on and
+    /// its shell asks its grants: the front begins it (`Front::send`), and this awaits how that ended.
+    fn begun(&self) -> Beginning<'_> {
+        self.book
+            .borrow_mut()
+            .beginning
+            .push((self.try_of, self.node, self.life));
+        Beginning { on: self }
     }
 
     /// One ask, once, by this way in: the front sends it, and this awaits its end.
@@ -691,26 +696,36 @@ impl OnNode {
 }
 
 /// How a request's beginning at its node ended, which the front tells and this takes. One whose node's life ended
-/// first is never over, and its caller hears nothing, as a dropped connection tells it nothing.
-struct Beginning {
-    book: Rc<RefCell<Book>>,
-    try_of: u64,
-    caller: u64,
+/// first, before or after its node handed it on, is never over, and its caller hears nothing, as a dropped connection
+/// tells it nothing.
+struct Beginning<'a> {
+    on: &'a OnNode,
 }
 
-impl Future for Beginning {
+impl Future for Beginning<'_> {
     /// Whether its node's listener handed it on, or else held it to its deadline.
     type Output = bool;
     fn poll(self: Pin<&mut Self>, _context: &mut Context<'_>) -> Poll<bool> {
-        let mut book = self.book.borrow_mut();
-        match book.begun.remove(&self.try_of) {
-            Some(Begun::Goes) => Poll::Ready(true),
-            Some(Begun::NotReady) => Poll::Ready(false),
-            Some(Begun::Gone) => {
-                book.dropped.insert(self.caller);
+        let on = self.on;
+        let mut book = on.book.borrow_mut();
+        let begun = book.begun.remove(&on.try_of);
+        // The life it began in, as the front last read the node: one gone since took the connection with it.
+        let life = book
+            .lives
+            .iter()
+            .find(|life| life.node == on.node && Some(life.boots) == on.life)
+            .and_then(|life| Some((life.boots, life.boot_ms?)));
+        match (begun, life) {
+            (Some(Begun::Goes), Some(began_in)) => {
+                on.began_in.set(began_in);
+                Poll::Ready(true)
+            }
+            (Some(Begun::NotReady), _) => Poll::Ready(false),
+            (Some(Begun::Goes | Begun::Gone), _) => {
+                book.dropped.insert(on.caller);
                 Poll::Pending
             }
-            None => Poll::Pending,
+            (None, _) => Poll::Pending,
         }
     }
 }
@@ -841,15 +856,14 @@ impl ShellsNode for OnNode {
         self.book.borrow().clock_of(self.node)
     }
     /// As serve's shell takes each nonce (`temper_host::request_nonce`): under the cluster's root key, for this node,
-    /// the boot of the life it is in, and how many nonces that life made before.
+    /// the boot of the life its request began in, and how many nonces that life made before.
     fn nonce(&self) -> Nonce {
+        let (boots, boot_ms) = self.began_in.get();
         let mut book = self.book.borrow_mut();
-        let life = book.lives.iter().find(|life| life.node == self.node).copied();
-        let (boots, boot_ms) = life.map_or((0, None), |life| (life.boots, life.boot_ms));
         let made = book.nonces_made.entry((self.node, boots)).or_default();
         let count = *made;
         *made = made.saturating_add(1);
-        request_nonce(&self.root, self.node, boot_ms.unwrap_or_default(), count)
+        request_nonce(&self.root, self.node, boot_ms, count)
     }
     fn wait_ms(&self, ms: u64) -> impl Future<Output = ()> {
         let book = self.book.borrow();

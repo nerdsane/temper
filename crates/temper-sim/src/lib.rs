@@ -2505,8 +2505,9 @@ impl<M: MakesMachine> Sim<M> {
 
     /// Send a message now, from this node, straight to its actor, as a node's shell asks a log past its door (serve's
     /// `ask_the_log`, `Node::ask`): nothing is asked of the node's grants first, as serve's shell asks them once for the
-    /// whole request (`before_a_request`). A node that has stalled takes it once it runs again, as a stalled process's
-    /// listener does, and the seed's schedule goes on meanwhile. A node lost for good has no callers left, so they call
+    /// whole request (`before_a_request`). For the suite's front, whose request began at its node (`before_a_request`),
+    /// the hold here is a second look that passes at once within that life of the node. A node that has stalled takes
+    /// it once it runs again, as a stalled process's listener does, and the seed's schedule goes on meanwhile. A node lost for good has no callers left, so they call
     /// from the first node up. Says the call's id, which its end carries (`Event::Answered`'s `call`), so its caller
     /// knows its own end from another caller's of the same bytes.
     pub fn send(&mut self, from: u64, actor: &str, body: &[u8], scenario: &mut impl Scenario) -> Result<u64, Failure> {
@@ -2526,9 +2527,16 @@ impl<M: MakesMachine> Sim<M> {
     /// What a node's shell does once for each request, before it answers it, as serve's does: the request waits at its
     /// node's listener until that node's program has ended its start (`held_at_its_node`), and then the node asks what
     /// `temper_host::grants::NodeGrants::before_a_request` says (serve's `Shell::answer`, S-POLICY-04): how that ended.
-    pub fn before_a_request(&mut self, node: u64, scenario: &mut impl Scenario) -> Result<Begun, Failure> {
+    /// The request came to the node in `life` (its count of processes then, `None` if it had none): a later life of the
+    /// node never had its connection, so it is gone.
+    pub fn before_a_request(
+        &mut self,
+        node: u64,
+        life: Option<u64>,
+        scenario: &mut impl Scenario,
+    ) -> Result<Begun, Failure> {
         self.until_it_runs(node, scenario)?;
-        if !self.cluster.booted(node) {
+        if !self.cluster.booted(node) || Some(self.cluster.boots(node)) != life {
             return Ok(Begun::Gone);
         }
         match self.held_at_its_node(node, scenario)? {
@@ -2717,7 +2725,8 @@ impl<M: MakesMachine> Sim<M> {
     /// The node asked takes the call, unless it is lost for good and a node is up: then the first node up takes it, as
     /// a caller whose node's machine is gone asks another, and what the caller hears is that node's door's. Says the
     /// call's id, which its end carries (`Event::Answered`'s `call`), so its caller knows its own end from another
-    /// caller's of the same bytes.
+    /// caller's of the same bytes. For the suite's front, whose requests began at the node (`before_a_request`), the hold
+    /// here is a second look that passes at once within that life of the node.
     pub fn call(&mut self, from: u64, actor: &str, body: &[u8], scenario: &mut impl Scenario) -> Result<u64, Failure> {
         let up = self.up().first().copied();
         let lost = self.gone.contains(&from) || self.options.stay_dead.contains(&from);
