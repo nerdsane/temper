@@ -692,7 +692,14 @@ impl Options {
             .iter()
             .map(|kind| {
                 let at = family(*kind);
-                (*kind, if on[at] { kind.weight() * times[at] * focus.families[at] } else { 0 })
+                (
+                    *kind,
+                    if on[at] {
+                        kind.weight() * times[at] * focus.families[at]
+                    } else {
+                        0
+                    },
+                )
             })
             .collect();
         Self {
