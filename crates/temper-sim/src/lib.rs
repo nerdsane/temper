@@ -1344,8 +1344,52 @@ pub struct World<'a> {
     /// The nodes a written schedule's cut keeps one from opening a connection to the other now, if one does, and when on
     /// the run's clock the cut ends.
     connections_cut: Option<((u64, u64), u64)>,
+    grants_heard: &'a [GrantsHeard],
+    doors_answered: &'a [DoorAnswered],
+}
+
+/// A request a node's door answered itself, with no run of its actor (`temper_host::door::at_the_door`'s `Answered`):
+/// by the call its answer went as, which life of which node, and when on that node's monotonic clock and at which
+/// transition the door decided it. An observer holds what the door decides under to that time, as it holds a run's.
+#[derive(Clone, Debug)]
+pub struct DoorAnswered {
+    pub call_id: u64,
+    pub node: u64,
+    pub life: u64,
+    pub mono_ms: u64,
+    pub transition: usize,
+}
+
+/// What came of a node's ask of a control actor's grants, for that life's next turn: the node, the ask, the reply if one
+/// came, and when on the node's monotonic clock and at which transition the ask was sent.
+type GrantReply = (u64, GrantsAsk, Option<Vec<u8>>, (u64, usize));
+
+/// One answer of an app's control actor to a node's ask of its grants, as that node's following heard it
+/// (`NodeGrants::heard`): which life of which node, when on that node's monotonic clock and at which transition, when
+/// and at which transition its ask was sent, of which control actor by its runtime name, and the reply, if one came. An
+/// observer holds what a node decides under to when it asked (S-POLICY-04's window, decision 178, on the node's own
+/// clock, counted from the ask, the lead's ruling on decision 200).
+#[derive(Clone, Debug)]
+pub struct GrantsHeard {
+    pub node: u64,
+    pub life: u64,
+    pub mono_ms: u64,
+    pub transition: usize,
+    pub asked: (u64, usize),
+    pub control: String,
+    pub reply: Option<Vec<u8>>,
 }
 impl World<'_> {
+    /// Each answer of a control actor's grants a node's following heard, in the order heard ([`GrantsHeard`]).
+    #[must_use]
+    pub const fn grants_heard(&self) -> &[GrantsHeard] {
+        self.grants_heard
+    }
+    /// Each request a node's door answered itself, in the order answered ([`DoorAnswered`]).
+    #[must_use]
+    pub const fn doors_answered(&self) -> &[DoorAnswered] {
+        self.doors_answered
+    }
     /// Whether each node keeps a vault, as a node does that its program was told of one (`Options::vault`).
     #[must_use]
     pub const fn keeps_vaults(&self) -> bool {
@@ -1888,10 +1932,15 @@ pub struct Sim<M: MakesMachine> {
     /// What each life of each node follows of its apps' grants, the following a real node's program runs
     /// (`temper_host::grants::NodeGrants`). A boot starts its node's over.
     grants: BTreeMap<u64, NodeGrants>,
-    /// The asks of a control actor out now, by call: the node, its life, and the ask.
-    grant_calls: BTreeMap<u64, (u64, u64, GrantsAsk)>,
-    /// What came of those asks, for that life's next turn.
-    grant_replies: Vec<(u64, GrantsAsk, Option<Vec<u8>>)>,
+    /// The asks of a control actor out now, by call: the node, its life, the ask, and when on the node's monotonic clock
+    /// and at which transition it was sent.
+    grant_calls: BTreeMap<u64, (u64, u64, GrantsAsk, (u64, usize))>,
+    /// What came of those asks, for that life's next turn, each with when it was sent.
+    grant_replies: Vec<GrantReply>,
+    /// Each answer of those asks a node's following heard, in the order heard, for an observer (`World::grants_heard`).
+    grants_heard: Vec<GrantsHeard>,
+    /// Each request a node's door answered itself, with no run of its actor, for an observer (`World::doors_answered`).
+    doors_answered: Vec<DoorAnswered>,
     /// The commits each node has heard are confirmed since its grants' following last looked, by actor: one of a control
     /// actor it follows is asked of again (`temper_host::grants::NodeGrants::on_commit`), as serve's `hear_grants` asks.
     grants_commits: Vec<(u64, String)>,
@@ -2179,6 +2228,8 @@ impl<M: MakesMachine> Sim<M> {
             grant_calls: BTreeMap::new(),
             grants_commits: vec![],
             grant_replies: vec![],
+            grants_heard: vec![],
+            doors_answered: vec![],
             modules: Arc::default(),
             found: BTreeMap::new(),
             found_host: None,
@@ -2654,7 +2705,9 @@ impl<M: MakesMachine> Sim<M> {
             self.next_call += 1;
             let call = self.next_call;
             let step = self.node_ask(node, call, (ask.control.clone(), ask.body.clone()));
-            self.grant_calls.insert(call, (node, self.cluster.boots(node), ask));
+            let sent = (self.cluster.mono_ms(node), self.cluster.transitions());
+            self.grant_calls
+                .insert(call, (node, self.cluster.boots(node), ask, sent));
             out.push(call);
             self.take(step, scenario)?;
         }
@@ -2818,11 +2871,23 @@ impl<M: MakesMachine> Sim<M> {
                 let on_board = |key: &[u8]| self.cluster.board_get(from, key);
                 // The door is the node's, so what it decides under is what that life of the node was started with.
                 let given = self.cluster.given_of(from);
-                match at_the_door::<M>(given.as_ref(), mint_running(&name), (has_files, on_board), body, now_ms) {
+                let at = (now_ms, self.cluster.mono_ms(from));
+                match at_the_door::<M>(given.as_ref(), mint_running(&name), (has_files, on_board), body, at) {
                     AtTheDoor::ToTheActor => {
                         return self.handed_to_the_actor(from, actor, body, scenario);
                     }
-                    AtTheDoor::Answered(reply) => Ok(reply),
+                    AtTheDoor::Answered(reply) => {
+                        let (life, transition) = (self.cluster.boots(from), self.cluster.transitions());
+                        let call = self.next_call.saturating_add(1);
+                        self.doors_answered.push(DoorAnswered {
+                            call_id: call,
+                            node: from,
+                            life,
+                            mono_ms: at.1,
+                            transition,
+                        });
+                        Ok(reply)
+                    }
                     AtTheDoor::ListingFailed => Err(SendError::NeverRan(NeverRan::NoConnection)),
                     AtTheDoor::Unreadable(why) => Err(SendError::Handler(why.0)),
                 }
@@ -3586,6 +3651,8 @@ impl<M: MakesMachine> Sim<M> {
             vaults: &self.vaults,
             seed: self.seed,
             connections_cut: self.cut_now(),
+            grants_heard: &self.grants_heard,
+            doors_answered: &self.doors_answered,
         }
     }
 
@@ -5200,9 +5267,21 @@ impl<M: MakesMachine> Sim<M> {
             self.grants_commits.clear();
             return Ok(());
         }
-        for (node, ask, reply) in std::mem::take(&mut self.grant_replies) {
+        for (node, ask, reply, (asked_ms, asked_at)) in std::mem::take(&mut self.grant_replies) {
             if let Some(grants) = self.grants.get(&node) {
-                grants.heard(&ask, reply.as_deref());
+                let (mono_ms, transition) = (self.cluster.mono_ms(node), self.cluster.transitions());
+                grants.heard(&ask, reply.as_deref(), asked_ms);
+                let life = self.cluster.boots(node);
+                let (control, reply) = (ask.control, reply);
+                self.grants_heard.push(GrantsHeard {
+                    node,
+                    life,
+                    mono_ms,
+                    transition,
+                    asked: (asked_ms, asked_at),
+                    control,
+                    reply,
+                });
             }
         }
         let mut asks: Vec<(u64, GrantsAsk)> = vec![];
@@ -5234,7 +5313,8 @@ impl<M: MakesMachine> Sim<M> {
                         .filter_map(|name| mint_running(name).ok())
                         .collect()
                 };
-                asks.extend(grants.wanted(held, waiting).into_iter().map(|ask| (*node, ask)));
+                let wanted = grants.wanted(self.cluster.mono_ms(*node), held, waiting);
+                asks.extend(wanted.into_iter().map(|ask| (*node, ask)));
             }
         }
         for (node, ask) in asks {
@@ -5243,8 +5323,9 @@ impl<M: MakesMachine> Sim<M> {
             }
             self.next_call += 1;
             let step = self.node_ask(node, self.next_call, (ask.control.clone(), ask.body.clone()));
+            let sent = (self.cluster.mono_ms(node), self.cluster.transitions());
             self.grant_calls
-                .insert(self.next_call, (node, self.cluster.boots(node), ask));
+                .insert(self.next_call, (node, self.cluster.boots(node), ask, sent));
             self.take(step, scenario)?;
         }
         Ok(())
@@ -5315,6 +5396,8 @@ impl<M: MakesMachine> Sim<M> {
             vaults: &self.vaults,
             seed: self.seed,
             connections_cut: self.cut_now(),
+            grants_heard: &self.grants_heard,
+            doors_answered: &self.doors_answered,
         };
         // The library judges every event of every run, a damaged disk's included: it reads no rows from a node
         // whose disk was damaged, and the rest of what that node and every other does is held to every property.
@@ -5351,9 +5434,9 @@ impl<M: MakesMachine> Sim<M> {
         }
         self.outside_work
             .answered(call, reply.as_deref().ok_or(node_task::AskFailed));
-        if let Some((on, life, ask)) = self.grant_calls.remove(&call) {
+        if let Some((on, life, ask, sent)) = self.grant_calls.remove(&call) {
             if life == self.cluster.boots(on) {
-                self.grant_replies.push((on, ask, reply));
+                self.grant_replies.push((on, ask, reply, sent));
             }
             return true;
         }

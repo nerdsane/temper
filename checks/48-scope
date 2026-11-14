@@ -364,11 +364,11 @@ const HOST_NAME_UNDER: &str = concat!(
 const HOST_FILE_CTX_NAMED: usize = 2;
 /// The one move's transaction: what it holds, where it is made, and what stands before the actor's state.
 const TXN: &str = "HandlerTxn";
-const TXN_FIELDS: &str = "< > { ctx : & mut Ctx , scope : Result < RunningScope , InputError > , now_ms : u64 , }";
+const TXN_FIELDS: &str = "< > { ctx : & mut Ctx , scope : Result < RunningScope , InputError > , now : Now , }";
 const TXN_HEADER: &str = "< > HandlerTxn < >";
 const TXN_FNS: [(&str, &str); 1] = [(
     "new",
-    "let now_ms = Now :: sample ( ) . wall_ms ; let scope = running_scope ( ctx ) ; Self { ctx , scope , now_ms }",
+    "let now = Now :: sample ( ) ; let scope = running_scope ( ctx ) ; Self { ctx , scope , now }",
 )];
 const SEAM_HEADER: &str = "Txn for HandlerTxn < >";
 /// How the seam sends: under the handle, by name, and a send that was not written fails the move (decision 164 (v)).
@@ -527,9 +527,10 @@ const CLAIM_ASK_FNS: [(&str, &str, &str); 5] = [
         concat!(
             "async fn asked_or_kept ( node : & impl ShellsNode , asking : & Asking ) - > AskEnded { if let ",
             "Some ( reply ) = node . kept ( & asking . actor , & asking . body , asking . asks_whose_issuer ( ",
-            ") ) { return AskEnded :: Replied ( reply ) ; } let asked = node . ask ( & asking . actor , & ",
-            "asking . body ) . await ; if let AskEnded :: Replied ( reply ) = & asked { node . heard_reply ( ",
-            "& asking . actor , & asking . body , reply , asking . asks_whose_issuer ( ) ) ; } asked }",
+            ") ) { return AskEnded :: Replied ( reply ) ; } let asked_ms = node . mono_ms ( ) ; let asked = ",
+            "node . ask ( & asking . actor , & asking . body ) . await ; if let AskEnded :: Replied ( reply ) ",
+            "= & asked { let claim = asking . asks_whose_issuer ( ) ; node . heard_reply ( & asking . actor , ",
+            "& asking . body , reply , ( claim , asked_ms ) ) ; } asked }",
         ),
     ),
     (
@@ -546,9 +547,9 @@ const CLAIM_ASK_FNS: [(&str, &str, &str); 5] = [
         SERVE_FILE,
         "ShellsNode for Shell",
         concat!(
-            "fn heard_reply ( & self , actor : & str , body : & [ u8 ] , reply : & [ u8 ] , claim : bool ) { ",
-            "if let Ok ( mut claims ) = self . claims . lock ( ) { claims . heard ( actor , body , reply , ",
-            "claim , temper_host :: mono_ms ( ) ) ; } }",
+            "fn heard_reply ( & self , actor : & str , body : & [ u8 ] , reply : & [ u8 ] , ( claim , asked_ms ",
+            ") : ( bool , u64 ) ) { if let Ok ( mut claims ) = self . claims . lock ( ) { claims . heard ( ",
+            "actor , body , reply , claim , asked_ms ) ; } }",
         ),
     ),
 ];

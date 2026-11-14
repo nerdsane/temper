@@ -18,6 +18,11 @@
 # runs the claim on a stored seat (docs/NOT-WIRED.md). And a request makes a child (peg.qnt): under its parent's id a
 # peg is made, and its ping asks its board's pinged; under an id that names no board, none is made.
 #
+# A child's move reads the records of its own type in its group (shelf.qnt, S-IR-04: a guard reads any record of its
+# action's entity group): a shelf makes its books, and a book is lent only while no other book of its shelf is. The
+# admission program admits it too, its explorer enabling a book's lend. And in a group three types deep (hall.qnt), a
+# room's guard reads the seats of its whole hall, every room's, as the step reads its group.
+#
 # Exit 1 means a rule is broken, and anything else that stops this is no finding, and exits 2.
 # covers = ["S-IR-04"]
 # route = "structure"
@@ -50,30 +55,35 @@ rustc --edition 2024 -o "$built/fill" -L "dependency=$shared/debug/deps" \
     --extern "temper_check=$debug/libtemper_check.rlib" \
     --extern "temper_ir=$debug/libtemper_ir.rlib" \
     checks/authoring-pilot/fill.rs || exit 2
-"$built/fill" checks/group-reads/space.qnt "$built/space.qnt" "$built/space.read"
-case $? in
-    0)
-        seeds="$(tools/seeds/pinned.sh "$built/seeds")" || exit 2
-        seeds="$(dirname "${seeds%% *}")"
-        tools="$seeds:${TEMPER_V2_SOLVERS:-$HOME/opt/solvers}:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux"
-        said="$(PATH="$tools" "$debug/temper-admission" --bundle "$built/space.qnt" --store "$built/store")"
-        last="${said##*$'\n'}"
-        case "$last" in
-            "admission: admitted "*)
-                echo "group-reads: $last"
-                # What its explorer never enabled, for each run of it the verdict holds.
-                never="$(grep -o 'actions never enabled: [^(]*' "${last##*: }" | sort -u)" || never=
-                [ -n "$never" ] || { echo "group-reads: the verdict says nothing of the actions its explorer enabled"; exit 2; }
-                if grep -qwE 'take|start' <<<"$never"; then
-                    echo "group-reads: the explorer never enabled a seat's take or a task's start, which read their parent: $never"
-                    status=1
-                fi
-                ;;
-            "admission: will not run"*) echo "group-reads: $said"; exit 2 ;;
-            *) echo "group-reads: admission did not admit the app: $said"; status=1 ;;
-        esac
-        ;;
-    1) echo "group-reads: the generator refused the app, so admission was not asked"; status=1 ;;
-    *) exit 2 ;;
-esac
+# Each app the admission program must admit, and the moves its explorer must have enabled, which read their group.
+admitted() {
+    "$built/fill" "checks/group-reads/$1.qnt" "$built/$1.qnt" "$built/$1.read"
+    case $? in
+        0)
+            said="$(PATH="$tools" "$debug/temper-admission" --bundle "$built/$1.qnt" --store "$built/store-$1")"
+            last="${said##*$'\n'}"
+            case "$last" in
+                "admission: admitted "*)
+                    echo "group-reads: $1: $last"
+                    # What its explorer never enabled, for each run of it the verdict holds.
+                    never="$(grep -o 'actions never enabled: [^(]*' "${last##*: }" | sort -u)" || never=
+                    [ -n "$never" ] || { echo "group-reads: $1: the verdict says nothing of what its explorer enabled"; exit 2; }
+                    if grep -qwE "$2" <<<"$never"; then
+                        echo "group-reads: $1: the explorer never enabled $3, which read their group: $never"
+                        status=1
+                    fi
+                    ;;
+                "admission: will not run"*) echo "group-reads: $said"; exit 2 ;;
+                *) echo "group-reads: $1: admission did not admit the app: $said"; status=1 ;;
+            esac
+            ;;
+        1) echo "group-reads: $1: the generator refused the app, so admission was not asked"; status=1 ;;
+        *) exit 2 ;;
+    esac
+}
+seeds="$(tools/seeds/pinned.sh "$built/seeds")" || exit 2
+seeds="$(dirname "${seeds%% *}")"
+tools="$seeds:${TEMPER_V2_SOLVERS:-$HOME/opt/solvers}:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux"
+admitted space 'take|start' "a seat's take or a task's start"
+admitted shelf 'lend' "a book's lend"
 exit "$status"

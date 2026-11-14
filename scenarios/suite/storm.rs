@@ -28,15 +28,15 @@ use temper_kernel::control::{ControlReply, ControlRequest};
 use temper_kernel::platform::PlatformMachine;
 use temper_sim::outside::{Answer, Outside, Turn};
 use temper_sim::{
-    BundleStore, Event, Failure, ModulesStore, NodeView, Options, OutsideWork, Request, Scenario, Schedule, Sim, Step,
-    VaultAt, World,
+    BundleStore, Event, Failure, ModulesStore, Options, OutsideWork, Request, Scenario, Schedule, Sim, Step, VaultAt,
+    World,
 };
 
 use super::apps::{self, Loaded, Place};
 use super::caller::{Claims, Issuer};
 use super::front::{self, Book, Front};
 use super::grants_wait::Watch;
-use super::invariant::{self, Heard, HeardLog, Invariant, Observed, Snapshot};
+use super::invariant::{self, Heard, HeardLog, Invariant, Observed, RunStarted, Snapshot};
 use crate::Ending;
 use crate::client::{Asked, Asks, To};
 use temper_ir::kinds::principal::CallerKind;
@@ -338,18 +338,20 @@ pub struct Judge {
     ends: Vec<(u64, Event, usize)>,
     /// How many sends and ends the client has had, each its own moment.
     moments: usize,
-    /// The node each ask in `asking` was sent from, by its id, on whose monotonic clock its end's coming is read
-    /// (`ends_heard_at`).
+    /// The node each ask in `asking` was sent from, by its id.
     sent_from: BTreeMap<u64, u64>,
-    /// When on its asking node's monotonic clock each end in `ends` came, by the ask's id, for the front.
-    ends_heard_at: BTreeMap<u64, u64>,
+    /// Each handler's run that began on a node, of an actor a caller asked of, in order, for the invariants.
+    pub runs: Vec<RunStarted>,
+    /// Each commit of a control actor its client heard answered, by that actor, at the transition it was heard, and its
+    /// position, in order, for the invariants.
+    pub control_commits: Vec<invariant::ControlCommit>,
     /// Which of `asking` each call the front sent went as, by the call's id (`sent_as`): an end is its call's.
     calls: BTreeMap<u64, u64>,
     /// The ask being sent now, until its call's id comes back.
     sending_now: Option<u64>,
     /// Each end heard while an ask was being sent, of a call whose id had not come back, by that id, with the moment it
-    /// was heard and when on the asking node's clock: it is that ask's if the ask went as that call.
-    heard_while_sending: Vec<(u64, Event, usize, Option<u64>)>,
+    /// was heard: it is that ask's if the ask went as that call.
+    heard_while_sending: Vec<(u64, Event, usize)>,
     /// Each actor a caller has asked of.
     pub actors: Vec<String>,
     /// Each app the storm loaded, by the hash of the bundle it is served under.
@@ -405,6 +407,77 @@ impl Judge {
         self.moments
     }
 
+    /// What an observer keeps of each run of an actor a caller asked of: when it began on its node's monotonic clock,
+    /// and when it finished; each request a node's door answered itself, as a run that began and finished at once; and
+    /// each commit of a control actor its client heard answered, with the transition it was heard at (inv_grants).
+    fn ran(&mut self, event: &Event, world: &World<'_>) {
+        let on = |node: u64| world.nodes().into_iter().find(|view| view.id() == node);
+        let started = |this: &Self, (node, actor, body, epoch): (u64, &String, &Vec<u8>, Option<u64>), mono_ms| {
+            let view = on(node)?;
+            let control = super::inv_grants::control_of(actor);
+            let held_its_control =
+                control.is_some_and(|control| invariant::holding_on(world, &view).contains(&control));
+            Some(RunStarted {
+                node,
+                life: view.boots(),
+                mono_ms,
+                transition: world.transition(),
+                actor: actor.clone(),
+                body: body.clone(),
+                after: this.moments,
+                epoch,
+                ended: None,
+                held_its_control,
+            })
+        };
+        match event {
+            Event::Started {
+                node,
+                actor,
+                body,
+                epoch,
+            } if self.actors.contains(actor) => {
+                let mono_ms = on(*node).and_then(|view| view.mono_ms());
+                if let Some(run) =
+                    mono_ms.and_then(|mono_ms| started(self, (*node, actor, body, Some(*epoch)), mono_ms))
+                {
+                    self.runs.push(run);
+                }
+            }
+            // A run's end, where only one run of that actor under that epoch is open on that node: with two, which one
+            // ended can't be told, so neither's span is cut short, and each is bounded by its move's answer.
+            Event::Finished { node, actor, epoch, .. } => {
+                let mono_ms = on(*node).and_then(|view| view.mono_ms());
+                let open = |run: &&mut RunStarted| {
+                    run.node == *node && run.actor == *actor && run.epoch == Some(*epoch) && run.ended.is_none()
+                };
+                let mut runs = self.runs.iter_mut().filter(open);
+                if let (Some(run), None, Some(mono_ms)) = (runs.next(), runs.next(), mono_ms) {
+                    run.ended = Some((mono_ms, world.transition()));
+                }
+            }
+            Event::Answered {
+                node,
+                call,
+                actor,
+                body,
+                reply,
+            } => {
+                let door = world.doors_answered().iter().find(|one| one.call_id == *call);
+                if let Some(door) = door.filter(|_| self.actors.contains(actor))
+                    && let Some(mut run) = started(self, (*node, actor, body, None), door.mono_ms)
+                {
+                    run.ended = Some((door.mono_ms, door.transition));
+                    self.runs.push(run);
+                }
+                if let Ok(ControlReply::Committed { position }) = ControlReply::from_bytes(reply) {
+                    self.control_commits.push((actor.clone(), world.transition(), position));
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// The front sends this ask now, from this node.
     pub fn sending(&mut self, mut heard: Heard, from: u64) {
         heard.sent_at = self.a_moment();
@@ -421,9 +494,9 @@ impl Judge {
             return;
         };
         self.calls.insert(call, id);
-        for (one, event, at, mono_ms) in heard {
+        for (one, event, at) in heard {
             if one == call {
-                self.ended(id, event, at, mono_ms);
+                self.ended(id, event, at);
             }
         }
     }
@@ -431,12 +504,9 @@ impl Judge {
     /// This is the end heard of this ask's call, at this moment, and when on its asking node's clock, if it was up. It
     /// goes among the ends of this transition by its moment, so the heard log keeps the order the ends were heard in,
     /// one held while its ask was being sent among them.
-    fn ended(&mut self, id: u64, event: Event, at: usize, mono_ms: Option<u64>) {
+    fn ended(&mut self, id: u64, event: Event, at: usize) {
         let place = self.ends.partition_point(|(_, _, heard_at)| *heard_at < at);
         self.ends.insert(place, (id, event, at));
-        if let Some(mono_ms) = mono_ms {
-            self.ends_heard_at.insert(id, mono_ms);
-        }
     }
 
     /// Whether this ask is still going on, its end not heard.
@@ -457,10 +527,6 @@ impl Judge {
             self.sent_from.remove(&id);
             self.calls.retain(|_, ask| *ask != id);
             book.ended(id, front::ask_ended(Some(&event)));
-            if let Some(mono_ms) = self.ends_heard_at.remove(&id) {
-                book.heard_at(id, mono_ms);
-                heard.ended_mono = Some(mono_ms);
-            }
             heard.ended = Some(event);
             heard.ended_at = Some(at);
             self.by_a_shell.push(self.heard.len());
@@ -499,6 +565,7 @@ impl Scenario for Judge {
         if let Some(watch) = self.watch.as_mut() {
             watch.heard(event, world.transition());
         }
+        self.ran(event, world);
         // Each log an event changes or may change, for the next look's invariants to read from its node.
         if let Event::Committing { node, actor, .. }
         | Event::RolledBack { node, actor, .. }
@@ -545,17 +612,9 @@ impl Scenario for Judge {
             return Ok(());
         }
         let at = self.a_moment();
-        // When on the asking node's monotonic clock this end came, as serve's shell stamps the answer it hears: a held
-        // send or a wait for the next poll moves the run on, and the window counts from here (finding 202, decision 200).
-        let asking_node = self.sent_from.get(&id).copied();
-        let nodes = world.nodes();
-        let mono_ms = nodes
-            .iter()
-            .find(|view| Some(view.id()) == asking_node)
-            .and_then(NodeView::mono_ms);
         match known {
-            Some(_) => self.ended(id, event.clone(), at, mono_ms),
-            None => self.heard_while_sending.push((*call, event.clone(), at, mono_ms)),
+            Some(_) => self.ended(id, event.clone(), at),
+            None => self.heard_while_sending.push((*call, event.clone(), at)),
         }
         Ok(())
     }
@@ -566,7 +625,7 @@ impl Scenario for Judge {
         }
         let seen = Observed::of(
             world,
-            (&self.heard, &self.asking),
+            (&self.heard, &self.asking, (&self.runs, &self.control_commits)),
             &self.actors,
             (&self.apps, &self.served),
         )
@@ -924,7 +983,8 @@ pub struct Run {
     pub across: super::callers_across::Draws,
 }
 
-/// How a run's simulator is started: with the seed's faults on from its first step, or held (the storm's alone).
+/// How a run's simulator is started: with the seed's faults on from its first step, or held (the storm's, and a written
+/// schedule's set up before its faults).
 type SimStart = fn(u64, Options, &mut Judge) -> Result<Sim<PlatformMachine>, Failure>;
 
 impl Run {
@@ -953,8 +1013,25 @@ impl Run {
         })
     }
 
+    /// The seed's cluster up, holding the storm's apps and these, installed by the storm's own setup with the seed's
+    /// faults held (`set_up_before_the_faults`), and then the faults begun: a written schedule's whose subject is not
+    /// installing, as temperd's scripted scenarios set up their actors first (decision 207). It hands back a run only
+    /// once its faults are on, so no step of the schedule's own comes before them; a setup that fails ends the run.
+    pub fn start_set_up_before_the_faults(seed: u64, more: Vec<(&'static str, Loaded)>) -> Result<Self, Ending> {
+        let mut run = Self::starting(seed, &EVERY_INVARIANT, more, |seed, options, judge| {
+            Sim::<PlatformMachine>::start_with_faults_held(seed, options, judge)
+        })?;
+        let begun = run.set_up_before_the_faults().map(|()| run.sim.begin_faults());
+        match begun {
+            Ok(Ok(())) => Ok(run),
+            Ok(Err(why)) => Err(run.ended(Some(run.failed(why)))),
+            Err(failure) => Err(run.ended(Some(failure))),
+        }
+    }
+
     /// The seed's cluster up for a run of this storm, holding its apps and these, its simulator started by `start`:
-    /// under the seed's faults from its first step, or, for the storm alone, with them held (`start_for_the_storm`).
+    /// under the seed's faults from its first step, or with them held, for the storm (`start_for_the_storm`) and a
+    /// written schedule set up before its faults (`start_set_up_before_the_faults`).
     fn starting(
         seed: u64,
         shape: &'static Storm,
@@ -1034,7 +1111,8 @@ impl Run {
             ends: vec![],
             moments: 0,
             sent_from: BTreeMap::new(),
-            ends_heard_at: BTreeMap::new(),
+            runs: vec![],
+            control_commits: vec![],
             calls: BTreeMap::new(),
             sending_now: None,
             heard_while_sending: vec![],
@@ -1962,7 +2040,7 @@ impl Run {
         let judge = &self.judge;
         let seen = Observed::of(
             &world,
-            (&judge.heard, &judge.asking),
+            (&judge.heard, &judge.asking, (&judge.runs, &judge.control_commits)),
             &judge.actors,
             (&judge.apps, &judge.served),
         );
@@ -2816,7 +2894,7 @@ impl Run {
         let judge = &self.judge;
         let seen = Observed::of(
             &world,
-            (&judge.heard, &judge.asking),
+            (&judge.heard, &judge.asking, (&judge.runs, &judge.control_commits)),
             &judge.actors,
             (&judge.apps, &judge.served),
         )
