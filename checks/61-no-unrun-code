@@ -40,9 +40,10 @@ run_no_kernel_code=(
     61-no-unrun-code 70-plants 71-trace-check-canaries 72-trace-check-against-the-model 80-largest-future
     81-lines-and-packages 49-lean-translation 49-messages-between-actors
 )
-# Scripts that do run kernel code, on no real path: what only these reach has not run. Sesh, decision 109, shown "'Run' in
-# 61-no-unrun-code means run on a real path" among a table: "all yes". Each still runs on its own in the background checks, for what it
-# asserts, and what nothing else reaches is on the list below and in docs/NOT-WIRED.md, with the unit that owes its caller.
+# Scripts that do run kernel code, on no path production takes: what only these reach has not run. Sesh, decision 109,
+# said "all yes" to a table whose row says 'run' in 61-no-unrun-code means run on a path production takes. Each still
+# runs on its own in the background checks, for what it asserts, and what nothing else reaches is on the list below and
+# in docs/NOT-WIRED.md, with the unit that owes its caller.
 run_on_no_real_path=(49-paths-nothing-else-runs 43-rule-reach)
 seeds="1 2 3"
 list=checks/no-unrun-code/not-yet-run.txt

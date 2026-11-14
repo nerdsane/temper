@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# After an outage leaves a production's worth of timers overdue, on real nodes of the simulator on the slow drive, each
-# node fires each app's no faster than its rate and with no more out at once than its number, what the operator states
-# for it or else what the limits say, every due timer ends in one confirmed fire or journaled give-up within the lateness
-# budget, and moves meanwhile are answered within theirs. Timers on actors in memory and on actors a scan has to wake are
-# measured apart. It reads what the nodes do and the commits they write. Exit 1 means past a budget or a rule broken, and
-# exit 2 that this could not run.
+# After an outage leaves a production's worth of timers overdue, on production nodes in the simulator on the slow drive,
+# each node fires each app's no faster than its rate and with no more out at once than its number, what the operator
+# states for it or else what the limits say, every due timer ends in one confirmed fire or journaled give-up within the
+# lateness budget, and moves meanwhile are answered within theirs. Timers on actors in memory and on actors a scan has
+# to wake are measured apart. It reads what the nodes do and the commits they write. Exit 1 means past a budget or a
+# rule broken, and exit 2 that this could not run.
 # covers = ["B-10"]
 # route = "budget"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).

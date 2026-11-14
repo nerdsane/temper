@@ -2,7 +2,7 @@
 # One word of a question means one thing, or a solver proves what is false: two fields under one function made a rule a
 # move breaks come back unsat from cvc5 and Z3, and the small checker takes such a proof. An app's names hold underscores,
 # so these apps' fields and keys would have run together, and their literals and types have one 64-bit hash, written down
-# from a real search. Z3 must find the move that breaks each rule, or the rule must have no question.
+# from an actual search. Z3 must find the move that breaks each rule, or the rule must have no question.
 # The Verus half, that each word says which thing it is, is in checks/49-core-proofs.
 # Exit 1 means a question is wrong, and exit 2 means this could not run.
 # covers = ["C-12"]

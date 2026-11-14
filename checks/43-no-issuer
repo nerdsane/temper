@@ -9,11 +9,11 @@
 # says a credential or a token, or hands back text or bytes in an issuer; no function signs with an HMAC
 # unless it says it reads and answers with no text or bytes, or in the door says it signs what it sends, so a digest that is
 # no credential, as a principal id is (S-AUTH-01), takes a keyed hash such as blake3::keyed_hash; nothing
-# that runs at boot, or that boot really calls in any kernel crate however many calls away, as the compiler's
+# that runs at boot, or that boot actually calls in any kernel crate however many calls away, as the compiler's
 # MIR says, a trait object, a function pointer or a type parameter no call has said counting as reaching
-# everything it could, and nothing main calls itself, names a credential or makes a new key, or makes a real
+# everything it could, and nothing main calls itself, names a credential or makes a new key, or in fact makes a
 # call that draws at random, signs, derives from a secret or seals, whatever it is called, in the door as
-# anywhere; nothing that records the platform issuer, or that it really calls, does either of those last two,
+# anywhere; nothing that records the platform issuer, or that it actually calls, does either of those last two,
 # whatever runs it; no function on any path draws at random what
 # a caller presents or an issuer's key, a link value being the one such value the kernel may draw; no type,
 # module or file is named as the kernel's own issuer; no file in one holds a private

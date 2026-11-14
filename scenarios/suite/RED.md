@@ -152,11 +152,37 @@ the logs show only `receipts: 0`, and no trace at 3108a7723 is taken, so whether
 is not shown. At fd400c4c6, the outside world's failures still on in the setup, 24 held none. The seeds' runs:
 run/logs/dstp-B/setup-first-tip-storm-0-63.log in the records.
 
+At main d200f3060 and ad6cde0d8, seeds 0-15 hold no receipt on 5, 9, 10 and 13 and pass on the other 12, traced with
+prints over d200f3060, never landed (run/unit-notes/storm-no-receipt.md and run/logs/storms/no-receipt-* in the
+records; seed 10 traced only to its 300 s bound). In 5, 9, 10 and 13 no storm move reached a decision: each try was
+dropped, its node's process ending with the request in it, or answered 503 at the door's asks before its record (the
+cluster log, the tenant's log, now and then the control actor's pointer read), but one 401 in seed 13 and two record
+asks in seed 5 that ended with no reply. Seed 5 was the front's: `Front::send` started an ask's time before `Sim::call`
+asked the node's grants and listed the actor's files, so storm-101's record ask, handed on at 592847 ms after passing
+every door ask, ended unheard that millisecond and its shell answered `503 {"code":"unknown"}`. From d4a0fd707 an ask's
+time runs from the hand-off, as serve's `Node::ask` counts it after `Shell::ask`'s grants ask and listing, and seed 5
+passes (trace cb1984ccd6370ef8, 6 receipts; run/logs/storms/front-ask-bound-red-green-d4a0fd707.log in the records,
+where of seeds 0-15 only 5 and 6 move, and 6 passes at both); the same ask is answered Applied at position 0
+(no-receipt-experiment-seed-5.log, a scratch commit with the same trace). Seeds 9 and 13, and 10 by its partial trace,
+are the seed's faults: each draws the crash family (CrashRestart, CrashInCommit, CrashBetweenWrites, NodeLost) at x4
+and asks few moves, about 2, 7 and 6 request steps, where seed 8, also at x4 with about 15, and seed 19, at x4 with
+about 21, pass; with that family off or at x1, seeds with 2 to 8 request steps pass. In seeds 0-15, passing ones too,
+nodes stopped on "S3 startup conditional-write probe failed" 4 to 967 times a seed. In 5, 9 and 13, 121 of 195, 121 of
+234 and 72 of 147 of those stops came while a partition cut the node from the bucket, and none of passing seed 11's 83.
+The pinned runtime stops a process whose probe gets any answer it does not expect (vendor/temperd ownership's
+`probe_result`, and runtime node.rs's exit on `Event::Stopped`), temperd's docs and its own DST restart it as a
+supervisor would, and SPEC asks no node to wait in its process, so the stop and the restart are as SPEC and temperd say.
+Two things there need a run: the simulator restarts a node with no time between lives, and 22, 14 and 30 of those
+stops in 5, 9 and 13 came as a probe write's 2 s ran out while another cut or a full disk held, when the scheduler
+advances the clock faster (C-09's scheduling).
+
 scenario=a_storm_holds_every_invariant seed=13 commit=3108a772397ea2225c9aa99cbf186a9d74b01503 assertion=transition 16755: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: AuditCounts { receipts: 0, refusals: 0, reads: 316, claim_nothing: 0, unjudged: 224 }
 scenario=a_storm_holds_every_invariant seed=22 commit=3108a772397ea2225c9aa99cbf186a9d74b01503 assertion=transition 49020: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: AuditCounts { receipts: 0, refusals: 0, reads: 536, claim_nothing: 0, unjudged: 348 }
 scenario=a_storm_holds_every_invariant seed=33 commit=3108a772397ea2225c9aa99cbf186a9d74b01503 assertion=transition 40206: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: AuditCounts { receipts: 0, refusals: 0, reads: 737, claim_nothing: 0, unjudged: 445 }
 scenario=a_storm_holds_every_invariant seed=34 commit=3108a772397ea2225c9aa99cbf186a9d74b01503 assertion=transition 23587: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: AuditCounts { receipts: 0, refusals: 0, reads: 507, claim_nothing: 0, unjudged: 330 }
 scenario=a_storm_holds_every_invariant seed=61 commit=3108a772397ea2225c9aa99cbf186a9d74b01503 assertion=transition 19035: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: AuditCounts { receipts: 0, refusals: 0, reads: 494, claim_nothing: 0, unjudged: 320 }
+scenario=a_storm_holds_every_invariant seed=9 commit=d4a0fd707948bc8b49ff670a7ddb343c3edef3b3 assertion=transition 23556: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: AuditCounts { receipts: 0, refusals: 0, reads: 338, claim_nothing: 0, unjudged: 243 }
+scenario=a_storm_holds_every_invariant seed=10 commit=d4a0fd707948bc8b49ff670a7ddb343c3edef3b3 assertion=transition 51899: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: AuditCounts { receipts: 0, refusals: 0, reads: 541, claim_nothing: 0, unjudged: 360 }
 
 ## A tell's resend past its destination's keys window (DST-FINDINGS 228)
 
@@ -444,3 +470,28 @@ seed's trace on main after them, and inv_outside.rs is the same there as at 2ab2
   with effects_run_after_the_commit judging 25 effects. So on seed 16 it was this class that failed the planted run,
   not a_caller_acts_in_its_issuers_tenant, which passes there having judged 1149 asks, 1 try naming another tenant.
   Without the plant, seed 16 passes there under either judge, trace f06814e0f5b50b65.
+
+## A life begun where its last life began (DST-FINDINGS 233)
+
+`a_life_begun_where_its_last_life_began` (schedules.rs) and its judge, `a_nonce_seals_under_a_key_once` (inv_nonces.rs),
+were written over code that already existed, after the serve-draws reviews named it (run/reviews/work-serve-draws-*.md in
+the records). Red at 97187c84e, the two of them alone on main d72520d1d, in a form of the schedule that set up its apps
+before its faults, run as `temper-v2 dst` runs a seed (`env -i`, an empty directory), seeds 0-23 at opt-level 1 on ws-3
+and ws-4 (run/logs/boot-draws/rg6-*-97187c84e-00d3c21d1.log in the records):
+- seed 2, transition 14019, trace 07c522257d359e8e: "a_nonce_seals_under_a_key_once (S-DOOR-03) broke: the store was
+  sent two sealings under the data key of teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-/app that
+  hold one nonce, cbad4ef834f5ed92cba3700d: .../app/life_0_first/22 and then .../app/life_0_second/23, whose bytes
+  differ, so each value can be read from the other";
+- seed 3, transition 31583, trace 7e8686ac531f1dd5: the same, at `life_10_first`/31 and `life_10_second`/32.
+
+Green at 00d3c21d1, the fix on that commit: seeds 2 and 3 pass (30e55285407c2a91, 89ffd6f2b7dfffdf), each with its race
+placed; seeds 4 and 16 placed it and passed in both builds.
+
+That form's set-up-before-the-faults start (an entry in checks/dst-guards/guards.py's HELD_ENDS) and its writes asked for
+as long as a lease were named by their delta review (run/reviews/work-boot-draws-delta-edb35f6f3-488916566.md) and wait
+for Sesh (run/held-for-sesh.md). The form that lands sets up under the seed's faults, as the other written schedules do,
+and asks each write up to `TRIES` times. At 5068c5c26 it placed the race on seed 2 of 0-15 and passed there, and 13 of
+those seeds installed nothing under their faults (run/logs/boot-draws/tip-5068c5c26.log). Its plant,
+plants/S-DOOR-03/a-nodes-vault-draws-alike-in-every-life.patch, on 5068c5c26 fails every seed of 0-15 on this judge, in
+their setups, where nodes restart under the faults and every life of a node then draws alike
+(run/logs/boot-draws/plant-5068c5c26.log).

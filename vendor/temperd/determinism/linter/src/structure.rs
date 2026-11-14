@@ -394,6 +394,9 @@ static CRATES: &[(&str, &[Rule])] = &[
     ("temper-serve", SERVE),
     ("temper-admission", ADMISSION),
     ("temper-bundle", THROUGH_IO),
+    // An app's source outside the node (decision 190): a ref in a local git directory, read by running git through the
+    // I/O crate, with nothing else of it.
+    ("temper-source", THROUGH_IO),
     ("temper-egress", EGRESS),
     ("temper-io", KERNEL_WITH_IO),
     ("temper-sim", SIMULATOR),

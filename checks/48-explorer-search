@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# The explorer's search, on small step functions of its own and on small apps through the real step
+# The explorer's search, on small step functions of its own and on small apps through the production step
 # (checks/explorer), each read three ways on one instance: the explorer, Stateright driving the same step,
 # and TLC on a module of its own. They
 # must reach one state set, with and without the renaming shortcut, and agree on each rule and its first
 # bad run. The report's bounds, coverage and depth must be exactly true however the search was cut short,
 # a run that does not replay must refuse as a checker defect, and fairness must read as TLC reads it.
 # Its budgets are refused by name, and it must stay under B-04's numbers: bytes per explored state on the
-# real heap, and instructions per generated state beside Stateright's. On random systems the explorer must
+# actual heap, and instructions per generated state beside Stateright's. On random systems the explorer must
 # end as Lean's model of the search does, with the difference that is known counted (checks/explorer/src/
 # lean_agreement.rs), and seeing a state again must spend no bytes, while a refused send spends what its run
 # keeps. What waits on the corpus's apps, C-12's proofs, the small checker, Jev and the shell, it prints as not yet.

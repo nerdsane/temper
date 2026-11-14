@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Each app is one bundle, read by one loader. From the resolved crate graph: only the checking crate calls the
 # skin, nothing a node serves from links either, and among the checking crate's own files one calls it, once. Through
-# the real loader on fixture bundles: one spec and exactly the modules it names loads, and a second rules file, a
+# the production loader on fixture bundles: one spec and exactly the modules it names loads, and a second rules file, a
 # second spec, CSDL, TOML, Cedar, a missing module and an unnamed module are each refused for their reason, as
 # are a template from outside the bundle and one pasted with no prefix, whose names take the app's own. And through
 # admission's own verdict: what only the loader's rules or its check of the IR refuse stops at the loader's step, so

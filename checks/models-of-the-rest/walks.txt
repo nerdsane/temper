@@ -1,5 +1,5 @@
-# Which tie walks a model against the real code, read by checks/79-models-of-the-rest: <tie, under models/> | <model, under
-# models/kernel/stateright> | <each rule of that model the walk holds the code to, by name>.
+# Which tie walks a model against the production code, read by checks/79-models-of-the-rest: <tie, under models/> |
+# <model, under models/kernel/stateright> | <each rule of that model the walk holds the code to, by name>.
 # The check builds each tie, runs `<tie> walk <rules>`, and fails if it exits 1, or if a rule named here is no rule of its model.
 # A tie compiles its model's own source, so a guard changed in the model or in the code fails it, and it takes each rule named
 # here out of the model in turn and must then find the two apart. Its README says what it reaches, and docs/MODELS.md counts the

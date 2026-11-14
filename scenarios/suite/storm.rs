@@ -2059,6 +2059,17 @@ impl Run {
         Ok(())
     }
 
+    /// A written schedule's request at exactly this node's front, once, with no try after it whatever it hears, as
+    /// `send_now` sends a move: its answer, or none, so what answers is that node's shell.
+    pub fn once_at_a_front(
+        &mut self,
+        node: u64,
+        request: temper_api::ApiRequest,
+    ) -> Result<Option<temper_api::ApiAnswer>, Failure> {
+        let caller = self.front.once_at(node, None, request);
+        self.until_over(caller)
+    }
+
     /// One step of those `allowed` that moves work along, if there is one, with the seed's faults drawn after it while the
     /// run's faults are on, as `Sim::drive` draws them: a schedule holds back one kind of step this way and nothing else.
     /// Returns whether it took one.

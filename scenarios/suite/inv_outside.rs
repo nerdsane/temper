@@ -10,9 +10,10 @@
 //! its record's others), one with a status query, one at most once and one that honours no keys, each of whose targets
 //! follows its destination's script (storm.rs, `tell_turns`); the seed's faults come on top. A calling module's door calls are inv_modules.rs's: their resend and status query are not built
 //! (docs/NOT-WIRED.md), and the outside world's requests at a host that no app asking plain effects declares, other
-//! than its calling modules' destinations, are not read here, but one that carries a plain effect's key is. A plain
-//! effect at a destination a calling module also runs through is broken where its commit is read, since the two are
-//! told apart by host.
+//! than one only its calling modules run through, are not read here, but one that carries a plain effect's key is. A
+//! destination both a calling module and an outside call name is read from the start, as the two are told apart by
+//! host: a module's door call there is read as a plain effect's request, and a plain effect there is broken where its
+//! commit is read.
 //!
 //! [`EffectsRunAfterTheCommit`] holds S-WORK-07's sentences:
 //! - "performed only after its move's commit is confirmed ... each attempt is journaled when it starts ... takes the
@@ -46,9 +47,15 @@
 //!   start a holder's log shows that it did not at the last look that read it there, the same node holding the actor at
 //!   every look since, began after that look (a holder's first look as holder takes the bucket's start counts then,
 //!   since it journals nothing before it holds), so a resend that look already puts past the bound breaks, heard or
-//!   not; and a resend the outside world hears began no earlier than its destination's deadline before, as an attempt
-//!   reaches its target within its deadline of its start or not at all. A start first shown on another node is held only
-//!   by the second, and one whose asking commit no look has seen in the bucket yet by neither.
+//!   not; and a resend the outside world hears was sent no earlier than its destination's deadline before, as an
+//!   attempt reaches its target within its deadline of its send or not at all, each attempt heard past the first held
+//!   so, whether or not an earlier one was heard: one heard while the bucket holds more than one start of its effect,
+//!   whose first can no longer go out (one holder journaled both, or the first's holder's process is gone), follows an
+//!   attempt that never went out (DST-FINDINGS 228, decision 212), and a red there may also be 228's edge left open, a
+//!   later start on a clock behind its asker's by a takeover or a step back (up to 8,000 ms of skew against a 1,000 ms
+//!   deadline). A replaced holder's first attempt may still go out after a later start (S-WORK-07's Why, S-DOOR-12),
+//!   so a first attempt that may still go out is held by the count heard. A start first shown on another node is held
+//!   only by the second, and one whose asking commit no look has seen in the bucket yet by neither.
 //! - "at most one effect per record is in flight ... a second effect waiting as a durable intent in log order": no
 //!   attempt of an effect starts while an effect its record asked before it has no outcome, each effect's record read
 //!   from its asking commit, the one record the move wrote of the type its action is declared on, and the record its
@@ -165,7 +172,7 @@ use temper_kernel::effects::{AttemptEnd, EffectEntry, EffectOutcome};
 use temper_kernel::log::LOG_PREFIX;
 use temper_sim::outside::Heard as Request;
 use temper_step::Planned;
-use temper_step::interpret::reads_and_writes::calls_out;
+use temper_step::interpret::reads_and_writes::{calls_out, outside_destinations};
 
 use super::invariant::{Broken, Invariant, Observed, Sees, Snapshot, SpecId};
 use super::unread::Unread;
@@ -220,6 +227,9 @@ struct HeardSoFar {
     held: BTreeMap<String, Holder>,
     /// Every start of every effect some look saw in a node's log, each once, by its key and its attempt.
     seen_starts: BTreeSet<(String, u32)>,
+    /// The node, and its life then, that a look first saw serving each actor at each epoch (`Observed::serving`): the
+    /// process of the holder whose epoch an attempt started under.
+    served_at: BTreeMap<(String, u64), (u64, Option<u64>)>,
     /// The time of the look before this one.
     last_wall: u64,
     /// Requests whose key no log read so far shows, to be judged once one does.
@@ -250,6 +260,10 @@ struct Counts {
     starts_seen: usize,
     /// Holders whose first look as holder took its start counts from the bucket.
     opened_from_the_bucket: usize,
+    /// Attempts the outside world heard past an effect's first, held to the resend window (`resend_past`), and of them
+    /// those begun, by the judge's lower bound, in the last quarter of their window: the reach a resend plant needs.
+    resends_checked: usize,
+    resends_late: usize,
 }
 
 /// How many, as the report counts.
@@ -362,17 +376,20 @@ fn of_a_module(app: &App) -> BTreeSet<&Name> {
 }
 
 /// The hosts an app's plain effects may reach, for an app whose moves ask any (`calls_out`): those of the destinations
-/// its bundle declares, other than one a calling module of it runs through. A plain effect at such a destination is
-/// broken where a commit asks it (`asked_in`), so every effect a commit asks goes to one of these hosts.
+/// its outside calls name (`outside_destinations`), and those of the others its bundle declares but one only a calling
+/// module of it runs through. A destination both a calling module and an outside call name is read from the start, so a
+/// request there is judged whether or not a look reads its commit, and a plain effect there is broken where a commit
+/// asks it (`asked_in`).
 fn effect_hosts(app: &App) -> Vec<String> {
     if !calls_out(app) {
         return vec![];
     }
-    let modules = of_a_module(app);
+    let (named, modules) = (outside_destinations(app), of_a_module(app));
+    let read = |name: &Name| named.contains(name) || !modules.contains(name);
     app.doors
         .iter()
         .filter_map(|door| match door {
-            Door::Destination(destination) if !modules.contains(&destination.name) => {
+            Door::Destination(destination) if read(&destination.name) => {
                 declared(app, &destination.name).and_then(|(_, host, _)| host)
             }
             _ => None,
@@ -439,8 +456,8 @@ fn asked_in(actor: &str, app: &App, commit: &CommitRecord) -> Result<Vec<Effect>
         if of_a_module(app).contains(destination) {
             return Err(format!(
                 "{actor} at position {}: its effect {} goes to {}, which a calling module of its app runs through too: \
-                 this judge tells a plain effect's requests from a module's door calls by their host, and judges none \
-                 at such a destination",
+                 this judge tells a plain effect's requests from a module's door calls by their host, so it can't \
+                 tell them apart at such a destination",
                 commit.position,
                 one.key,
                 destination.as_str()
@@ -599,6 +616,8 @@ fn decode(node: Option<u64>, actor: &str, rows: &[temper_kernel::Row]) -> Result
 #[derive(Clone, Debug, Default)]
 struct Journaled {
     started: u32,
+    /// The holder's epoch each attempt started under, by its number (`EffectEntry::Started`).
+    epochs: BTreeMap<u32, u64>,
     /// How each attempt ended, by its number.
     ended: BTreeMap<u32, AttemptEnd>,
     /// Each attempt whose status query is journaled, and whether it said done.
@@ -901,7 +920,10 @@ fn journal(
         (EffectEntry::Ended { .. } | EffectEntry::Queried { .. }, _) => {}
     }
     match entry {
-        EffectEntry::Started { attempt, .. } => journaled.started = journaled.started.max(*attempt),
+        EffectEntry::Started { attempt, epoch, .. } => {
+            journaled.started = journaled.started.max(*attempt);
+            journaled.epochs.insert(*attempt, *epoch);
+        }
         EffectEntry::Ended { attempt, end, .. } => {
             journaled.ended.insert(*attempt, *end);
         }
@@ -991,10 +1013,7 @@ fn resend_past(effect: &Effect, (attempt, began): (u32, u64), asked: Option<u64>
     if attempt < 2 {
         return None;
     }
-    let kept = effect
-        .destination
-        .keeps_keys_for
-        .map_or(DEDUP_WINDOW_MS, |kept| kept.0.min(DEDUP_WINDOW_MS));
+    let kept = window_of(effect);
     let since = began.saturating_sub(asked);
     (since > kept).then(|| {
         format!(
@@ -1002,6 +1021,35 @@ fn resend_past(effect: &Effect, (attempt, began): (u32, u64), asked: Option<u64>
              it: past the {kept} ms its target keeps keys (or the dedup window)"
         )
     })
+}
+
+/// Whether this effect's first attempt can no longer go out, where the bucket holds `last` starts of it: one holder
+/// (one epoch) journaled the first and the last, so the first's step ended before the last began; or the process that
+/// held the actor under the first's epoch, as a look first saw it serving there (`served_at`), is gone (its node down,
+/// or started again since). A first attempt whose holder no look saw serving may still go out.
+fn first_is_over(
+    journaled: &Journaled,
+    (actor, last): (&str, u32),
+    seen: &Observed<'_>,
+    served_at: &BTreeMap<(String, u64), (u64, Option<u64>)>,
+) -> bool {
+    let (Some(first), Some(later)) = (journaled.epochs.get(&1), journaled.epochs.get(&last)) else {
+        return false;
+    };
+    if first == later {
+        return true;
+    }
+    served_at
+        .get(&(actor.to_owned(), *first))
+        .is_some_and(|(node, life)| life.is_none() || seen.life(*node) != *life)
+}
+
+/// The resend window of an effect (`resend_past`): the shorter of the dedup window and what its target keeps keys for.
+fn window_of(effect: &Effect) -> u64 {
+    effect
+        .destination
+        .keeps_keys_for
+        .map_or(DEDUP_WINDOW_MS, |kept| kept.0.min(DEDUP_WINDOW_MS))
 }
 
 /// Each holder of an actor whose app asks effects that this invariant keeps no record of yet, at its first look as
@@ -1170,6 +1218,14 @@ impl Invariant for EffectsRunAfterTheCommit {
         so_far
             .held
             .retain(|actor, holder| holders.contains(&(holder.node, actor.clone())));
+        if !holders.is_empty() {
+            for node in seen.nodes() {
+                let life = seen.life(node);
+                for (actor, epoch) in seen.serving(node) {
+                    so_far.served_at.entry((actor, epoch)).or_insert((node, life));
+                }
+            }
+        }
         open_holders(seen, &mut so_far, &holders).map_err(|what| broken(name, what))?;
         for (log, app) in &logs {
             let folded = self
@@ -1278,14 +1334,50 @@ impl Invariant for EffectsRunAfterTheCommit {
                 ));
             }
             // The retry bound, on the simulator's own clock (`resend_past`): an attempt reaches its target within its
-            // destination's deadline of its start, or not at all, so one heard now began no earlier than a deadline ago.
+            // destination's deadline of its send, or not at all, so one heard now was sent no earlier than a deadline
+            // ago. Every attempt past the first is held to it, measured from the effect's first ask, whether or not an
+            // earlier attempt was heard. The count heard says which attempt a request is at the least (it is no more
+            // than the starts the bucket holds, as the red above holds), and one heard while the bucket holds more
+            // starts is held as the last of them where the first can no longer go out (`first_is_over`: one holder
+            // journaled both, or the first's holder's process is gone), so it is a resend after an attempt that never
+            // went out (a holder lost before its send, a key that would not read, a send past its window: DST-FINDINGS
+            // 228 and decision 212). A replaced holder still running may send its first attempt after the new holder's
+            // later start, with no window (S-WORK-07's Why: "No fence can stop a stalled holder's send"; S-DOOR-12), so
+            // a first attempt that may still go out is held as the count heard says. A red here may also be 228's edge
+            // left open: a later start on a clock behind the asker's, by a takeover or a step back, up to 8,000 ms of
+            // skew against a 1,000 ms deadline.
             let began = now.saturating_sub(effect.destination.deadline.0);
-            if let Some(past) = resend_past(&effect, (heard_attempts, began), so_far.asked_seen.get(&key).copied()) {
+            let first_over = in_bucket
+                .journaled
+                .get(&key)
+                .is_some_and(|one| first_is_over(one, (&actor, started), seen, &so_far.served_at));
+            let attempt = if heard_attempts < started && first_over {
+                started
+            } else {
+                heard_attempts
+            };
+            let asked = so_far.asked_seen.get(&key).copied();
+            if let Some(asked) = asked.filter(|_| attempt > 1) {
+                so_far.counts.resends_checked = so_far.counts.resends_checked.saturating_add(1);
+                // Begun in the last quarter of its window, by the lower bound on when it began.
+                let late = began.saturating_sub(asked).saturating_mul(4) >= window_of(&effect).saturating_mul(3);
+                so_far.counts.resends_late = so_far.counts.resends_late.saturating_add(usize::from(late));
+            }
+            if let Some(past) = resend_past(&effect, (attempt, began), asked) {
+                let held_as = if attempt > heard_attempts {
+                    format!(
+                        ", held as attempt {attempt}: the bucket holds {started} start(s) of it and its first can no \
+                         longer go out (one holder journaled both, or the first's holder's process is gone), so a red \
+                         here may also be the later start's lateness in true time (DST-FINDINGS 228, left open)"
+                    )
+                } else {
+                    String::new()
+                };
                 return Err(broken(
                     name,
                     format!(
-                        "the outside world heard attempt {heard_attempts} of {actor}'s effect {key} to {}, begun no \
-                         earlier than its {} ms deadline before: {past}",
+                        "the outside world heard attempt {heard_attempts} of {actor}'s effect {key} to {}{held_as}, \
+                         sent no earlier than its {} ms deadline before: {past}",
                         effect.to, effect.destination.deadline.0
                     ),
                 ));
@@ -1340,10 +1432,19 @@ impl Invariant for EffectsRunAfterTheCommit {
         let Ok(so_far) = self.heard.try_borrow() else {
             return vec![];
         };
-        let Counts { effects, attempts, .. } = so_far.counts;
+        let Counts {
+            effects,
+            attempts,
+            resends_checked,
+            ..
+        } = so_far.counts;
         vec![
             ("effects", len_of(effects)),
             ("attempts the outside world heard", len_of(attempts)),
+            (
+                "resends the outside world heard held to their window",
+                len_of(resends_checked),
+            ),
         ]
     }
     fn counted(&self) -> Option<String> {
@@ -1357,6 +1458,7 @@ impl Invariant for EffectsRunAfterTheCommit {
             starts_timed,
             starts_seen,
             opened_from_the_bucket,
+            resends_late,
             ..
         } = so_far.counts;
         let mut slack = so_far.anchor_slack.clone();
@@ -1373,7 +1475,8 @@ impl Invariant for EffectsRunAfterTheCommit {
             lag.get(lag.len() / 2).copied().unwrap_or(0),
         );
         Some(format!(
-            "{outcomes} outcome(s) in one log at the end, {starts_timed} of {starts_seen} start(s) seen timed on their \
+            "{outcomes} outcome(s) in one log at the end, {resends_late} resend(s) heard begun, by the judge's lower \
+             bound, in the last quarter of their window, {starts_timed} of {starts_seen} start(s) seen timed on their \
              holder ({opened_from_the_bucket} holder(s) opened from the bucket), and {queries} query(ies) the outside \
              world heard, each against the bucket ({rebuilds} rebuild(s)); {matched} bound time(s) taken from a log's \
              look at the row the bucket later held, the bucket {most} ms later at most, {middle} ms at the median, and \

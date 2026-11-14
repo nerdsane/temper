@@ -17,7 +17,7 @@
 use core::future::Future;
 use core::sync::atomic::{AtomicU64, Ordering};
 use std::collections::BTreeMap;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use temper_api::http::{Framing, frame, framed};
@@ -28,7 +28,7 @@ use temper_api::{
 use temper_egress::authorities::Authorities;
 use temper_egress::client::Client;
 use temper_egress::cluster_api::host_alone;
-use temper_egress::vault::{Draws, Vault};
+use temper_egress::vault::Vault;
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::grants::{GrantsAsk, NodeGrants, heard_within_the_window};
 use temper_host::modules::{self, BesideABundle, FoundBundles, FoundIn, ModulesStore, NamedBytes};
@@ -37,7 +37,7 @@ use temper_host::program::{ProgramSeam, node_program};
 use temper_host::start::{StartSaid, StartWork, Starting};
 use temper_host::status::{kernel_commit, node_report};
 use temper_host::status::{placed, served_on_board, start_ended};
-use temper_host::{BundleStore, Given, Hosted};
+use temper_host::{BundleStore, Given, Hosted, VaultDraws};
 use temper_io::listen::{Reading, Ready, listen_from_now};
 use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
 use temper_ir::built_from;
@@ -64,7 +64,8 @@ use temper_kernel::start::{ConfiguredIssuer, OperatorConfig, StartEnded, StartRe
 use temper_kernel::status::{ActorReport, AppServed, KernelCommit, NodeReport, Placed};
 use temper_wasm::{DeadlineClock, ModuleHost, NamedArtefact};
 use temperd_runtime::node::{
-    Asked, Confirmed, FailedAs, Node, NodeMessaging, NodeSettings, StartHeard, file_under, on_a_thread, run_here,
+    Asked, Confirmed, FailedAs, Latest, Node, NodeMessaging, NodeSettings, StartHeard, file_under, on_a_thread,
+    run_here,
 };
 use temperd_s3::PlainSettings;
 
@@ -404,21 +405,19 @@ fn hear_grants(node: &Node<Hosted<PlatformMachine>>, grants: NodeGrants) -> impl
 
 /// Where this node's starts, unloads, commits and adoptions are told (`temper_api::StatusHeard`: the latest it heard,
 /// and how many), and where a held status wait sleeps until one may have moved what it reads (S-WORK-04): nothing wakes
-/// it while nothing does.
+/// it while nothing does: each wait sleeps on the `Ready` beside what was heard when it looked, which the next tell opens.
 #[derive(Default)]
 struct StatusHearing {
-    heard: Mutex<StatusHeard>,
-    moved: Condvar,
+    heard: Latest<(StatusHeard, Ready)>,
 }
 
 impl StatusHearing {
-    fn held(&self) -> MutexGuard<'_, StatusHeard> {
-        self.heard.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
     fn tell(&self, moved: StatusMoved) {
-        self.held().tell(moved);
-        self.moved.notify_all();
+        let woken = self.heard.with(|(heard, waiting)| {
+            heard.tell(moved);
+            core::mem::take(waiting)
+        });
+        woken.open();
     }
 
     /// Holds until something heard from now on may have moved this wait, or until the longest a wait is held.
@@ -426,22 +425,17 @@ impl StatusHearing {
         let Milliseconds(longest) = STATUS_WAIT_HELD.value();
         let now_ms = Node::<Hosted<PlatformMachine>>::now_ms;
         let until = now_ms().saturating_add(longest);
-        let mut heard = self.held();
-        let mut looked = heard.count();
-        loop {
-            let Some(now_looked) = heard.still_holds(looked, moved) else {
-                return;
-            };
-            looked = now_looked;
+        let mut looked = None;
+        while let Some(waiting) = self.heard.with(|(heard, waiting)| {
+            let since = *looked.get_or_insert_with(|| heard.count());
+            looked = Some(heard.still_holds(since, moved)?);
+            Some(waiting.clone())
+        }) {
             let left = until.saturating_sub(now_ms());
             if left == 0 {
                 return;
             }
-            heard = self
-                .moved
-                .wait_timeout(heard, Duration::from_millis(left))
-                .unwrap_or_else(PoisonError::into_inner)
-                .0;
+            waiting.wait_within(Duration::from_millis(left));
         }
     }
 }
@@ -463,7 +457,7 @@ impl Scoped for ActorEnded {
 }
 
 /// How the latest start of each actor here ended, each under its own scope.
-type StartsHere = Arc<Mutex<ScopedMap<ActorEnded>>>;
+type StartsHere = Latest<ScopedMap<ActorEnded>>;
 
 /// The scope of an app's actor, by the name the runtime holds it under, if it is an app's.
 fn actor_of(actor: &str) -> Option<ScopeHandle<ActorScope>> {
@@ -485,18 +479,18 @@ struct Shell {
     started_verdicts: ScopedMap<VerdictsAt>,
     /// Where admission keeps each app's store, by the app's key prefix.
     stores: Option<String>,
-    vault: Option<Vault<RootKey, ShellDraws>>,
+    vault: Option<Vault<RootKey, VaultDraws>>,
     /// What this life of the node follows of its apps' grants, which a machine may be waiting on.
     grants: NodeGrants,
-    /// What makes each request's nonce its own (`temper_host::request_nonce`): the root key's file, this node, this boot,
-    /// and how many came before it.
+    /// What makes each request's nonce its own (`temper_host::request_nonce`): the root key's file, this node, this life
+    /// (drawn as it booted), and how many came before it.
     seed: KeyBytes,
     node_number: u64,
     boot: u64,
     requests: AtomicU64,
     /// What this life of the node keeps of what the cluster's log and its claimed tenants' logs answered (`NodeClaims`):
     /// this process's, so it goes when the process does.
-    claims: Mutex<NodeClaims>,
+    claims: Latest<NodeClaims>,
 }
 
 impl Shell {
@@ -550,50 +544,20 @@ impl Shell {
 /// draws nothing, so the two share nothing.
 type VaultAt = (String, String, KeyBytes);
 
-/// The vault's randomness on this node: a digest of the root key's file, this node, this boot and how many came before
-/// it, since a program of ours reads no other source, and only who holds the root can work it out.
-struct ShellDraws {
-    seed: KeyBytes,
-    node: u64,
-    boot: u64,
-    count: AtomicU64,
-}
-
-impl Draws for ShellDraws {
-    fn draw(&self) -> u64 {
-        let count = self.count.fetch_add(1, Ordering::Relaxed).saturating_add(1);
-        let mut framed = b"vault".to_vec();
-        framed.extend_from_slice(&self.seed);
-        framed.extend_from_slice(&self.node.to_be_bytes());
-        framed.extend_from_slice(&self.boot.to_be_bytes());
-        framed.extend_from_slice(&count.to_be_bytes());
-        let mut drawn = [0; size_of::<u64>()];
-        for (to, from) in drawn.iter_mut().zip(sha256(&framed).0) {
-            *to = from;
-        }
-        u64::from_be_bytes(drawn)
-    }
-}
-
 /// The vault this node keeps on the operator's store, if it was told of one: under the root key, in the bucket's name,
-/// with [`ShellDraws`] for its randomness.
+/// with [`VaultDraws`] for its randomness, of the root key's file, this node and this life of it.
 fn vault_of(
     at: Option<&VaultAt>,
     (node, boot): (u64, u64),
     trusted: &Authorities,
-) -> Result<Option<Vault<RootKey, ShellDraws>>, WillNotServe> {
+) -> Result<Option<Vault<RootKey, VaultDraws>>, WillNotServe> {
     let Some((store, bucket, seed)) = at else {
         return Ok(None);
     };
     let seed = *seed;
     let table = KeyTable::new(bucket, RootKey::from_configuration(KeyMaterial::from_bytes(seed)))
         .map_err(|_| WillNotServe::Malformed("--bucket is no one segment"))?;
-    let draw = ShellDraws {
-        seed,
-        node,
-        boot,
-        count: AtomicU64::new(0),
-    };
+    let draw = VaultDraws::new(seed, node, boot);
     let client = Client::on_this_host(trusted);
     let vault = Vault::new(client, store, table, draw)
         .map_err(|_| WillNotServe::Malformed("--vault-store is no URL the one parse takes"))?;
@@ -662,15 +626,14 @@ impl ShellsNode for Shell {
             .collect();
         // Each actor this node has a place for, by how its latest start here ended, each read by its own scope. One the
         // runtime has no place for any more isn't listed, since nothing here walks every scope (docs/NOT-WIRED.md).
-        let starts = self.starts.lock().unwrap_or_else(PoisonError::into_inner);
-        let actors: Vec<ActorReport> = placed
-            .into_iter()
-            .map(|one| {
-                let ended = actor_of(&one.actor).and_then(|actor| starts.get(&actor).map(|ActorEnded(ended)| *ended));
+        let ended_of = |starts: &ScopedMap<ActorEnded>, actor| starts.get(&actor).map(|ActorEnded(ended)| *ended);
+        let actors: Vec<ActorReport> = self.starts.with(|starts| {
+            let report = |one: Placed| {
+                let ended = actor_of(&one.actor).and_then(|actor| ended_of(starts, actor));
                 actor_report(one, ended)
-            })
-            .collect();
-        drop(starts);
+            };
+            placed.into_iter().map(report).collect()
+        });
         let board = self.node.board_rows();
         Some(vec![node_report(self.node_number, commit, actors, (apps, &board))])
     }
@@ -684,14 +647,14 @@ impl ShellsNode for Shell {
     /// A lock some other thread's panic poisoned keeps nothing: the ask is asked again. The clock is read once the lock
     /// is held, so a wait for the lock can't age the window's check.
     fn kept(&self, actor: &str, body: &[u8], claim: bool) -> Option<Vec<u8>> {
-        let claims = self.claims.lock().ok()?;
         let fresh = |heard_ms| heard_within_the_window(heard_ms, temper_host::mono_ms());
-        claims.reply_to(actor, body, claim, fresh)
+        self.claims
+            .with_unbroken(|claims| claims.reply_to(actor, body, claim, fresh))
+            .flatten()
     }
     fn heard_reply(&self, actor: &str, body: &[u8], reply: &[u8], (claim, asked_ms): (bool, u64)) {
-        if let Ok(mut claims) = self.claims.lock() {
-            claims.heard(actor, body, reply, claim, asked_ms);
-        }
+        self.claims
+            .with_unbroken(|claims| claims.heard(actor, body, reply, claim, asked_ms));
     }
     fn mono_ms(&self) -> u64 {
         temper_host::mono_ms()
@@ -937,7 +900,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         api.find_others_in(Box::new(AdmissionStores(stores.clone())));
     }
     // How each start here ends and each unload, for a status (S-CLUSTER-07): told from the node's first start on.
-    let starts: StartsHere = Arc::new(Mutex::new(ScopedMap::new()));
+    let starts = StartsHere::default();
     let status = Arc::new(StatusHearing::default());
     let (heard_starts, told) = (starts.clone(), status.clone());
     let hear = move |heard: StartHeard| {
@@ -960,8 +923,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
             StartHeard::Unloaded { .. } => None,
         };
         if let (Some(scope), Some(ended)) = (actor_of(&actor), ended) {
-            let mut starts = heard_starts.lock().unwrap_or_else(PoisonError::into_inner);
-            starts.insert(&scope, ActorEnded(ended));
+            heard_starts.with(|starts| starts.insert(&scope, ActorEnded(ended)));
         }
         told.tell(StatusMoved::Start(actor));
     };
@@ -979,7 +941,12 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         Some(Box::new(hear)),
     )
     .map_err(node_failed("starting the node"))?;
-    let boot = Node::<Hosted<PlatformMachine>>::now_ms();
+    // This life of the node, which its vault's draws, its nonces and its jitter are keyed on
+    // (`temper_host::VaultDraws`, `request_nonce`, `Jitter`): a number drawn from the randomness the I/O boundary
+    // gives, which the operating system seeds in this process, so no clock put back, disk lost or count of boots
+    // restarted gives two lives one, as a boot's wall ms did (DST-FINDINGS 233). Only its being new matters: what is
+    // drawn under it is a digest with the root's seed.
+    let boot: u64 = temper_sdk::determinism::rand::random();
     let kernel_commit = kernel_commit(settings.kernel_commit.as_deref())
         .map_err(|_| WillNotServe::Usage("--kernel-commit takes a commit in lower-case hex"))?;
     // The authorities every https call of this node trusts, read once (decision 143, item 12).
@@ -1005,7 +972,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         node_number,
         boot,
         requests: AtomicU64::new(0),
-        claims: Mutex::new(NodeClaims::default()),
+        claims: Latest::<NodeClaims>::default(),
     };
     // What the program below reads of the node and of each app's following, its own handles on the same, so the shell
     // goes to the listener now.
@@ -1029,8 +996,8 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     let listening =
         listen_from_now(&settings.listen, said, reading, answering, ready.clone()).map_err(WillNotServe::Listener)?;
     say(&format!("serve: listening on {}", settings.listen));
-    // What each effect's jitter draws from: this boot, under what only this operator's root key says.
-    let jitter = sha256(&[seed.as_slice(), boot.to_be_bytes().as_slice()].concat()).0;
+    // What each effect's jitter draws from: this node and this life, under what only this operator's root key says.
+    let jitter = temper_host::Jitter::of_a_life(&seed, node_number, boot);
     let seam = ServeSeam(node, grants.clone(), status);
     let parts = OutsideBegins {
         apps: outside_work,
@@ -1090,7 +1057,6 @@ fn main() -> ExitCode {
 mod outside {
     use core::future::Future;
     use core::pin::Pin;
-    use core::sync::atomic::{AtomicU64, Ordering};
     use std::sync::Arc;
     use std::task::Context;
 
@@ -1098,10 +1064,9 @@ mod outside {
     use temper_egress::client::Client;
     use temper_egress::door::{EgressDoor, Outcome};
     use temper_egress::effects::{DoorCall, DoorCalling};
-    use temper_host::Hosted;
     use temper_host::modules::{FoundApp, FoundBundles, FoundIn};
     use temper_host::node_task::{AskFailed, Asking, Keying, NodeSeam, OutsideWork, Running, Waiting, asks_outside};
-    use temper_ir::hash::sha256;
+    use temper_host::{Hosted, Jitter};
     use temper_ir::kinds::door::Door;
     use temper_ir::limits::{Count, MODULE_DEADLINE_TICK, Milliseconds};
     use temper_ir::values::{Name, Value};
@@ -1124,9 +1089,8 @@ mod outside {
         doors: Vec<Door>,
         door: EgressDoor,
         modules: ModulesHere,
-        /// What makes each draw of jitter its own: a digest of the root key's file and this boot.
-        seed: KeyBytes,
-        draws: AtomicU64,
+        /// What its jitter draws from: the root key's file, this node and this life, or the seam it was copied from.
+        jitter: Jitter,
         /// What the node holds that its outside work reads, as its operator configured it.
         held: Held,
     }
@@ -1146,28 +1110,21 @@ mod outside {
     impl OnThisHost {
         /// It takes its authorities whole and copies nothing, so `clone` calls this and this never calls back: a copy is the
         /// caller's to make.
-        fn of(node: ThisNode, doors: &[Door], modules: ModulesHere, (seed, held): (KeyBytes, Held)) -> Self {
+        fn of(node: ThisNode, doors: &[Door], modules: ModulesHere, (jitter, held): (Jitter, Held)) -> Self {
             let refused: Vec<&str> = held.api_names.iter().map(String::as_str).collect();
             Self {
                 node,
                 door: EgressDoor::new(Client::on_this_host(&held.trusted), doors, &refused),
                 doors: doors.to_vec(),
                 modules,
-                seed,
-                draws: AtomicU64::new(0),
+                jitter,
                 held,
             }
         }
 
         /// The seam an app this node finds in its store as it runs is loaded from: no doors, and no modules yet.
-        fn finding(node: ThisNode, modules: ModulesHere, made: (KeyBytes, Held)) -> Self {
+        fn finding(node: ThisNode, modules: ModulesHere, made: (Jitter, Held)) -> Self {
             Self::of(node, &[], modules, made)
-        }
-
-        fn drawn(&self) -> KeyBytes {
-            let mut fed = self.seed.to_vec();
-            fed.extend_from_slice(&self.draws.fetch_add(1, Ordering::Relaxed).to_be_bytes());
-            sha256(&fed).0
         }
     }
 
@@ -1177,7 +1134,7 @@ mod outside {
                 self.node.clone(),
                 &self.doors,
                 self.modules.clone(),
-                (self.drawn(), self.held.clone()),
+                (self.jitter.clone(), self.held.clone()),
             )
         }
     }
@@ -1204,11 +1161,7 @@ mod outside {
         }
 
         fn random(&self) -> u64 {
-            let mut bytes = 0_u64.to_be_bytes();
-            for (to, from) in bytes.iter_mut().zip(self.drawn()) {
-                *to = from;
-            }
-            u64::from_be_bytes(bytes)
+            self.jitter.random()
         }
 
         fn send(&self, call: DoorCall) -> DoorCalling<'_> {
@@ -1258,7 +1211,7 @@ mod outside {
                         self.node.clone(),
                         &found.ir.doors,
                         modules,
-                        (self.drawn(), self.held.clone()),
+                        (self.jitter.clone(), self.held.clone()),
                     ))
                 }
                 Err(Some(refused)) => {
@@ -1292,7 +1245,7 @@ mod outside {
         }
 
         /// A vault of the node's own store reads the value off it, on a thread of its own, as each of this host's calls
-        /// holds its thread until done; a read draws nothing, so node and boot name no draw. A node started with no
+        /// holds its thread until done; a read draws nothing, so node and life name no draw. A node started with no
         /// `--vault-store` keeps no vault, and holds no value.
         fn read_key<'a>(&'a self, key: &'a VaultKey, version: u64, call: DoorCall) -> Keying<'a> {
             let (held, key) = (self.held.clone(), key.clone());
@@ -1362,8 +1315,8 @@ mod outside {
             found: found.clone(),
         };
         let mut works = OutsideWork::new(asking.into_iter().map(|(prefix, doors)| {
-            let seam = OnThisHost::of(node.clone(), &doors, modules.clone(), (seed, keeps.clone()));
-            (prefix, seam)
+            let made = (Jitter::from_seed(seed), keeps.clone());
+            (prefix, OnThisHost::of(node.clone(), &doors, modules.clone(), made))
         }));
         // An app this node finds in its store as it runs has its outside work here too, by the node's program's rule
         // (temper_host::node_task::OutsideWork, DST findings 184), over a seam this one loads for it.
@@ -1373,7 +1326,7 @@ mod outside {
                 clock: clock.clone(),
                 found,
             };
-            let seam = OnThisHost::finding(node.clone(), none, (seed, keeps.clone()));
+            let seam = OnThisHost::finding(node.clone(), none, (Jitter::from_seed(seed), keeps.clone()));
             works = works.finding_others_by(found_in, seam);
         }
         // A module call stops at its deadline only if this goes on (S-MODULE-09). It never ends, and dies with the process.

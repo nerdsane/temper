@@ -562,7 +562,7 @@ pub open spec fn is_utf8(text: Seq<u8>) -> bool {
 }
 ~*/
 
-/// Where the next byte is, if the one at `at` lies from `low` to `high`.
+/// Where the next byte is, if the one at `at` is from `low` to `high`.
 fn past_byte(text: &[u8], at: usize, low: u8, high: u8) -> Option<usize> /*~ named past ~*/
 //@ requires text@.len() <= usize::MAX,
 //@ ensures
