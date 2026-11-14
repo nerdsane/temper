@@ -500,15 +500,12 @@ pub struct Observed<'a> {
     look: Look,
 }
 
-/// What one look read, answered again from what it read: an `Observed` holds a shared borrow of the run's world, so no
-/// step can be taken while it lives, and what a read finds is what the same read would find again before the next step.
-/// A read of a node's log is kept only when it read rows: one that failed is made again at each ask, so each ask sees
-/// how the storage answers it, as before. A repeat of a read that read rows is one that would read them again, the same
-/// rows, since nothing between the two can move what the node's database holds or how its disk answers: the disk's
-/// flags change only at a step, its one-shot refusal has gone to the first read of its disk if it was on, and a
-/// read that read rows found it off. The one difference is the disk's count of reads served, which nothing reads.
+/// What one look read of the run's memory, answered again from what it read: an `Observed` holds a shared borrow of the
+/// run's world, so no step can be taken while it lives, and the nodes, each node's actors and holdings, and what the
+/// outside world heard, which are read from memory alone, are the same at every ask before the next step. A node's log
+/// is read again at each ask: a read of its database goes through SQLite's page cache, which every connection in the
+/// process shares, so a read made or left out changes which pages later reads find there.
 struct Look {
-    rows: RefCell<BTreeMap<(u64, String), Vec<temper_kernel::Row>>>,
     nodes: OnceCell<Vec<u64>>,
     held: RefCell<BTreeMap<u64, Vec<String>>>,
     holding: RefCell<BTreeMap<u64, Vec<String>>>,
@@ -530,7 +527,6 @@ fn once<V: Clone>(kept: &RefCell<BTreeMap<u64, V>>, key: u64, make: impl FnOnce(
 impl Look {
     const fn new() -> Self {
         Self {
-            rows: RefCell::new(BTreeMap::new()),
             nodes: OnceCell::new(),
             held: RefCell::new(BTreeMap::new()),
             holding: RefCell::new(BTreeMap::new()),
@@ -587,35 +583,6 @@ impl<'a> Observed<'a> {
             outside: Some(outside),
             ..self
         }
-    }
-
-    /// A node's log of an actor, read once in this look: rows that `read` read at this node are what every later read
-    /// of them in the look finds (`Look`); a read that read none, or failed, is made again at each ask.
-    fn rows_read<E>(
-        &self,
-        node: u64,
-        actor: &str,
-        read: impl FnOnce(&NodeView<'_>) -> Result<Option<Vec<temper_kernel::Row>>, E>,
-    ) -> Result<Option<Vec<temper_kernel::Row>>, E> {
-        let key = (node, actor.to_owned());
-        if let Some(rows) = self
-            .look
-            .rows
-            .try_borrow()
-            .ok()
-            .and_then(|kept| kept.get(&key).cloned())
-        {
-            return Ok(Some(rows));
-        }
-        let nodes = self.world.nodes();
-        let Some(view) = nodes.iter().find(|view| view.id() == node) else {
-            return Ok(None);
-        };
-        let rows = read(view)?;
-        if let (Some(rows), Ok(mut kept)) = (&rows, self.look.rows.try_borrow_mut()) {
-            kept.insert(key, rows.clone());
-        }
-        Ok(rows)
     }
 
     /// The run's clock.
@@ -716,7 +683,11 @@ impl<'a> Observed<'a> {
     /// This node's rows of this actor's log as it serves them, undecoded: `Err` if the node's read of them fails, and
     /// `None` if the node holds no such log now.
     pub fn served_rows(&self, node: u64, actor: &str) -> temper_sim::Rows {
-        self.rows_read(node, actor, |view| view.rows(actor, LOG_PREFIX))
+        let nodes = self.world.nodes();
+        let Some(view) = nodes.iter().find(|view| view.id() == node) else {
+            return Ok(None);
+        };
+        view.rows(actor, LOG_PREFIX)
     }
 
     /// This node's rows of this actor's log as it serves them, undecoded, for an invariant to judge: `None` if the node
@@ -725,15 +696,18 @@ impl<'a> Observed<'a> {
     /// storage's own failure. No cause is weighed here: an invariant keeps a log whose read failed for its later looks
     /// and the run's end (scenarios/suite/unread.rs).
     pub fn log_rows(&self, node: u64, actor: &str) -> Result<Option<Vec<temper_kernel::Row>>, LogUnread> {
-        self.rows_read(node, actor, |view| view.rows_or_failure(actor, LOG_PREFIX))
-            .map_err(|failed| match failed {
-                ReadFailed::Poisoned(failure) => LogUnread::Poisoned(format!(
-                    "{actor} on node {node}: its log does not read, its lock poisoned by a panic: {failure}"
-                )),
-                ReadFailed::Storage(failure) => {
-                    LogUnread::Failed(format!("{actor} on node {node}: its log does not read: {failure}"))
-                }
-            })
+        let nodes = self.world.nodes();
+        let Some(view) = nodes.iter().find(|view| view.id() == node) else {
+            return Ok(None);
+        };
+        view.rows_or_failure(actor, LOG_PREFIX).map_err(|failed| match failed {
+            ReadFailed::Poisoned(failure) => LogUnread::Poisoned(format!(
+                "{actor} on node {node}: its log does not read, its lock poisoned by a panic: {failure}"
+            )),
+            ReadFailed::Storage(failure) => {
+                LogUnread::Failed(format!("{actor} on node {node}: its log does not read: {failure}"))
+            }
+        })
     }
 
     /// This node's log of this actor as it serves it, each row by the key it is under and the commit it holds, as
@@ -760,8 +734,12 @@ impl<'a> Observed<'a> {
 
     /// The read [`Self::log`] makes, as main made it: see there.
     fn rows_as_before(&self, node: u64, actor: &str) -> Result<Option<Vec<temper_kernel::Row>>, String> {
+        let nodes = self.world.nodes();
+        let Some(view) = nodes.iter().find(|view| view.id() == node) else {
+            return Ok(None);
+        };
         let unread = |failure: &StoreFailure| format!("{actor} on node {node}: its log does not read: {failure}");
-        self.rows_read(node, actor, |view| match view.rows_or_failure(actor, LOG_PREFIX) {
+        match view.rows_or_failure(actor, LOG_PREFIX) {
             Ok(rows) => Ok(rows),
             Err(ReadFailed::Poisoned(failure)) => Err(unread(&failure)),
             Err(ReadFailed::Storage(failure))
@@ -771,7 +749,7 @@ impl<'a> Observed<'a> {
                 Ok(None)
             }
             Err(ReadFailed::Storage(failure)) => Err(unread(&failure)),
-        })
+        }
     }
 
     /// Each panic of a production handler or start hook so far, in order, as a node's operator sees it in its log: the

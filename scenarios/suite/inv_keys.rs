@@ -86,6 +86,7 @@ pub struct KeyGoesWhereBound {
     scanned: Cell<u64>,
     /// How many of what the outside world heard the looks have held to this so far: what it heard only grows, and each
     /// request is held to it alone, so a look holds the requests past these, and those before passed at an earlier look.
+    /// Each run has one judge, whose looks read one list, so no look reads fewer than these.
     held: Cell<usize>,
 }
 
