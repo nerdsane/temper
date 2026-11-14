@@ -1,0 +1,49 @@
+check: follow_ons_hold_through_a_storm
+why: S-COMMIT-03 and S-WORK-05: a commit that sends a message keeps no key for it among its follow-on keys, and its delivery works the key out again from the commit each time it goes, where a follow-on key is stored in the commit that creates its work and read from there on every retry, never derived again.
+invariant: messages_in_their_senders_order
+by: plantwriter-7b
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index 5c99cc565..44e0f8e38 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -2909,7 +2909,9 @@ impl MoveMachine {
+                 stored.asked_effects = asked;
+                 stored.asked_modules = called;
+                 let written = written_records(&moved)?;
+-                stored.follow_on_keys = keys;
++                // A message's key is not kept: its delivery works it out again from this commit when it goes.
++                let first_message = moved.follow_ons().iter().position(|one| matches!(one, Planned::Message { .. }));
++                stored.follow_on_keys = keys.into_iter().take(first_message.unwrap_or(usize::MAX)).collect();
+                 stored.holding_move(moved, written, log.next_due());
+             }
+         }
+diff --git a/crates/temper-kernel/src/commit/delivery.rs b/crates/temper-kernel/src/commit/delivery.rs
+index 353077121..ea2e37b91 100644
+--- a/crates/temper-kernel/src/commit/delivery.rs
++++ b/crates/temper-kernel/src/commit/delivery.rs
+@@ -44,7 +44,7 @@ use super::{
+     MoveReply, MoveRequest, RefusedFor, Slot, Stored, kernel_request, seam_ms, set_wake,
+ };
+ use crate::claims::{ClaimFact, give_up_message, give_ups_in, name_to_send_to};
+-use crate::dedup::{Settled, minted_id, outcome_key};
++use crate::dedup::{Settled, follow_on_key, minted_id, outcome_key};
+ use crate::log::{Reader, put_bytes, put_text, read_value, write_value};
+ use crate::{MachineError, Txn};
+ 
+@@ -348,8 +348,13 @@ impl LogSoFar {
+         if commit.cause == CommitCause::Move(Cause::IntentDelivery) {
+             self.pending.retain(|_, one| one.key != commit.key);
+         }
+-        let steps = (0_u64..).zip(&commit.follow_ons).zip(&commit.follow_on_keys);
+-        let steps = steps.map(|((step, follow_on), key)| (step, follow_on.clone(), key.clone()));
++        // A follow-on whose commit kept no key for it gets one worked out again here, from that commit.
++        let sender = self.own_name.as_ref().map(|name| String::from(name.as_str())).unwrap_or_default();
++        let steps = (0_u64..).zip(&commit.follow_ons).zip((0_usize..).map(|at| commit.follow_on_keys.get(at)));
++        let steps = steps.map(|((step, follow_on), key)| {
++            let key = key.cloned().unwrap_or_else(|| follow_on_key(&sender, &commit.key, commit.position, step));
++            (step, follow_on.clone(), key)
++        });
+         // The kernel's own messages, which give values up, at their places after the step's follow-ons (S-WORK-05).
+         let give_ups = give_ups_in(commit)
+             .filter_map(|(step, fact)| give_up_message(fact).map(|(follow_on, key)| (step, follow_on, key)));

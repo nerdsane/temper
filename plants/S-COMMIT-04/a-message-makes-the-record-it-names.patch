@@ -1,0 +1,44 @@
+check: follow_ons_hold_through_a_storm
+why: S-COMMIT-04: a message to a record nobody made first runs its type's initial move on it, uncommitted, and then the message's own move, so a runner's message to a desk nobody opened makes that desk under the desk's take, where any action but an initial one on an absent id is refused as not found.
+invariant: records_begin_with_their_first_move
+by: plantwriter-7b
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index 5c99cc565..a2e777ca4 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -2395,6 +2395,34 @@ impl MoveMachine {
+             return Err(RefusedFor::InvalidId);
+         }
+         self.guard_reads(declared, &one, log)?;
++        // A message to a record nobody made makes it first, by its type's initial move, and its own move then runs on
++        // what that left.
++        let made;
++        let records = match (sender, records.record(&declared.record, &request.record)) {
++            (Some(_), None) => {
++                let app = self.table.app();
++                let first = app
++                    .actions
++                    .iter()
++                    .find(|action| action.record == declared.record && matches!(action.sources, Sources::Absent));
++                let opened = first.and_then(|first| {
++                    let opening = MoveRequest {
++                        set: first.record.clone(),
++                        action: first.name.clone(),
++                        input: Vec::new(),
++                        ..request.clone()
++                    };
++                    let opening = move_of(app, &opening, first, cause, now).ok()?;
++                    match step(&self.table, records, &opening) {
++                        StepOutcome::Applied(moved) => Some(moved.next_records().clone()),
++                        StepOutcome::Refused(_) => None,
++                    }
++                });
++                made = opened.unwrap_or_else(|| records.clone());
++                &made
++            }
++            _ => records,
++        };
+         // A move a message caused reads the record that sent it, as the delivery handed it (decision 191 (j)).
+         let outcome = match sender {
+             Some(sender) => step_on_message(&self.table, records, &one, sender),

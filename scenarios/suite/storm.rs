@@ -2676,7 +2676,9 @@ impl Run {
     /// Time passes for one of `TIME_MS`, drawn from a stream of its own (`time_draw`), with every node's timers running,
     /// its work done and the seed's faults drawn meanwhile (`Sim::pass`), so that a timer the storm's apps arm comes due
     /// under them. It names every node of the run, not only those up as it begins, so that one that comes back meanwhile
-    /// runs as soon as it is up, as grants_wait.rs passes its time. The fronts take no turn until the pass ends.
+    /// runs as soon as it is up, as grants_wait.rs passes its time. The fronts take no turn until the pass ends, as in
+    /// temperd's own storm a time step is one step of its own (vendor/temperd/crates/dst/src/scenarios/mod.rs,
+    /// `StormKind::Advance` and `StormKind::LeaseJump`), in which its client takes no step of its own.
     fn time_passes(&mut self) -> Result<(), Failure> {
         let ms = TIME_MS[self.time_draw.choose(TIME_MS.len())];
         let every = self.swarm.nodes.clone();

@@ -59,6 +59,15 @@
 //! already made, and runners' messages to desks no `open_desk` may have opened, so each kind of move reaches an absent
 //! record and an initial one a present record, on today's storm.
 //!
+//! It names S-COMMIT-04 in `covers` on the follow-ons storm, on plantwriter-7b's
+//! plants/S-COMMIT-04/a-message-makes-the-record-it-names.patch, in which a message to a record nobody made first runs
+//! its type's initial move on it, uncommitted, so a runner's message to a desk nobody opened makes that desk under the
+//! desk's `take`; it breaks this there (scenarios/suite/RED.md).
+//! check = "follow_ons_hold_through_a_storm"
+//! invariant = "records_begin_with_their_first_move"
+//! covers = ["S-COMMIT-04"] owner = "storm-follow-ons"
+//! route = "dst"
+//!
 //! What it doesn't judge, of S-COMMIT-04: the answer the caller of a refused move hears (not found, or the typed
 //! conflict naming the record that holds the id); a spawn onto an id its log already holds (a held record a move writes
 //! that is not its own may be a child its action changes, which the log alone does not tell apart; no storm app
@@ -402,7 +411,7 @@ impl Invariant for RecordsBeginWithTheirFirstMove {
         "records_begin_with_their_first_move"
     }
     fn covers(&self) -> &'static [SpecId] {
-        &[]
+        &["S-COMMIT-04"]
     }
     fn saw(&self, new: &Seen<'_>, now: &Observed<'_>) -> Result<(), Broken> {
         self.look(Some(new), now)
