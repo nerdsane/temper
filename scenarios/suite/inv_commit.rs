@@ -67,9 +67,10 @@
 //! (the kernel's own, which a judge would have to compute again), a repeat refused where it should have its receipt, a
 //! repeat past If-Match or a pin, and a caller's key that equals a follow-on's.
 //!
-//! While the run goes on, each judges, after each transition, the node's log of each actor that a commit (its node's
-//! report said it committed: `Event::Committed`) or a restore (`Event::Restored`) of that transition changed, read from
-//! that node as it serves it (`Seen::shown`, `Unread::look_at`), not every log after every step. Each judges each such
+//! While the run goes on, each judges, after each transition, the node's log of each actor that a commit or a restore
+//! of that transition changed or may have (a run's transaction about to commit there, rolled back, its node's report
+//! that it committed, or a restore: `Seen::changed`), read from that node as it serves it (`Seen::shown`,
+//! `Unread::look_at`), not every log after every step. Each judges each such
 //! log from the first row no earlier look judged in it, when its rows begin with the rows judged before, with what
 //! judging those left; any other log is judged again from its first row. A log a look can't read, and every log of a
 //! node whose disk a fault changed where it lay, is kept and read again at every later look, never skipped (unread.rs).

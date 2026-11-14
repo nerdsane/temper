@@ -94,6 +94,10 @@ pub struct Seen<'a> {
     pub commits: &'a [Committed],
     /// Each restore of the transition that made a holder's database ready, in the order they came.
     pub restored: &'a [Restored],
+    /// Each node's log of an actor that an event of this transition changed or may have: one a run's transaction was
+    /// about to commit to (`Event::Committing`, after whose step its node's database holds the commit, as a look after
+    /// every step saw it), rolled back (`Event::RolledBack`), committed (`Event::Committed`), or restored.
+    pub changed: &'a BTreeSet<(u64, String)>,
     /// How many of the asks the one client finished (`Sees::heard`), of the tries at the nodes' fronts (`Sees::tried`)
     /// and of the ends the shells took (`Sees::taken`) the last look had: those past them are new.
     pub heard_before: usize,
@@ -102,14 +106,12 @@ pub struct Seen<'a> {
 }
 
 impl Seen<'_> {
-    /// Each node's log of an actor that an event of this transition changed, by the node and the actor: each a restore
-    /// made ready, and each a commit went into, once each. An invariant that judges logs reads these from their nodes,
-    /// as a look after every step read every log, and judges what is new in them (`Unread::look_at`).
+    /// Each node's log of an actor that an event of this transition changed or may have (`changed`), by the node and
+    /// the actor, once each. An invariant that judges logs reads these from their nodes, as a look after every step read
+    /// every log, and judges what is new in them (`Unread::look_at`).
     #[must_use]
     pub fn shown(&self) -> BTreeSet<(u64, String)> {
-        let restored = self.restored.iter().map(|one| (one.node, one.actor.clone()));
-        let committed = self.commits.iter().map(|one| (one.node, one.actor.clone()));
-        restored.chain(committed).collect()
+        self.changed.clone()
     }
 }
 

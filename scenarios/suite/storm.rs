@@ -376,6 +376,8 @@ pub struct Judge {
     /// ready, for the invariants to hear once (`Seen`).
     committed: Vec<invariant::Committed>,
     restored: Vec<invariant::Restored>,
+    /// Each node's log of an actor an event since the last look changed or may have (`Seen::changed`).
+    changed: BTreeSet<(u64, String)>,
     /// How many of `heard`, `tried` and `taken` the last look had.
     looked: (usize, usize, usize),
 }
@@ -483,6 +485,14 @@ impl Scenario for Judge {
         if let Some(watch) = self.watch.as_mut() {
             watch.heard(event, world.transition());
         }
+        // Each log an event changes or may change, for the next look's invariants to read from its node.
+        if let Event::Committing { node, actor, .. }
+        | Event::RolledBack { node, actor, .. }
+        | Event::Committed { node, actor, .. }
+        | Event::Restored { node, actor, .. } = event
+        {
+            self.changed.insert((*node, actor.clone()));
+        }
         // A commit, kept with the life of its node it came in, for the next look's invariants to hear once.
         if let Event::Committed { node, actor, made } = event {
             let nodes = world.nodes();
@@ -556,10 +566,12 @@ impl Scenario for Judge {
         .decoding(&self.decoded);
         let commits = std::mem::take(&mut self.committed);
         let restored = std::mem::take(&mut self.restored);
+        let changed = std::mem::take(&mut self.changed);
         let (heard_before, tried_before, taken_before) = self.looked;
         let new = invariant::Seen {
             commits: &commits,
             restored: &restored,
+            changed: &changed,
             heard_before,
             tried_before,
             taken_before,
@@ -1002,6 +1014,7 @@ impl Run {
             decoded: invariant::DecodedLogs::default(),
             committed: vec![],
             restored: vec![],
+            changed: BTreeSet::new(),
             looked: (0, 0, 0),
         };
         let started = if faults_held {
