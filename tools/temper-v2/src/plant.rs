@@ -637,7 +637,9 @@ impl Bench {
                 (verdict, None)
             }
             Base::NoAnswer { again, .. } => {
-                let (code, text) = self.run_check(&plant.check, true)?;
+                // Run as the clean runs were, not stopping a scenario inside it at its first red seed, so that what
+                // it says before the clean run's stop can be held to theirs.
+                let (code, text) = self.run_check(&plant.check, false)?;
                 let verdict = match kept_before_the_stop(&plant.check, &again.1, &text) {
                     Some(why) => ("error", format!("{} | {why}", no_answer_said(again))),
                     None => {
