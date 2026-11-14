@@ -19,8 +19,15 @@
 //!   committed on another node: DST-FINDINGS 201) and in the quiet phase for every keyed write the storm left with no
 //!   answer, which may then commit. A later ask told `Replayed` onto that commit is no such ask: the commit was there
 //!   before it, so the refused or failed answer is held to it. Nor is the commit of another write under the same key
-//!   held against a write refused as that key's conflict (S-COMMIT-03), where the client asked that other write under
-//!   it first, as a focused storm's key-again step does (decision 208): that commit is the other write's.
+//!   held against a write refused as that key's conflict (S-COMMIT-03: "the same key with a different action, params
+//!   or principal is a typed conflict"), as a focused storm's key-again step asks them (decision 208), but only where the
+//!   bucket shows that commit is the other write's and not the refused one's: it is the one applied commit under the
+//!   key, it holds the other write's caller and action, as the client sent that write under the key before the refused
+//!   one's end was heard, and its action or caller is not the refused write's, or the client heard the other write told
+//!   a receipt at the commit's position. Two applied commits under one key never pass so (a key commits at most once,
+//!   S-COMMIT-03, and one may be the refused write's own), and neither does a commit the bucket can't tell apart from
+//!   the refused write's own: a conflict whose own write committed is broken as any refused write that committed is
+//!   (plants/S-COMMIT-02/a-key-conflict-that-commits-anyway.patch). Such a conflict, held, counts among the refusals.
 //! - **A read reflects only what is confirmed (S-LOG-02).** A read's or a page's answer that reflects a position
 //!   reflects one the rebuilt log holds. The storm's read step (`Run::a_read`) asks reads through the nodes' fronts;
 //!   this counts what it judges, and the run's end says the counts. A platform log's read is held by its own reply's
@@ -108,27 +115,77 @@ fn key_of(body: &[u8]) -> Option<String> {
     None
 }
 
-/// One write as S-COMMIT-03 tells it from another under one key: its record's type, its action, its record and its input.
-type Write = (String, String, String, Vec<(String, temper_ir::values::Value)>);
+/// The caller's move a body asks, by the kernel's own forms for one: as it came, under a condition, with the grants of
+/// its claims, or asked of its record's set.
+fn request_of(body: &[u8]) -> Option<MoveRequest> {
+    if let Ok(asked) = MoveRequest::from_bytes(body) {
+        return Some(asked);
+    }
+    if let Ok(asked) = Conditional::from_bytes(body) {
+        return Some(asked.request);
+    }
+    if let Ok(asked) = GrantedMove::from_bytes(body) {
+        return Some(asked.request);
+    }
+    request_of(&AskedOfASet::from_bytes(body).ok()?.asked)
+}
 
-/// The write a body asks, by the kernel's own forms (`Write`). Its principal is the one its caller's credential gave, as
-/// the shell asks, not what the body names, so it is left out.
-fn write_of(body: &[u8]) -> Option<Write> {
-    let asked = if let Ok(asked) = MoveRequest::from_bytes(body) {
-        asked
-    } else if let Ok(asked) = Conditional::from_bytes(body) {
-        asked.request
-    } else if let Ok(asked) = GrantedMove::from_bytes(body) {
-        asked.request
-    } else {
-        return write_of(&AskedOfASet::from_bytes(body).ok()?.asked);
+/// Whether two moves are one write as S-COMMIT-03 tells writes apart under one key: by the action (its record's type and
+/// its name), the record, the params as sent, and the principal.
+fn one_write(one: &MoveRequest, other: &MoveRequest) -> bool {
+    one.set == other.set
+        && one.action == other.action
+        && one.record == other.record
+        && one.input == other.input
+        && one.principal == other.principal
+}
+
+/// The position the client heard this ask told a receipt at, the first (`Applied`) or a repeat's (`Replayed`).
+fn receipt_at(heard: &Heard) -> Option<u64> {
+    let Some(Event::Answered { reply, .. }) = heard.ended.as_ref() else {
+        return None;
     };
-    Some((
-        asked.set.as_str().to_owned(),
-        asked.action.as_str().to_owned(),
-        asked.record.as_str().to_owned(),
-        asked.input,
-    ))
+    match MoveReply::from_bytes(reply) {
+        Ok(MoveReply::Applied { position } | MoveReply::Replayed { position }) => Some(position),
+        _ => None,
+    }
+}
+
+/// Whether the bucket shows the commit under this key is another write's than this ask's (S-COMMIT-03 keeps each
+/// commit's key with its action, a digest of its params and its principal): it is the one applied commit under the key in
+/// this log, and some other ask the client sent under that key on that actor, before this one's end was heard, is of
+/// another write, whose principal and action the commit holds; and the commit is not this ask's own write, by its action
+/// or its principal, which are not this ask's, or by that other ask's receipt at the commit's position. The params'
+/// digest is the kernel's own, which no judge here computes again (inv_commit.rs), so two writes of one action and one
+/// caller under one key are told apart only by the receipt. Two applied commits under one key are never another's: a key
+/// commits at most once, and one of them may be this ask's own.
+fn another_writes(log: &BTreeMap<u64, Vec<u8>>, key: &str, one: &Heard, heard: &[Heard]) -> bool {
+    let Some(own) = request_of(&one.body) else {
+        return false;
+    };
+    let applied: Vec<CommitRecord> = log
+        .values()
+        .filter_map(|row| CommitRecord::from_row(row).ok())
+        .filter(|commit| matches!(&commit.key, CommitKey::Caller(sent) if sent == key) && commit.refused.is_none())
+        .collect();
+    let [commit] = applied.as_slice() else {
+        return false;
+    };
+    heard.iter().any(|other| {
+        let Some(asked) = request_of(&other.body) else {
+            return false;
+        };
+        other.id != one.id
+            && other.actor == one.actor
+            && !other.sent_after_the_end_of(one)
+            && asked.key == key
+            && !one_write(&asked, &own)
+            && commit.action == asked.action
+            && commit.principal == asked.principal
+            && (commit.action != own.action
+                || commit.principal != own.principal
+                || receipt_at(other) == Some(commit.position))
+    })
 }
 
 /// An actor's log as these rows hold it, by position, each commit as its row's bytes.
@@ -259,29 +316,24 @@ impl Audit {
                                     && applied_by(later) == Some(applied)
                             })
                         };
-                        // Or another write's: refused as its key's conflict (S-COMMIT-03: the key already names another
-                        // write on this actor, another action, other params or another principal), where the client
-                        // asked another write under that key on that actor before this one's end was heard, as the
-                        // storms' key-again step does. Then the commit under the key is that write's, and this write's
-                        // own committed nothing; that the commit is the first write's is the repeat judge's to hold
-                        // (inv_commit.rs, `a_repeat_gets_its_first_receipt`). A conflict told with no other write asked
-                        // under the key is no such refusal, and is held to the bucket as any other.
-                        let another_writes = matches!(
+                        // Or another write's: refused as its key's conflict (S-COMMIT-03), where the bucket shows the one
+                        // applied commit under the key is another write's and not this one's (`another_writes`). Then
+                        // this write's own move committed nothing, which is what S-COMMIT-02 holds it to. A conflict
+                        // whose commit under the key the bucket can't tell from this write's own is held to it as any
+                        // other refusal.
+                        let a_conflict = matches!(
                             outcome,
                             WriteOutcome::Refused {
                                 reason: RefusedFor::KeyConflict,
                                 ..
                             }
-                        ) && heard.iter().any(|other| {
-                            other.id != one.id
-                                && !other.sent_after_the_end_of(one)
-                                && other.actor == one.actor
-                                && key_of(&other.body).as_ref() == Some(&key)
-                                && write_of(&other.body) != write_of(&one.body)
-                        });
+                        );
                         match applied_under(held, &key) {
-                            Some(applied) if made_later(applied) || another_writes => {
+                            Some(applied) if made_later(applied) => {
                                 judged.unjudged = judged.unjudged.saturating_add(1);
+                            }
+                            Some(_) if a_conflict && another_writes(held, &key, one, heard) => {
+                                judged.refusals = judged.refusals.saturating_add(1);
                             }
                             Some(applied) => {
                                 return Err(format!(
