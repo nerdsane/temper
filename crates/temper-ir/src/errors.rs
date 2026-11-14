@@ -5,6 +5,7 @@
 //! showing one can't be read as code, but for [`SeedStepError`], which is told only as a verdict's
 //! reason. `checks/45-app-input` refuses what would panic instead.
 
+use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
@@ -86,8 +87,8 @@ pub enum SeedStepError {
     FailedInPart { seed: u64 },
     /// The seed program answered of another bundle, by the hash it read.
     OtherBundle { answered: String },
-    /// The seed program ran other seeds than the fixed set.
-    OtherSeeds { ran: Vec<u64>, set: Vec<u64> },
+    /// The seed program ran other seeds than admission asked for: the set's, and any past it (decision 202).
+    OtherSeeds { ran: Vec<u64>, asked: Vec<u64> },
     /// A seed failed: at which transition, its trace, and why.
     SeedFailed {
         seed: u64,
@@ -95,8 +96,11 @@ pub enum SeedStepError {
         trace: String,
         why: String,
     },
-    /// The seed set's runs never reached a fault they must: the simulator's kind for it, and the fault in words.
-    FaultNotReached { kind: &'static str, fault: &'static str },
+    /// The runs of seeds 1 to `ran` never reached faults they must: each by the simulator's kind, and in words.
+    FaultNotReached {
+        missed: Vec<(&'static str, &'static str)>,
+        ran: u64,
+    },
     /// The seed program said a seed failed, and its answer names none.
     FailedUnnamed,
     /// The seed set's runs of an app with modules ran no call of one, so they say nothing of its modules.
@@ -150,7 +154,7 @@ impl fmt::Display for SeedStepError {
             Self::OtherBundle { answered } => {
                 write!(out, "the seed program answered of bundle {answered}, not this one")
             }
-            Self::OtherSeeds { ran, set } => write!(out, "the seed program ran seeds {ran:?}, not the set {set:?}"),
+            Self::OtherSeeds { ran, asked } => write!(out, "the seed program ran seeds {ran:?}, not {asked:?}"),
             Self::SeedFailed {
                 seed,
                 transition,
@@ -160,10 +164,14 @@ impl fmt::Display for SeedStepError {
                 out,
                 "seed {seed} failed at transition {transition}, trace {trace}: {why}; replay it with temper-seeds --seed {seed}"
             ),
-            Self::FaultNotReached { kind, fault } => write!(
-                out,
-                "the seed set's runs reached no {kind}, {fault}, so they say nothing of that fault"
-            ),
+            Self::FaultNotReached { missed, ran } => {
+                let named: Vec<String> = missed.iter().map(|(kind, fault)| format!("{kind} ({fault})")).collect();
+                let named = named.join(" nor ");
+                write!(
+                    out,
+                    "the seed set's runs reached no {named} in seeds 1 to {ran}, so they say nothing of a fault they missed"
+                )
+            }
             Self::FailedUnnamed => out.write_str("the seed program said a seed failed, and its answer names none"),
             Self::NoModuleCall => {
                 out.write_str("the seed set's runs ran no module call, so they say nothing of its modules")

@@ -1,30 +1,28 @@
 check: 48-scope
-line: is not in CLUSTER_FNS as written
+line: a node answers the door's ask of a tenant's log from what it kept after a write that log applied
 by: plantwriter
-why: S-TENANT-01 and S-POLICY-04: the door lets a node keep its tenant's log's answer to the binding read too, for the rest of its life, among the cluster's kept claims, so a tenant's keys, marks and bound app are kept under ClusterScope and a rotated key or a deleted app is never read again.
+why: S-TENANT-01 and S-POLICY-04 (finding 202 step 2's kept facts, decision 200): the door takes its tenant's log's answer to the binding read as one of the cluster's claims and keeps it under ClusterScope for the rest of the node's life, so neither the window nor a write that log applies ends it, and a rotated key or a deleted app is never read again.
 
 diff --git a/crates/temper-kernel/src/caller.rs b/crates/temper-kernel/src/caller.rs
-index f24caff2f..33fb6d2c2 100644
+index fe034d4f2..7beee565d 100644
 --- a/crates/temper-kernel/src/caller.rs
 +++ b/crates/temper-kernel/src/caller.rs
-@@ -177,9 +177,7 @@ impl VerifyingAsk {
-     /// Whether a node may answer this ask from a reply it kept to the same ask (`keeps`), and not ask again: only the
-     /// first, which asks the cluster's log whose a pair is, and nothing asked of a tenant's log.
-     fn may_be_kept(&self) -> bool {
+@@ -177,7 +177,7 @@ impl VerifyingAsk {
+     /// Whether this is the door's first ask, of the cluster's log, whose a pair is: the one ask whose reply a node may
+     /// keep for its life (`NodeClaims`), known by its stage, with no name the kernel holds.
+     pub fn asks_whose_issuer(&self) -> bool {
 -        matches!(*self.stage, Stage::WhoseIssuer)
--            && self.log == CLUSTER_LOG
--            && PlatformRequest::from_bytes(&self.body).is_ok_and(|asked| asked.action == PlatformAction::ResolveIssuer)
 +        matches!(*self.stage, Stage::WhoseIssuer | Stage::Binding { .. })
      }
+ }
  
-     /// Whether a node may keep this reply to this ask for the rest of its life, and answer the same ask from it from
-@@ -191,6 +189,9 @@ impl VerifyingAsk {
-     /// may claim it later, and so is the platform issuer's keys, which the platform's own callers read (DST-FINDINGS
-     /// 202: every request asked this first).
-     fn keeps(&self, reply: &[u8]) -> bool {
-+        if matches!(*self.stage, Stage::Binding { .. }) {
-+            return true;
-+        }
-         let Ok(PlatformReply::Found { fact, read }) = PlatformReply::from_bytes(reply) else {
-             return false;
-         };
+@@ -194,6 +194,9 @@ fn keeps(actor: &str, body: &[u8], reply: &[u8]) -> bool {
+     let Ok(PlatformReply::Found { fact, read }) = PlatformReply::from_bytes(reply) else {
+         return false;
+     };
++    if actor != CLUSTER_LOG {
++        return true;
++    }
+     PlatformRequest::from_bytes(body).is_ok_and(|asked| asked.action == PlatformAction::ResolveIssuer)
+         && read.iter().any(|one| one.log == actor)
+         && field_in(&fact, field::KEYS).is_none()

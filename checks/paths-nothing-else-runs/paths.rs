@@ -9,20 +9,19 @@ use temper_admission::store::{JournalFailure, journal};
 use temper_api::refusal::of_control;
 use temper_api::{Api, ApiRequest, Turn};
 use temper_check::checker::text::{TermReader, read_sexps};
-use temper_check::checker::verdict::Reach;
 use temper_check::loader::{BundleFile, load};
 use temper_check::loader_checks::Ceilings;
-use temper_check::obligation::{Asking, NoQuestion, obligations_of, reach_of};
+use temper_check::obligation::{Asking, NoQuestion, obligations_of};
 use temper_host::scope::{app_bucket_prefix, tenant_bucket_prefix};
 use temper_ir::encoding::Canonical;
 use temper_ir::json::{Json, json_from_text};
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::Require;
-use temper_ir::kinds::expr::{BinaryOp, BindOp, Expr, UnaryOp};
+use temper_ir::kinds::expr::{BinaryOp, Expr, UnaryOp};
 use temper_ir::kinds::rule::RuleForm;
 use temper_ir::kinds::policy::Policy;
 use temper_ir::limits::{DepthLeft, Milliseconds, RECURSION};
-use temper_ir::values::{Int, Name, OpaqueId, Value};
+use temper_ir::values::{Name, OpaqueId};
 use temper_kernel::commit::{MachineFrom, MoveReply, MoveTable, RefusedFor, Serving};
 use temper_kernel::control::ControlRefusal;
 use temper_kernel::refusal::{RefusedBy, TypedRefusal};
@@ -305,8 +304,8 @@ fn main() -> ExitCode {
         );
     }
 
-    // An app of every form as the solver's questions: each rule gets them or a named reason it has none, and a
-    // rule that reaches into a group's children is read for how far it reaches.
+    // An app of every form as the solver's questions: each rule gets them or a named reason it has none. How far each
+    // rule reaches is checks/43-rule-reach's.
     let bundle: Vec<BundleFile> = ["shop.qnt", "score.rs", "charge.rs"]
         .iter()
         .filter_map(|file| {
@@ -344,58 +343,6 @@ fn main() -> ExitCode {
             });
             expect(rule, holds, format!("{:?}", found.map(|obligation| &obligation.questions)));
         }
-    }
-    // A rule is one actor's when it ranges over its group's root by one binder and reads no table's keys otherwise: a
-    // count, a sum or a binder over a child's keys alone reads every actor's records (DST findings 205). A childless
-    // root bound once stays across actors, as a field holding another record's id could reach it (DST findings 206).
-    let mut reaches = app.clone();
-    let childless = app
-        .records
-        .iter()
-        .find(|record| record.parent.is_none() && !app.records.iter().any(|other| other.parent.as_ref() == Some(&record.name)))
-        .map(|record| record.name.clone());
-    let keys_of = |record: &str| Box::new(Expr::Unary(UnaryOp::Keys, Box::new(Expr::Table(name(record)))));
-    let every_of = |record: &str| Expr::Bind {
-        op: BindOp::ForAll,
-        over: keys_of(record),
-        bound: name("id"),
-        body: Box::new(Expr::Literal(Value::Bool(true))),
-    };
-    let count_of = |record: &str| {
-        Expr::Binary(
-            BinaryOp::GreaterOrEqual,
-            Box::new(Expr::Unary(UnaryOp::Size, keys_of(record))),
-            Box::new(Expr::Literal(Value::Int(Int::from_i128(0)))),
-        )
-    };
-    let childless_name = childless.as_ref().map_or("none", Name::as_str).to_string();
-    let like = reaches.rules.first().cloned();
-    for (called, holds) in [
-        ("childless_bound_once", every_of(&childless_name)),
-        ("childless_counted", count_of(&childless_name)),
-        ("orders_bound_once", every_of("Order")),
-        ("items_bound_alone", every_of("Item")),
-    ] {
-        reaches.rules.extend(like.clone().map(|mut rule| {
-            rule.name = name(called);
-            rule.form = RuleForm::CrossRecord { holds };
-            rule
-        }));
-    }
-    expect("the whole-form fixture has a root with no children", childless.is_some(), format!("{childless:?}"));
-    for (called, wanted) in [
-        ("item_count", Reach::AcrossActorsUncovered),
-        ("large_item_count", Reach::AcrossActorsUncovered),
-        ("item_total", Reach::AcrossActorsUncovered),
-        ("total_not_below_zero", Reach::OneActor),
-        ("totals_and_customers", Reach::AcrossActorsUncovered),
-        ("childless_bound_once", Reach::AcrossActorsUncovered),
-        ("childless_counted", Reach::AcrossActorsUncovered),
-        ("orders_bound_once", Reach::OneActor),
-        ("items_bound_alone", Reach::AcrossActorsUncovered),
-    ] {
-        let reach = reaches.rules.iter().find(|rule| rule.name.as_str() == called).map(|rule| reach_of(&reaches, rule));
-        expect(called, reach == Some(wanted), format!("{reach:?}"));
     }
 
     // A move's guard that asks of the caller is in the question it comes to, and a person of what no principal is

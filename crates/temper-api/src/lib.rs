@@ -171,14 +171,9 @@ impl Asking {
         }
     }
 
-    /// The door's own ask, if this is one, which says whether a node may answer it from what it kept
-    /// (`temper_kernel::caller::NodeClaims`).
-    pub fn of_the_door(&self) -> Option<&VerifyingAsk> {
-        if let At::Verifying { door, .. } = self.at.as_ref() {
-            Some(door)
-        } else {
-            None
-        }
+    /// Whether this is the door's first ask, whose a pair is (`VerifyingAsk::asks_whose_issuer`).
+    pub fn asks_whose_issuer(&self) -> bool {
+        matches!(self.at.as_ref(), At::Verifying { door, .. } if door.asks_whose_issuer())
     }
 
     pub fn status_apps(&self) -> Vec<String> {
