@@ -27,10 +27,10 @@ exit 0
 //! Process-wide state is what a static or a shared holder reaches, so a value made and dropped within one
 //! run may hold what it likes:
 //! - A `static`, `thread_local!` included, holds plain constants, or a `ScopedMap` behind locks.
-//! - A shared holder (`Arc`, `Rc`, `Mutex`, `RwLock`, `OnceLock`, `LazyLock`, `Weak`, or a type of ours that
-//!   holds one) holds no map, set, cache, queue, channel end or list unless a `ScopedMap` keeps it, and that
-//!   goes through the kernel's own types, aliases and renames, through what a plain fn of theirs gives, and
-//!   through one `let`. A slice and a `vec!` are lists too, and only bytes are exempt.
+//! - A shared holder (`Arc`, `Rc`, `Mutex`, `RwLock`, `OnceLock`, `LazyLock`, `Weak`, the runtime's `Latest`, or
+//!   a type of ours that holds one) holds no map, set, cache, queue, channel end or list unless a `ScopedMap`
+//!   keeps it, and that goes through the kernel's own types, aliases and renames, through what a plain fn of
+//!   theirs gives, and through one `let`. A slice and a `vec!` are lists too, and only bytes are exempt.
 //! - Nothing is leaked into a process-wide value.
 //!
 //! Only sitting in a `ScopedMap` keeps a value under its scope. `impl Scoped for` says which scope that

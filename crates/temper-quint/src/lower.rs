@@ -113,9 +113,10 @@ impl<'p, 'a> Lowering<'p, 'a> {
         Refusal::plain(self.text_of(module), span, Reason::Limit(reached))
     }
 
-    /// One level further down from `depth`, or the refusal for passing the limit at `span`.
-    pub fn below(&self, module: usize, span: Span, depth: DepthLeft) -> Result<Below, Refusal> {
-        depth.deeper().map_err(|reached| self.limit_at(module, span, reached))
+    /// The level a caller's `depth.deeper()` went down to, or the refusal at `span` for passing the limit there. Each
+    /// recursive function spends its own depth, so it calls `deeper` itself and hands only what that gave.
+    pub fn below(&self, module: usize, span: Span, deeper: Result<Below, LimitReached>) -> Result<Below, Refusal> {
+        deeper.map_err(|reached| self.limit_at(module, span, reached))
     }
 
     pub fn wire(&self, module: usize, quint: &str, span: Span) -> Result<Name, Refusal> {
@@ -187,7 +188,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<bool, Refusal> {
-        let below = self.below(module, expr.span, depth)?;
+        let below = self.below(module, expr.span, depth.deeper())?;
         let (operator, arguments): (&QualifiedName<'a>, Vec<&'a Expr<'a>>) =
             if let ExprKind::Call { operator, arguments } = &expr.kind {
                 (operator, arguments.iter().collect())
@@ -235,7 +236,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<Lowered, Refusal> {
-        let below = self.below(module, expr.span, depth)?;
+        let below = self.below(module, expr.span, depth.deeper())?;
         let held = self.lower(module, expr, env, below.child())?;
         self.value(module, expr.span, held)
     }
@@ -248,7 +249,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
         depth: DepthLeft,
     ) -> Result<Held<'a>, Refusal> {
         let span = expr.span;
-        let below = self.below(module, span, depth)?;
+        let below = self.below(module, span, depth.deeper())?;
         self.charge(module, span, 1)?;
         let plain = |lowered: Lowered| Ok(Held::Value(lowered));
         match &expr.kind {
@@ -369,7 +370,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
         span: Span,
         depth: DepthLeft,
     ) -> Result<(), Refusal> {
-        let below = self.below(module, span, depth)?;
+        let below = self.below(module, span, depth.deeper())?;
         let Definition::Operator(inner) = definition else {
             return self.refuse(module, span, Reason::Destructuring);
         };
@@ -399,7 +400,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
         span: Span,
         depth: DepthLeft,
     ) -> Result<Held<'a>, Refusal> {
-        let below = self.below(module, span, depth)?;
+        let below = self.below(module, span, depth.deeper())?;
         if let Some(plain) = name.as_plain()
             && let Some((_, held)) = env.iter().rev().find(|(bound, _)| *bound == plain.text)
         {
@@ -638,7 +639,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<Lowered, Refusal> {
-        let below = self.below(module, span, depth)?;
+        let below = self.below(module, span, depth.deeper())?;
         let mut lowered = Vec::new();
         for item in items {
             lowered.push(self.lower_value(module, item, env, below.child())?);
@@ -655,7 +656,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<Lowered, Refusal> {
-        let below = self.below(module, span, depth)?;
+        let below = self.below(module, span, depth.deeper())?;
         let mut lowered = Vec::new();
         for item in items {
             lowered.push(self.lower_value(module, item, env, below.child())?);
@@ -674,7 +675,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<Lowered, Refusal> {
-        let below = self.below(module, span, depth)?;
+        let below = self.below(module, span, depth.deeper())?;
         match spread {
             None => {
                 let mut fields = BTreeMap::new();
@@ -721,7 +722,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<Lowered, Refusal> {
-        let below = self.below(module, span, depth)?;
+        let below = self.below(module, span, depth.deeper())?;
         let on = self.lower_value(module, scrutinee, env, below.child())?;
         let mut made = Vec::new();
         let mut lowered_arms: Vec<Lowered> = Vec::new();
@@ -801,7 +802,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
         if function.parameters.len() != arguments.len() {
             return self.refuse(function.module, span, Reason::WrongArgumentCount);
         }
-        let below = self.below(function.module, span, depth)?;
+        let below = self.below(function.module, span, depth.deeper())?;
         let mut inner = function.env.clone();
         for (parameter, argument) in function.parameters.iter().zip(arguments) {
             if let Some(name) = parameter {
@@ -819,7 +820,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
         span: Span,
         depth: DepthLeft,
     ) -> Result<(Vec<Name>, Lowered), Refusal> {
-        let below = self.below(module, span, depth)?;
+        let below = self.below(module, span, depth.deeper())?;
         let mut binders = Vec::new();
         let mut arguments = Vec::new();
         for (parameter, shape) in function.parameters.iter().zip(shapes) {
@@ -840,7 +841,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<Closure<'a>, Refusal> {
-        let below = self.below(module, argument.span, depth)?;
+        let below = self.below(module, argument.span, depth.deeper())?;
         match self.lower(module, argument, env, below.child())? {
             Held::Function(function) => Ok(function),
             Held::Value(_) | Held::Input | Held::Context | Held::View { .. } | Held::OwnId => {
@@ -858,7 +859,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<Held<'a>, Refusal> {
-        let below = self.below(module, span, depth)?;
+        let below = self.below(module, span, depth.deeper())?;
         let named = operator.last().text;
         if let Some(plain) = operator.as_plain()
             && let Some((_, held)) = env.iter().rev().find(|(bound, _)| *bound == plain.text)
@@ -931,7 +932,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<Vec<Held<'a>>, Refusal> {
-        let below = self.below(module, Span { start: 0, end: 0 }, depth)?;
+        let below = self.below(module, Span { start: 0, end: 0 }, depth.deeper())?;
         let mut given = Vec::new();
         for argument in arguments {
             given.push(self.lower(module, argument, env, below.child())?);
@@ -946,7 +947,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<Vec<Lowered>, Refusal> {
-        let below = self.below(module, Span { start: 0, end: 0 }, depth)?;
+        let below = self.below(module, Span { start: 0, end: 0 }, depth.deeper())?;
         let mut given = Vec::new();
         for argument in arguments {
             given.push(self.lower_value(module, argument, env, below.child())?);
@@ -963,7 +964,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<Lowered, Refusal> {
-        let below = self.below(module, span, depth)?;
+        let below = self.below(module, span, depth.deeper())?;
         match named {
             "filter" | "select" | "map" | "forall" | "exists" => {
                 let [over, function] = arguments else {
@@ -1067,7 +1068,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<Lowered, Refusal> {
-        let below = self.below(module, span, depth)?;
+        let below = self.below(module, span, depth.deeper())?;
         let Some(ExprKind::Text(label)) = arguments.get(1).map(|argument| &argument.kind) else {
             return self.refuse_named(module, span, Reason::NotLiteral, named);
         };
@@ -1095,7 +1096,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
         span: Span,
         depth: DepthLeft,
     ) -> Result<Lowered, Refusal> {
-        let below = self.below(module, span, depth)?;
+        let below = self.below(module, span, depth.deeper())?;
         let (binders, body) = self.bind_function(module, function, &[item_of(&over.shape)], span, below.child())?;
         let [bound] = binders.as_slice() else {
             return self.refuse_named(module, span, Reason::WrongArgumentCount, named);
@@ -1197,7 +1198,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<Lowered, Refusal> {
-        let below = self.below(module, span, depth)?;
+        let below = self.below(module, span, depth.deeper())?;
         let mut entries = Vec::new();
         let mut nodes = 1_u64;
         for argument in arguments {
@@ -1240,7 +1241,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<Option<Held<'a>>, Refusal> {
-        let below = self.below(module, span, depth)?;
+        let below = self.below(module, span, depth.deeper())?;
         let context_form = match named {
             "is_person" => Some(Ir::CallerIs(CallerKind::Person)),
             "is_agent" => Some(Ir::CallerIs(CallerKind::AgentForPerson)),
@@ -1463,7 +1464,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<Held<'a>, Refusal> {
-        let below = self.below(module, span, depth)?;
+        let below = self.below(module, span, depth.deeper())?;
         let [count] = arguments else {
             return self.refuse_named(module, span, Reason::WrongArgumentCount, named);
         };
@@ -1493,7 +1494,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<Held<'a>, Refusal> {
-        let below = self.below(module, span, depth)?;
+        let below = self.below(module, span, depth.deeper())?;
         let [parent, part] = arguments else {
             return self.refuse_named(module, span, Reason::WrongArgumentCount, "child_id");
         };
@@ -1522,7 +1523,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<Held<'a>, Refusal> {
-        let below = self.below(module, span, depth)?;
+        let below = self.below(module, span, depth.deeper())?;
         let [template, values] = arguments else {
             return self.refuse_named(module, span, Reason::WrongArgumentCount, "format");
         };
