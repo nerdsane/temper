@@ -309,14 +309,9 @@ impl NoTenantCrossed {
     /// Each node's log of each actor a commit or a restore of this transition changed (`new`, decision 208), or at the
     /// run's end each it holds, as the node serves it now, a message's receiver included, which no client may have
     /// asked of, and each one an earlier look could not read: each row as the node holds it, and the commit it reads
-    /// as, kept. A read that fails, whatever failed, and a node whose disk a fault changed, which shows nothing a
-    /// commit left, are kept for a later look (`Unread::look`).
+    /// as, kept. A read that fails, whatever failed, is kept for a later look (`Unread::look`).
     fn served(&self, new: Option<&Seen<'_>>, seen: &dyn Sees, kept: &mut Carried) -> Result<Vec<ReadNow>, Broken> {
-        let no_look = |node| {
-            seen.disk_damaged(node).then(|| {
-                format!("node {node}'s disk was changed by a fault where it lay, so its rows show nothing of what a commit left")
-            })
-        };
+        let no_look = |_| None;
         let read = match new {
             Some(new) => self.unread.look_at(new, seen, no_look),
             None => self.unread.look(seen, no_look),

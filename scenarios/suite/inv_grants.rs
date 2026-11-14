@@ -561,10 +561,6 @@ type Read = Result<Result<Vec<CommitRecord>, (Unread, String)>, String>;
 /// a disk a fault changed, or the node shows none; `Err` where the read failed on a lock a handler's panic poisoned, or
 /// a row doesn't decode.
 fn served(seen: &dyn Sees, node: u64, actor: &str) -> Read {
-    if seen.disk_damaged(node) {
-        let why = format!("{actor} on node {node}: a fault changed that node's disk where it lay");
-        return Ok(Err((Unread::Failed, why)));
-    }
     let rows = match seen.log_rows(node, actor) {
         Ok(Some(rows)) => rows,
         Ok(None) => {

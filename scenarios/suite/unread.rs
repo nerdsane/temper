@@ -5,13 +5,14 @@
 //! breaks the invariant that kept it. No cause of a failure is read here but one, production's own type: a read that
 //! fails on a lock a handler's panic poisoned (`LogUnread::Poisoned`) breaks the invariant at once, as a handler's
 //! panic is a bug whoever sees it (the lead's ruling on this file's first review, 11 November). A caller may also name nodes whose logs show
-//! nothing now (`no_look`), which are kept the same way: inv_no_gap and inv_tenant name a node whose disk a fault changed
-//! where it lay, by the run's record of it (`Sees::disk_damaged`), and inv_timers_messages names none. The run's end
-//! looks at a snapshot taken after the quiet phase (`Snapshot`), which reads as a look does.
+//! nothing now (`no_look`), which are kept the same way; none names any today. The run's end looks at a snapshot taken
+//! after the quiet phase (`Snapshot`), which reads as a look does.
 //!
 //! A log leaves the list only when a look reads it. One whose node shows no log of it at a look (the node is down, the
 //! actor has left it, or a handler has its database open) stays on it, as inv_door keeps one: that node has shown none
-//! of what the log held, so a copy that left its node before a read of it there succeeded breaks at the run's end.
+//! of what the log held, so a copy that left its node before a read of it there succeeded breaks at the run's end. But
+//! one: a read that found its node's copy changed where it lay (`LogUnread::Damaged`, DST-FINDINGS 6) is released once
+//! a look reads that actor's log on any node, as the field `damaged` says why.
 //! Known gap: a commit compaction takes from a log before any look reads it is never seen.
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};

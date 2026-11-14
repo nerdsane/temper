@@ -1368,13 +1368,6 @@ impl PolicyHolds {
                 unread.remove(&(node, actor));
                 continue;
             }
-            // A disk a fault changed where it lay shows nothing of what a commit left: its log waits for a look that
-            // reads it, as a failed read's does.
-            if seen.disk_damaged(node) {
-                let why = format!("node {node}'s disk was changed by a fault where it lay, so its rows show nothing");
-                unread.insert((node, actor), why);
-                continue;
-            }
             // A read that fails, whatever failed, is no look at that log: it waits for a look that reads it.
             let log = match seen.served_log(node, &actor) {
                 Ok(Some(log)) => log,
@@ -1762,11 +1755,6 @@ fn longest_log(seen: &dyn Sees, actor: &str) -> Result<Vec<CommitRecord>, String
     for node in seen.nodes() {
         if !seen.held(node).iter().any(|one| one == actor) {
             continue;
-        }
-        if seen.disk_damaged(node) {
-            return Err(format!(
-                "{actor} on node {node}: its disk was changed by a fault where it lay"
-            ));
         }
         if let Some(log) = seen.served_log(node, actor)?
             && log.len() > longest.len()

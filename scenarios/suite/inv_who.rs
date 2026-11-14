@@ -327,7 +327,7 @@ impl MovesRecordTheirCaller {
         kept.asks(seen.heard(), seen.tried())
             .map_err(|what| self.broken(what))?;
         kept.were_told(seen.tried()).map_err(|what| self.broken(what))?;
-        let no_look = |node| seen.disk_damaged(node).then(|| damaged(node));
+        let no_look = |_| None;
         let read = match new {
             Some(new) => self.unread.look_at(new, seen, no_look),
             None => self.unread.look(seen, no_look),
@@ -985,11 +985,6 @@ fn tenant_of(actor: &str) -> Option<u128> {
         RunningScope::PlatformLog(handle) => handle,
     };
     Some(handle.scope().tenant().bits())
-}
-
-/// Why a node's log is no look now: a fault changed its disk where it lay.
-fn damaged(node: u64) -> String {
-    format!("node {node}'s disk was changed by a fault where it lay, so its rows show nothing of what a commit left")
 }
 
 /// (a): a principal is of a kind a verified credential gives, acting for no one but whom that kind does: a person for no

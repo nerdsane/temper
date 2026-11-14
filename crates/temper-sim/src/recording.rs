@@ -9,7 +9,7 @@ use crate::protocol::{Down, EpochRecord, Heard, Hold, Holder, LetGo, Load, Proto
 use std::collections::{BTreeMap, BTreeSet};
 use temperd_dst::exec::SimActor;
 use temperd_dst::replay::{parse_file_key, rebuild_commit};
-use temperd_dst::{Cluster, Harm, IoId, Notice, Step};
+use temperd_dst::{Cluster, IoId, Notice, Step};
 use temperd_execution::engine::{Done, Output as EngineOutput, Work};
 use temperd_execution::{Outcome, Outgoing};
 use temperd_messaging::SendError;
@@ -26,10 +26,6 @@ pub struct Recording {
     runs: BTreeMap<(u64, u64), Hold>,
     /// What each run returned to send, by node and work, until it commits.
     returned: BTreeMap<(u64, u64), Vec<Sent>>,
-    /// Nodes whose disk a fault has changed where it lay, by the harness's record of what landed, until each is
-    /// lost with its disk. No commit did that, so what such a database shows says nothing about S-COMMIT-01. A step
-    /// that meant to damage a disk and changed nothing leaves the node judged as every other.
-    damaged: BTreeSet<u64>,
     /// The streams a wake's frame came in on, which no node has answered yet. That answer says the wake
     /// got here, comes from no run, and its sender tells no caller of it, so it is nobody's reply.
     wakes_read: BTreeSet<u64>,
@@ -276,11 +272,7 @@ const fn found_of(owner: &Owner) -> EpochRecord {
 
 impl Recording {
     fn rows_of<A: SimActor>(&self, node: u64, actor: &str, cluster: &Cluster<A>) -> Option<u64> {
-        if self.damaged.contains(&node) {
-            None
-        } else {
-            cluster.rows_digest(node, actor)
-        }
+        cluster.rows_digest(node, actor)
     }
     /// The protocol steps of one step of the run: what the store did, then what the executor's report
     /// ended, then what the nodes said, in order. A node that dies does so after whatever it said on
@@ -299,13 +291,6 @@ impl Recording {
         }
         if let Step::Outside(operations) = taken {
             outside_did(operations, cluster, &mut steps);
-        }
-        let landed = cluster.landed.get(before.landed..).unwrap_or_default();
-        for record in landed.iter().filter(|record| record.harm == Harm::DiskCorrupted) {
-            self.damaged.insert(record.node);
-        }
-        if let Step::LoseNode(node) = taken {
-            self.damaged.remove(node);
         }
         // Only a step that read the frame gave it this stream.
         if let Some(stream) = before
