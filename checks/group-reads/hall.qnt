@@ -1,7 +1,7 @@
-// A hall, its rooms and their seats, three types deep (S-IR-04: a guard reads any record of its action's entity group,
-// which is every record the group's root holds; decision 204 (c)). A room adds a seat only while its hall has fewer than
-// three, so a room's guard reads the seats of every room of its hall, not its own alone. Only the authored part is here:
-// a check writes the marked part as an authoring tool would, and then the one loader reads it.
+// A hall, its rooms and their seats, three types deep (S-IR-04: a guard reads any record of its action's entity
+// group, which is every record the group's root holds; decision 204 (c)). A room adds a seat only while its hall has
+// fewer than three, so a room's guard reads the seats of every room of its hall, not its own alone. Only the authored
+// part is here: a check writes the marked part as an authoring tool would, and then the one loader reads it.
 module seat_record {
   import temper.* from "./temper"
 
@@ -85,7 +85,9 @@ module hall {
   import hall_record as hall_record
 
   pure val statements: List[Statement] = [
-    { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Hall", moves: ["build", "add_room"] }), when: Always },
+    {
+      decide: Permit, who: CallerPerson, what: MovesOf({ record: "Hall", moves: ["build", "add_room"] }), when: Always,
+    },
     { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Room", moves: ["add_seat"] }), when: Always },
     { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Seat", moves: ["sit"] }), when: Always },
     { decide: Permit, who: CallerPerson, what: ReadsOf({ record: "Room", fields: AllFields }), when: Always },

@@ -730,8 +730,8 @@ fn shelves(broken: &mut Vec<String>) -> Result<(), Stopped> {
     Ok(())
 }
 
-/// A room's guard counts the seats of its whole hall, every room's (S-IR-04: the group's records): with three seats in a
-/// hall, no room adds a fourth, though the room asked has one.
+/// A room's guard counts the seats of its whole hall, every room's (S-IR-04: the group's records): with three seats in
+/// a hall, no room adds a fourth, though the room asked has one.
 fn halls(broken: &mut Vec<String>) -> Result<(), Stopped> {
     let app = loaded(HALL).map_err(|why| Stopped(format!("the one loader refused the hall: {why}")))?;
     let mut hall = Group::of(&app);
