@@ -124,15 +124,24 @@ SUITE_FIELDS = DST_FIELDS | {"nodes", "stay_dead", "idle_ms", "log_limit_frames"
                              "scan_every", "bucket_ceiling", "work_between_faults"}
 QUIET_CALLS = {"quiet": "quiet", "faults_end": "faults-end", "end_seeded_faults": "end-seeded-faults"}
 # A start whose seed's faults are held until the run begins them (`Sim::start_with_faults_held`): under the suite only
-# the storm's start may name it, for its setup before any fault (decision 207: the storm installs its apps before any
-# fault, as temperd's own storm starts from ready actors), and its row in fault-free.txt names why.
+# the storm's start may name it, and the start a written schedule whose subject is not installing is set up by, each for
+# its setup before any fault (decision 207: the storm installs its apps before any fault, as temperd's own storm starts
+# from ready actors, and such a schedule sets up its apps first, as temperd's scripted scenarios set up their actors),
+# and each one's row in fault-free.txt names why.
 HELD_CALLS = {"start_with_faults_held": "faults-held"}
-HELD_AT = {(f"{SUITE}/storm.rs", "start_for_the_storm")}
-# Where the held start's two ends may be named, each once (decision 207): the storm's start only from the suite's entry,
-# and its faults begun only in the storm, right after its setup.
-HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")}, "begin_faults": {(f"{SUITE}/storm.rs", "storm")},
+HELD_AT = {(f"{SUITE}/storm.rs", "start_for_the_storm"), (f"{SUITE}/storm.rs", "start_set_up_before_the_faults")}
+# Where the held start's two ends may be named (decision 207): the storm's start only from the suite's entry, and the
+# faults begun only in the storm, right after its setup, and in the written schedules' start, right after theirs; and
+# that start only by the schedules a review has let take it, the cut-off schedules' first, each a row here.
+HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
+             "begin_faults": {(f"{SUITE}/storm.rs", "storm"), (f"{SUITE}/storm.rs", "start_set_up_before_the_faults")},
+             "start_set_up_before_the_faults": {(f"{SUITE}/grants_cut_off.rs", "scheduled")},
              # The install path's mark (`temper_sim::HeldPass`), made only where the install path sends its requests.
              "of_the_install_path": {(f"{SUITE}/storm.rs", "install")}}
+# What the written schedules' start names, each once and in this order: the held start, the setup, and then the faults'
+# begin, so the run it hands back is under its faults and no step of a schedule's own comes before them (decision 207).
+HELD_ORDER = {(f"{SUITE}/storm.rs", "start_set_up_before_the_faults"):
+              ["start_with_faults_held", "set_up_before_the_faults", "begin_faults"]}
 # The simulator's held start and its begin, whose bodies `numbers` pins as it pins the waits', so a change that keeps the
 # faults held past `begin_faults`, or holds fewer of them, needs a row.
 HELD_BODIES = {"start_with_faults_held", "begin_faults", "faults_held", "with_held_pass", "refuse_while_held",
@@ -145,13 +154,15 @@ HELD_SETUP = "set_up_before_the_faults"
 # `HeldPass`, whose making the guard holds to the storm's `install` (HELD_ENDS, `held_pass_rules`). This walk is a quick
 # first line before that, and no more: from the
 # storm's start, which takes the first pass over the install path (`starting`, `found`), its setup, and what `storm`
-# names before `begin_faults`, it follows the names of storm.rs's functions and item-level const and static items, to a
+# and the written schedules' held start name before their `begin_faults` (HELD_BEGINS), it follows the names of storm.rs's functions and item-level const and static items, to a
 # fixed point, and each function it reaches must be one of BEFORE_ALLOWED (a name stands for every storm.rs function of
 # that name, so a few more are listed: `at_the_end`, `move_of`, `start`, `status_after`). It holds functions, not what
 # they send: `a_caller` and the `at_a_door` chain send the install path's requests and the mix's moves and grants alike,
 # so it can't tell one from the other; and it reads storm.rs only, so a call out of it by a path it does not know (a
 # `Self::` or another type's path, a receiver other than `self`, a `use ... as`, an imported const) is not seen.
 HELD_BEFORE = {"start_for_the_storm", HELD_SETUP}
+# Where the faults begin, before which what each names is walked: the storm, and the written schedules' held start.
+HELD_BEGINS = ("storm", "start_set_up_before_the_faults")
 BEFORE_ALLOWED = {
     # The start, its first pass over the install path, and the setup.
     "start_for_the_storm", "starting", "start", "found", HELD_SETUP, "pending_install", "install_next", "install",
@@ -160,8 +171,10 @@ BEFORE_ALLOWED = {
     # A request at a node's front, by its tries under its key, and what its answers say.
     "at_a_door", "at_a_door_as", "at_a_door_refused_only_as", "at_the_front_by", "a_caller", "the_callers", "heard",
     "ended", "position_told", "a_moment", "actors", "move_of", "status_after",
-    # The scheduler's own steps, what is in flight to its end, and the judges' looks.
-    "steps", "drive", "until_over", "unawaited", "drain", "snapshot", "report", "at_the_end", "failed",
+    # The scheduler's own steps, what is in flight to its end, and the judges' looks, the judge's hearing of each event
+    # among them (`Judge::ran`, which reads what is open and what stopped before its key).
+    "steps", "drive", "until_over", "unawaited", "drain", "snapshot", "report", "at_the_end", "failed", "ran", "open",
+    "stopped_before_its_key",
 }
 # The other suite modules' functions and items the reach may name by their path: the fixtures and the front's reading of
 # answers, the judges' list and its looks, the callers' draws, and the key handle the vault keeps. Any other named so,
@@ -170,7 +183,8 @@ BEFORE_ALLOWED = {
 BEFORE_PATHS = {
     "apps::a_new_store", "apps::admit", "apps::beside", "apps::counter", "apps::keyed", "apps::modules_named",
     "apps::pager", "apps::relay", "apps::stored", "apps::teller", "apps::waits", "audit::after_the_quiet_phase",
-    "callers_across::Draws::of", "inv_keys::KEY_HANDLE", "inv_keys::KEYED_HOST", "front::cluster_root", "front::done",
+    "callers_across::Draws::of", "inv_keys::KEY_HANDLE", "inv_keys::KEYED_HOST", "inv_grants::control_of",
+    "invariant::holding_on", "front::cluster_root", "front::done",
     "front::moved_by", "front::number", "front::request", "front::said", "front::unavailable", "front::under_way",
     "invariant::DecodedLogs::default", "invariant::every", "invariant::said_of",
 }
@@ -796,6 +810,11 @@ def numbers(tree):
                         or name in WAIT_BODIES.get(path, ())
                         or (path == f"{SIM}/lib.rs" and name in HELD_BODIES)):
                     put(f"fn:{name}", pinned_text(toks[first : last + 1]))
+        # The written schedules' start set up before the faults, whose body is pinned as the held start's is, so a
+        # change that lets a caller keep its faults held, a flag among them, needs a row (decision 207).
+        for name, _, _, first, last in functions:
+            if (path, name) in HELD_ORDER:
+                put(f"fn:{name}", pinned_text(toks[first : last + 1]))
     if not found:
         fail("found no number at all")
     return found
@@ -885,7 +904,7 @@ ENTRY_TAIL = (
 
 
 def before_the_faults(tree, storm, toks, functions):
-    """What the storm runs before its faults begin, walked from its start, its setup, and what `storm` names before
+    """What the storm runs before its faults begin, walked from its start, its setup, and what each of HELD_BEGINS names before
     `begin_faults`: storm.rs functions and item-level const and static items, by what each names, to a fixed point. Each
     function reached must be in BEFORE_ALLOWED; no call in the reach may leave by path into another suite module but by
     BEFORE_PATHS, nor name a function another suite file defines and storm.rs does not (a `use` of it, or a trait method
@@ -899,12 +918,13 @@ def before_the_faults(tree, storm, toks, functions):
         if (toks[i][1] in ("const", "static") and toks[i + 1][0] == "id" and toks[i + 2][1] == ":"
                 and enclosing(functions, i) == "-"):
             spans.setdefault(toks[i + 1][1], []).append((i, item_end(toks, i)))
-    begin = next((i for i in range(len(toks)) if toks[i][1] == "begin_faults" and enclosing(functions, i) == "storm"),
-                 len(toks))
     reached = {name: name for name in HELD_BEFORE}
-    for i in range(begin):
-        if toks[i][0] == "id" and toks[i][1] in spans and enclosing(functions, i) == "storm":
-            reached.setdefault(toks[i][1], "storm")
+    for begins in HELD_BEGINS:
+        begin = next((i for i in range(len(toks)) if toks[i][1] == "begin_faults" and enclosing(functions, i) == begins),
+                     len(toks))
+        for i in range(begin):
+            if toks[i][0] == "id" and toks[i][1] in spans and enclosing(functions, i) == begins:
+                reached.setdefault(toks[i][1], begins)
     grew = True
     while grew:
         grew = False
@@ -1034,8 +1054,15 @@ def suite_rules(tree, counts):
             broken.append(f"{path} may leave faults off only by {', '.join(sorted(allowed))}: {path} {function} {kind}")
         if path == f"{SCENARIO_CODE[1]}/client.rs" and kind in PHASE_KINDS:
             broken.append(f"the one client the suite uses leaves a run's faults off: {path} {function} {kind}")
-    # Each end of the held start is named once, at its one place: the storm's start from the suite's entry, and the
-    # begin of its faults in the storm (decision 207). A definition (`fn begin_faults`) is no naming.
+    for (path, function), order in sorted(HELD_ORDER.items()):
+        toks = tokens_of(tree.read(path))
+        functions = functions_of(toks)
+        seen = [toks[i][1] for i in range(1, len(toks)) if toks[i][0] == "id" and toks[i][1] in order
+                and toks[i - 1][1] != "fn" and enclosing(functions, i) == function]
+        if seen != order:
+            broken.append(f"decision 207: {path} {function} names {', '.join(order)}, each once and in that order; it names {', '.join(seen) or 'none of them'}")
+    # Each end of the held start is named only at its places: the storm's start from the suite's entry, and the begin
+    # of its faults in the storm and in the written schedules' start (decision 207). A definition is no naming.
     named = {name: [] for name in HELD_ENDS}
     for path in scenario_files(tree):
         toks = tokens_of(tree.read(path))

@@ -13,7 +13,7 @@ use temper_kernel::served::FindsTables;
 use temper_kernel::{ActorMachine, MachineError, MakesMachine, NodeRow};
 
 use crate::pointers::board_key;
-use crate::{Given, told_what_it_serves};
+use crate::{AtItsTime, Given, told_what_it_serves};
 
 /// What the door does with a request.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,18 +31,20 @@ pub enum AtTheDoor {
 /// What the door makes of this request for an actor of this scope, given what a listing of its files said: whether it
 /// has any, or `None` if the listing failed. What it says of an actor with no files is that actor's own machine's to
 /// say, under the bundle this node has adopted of its app's pointer, on no rows. Before it has read that pointer it has
-/// nothing to say, so what is asked goes to the actor, whose start waits for the read.
+/// nothing to say, so what is asked goes to the actor, whose start waits for the read. It is decided at this time on the
+/// node's wall clock and this reading of its monotonic one, which the window of its app's grants counts on.
 pub fn at_the_door<M: MakesMachine>(
     given: &Given,
     running: Result<RunningScope, InputError>,
     (has_files, on_board): (Option<bool>, impl Fn(&[u8]) -> Option<Vec<u8>>),
     request: &[u8],
-    now_ms: u64,
+    (now_ms, mono_ms): (u64, u64),
 ) -> AtTheDoor {
     match has_files {
         None => AtTheDoor::ListingFailed,
         Some(true) => AtTheDoor::ToTheActor,
         Some(false) => {
+            let given = &AtItsTime(given, mono_ms);
             let held = running.as_ref().ok();
             let pointer = held.and_then(|one| on_board(&board_key(one, NodeRow::Pointer)?));
             // A control actor says what its own log says, so it waits for no read of it.
