@@ -385,6 +385,9 @@ pub struct Judge {
     /// What the invariants' looks while the run goes on have decoded of each node's log of each actor, so a look decodes
     /// again only the rows that are not as they were (`invariant::commits_of`).
     decoded: invariant::DecodedLogs,
+    /// Every request the outside world's services have read, as the last look found it: each look adds what they read
+    /// since (`World::outside_heard_since`), which is all that is new, as what they have read only grows.
+    outside: Vec<temper_sim::outside::Heard>,
     /// Each commit a node's report said committed since the last look, for the invariants to hear once (`Seen`).
     committed: Vec<invariant::Committed>,
     /// Each node's log of an actor an event since the last look changed or may have (`Seen::changed`).
@@ -631,6 +634,8 @@ impl Scenario for Judge {
         if let Some(watch) = self.watch.as_mut() {
             watch.look(world, &self.asking);
         }
+        let more = world.outside_heard_since(self.outside.len());
+        self.outside.extend(more);
         let seen = Observed::of(
             world,
             (&self.heard, &self.asking, (&self.runs, &self.control_commits)),
@@ -638,7 +643,8 @@ impl Scenario for Judge {
             (&self.apps, &self.served),
         )
         .trying(&self.tried, &self.taken)
-        .decoding(&self.decoded);
+        .decoding(&self.decoded)
+        .hearing(&self.outside);
         let commits = std::mem::take(&mut self.committed);
         let mut changed = std::mem::take(&mut self.changed);
         // Each log whose database's commit number moved since the last look, or that a node newly has a place for; each
@@ -1140,6 +1146,7 @@ impl Run {
             tried: vec![],
             taken: vec![],
             decoded: invariant::DecodedLogs::default(),
+            outside: vec![],
             committed: vec![],
             changed: BTreeSet::new(),
             restoring: BTreeSet::new(),
