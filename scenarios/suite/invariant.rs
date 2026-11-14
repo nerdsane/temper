@@ -1205,10 +1205,30 @@ fn app_of<'a>(apps: &'a Loaded, bundle: &str) -> Option<&'a App> {
 
 /// The app this actor is one of, by the bundle the storm loaded at its app's place.
 fn app_served<'a>(apps: &'a Loaded, served: &ServedAt, actor: &str) -> Option<&'a App> {
-    let Ok(RunningScope::Actor(actor)) = mint_running(actor) else {
-        return None;
-    };
-    let control = format!("{}{CONTROL_ACTOR}", actor.app().app_key_prefix());
+    let control = control_named(actor)?;
     let (_, bundle) = served.iter().find(|(named, _)| *named == control)?;
     app_of(apps, bundle)
+}
+
+/// The runtime name of the control actor of this actor's app, if the kernel can mint a handle from its name: a function
+/// of the name alone, worked out once a thread ([`CONTROLS`]).
+fn control_named(actor: &str) -> Option<String> {
+    if let Some(control) = CONTROLS.with_borrow(|controls| controls.get(actor).cloned()) {
+        return control;
+    }
+    let control = if let Ok(RunningScope::Actor(handle)) = mint_running(actor) {
+        Some(format!("{}{CONTROL_ACTOR}", handle.app().app_key_prefix()))
+    } else {
+        None
+    };
+    CONTROLS.with_borrow_mut(|controls| {
+        controls.insert(actor.to_owned(), control.clone());
+    });
+    control
+}
+
+thread_local! {
+    /// Each actor's app's control actor (`control_named`), by the actor's runtime name: parsing a name the kernel wrote
+    /// at every look's ask was 3% of a storm seed's run (storm-speed's profile of seed 38, 14 November).
+    static CONTROLS: RefCell<BTreeMap<String, Option<String>>> = const { RefCell::new(BTreeMap::new()) };
 }

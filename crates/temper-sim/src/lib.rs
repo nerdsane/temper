@@ -152,11 +152,25 @@ const RUN_APP: &str = "t00000000000000000000000000000001-a0000000000000000000000
 /// cluster's log, which is in no scope, so a scenario can reach a tenant's platform log. A scenario writes
 /// an actor of a small app of its own as `<app>/<actor>`, and no name the host serves holds a `/`.
 fn runtime_name(actor: &str) -> String {
-    if actor == CLUSTER_LOG || mint_running(actor).is_ok() {
+    if let Some(name) = RUNTIME_NAMES.with_borrow(|names| names.get(actor).cloned()) {
+        return name;
+    }
+    let name = if actor == CLUSTER_LOG || mint_running(actor).is_ok() {
         actor.to_owned()
     } else {
         format!("{RUN_APP}{}", actor.replace('/', APP_MARK))
-    }
+    };
+    RUNTIME_NAMES.with_borrow_mut(|names| {
+        names.insert(actor.to_owned(), name.clone());
+    });
+    name
+}
+
+thread_local! {
+    /// Each name [`runtime_name`] has worked out on this thread, by the name it was given. It is a function of the name
+    /// alone, so it is worked out once: a run has few actors, and parsing a name the kernel wrote (`mint_running`) at
+    /// every ask was a tenth of a storm seed's run (storm-speed's profile of seed 38, 14 November).
+    static RUNTIME_NAMES: std::cell::RefCell<BTreeMap<String, String>> = const { std::cell::RefCell::new(BTreeMap::new()) };
 }
 
 /// The name a scenario knows a runtime's actor by.
