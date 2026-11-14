@@ -25,13 +25,13 @@ use temper_check::loader_checks::sheet_reads::{StatusAfter, starting_status, sta
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::Sources;
 use temper_ir::values::Name;
-use temper_kernel::commit::{MoveReply, RefusedFor};
+use temper_kernel::commit::{CommitKey, CommitRecord, MoveReply, RefusedFor};
 use temper_kernel::control::{ControlReply, ControlRequest};
 use temper_kernel::platform::PlatformMachine;
 use temper_sim::outside::{Answer, Outside, Turn};
 use temper_sim::{
     BundleStore, Event, Failure, Focus, HeldPass, ModulesStore, Options, OutsideWork, Request, Scenario, Schedule, Sim,
-    Step, VaultAt, World,
+    Step, VaultAt, WIDEST_SKEW_MS, World,
 };
 
 use super::apps::{self, Loaded, Place};
@@ -123,6 +123,11 @@ const BY_A_CLERK_ONE_IN: usize = 2;
 /// client heard made (`Run::a_clerks_post`), so a node that adopted the ledger's grants before the change decides that
 /// post after it, outside the window of its answer from before (S-POLICY-04, decisions 178 and 210): a storm draw.
 const CLERK_POSTS_ONE_IN: usize = 2;
+/// One takeover in this many of a counter's record, as its owner record shows it after a step of a storm that steps a
+/// new holder's clock back (`Storm::steps_a_new_holder_back`), is followed, in the same step, by S-COMMIT-01's race at
+/// the new holder (`Run::a_new_holders_clock_steps_back`), from a stream of its own, so no other draw moves: a storm
+/// draw.
+const STEPPED_BACK_ONE_IN: usize = 2;
 /// How long time passes before such a post, each as likely: past decision 178's 10 s window, so a node's answer asked
 /// before the change is out of it when the post is decided, the seed's faults drawn meanwhile (`Sim::pass`).
 const CLERK_WAIT_MS: [u64; 2] = [15_000, 35_000];
@@ -266,6 +271,10 @@ pub struct Storm {
     /// after the quiet phase rather than after the storm. The storm of every invariant and the written schedules keep
     /// the floor after the storm, until that storm goes (the design's landing 9).
     asks_again_in_the_quiet: bool,
+    /// Whether a takeover of one of its counter's records is now and then followed by S-COMMIT-01's race at the new
+    /// holder, in the written schedule's order (schedules.rs `taken_over_then_stepped_back`): a commit there, its wall
+    /// clock stepped back, and another commit there (`STEPPED_BACK_ONE_IN`, `Run::a_new_holders_clock_steps_back`).
+    steps_a_new_holder_back: bool,
 }
 
 /// The storm of every app of the suite and every invariant (`a_storm_holds_every_invariant`), and the storm the written
@@ -280,6 +289,7 @@ pub const EVERY_INVARIANT: Storm = Storm {
     judges: invariant::every,
     steps: &STEPS,
     asks_again_in_the_quiet: false,
+    steps_a_new_holder_back: false,
 };
 
 /// The commits and logs storm (decision 208, the design's storm 1: run/audit-13-nov/H-temperd-way-design.md in the
@@ -287,8 +297,9 @@ pub const EVERY_INVARIANT: Storm = Storm {
 /// asked again with another action carries the same params, which S-COMMIT-03 tells from a repeat by its action alone),
 /// its callers' moves and reads at the nodes' fronts and the seed's own schedule, leaning on what moves an actor and
 /// its log (crashes, torn writes and lost syncs, stalls, takeovers, the store's losses, the disk, clock skew and a slow
-/// store), and drawing disk corruption with the disk's faults (decision 209). Every invariant judges it; it is the home
-/// of those of one commit and one log.
+/// store), and drawing disk corruption with the disk's faults (decision 209). One takeover of a counter's record in two
+/// is followed by S-COMMIT-01's race at its new holder: a commit there, its clock stepped back, and another commit
+/// (`STEPPED_BACK_ONE_IN`). Every invariant judges it; it is the home of those of one commit and one log.
 pub const COMMITS_AND_LOGS: Storm = Storm {
     apps: &["counter", "waits"],
     tenants: &COMMITS_TENANTS,
@@ -302,6 +313,7 @@ pub const COMMITS_AND_LOGS: Storm = Storm {
     judges: invariant::every,
     steps: &COMMITS_STEPS,
     asks_again_in_the_quiet: true,
+    steps_a_new_holder_back: true,
 };
 /// The follow-ons storm (decision 208, the design's storm 2: run/audit-13-nov/H-temperd-way-design.md in the records):
 /// one tenant's relay and waits, a few records of each, its callers' moves at the nodes' fronts, time passing so the
@@ -321,6 +333,7 @@ pub const FOLLOW_ONS: Storm = Storm {
     judges: invariant::every,
     steps: &FOLLOW_ONS_STEPS,
     asks_again_in_the_quiet: true,
+    steps_a_new_holder_back: false,
 };
 /// The tenants and sign-in storm (decision 208, the design's storm 4: run/audit-13-nov/H-temperd-way-design.md in the
 /// records): in each of two or three tenants, with two or three people each, the relay, whose runners now and then
@@ -345,6 +358,7 @@ pub const TENANTS_AND_SIGN_IN: Storm = Storm {
     judges: invariant::every,
     steps: &TENANTS_STEPS,
     asks_again_in_the_quiet: true,
+    steps_a_new_holder_back: false,
 };
 /// How many steps the tenants storm draws: the commits storm's 160 (its reach floors are held over the seed set,
 /// checks/62-storm-reach).
@@ -387,6 +401,7 @@ pub const OUTSIDE_WORK: Storm = Storm {
     judges: invariant::every,
     steps: &OUTSIDE_STEPS,
     asks_again_in_the_quiet: true,
+    steps_a_new_holder_back: false,
 };
 /// How many steps the outside-work storm draws: the commits storm's 160 (its reach floors are held over the seed set,
 /// checks/62-storm-reach).
@@ -1202,6 +1217,13 @@ pub struct Run {
     /// Each give or take of a ledger's clerk role the client heard committed, in order: the ledger's place, the person,
     /// and whether it was a give.
     clerks_told: Vec<(Place, usize, bool)>,
+    /// Whether a takeover is followed by S-COMMIT-01's race at its new holder (`STEPPED_BACK_ONE_IN`), and where that
+    /// holder's clock steps back to (`Run::a_new_holders_clock_steps_back`), from a stream of its own, so no other draw
+    /// moves.
+    back_draw: Schedule,
+    /// The epoch each of the storm's counter records' owner record named when the storm last looked, after a step, by
+    /// its actor: one that names a later epoch since is a takeover (`Run::after_a_takeover`).
+    epochs: BTreeMap<String, u64>,
     made_new: u64,
     asked: u64,
     /// Each actor a caller has written to, with its app's place, its record's type and its id.
@@ -1456,6 +1478,8 @@ impl Run {
             time_draw: Schedule::stream(seed, "suite storm time"),
             clerk_draw: Schedule::stream(seed, "suite storm clerks"),
             clerks_told: vec![],
+            back_draw: Schedule::stream(seed, "suite storm clock back"),
+            epochs: BTreeMap::new(),
             made_new: 0,
             asked: 0,
             written: vec![],
@@ -2562,10 +2586,16 @@ impl Run {
         self.sim.begin_faults().map_err(|why| self.failed(why))?;
         self.across.begin();
         if self.shape.asks_again_in_the_quiet {
-            self.reach = Some(Reach::default());
+            self.reach = Some(Reach {
+                steps_back: self.shape.steps_a_new_holder_back,
+                ..Reach::default()
+            });
         }
         for _ in 0..self.swarm.steps {
             self.a_step()?;
+            if self.shape.steps_a_new_holder_back {
+                self.after_a_takeover()?;
+            }
         }
         eprintln!("note: seed {} callers across: {}", self.swarm.seed, self.across.said());
         // How many of its moves, its setup's among them, the storm drew by a record's heard status, by record type:
@@ -2745,6 +2775,132 @@ impl Run {
             Kind::Time => self.time_passes()?,
         }
         Ok(())
+    }
+
+    /// After a step of a storm that steps a new holder's clock back (`Storm::steps_a_new_holder_back`): each of the
+    /// storm's counter records whose owner record names a later epoch than when the storm last looked, at a holder, was
+    /// taken over meanwhile, and one in `STEPPED_BACK_ONE_IN` of those is followed, in order, by S-COMMIT-01's race at
+    /// its new holder (`a_new_holders_clock_steps_back`). The first epoch the storm sees of a record is its first claim,
+    /// not a takeover.
+    fn after_a_takeover(&mut self) -> Result<(), Failure> {
+        let mut taken = vec![];
+        {
+            let world = self.sim.world();
+            for (actor, (_, set, _)) in &self.written {
+                if set != COUNTER_SET {
+                    continue;
+                }
+                let Some((Some(holder), epoch)) = world.owner(actor) else {
+                    continue;
+                };
+                if self.epochs.insert(actor.clone(), epoch).is_some_and(|was| epoch > was) {
+                    taken.push((actor.clone(), holder));
+                }
+            }
+        }
+        for (actor, holder) in taken {
+            if self.back_draw.choose(STEPPED_BACK_ONE_IN) == 0 {
+                self.a_new_holders_clock_steps_back(&actor, holder)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// S-COMMIT-01's race at a counter record's new holder, in the written schedule's order (schedules.rs
+    /// `taken_over_then_stepped_back`), each step under the seed's faults: a bump at the holder's front, which its epoch
+    /// commits at its clock; the holder's wall clock stepped back, to a skew drawn below where it reads now, down to the
+    /// widest a skew goes, as the seed's own clock skew steps a clock (crates/temper-sim/src/lib.rs `FaultKind::ClockSkew`,
+    /// temperd's `skew_steps`); and another bump there. A claimant takes a record over only once its own wall clock reads
+    /// past the old holder's lease, which the old holder commits within (vendor/temperd/crates/ownership/src/lease.rs,
+    /// actor.rs), so a clock stepped back before the takeover leaves the new holder's first commit after the old one's:
+    /// the step back comes after the new holder commits. It is placed when the second bump's commit, on the holder's log,
+    /// is stamped no later than the commit before it: the holder's clock read behind that commit, so its time is the
+    /// record's last commit time (S-COMMIT-01: "the later of the holder's clock and the actor's last commit time"),
+    /// which `commit_time_moves_only_forward` judges at every step. A bump not told committed there, a holder with no
+    /// clock to step back, or a log that does not read is a race not placed, and the storm goes on.
+    fn a_new_holders_clock_steps_back(&mut self, actor: &str, holder: u64) -> Result<(), Failure> {
+        if let Some(reach) = self.reach.as_mut() {
+            reach.backs = reach.backs.saturating_add(1);
+        }
+        let Some(first) = self.a_write(actor) else {
+            return Ok(());
+        };
+        if self.a_bump_told_committed(holder, &first)?.is_none() {
+            return Ok(());
+        }
+        let Some(now) = self.wall_offset(holder) else {
+            return Ok(());
+        };
+        let widest = i64::try_from(WIDEST_SKEW_MS).unwrap_or(i64::MAX);
+        let Some(below) = usize::try_from(now.saturating_add(widest))
+            .ok()
+            .filter(|below| *below > 0)
+        else {
+            return Ok(());
+        };
+        let to = i64::try_from(self.back_draw.choose(below))
+            .unwrap_or(0)
+            .saturating_sub(widest);
+        self.apply(Step::SkewWall(holder, to.saturating_sub(now)))?;
+        let Some(second) = self.a_write(actor) else {
+            return Ok(());
+        };
+        let Some(position) = self.a_bump_told_committed(holder, &second)? else {
+            return Ok(());
+        };
+        let key = move_of(&second.body).map(|asked| asked.key);
+        let read = self.observed(|seen| seen.log(holder, actor));
+        let Ok(Some(log)) = read else {
+            return Ok(());
+        };
+        let at = log.iter().position(|(_, commit)| {
+            commit.position == position
+                && matches!((&commit.key, &key), (CommitKey::Caller(held), Some(key)) if held.as_str() == key)
+        });
+        let this = at.and_then(|at| log.get(at)).map(|(_, commit)| commit);
+        let before = at
+            .and_then(|at| at.checked_sub(1))
+            .and_then(|at| log.get(at))
+            .map(|(_, commit)| commit);
+        let (Some(this), Some(before)) = (this, before) else {
+            return Ok(());
+        };
+        if this.commit_time <= before.commit_time {
+            if let Some(reach) = self.reach.as_mut() {
+                reach.backs_placed = reach.backs_placed.saturating_add(1);
+            }
+            let ms = |commit: &CommitRecord| commit.commit_time.0.small();
+            eprintln!(
+                "note: seed {} clock back: {actor} at {position} on node {holder}, its clock stepped back to {to} ms, \
+                 committed at {:?} ms, the time of the commit at {} before it",
+                self.swarm.seed,
+                ms(this),
+                before.position
+            );
+        }
+        Ok(())
+    }
+
+    /// A storm move asked at this node's front, waited on to its end: the position its receipt names if its caller was
+    /// told it committed.
+    fn a_bump_told_committed(&mut self, node: u64, request: &Request) -> Result<Option<u64>, Failure> {
+        let asked = self.ask(To::Prefer(node), request)?;
+        Ok(match asked.ended.as_ref().and_then(Event::write_outcome) {
+            Some(WriteOutcome::Committed { receipt }) => Some(receipt.position),
+            _ => None,
+        })
+    }
+
+    /// How far this node's wall clock reads from the run's own, a jump ahead in force included, if it has a clock.
+    fn wall_offset(&self, node: u64) -> Option<i64> {
+        let world = self.sim.world();
+        let run_ms = i64::try_from(world.wall_ms()).unwrap_or(i64::MAX);
+        let node_ms = world
+            .nodes()
+            .iter()
+            .find(|view| view.id() == node)
+            .and_then(|view| view.wall_ms())?;
+        Some(i64::try_from(node_ms).unwrap_or(i64::MAX).saturating_sub(run_ms))
     }
 
     /// Time passes for one of `TIME_MS`, drawn from a stream of its own (`time_draw`), with every node's timers running,
@@ -3601,6 +3757,11 @@ struct Reach {
     makes: u64,
     make_keys: BTreeSet<String>,
     makes_committed: u64,
+    /// Of a storm that steps a new holder's clock back (`Storm::steps_a_new_holder_back`): how many takeovers it followed
+    /// with S-COMMIT-01's race, and on how many the race was placed (`Run::a_new_holders_clock_steps_back`).
+    steps_back: bool,
+    backs: u64,
+    backs_placed: u64,
 }
 
 impl Reach {
@@ -3629,7 +3790,14 @@ impl Reach {
             action.1,
             self.makes,
             self.makes_committed
-        )
+        ) + &if self.steps_back {
+            format!(
+                "; a new holder's clock stepped back {} ({} placed)",
+                self.backs, self.backs_placed
+            )
+        } else {
+            String::new()
+        }
     }
 }
 
