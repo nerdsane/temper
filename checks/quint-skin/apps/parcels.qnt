@@ -44,7 +44,7 @@ module label_record {
     }
   }
   action label_record_step(c: Ctx): bool = {
-    nondet id = oneOf(wrapper_ids)
+    nondet id = oneOf(wrapper_ids.union(label_record_rows.keys()))
     any {
       { do_scan(id, Nothing, c) },
     }
