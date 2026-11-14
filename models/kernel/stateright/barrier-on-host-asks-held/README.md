@@ -26,7 +26,7 @@ The round's BA-2 to BA-4 are notes on its own plants and sizes, not holes: BA-2 
 
 ## What it leaves out
 
-As in `../barrier-on-host-asks` (DESIGN.md): clocks, so a takeover can come at any moment; a real bucket; anything in the simulator. A fenced handler that never returns is not modelled: `OrphanSends` is always enabled while it runs, so every run ends (`cycles`), and a handler stuck for good would hold its node's ack until a takeover of every actor it serves, which is DESIGN step 7's cost of a node that doesn't ack.
+As in `../barrier-on-host-asks` (DESIGN.md): clocks, so a takeover can come at any moment; an object store's bucket; anything in the simulator. A fenced handler that never returns is not modelled: `OrphanSends` is always enabled while it runs, so every run ends (`cycles`), and a handler stuck for good would hold its node's ack until a takeover of every actor it serves, which is DESIGN step 7's cost of a node that doesn't ack.
 
 ## How the code is tied
 

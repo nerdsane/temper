@@ -1,10 +1,19 @@
 #!/usr/bin/env python3
 """The same-work comparison: Bend's proofs bench and its port, whole process against whole process, on this machine.
 Each row is the least of the runs, by the clock, and instructions in user code once. A row's pin is one core, or free.
-usage: compare.py <out.tsv> [--runs n] [--sizes 100,400,1600,3200]"""
+usage: TEMPER_V2_BEND_DIR=<dir> compare.py <out.tsv> [--runs n] [--sizes 100,400,1600,3200]
+<dir> holds BendTT's build at tools/bendtt/bendtt and the Bend files of Temper's own claims in bend-try/."""
 import os, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
-BENDTT = "/home/USER/.claude/projects/..."
+BEND_DIR = os.environ.get("TEMPER_V2_BEND_DIR", "")
+if not BEND_DIR:
+    sys.exit("compare.py: TEMPER_V2_BEND_DIR is not set, so nothing ran. Set it to the folder holding BendTT's build "
+             "at tools/bendtt/bendtt and the Bend files of Temper's own claims in bend-try/.")
+BENDTT = os.path.join(BEND_DIR, "tools", "bendtt", "bendtt")
+TRY = os.path.join(BEND_DIR, "bend-try")
+for needed in (BENDTT, TRY):
+    if not os.path.exists(needed):
+        sys.exit(f"compare.py: {needed} is not there, so nothing ran. TEMPER_V2_BEND_DIR is {BEND_DIR}.")
 BEND = os.path.expanduser("~/.local/bin/bend")
 PERF = "/usr/lib/linux-tools/7.0.0-42-generic/perf"
 BAR = f"{HERE}/checker-bar"
@@ -61,7 +70,6 @@ for n in sizes:
         m, c, o = wall(["bash", "-c", f"ls -d {chunks}/c* | xargs -P 16 -I{{}} {BENDTT} {{}}/main.bendtt"], n=runs)
         row("proofs_3200 in 16 files", "BendTT kernel, a process per file", "16 processes", m, -1, f"rc={c}")
 # Temper's own claims, each side's proof its own. A pack here is cvc5's proofs through the translator, or an agent's.
-TRY = "/home/USER/.claude/projects/..."
 one = ["taskset", "-c", CORE]
 for name, bendfile, packs in [
     ("account", "account", [("cvc5's proofs", "t-account")]),

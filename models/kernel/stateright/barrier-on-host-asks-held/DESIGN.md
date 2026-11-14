@@ -80,7 +80,7 @@ Each is a rule of this model with a race in `races`: taken out, the property its
 - **Sizes.** No result goes past the sizes RESULTS.md names: at most 3 lives, 3 actors, 2 changes, 2 steals, 1 crash and 1 hand-off. Only a proof would go further, and none is written for this design.
 - **Two changes** are not checked here yet (RESULTS.md says which runs were still going). `../barrier-on-host` checks them in full.
 - **Not modelled**, as in `../barrier-on-host`: messages between actors and their outbox copies, timers, claims and budgets, module runs, compaction, two apps sharing a node, time, and the platform records' barrier. Forgetting a crashed life stays open: the list keeps it, and each later change counts its actors.
-- **The bucket.** Conditional writes, read after write, and a listing that shows every file stored before it began are assumed, and so is a pointer that never goes back. Nothing here has run on a real bucket.
+- **The bucket.** Conditional writes, read after write, and a listing that shows every file stored before it began are assumed, and so is a pointer that never goes back. Nothing here has run on an object store's bucket.
 
 ## How to run
 
