@@ -12,7 +12,7 @@ It proves things about a model of the search. It says nothing yet about the Rust
 
 | Theorem | What it says |
 |---|---|
-| `search_report_is_true` | The states stored are exactly those within the depth reached, each once, each with a real run to it, and each way of ending claims only what is so. A budget ending is right about the budget it names. The rest of this table follows from it, apart from the budgets. |
+| `search_report_is_true` | The states stored are exactly those within the depth reached, each once, each with an actual run to it, and each way of ending claims only what is so. A budget ending is right about the budget it names. The rest of this table follows from it, apart from the budgets. |
 | `every_reported_violation_is_a_real_run` | A reported violation starts at an initial state, replays through the step, and is a shortest one. |
 | `every_stored_state_has_a_real_run` | Every state the report holds comes with a run that replays to it. |
 | `search_finds_a_violation_within_its_bounds` | A violation within the depth bound is found, if both budgets have room for the states up to it. |
@@ -23,23 +23,23 @@ It proves things about a model of the search. It says nothing yet about the Rust
 
 A search can't stop at a silent cap: stopping short has its own ending, and that ending has to be right about the budget it names. For `maxStates`, the next level has something new and takes the total over. For `bytesPerState`, which can run out with `maxStates` to spare, the store counts at least that much per state with the next level in.
 
-**What admission runs** (`RealRun.lean`). `explore` is the search over canonical states, and for a violation, the real run with the renamings undone, then replayed. The Rust's `explore_app` runs every safety rule this way.
+**What admission runs** (`RealRun.lean`). `explore` is the search over canonical states, and for a violation, the actual run with the renamings undone, then replayed. The Rust's `explore_app` runs every safety rule this way.
 
 | Theorem | Assumes | What it says |
 |---|---|---|
-| `every_violation_explore_reports_is_a_real_run` | **Nothing** | A reported violation starts at an initial state of the real system, replays through the real step, and breaks the rule. The replay is inside `explore`, so this holds whatever `canon` and the renamings do. |
+| `every_violation_explore_reports_is_a_real_run` | **Nothing** | A reported violation starts at an initial state of the actual system, replays through the actual step, and breaks the rule. The replay is inside `explore`, so this holds whatever `canon` and the renamings do. |
 | `a_run_that_does_not_stand_is_a_defect` | **Nothing** | A run that doesn't replay ends in a checker defect, never in a report. |
-| `undoRenamings_replays`, `brokenRun_stands` | The renamings are right | Undoing the renamings gives real moves, one for one, that replay. |
-| `explore_report_is_true` | The renamings are right | The report is true of the real system: depth is exact, what's stored is exactly the canonical forms of the real states within that depth, a violation is a real run, and a clean ending is clean. |
-| `explore_has_no_defect` | The renamings are right | So a real violation is never refused as a defect. |
-| `explore_finds_a_violation_within_its_bounds` | The renamings are right | A real violation within the bounds is found, and printed as a real run. |
+| `undoRenamings_replays`, `brokenRun_stands` | The renamings are right | Undoing the renamings gives actual moves, one for one, that replay. |
+| `explore_report_is_true` | The renamings are right | The report is true of the actual system: depth is exact, what's stored is exactly the canonical forms of the actual states within that depth, a violation is an actual run, and a clean ending is clean. |
+| `explore_has_no_defect` | The renamings are right | So an actual violation is never refused as a defect. |
+| `explore_finds_a_violation_within_its_bounds` | The renamings are right | An actual violation within the bounds is found, and printed as an actual run. |
 
 **The shortcuts**, each for any step function that meets the assumptions below:
 
 | Shortcut | Theorems | What happens to depth |
 |---|---|---|
 | State hashing (`Hashing.lean`) | `hashTable_is_lawful`: a table comparing whole encodings is a lawful store for any hash, collisions included, so all of the above holds of it. | Nothing changes. |
-| Renamed records as one state (`Symmetry.lean`) | `search_up_to_renaming_is_true`, `search_up_to_renaming_finds_a_violation`: no violation lost and none made up, and what is stored is exactly the canonical forms of the real states. | Exact: `count` moves are `count` moves. |
+| Renamed records as one state (`Symmetry.lean`) | `search_up_to_renaming_is_true`, `search_up_to_renaming_finds_a_violation`: no violation lost and none made up, and what is stored is exactly the canonical forms of the actual states. | Exact: `count` moves are `count` moves. |
 | One order of independent moves (`OneOrder.lean`) | `one_order_keeps_a_violation`, `one_order_finds_a_violation`, `search_trying_one_order_is_true`, `one_order_exhausted_means_clean`: no violation lost and none made up. | **It changes.** See below. |
 | S-VERIFY-04's rule about records (`Footprints.lean`) | `independent_of_may_try_one_order`: moves that "neither write nor read each other's records nor both write records that one rule reads" are independent, for a step that keeps to its records. | |
 | All three at once (`AllTogether.lean`) | `all_shortcuts_find_a_violation`, `all_shortcuts_report_truly`, `all_shortcuts_report_real_runs`. **Narrower than the three alone.** See below. | As for one order. |
@@ -54,7 +54,7 @@ The Rust's line reads only the states it went on from, and says how many (`Explo
 |---|---|---|
 | The states it went on from | `search_expanded` | Exactly what fewer moves than the depth reached can reach, and every state it holds when it ended exhausted. |
 | No shortcut | `never_enabled_expanded_is_exact` | Exact over those states. |
-| Renaming, which is what admission runs | `never_enabled_expanded_is_exact_up_to_renaming`, `explore_never_enabled_expanded_is_exact` | Exact about the real system over those states, if a renamed move stays the same action. |
+| Renaming, which is what admission runs | `never_enabled_expanded_is_exact_up_to_renaming`, `explore_never_enabled_expanded_is_exact` | Exact about the actual system over those states, if a renamed move stays the same action. |
 | Beside a line over every state it holds | `this_line_says_less`, `the_lines_agree_when_exhausted` | It names all that one names, and may name more. When it ended exhausted the two name the same actions. |
 
 The table below is of `neverEnabled`, a line over every state a report holds, which nothing prints unless the search ended exhausted. One order and all three shortcuts have only this one, as the Rust runs neither.
@@ -62,12 +62,12 @@ The table below is of `neverEnabled`, a line over every state a report holds, wh
 | Mode | Theorem | What it says |
 |---|---|---|
 | No shortcut | `never_enabled_is_exact` | Exact within the depth reached. |
-| Renaming, which is what admission runs | `never_enabled_is_exact_up_to_renaming`, `explore_never_enabled_is_exact` | Exact about the real system within the depth reached, if a renamed move stays the same action. |
-| One order | `one_order_never_enabled_is_exact_when_exhausted` | Exact about the real system at any depth, when the search ended exhausted. |
-| One order, stopped at a bound | `one_order_never_enabled_is_true` | One-sided. An action on the list is never enabled within `count` real moves, once `count * (maxRank + 1)` is within the depth reached. An action off the list is enabled by a real run within that depth, which may be further than `count`. |
-| All three | `all_shortcuts_never_enabled_is_exact_when_exhausted`, `all_shortcuts_never_enabled_is_true` | As for one order. Renaming has to be harmless on the real system here, not only the reduced one. |
+| Renaming, which is what admission runs | `never_enabled_is_exact_up_to_renaming`, `explore_never_enabled_is_exact` | Exact about the actual system within the depth reached, if a renamed move stays the same action. |
+| One order | `one_order_never_enabled_is_exact_when_exhausted` | Exact about the actual system at any depth, when the search ended exhausted. |
+| One order, stopped at a bound | `one_order_never_enabled_is_true` | One-sided. An action on the list is never enabled within `count` actual moves, once `count * (maxRank + 1)` is within the depth reached. An action off the list is enabled by an actual run within that depth, which may be further than `count`. |
+| All three | `all_shortcuts_never_enabled_is_exact_when_exhausted`, `all_shortcuts_never_enabled_is_true` | As for one order. Renaming has to be harmless on the actual system here, not only the reduced one. |
 
-Under one order the line must read every move at each stored state, deferred ones too. `one_order_keeps_what_can_run` is why that loses nothing: what a real run can enable, a stored state enables.
+Under one order the line must read every move at each stored state, deferred ones too. `one_order_keeps_what_can_run` is why that loses nothing: what an actual run can enable, a stored state enables.
 
 Per move, the line would be false. `Examples.move_by_move_line_would_be_false_under_renaming` has every assumption of renaming met and a search that ends exhausted, and it would print a move as never enabled that runs in an initial state. "Branches never taken" isn't modelled.
 
@@ -80,16 +80,16 @@ Decision 50 asks that the shortcuts lose no violation. Trying one order loses no
 What is true, and proven:
 
 - A reduced search that ends **exhausted** means no violation at any depth.
-- A reduced search to depth `count * (maxRank + 1)` covers `count` real moves. `maxRank` is the bound on how long a move can be put off. `Examples.one_order_moves_a_violation_one_level_deeper` shows less isn't enough at `count` 1 and `maxRank` 1, and nothing here says less isn't enough at every `count` and `maxRank`.
-- With this shortcut on, "explored to depth N" means N moves of the reduced search, not N real moves. A report has to say so to keep S-VERIFY-04's coverage claim exactly true.
+- A reduced search to depth `count * (maxRank + 1)` covers `count` actual moves. `maxRank` is the bound on how long a move can be put off. `Examples.one_order_moves_a_violation_one_level_deeper` shows less isn't enough at `count` 1 and `maxRank` 1, and nothing here says less isn't enough at every `count` and `maxRank`.
+- With this shortcut on, "explored to depth N" means N moves of the reduced search, not N actual moves. A report has to say so to keep S-VERIFY-04's coverage claim exactly true.
 
 ### All three at once is narrower than the three alone
 
 The all-shortcuts theorems need renaming to stay harmless once only the tried moves run. So at any state a renaming fixes, such as a blank start, a move and its renamed twin must be tried together (`twins_are_tried_together`).
 
-That rules out a real case. `one` before `two` on two records of a type from a blank start is allowed by S-VERIFY-04's rule about records, and on the instance S-VERIFY-04 requires, yet it meets no all-shortcuts theorem (`Examples.one_before_two_meets_no_all_shortcuts_theorem`).
+That rules out a case that arises in practice. `one` before `two` on two records of a type from a blank start is allowed by S-VERIFY-04's rule about records, and on the instance S-VERIFY-04 requires, yet it meets no all-shortcuts theorem (`Examples.one_before_two_meets_no_all_shortcuts_theorem`).
 
-The restriction can't simply be dropped. `Examples.shortcuts_safe_alone_lose_a_violation_together` has a system that meets `RenamingsAreHarmless` and `SafeToDefer` separately. Each shortcut alone finds the violation, and with both on the search ends clean and exhausted, though one real move breaks the rule.
+The restriction can't simply be dropped. `Examples.shortcuts_safe_alone_lose_a_violation_together` has a system that meets `RenamingsAreHarmless` and `SafeToDefer` separately. Each shortcut alone finds the violation, and with both on the search ends clean and exhausted, though one actual move breaks the rule.
 
 S-VERIFY-04's text has no clause ruling this out. Nothing is lost today, since that shortcut isn't built, but it needs the lead before it is.
 
@@ -117,7 +117,7 @@ S-VERIFY-04's text has no clause ruling this out. Nothing is lost today, since t
 - The rule gives the same answer on renamed states. It may compare records, and can't single one out.
 - The canonical form is a renaming of the state, and renamed states share one canonical form.
 
-**For the real run** (`RenamingsUndo`):
+**For the actual run** (`RenamingsUndo`):
 
 - `undo` undoes a renaming, both ways round, and `andThen` is one renaming after another. The Rust's `inverse` and `then` must be that.
 - The canonical form comes from a renaming on the list the search tries.
@@ -147,7 +147,7 @@ So that these aren't vacuous, `Examples.lean` meets them on a small system: the 
 | A rule that ignores renaming | A violation is lost | `rule_that_singles_out_a_record_loses_a_violation` |
 | A step that ignores renaming | A violation is **made up** | `step_that_singles_out_a_record_makes_up_a_violation` |
 | Undoing the renamings | The printed run doesn't replay | `stored_trail_does_not_replay` |
-| Undoing them correctly | A real violation is refused as a defect, and never printed wrong | `wrong_undoing_is_refused_as_a_defect` |
+| Undoing them correctly | An actual violation is refused as a defect, and never printed wrong | `wrong_undoing_is_refused_as_a_defect` |
 | A line per action | A line that isn't so | `move_by_move_line_would_be_false_under_renaming` |
 | Room for bytes | The search ends out of budget with a violation it never reached | `bytes_budget_can_hide_a_violation` |
 | "nor both write records that one rule reads" | A violation is lost | `both_writing_what_the_rule_reads_loses_a_violation` |
@@ -175,7 +175,7 @@ This is from reading `crates/temper-check/src/explorer/` at the commit that last
 
 ### On random systems
 
-`agreement/` has 18,000 random systems, written by `gen.py` with seed 7, and keeps what `explore` says of each: how it ended, the depth, the states, the actions never enabled over the states it went on from and a violation's real run. `check.sh` holds Lean to those files. `checks/48-explorer-search` holds the real explorer to them, so the checks need no Lean.
+`agreement/` has 18,000 random systems, written by `gen.py` with seed 7, and keeps what `explore` says of each: how it ended, the depth, the states, the actions never enabled over the states it went on from and a violation's actual run. `check.sh` holds Lean to those files. `checks/48-explorer-search` holds the Rust explorer to them, so the checks need no Lean.
 
 | Set | What it stresses | End the same | Cut short by moves tried |
 |---|---|---|---|
@@ -199,7 +199,7 @@ The first two are places where the Rust keeps to SPEC and Lean is behind it.
 | **Refuses an action past its budget** before anything runs, as `AssignmentsPastBudget`. | Has no such ending. | The same way round: the Rust refuses where Lean would run. |
 | **Refused sends.** `SendRefused` takes the place of an ending that found nothing, and a refused run that doesn't replay makes any ending a checker defect. `refused_sends` lists the runs, and `search_sends` searches the whole state set for sends no rule's search reached. | Its step refuses a move or doesn't. It has no send, and only a violation's run is replayed. | Not modelled. |
 | **A kept refused send spends bytes**, though it is a state seen again: the list's entry and the run the report will hold count from when it is kept, and the budget is read there too, in the middle of a level. | A state seen again spends nothing, and `Store.bytes` reads only the store. | The Rust can run out sooner, naming the same budget, so it refuses and never reports a false clean. A level with nothing new can stop it. `Store.RoomForBytes`, and the theorems resting on it, don't carry over to a search that keeps refused sends. |
-| **A follow-on refused** gives a next state, its row gone, and `Taken::refuse_action` says so, so that move doesn't show its action enabled. Only the real step (`temper_admission::explore_app`) does this. | A move with a next state is enabled. | The Rust's "never enabled" holds what Lean's would call enabled, only for such a follow-on, and it errs towards saying less was reached. Its random systems never refuse an action this way. |
+| **A follow-on refused** gives a next state, its row gone, and `Taken::refuse_action` says so, so that move doesn't show its action enabled. Only the Rust's step (`temper_admission::explore_app`) does this. | A move with a next state is enabled. | The Rust's "never enabled" holds what Lean's would call enabled, only for such a follow-on, and it errs towards saying less was reached. Its random systems never refuse an action this way. |
 | **Stops at the first** new state over `max_states`. | Counts the whole level. | The same ending, depth and states, as `budgetRunOut`'s comment says and the comparison shows. The report's `generated`, `tried` and `stored_bytes`, and the store past what it claims, include the level it left unfinished, and none of them is modelled. |
 | **Saturates** its counts at `u64`, and at `u32` for a state's index and a move's ordinal. | Doesn't. | Past those it's `StoreFull` or a defect at replay. Not modelled. |
 | **Stores can fail**, and states can fail to decode. | Its store can't. | See "Stores that fail" below. |
@@ -209,8 +209,8 @@ The first two are places where the Rust keeps to SPEC and Lean is behind it.
 
 ## What's not done
 
-- **The Rust.** Nothing connects this model to the Rust explorer. Verus proving that the Rust does this search (C-12) is a separate piece of work, and until then this says nothing about the code that runs. That includes `real_run`: `undoRenamings` is a model of it, and a bug in the Rust's own would still turn a real violation into a defect.
-- **The assumptions, on the real step.** Nothing here shows that v2's real step, rules or `tried` meet them. `SafeToDefer`, `RenamingsAreHarmless` and `KeepsToFootprint` also speak of every value of `State`, unreachable ones included. They can be met, but a real step could fail one on a state no run reaches, even where the search is fine. Until they're shown, decision 50's rule stands: the shortcuts count only once proven, and the checks cross-check them.
+- **The Rust.** Nothing connects this model to the Rust explorer. Verus proving that the Rust does this search (C-12) is a separate piece of work, and until then this says nothing about the code that runs. That includes `real_run`: `undoRenamings` is a model of it, and a bug in the Rust's own would still turn an actual violation into a defect.
+- **The assumptions, on v2's step.** Nothing here shows that v2's step, rules or `tried` meet them. `SafeToDefer`, `RenamingsAreHarmless` and `KeepsToFootprint` also speak of every value of `State`, unreachable ones included. They can be met, but v2's step could fail one on a state no run reaches, even where the search is fine. Until they're shown, decision 50's rule stands: the shortcuts count only once proven, and the checks cross-check them.
 - **The checks.** `checks/` doesn't run `check.sh` yet, so nothing runs these proofs on main, or holds Lean to `agreement/*.endings`. `checks/48-explorer-search` holds only the Rust to them. C-12's ledger row stays not met (decision 52).
 - **Liveness.** Counterexamples to liveness rules and the one fairness predicate aren't modelled.
 - **Branches never taken.** The step is opaque here, so there's nothing to say about branches.
@@ -219,7 +219,7 @@ The first two are places where the Rust keeps to SPEC and Lean is behind it.
 - **Many workers.** Only the sequential search is modelled, as S-VERIFY-04's core is. The shell that merges many searches isn't.
 - **A search that chooses as it goes.** `tried` is a fixed function of the state, so a search deciding what to defer from what it has already seen isn't directly covered.
 - **What it prints.** The report's text, the bounds it lists and its counts, `generated`, `stored_bytes` and the bytes per state it works out, aren't modelled. `Report.IsTrue` takes the bounds from outside the report.
-- **Cost.** There's no claim about speed or memory. Since `Store.bytes` can be any function, the bytes budget is proven to stop the search when that count says so, and nothing is said about what a real store costs. `checks/48-explorer-search` holds the count to what the report's refused sends hold, each run counted with the start state it holds and no other, and on two fixtures of its own the heap to under twice the budget. The count leaves out what a list reserved past its length, a move's own heap (`size_of` sees only the move itself, and no fixture's move has any), the size it keeps of each start state, and the one run an ending holds. The states and the graph are read only at the end of a level, as Lean's search reads them, so one wide level can go past the budget before it stops.
+- **Cost.** There's no claim about speed or memory. Since `Store.bytes` can be any function, the bytes budget is proven to stop the search when that count says so, and nothing is said about what a store costs in practice. `checks/48-explorer-search` holds the count to what the report's refused sends hold, each run counted with the start state it holds and no other, and on two fixtures of its own the heap to under twice the budget. The count leaves out what a list reserved past its length, a move's own heap (`size_of` sees only the move itself, and no fixture's move has any), the size it keeps of each start state, and the one run an ending holds. The states and the graph are read only at the end of a level, as Lean's search reads them, so one wide level can go past the budget before it stops.
 - **The other references.** Decision 53's comparisons with Stateright and TLC, and decision 54's use of Lean as a reference, aren't here.
 
 ## Planted bugs
