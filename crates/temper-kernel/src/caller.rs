@@ -225,9 +225,9 @@ impl Scoped for HeardClaims {
 }
 
 /// What a claimed tenant's log answered of the facts `is_a_fact_ask` names, as one life of a node heard each, by the
-/// ask, with when on the node's monotonic clock that ask was sent (decision 210): that tenant's own state, kept under its scope. And the
-/// furthest position of that log a write it applied or a Gone from it was heard at, before which no answer is kept,
-/// so an older answer heard after the end can't be kept again.
+/// ask, with when on the node's monotonic clock that ask was sent (decision 210): that tenant's own state, kept under
+/// its scope. And the furthest position of that log a write it applied or a Gone from it was heard at, before which no
+/// answer is kept, so an older answer heard after the end can't be kept again.
 #[derive(Default)]
 struct HeardOfTheTenant {
     replies: BTreeMap<Vec<u8>, HeardFact>,
@@ -248,8 +248,9 @@ impl Scoped for HeardOfTheTenant {
 /// What one life of a node keeps of what it heard the cluster's log and its claimed tenants' logs answer, so that a
 /// fault on one of those logs' holders doesn't fail every request in flight (DST-FINDINGS 202). The cluster log's
 /// claims never change, so they are kept for the life. A tenant's log's facts are answered from only while the node's
-/// own window says they were asked recently enough (decision 200, counted from the ask by decision 210), which the kernel
-/// is handed, holding no period of its own. `heard_ms`, here, is when an answer's ask was sent. A new life keeps nothing, as a process starts with nothing.
+/// own window says they were asked recently enough (decision 200, counted from the ask by decision 210), which the
+/// kernel is handed, holding no period of its own. `heard_ms`, here, is when an answer's ask was sent. A new life keeps
+/// nothing, as a process starts with nothing.
 #[derive(Default)]
 pub struct NodeClaims {
     heard: ScopedMap<HeardClaims>,

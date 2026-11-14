@@ -30,7 +30,8 @@
 //! - anything else, a repeat's receipt among them, off the holder: for each run of it under its key, on a node that
 //!   didn't hold the control actor as the run began, the state of each answer of that log the node's life heard by the
 //!   run's end whose ask was sent no more than 10 s before a moment of the run, on its clock, and the newest it had
-//!   heard ([`window_states`]); a run on a node that held the control actor is under the holder's states. A move none
+//!   heard while one such answer held the window open in the run ([`window_states`]); a run on a node that held the
+//!   control actor is under the holder's states. A move none
 //!   of whose runs was within the window of an answer's ask breaks this: it was decided past its window. A request a
 //!   node's door answered itself is a run of that node that begins and ends at once.
 //!
@@ -693,7 +694,9 @@ const WINDOW_MS: u64 = 10_000;
 /// that didn't hold the control actor as it began: each answer of that log the node's life heard by the run's end (by
 /// the look that saw its move answered, for a run not seen to finish) whose ask was sent no more than `WINDOW_MS`
 /// before some moment of the run on that node's own monotonic clock, at or after its hearing, and, while one such
-/// answer stands, the newest the node had heard by each of its answers. That is decision 200's window, counted from the
+/// whole answer holds the window open (from the later of the run's start and its hearing to the earlier of the run's
+/// end and `WINDOW_MS` after its ask), the newest the node had heard by then and by each answer it heard in that time,
+/// so no state it adopted outside that time counts. That is decision 200's window, counted from the
 /// ask the answer answered (decision 210), held with production's `<=` and no allowance; a run reads its clock
 /// somewhere in its span, so the whole span counts. An answer short of a change of that log its client heard committed
 /// before its ask was sent (`Sees::control_commits`) is no state it may be decided under. On the run's clock the rule
@@ -775,13 +778,16 @@ fn window_states(
             past.push(format!(
                 "node {node}'s run from {at} ms on its clock, its life's last answer asked at {last:?}"
             ));
-        } else {
-            // What it had adopted at each moment of the run: the newest it had heard by each answer.
-            let newest = answers.iter().scan(0, |newest, (_, at)| {
-                *newest = (*newest).max(*at);
-                Some(*newest)
-            });
-            states.extend(newest);
+        }
+        // What it had adopted while a whole answer held the window open: the newest it had heard by the later of the
+        // run's start and that answer's hearing, and the newest by each answer it heard from then to the earlier of the
+        // run's end and the window's end after that answer's ask. None it adopted before or after counts.
+        let newest_by = |t: u64| answers.iter().filter(|(one, _)| one.mono_ms <= t).map(|(_, at)| *at).max();
+        for (one, _) in &whole {
+            let from = run.mono_ms.max(one.mono_ms);
+            let until = end_mono.min(one.asked.0.saturating_add(WINDOW_MS));
+            let later = answers.iter().filter(|(heard, _)| heard.mono_ms > from && heard.mono_ms <= until);
+            states.extend(newest_by(from).into_iter().chain(later.filter_map(|(heard, _)| newest_by(heard.mono_ms))));
         }
     }
     if states.is_empty() {

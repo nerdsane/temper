@@ -131,9 +131,11 @@ QUIET_CALLS = {"quiet": "quiet", "faults_end": "faults-end", "end_seeded_faults"
 HELD_CALLS = {"start_with_faults_held": "faults-held"}
 HELD_AT = {(f"{SUITE}/storm.rs", "start_for_the_storm"), (f"{SUITE}/storm.rs", "start_set_up_before_the_faults")}
 # Where the held start's two ends may be named (decision 207): the storm's start only from the suite's entry, and the
-# faults begun only in the storm, right after its setup, and in the written schedules' start, right after theirs.
+# faults begun only in the storm, right after its setup, and in the written schedules' start, right after theirs; and
+# that start only by the schedules a review has let take it, the cut-off schedules' first, each a row here.
 HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
-             "begin_faults": {(f"{SUITE}/storm.rs", "storm"), (f"{SUITE}/storm.rs", "start_set_up_before_the_faults")}}
+             "begin_faults": {(f"{SUITE}/storm.rs", "storm"), (f"{SUITE}/storm.rs", "start_set_up_before_the_faults")},
+             "start_set_up_before_the_faults": {(f"{SUITE}/grants_cut_off.rs", "scheduled")}}
 # What the written schedules' start names, each once and in this order: the held start, the setup, and then the faults'
 # begin, so the run it hands back is under its faults and no step of a schedule's own comes before them (decision 207).
 HELD_ORDER = {(f"{SUITE}/storm.rs", "start_set_up_before_the_faults"):
