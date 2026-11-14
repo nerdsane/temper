@@ -14,7 +14,7 @@
 //! - Across every Quint file it is given: a file v2's typechecker takes whole and Quint refuses fails this, and
 //!   so does a definition v2 types and Quint types differently, or says reads or updates different state.
 //!
-//! The script builds this against the real crates. Exit 1 is a broken promise and exit 2 a run that could not
+//! The script builds this against v2's crates. Exit 1 is a broken promise and exit 2 a run that could not
 //! tell, such as a missing corpus or a Quint that did not answer.
 
 use std::collections::{BTreeMap, BTreeSet};

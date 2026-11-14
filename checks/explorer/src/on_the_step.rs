@@ -1,4 +1,4 @@
-//! The explorer on the real step (S-VERIFY-04, S-WORK-12): `AppOnTheStep` runs every move through the one step and
+//! The explorer on the one step (S-VERIFY-04, S-WORK-12): `AppOnTheStep` runs every move through the one step and
 //! reads every rule with the one interpreter, and here its answers on small apps are held to Stateright driving
 //! the same step and to TLC's reading of the same app. So a wrong change in `one_move` or `interpret`, such as
 //! folding a follow-on into its cause's commit, shows here as a state, a run or an answer that is wrong.
@@ -48,7 +48,7 @@ pub trait SmallApp: Copy + Send + Sync + 'static {
     }
 }
 
-/// One small app on the real step. The checks hand fixtures around by copy, so what a run builds it keeps.
+/// One small app on the one step. The checks hand fixtures around by copy, so what a run builds it keeps.
 #[derive(Clone, Copy)]
 pub struct OnStep<A> {
     pub step: &'static AppOnTheStep,
@@ -538,7 +538,7 @@ fn enough() -> Budget {
     }
 }
 
-/// What S-VERIFY-04 asks of the search, on apps that go through the real step.
+/// What S-VERIFY-04 asks of the search, on apps that go through the one step.
 pub fn search_on_the_step(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
     compare(on_step(Shop), tlc, log)?;
     compare(on_step(Timers), tlc, log)?;
@@ -562,7 +562,7 @@ pub fn search_on_the_step(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
     Ok(())
 }
 
-/// What S-WORK-12 asks of follow-ons, on apps that go through the real step.
+/// What S-WORK-12 asks of follow-ons, on apps that go through the one step.
 pub fn follow_ons_on_the_step(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
     compare(on_step(Shop), tlc, log)?;
     compare(on_step(Timers), tlc, log)?;
@@ -690,7 +690,7 @@ fn delivery(step: &AppOnTheStep, state: &AppState, action: &str) -> Option<AppMo
 }
 
 /// A send with no path claims its receiver never refuses it. So a refusal for a guard, for a status, for an absent
-/// record or for an id already held is a run returned as false, on the real step, and no refusal hides another.
+/// record or for an id already held is a run returned as false, on the one step, and no refusal hides another.
 /// A send that names a path for it claims nothing. An action only ever refused is never enabled, delivered or not.
 fn refused_sends(log: &mut Log) {
     let at_seat = |slot: usize| {
@@ -1553,7 +1553,7 @@ fn a_waiting_call_is_renamed_with_its_record(log: &mut Log) {
     }
 }
 
-/// Records of one type count as one when renamed, a child's id with its parent's, on what the step really gives.
+/// Records of one type count as one when renamed, a child's id with its parent's, on what the step in fact gives.
 fn renaming_goes_through_a_childs_id(log: &mut Log) {
     let jobs = on_step(NoTwin(apps::jobs));
     let facts = jobs.facts();

@@ -105,7 +105,7 @@ fn ours(question: &str, hash: &str, solver_proof: &str) -> (String, u64) {
     }
 }
 
-/// A step of a real proof, handed under another rule's name and accepted: which two rules, and whether Z3, trusting
+/// A step of a solver's proof, handed under another rule's name and accepted: which two rules, and whether Z3, trusting
 /// nothing of the checker's, finds that step's conclusion follows from its premises, for any value of what is free.
 fn held_by_z3(judges: &Judges, question: &str, hash: &str, proof: &str, mutant: &Mutant) -> Result<String, String> {
     let (Ok(asked), Ok(translated)) = (translate(proof, hash), translate(&mutant.proof, hash)) else {

@@ -1,5 +1,5 @@
 //! `checks/83-start-read-idle` (S-CLUSTER-06, B-06, B-07): what a start, a read and an idle stretch cost, measured on
-//! the real machine, on real nodes over the pinned runtime's real engine and its simulated bucket and disk, with no
+//! v2's machine, on v2's nodes over the pinned runtime's own engine and its simulated bucket and disk, with no
 //! fault on, so that each number is the same on every run of a seed.
 //!
 //! A start: what its machine read through its transaction, which is all a machine can read, and what the bucket was
@@ -459,7 +459,7 @@ fn on_slow_network(work: BucketWork) -> u64 {
     work.trips() * SLOW_NETWORK_TRIP_MS
 }
 
-/// The order's id. Its actor is the one the door names, as a real request reaches it (S-COMMIT-04, DST findings 171).
+/// The order's id. Its actor is the one the door names, as a user's request reaches it (S-COMMIT-04, DST findings 171).
 const ORDER: &str = "order-1";
 
 /// The actor the door names for the order with this id.
@@ -1020,7 +1020,7 @@ const NOT_YET: [&str; 10] = [
     "B-06: installing a new version refuses no read and keeps reads within the warm budget: no node adopts a deploy yet (deploy-one-node)",
     "B-06: the time from a commit to its index row: no index actor yet (S-READ-04)",
     "B-06: machine code generated at a start: no module runs yet",
-    "B-06, B-07: the confirming-bucket profile: no real run has set its charge, so slow-drive measures alone (B-03)",
+    "B-06, B-07: the confirming-bucket profile: no run has measured its charge, so slow-drive measures alone (B-03)",
     "B-07: resident memory in a soak of the real binary after a burst or an install: no serving binary on main yet",
     "B-07: every kernel cache within its declared bytes: no kernel crate holds a cache yet",
 ];

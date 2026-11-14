@@ -1,6 +1,6 @@
 //! `checks/49-module-input-type` (DST findings 195): what a module call gives its module is of the contract's input type.
 //!
-//! The fixture's app goes through the real generator and the one loader and runs on the real machine under the real
+//! The fixture's app goes through the one generator and the one loader and runs on the kernel machine under the one
 //! Cedar door. Each record's first move asks the module, and the input its commit stored is read as the kernel reads it
 //! to start a call (`DeclaredInputs::of_stored`):
 //! - a Wrapped record's Ask is a sum of one variant per ask, and its call's input is the variant whose payload is the
@@ -73,8 +73,8 @@ impl Txn for Rows {
     }
 }
 
-/// One record's first move, by ann, with n = 7, on the real machine under the real door: the input its commit stored for
-/// its module call.
+/// One record's first move, by ann, with n = 7, on the kernel machine under the one door: the input its commit stored
+/// for its module call.
 fn asked_input(app: &App, set: &str) -> Result<Value, String> {
     let serving = Serving {
         bundle: "inputs".to_string(),

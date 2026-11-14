@@ -1,7 +1,7 @@
-//! `checks/49-module-host` (S-MODULE-04, S-MODULE-05, S-MODULE-09): what one module call is, through the real engine on
-//! real components, and what it starts from through the real read door.
+//! `checks/49-module-host` (S-MODULE-04, S-MODULE-05, S-MODULE-09): what one module call is, through the node's engine
+//! on actual components, and what it starts from through the one read door.
 //!
-//! The script builds this file against the real crates and runs it. Exit 1 is a broken promise, and exit 2 means this
+//! The script builds this file against v2's crates and runs it. Exit 1 is a broken promise, and exit 2 means this
 //! fixture could not get as far as asking.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -454,7 +454,7 @@ fn each_input_reaches_its_own_place(host: &ModuleHost, broken: &mut Vec<String>)
     Ok(())
 }
 
-/// What no gathering looked at can't reach a call. Run by the compiler, against the real crates.
+/// What no gathering looked at can't reach a call. Run by the compiler, against v2's crates.
 fn inputs_are_only_gathered(target: &str, built: &str, broken: &mut Vec<String>) -> Result<(), MachineError> {
     let by_hand = "use temper_ir::values::Value;\nuse temper_kernel::module_call::DeclaredInputs;\n\
                    pub fn by_hand() -> DeclaredInputs { DeclaredInputs { value: Value::Bool(true) } }\n";
@@ -619,7 +619,7 @@ fn a_fill_of_the_whole_memory_ends(host: &ModuleHost, broken: &mut Vec<String>) 
     Ok(())
 }
 
-/// The real-time deadline stops a call its instructions have not. Here time passes as fast as the clock can be ticked,
+/// The wall-clock deadline stops a call its instructions have not. Here time passes as fast as the clock can be ticked,
 /// so a call that has run a fraction of its instructions has seen its whole deadline go by. On a machine so busy the
 /// clock's thread did not run during a whole call, the next try tells.
 fn the_deadline_stops_a_call(host: &ModuleHost, broken: &mut Vec<String>) -> Result<(), MachineError> {

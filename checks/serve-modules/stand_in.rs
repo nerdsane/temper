@@ -1,7 +1,7 @@
-//! A stand-in for what admission will write of a bundle with modules, for `checks/44-serve-modules`. The gate refuses every
-//! such bundle until it has a module step, so this writes a verdict by hand, says so in its basis, and is no real run of
-//! admission. All it stands in for is that record: what the real node does with it is the real thing. It compiles each module
-//! with the real program, holds what that printed, and writes each file where the node reads it.
+//! A stand-in for what admission will write of a bundle with modules, for `checks/44-serve-modules`. The install checks
+//! refuse every such bundle until they have a module step, so this writes a verdict by hand, says so in its basis, and
+//! is no actual run of admission. It stands in for that record alone, not what the node does with it. It compiles each
+//! module with the production program, holds what that printed, and writes each file where the node reads it.
 //!
 //! ```text
 //! stand_in <directory to write in> <the program that compiles> <directory of the modules' text>

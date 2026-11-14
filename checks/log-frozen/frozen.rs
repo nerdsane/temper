@@ -15,9 +15,9 @@
 //!   the version holds is a new form: a reader of the version would meet it past the version, not by it, and stop on a
 //!   row it can't read (DST findings 155, which added one). So a new refusal moves the version.
 //!
-//! `frozen --freeze <file>` writes the rows the real cluster log's moves below leave, as this build's version's: the build
+//! `frozen --freeze <file>` writes the rows the cluster log's moves below leave, as this build's version's: the build
 //! that defines a version runs it once. `frozen --freeze-refusals <file>` writes one row of each refusal a kernel move can
-//! journal, the cluster log's first commit with its writes left out and that refusal in, as this build's version's. The script builds this file against the real crates and runs it from the
+//! journal, the cluster log's first commit with its writes left out and that refusal in, as this build's version's. The script builds this file against v2's crates and runs it from the
 //! repository's root. Exit 1 is a broken rule.
 
 use std::collections::BTreeMap;
@@ -320,7 +320,7 @@ fn keys() -> Value {
     )])
 }
 
-/// One move of the real cluster log, as the platform asks it, which must commit.
+/// One move of the production cluster log, as the platform asks it, which must commit.
 fn moves(rows: &mut Rows, key: u64, action: PlatformAction, input: Vec<(String, Value)>) -> Result<(), String> {
     let mut machine = PlatformMachine::default();
     machine.runs_in(mint_running(CLUSTER_LOG)).map_err(|why| why.0)?;
@@ -340,8 +340,8 @@ fn moves(rows: &mut Rows, key: u64, action: PlatformAction, input: Vec<(String, 
     }
 }
 
-/// The rows the real cluster log leaves after a first start records its issuer, a node joins and a tenant is made, which
-/// journals the keys it makes.
+/// The rows the production cluster log leaves after a first start records its issuer, a node joins and a tenant is
+/// made, which journals the keys it makes.
 fn cluster_log_rows() -> Result<Rows, String> {
     let mut rows = Rows::default();
     let issuer = vec![
@@ -362,7 +362,7 @@ fn freeze(path: &str) -> ExitCode {
     let rows = match cluster_log_rows() {
         Ok(rows) => rows,
         Err(why) => {
-            println!("one-log-schema-frozen: the real cluster log could not go on: {why}");
+            println!("one-log-schema-frozen: the production cluster log could not go on: {why}");
             return ExitCode::FAILURE;
         }
     };
@@ -392,7 +392,7 @@ fn freeze_refusals(path: &str) -> ExitCode {
     let mut first = match first {
         Ok(first) => first,
         Err(why) => {
-            println!("one-log-schema-frozen: the real cluster log could not go on: {why}");
+            println!("one-log-schema-frozen: the production cluster log could not go on: {why}");
             return ExitCode::FAILURE;
         }
     };

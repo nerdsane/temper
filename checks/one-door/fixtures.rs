@@ -1,6 +1,6 @@
-//! `checks/49-one-door`, through the real door: what the step computes is written only with an `Authorized` value for
+//! `checks/49-one-door`, through the one door: what the step computes is written only with an `Authorized` value for
 //! each record it wrote, each bound to that record and to the position the commit fills, and an answer that is not a
-//! permit stops the whole move. A real app, the real step and the real policy engine.
+//! permit stops the whole move. A whole app, the one step and the production policy engine.
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 
@@ -163,7 +163,7 @@ fn stepped(table: &TransitionTable, on: &ActorRecords, one: &Move) -> Result<Mov
     }
 }
 
-/// The real engine, as a machine holds it.
+/// The production engine, as a machine holds it.
 struct Door(CedarDoor);
 
 impl PolicySide for Door {
@@ -173,7 +173,7 @@ impl PolicySide for Door {
     }
 }
 
-/// The real engine, asked of the position after the one the step asks of.
+/// The production engine, asked of the position after the one the step asks of.
 struct AnotherPosition(Door);
 
 impl PolicySide for AnotherPosition {
