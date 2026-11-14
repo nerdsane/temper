@@ -1054,6 +1054,8 @@ fn bucket_prefix(actor: &str) -> String {
 
 /// What checks may read of a cluster, whichever actor it runs.
 trait Peek {
+    /// This name's runtime form, as [`runtime_name`] gives it, worked out once in the run.
+    fn runtime(&self, actor: &str) -> String;
     fn booted(&self, node: u64) -> bool;
     /// How many times this node has booted: which life of it runs now.
     fn boots(&self, node: u64) -> u64;
@@ -1097,18 +1099,6 @@ impl<A: SimActor> Peeked<A> {
             names: std::cell::RefCell::default(),
         }
     }
-
-    /// This name's runtime form, as [`runtime_name`] gives it, worked out once in the run.
-    fn runtime(&self, actor: &str) -> String {
-        if let Some(name) = self.names.try_borrow().ok().and_then(|names| names.get(actor).cloned()) {
-            return name;
-        }
-        let name = runtime_name(actor);
-        if let Ok(mut names) = self.names.try_borrow_mut() {
-            names.insert(actor.to_owned(), name.clone());
-        }
-        name
-    }
 }
 
 /// As the cluster it holds shows itself: the names are a cache of `runtime_name`, which says nothing more.
@@ -1135,6 +1125,16 @@ impl<A: SimActor> std::ops::DerefMut for Peeked<A> {
 }
 
 impl<A: SimActor> Peek for Peeked<A> {
+    fn runtime(&self, actor: &str) -> String {
+        if let Some(name) = self.names.try_borrow().ok().and_then(|names| names.get(actor).cloned()) {
+            return name;
+        }
+        let name = runtime_name(actor);
+        if let Ok(mut names) = self.names.try_borrow_mut() {
+            names.insert(actor.to_owned(), name.clone());
+        }
+        name
+    }
     fn board_rows(&self, node: u64) -> Vec<Row> {
         Cluster::board_rows(&self.cluster, node)
     }
@@ -1281,7 +1281,7 @@ impl NodeView<'_> {
         let view = self
             .cluster
             .engine(self.id)
-            .and_then(|e| e.execution().view(&runtime_name(actor)));
+            .and_then(|e| e.execution().view(&self.cluster.runtime(actor)));
         view.is_some_and(|v| v.run_open)
     }
     /// This node's own wall clock, as what runs on it reads time, skew and all: `None` for a node that never booted.
@@ -1298,7 +1298,7 @@ impl NodeView<'_> {
     #[must_use]
     pub fn earliest_timer_ms(&self, actor: &str) -> Option<u64> {
         let engine = self.cluster.engine(self.id)?;
-        engine.timers().earliest_known_ms(&runtime_name(actor))
+        engine.timers().earliest_known_ms(&self.cluster.runtime(actor))
     }
     /// Every row this life of this node has on its board.
     #[must_use]
@@ -1338,22 +1338,15 @@ impl NodeView<'_> {
     /// What this actor's latest start here read through its transaction, if it ended ready (S-CLUSTER-06).
     #[must_use]
     pub fn read_by_start(&self, actor: &str) -> Option<StartRead> {
-        self.starts?.read_by_start(&runtime_name(actor))
+        self.starts?.read_by_start(&self.cluster.runtime(actor))
     }
     /// How this node has a place for this actor, as serve's status says it, by production's own rule
     /// (`temper_host::status::placed`): `None` for an actor this node has no place for.
     fn placed(&self, actor: &str, next_due_ms: Option<u64>) -> Option<Placed> {
-        let view = self
-            .cluster
-            .engine(self.id)
-            .and_then(|e| e.execution().view(&runtime_name(actor)))?;
+        let name = self.cluster.runtime(actor);
+        let view = self.cluster.engine(self.id).and_then(|e| e.execution().view(&name))?;
         let hold = (view.serving(), view.in_its_hook());
-        Some(temper_host::status::placed(
-            runtime_name(actor),
-            view.epoch(),
-            hold,
-            next_due_ms,
-        ))
+        Some(temper_host::status::placed(name, view.epoch(), hold, next_due_ms))
     }
     /// How this node holds this actor now, and the epoch of its activation here if it has one.
     fn holding(&self, actor: &str) -> (Holding, Option<u64>) {
@@ -1366,14 +1359,14 @@ impl NodeView<'_> {
         let (holding, _) = self.holding(actor);
         let starts = self.starts;
         starts.map_or(StartStatus::Starting, |starts| {
-            starts.status(&runtime_name(actor), holding)
+            starts.status(&self.cluster.runtime(actor), holding)
         })
     }
     /// This actor's start hook is what runs next here: its first snapshot, if it stores one first, has been stored.
     #[must_use]
     pub fn in_its_hook(&self, actor: &str) -> bool {
         let engine = self.cluster.engine(self.id);
-        let view = engine.and_then(|e| e.execution().view(&runtime_name(actor)));
+        let view = engine.and_then(|e| e.execution().view(&self.cluster.runtime(actor)));
         view.is_some_and(|view| view.in_its_hook())
     }
     /// What this node says of each actor it has a place for and each start of this life, as a status reads it
@@ -1385,7 +1378,7 @@ impl NodeView<'_> {
         let placed = self.actors().into_iter().map(|actor| {
             let next_due_ms = self.earliest_timer_ms(&actor);
             self.placed(&actor, next_due_ms).unwrap_or_else(|| Placed {
-                actor: runtime_name(&actor),
+                actor: self.cluster.runtime(&actor),
                 holding: Holding::NotHeld,
                 epoch: None,
                 next_due_ms,
