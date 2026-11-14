@@ -11,7 +11,7 @@ delivered, a follow-on ending in another outcome, or nothing. Every record type 
 runs may be of any length with any record ids, so there is no bound on the number of records.
 
 A move is refused here for its status, for its guard, or because evaluating it stops on a count of
-milliseconds below zero. `Translation.lean` lists what else can refuse one in the real kernel, and what that
+milliseconds below zero. `Translation.lean` lists what else can refuse one in the Rust kernel, and what that
 means for a liveness rule.
 -/
 

@@ -2,7 +2,7 @@ import Translation.Billing
 import Translation.Concrete
 
 /-!
-# None of this is empty: real runs
+# None of this is empty: concrete runs
 
 If no move ever committed, or no run ever met the liveness assumption, every rule would hold of nothing
 and the main theorem would say nothing. These theorems rule that out, and they do not depend on the
@@ -611,7 +611,7 @@ theorem a_liveness_rule_can_be_false :
   · rw [one_call_makes_one_record "Job" rfl isZero] at stored
     simp at stored
 
-/-! ## A timer's give-up on a real run -/
+/-! ## A timer's give-up on a concrete run -/
 
 def invoiceStillOpen : Expr OneRecord .bool := .equal (.read .record statusField) (.literal "Open")
 

@@ -85,7 +85,7 @@ fn load_of(s: &State) -> Load {
     })
 }
 
-/// A reply that goes through the gate there and then: a repeat's first receipt, or a read.
+/// A reply that passes the recheck there and then: a repeat's first receipt, or a read.
 fn reply_through_the_gate(n: Node, s: &State, names: &mut Names) -> Vec<ProtocolStep> {
     let x = &s.nodes[n as usize];
     let hold = names.hold(n, x.epoch);

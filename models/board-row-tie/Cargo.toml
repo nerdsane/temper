@@ -2,7 +2,7 @@
 name = "board-row-tie"
 version = "0.1.0"
 edition = "2024"
-description = "Walks the board model's node and holds the real pointers turn, with the control actor beside it, to it, both ways"
+description = "Walks the board model's node and holds the production pointers turn, with the control actor beside it, to it, both ways"
 
 [dependencies]
 small = { path = "../kernel/stateright/small" }
