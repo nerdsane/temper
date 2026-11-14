@@ -8,7 +8,7 @@ use temper_ir::kinds::door::{
     Destination, Door, DoorMark, Endpoint, KeyHandle, PLATFORM_HOOKS, PLATFORM_TYPES, RESERVED_ROUTE_PREFIXES, Reach,
     Route,
 };
-use temper_ir::kinds::expr::{BinaryOp, Expr, MatchArm, UnaryOp};
+use temper_ir::kinds::expr::{Expr, MatchArm};
 use temper_ir::kinds::message::AppMessage;
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{Decision, Grantable, ReadFields, Statement, What, Who};
@@ -23,7 +23,8 @@ use temper_ir::limits::{DepthLeft, Milliseconds, RECURSION};
 use temper_ir::schema::{InputSchema, InputSource, ServerSource};
 use temper_ir::sorted::SortedMap;
 use temper_ir::values::{ERASED_VALUE, Name, Type};
-use temper_step::interpret::reads_and_writes::follow_on_exprs;
+use temper_step::interpret::reads_and_writes::is_own_child_id;
+use temper_step::interpret::reads_and_writes::{follow_on_exprs, is_lookup, is_parent_of, is_the_parent_id};
 use temper_step::interpret::{connective_parts, on_record};
 
 use crate::obligation::{aggregate_form, counts_records};
@@ -90,6 +91,8 @@ pub enum Problem {
     FollowOnLeavesKeyOut(Name),
     ServerFieldFromCaller(Name),
     FieldLeftUnset(Name),
+    /// A spawn of a type with no parent, or under an id that is not `child_id(v.id, part)` of the record whose child type
+    /// it is (S-COMMIT-04).
     SpawnsNonChild(Name),
     OutlineOutsideLiveness,
     NoDeadline,
@@ -345,8 +348,8 @@ fn walk<'e>(expr: &'e Expr, site: &Site<'_>, scope: &mut Vec<&'e Name>, depth: D
     };
     match expr {
         // A child's parent's id only as the key of a lookup of its parent's table, which is in its group (decision 204 (c)).
-        Expr::Binary(BinaryOp::Get, table, key) if is_the_parent_id(key) && site.parent_table(table) => return Ok(()),
-        Expr::Unary(UnaryOp::ParentOf, _) => return site.refuse(Problem::ParentIdOutsideALookup),
+        Expr::Binary(op, of, key) if is_lookup(*op) && is_the_parent_id(key) && site.parent_table(of) => return Ok(()),
+        Expr::Unary(op, _) if is_parent_of(*op) => return site.refuse(Problem::ParentIdOutsideALookup),
         Expr::Bound(name) => {
             if !scope.contains(&name) {
                 return site.refuse(Problem::Unbound(name.clone()));
@@ -1104,8 +1107,8 @@ fn check_effects(app: &App, action: &Action, record: &Record, site: &Site<'_>) -
                 id,
                 fields,
             } => {
-                check_spawn(app, action, spawned, fields)?;
                 site.check(id)?;
+                check_spawn(app, action, spawned, id, fields)?;
                 for value in fields.values() {
                     site.check(value)?;
                 }
@@ -1148,6 +1151,7 @@ fn check_spawn(
     app: &App,
     action: &Action,
     spawned: &Name,
+    id: &Expr,
     fields: &SortedMap<Name, Expr>,
 ) -> Result<(), LoaderRefusal> {
     let kind = Kind::Action;
@@ -1165,6 +1169,15 @@ fn check_spawn(
         kind,
         &action.name,
         Problem::OutsideItsActor(spawned.clone()),
+    )?;
+    // A child's id is its parent's and a part (S-COMMIT-04), so a record spawns only its own type's children, under its
+    // own id: `child_id(v.id, part)`, which names it as their parent and their actor as its.
+    let own = is_own_child_id(id);
+    refuse_if(
+        !own || record.parent.as_ref() != Some(&action.record),
+        kind,
+        &action.name,
+        Problem::SpawnsNonChild(spawned.clone()),
     )?;
     for (name, value) in fields {
         let Some(field) = record.field(name) else {
@@ -1368,12 +1381,6 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
 
 const fn is_the_own_id(expr: &Expr) -> bool {
     matches!(expr, Expr::OwnId)
-}
-
-/// The id of the move's own record's parent, which only the kernel reads: the key of a lookup of the parent's table, or
-/// an intent's target, in a move of a child type (S-IR-04, decision 204 (c)).
-fn is_the_parent_id(expr: &Expr) -> bool {
-    matches!(expr, Expr::Unary(UnaryOp::ParentOf, of) if matches!(of.as_ref(), Expr::OwnId))
 }
 
 fn check_module_input<'s>(site: &Site<'s>, own: &Site<'s>, input: &Expr) -> Result<(), LoaderRefusal> {

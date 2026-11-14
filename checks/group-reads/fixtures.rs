@@ -748,6 +748,56 @@ fn halls(broken: &mut Vec<String>) -> Result<(), Stopped> {
     Ok(())
 }
 
+/// A spawn's id names the spawning record as its parent, as `child_id(v.id, part)` builds it (S-COMMIT-04: a child of a
+/// group has an id that includes its parent's): a hall that spawns a room under another hall's id, or under its own
+/// room's, is refused by the one loader, or else the machine stores that room in the hall's actor under an id that
+/// names another record as its parent.
+fn spawns_under_its_own_id(broken: &mut Vec<String>) -> Result<(), Stopped> {
+    let room = "put(child_id(v.id, i.part), { status: room_record::Open })";
+    let hall_input = "  type PartIn = { part: str }\n\n  pure val record: RecordDecl = { name: \"Hall\"";
+    let foreign = HALL
+        .replacen(hall_input, &hall_input.replace("{ part: str }", "{ part: str, under: HallId }"), 1)
+        .replacen(room, &room.replace("child_id(v.id,", "child_id(i.under,"), 1);
+    let nested = HALL.replacen(room, &room.replace("child_id(v.id,", "child_id(child_id(v.id, i.part),"), 1);
+    let under = Value::Id {
+        record: name("Hall")?,
+        id: OpaqueId::new("h2".to_string()),
+    };
+    for (said, text, input) in [
+        ("under another hall's id", foreign, Some(under)),
+        ("under its own room's id", nested, None),
+    ] {
+        if !text.contains("child_id(i.under,") && !text.contains("child_id(child_id(") {
+            broken.push(format!("a spawn {said}: the fixture's text no longer holds what this changes"));
+            continue;
+        }
+        let app = match loaded(&text) {
+            Err(why) if why.contains("SpawnsNonChild") => continue,
+            Err(why) => {
+                broken.push(format!("a hall's spawn of a room {said} was refused as {why}, not SpawnsNonChild"));
+                continue;
+            }
+            Ok(app) => app,
+        };
+        let mut hall = Group::of(&app);
+        applied("the hall's build", &hall.ask("Hall", "build", "h1", Vec::new())?, "build", broken);
+        let mut given = vec![("part".to_string(), Value::Text("x".to_string().into()))];
+        given.extend(input.map(|under| ("under".to_string(), under)));
+        let ran = hall.ask("Hall", "add_room", "h1", given)?;
+        let stored: Vec<&str> = ran
+            .commits
+            .iter()
+            .flat_map(|commit| &commit.written)
+            .filter(|written| written.record.as_str() == "Room")
+            .map(|written| written.id.as_str())
+            .collect();
+        broken.push(format!(
+            "a hall's spawn of a room {said} was admitted, and the machine stored Room {stored:?} in h1's actor"
+        ));
+    }
+    Ok(())
+}
+
 fn check(broken: &mut Vec<String>) -> Result<(), Stopped> {
     let app = match loaded(SPACE) {
         Ok(app) => app,
@@ -765,7 +815,8 @@ fn check(broken: &mut Vec<String>) -> Result<(), Stopped> {
     served_with_a_sibling_intent(broken)?;
     pegs(broken)?;
     shelves(broken)?;
-    halls(broken)
+    halls(broken)?;
+    spawns_under_its_own_id(broken)
 }
 
 fn main() -> ExitCode {

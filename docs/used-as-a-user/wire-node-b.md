@@ -2,7 +2,7 @@
 
 Recorded on 9 November 2026, at the commits named below. "Today" and "now" here mean then, and main has moved since: see `README.md` in this folder.
 
-One agent, using Temper as a person and an agent would, by `tools/first-run/orders.sh` and the steps of `docs/FIRST-RUN.md`. Everything below is real HTTP from `curl`, a separate process, to a real `temper-serve` on the real temperd runtime, with a real SeaweedFS bucket in docker (`chrislusf/seaweedfs@sha256:ccad23e1...`, the digest `checks/44-serve-runs` pins), real disk and the real `temper-admission` with its pinned tools. It ran on `workspace-temper-v2-4`, on 9 November 2026 at about 20:05 UTC, at commit `2b2acc31`, and again at `36c46ea4`, the tree pushed with this file. Keys were made for the run, in files, and none was printed. The app is invented: `docs/first-run/orders.qnt`, an order whose `total` keeps a text form and a customer whose email is a unique key, with a statement that forbids an agent `pay`. Its marked part was written at run time by the real generator (`checks/authoring-pilot/fill.rs`), as an author's tool does before proposing it.
+One agent, using Temper as a person and an agent would, by `tools/first-run/orders.sh` and the steps of `docs/FIRST-RUN.md`. Everything below is HTTP over TCP from `curl`, a separate process, to a running `temper-serve` on the pinned temperd runtime, with a SeaweedFS bucket in docker (`chrislusf/seaweedfs@sha256:ccad23e1...`, the digest `checks/44-serve-runs` pins), the host's disk and the built `temper-admission` with its pinned tools. It ran on `workspace-temper-v2-4`, on 9 November 2026 at about 20:05 UTC, at commit `2b2acc31`, and again at `36c46ea4`, the tree pushed with this file. Keys were made for the run, in files, and none was printed. The app is invented: `docs/first-run/orders.qnt`, an order whose `total` keeps a text form and a customer whose email is a unique key, with a statement that forbids an agent `pay`. Its marked part was written at run time by the pilot's generator (`checks/authoring-pilot/fill.rs`), as an author's tool does before proposing it.
 
 ## The rows, and the three steps of each
 
@@ -128,6 +128,6 @@ What the node said of the claims, from its own log: the first sign-up's actor sa
 
 ## What did not run
 
-- The whole gate, `plant all`, and every check under `checks/`: one gate runs on main. `81-lines-and-packages` stays with Sesh.
-- At `36c46ea4`, the three scenarios here on seeds 0 to 2 twice, and 11 others of the routes, claims and history on seed 0 and the seeds their `RED.md` names, all passed. On `2b2acc31`, 29 scenarios of the read routes, the API, history, the read door and real apps' inputs ran on seed 0 and the seeds their `RED.md` names, and all passed but `an_app_is_described_from_what_it_serves`, which fails on main's vault route and not on anything here: finding 103.
+- The full `temper-v2 check`, `plant all`, and every check under `checks/`: the checks run them on main. `81-lines-and-packages` stays with Sesh.
+- At `36c46ea4`, the three scenarios here on seeds 0 to 2 twice, and 11 others of the routes, claims and history on seed 0 and the seeds their `RED.md` names, all passed. On `2b2acc31`, 29 scenarios of the read routes, the API, history, the read door and the `real-app-inputs` unit ran on seed 0 and the seeds their `RED.md` names, and all passed but `an_app_is_described_from_what_it_serves`, which fails on main's vault route and not on anything here: finding 103.
 - Nothing in the user run ran under a fault. One node, one healthy machine, three `kill -9`s.
