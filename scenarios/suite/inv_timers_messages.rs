@@ -6,14 +6,8 @@
 //! in its commit and never derived again"), on plantwriter-7b's plants/S-COMMIT-03/a-messages-key-is-worked-out-again.patch,
 //! which it catches on the follow-ons storm (scenarios/suite/RED.md); S-WORK-05 is routed `proven` and S-WORK-02 too, so
 //! a suite covers line, which is `dst`'s, names neither, and the plants that show `each_arming_ends_once` failing are kept
-//! in the records (run/logs/storms/plants-7b/).
-//!
-//! check = "follow_ons_hold_through_a_storm"
-//! invariant = "messages_in_their_senders_order"
-//! covers = ["S-COMMIT-03"] owner = "storm-follow-ons"
-//! route = "dst"
-//! Of the storm's apps, the waits arm a timer, the status timer that lapses a wait
-//! left waiting for 30 s (apps/waits.qnt), and the relay's runners send one message each.
+//! in the records (run/logs/storms/plants-7b/). Of the storm's apps, the waits arm a timer, the status timer that lapses
+//! a wait left waiting for 30 s (apps/waits.qnt), and the relay's runners send one message each.
 //! A plant that has a receiver decide a copy again, its key's entry unread (crates/temper-kernel/src/commit/delivery.rs,
 //! `receive`), was caught by "decided twice" at seeds 0 and 15 of seeds 0 to 19 of the storm and at 17 of seeds 20 to
 //! 199, in runs never landed with the simulator's own checks set aside; read only of the actors a client asked of, as
@@ -22,6 +16,11 @@
 //! it in its lane (crates/temper-step/src/explore.rs, `may_go_next`), at seed 2 of seeds 0 to 9 on the
 //! messages-between-actors folder's world and workload, the same way. Whether the arming an end names was still live,
 //! not cancelled or replaced since, is not read here.
+//!
+//! check = "follow_ons_hold_through_a_storm"
+//! invariant = "messages_in_their_senders_order"
+//! covers = ["S-COMMIT-03"] owner = "storm-follow-ons"
+//! route = "dst"
 //!
 //! Each node's log of each actor it holds is read, as that node serves it (`Observed::held`), so a receiver no client
 //! asked of is judged too, and a row that does not decode breaks the run. A log a look can't read, whatever failed, is
