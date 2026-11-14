@@ -100,7 +100,10 @@ pub enum Problem {
     RoutePathNotPlain,
     TwoRoutesOnOnePath(Name),
     WrongKindOfDoor(Name),
-    PersonalValueByAnUndeclaredDoor { action: Name, field: Name },
+    PersonalValueByAnUndeclaredDoor {
+        action: Name,
+        field: Name,
+    },
     StreamedInCallingContract(Name),
     SpecWritesKernelValue,
     ActionOfAnotherRecord(Name),
