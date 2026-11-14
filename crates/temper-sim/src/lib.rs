@@ -563,9 +563,10 @@ impl Default for Options {
             nodes: vec![1, 2, 3],
             steps: 1_500,
             // `DiskCorrupted` is left out of these defaults, and so out of a storm that does not turn it on. The
-            // vendored storage now finds a changed byte on a node's disk and restores the actor from the bucket
-            // (DST-FINDINGS 6); in a storm that leaves this kind out, C-09's simulator, which "injects every fault at
-            // that boundary", torn writes and other disk faults among them, is not met for it.
+            // vendored storage now fails an actor whose reads, capturer or scrub meet a changed byte on a node's
+            // disk, and its next claim restores it from the bucket (DST-FINDINGS 6); in a storm that leaves this kind
+            // out, C-09's simulator, which "injects every fault at that boundary", torn writes and other disk faults
+            // among them, is not met for it.
             faults: FaultKind::ALL
                 .into_iter()
                 .filter(|kind| *kind != FaultKind::DiskCorrupted)
