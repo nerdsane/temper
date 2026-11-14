@@ -1634,6 +1634,31 @@ This record starts from what was written down by 9 November, so some details are
 
 # Not sorted
 
+## 227. A tell's second attempt to `brief` began 12,106 ms after its asking commit, past the 10,000 ms its target keeps keys
+
+- **Scenario:** `a_storm_holds_every_invariant` seed 4, at fd400c4c6 (`work/dstp-B-setup-first`, decision 207: the storm installs its apps before any fault), trace 8ca599a00dccc715, transition 16599, on ws-8.
+- **Found at:** fd400c4c6, the first run of storm seeds 0-63 with the setup before the faults.
+- **What the judge saw:** `effects_run_after_the_commit` (S-WORK-07) broke: "the outside world heard attempt 2 of td48f3ce7a954f0458dbd04ed6106a417-a3d92be969ed8b3ed50740072bc68abda-Tell-t102's effect 0db2d0484df9a3d44e8b66da119864585b6ae496c66975fd6ec9b9bad32f9409 to brief, begun no earlier than its 1000 ms deadline before: 12106 ms, on a clock with no skew, after the first look that saw its asking commit as the bucket holds it: past the 10000 ms its target keeps keys (or the dedup window)".
+- **Where:** not traced yet (the lead has a tracer on it).
+- **Fixed:** open.
+
+## 228. A wait's open was told Failed { code: Store }, and the bucket holds its move applied at position 0
+
+- **Scenario:** `a_storm_holds_every_invariant` seed 38, at fd400c4c6 (as 227), trace 0dd1da7f1fa116a6, transition 13734, on ws-8.
+- **Found at:** fd400c4c6, the same run as 227.
+- **What the judge saw:** the audit after the storm (S-LOG-02, S-COMMIT-02), its rule B: "teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-r6: the client heard storm-102 refused or failed, and the bucket holds its move applied at 0: Failed { code: Store, reflects: Reflects { actor: \"teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-r6\", position: None } }". No later ask under storm-102 was told `Applied` at that position, which is the one commit the audit does not hold against a refused or failed write.
+- **Where:** not traced yet (the lead has a tracer on it).
+- **Fixed:** open.
+
+## 229. Not sure: an app's held status read came back short while the app was asleep, with no faults on
+
+- **Scenario:** the storm's setup before its faults (decision 207), storm seed 9 at fd400c4c6, traced on a scratch print of each install answer that did not go through (43577f318, never to land), trace e08357744cc26f59, on ws-2.
+- **What the trace shows:** the setup asked 100 requests of the install path and 98 went through; the two asked again were reads of a deploy's adoption, `Adopted(0, 1, 3)` (the relay) at transition 4065 and `Adopted(0, 3, 3)` (the waits) at transition 4179. Each was answered `{"version":"…","app":"…","tenant":"…","readable_name":"relay","state":"asleep","failed_actors":[],"bundle":null,"adopted_through":null,"next_due_ms":null,"nodes":[]}` (the waits' the same, `"readable_name":"waits"`), and the next read of each said the app was adopted. No fault was on: the run's faults were held until its setup ended. The other 63 seeds of 0-63 asked each request once.
+- **The open question:** should a held status read (`?after=`) of an asleep app hold until the app is adopted, or answer at once, as it did here?
+- **What SPEC says (read from SPEC, S-CLUSTER-07, not from the log):** the platform "can read through the kernel's API … one typed status per app, giving … its state, read from the index and each node's loaded list (asleep while none of its actors is loaded, starting, serving while some of its actors are loaded and its control actor is not, ready once its control actor is (S-CLUSTER-03) …) …, the bundle hash it serves, … and can wait on a change of that status instead of polling (S-WORK-04)". It says an asleep app's state is `asleep`, and that a wait ends on a change of that status. It does not say whether an asleep app's status names the bundle it serves, or whether the read should hold until a node adopts it.
+- **Where it would sit:** Part 1 if production should hold the read, or name the bundle an asleep app serves; Part 2 if the setup's second ask is the right reading. The storm's setup asks each request at most twice (`SETUP_ASKS_EACH`), and cites this entry for why.
+- **Fixed:** open.
+
 ## 42. The simulator's node under the seam served before its first snapshot
 
 - **Scenario:** `ready_means_recovered` seed 0, and every scenario of `scenarios/kernel/start-path`, each by a line saying `is reported ready on node <n> under epoch <e> with no first snapshot stored`.
