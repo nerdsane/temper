@@ -8,7 +8,7 @@ use temper_ir::kinds::door::{
     Destination, Door, DoorMark, Endpoint, KeyHandle, PLATFORM_HOOKS, PLATFORM_TYPES, RESERVED_ROUTE_PREFIXES, Reach,
     Route,
 };
-use temper_ir::kinds::expr::{BinaryOp, Expr, MatchArm, UnaryOp};
+use temper_ir::kinds::expr::{Expr, MatchArm};
 use temper_ir::kinds::message::AppMessage;
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{Decision, Grantable, ReadFields, Statement, What, Who};
@@ -23,7 +23,7 @@ use temper_ir::limits::{DepthLeft, Milliseconds, RECURSION};
 use temper_ir::schema::{InputSchema, InputSource, ServerSource};
 use temper_ir::sorted::SortedMap;
 use temper_ir::values::{ERASED_VALUE, Name, Type};
-use temper_step::interpret::reads_and_writes::follow_on_exprs;
+use temper_step::interpret::reads_and_writes::{follow_on_exprs, is_lookup, is_parent_of, is_the_parent_id};
 use temper_step::interpret::{connective_parts, on_record};
 
 use crate::obligation::{aggregate_form, counts_records};
@@ -348,8 +348,8 @@ fn walk<'e>(expr: &'e Expr, site: &Site<'_>, scope: &mut Vec<&'e Name>, depth: D
     };
     match expr {
         // A child's parent's id only as the key of a lookup of its parent's table, which is in its group (decision 204 (c)).
-        Expr::Binary(BinaryOp::Get, table, key) if is_the_parent_id(key) && site.parent_table(table) => return Ok(()),
-        Expr::Unary(UnaryOp::ParentOf, _) => return site.refuse(Problem::ParentIdOutsideALookup),
+        Expr::Binary(op, of, key) if is_lookup(*op) && is_the_parent_id(key) && site.parent_table(of) => return Ok(()),
+        Expr::Unary(op, _) if is_parent_of(*op) => return site.refuse(Problem::ParentIdOutsideALookup),
         Expr::Bound(name) => {
             if !scope.contains(&name) {
                 return site.refuse(Problem::Unbound(name.clone()));
@@ -1380,12 +1380,6 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
 
 const fn is_the_own_id(expr: &Expr) -> bool {
     matches!(expr, Expr::OwnId)
-}
-
-/// The id of the move's own record's parent, which only the kernel reads: the key of a lookup of the parent's table, or
-/// an intent's target, in a move of a child type (S-IR-04, decision 204 (c)).
-fn is_the_parent_id(expr: &Expr) -> bool {
-    matches!(expr, Expr::Unary(UnaryOp::ParentOf, of) if matches!(of.as_ref(), Expr::OwnId))
 }
 
 fn check_module_input<'s>(site: &Site<'s>, own: &Site<'s>, input: &Expr) -> Result<(), LoaderRefusal> {
