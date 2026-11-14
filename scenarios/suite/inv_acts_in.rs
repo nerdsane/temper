@@ -32,7 +32,10 @@
 //!   since under faults an answer may be a 503 that tells its caller nothing;
 //! - that a binding claims its pair in the cluster's log before it commits, and commits only while it holds that claim:
 //!   (c) holds what the logs hold after, and two tenants binding one pair at once is not drawn yet;
-//! - that no module receives a caller's raw credential.
+//! - that no module receives a caller's raw credential;
+//! - a binding's two marks: that without "signs people in" a credential verified against it yields only an agent, and
+//!   that only with "manages apps" may an agent verified against it act for a person in the moves that make, change and
+//!   delete an app. It reads no binding's marks, and every storm binding signs people in.
 //!
 //! A platform log a look can't read, and every platform log of a node whose disk a fault changed where it lay, is read
 //! again at every later look, and one that never read again by the run's end breaks this. It reads the issuer and
