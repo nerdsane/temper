@@ -22,7 +22,7 @@ import Explorer
 #print axioms Explorer.search_up_to_renaming_finds_a_violation
 #print axioms Explorer.never_enabled_is_exact_up_to_renaming
 
--- What admission runs: the real run, replayed
+-- What admission runs: the actual run, replayed
 #print axioms Explorer.every_violation_explore_reports_is_a_real_run
 #print axioms Explorer.a_run_that_does_not_stand_is_a_defect
 #print axioms Explorer.undoRenamings_replays

@@ -7,7 +7,7 @@ A breadth-first search, one level at a time. It is written to be read and proved
 is a model: no Lean code runs at install, and SPEC C-12 has Verus prove that the Rust explorer does this
 search. That proof isn't here.
 
-This file is the levels. What admission runs with renaming on, and the real run it prints, is
+This file is the levels. What admission runs with renaming on, and the actual run it prints, is
 `explore` in `Explorer/RealRun.lean`.
 -/
 
@@ -18,7 +18,7 @@ variable {State Move Seen Action : Type}
 /-- Where the search remembers what it has seen. `Seen` is whatever the store keeps. Search never
 looks inside: `empty`, `insert`, `contains` and `bytes` are all it uses.
 
-`bytes` is what the budget counts as stored. B-04 budgets bytes per explored state, and what a real
+`bytes` is what the budget counts as stored. B-04 budgets bytes per explored state, and what an actual
 store counts depends on how it lays states out, so here it can be any function and no proof looks
 inside it. -/
 structure Store (State Seen : Type) where
@@ -110,9 +110,9 @@ structure Report (State Move : Type) where
   ending : Ending State Move
   /-- The deepest level the search finished. -/
   depthReached : Nat
-  /-- Every state in the levels it finished, once each, with the trail stored for it. That trail is a
-  real run of the system searched. For `explore` that is the canonical system, so it may not replay through
-  the real one: `Examples.stored_trail_does_not_replay`. -/
+  /-- Every state in the levels it finished, once each, with the trail stored for it. That trail is an
+  actual run of the system searched. For `explore` that is the canonical system, so it may not replay through
+  the actual one: `Examples.stored_trail_does_not_replay`. -/
   visited : List (Trail State Move)
 
 /-- How far a search may go. Work counts in B-04's units, explored states and bytes per explored
@@ -190,7 +190,7 @@ def enables [DecidableEq Action] (sys : System State Move) (actionOf : Move → 
 /-- The actions on `actions` that no stored state enables. S-VERIFY-04 prints "the actions never
 enabled", and the Rust's `never_enabled` is per action through `action_of`.
 
-`sys` is what the moves are read from, which for a search with shortcuts is the real system: the line
+`sys` is what the moves are read from, which for a search with shortcuts is the actual system: the line
 reads every move at each stored state, including any the search defers. -/
 def Report.neverEnabled [DecidableEq Action] (report : Report State Move) (sys : System State Move)
     (actionOf : Move → Action) (actions : List Action) : List Action :=
