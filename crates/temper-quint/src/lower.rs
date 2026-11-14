@@ -1286,7 +1286,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
                 return self.refuse_named(module, span, Reason::WrongArgumentCount, named);
             };
             if !self.moves_a_child || !matches!(self.lower(module, of, env, below.child())?, Held::OwnId) {
-                return self.refuse_named(module, span, Reason::OwnIdRead, named);
+                return self.refuse_named(module, span, Reason::ParentOfOutsideAChild, named);
             }
             let made = Ir::Unary(UnaryOp::ParentOf, Box::new(Ir::OwnId));
             return Ok(Some(Held::Value(self.node(module, span, made, Shape::Plain, &[])?)));

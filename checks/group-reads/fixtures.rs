@@ -528,11 +528,11 @@ fn refused_forms(broken: &mut Vec<String>) {
         "next: { ...v, self: { ...v.self, status: Paused } },\n    follow: [IntentOnChild({ child: parent_of(v.id), msg: DoPlace(Nothing) })],",
         1,
     );
-    let checks = "OwnIdOutsideAMakesId";
+    let checks = "ParentIdOutsideALookup";
     for (said, text, refusal) in [
         ("a guard that asks whether the parent's id is a key", compared, checks),
         ("an intent of a sibling's move on the parent's id", sibling, checks),
-        ("a root's move that names its parent", root, "OwnIdRead"),
+        ("a root's move that names its parent", root, "ParentOfOutsideAChild"),
     ] {
         if text == SPACE {
             broken.push(format!("{said}: the fixture's text no longer holds what this changes"));
@@ -632,10 +632,10 @@ fn refused_ir(app: &App, broken: &mut Vec<String>) -> Result<(), Stopped> {
     for (said, app) in cases {
         match check_app(&app, &ceilings) {
             Err(LoaderRefusal {
-                problem: Problem::OwnIdOutsideAMakesId,
+                problem: Problem::ParentIdOutsideALookup,
                 ..
             }) => {}
-            Err(other) => broken.push(format!("{said} was refused as {other:?}, not OwnIdOutsideAMakesId")),
+            Err(other) => broken.push(format!("{said} was refused as {other:?}, not ParentIdOutsideALookup")),
             Ok(()) => broken.push(format!("{said} was admitted")),
         }
     }

@@ -74,6 +74,9 @@ pub enum Problem {
     NoRecordHere,
     ContextOutsideAMove,
     OwnIdOutsideAMakesId,
+    /// A child's parent's id anywhere but the key of a lookup of its parent's table or an intent's target, in a move of
+    /// the child's type (decision 204 (c)).
+    ParentIdOutsideALookup,
     MakesItselfUnderItsOwnId(Name),
     MadeIdNotOwnOrMinted(Name),
     SenderOutsideAMessage,
@@ -341,7 +344,7 @@ fn walk<'e>(expr: &'e Expr, site: &Site<'_>, scope: &mut Vec<&'e Name>, depth: D
     match expr {
         // A child's parent's id only as the key of a lookup of its parent's table, which is in its group (decision 204 (c)).
         Expr::Binary(BinaryOp::Get, table, key) if is_the_parent_id(key) && site.parent_table(table) => return Ok(()),
-        Expr::Unary(UnaryOp::ParentOf, _) => return site.refuse(Problem::OwnIdOutsideAMakesId),
+        Expr::Unary(UnaryOp::ParentOf, _) => return site.refuse(Problem::ParentIdOutsideALookup),
         Expr::Bound(name) => {
             if !scope.contains(&name) {
                 return site.refuse(Problem::Unbound(name.clone()));
