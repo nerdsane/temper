@@ -261,15 +261,22 @@ pub struct Judge {
     pub asking: Vec<Heard>,
     /// The end heard of each of `asking` in the transition going on, by its id, with the moment it was heard, for the
     /// front to take once the transition is over (`settle`), as the one client hears an ask's end once the transition
-    /// that brought it is over: the last end a transition brings an ask is the one it heard.
+    /// that brought it is over.
     ends: Vec<(u64, Event, usize)>,
     /// How many sends and ends the client has had, each its own moment.
     moments: usize,
-    /// The node each ask in `asking` was sent from, by its id: an end comes back to the node its ask was sent from, as
-    /// a connection's answer comes back on it.
+    /// The node each ask in `asking` was sent from, by its id, on whose monotonic clock its end's coming is read
+    /// (`ends_heard_at`).
     sent_from: BTreeMap<u64, u64>,
     /// When on its asking node's monotonic clock each end in `ends` came, by the ask's id, for the front.
     ends_heard_at: BTreeMap<u64, u64>,
+    /// Which of `asking` each call the front sent went as, by the call's id (`sent_as`): an end is its call's.
+    calls: BTreeMap<u64, u64>,
+    /// The ask being sent now, until its call's id comes back.
+    sending_now: Option<u64>,
+    /// Each end heard while an ask was being sent, of a call whose id had not come back, by that id, with the moment it
+    /// was heard and when on the asking node's clock: it is that ask's if the ask went as that call.
+    heard_while_sending: Vec<(u64, Event, usize, Option<u64>)>,
     /// Each actor a caller has asked of.
     pub actors: Vec<String>,
     /// Each app the storm loaded, by the hash of the bundle it is served under.
@@ -311,7 +318,34 @@ impl Judge {
     pub fn sending(&mut self, mut heard: Heard, from: u64) {
         heard.sent_at = self.a_moment();
         self.sent_from.insert(heard.id, from);
+        self.sending_now = Some(heard.id);
         self.asking.push(heard);
+    }
+
+    /// The ask being sent went as this call: the end of that call is its end, whenever it comes, and one heard while it
+    /// was being sent is its end now.
+    pub fn sent_as(&mut self, call: u64) {
+        let heard = std::mem::take(&mut self.heard_while_sending);
+        let Some(id) = self.sending_now.take() else {
+            return;
+        };
+        self.calls.insert(call, id);
+        for (one, event, at, mono_ms) in heard {
+            if one == call {
+                self.ended(id, event, at, mono_ms);
+            }
+        }
+    }
+
+    /// This is the end heard of this ask's call, at this moment, and when on its asking node's clock, if it was up. It
+    /// goes among the ends of this transition by its moment, so the heard log keeps the order the ends were heard in,
+    /// one held while its ask was being sent among them.
+    fn ended(&mut self, id: u64, event: Event, at: usize, mono_ms: Option<u64>) {
+        let place = self.ends.partition_point(|(_, _, heard_at)| *heard_at < at);
+        self.ends.insert(place, (id, event, at));
+        if let Some(mono_ms) = mono_ms {
+            self.ends_heard_at.insert(id, mono_ms);
+        }
     }
 
     /// Whether this ask is still going on, its end not heard.
@@ -330,6 +364,7 @@ impl Judge {
             };
             let mut heard = self.asking.remove(place);
             self.sent_from.remove(&id);
+            self.calls.retain(|_, ask| *ask != id);
             book.ended(id, front::ask_ended(Some(&event)));
             if let Some(mono_ms) = self.ends_heard_at.remove(&id) {
                 book.heard_at(id, mono_ms);
@@ -349,6 +384,7 @@ impl Judge {
         };
         let mut heard = self.asking.remove(place);
         self.sent_from.remove(&id);
+        self.calls.retain(|_, ask| *ask != id);
         heard.ended_at = Some(self.a_moment());
         self.by_a_shell.push(self.heard.len());
         self.heard.push(heard);
@@ -356,11 +392,12 @@ impl Judge {
 }
 
 impl Scenario for Judge {
-    /// An end of an ask the client is making, by its actor and what it was asked, as the one client hears one
-    /// (`client::ask_to`), at the node it came back to: of those still waiting, the earliest sent from that node, or
-    /// else the earliest sent, since a node lost meanwhile sends from another; or, where every one has an end this
-    /// transition, the last of them, whose end this replaces. Several shells can ask one actor the same bytes at once
-    /// (a control actor's grants, say), each from its own node, and each hears its own node's answer.
+    /// An end of an ask the client is making, by the call it went as (`sent_as`), as a client hears its own call's end on
+    /// its own connection: several shells can ask one actor the same bytes at once (a control actor's grants, say), from
+    /// one node or several, and each hears its own call's end. An end heard while its ask is being sent, before the
+    /// call's id has come back, is that ask's once the id says so, in its place among the ends by when it was heard.
+    /// The end of a call no ask in `asking` went as is no one's: a late end of an ask whose time ran out, or the end of
+    /// an ask a node's outside work made, whose asker is a caller too (`Sim`'s outside turns).
     fn heard(&mut self, event: &Event, world: &World<'_>) -> Result<(), String> {
         if let Some(moved) = front::moved_by(event) {
             self.moves.push(moved);
@@ -371,23 +408,17 @@ impl Scenario for Judge {
         if let Some(watch) = self.watch.as_mut() {
             watch.heard(event, world.transition());
         }
-        let (Event::Answered { node, actor, body, .. } | Event::NotAnswered { node, actor, body, .. }) = event else {
+        let (Event::Answered { call, .. } | Event::NotAnswered { call, .. }) = event else {
             return Ok(());
         };
-        let alike = |heard: &&Heard| heard.actor == *actor && heard.body == *body;
-        let ended = |id: u64| self.ends.iter().any(|(one, ..)| *one == id);
-        let from = |id: u64| self.sent_from.get(&id) == Some(node);
-        let waiting = || self.asking.iter().filter(alike).filter(|heard| !ended(heard.id));
-        let id = match waiting().find(|heard| from(heard.id)).or_else(|| waiting().next()) {
-            Some(heard) => heard.id,
-            None => match self.asking.iter().rfind(alike) {
-                Some(heard) => heard.id,
-                None => return Ok(()),
-            },
+        let known = self.calls.get(call).copied();
+        let Some(id) = known.or(self.sending_now) else {
+            return Ok(());
         };
-        self.ends.retain(|(one, ..)| *one != id);
+        if !self.asking.iter().any(|heard| heard.id == id) {
+            return Ok(());
+        }
         let at = self.a_moment();
-        self.ends.push((id, event.clone(), at));
         // When on the asking node's monotonic clock this end came, as serve's shell stamps the answer it hears: a held
         // send or a wait for the next poll moves the run on, and the window counts from here (finding 202, decision 200).
         let asking_node = self.sent_from.get(&id).copied();
@@ -396,8 +427,9 @@ impl Scenario for Judge {
             .iter()
             .find(|view| Some(view.id()) == asking_node)
             .and_then(NodeView::mono_ms);
-        if let Some(mono_ms) = mono_ms {
-            self.ends_heard_at.insert(id, mono_ms);
+        match known {
+            Some(_) => self.ended(id, event.clone(), at, mono_ms),
+            None => self.heard_while_sending.push((*call, event.clone(), at, mono_ms)),
         }
         Ok(())
     }
@@ -804,6 +836,9 @@ impl Run {
             moments: 0,
             sent_from: BTreeMap::new(),
             ends_heard_at: BTreeMap::new(),
+            calls: BTreeMap::new(),
+            sending_now: None,
+            heard_while_sending: vec![],
             actors: vec![],
             apps: [&counter, &relay, &pager, &waits, &keyed, &teller]
                 .into_iter()

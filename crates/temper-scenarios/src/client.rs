@@ -198,25 +198,16 @@ impl<A> Tries<A> {
 }
 
 /// One try of exactly this node, sent now, and nothing waited for: what comes of it comes under what runs next, as a
-/// script that means to see it says.
+/// script that means to see it says. Says the try's call id, which its end carries (`Event::Answered`'s `call`): two
+/// shells asking one actor the same bytes are told apart by it, not by what they asked.
 pub fn send_now<M: MakesMachine>(
     sim: &mut Sim<M>,
     checks: &mut impl Scenario,
     node: u64,
     ask: Ask<'_>,
-) -> Result<(), Failure> {
-    send(sim, checks, node, &ask)
-}
-
-/// One try, by the ask's way in.
-fn send<M: MakesMachine>(
-    sim: &mut Sim<M>,
-    checks: &mut impl Scenario,
-    node: u64,
-    ask: &Ask<'_>,
-) -> Result<(), Failure> {
+) -> Result<u64, Failure> {
     match ask.way {
-        Way::Door => sim.call(node, ask.actor, ask.body, checks).map(drop),
+        Way::Door => sim.call(node, ask.actor, ask.body, checks),
         Way::Shell => sim.send(node, ask.actor, ask.body, checks),
     }
 }
