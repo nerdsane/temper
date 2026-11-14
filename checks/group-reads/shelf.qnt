@@ -20,7 +20,7 @@ module book_record {
   pure val marks: List[Mark] = [ChildOf("Shelf")]
 
   pure def lend_guard(v: View, i: NoInput, c: Ctx): bool = require(
-    v.book_record_rows.keys().forall(other => other == v.id or v.book_record_rows.get(other).status == In),
+    v.book_record_rows.keys().forall(other => v.book_record_rows.get(other).status == In),
     "One book of a shelf is lent at a time."
   )
   pure def lend_apply(v: View, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...v.self, status: Lent }, follow: [] }
