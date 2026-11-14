@@ -119,6 +119,25 @@ impl<'p, 'a> Lowering<'p, 'a> {
         deeper.map_err(|reached| self.limit_at(module, span, reached))
     }
 
+    /// This function once for each item its body lists as written, with that item as its body, as this lowering reads
+    /// a list: `[..]`, or a call of `List` that reaches the library's, so no binding around the function, none of its
+    /// parameters and no definition of the program names it. Nothing if its body is no such list.
+    pub fn each_listed(&self, function: &Closure<'a>) -> Option<Vec<Closure<'a>>> {
+        let items = crate::forms::list_items(function.body)?;
+        if let ExprKind::Call { operator, .. } = &function.body.kind
+            && (function.env.iter().any(|(bound, _)| *bound == operator.last().text)
+                || function.parameters.contains(&Some(operator.last().text))
+                || self.program.find_value(function.module, operator).is_some())
+        {
+            return None;
+        }
+        let each = |body| Closure {
+            body,
+            ..function.clone()
+        };
+        Some(items.iter().map(each).collect())
+    }
+
     pub fn wire(&self, module: usize, quint: &str, span: Span) -> Result<Name, Refusal> {
         if let Some(wire) = self.wires.get(&module).and_then(|wires| wires.get(quint)) {
             let mut read = self.wires_read.take();
