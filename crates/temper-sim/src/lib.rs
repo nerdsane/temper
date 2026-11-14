@@ -3087,7 +3087,7 @@ impl<M: MakesMachine> Sim<M> {
         Err(self.failure(format!("a listing was still out after {DRIVE_STEPS} steps")))
     }
 
-    /// The bucket's copy of this actor's files rots where it lies, so no restore of it can read them, and its owner
+    /// The bucket's copy of this actor's files rots where it sits, so no restore of it can read them, and its owner
     /// record stays. Says how many files did.
     /// This request reaches this node when a turn of it has decided to move a row and has not, as a production node's can.
     pub fn when_a_row_moves(&mut self, node: u64, actor: &str, body: &[u8]) {

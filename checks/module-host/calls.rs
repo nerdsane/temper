@@ -197,7 +197,7 @@ const ANSWERS_BAD_TEXT: &str = r#"(component
     (func (export "call") (param "input" s64) (result (option string))
         (canon lift (core func $i "call") (memory (core memory $i "memory")))))"#;
 
-/// Answers a list that lies past the end of its memory.
+/// Answers a list that runs past the end of its memory.
 const ANSWERS_A_LIST_OUT_OF_BOUNDS: &str = r#"(component
     (core module $m
         (memory (export "memory") 1)

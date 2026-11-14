@@ -17,7 +17,7 @@
 //! no app can declare the library's optional type under its own two variants, the one name the IR knows.
 //!
 //! `reads`: on the same walk, with what the machine does on bad bytes too, every row the machine reads or lists
-//! lies under what it also writes (S-EVOLVE-14). A location only ever read is a slot v1 left behind.
+//! sits under what it also writes (S-EVOLVE-14). A location only ever read is a slot v1 left behind.
 //!
 //! The script builds this file against v2's crates and runs it. Exit 1 is a broken rule and exit 2 means this
 //! could not run.

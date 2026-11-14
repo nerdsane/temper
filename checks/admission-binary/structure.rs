@@ -961,11 +961,11 @@ fn runs(root: &Path, debug: &Path, built: &Path) -> Result<Vec<String>> {
     }
 
     // Every tool another build, which needs no installed one.
-    let fake = new_dir(work.join("fake"))?;
+    let rebuilt = new_dir(work.join("rebuilt"))?;
     for name in ["cvc5", "z3", "verus", "rustc"] {
-        another_build(None, &fake.join(name))?;
+        another_build(None, &rebuilt.join(name))?;
     }
-    let run = admission(&program, &told_right, &fake, &[], &work)?;
+    let run = admission(&program, &told_right, &rebuilt, &[], &work)?;
     if !run.stopped_naming("cvc5") {
         broken.push(format!(
             "admission with another cvc5 on the search path did not stop and name it: {}",
