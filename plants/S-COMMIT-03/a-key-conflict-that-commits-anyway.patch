@@ -1,7 +1,7 @@
 check: commits_and_logs_hold_through_a_storm
 invariant: a_repeat_gets_its_first_receipt
 by: storm-reshape
-why: S-COMMIT-03: "the same key with a different action, params or principal is a typed conflict; duplicates are decided from the dedup index of the log of the actor the write reaches": here a write under a key that already names another write is answered the typed conflict, but its move commits anyway under that key, so the key commits twice in one log. Caught on 15 of the commits storm's 19 clean seeds of 0-63 (3, 4, 8, 11, 19, 26, 29, 40, 41, 42, 45, 53, 54, 56 and 57; run/logs/storms/plant7a-1.log in the records), by a key in two commits of one log.
+why: S-COMMIT-03: "duplicates are decided from the dedup index of the log of the actor the write reaches ... compaction keeps that index for the one 30-day window ... after which a repeat is treated as new and may apply again": inside that window a key commits once in its actor's log. Here a write answered as its key's typed conflict, as S-COMMIT-03 says, commits under that key anyway, so the key commits twice in one log (and a write told refused committed, which its copy under plants/S-COMMIT-02/ is filed for).
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
 index 04c92708b..3d8f62fa8 100644

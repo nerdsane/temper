@@ -85,13 +85,16 @@
 //! (the kernel's own, which a judge would have to compute again), a repeat refused where it should have its receipt, a
 //! repeat past If-Match or a pin, and a caller's key that equals a follow-on's.
 //!
-//! It names S-COMMIT-03 in `covers` on the commits storm, where plants/S-COMMIT-03/a-key-conflict-that-commits-anyway.patch
-//! (a write under another write's key answered the typed conflict whose move commits under that key anyway) broke it on
-//! 15 of the storm's 19 clean seeds of 0-63, by a key in two commits of one log: seeds 3, 4, 8, 11, 19, 26, 29, 40, 41,
-//! 42, 45, 53, 54, 56 and 57, at 513ddea68 and again at 313d856c0 (run/logs/storms/plant7a-1.log in the records).
+//! It names S-COMMIT-02 and S-COMMIT-03 in `covers` on the commits storm, each on a plant another hand wrote that breaks
+//! it there, by a key in two commits of one log (the seeds each is caught on are in run/logs/storms/plant7a-*.log in the
+//! records, rerun at the landing's tip): plants/S-COMMIT-02/a-key-conflict-that-commits-anyway.patch, a write answered
+//! as its key's typed conflict whose move commits under that key anyway (S-COMMIT-02: "a write is refused or failed only
+//! when nothing of its move was committed"), and plants/S-COMMIT-03/a-key-reused-with-other-params-is-a-new-write.patch,
+//! a key whose dedup entry names another write taken as no repeat, so a write under it with other params commits as a
+//! new one (S-COMMIT-03: "the same key with a different action, params or principal is a typed conflict").
 //! check = "commits_and_logs_hold_through_a_storm"
 //! invariant = "a_repeat_gets_its_first_receipt"
-//! covers = ["S-COMMIT-03"] owner = "suite-commit-log"
+//! covers = ["S-COMMIT-02", "S-COMMIT-03"] owner = "suite-commit-log"
 //! route = "dst"
 //!
 //! While the run goes on, each judges, after each transition, the node's log of each actor that a commit or a restore
@@ -573,7 +576,7 @@ impl Invariant for ARepeatGetsItsFirstReceipt {
         "a_repeat_gets_its_first_receipt"
     }
     fn covers(&self) -> &'static [SpecId] {
-        &["S-COMMIT-03"]
+        &["S-COMMIT-02", "S-COMMIT-03"]
     }
     fn saw(&self, new: &Seen<'_>, now: &Observed<'_>) -> Result<(), Broken> {
         self.look(Some(new), now)
