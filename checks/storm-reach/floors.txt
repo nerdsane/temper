@@ -25,11 +25,6 @@
 #   or names that kind above 0: what the invariant judged from the faults' beginning to the storm's end, so the setup's
 #   work before the faults and the quiet phase's after them reach none of it. Said once the storm's steps drain, by every
 #   storm that sets up before its faults, for each invariant that names what it judges.
-# - faulted:<invariant>, faulted:<invariant>:<kind>  the storm's note `note: seed <n> judged under faults: <invariant>
-#   judged <count> <kind>, ...` (scenarios/suite/storm.rs `Run::storm`, `Judge::judged_since`) names some kind above 0,
-#   or names that kind above 0: what the invariant judged from the faults' beginning to the storm's end, so the setup's
-#   work before the faults and the quiet phase's after them reach none of it. Said once the storm's steps drain, by every
-#   storm that sets up before its faults, for each invariant that names what it judges.
 # - reach:<count>  the storm's reach line (`note: seed <n> reach: ...`, storm.rs `Reach::summary`, said by a storm that
 #   asks again in its quiet phase once its steps drain) says the count above 0. Its counts, by their words: storm writes;
 #   reached their record; committed under faults; key again: the same request; key again: the same request on a
@@ -54,8 +49,8 @@ commits_and_logs_hold_through_a_storm reach:key again: other input on a committe
 commits_and_logs_hold_through_a_storm reach:key again: another action on a committed key 24 of 64 | decision 208: key again's another action on a committed key on a stated number of seeds; the calibration saw it on 24 of 38 seeds (961faf7f0), so 24 of 64 asks no more seeds than were seen
 commits_and_logs_hold_through_a_storm faulted:a_repeat_gets_its_first_receipt:key reuses by another write held to no receipt of their own 14 of 64 | decision 208: a home judge of this storm judges under its faults, from their beginning to the storm's end, neither the setup's work before them nor the quiet phase's after counting (the lead's ruling on 7b's delta review, 14 Nov) (seeds 0-31 at 06ad6a2fe reached it on 14, asked of 0-63, which reached it on 20: run/logs/storms/reach-faulted-commits-06ad6a2fe-0-31.txt in the records)
 commits_and_logs_hold_through_a_storm reach:new records made 61 of 64 | decision 208: new records made under faults (Kind::Make), first commits where a crash in a commit can land; the lead's ruling under decision 213 sets this floor from the measure, 61 of 64 seeds at a1db72c52 and at 1e2cdbb41
-# Each of the storm's home judges (the design's section 3) judges something on some seed. The two whose covers name a
-# SPEC ID say a judged: line; the other seven name none and are read from their notes.
+# Each of the storm's home judges (the design's section 3) judges something under its faults over its seed set, read
+# from the storm's note of what each judged from the faults' beginning to the storm's end (faulted:).
 commits_and_logs_hold_through_a_storm faulted:no_handler_panicked 32 of 64 | decision 208: a home judge of this storm judges under its faults, from their beginning to the storm's end, neither the setup's work before them nor the quiet phase's after counting (the lead's ruling on 7b's delta review, 14 Nov) (seeds 0-31 at 06ad6a2fe reached it on 32, asked of 0-63, which reached it on 64: run/logs/storms/reach-faulted-commits-06ad6a2fe-0-31.txt in the records)
 commits_and_logs_hold_through_a_storm faulted:a_log_has_no_gap 32 of 64 | decision 208: a home judge of this storm judges under its faults, from their beginning to the storm's end, neither the setup's work before them nor the quiet phase's after counting (the lead's ruling on 7b's delta review, 14 Nov) (seeds 0-31 at 06ad6a2fe reached it on 32, asked of 0-63, which reached it on 64: run/logs/storms/reach-faulted-commits-06ad6a2fe-0-31.txt in the records)
 commits_and_logs_hold_through_a_storm faulted:commit_time_moves_only_forward 31 of 64 | decision 208: a home judge of this storm judges under its faults, from their beginning to the storm's end, neither the setup's work before them nor the quiet phase's after counting (the lead's ruling on 7b's delta review, 14 Nov) (seeds 0-31 at 06ad6a2fe reached it on 31, asked of 0-63, which reached it on 63: run/logs/storms/reach-faulted-commits-06ad6a2fe-0-31.txt in the records)
