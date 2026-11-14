@@ -1,5 +1,5 @@
 check: 48-explorer-search
-line: FAILED: any_started_gets_done, 25 states of Task: 13598 bytes of heap per explored state, under B-04's 12700
+line: FAILED: no_field_passes_another_by_more_than_the_range, 816 states of Row:
 why: S-VERIFY-04: the search keeps each state as a map of strings, as v1's joint walk did, one string for where each byte is and one for its value, so a state costs what B-04 forbids.
 
 diff --git a/crates/temper-check/src/explorer/store.rs b/crates/temper-check/src/explorer/store.rs
