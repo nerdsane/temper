@@ -64,7 +64,12 @@ struct Desk {
     /// What this node's work has said to keep loaded or not, in order, by the name the runtime holds each actor under.
     kept: Vec<(String, bool)>,
     answers: BTreeMap<u64, Result<Vec<u8>, AskFailed>>,
-    now_ms: u64,
+    /// The run's clock, which a wait reads.
+    elapsed_ms: u64,
+    /// Its node's monotonic clock, as `temper_host::mono_ms` reads it on a node.
+    mono_ms: u64,
+    /// Its node's wall clock, skew and all, as that node's transactions read `now`.
+    wall_ms: u64,
     random: Schedule,
     /// Which module calls this node has run, since it was last asked.
     runs: Vec<ModuleRun>,
@@ -127,10 +132,18 @@ impl NodeSeam for Seam {
         }))
     }
 
+    fn mono_ms(&self) -> u64 {
+        self.desk().mono_ms
+    }
+
+    fn now_ms(&self) -> u64 {
+        self.desk().wall_ms
+    }
+
     fn after(&self, wait: Milliseconds) -> Waiting<'_> {
-        let until = self.desk().now_ms.saturating_add(wait.0);
+        let until = self.desk().elapsed_ms.saturating_add(wait.0);
         Box::pin(std::future::poll_fn(move |_| {
-            if self.desk().now_ms >= until {
+            if self.desk().elapsed_ms >= until {
                 std::task::Poll::Ready(())
             } else {
                 std::task::Poll::Pending
@@ -294,7 +307,9 @@ impl NodesWork {
                 asked: vec![],
                 kept: vec![],
                 answers: BTreeMap::new(),
-                now_ms: 0,
+                elapsed_ms: 0,
+                mono_ms: 0,
+                wall_ms: 0,
                 random: Schedule::stream(seed.wrapping_add(node), "effects"),
                 runs: vec![],
             }));
@@ -345,12 +360,15 @@ impl NodesWork {
         self.on_node(node, seed, reach).work.heard(actor, epoch);
     }
 
-    /// This node's turn, at this time. Comes back with what it asked.
-    pub(crate) fn turn(&mut self, node: u64, now_ms: u64) -> Vec<Ask> {
+    /// This node's turn, at this time and at these readings of its node's monotonic and wall clocks. Comes back with
+    /// what it asked.
+    pub(crate) fn turn(&mut self, node: u64, (elapsed_ms, mono_ms, wall_ms): (u64, u64, u64)) -> Vec<Ask> {
         let Some(on) = self.on.get_mut(&node) else {
             return vec![];
         };
-        on.desk().now_ms = now_ms;
+        on.desk().elapsed_ms = elapsed_ms;
+        on.desk().mono_ms = mono_ms;
+        on.desk().wall_ms = wall_ms;
         on.work.turn(&mut Context::from_waker(Waker::noop()));
         std::mem::take(&mut on.desk().asked)
     }
@@ -481,6 +499,9 @@ impl ProgramSeam for ProgramSeamHere {
     type Starting<'a> = Pin<Box<dyn Future<Output = Vec<StartReport>> + Send + 'a>>;
     fn now_ms(&self) -> u64 {
         self.desk().wall_ms
+    }
+    fn mono_ms(&self) -> u64 {
+        self.desk().mono_ms
     }
 
     fn cluster_log(&self) -> Result<RunningScope, InputError> {

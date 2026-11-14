@@ -126,8 +126,8 @@ const LIBRARY_FILE: &str = "crates/temper-quint/src/library.rs";
 /// Where the number `IR_VERSION` holds is written.
 const LIMITS_FILE: &str = "crates/temper-ir/src/limits.rs";
 /// The version the theorems below state the forms of, with a row of its own in `LIBRARY_BY_VERSION`.
-const STATED_VERSION: u64 = 15;
-const LIBRARY_BY_VERSION: [(u64, &str); 15] = [
+const STATED_VERSION: u64 = 17;
+const LIBRARY_BY_VERSION: [(u64, &str); 17] = [
     (1, "0e63731888669f6d151c2703478cc07c42baace3746a83b93b3941339db958bc"),
     (2, "361caee90841ae370c858c9a0980d54bbe1b7fbf12106ffdc439fb0edafba048"),
     (3, "fed582d84d1974e3be7a656f1030cc2e041b97bd51b1518498423998c491e064"),
@@ -143,6 +143,8 @@ const LIBRARY_BY_VERSION: [(u64, &str); 15] = [
     (13, "9d9fc4f96bee30b3a48b6c6859883f33eed92142c9f35d0bd86098cb8b67d803"),
     (14, "33235020bc2c6abaf278080cd429527a4e015d6de786ba1bd5da097cb03f453a"),
     (15, "7b0634598562eef47842331748e1b6ae2fd526a1f08d3ac1d639cd2ef0906b5d"),
+    (16, "ca8dd49368af5c5e429acea3d04c01aa9156086e758c6073b1d942994042200f"),
+    (17, "4c6b4157afa4522f5f4014131e2031117c8667b4aa66683ad5ab6ff3c9c37a42"),
 ];
 /// What a signature's line starts with.
 const SIGNATURES: [&str; 6] = ["fn ", "pub fn ", "pub(crate) fn ", "const fn ", "pub const fn ", ") -> "];
@@ -1701,11 +1703,11 @@ pub mod encoding_theorems {
 
     proof fn pins_of_UnaryOp()
         ensures
-            forall|one: UnaryOp| #[trigger] one.encoded() == match one { UnaryOp::Not => seq![0u8], UnaryOp::Negate => seq![1u8], UnaryOp::Size => seq![2u8], UnaryOp::Length => seq![3u8], UnaryOp::Head => seq![4u8], UnaryOp::Tail => seq![5u8], UnaryOp::Keys => seq![6u8], UnaryOp::PersonOf => seq![7u8] },
+            forall|one: UnaryOp| #[trigger] one.encoded() == match one { UnaryOp::Not => seq![0u8], UnaryOp::Negate => seq![1u8], UnaryOp::Size => seq![2u8], UnaryOp::Length => seq![3u8], UnaryOp::Head => seq![4u8], UnaryOp::Tail => seq![5u8], UnaryOp::Keys => seq![6u8], UnaryOp::PersonOf => seq![7u8], UnaryOp::ParentOf => seq![8u8] },
             forall|one: UnaryOp, levels: nat| #[trigger] one.is_value(levels),
             forall|one: UnaryOp, other: UnaryOp| #[trigger] one.same_as(&other) == (one == other),
     {
-        assert forall|one: UnaryOp| #[trigger] one.encoded() == match one { UnaryOp::Not => seq![0u8], UnaryOp::Negate => seq![1u8], UnaryOp::Size => seq![2u8], UnaryOp::Length => seq![3u8], UnaryOp::Head => seq![4u8], UnaryOp::Tail => seq![5u8], UnaryOp::Keys => seq![6u8], UnaryOp::PersonOf => seq![7u8] } by {
+        assert forall|one: UnaryOp| #[trigger] one.encoded() == match one { UnaryOp::Not => seq![0u8], UnaryOp::Negate => seq![1u8], UnaryOp::Size => seq![2u8], UnaryOp::Length => seq![3u8], UnaryOp::Head => seq![4u8], UnaryOp::Tail => seq![5u8], UnaryOp::Keys => seq![6u8], UnaryOp::PersonOf => seq![7u8], UnaryOp::ParentOf => seq![8u8] } by {
             match one {
                 UnaryOp::Not => {}
                 UnaryOp::Negate => {}
@@ -1715,6 +1717,7 @@ pub mod encoding_theorems {
                 UnaryOp::Tail => {}
                 UnaryOp::Keys => {}
                 UnaryOp::PersonOf => {}
+                UnaryOp::ParentOf => {}
             }
         }
     }

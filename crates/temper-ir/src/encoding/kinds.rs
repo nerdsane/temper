@@ -3609,7 +3609,7 @@ impl FromTag for AppChange {
 }
 
 impl Tag for UnaryOp {
-    //@ open spec fn tag_of(self) -> u8 { match self { UnaryOp::Not => 0u8, UnaryOp::Negate => 1u8, UnaryOp::Size => 2u8, UnaryOp::Length => 3u8, UnaryOp::Head => 4u8, UnaryOp::Tail => 5u8, UnaryOp::Keys => 6u8, UnaryOp::PersonOf => 7u8 } }
+    //@ open spec fn tag_of(self) -> u8 { match self { UnaryOp::Not => 0u8, UnaryOp::Negate => 1u8, UnaryOp::Size => 2u8, UnaryOp::Length => 3u8, UnaryOp::Head => 4u8, UnaryOp::Tail => 5u8, UnaryOp::Keys => 6u8, UnaryOp::PersonOf => 7u8, UnaryOp::ParentOf => 8u8 } }
 
     fn tag(self) -> u8 {
         match self {
@@ -3621,6 +3621,7 @@ impl Tag for UnaryOp {
             Self::Tail => b'\x05',
             Self::Keys => b'\x06',
             Self::PersonOf => b'\x07',
+            Self::ParentOf => b'\x08',
         }
     }
 }
@@ -3638,6 +3639,7 @@ impl FromTag for UnaryOp {
             Self::Tail,
             Self::Keys,
             Self::PersonOf,
+            Self::ParentOf,
         ];
         variants.as_slice().get(usize::from(tag)).copied()
     }

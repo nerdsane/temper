@@ -35,7 +35,7 @@ An app is one Quint file, plus any Rust modules it names. v2's own parser reads 
 | New versions | In part | `44-serve-evolves`: a version that would strand a record, or one proposed over a version not yet served, is refused. `49-evolution-check` covers a fixed family of changes, not every version: a new rule false for an old state, and a state that can never move, are named as not checked. Read, not run: a record takes one converter, not each later one in turn |
 | Bounded | — | The explorer's search, to the bounds it names, and 8 seeds, or up to 16 for a set that missed a kind of fault |
 | Trusted | — | docs/TRUSTED-BASE.md: the kernel crates outside the core, Verus and its bundled Z3, rustc, Lean, Cedar, wasmtime, temperd. Rule proofs trust no solver: the checker judges cvc5's proofs, and Z3 can only refuse. Module and core proofs rest on Verus's Z3 |
-| Known gaps | — | An app that sends but has no rules gets no search over its sends, and its verdict names that step as not run (`85-suite-verdicts-are-admissions`, on the suite's relay app) |
+| Known gaps | — | An app that sends but has no rules gets no search over its sends, and its verdict names that step as not run (`85-suite-verdicts-are-admissions`, on the suite's relay app). An `Id` input of a child type is offered only root-shaped slot ids, so the search runs no move whose input names a stored child, and a child type's first move only on the slot ids, which name no parent, so the search makes no child by a request (docs/NOT-WIRED.md; S-IR-04, S-IR-05, S-IR-06) |
 
 ## 3. WASM modules and Verus
 
@@ -111,8 +111,8 @@ The platform makes tenants, and each binds the issuers it accepts. A caller sign
 | One seed gives one trace | In part | `60-dst` ran 14 of the storm's seeds, and each other scenario's first seed, twice, and no trace differed. Red (heavy): `47-determinism`, the linter that keeps outside values out |
 | The storm's invariants | Not shown | Section 6 |
 | The older scenarios | Retired | At `12d937200`, 325 of the 450 had a red seed. docs/DST-CLAIMS.md replaces them |
-| The promises it holds | In part | docs/DST-CLAIMS.md (read, not run): of 71, 1 covered, 4 partly, 66 not yet, 35 of those judged only by the retired scenarios |
-| Finding bugs in v2's code and the pinned runtime | Works | docs/DST-FINDINGS.md, part 1 |
+| The promises it holds | In part | docs/DST-CLAIMS.md (read, not run): of 71, 1 covered, 6 partly, 64 not yet, 33 of those judged only by the retired scenarios |
+| Finding bugs in v2's code and the pinned runtime | In part | docs/DST-FINDINGS.md, part 1, read, and nothing was run again for this: of its 114 bugs, today's suite found 6, retired scenarios on production code under the fault the bug needed 13 (drawn from the seed 11, placed by the script 2), retired scenarios and checks that needed no fault 34, a stand-in or a parallel implementation 9, and use, other checks, the model checker, reviews and audits 52. Each retired world but the host kit drove production code through a client of its own, which a stricter reading counts as a parallel implementation, moving most of the 13 and the 34 there. By audit G's reading of the entries, the suite's RED.md, the simulator audit and docs/DST-CLAIMS.md, a suite judge showed 8 of the bugs, a judge's rule holds 2 more though no run shows the storm reaching them, and 11 are held in part |
 
 ## 10. Models and proofs
 

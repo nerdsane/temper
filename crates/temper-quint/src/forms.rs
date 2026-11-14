@@ -1,6 +1,6 @@
 use alloc::vec::Vec;
 
-use temper_quint_parser::{Expr, ExprKind, OperatorDefinition, Signature, Type};
+use temper_quint_parser::{Expr, ExprKind, OperatorDefinition, Signature, Type, TypeKind};
 
 use crate::program::Indexed;
 
@@ -130,6 +130,12 @@ pub fn record_of<'a>(module: &Indexed<'a>) -> Option<(&'a str, &'a str)> {
         text_of(field_of(record, "name")?)?,
         text_of(field_of(record, "status")?)?,
     ))
+}
+
+/// Does this move's guard or apply take a View first? A child's move that reads its entity group does (decision 204 (c)).
+pub fn takes_a_view(definition: &OperatorDefinition<'_>) -> bool {
+    let first = annotated(definition).and_then(|(parameters, _)| parameters.first().copied());
+    first.is_some_and(|ty| matches!(&ty.kind, TypeKind::Named(named) if named.last().text == "View"))
 }
 
 pub fn parent_of<'a>(module: &Indexed<'a>) -> Option<&'a str> {

@@ -68,7 +68,9 @@ use temper_ir::kinds::policy::{AppPart, Policy};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::kinds::{App, Sentence};
-use temper_ir::limits::{CHAIN_RANGE_COMMITS, CLAIM_CHECK_AFTER, Count, EFFECT_WAKE_AFTER, TIMER_DELIVERY_RETRIES};
+use temper_ir::limits::{
+    CHAIN_RANGE_COMMITS, CLAIM_CHECK_AFTER, Count, EFFECT_WAKE_AFTER, Milliseconds, TIMER_DELIVERY_RETRIES,
+};
 use temper_ir::schema::{InputKey, InputRefusal, InputRefusalReason, InputSchema, InputSource, ServerValues};
 use temper_ir::values::{Int, Name, OpaqueId, Text, Time, Value};
 /*@ use temper_ir::values::{lemma_place_grows, magnitude_of, place}; @*/
@@ -83,7 +85,7 @@ use crate::chain::{CommitRange, head_at, head_before, range_bytes};
 use crate::claims::{
     ClaimAnswer, ClaimCheck, ClaimDecision, ClaimFact, ClaimParts, ClaimRequest, ClaimRuling, ClaimWake, ClaimsSoFar,
     GrantedMove, KeyChanges, WhoClaimed, WhoHolds, actor_at_the_door, actor_of_record, claim_commit_key, claim_id,
-    give_up_message, is_actor_of, key_changes, names_a_registry,
+    gives_up, is_actor_of, key_changes, names_a_registry,
 };
 use crate::dedup::{
     DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, is_minted_form, kernel_move_key, move_digest,
@@ -928,7 +930,7 @@ impl CommitKey {
         }
     }
 
-    fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
+    pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
         match reader.byte()? {
             b'c' => Ok(Self::Caller(reader.text()?)),
             b'k' => Ok(Self::Kernel(reader.bytes()?)),
@@ -2805,7 +2807,6 @@ impl MoveMachine {
         let mut stored = Stored::at(key, commit_time, log.next_due());
         let touches_effects = !journal.is_empty() || !calls_ended.is_empty();
         let mut leaves_work = false;
-        let mut gives_up = Vec::new();
         let mut sent_by = None;
         if let Some(carried) = carried {
             stored.key = carried.key;
@@ -2886,11 +2887,17 @@ impl MoveMachine {
                     }
                 }
                 leaves_work = delivery::leaves_work(moved.follow_ons()) || !values.gives_up.is_empty();
-                gives_up = values.gives_up;
                 stored.claims = claims
                     .into_iter()
                     .map(|one| ClaimFact::Carried { claim: one.claim })
                     .collect();
+                // What it gives up is released by a message after this commit, the kernel's own, which its claim facts
+                // hold at the places after what the step left, never among the step's follow-ons (S-WORK-05).
+                let after = u64::try_from(moved.follow_ons().len()).unwrap_or(u64::MAX);
+                for (step, given) in (after..).zip(&values.gives_up) {
+                    let key = follow_on_key(&self.sender_of(request), &stored.key, position, step);
+                    stored.claims.push(gives_up(given, key));
+                }
                 let asked = self.effects_of(request, moved.follow_ons(), &keys);
                 let asker = (&request.principal, request.trace_context.as_slice(), &request.set);
                 log.effects
@@ -2907,13 +2914,6 @@ impl MoveMachine {
             }
         }
         let touches_effects = touches_effects || !stored.asked_effects.is_empty() || !stored.asked_modules.is_empty();
-        // What it gives up is released by a message after this commit, the kernel's own, after what the step left.
-        for given in &gives_up {
-            let step = u64::try_from(stored.follow_ons.len()).unwrap_or(u64::MAX);
-            let key = follow_on_key(&self.sender_of(request), &stored.key, position, step);
-            stored.follow_ons.push(give_up_message(given));
-            stored.follow_on_keys.push(key);
-        }
         let reply = Self::append_commit(&self.serving, request, CommitCause::Move(cause), position, stored, txn)?;
         if touches_effects || leaves_work {
             set_wake(log.wake_after_commit(leaves_work, time_ms), txn)?;
@@ -3284,7 +3284,8 @@ impl MoveMachine {
     /// effect has moved on, it is not this holder's to send, or its time has not come. A resend past what its target
     /// keeps keys for and the effects' retry window begins nothing, and ends unknown; that window never stops a first
     /// attempt, however long it waited behind its record's other effects, as it bounds resends only (S-DOOR-12,
-    /// S-WORK-07).
+    /// S-WORK-07). A resend's go-ahead says how much of that window is left at this commit's time, since the reply gate
+    /// may let it go long after this start, and its node sends nothing once that much has passed on its own clocks.
     fn begin_attempt(
         &mut self,
         position: u64,
@@ -3319,6 +3320,7 @@ impl MoveMachine {
             request: effect.request.clone(),
             refused_path: effect.paths.refused.clone(),
             deadline: deadline_of(declared),
+            window_left: (attempt > 1).then(|| Milliseconds(effect.window_left(now_ms, declared))),
         };
         let started = EffectEntry::Started {
             key: effect.asked.key.clone(),

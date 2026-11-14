@@ -244,6 +244,7 @@ spec fn unary_means<S: ValueSide>(
         UnaryOp::Tail => answers(Asked::Tail(one)),
         UnaryOp::Keys => answers(Asked::Keys(one)),
         UnaryOp::PersonOf => answers(Asked::PersonOf(one)),
+        UnaryOp::ParentOf => answers(Asked::ParentOf(one)),
     }
 }
 
@@ -771,7 +772,8 @@ fn record_of_keys(keys: &Expr) -> Option<&Name> /*@ named found @*/
             | UnaryOp::Length
             | UnaryOp::Head
             | UnaryOp::Tail
-            | UnaryOp::PersonOf,
+            | UnaryOp::PersonOf
+            | UnaryOp::ParentOf,
             _,
         )
         | Expr::This
@@ -1444,6 +1446,7 @@ fn unary<S: ValueSide>(side: &mut S, op: UnaryOp, one: &S::Term) -> Step<S::Term
         UnaryOp::Tail => side.tail(one),
         UnaryOp::Keys => side.keys(one),
         UnaryOp::PersonOf => side.person_of(one),
+        UnaryOp::ParentOf => side.parent_of(one),
     }
 }
 
@@ -3924,9 +3927,8 @@ pub fn tables_counted(side: &Expr) -> Vec<&Name> {
         match current {
             Expr::Unary(op, counted) => match op {
                 UnaryOp::Size | UnaryOp::Length => tables.extend(tables_gone_through(counted)),
-                UnaryOp::Not | UnaryOp::Negate | UnaryOp::Head | UnaryOp::Tail | UnaryOp::Keys | UnaryOp::PersonOf => {
-                    pending.extend(current.parts())
-                }
+                UnaryOp::Not | UnaryOp::Negate | UnaryOp::Head | UnaryOp::Tail => pending.extend(current.parts()),
+                UnaryOp::Keys | UnaryOp::PersonOf | UnaryOp::ParentOf => pending.extend(current.parts()),
             },
             Expr::Fold { over, .. } => tables.extend(tables_gone_through(over)),
             Expr::Literal(_)

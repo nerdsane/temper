@@ -8,7 +8,7 @@ use temper_ir::kinds::door::{
     Destination, Door, DoorMark, Endpoint, KeyHandle, PLATFORM_HOOKS, PLATFORM_TYPES, RESERVED_ROUTE_PREFIXES, Reach,
     Route,
 };
-use temper_ir::kinds::expr::{Expr, MatchArm};
+use temper_ir::kinds::expr::{BinaryOp, Expr, MatchArm, UnaryOp};
 use temper_ir::kinds::message::AppMessage;
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{Decision, Grantable, ReadFields, Statement, What, Who};
@@ -74,6 +74,9 @@ pub enum Problem {
     NoRecordHere,
     ContextOutsideAMove,
     OwnIdOutsideAMakesId,
+    /// A child's parent's id anywhere but the key of a lookup of its parent's table or an intent's target, in a move of
+    /// the child's type (decision 204 (c)).
+    ParentIdOutsideALookup,
     MakesItselfUnderItsOwnId(Name),
     MadeIdNotOwnOrMinted(Name),
     SenderOutsideAMessage,
@@ -97,7 +100,10 @@ pub enum Problem {
     RoutePathNotPlain,
     TwoRoutesOnOnePath(Name),
     WrongKindOfDoor(Name),
-    PersonalValueByAnUndeclaredDoor { action: Name, field: Name },
+    PersonalValueByAnUndeclaredDoor {
+        action: Name,
+        field: Name,
+    },
     StreamedInCallingContract(Name),
     SpecWritesKernelValue,
     ActionOfAnotherRecord(Name),
@@ -253,6 +259,8 @@ struct Site<'a> {
     sender: bool,
     format_text: Option<&'a FormatText<'a>>,
     reads_old_version: bool,
+    /// The parent type of the child whose move this is, whose record its parent's id names (decision 204 (c)).
+    parent: Option<&'a Name>,
 }
 
 impl<'a> Site<'a> {
@@ -270,6 +278,7 @@ impl<'a> Site<'a> {
             sender: false,
             format_text: None,
             reads_old_version: false,
+            parent: None,
         }
     }
 
@@ -316,6 +325,15 @@ impl<'a> Site<'a> {
         walk(expr, self, &mut Vec::new(), DepthLeft::of(RECURSION))
     }
 
+    fn parent_table(&self, table: &Expr) -> bool {
+        matches!(table, Expr::Table(record) if self.parent == Some(record))
+    }
+
+    fn parent_target(&self, follow_on: &FollowOn, expr: &Expr) -> bool {
+        let on_parent = |record: &Name, id: &Expr| core::ptr::eq(id, expr) && self.parent == Some(record);
+        matches!(follow_on, FollowOn::Intent { on: Target::Child { record, id }, .. } if on_parent(record, id))
+    }
+
     fn check_with_bound(&self, expr: &Expr, bound: &Name) -> Result<(), LoaderRefusal> {
         walk(expr, self, &mut alloc::vec![bound], DepthLeft::of(RECURSION))
     }
@@ -327,6 +345,9 @@ fn walk<'e>(expr: &'e Expr, site: &Site<'_>, scope: &mut Vec<&'e Name>, depth: D
         Err(reached) => return site.refuse(Problem::Limit(reached)),
     };
     match expr {
+        // A child's parent's id only as the key of a lookup of its parent's table, which is in its group (decision 204 (c)).
+        Expr::Binary(BinaryOp::Get, table, key) if is_the_parent_id(key) && site.parent_table(table) => return Ok(()),
+        Expr::Unary(UnaryOp::ParentOf, _) => return site.refuse(Problem::ParentIdOutsideALookup),
         Expr::Bound(name) => {
             if !scope.contains(&name) {
                 return site.refuse(Problem::Unbound(name.clone()));
@@ -838,6 +859,7 @@ fn check_actions(app: &App) -> Result<(), LoaderRefusal> {
             tables: Tables::GroupOf(&action.record),
             input: Some(&action.input),
             context: true,
+            parent: record.parent.as_ref(),
             ..Site::new(app, kind, &action.name)
         };
         let by_message = link_saying_a_message_caused_it(app, action);
@@ -1329,6 +1351,10 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
     };
     let own = Site { own_id: true, ..*site };
     for expr in follow_on_exprs(follow_on) {
+        // A child's intent on its parent names it by the parent's id, which only the kernel reads (decision 204 (c)).
+        if is_the_parent_id(expr) && site.parent_target(follow_on, expr) {
+            continue;
+        }
         if made_under.is_some_and(|id| core::ptr::eq(id, expr)) {
             own.check(expr)?;
         } else if module_input.is_some_and(|input| core::ptr::eq(input, expr)) {
@@ -1342,6 +1368,12 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
 
 const fn is_the_own_id(expr: &Expr) -> bool {
     matches!(expr, Expr::OwnId)
+}
+
+/// The id of the move's own record's parent, which only the kernel reads: the key of a lookup of the parent's table, or
+/// an intent's target, in a move of a child type (S-IR-04, decision 204 (c)).
+fn is_the_parent_id(expr: &Expr) -> bool {
+    matches!(expr, Expr::Unary(UnaryOp::ParentOf, of) if matches!(of.as_ref(), Expr::OwnId))
 }
 
 fn check_module_input<'s>(site: &Site<'s>, own: &Site<'s>, input: &Expr) -> Result<(), LoaderRefusal> {

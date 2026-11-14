@@ -191,7 +191,7 @@ pub fn settle(run: &mut Run) -> Result<(), Failure> {
             let judge = &run.judge;
             let seen = Observed::of(
                 &world,
-                (&judge.heard, &judge.asking),
+                (&judge.heard, &judge.asking, (&judge.runs, &judge.control_commits)),
                 &judge.actors,
                 (&judge.apps, &judge.served),
             );
