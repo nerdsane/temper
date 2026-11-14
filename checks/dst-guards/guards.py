@@ -145,7 +145,7 @@ HELD_ORDER = {(f"{SUITE}/storm.rs", "start_set_up_before_the_faults"):
 # The simulator's held start and its begin, whose bodies `numbers` pins as it pins the waits', so a change that keeps the
 # faults held past `begin_faults`, or holds fewer of them, needs a row.
 HELD_BODIES = {"start_with_faults_held", "begin_faults", "faults_held", "with_held_pass", "refuse_while_held",
-               "of_the_install_path"}
+               "of_the_install_path", "held_without_a_pass"}
 # The storm's setup, which the begin of its faults must follow at once.
 HELD_SETUP = "set_up_before_the_faults"
 # What the storm runs before its faults begin (decision 207) is held at run time: while the run's faults are held, the
@@ -175,6 +175,8 @@ BEFORE_ALLOWED = {
     # among them (`Judge::ran`, which reads what is open and what stopped before its key).
     "steps", "drive", "until_over", "unawaited", "drain", "snapshot", "report", "at_the_end", "failed", "ran", "open",
     "stopped_before_its_key",
+    # What the storm's tenants install, read of its own data (the reshape's `Storm::installs` and `Storm::installed`).
+    "installs", "installed",
 }
 # The other suite modules' functions and items the reach may name by their path: the fixtures and the front's reading of
 # answers, the judges' list and its looks, the callers' draws, and the key handle the vault keeps. Any other named so,
@@ -978,8 +980,10 @@ def before_the_faults(tree, storm, toks, functions):
 def held_pass_rules(tree):
     """The simulator's side of the install path's mark (decision 207): `HeldPass` derives `Debug` only and no impl but
     its own gives it a trait (no `Clone`, `Copy` or `Default`), it is made only by `HeldPass::of_the_install_path`, whose
-    body `numbers` pins, and `Sim::call` and `Sim::send` each refuse an ask while the faults are held, first, as do the
-    row-move injection (`between_a_turn_and_its_work`) and the scheduler's draw of the workload's own requests."""
+    body `numbers` pins and which lib.rs names nowhere else; `passes_open` is written only by `with_held_pass`; and
+    `Sim::call`, `Sim::send` and `Sim::before_a_request` each refuse while the faults are held, first, as do the row-move
+    injection (`between_a_turn_and_its_work`) and the scheduler's draw of the workload's own requests, each before the
+    request is handed on."""
     broken = []
     lib = f"{SIM}/lib.rs"
     if lib not in tree.files(SIM, ".rs"):
@@ -1000,20 +1004,39 @@ def held_pass_rules(tree):
             inside = [name for name, _, _, first, _ in functions if i < first < end]
             if inside != ["of_the_install_path"]:
                 broken.append(f"decision 207: {lib}'s impl HeldPass holds only of_the_install_path; it holds {', '.join(inside) or 'none'}")
-    for name in ("call", "send"):
+    # The mark's constructor is named in lib.rs by its definition alone, so no wrapper there makes one for another, and
+    # how many marked asks are open is written only where a mark opens one.
+    for i in range(1, len(toks) - 1):
+        if toks[i][1] == "of_the_install_path" and toks[i - 1][1] != "fn":
+            broken.append(f"decision 207: {lib} {enclosing(functions, i)} names of_the_install_path, which only the storm's install may")
+        # Named at all, so no write through `&mut` gets by: in its field, where the run is made, where a mark opens a
+        # pass, and in the one predicate that reads it.
+        if toks[i][1] == "passes_open" and enclosing(functions, i) not in ("-", "start", "with_held_pass", "held_without_a_pass"):
+            broken.append(f"decision 207: {lib} {enclosing(functions, i)} names passes_open, which only with_held_pass and "
+                          "held_without_a_pass may")
+    for name in ("call", "send", "before_a_request"):
         bodies = [(first, last) for fname, _, _, first, last in functions if fname == name]
         if not bodies or not all(toks[first + 1][1] == "self" and toks[first + 3][1] == "refuse_while_held"
                                  for first, _ in bodies):
             broken.append(f"decision 207: {lib} Sim::{name} refuses an ask while the faults are held first "
                           "(`self.refuse_while_held(actor, body)?;`)")
     # The other ways a request enters a node: what a script held for a row's move, and the workload's own requests the
-    # scheduler draws, each refused while the faults are held, at its step.
-    for name, must in (("between_a_turn_and_its_work", "refuse_while_held"), ("request_steps", "held_refused"),
-                       ("scheduled_step", "held_refused")):
+    # scheduler draws, each refused while the faults are held, before it is handed on or its step taken.
+    for name, must, before in (("between_a_turn_and_its_work", "refuse_while_held", "handed_on_or_held"),
+                               ("request_steps", "held_without_a_pass", "handed_on_or_held"),
+                               ("request_steps", "held_refused", "handed_on_or_held"),
+                               ("scheduled_step", "held_refused", "take")):
         bodies = [(first, last) for fname, _, _, first, last in functions if fname == name]
-        if not bodies or not all(any(toks[k][1] == must for k in range(first, last)) for first, last in bodies):
-            broken.append(f"decision 207: {lib} {name} names {must}, so a request that enters a node by it while the "
-                          "faults are held is refused")
+        def ahead(first, last):
+            at = [k for k in range(first, last) if toks[k][1] == must]
+            then = [k for k in range(first, last) if toks[k][1] == before and toks[k - 1][1] == "."]
+            if name == "scheduled_step":
+                drawn = [k for k in range(first, last) if toks[k][1] == "ordinary_step"]
+                then = [k for k in then if drawn and k > drawn[0]]
+            return bool(at) and (not then or at[0] < then[0])
+        if not bodies or not all(ahead(first, last) for first, last in bodies):
+            broken.append(f"decision 207: {lib} {name} names {must} before {before}, so a request that enters a node by "
+                          "it while the faults are held is refused")
     return broken
 
 
