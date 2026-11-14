@@ -114,6 +114,10 @@ const PEOPLE: [usize; 2] = [2, 3];
 /// bundle can give; the rest an approver, which a bundle need not declare, or, on the ledger, the clerk role its bundle
 /// declares: a storm draw.
 const ROLE_ONE_IN: usize = 4;
+/// One post of the ledger's in this many is asked by a person the client last heard given or taken the clerk role on
+/// that ledger, if it heard one, from a stream of its own, so a grant's change meets the move it changes; the rest by
+/// whoever the storm's people draw gives: a storm draw.
+const BY_A_CLERK_ONE_IN: usize = 2;
 /// The role a grant step asks for, which no app of the storm's declares: a name, not a bound.
 const UNDECLARED_ROLE: &str = "reader";
 
@@ -1143,6 +1147,11 @@ pub struct Run {
     make_draw: Schedule,
     /// The time step's draws (`Run::time_passes`), from a stream of their own, so no other draw moves.
     time_draw: Schedule,
+    /// Which person asks a ledger's post by its clerk (`BY_A_CLERK_ONE_IN`), from a stream of its own.
+    clerk_draw: Schedule,
+    /// Each give or take of a ledger's clerk role the client heard committed, in order: the ledger's place, the person,
+    /// and whether it was a give.
+    clerks_told: Vec<(Place, usize, bool)>,
     made_new: u64,
     asked: u64,
     /// Each actor a caller has written to, with its app's place, its record's type and its id.
@@ -1396,6 +1405,8 @@ impl Run {
             again_draw: Schedule::stream(seed, "suite storm key again"),
             make_draw: Schedule::stream(seed, "suite storm make"),
             time_draw: Schedule::stream(seed, "suite storm time"),
+            clerk_draw: Schedule::stream(seed, "suite storm clerks"),
+            clerks_told: vec![],
             made_new: 0,
             asked: 0,
             written: vec![],
@@ -3016,7 +3027,20 @@ impl Run {
             7..=11 => (tenant.waits?, set, action, vec![]),
             // An entry: opened, amended, posted or settled, each by its caller; its policy lets only a clerk post, and
             // amend only a draft, and its guard lets only its post's timer settle it, so a caller's settle is refused.
-            15..=18 => (tenant.ledger?, set, action, vec![]),
+            15..=18 => {
+                let ledger = tenant.ledger?;
+                // A post, now and then, by the person whose clerk role the client last heard given or taken there.
+                let clerk = self.clerks_told.iter().rev().find(|(at, ..)| *at == ledger).map(|(_, who, _)| *who);
+                if let (17, Some(clerk)) = (drawn, clerk)
+                    && self.clerk_draw.choose(BY_A_CLERK_ONE_IN) == 0
+                {
+                    let principal = apps::caller_as(ledger.tenant, kind, clerk);
+                    let request = apps::a_move(ledger, (set, &record), (action, vec![]), principal, &key).ok()?;
+                    self.wrote(&request.actor, (ledger, set, &record));
+                    return Some(request);
+                }
+                (ledger, set, action, vec![])
+            }
             // A job asks the keyed app's calling module's run, which calls its destination once naming the key its bundle
             // binds there and once naming none: each job its own record, so each ask is a first move.
             12 => {
@@ -3212,6 +3236,9 @@ impl Run {
                 answer.status,
                 String::from_utf8_lossy(&answer.body)
             )));
+        }
+        if on_the_ledger && !role && matches!(replied, Some(ControlReply::Committed { .. })) {
+            self.clerks_told.push((place, person, !take));
         }
         Ok(())
     }
