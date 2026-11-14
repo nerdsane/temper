@@ -94,7 +94,7 @@
 //!
 //! It names no SPEC promise in `covers` yet: the storm's grant step gives and takes grants (an approver, or a role no
 //! storm app declares, which is refused), but no policy of the storm's apps reads a grant, so every state of a
-//! control log answers alike and nothing here can fail on the window (run/unit-notes/dst-pathologies.md, rows FR-1 and
+//! control log answers alike and nothing here can fail on the window (the simulator inventory in the records, FR-1 and
 //! FR-2 for the storm). Its plant, a grants change not followed (`AdoptedGrants::heard` adopting only a life's first
 //! answer, run/logs/feat-rework/a-grants-change-not-followed.patch), waits outside plants/ until a storm's app reads
 //! the grants that storm gives and takes. Once it does, expect reds from open cases of DST-FINDINGS 181 and 179
