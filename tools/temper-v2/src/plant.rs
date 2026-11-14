@@ -302,7 +302,11 @@ impl Bench {
         let (passed, failed) = first_passes(of, &known, &ran);
         let said: Vec<&str> = ran.iter().map(|run| run.text.as_str()).collect();
         Ok(Clean {
-            known: passed.iter().chain(&failed).filter(|seed| known.contains_key(*seed)).count(),
+            known: passed
+                .iter()
+                .chain(&failed)
+                .filter(|seed| known.contains_key(*seed))
+                .count(),
             passed,
             failed,
             of,
@@ -323,7 +327,9 @@ impl Bench {
                 let (next, stop, ended, errors, enough) = (&next, &stop, &ended, &errors, &enough);
                 scope.spawn(move || {
                     while !stop.load(Ordering::Relaxed) {
-                        let Some(&seed) = seeds.get(next.fetch_add(1, Ordering::Relaxed)) else { return };
+                        let Some(&seed) = seeds.get(next.fetch_add(1, Ordering::Relaxed)) else {
+                            return;
+                        };
                         match self.run_seed(check, seed, stop) {
                             Ok(Some(run)) => {
                                 if let Ok(mut ended) = ended.lock() {
@@ -362,7 +368,18 @@ impl Bench {
         let err = file.try_clone().map_err(|e| e.to_string())?;
         let mut command = self.command("cargo");
         command
-            .args(["run", "-q", "--locked", "-p", "temper-v2", "--", "dst", check, "--seed", &seed.to_string()])
+            .args([
+                "run",
+                "-q",
+                "--locked",
+                "-p",
+                "temper-v2",
+                "--",
+                "dst",
+                check,
+                "--seed",
+                &seed.to_string(),
+            ])
             .env("CARGO_PROFILE_DEV_OPT_LEVEL", "0")
             .stdout(file)
             .stderr(err)
@@ -617,7 +634,9 @@ fn what_broke(line: &str, check: &str) -> String {
         return line.to_string();
     };
     let said = after_transition(said);
-    let named = said.split_once(" (").filter(|(name, rest)| is_plain_name(name) && rest.contains(") broke: "));
+    let named = said
+        .split_once(" (")
+        .filter(|(name, rest)| is_plain_name(name) && rest.contains(") broke: "));
     named.map_or_else(|| said.to_string(), |(name, _)| name.to_string())
 }
 
@@ -868,18 +887,28 @@ pub fn judged_cases() -> (usize, Vec<String>) {
 }
 
 type SeedCase<'a> = (&'a str, &'a [(u64, i32, &'a str)], &'a str);
+type FirstCase<'a> = (&'a str, &'a BTreeMap<u64, bool>, Vec<Seed>, Vec<u64>);
 
 /// A storm plant's rules on the clean tree's seeds 1, 4 and 6: which of them it is judged on, and its verdict from
 /// their runs.
 fn seed_cases() -> (usize, Vec<String>) {
     let storm = "a_storm_holds_every_invariant";
     let its_own = "a_storm_holds_every_invariant seed 4 trace h FAILED: transition 9: one_holder_at_a_position (S-LOG-01) broke: two";
-    let another = "a_storm_holds_every_invariant seed 1 trace h FAILED: transition 7: a_log_has_no_gap (S-LOG-01) broke: a gap";
+    let another =
+        "a_storm_holds_every_invariant seed 1 trace h FAILED: transition 7: a_log_has_no_gap (S-LOG-01) broke: a gap";
     let audit = "a_storm_holds_every_invariant seed 6 trace h FAILED: transition 5: the audit (S-LOG-02): no receipt";
     let crashed = "a_storm_holds_every_invariant seed 6 CRASHED, which is not red: exit 101";
     let cases: [SeedCase<'_>; 7] = [
-        ("its invariant broke on one seed", &[(1, 0, ""), (4, 1, its_own), (6, 0, "")], "caught"),
-        ("it passed on every seed", &[(1, 0, ""), (4, 0, ""), (6, 0, "")], "missed"),
+        (
+            "its invariant broke on one seed",
+            &[(1, 0, ""), (4, 1, its_own), (6, 0, "")],
+            "caught",
+        ),
+        (
+            "it passed on every seed",
+            &[(1, 0, ""), (4, 0, ""), (6, 0, "")],
+            "missed",
+        ),
         (
             "another invariant cut short one seed, and the rest passed",
             &[(1, 1, another), (4, 0, ""), (6, 0, "")],
@@ -895,8 +924,16 @@ fn seed_cases() -> (usize, Vec<String>) {
             &[(1, 1, another), (4, 1, its_own), (6, 0, "")],
             "caught",
         ),
-        ("its own broke, and the seeds after it were stopped", &[(1, 0, ""), (4, 1, its_own)], "caught"),
-        ("one seed crashed, and none broke it", &[(1, 0, ""), (4, 0, ""), (6, 2, crashed)], "error"),
+        (
+            "its own broke, and the seeds after it were stopped",
+            &[(1, 0, ""), (4, 1, its_own)],
+            "caught",
+        ),
+        (
+            "one seed crashed, and none broke it",
+            &[(1, 0, ""), (4, 0, ""), (6, 2, crashed)],
+            "error",
+        ),
     ];
     let mut broken = vec![];
     for (what, runs, want) in cases {
@@ -916,11 +953,15 @@ fn seed_cases() -> (usize, Vec<String>) {
         }
     }
     let ran = |seeds: &[(u64, i32)]| -> Vec<Seed> {
-        let to_seed = |&(seed, code): &(u64, i32)| Seed { seed, code, text: String::new() };
+        let to_seed = |&(seed, code): &(u64, i32)| Seed {
+            seed,
+            code,
+            text: String::new(),
+        };
         seeds.iter().map(to_seed).collect()
     };
     let known = BTreeMap::from([(0, false), (2, true)]);
-    let first_cases: [(&str, &BTreeMap<u64, bool>, Vec<Seed>, Vec<u64>); 4] = [
+    let first_cases: [FirstCase<'_>; 4] = [
         (
             "the first passes in order, past the ones that failed",
             &BTreeMap::new(),
@@ -939,7 +980,12 @@ fn seed_cases() -> (usize, Vec<String>) {
             ran(&[(1, 1), (3, 0), (4, 0), (5, 0), (6, 0)]),
             vec![2, 3, 4, 5],
         ),
-        ("no seed passed", &BTreeMap::new(), ran(&[(0, 1), (1, 1), (2, 1)]), vec![]),
+        (
+            "no seed passed",
+            &BTreeMap::new(),
+            ran(&[(0, 1), (1, 1), (2, 1)]),
+            vec![],
+        ),
     ];
     for (what, known, ran, want) in &first_cases {
         let (got, _) = first_passes(8, known, ran);
@@ -1360,7 +1406,8 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
     let answers = Mutex::new(Vec::new());
     thread::scope(|scope| {
         for bench in &benches {
-            let (to_run, next_check, answers, results, is_storm) = (&to_run, &next_check, &answers, &results, &is_storm);
+            let (to_run, next_check, answers, results, is_storm) =
+                (&to_run, &next_check, &answers, &results, &is_storm);
             scope.spawn(move || {
                 while let Some(check) = to_run.get(next_check.fetch_add(1, Ordering::Relaxed)) {
                     let answer = if is_storm(check) {
