@@ -92,15 +92,17 @@
 //! reads a grant (`judged`), the one kind a state of a control log can decide otherwise than another, and beside them
 //! how many it judged in all.
 //!
-//! It names no SPEC promise in `covers` yet. The tenants and sign-in storm (`tenants_and_sign_in_hold_through_a_storm`,
-//! decision 208's storm 4) is the one whose app reads a grant: its ledger's post takes the clerk role, which that
-//! storm's grant step gives and takes, so a state of a control log can decide a post otherwise than another, and a
-//! move decided past its window can fail here. The other storms' grant steps give and take grants no policy of
-//! theirs reads (an approver, or a role no app declares, which is refused), so there every state answers alike. Its
-//! plant, a grants change not followed (`AdoptedGrants::heard` adopting only a life's first answer), is filed against
-//! the tenants storm (plants/S-POLICY-04/), and this names S-POLICY-04 once the plant is caught within the checks'
-//! seeds. Reds from open cases of DST-FINDINGS 181 and 179 are to be expected there, true ones against SPEC's
-//! words: a move decided by its actor's holder, whose grants only requests that come in at its own door refresh; an ask
+//! It names S-POLICY-04 in `covers`, on the plant plants/S-POLICY-04/a-grants-window-four-times-as-long.patch
+//! (plantwriter-7d's: a node decides under the grants it last adopted for up to 40 s from that answer's ask), which it
+//! catches on the tenants and sign-in storm (`tenants_and_sign_in_hold_through_a_storm`, decision 208's storm 4), each
+//! time as a move decided past its window (scenarios/suite/RED.md). That storm is the one whose app reads a grant: its
+//! ledger's policy decides every move of an entry by a grant, its post by the clerk role, which that storm's grant step
+//! gives and takes, so a state of a control log can decide a post otherwise than another. The other storms' grant
+//! steps give and take grants no policy of theirs reads (an approver, or a role no app declares, which is refused), so
+//! there every state answers alike. A grants change not followed (`AdoptedGrants::heard` keeping a life's first
+//! answer while the later ones keep its window open) is caught on no seed there yet, since its nodes rarely hear a
+//! changed grant within one life: that plant is kept in the records, run/logs/storms/plants-7d/, until a storm reaches
+//! it. Reds from open cases of DST-FINDINGS 181 and 179 are to be expected there, true ones against SPEC's words: a move decided by its actor's holder, whose grants only requests that come in at its own door refresh; an ask
 //! with no answer, which leaves a node on its older grants for another `GRANTS_ASK_AGAIN`; on the control actor's
 //! holder, an ask before a request that finds no answer (179's case 2), and a node that took the control actor over and
 //! has confirmed no commit of it in this life, which asks only on 181's 10 s (179's case 6).
@@ -130,9 +132,9 @@ use temper_kernel::platform::CLUSTER_LOG;
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_sim::{Event, GrantsHeard};
 
-/// The SPEC IDs this invariant covers: none until its plant is caught within the checks' seeds (the doc above).
+/// The SPEC IDs this invariant covers, each on a plant it catches within the checks' seeds (the doc above).
 pub const fn covers() -> &'static [SpecId] {
-    &[]
+    &["S-POLICY-04"]
 }
 
 /// The actors each node held at one look, by their runtime names.
