@@ -616,3 +616,30 @@ and 1 of 0-2 end "nothing tested: nothing installed under its faults", the class
 faults" above, which the other written schedules that set up under faults share, and seed 2 passes, its race placed
 and judged by `a_nonce_seals_under_a_key_once` and `values_sealed_at_their_version`. That is what this schedule does
 from 5068c5c26 until its set-up-before-the-faults start, held for Sesh, lands, as the cut-off schedules' does.
+
+## The outside-work storm (decision 208's storm 3, 7c)
+
+`outside_work_holds_through_a_storm` installs one tenant's pager, keyed app and teller before its faults, and its
+callers ask tells, pages and jobs under them. Seeds 0-63 at 67806429d (main 20eca1a7c beneath), opt-level 1, 300 s each,
+on ws-5 (run/logs/storms/outside-67806429d-64.log in the records): 63 pass, the longest in 291 s, and seed 60 fails its
+setup (below). Each seed's trace is the one it had at 46cc355ac, the same storm over the tenants storm's branch. Its 25
+reach floors hold (run/logs/storms/reach-outside-46cc355ac-64.txt), set by the rule from seeds 0-31's counts there
+(reach-outside-46cc355ac-0-31.txt). Its effects judges judge on all 63 seeds that pass: `effects_run_after_the_commit`
+holds attempts and resends the outside world heard to their window on each, and `effects_that_may_repeat_say_so` holds
+the effects' labels and journals, where the storm of every invariant's seed 2 judged nothing of either (docs/DST-CLAIMS.md).
+
+Its plants on the 63 clean seeds at 67806429d, each caught by its own judge on every seed it failed (the same log):
+plants/S-WORK-07/an-at-most-once-call-is-sent-again-after-a-transient-answer.patch on 61 (all but 14 and 49) and
+plants/S-WORK-07/resends-go-on-past-what-the-target-keeps-keys-for.patch on 62 (all but 49), each by
+`effects_run_after_the_commit`; plants/S-DOOR-12/an-unknown-is-sent-again-without-its-status-query.patch on 61 (all but 49
+and 63) and plants/S-DOOR-12/may-repeat-only-when-sent-without-a-key.patch on 63, each by `effects_that_may_repeat_say_so`.
+At 404ec877e, the same storm over the tenants storm's branch, they were caught on the same seeds.
+
+Seed 60, a held status read answered on a change that is not the adoption (DST-FINDINGS 230's class): the setup's last
+request, the pager's adoption read (`Adopted(0, 2)`), read the status plainly first and was answered `"state":"ready",
+"bundle":null,"adopted_through":null` with node 2 listed, then waited on its change (`?after=`), and the change it was
+answered with was the app going to sleep, `"state":"asleep","bundle":null,"adopted_through":null`, no node listed. That
+wait is the read's one ask (`SETUP_ASKS_EACH`), so the setup failed, naming it. Traced by a scratch print of the setup's
+adoption reads (scratch 4bacbed00, never to land; run/logs/storms/outside-seed60-trace.log in the records). The read was answered as S-WORK-04 says,
+on a change; whether an app no node has adopted yet should name no bundle is DST-FINDINGS 230's question for Sesh, and
+whether the setup may wait again on a change that is not its adoption is the setup's bound, held with it.
