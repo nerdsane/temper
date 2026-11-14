@@ -118,6 +118,14 @@ const ROLE_ONE_IN: usize = 4;
 /// that ledger, if it heard one, from a stream of its own, so a grant's change meets the move it changes; the rest by
 /// whoever the storm's people draw gives: a storm draw.
 const BY_A_CLERK_ONE_IN: usize = 2;
+/// One give or take of a ledger's clerk role in this many that the client heard committed is followed, in the same
+/// step, by time passing past the grants' window and then a post by that person on one of the ledger's entries the
+/// client heard made (`Run::a_clerks_post`), so a node that adopted the ledger's grants before the change decides that
+/// post after it, outside the window of its answer from before (S-POLICY-04, decisions 178 and 210): a storm draw.
+const CLERK_POSTS_ONE_IN: usize = 2;
+/// How long time passes before such a post, each as likely: past decision 178's 10 s window, so a node's answer asked
+/// before the change is out of it when the post is decided, the seed's faults drawn meanwhile (`Sim::pass`).
+const CLERK_WAIT_MS: [u64; 2] = [15_000, 35_000];
 /// The role a grant step asks for, which no app of the storm's declares: a name, not a bound.
 const UNDECLARED_ROLE: &str = "reader";
 
@@ -3239,6 +3247,45 @@ impl Run {
         }
         if on_the_ledger && !role && matches!(replied, Some(ControlReply::Committed { .. })) {
             self.clerks_told.push((place, person, !take));
+            if self.clerk_draw.choose(CLERK_POSTS_ONE_IN) == 0 {
+                return self.a_clerks_post(place, person);
+            }
+        }
+        Ok(())
+    }
+
+    /// Time passes past the grants' window (`CLERK_WAIT_MS`), the seed's faults drawn meanwhile, and then this person,
+    /// whose clerk role the client just heard given or taken on this ledger, posts one of its entries the client heard
+    /// made, under a key of its own, at a node it draws, left in flight as the storm's own requests are, all its draws
+    /// from the clerks' stream: the post a grant's change changes, whatever status its entry is in, since the policy
+    /// decides it before its step does. With no entry made, nothing more.
+    fn a_clerks_post(&mut self, ledger: Place, person: usize) -> Result<(), Failure> {
+        let entries = self.made_records(ledger, ENTRY_SET);
+        let Some(entry) = entries.get(self.clerk_draw.choose(entries.len().max(1))).cloned() else {
+            return Ok(());
+        };
+        let ms = CLERK_WAIT_MS[self.clerk_draw.choose(CLERK_WAIT_MS.len())];
+        let every = self.swarm.nodes.clone();
+        self.sim.pass(ms, &every, &mut self.judge)?;
+        self.asked = self.asked.saturating_add(1);
+        let key = format!("storm-{}", self.asked);
+        let principal = apps::caller_as(ledger.tenant, CallerKind::Person, person);
+        let request = apps::a_move(ledger, (ENTRY_SET, &entry), ("post", vec![]), principal, &key)
+            .map_err(|why| self.failed(format!("a clerk's post: {why}")))?;
+        self.wrote(&request.actor, (ledger, ENTRY_SET, &entry));
+        let nodes: Vec<u64> = self.sim.world().nodes().iter().map(temper_sim::NodeView::id).collect();
+        let to = nodes
+            .get(self.clerk_draw.choose(nodes.len().max(1)))
+            .map_or(To::Any, |node| To::Prefer(*node));
+        if self.swarm.flying == 1 {
+            drop(self.ask(to, &request)?);
+            return Ok(());
+        }
+        self.begin(to, &request)?;
+        while self.front.in_flight() >= self.swarm.flying {
+            if let Some(over) = self.drive()?.0.first() {
+                return Err(self.unawaited(over));
+            }
         }
         Ok(())
     }
