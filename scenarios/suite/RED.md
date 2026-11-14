@@ -100,6 +100,12 @@ nothing have main's traces. Seed 6 passes at both (11 receipts there, 7 at main)
 22409, on suite-tenant-auth's run at e60b278ae (covers-e60b278ae.log in the records), a tree with more than main
 545917022's. The seeds' runs: run/logs/dstp-B/status-draws-storm-0-63.log in the records.
 
+At 209's head e6c227a86 (main 19faf29d3 merged), storm seeds 9 (trace 9a1534e2f3f8bcc2) and 25 (1533de64bf23f299)
+hold no receipt where main 19faf29d3 passes them, and seeds 14 and 46 pass where main holds none: 209 moves every seed
+that asks a tenant's log or a grant, and the class is the seed's faults on its moves, as above. Of seeds 0-63, 35 pass
+there and 37 at main, 21 on the same trace (run/logs/main-green/209-storm-0-63-e6c227a86-vs-19faf29d3.log in the
+records); no other seed changes its class.
+
 The storm's fix (made-ids, B's): a move but a make is drawn on a record the client heard one of its moves commit on, or
 on one slot beside those (a record asked of and not heard made, or a fresh one), and a make names a record of its type
 no one made yet. At a94723abc, made-ids on main 12d937200, 11 of seeds 0-63 failed so (1, 4, 15, 19, 27, 31, 38, 46, 51,
@@ -140,9 +146,9 @@ e58e930bb the seed installed nothing. Not traced here; the lead passes it to 228
 
 scenario=a_storm_holds_every_invariant seed=55 commit=3108a772397ea2225c9aa99cbf186a9d74b01503 assertion=transition 57357: effects_run_after_the_commit (S-WORK-07) broke: the outside world heard attempt 3 of td48f3ce7a954f0458dbd04ed6106a417-a3d92be969ed8b3ed50740072bc68abda-Tell-t111's effect 3f3acf3feaf51b786af15b8424d3942bbdad50cc4e5ed52c7dedd99ef02f83a0 to brief, begun no earlier than its 1000 ms deadline before: 10547 ms, on a clock with no skew, after the first look that saw its asking commit as the bucket holds it: past the 10000 ms its target keeps keys (or the dedup window)
 
-At 209's head, work/main-green-209 @ 37a9ab457 (209 on main a77e60e32: the grants' and tenant log's windows counted from the ask,
-decision 210), each seed run alone as `temper-v2 dst` runs one (opt-level 2, `env -i`, an empty directory), two runs
-break on the effects judge (records: run/logs/main-green/209-storm-0-63-37a9ab457-vs-a77e60e32.log and
+At 209's head, work/main-green-209 @ 37a9ab457 (209 on main a77e60e32: the grants' and tenant log's windows counted from
+the ask, decision 210), each seed run alone as `temper-v2 dst` runs one (opt-level 2, `env -i`, an empty directory), two
+runs break on the effects judge (records: run/logs/main-green/209-storm-0-63-37a9ab457-vs-a77e60e32.log and
 209-green-and-handbreak-37a9ab457.log):
 
 a_storm_holds_every_invariant seed 45 (trace 9f7e2408826ea818): transition 125309: effects_run_after_the_commit (S-WORK-07) broke: the outside world heard attempt 3 of tc26797726ef2b8f45b31cad3db72bf11-a0baf36da0a8823162aa310707dc9c04c-Tell-t105's effect dc404fdefaaf8b8b... to brief, begun no earlier than its 1000 ms deadline before: 10186 ms, on a clock with no skew, after the first look that saw its asking commit
@@ -153,6 +159,12 @@ Main a77e60e32's seeds 0-63 show no such break; seed 45 passes there on another 
 asks a tenant's log or a grant. Both are DST-FINDINGS 228's class (the lead's reading, 14 November): a resend the host
 sends past its target's keys window, since the window is checked only at the start's commit and the go-ahead came late.
 It is the effect worker's, not the grants' window, and does not block 209. 228's fix is to turn both traces green.
+
+At 209's final head, e6c227a86 (main 19faf29d3, setup-first, merged), storm seeds 15 and 40 fail so where main
+19faf29d3 passes them, and seed 45 passes at both (run/logs/main-green/209-storm-0-63-e6c227a86-vs-19faf29d3.log in the
+records): seed 15 (trace 959681e6676e56fa) a tell's attempt 2 to `brief` begun 10,949 ms after the first look that saw
+its asking commit, seed 40 (trace 6522836c0e282eb4) attempt 3 at 10,231 ms, each on a clock with no skew, past the
+10,000 ms its target keeps keys. The first cut-off schedule's seed 5 places no race there and passes the effects judge.
 
 ## A failed answer held against a commit a later try made (the audit's, DST-FINDINGS 229)
 
