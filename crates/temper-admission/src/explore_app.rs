@@ -73,6 +73,14 @@ const FRESH_TEXT: &str = "fresh";
 
 // ---- ids ----
 
+/// The id of a record of this type, as a value.
+fn id_value(record: &Name, id: OpaqueId) -> Value {
+    Value::Id {
+        record: record.clone(),
+        id,
+    }
+}
+
 /// The id of the record in one slot of an instance.
 pub fn slot_id(slot: usize) -> OpaqueId {
     OpaqueId::new(format!("s{slot}"))
@@ -123,10 +131,7 @@ fn renamed_id(id: &OpaqueId, renaming: &Renaming) -> OpaqueId {
 fn renamed_value(value: &Value, renaming: &Renaming, depth: DepthLeft) -> Result<Value, LimitReached> {
     let below = depth.deeper()?;
     Ok(match value {
-        Value::Id { record, id } => Value::Id {
-            record: record.clone(),
-            id: renamed_id(id, renaming),
-        },
+        Value::Id { record, id } => id_value(record, renamed_id(id, renaming)),
         Value::Record(fields) => {
             let mut renamed = BTreeMap::new();
             for (name, field) in fields {
@@ -232,10 +237,7 @@ impl Pick {
         match self {
             Pick::Value(value) => Some(value.clone()),
             Pick::Slot(slot) => match ty {
-                Type::Id(record) => Some(Value::Id {
-                    record: record.clone(),
-                    id: slot_id(*slot),
-                }),
+                Type::Id(record) => Some(id_value(record, slot_id(*slot))),
                 Type::Bool
                 | Type::Int
                 | Type::Text
@@ -355,11 +357,7 @@ pub struct AnswerRow {
 
 /// A record's row and its id as values, for what reads it as `Expr::This` and what reads its table.
 fn this_and_id(record: &Name, id: &OpaqueId, row: &Row) -> (Value, Value) {
-    let id = Value::Id {
-        record: record.clone(),
-        id: id.clone(),
-    };
-    (Value::Record(row.fields.clone().into()), id)
+    (Value::Record(row.fields.clone().into()), id_value(record, id.clone()))
 }
 
 /// What a state says of a liveness rule: answered where its target holds, waiting where only its condition does, and
@@ -405,27 +403,8 @@ fn names_a_record(value: &Value, depth: DepthLeft) -> bool {
     let Ok(below) = depth.deeper() else {
         return true;
     };
-    match value {
-        Value::Id { .. } => true,
-        Value::Record(fields) => fields.values().any(|field| names_a_record(field, below.child())),
-        Value::List(items) => items.iter().any(|item| names_a_record(item, below.child())),
-        Value::Set(items) => items.items().iter().any(|item| names_a_record(item, below.child())),
-        Value::Map(entries) => entries
-            .iter()
-            .any(|(key, item)| names_a_record(key, below.child()) || names_a_record(item, below.child())),
-        Value::Sum { payload, .. } => payload
-            .as_ref()
-            .is_some_and(|payload| names_a_record(payload, below.child())),
-        Value::Bool(_)
-        | Value::Int(_)
-        | Value::Text(_)
-        | Value::Time(_)
-        | Value::Milliseconds(_)
-        | Value::Blob(_)
-        | Value::ForeignId { .. }
-        | Value::User(_)
-        | Value::Principal(_) => false,
-    }
+    let is_an_id = matches!(value, Value::Id { .. });
+    is_an_id || value.parts().into_iter().any(|part| names_a_record(part, below.child()))
 }
 
 /// One type's records, each row shared with every other state that holds it.
@@ -1168,10 +1147,7 @@ fn some_value(ty: &Type, principal: &Principal, depth: DepthLeft) -> Result<Opti
             };
             return variant_value(variant, payload.as_ref(), principal, below.child());
         }
-        Type::Id(record) => Value::Id {
-            record: record.clone(),
-            id: slot_id(0),
-        },
+        Type::Id(record) => id_value(record, slot_id(0)),
         Type::ForeignId(alias) => Value::ForeignId {
             alias: alias.clone(),
             id: OpaqueId::new(FRESH_TEXT.to_string()),
@@ -1773,10 +1749,7 @@ impl AppOnTheStep {
         let records = self.records_of(state, &actor);
         let outcome = match sent_by {
             Some((of_type, id)) => {
-                let sender = Value::Id {
-                    record: of_type.clone(),
-                    id: id.clone(),
-                };
+                let sender = id_value(of_type, id.clone());
                 step_on_message(&self.table, &records, &one, &sender)
             }
             None => step(&self.table, &records, &one),
@@ -2252,13 +2225,7 @@ fn children_named(
                 ids_held(field, record, DepthLeft::of(RECURSION), &mut ids);
             }
         }
-        let ids: Vec<Value> = ids
-            .into_iter()
-            .map(|id| Value::Id {
-                record: record.clone(),
-                id,
-            })
-            .collect();
+        let ids: Vec<Value> = ids.into_iter().map(|id| id_value(record, id)).collect();
         let mut named = extended(all, key, &ids);
         named.sort();
         named.dedup();
@@ -2270,30 +2237,13 @@ fn children_named(
 /// Each id of this record type a value holds, as deep as it goes.
 fn ids_held(value: &Value, record: &Name, depth: DepthLeft, ids: &mut BTreeSet<OpaqueId>) {
     let Ok(below) = depth.deeper() else { return };
-    let mut each = |one: &Value| ids_held(one, record, below.child(), ids);
-    match value {
-        Value::Id { record: of, id } => {
-            if of == record {
-                ids.insert(id.clone());
-            }
-        }
-        Value::Record(fields) => fields.values().for_each(each),
-        Value::List(items) => items.iter().for_each(each),
-        Value::Set(items) => items.items().iter().for_each(each),
-        Value::Map(entries) => entries.iter().for_each(|(key, item)| {
-            each(key);
-            each(item);
-        }),
-        Value::Sum { payload, .. } => payload.iter().for_each(|payload| each(payload)),
-        Value::Bool(_)
-        | Value::Int(_)
-        | Value::Text(_)
-        | Value::Time(_)
-        | Value::Milliseconds(_)
-        | Value::Blob(_)
-        | Value::ForeignId { .. }
-        | Value::User(_)
-        | Value::Principal(_) => {}
+    if let Value::Id { record: of, id } = value
+        && of == record
+    {
+        ids.insert(id.clone());
+    }
+    for part in value.parts() {
+        ids_held(part, record, below.child(), ids);
     }
 }
 
