@@ -127,7 +127,13 @@ QUIET_CALLS = {"quiet": "quiet", "faults_end": "faults-end", "end_seeded_faults"
 # the storm's start may name it, for its setup before any fault (decision 207: the storm installs its apps before any
 # fault, as temperd's own storm starts from ready actors), and its row in fault-free.txt names why.
 HELD_CALLS = {"start_with_faults_held": "faults-held"}
-HELD_AT = {(f"{SUITE}/storm.rs", "starting")}
+HELD_AT = {(f"{SUITE}/storm.rs", "start_for_the_storm")}
+# Where the held start's two ends may be named, each once (decision 207): the storm's start only from the suite's entry,
+# and its faults begun only in the storm, right after its setup.
+HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")}, "begin_faults": {(f"{SUITE}/storm.rs", "storm")}}
+# The simulator's held start and its begin, whose bodies `numbers` pins as it pins the waits', so a change that keeps the
+# faults held past `begin_faults`, or holds fewer of them, needs a row.
+HELD_BODIES = {"start_with_faults_held", "begin_faults"}
 WAIT_CALLS = {"drive": "drive", "pass": "pass", "pass_where": "pass-where", "pass_at_the_stores_pace": "pass-at-pace"}
 # In the suite the kit's drive is a wait too (the old folders' calls of it are not counted, as on main).
 SUITE_WAIT_CALLS = {**WAIT_CALLS, "drive_holding": "drive-holding"}
@@ -623,13 +629,13 @@ def fault_free(tree):
         phases_before = sum(1 for key in counts if key[0] == path and key[2] in PHASE_KINDS)
         for i in range(1, len(toks) - 1):
             kind, t, _ = toks[i]
+            # A start that holds the seed's faults, written by its path or named as a value, in any scenario code.
+            if kind == "id" and t in HELD_CALLS and toks[i - 1][1] == "::":
+                note(HELD_CALLS[t], i)
             if suite:
                 # A fault-ending call written by its path (`Sim::quiet(&mut sim, ..)`), or named as a value.
                 if kind == "id" and t in QUIET_CALLS and toks[i - 1][1] == "::":
                     note(QUIET_CALLS[t], i)
-                # A start that holds the seed's faults, written by its path or named as a value.
-                if kind == "id" and t in HELD_CALLS and toks[i - 1][1] == "::":
-                    note(HELD_CALLS[t], i)
                 # A fault option touched in any way: as a field (`faults:`, `{ rates, ..}`), through a path (`.plant`),
                 # or named inside a call. Only `..Options::default()` keeps the simulator's own faults untouched.
                 if kind == "id" and t in FAULT_FIELDS and (
@@ -747,7 +753,8 @@ def numbers(tree):
         if path.startswith(SIM):
             for name, _, _, first, last in functions:
                 if (name.startswith("weight") or (path == f"{SIM}/lib.rs" and name in RUN_DEFAULTS)
-                        or name in WAIT_BODIES.get(path, ())):
+                        or name in WAIT_BODIES.get(path, ())
+                        or (path == f"{SIM}/lib.rs" and name in HELD_BODIES)):
                     put(f"fn:{name}", pinned_text(toks[first : last + 1]))
     if not found:
         fail("found no number at all")
@@ -846,7 +853,22 @@ def suite_rules(tree, counts):
     broken = []
     for path, function, kind in sorted(counts):
         if kind in HELD_CALLS.values() and (path, function) not in HELD_AT:
-            broken.append(f"only {', '.join(' '.join(at) for at in sorted(HELD_AT))} may hold a suite run's faults until it begins them (decision 207): {path} {function} {kind}")
+            broken.append(f"only {', '.join(' '.join(at) for at in sorted(HELD_AT))} may hold a run's faults until it begins them (decision 207): {path} {function} {kind}")
+    # Each end of the held start is named once, at its one place: the storm's start from the suite's entry, and the
+    # begin of its faults in the storm (decision 207). A definition (`fn begin_faults`) is no naming.
+    named = {name: [] for name in HELD_ENDS}
+    for path in scenario_files(tree):
+        toks = tokens_of(tree.read(path))
+        functions = functions_of(toks)
+        for i in range(1, len(toks)):
+            k, t, _ = toks[i]
+            if k == "id" and t in named and toks[i - 1][1] != "fn":
+                named[t].append((path, enclosing(functions, i)))
+    for name, at in named.items():
+        if sorted(at) != sorted(HELD_ENDS[name]):
+            want = ', '.join(' '.join(x) for x in sorted(HELD_ENDS[name]))
+            have = ', '.join(' '.join(x) for x in at) or 'nowhere'
+            broken.append(f"decision 207: {name} is named once, at {want}; it is named at {have}")
         if path.startswith(SUITE + "/") and path not in SUITE_PHASE_FILES and kind in PHASE_KINDS:
             broken.append(f"only {', '.join(sorted(SUITE_PHASE_FILES))} may leave a suite run's faults off: {path} {function} {kind}")
         allowed = PHASE_FILE_KINDS.get(path)
