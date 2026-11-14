@@ -1,10 +1,10 @@
-//! `checks/49-bundle-hash`, second half (S-EVOLVE-08): the real loader, admission and a node's load decision.
+//! `checks/49-bundle-hash`, second half (S-EVOLVE-08): the one loader, admission and a node's load decision.
 //!
 //! The hash moves with everything a spec's text holds, each verdict names the hash it was reached on, and a node
 //! serves no other bundle under it. A route is only ever what the bundle declares: a record type a spec calls
 //! `Route` is a record, and makes none. What a node serves under a verdict is what that verdict holds, read through
 //! the IR's one decoder as what the loader made (`served_from_the_verdict.rs`). The script builds this against the
-//! real crates.
+//! workspace's crates.
 
 use std::fs;
 use std::path::Path;
@@ -174,7 +174,7 @@ fn verdicts_name_the_hash(spec: &str, other_spec: &str, broken: &mut Vec<String>
     if judged.key.bundle != one {
         broken.push(format!("a verdict names {}, and the bundle's hash is {one}", judged.key.bundle));
     }
-    // What a passing verdict comes to, since no real one passes until every step has landed.
+    // What a passing verdict comes to, since none admission writes passes until every step has landed.
     let admitting = VerdictRecord {
         key: VerdictKey {
             bundle: one.clone(),

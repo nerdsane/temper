@@ -93,7 +93,7 @@ impl Ready {
         *self.0.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn wait_within(&self, within: Duration) {
+    pub fn wait_within(&self, within: Duration) {
         let (open, opened) = &*self.0;
         let held = open.lock().unwrap_or_else(PoisonError::into_inner);
         drop(opened.wait_timeout_while(held, within, |open| !*open));

@@ -1,4 +1,4 @@
-//! What a client asks of any loaded app, from the app's own action table: real actions on many records, valid and
+//! What a client asks of any loaded app, from the app's own action table: declared actions on many records, valid and
 //! invalid parameters, and repeats of what was already answered, all from the seed. `temper_sim::clients` carries each
 //! ask through the faults, under its one key. Nothing here knows of an app: what it knows of a record, it was told by
 //! the checks, which read the commits.
@@ -37,8 +37,8 @@ const TEXTS: [&str; 6] = ["", "a", "b", "lost", "a longer text", "first"];
 const MILLIS: [i128; 4] = [0, 1, 1_000, 60_000];
 
 /// One record a commit has shown, as far as a client needs: the actor it sits in, and its id. A record of a type with an
-/// actor of its own sits in the actor the door names for its type and id, as a real request reaches it (DST findings
-/// 171): admission's seed check runs these asks, so a name no real request gives would be refused there.
+/// actor of its own sits in the actor the door names for its type and id, as a user's request reaches it (DST findings
+/// 171): admission's seed check runs these asks, so a name no user's request gives would be refused there.
 type Place = (String, OpaqueId);
 
 /// The records commits have shown, by type, each with the status its last commit shown left it in, so that a client can

@@ -1,5 +1,5 @@
 #!/bin/bash
-# What a real client sees of a body past the limit: curl, on a file.
+# What an outside client sees of a body past the limit: curl, on a file.
 export PATH=$HOME/.cargo/bin:$HOME/opt/bin:$PATH
 run=~/ub2/run
 tok=$(cat $run/keys/ann.token)
