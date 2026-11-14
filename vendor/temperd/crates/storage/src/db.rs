@@ -741,9 +741,11 @@ impl Capturer {
     /// end of the log, and the second reads the database file and so holds nothing back.
     /// Returns false, having changed nothing that matters, when there are commits the
     /// capturer has not copied yet, since a reset would lose them.
-    pub fn compact(&mut self) -> Result<bool> {
+    pub fn compact(&mut self, seq: u64, log_frames: u64) -> Result<bool> {
         self.release()?;
         self.acquire()?;
+        // No handler runs (the caller has seen), so the log holds exactly what SQLite counted at the last commit.
+        self.held_to(seq, log_frames, false)?;
         if !self.checkpoint()? {
             return Ok(false);
         }

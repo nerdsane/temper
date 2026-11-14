@@ -198,7 +198,7 @@ impl Slot {
         if writer.in_handler() {
             return Ok(false);
         }
-        capturer.compact()
+        capturer.compact(writer.seq(), writer.log_frames())
     }
     /// A passive checkpoint, which no commit may interleave with. Returns whether one ran.
     pub fn checkpoint(&self, now_ms: u64) -> Result<bool> {
