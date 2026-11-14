@@ -1004,7 +1004,12 @@ impl Run {
     /// A request of the install path, to be sent under a key of its own.
     fn pending_install(&mut self, is: Install) {
         let key = self.a_key();
-        self.pending.push(Pending { is, key, after: None, asks: 0 });
+        self.pending.push(Pending {
+            is,
+            key,
+            after: None,
+            asks: 0,
+        });
     }
 
     /// The first request of the install path not yet gone through that `this` takes, tried, and put at the back if it
