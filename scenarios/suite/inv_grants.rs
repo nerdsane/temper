@@ -117,11 +117,13 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::inv_door::{Asked, heard_committed};
-use super::invariant::{Broken, Heard, Invariant, LogUnread, Observed, RunStarted, Sees, Snapshot, SpecId, plain_move};
+use super::invariant::{
+    Broken, Heard, Invariant, LogUnread, Observed, RunStarted, Sees, Snapshot, SpecId, control_of, plain_move,
+};
 
 use temper_kernel::asks::Asks;
 use temper_kernel::commit::{CommitKey, CommitRecord, MoveReply, MoveRequest, RefusedFor};
-use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest, grants_in};
+use temper_kernel::control::{ControlReply, ControlRequest, grants_in};
 use temper_kernel::grants::{AdoptedGrants, reads_grants};
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::platform::CLUSTER_LOG;
@@ -197,14 +199,6 @@ impl Steady {
 fn holders(held: &HeldAt, actor: &str) -> BTreeSet<u64> {
     let holding = held.iter().filter(|(_, actors)| actors.contains(actor));
     holding.map(|(node, _)| *node).collect()
-}
-
-/// The runtime name of this actor's app's control actor, if the actor is of an app.
-pub(super) fn control_of(actor: &str) -> Option<String> {
-    let Ok(RunningScope::Actor(actor)) = mint_running(actor) else {
-        return None;
-    };
-    Some(format!("{}{CONTROL_ACTOR}", actor.app().app_key_prefix()))
 }
 
 /// Each change of an app's grants reaches every move of it in its window, and none before it (the doc above).
@@ -572,8 +566,8 @@ fn served(seen: &dyn Sees, node: u64, actor: &str) -> Read {
         Err(LogUnread::Failed(why)) => return Ok(Err((Unread::Failed, why))),
     };
     let mut log = vec![];
-    for (_, row) in rows {
-        let commit = CommitRecord::from_row(&row)
+    for (_, row) in rows.iter() {
+        let commit = CommitRecord::from_row(row)
             .map_err(|why| format!("{actor} on node {node}: a row of its log does not read: {why:?}"))?;
         log.push(commit);
     }

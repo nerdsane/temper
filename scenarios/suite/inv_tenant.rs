@@ -260,16 +260,16 @@ impl Carried {
 
     /// This node's log of this actor as its rows read now: those that begin as the rows kept for it did are taken as kept,
     /// and each after them is decoded and read for the tenants it names; the first that does not decode is `Err`.
-    fn read(&mut self, (node, actor): (u64, &str), rows: Vec<temper_kernel::Row>) -> Result<(), String> {
+    fn read(&mut self, (node, actor): (u64, &str), rows: &[temper_kernel::Row]) -> Result<(), String> {
         let own = self.tenant_of(actor);
         let mut kept = self.logs.remove(&(node, actor.to_owned())).unwrap_or_default();
         let same = kept
             .iter()
-            .zip(&rows)
+            .zip(rows)
             .take_while(|(kept, row)| kept.row == **row)
             .count();
         kept.truncate(same);
-        for row in rows.into_iter().skip(same) {
+        for row in rows.iter().skip(same) {
             let commit = decoded_row(node, actor, &row.1)?;
             let crossed_read = own.and_then(|own| {
                 let mut read = commit.platform_positions.iter();
@@ -282,7 +282,7 @@ impl Carried {
                 .filter(|(_, told)| told.written.in_bytes(&row.1));
             let names = names.map(|(place, _)| place).collect();
             kept.push(RowRead {
-                row,
+                row: row.clone(),
                 commit,
                 crossed_read,
                 names,
@@ -318,7 +318,7 @@ impl NoTenantCrossed {
         };
         let mut logs = vec![];
         for (node, actor, rows) in read.map_err(|why| self.broken(why))? {
-            kept.read((node, &actor), rows).map_err(|why| self.broken(why))?;
+            kept.read((node, &actor), &rows).map_err(|why| self.broken(why))?;
             logs.push((node, actor));
         }
         Ok(logs)

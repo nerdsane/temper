@@ -238,16 +238,20 @@ impl Written {
             .iter()
             .map(|(key, sum)| (key.as_slice(), *sum))
             .collect();
-        differs(&format!("a list under {prefix:?}"), &written, read).map_or(Ok(()), Err)
+        let read: Vec<(&[u8], u64)> = read
+            .iter()
+            .map(|(key, value)| (key.as_slice(), sum(value)))
+            .collect();
+        differs(|| format!("a list under {prefix:?}"), &written, &read).map_or(Ok(()), Err)
     }
 
-    /// Rows an observer read from the database's committed files, outside every connection, under `prefix`, are
-    /// those this process committed there: the open transaction's writes, which no committed file holds, are not
-    /// among them.
+    /// Rows an observer read from the database's committed files, outside every connection, under `prefix`, each by
+    /// its key and its value's sum (`sum`), are those this process committed there: the open transaction's writes,
+    /// which no committed file holds, are not among them.
     pub fn check_committed(
         &self,
         prefix: &[u8],
-        read: &[(Vec<u8>, Vec<u8>)],
+        read: &[(&[u8], u64)],
     ) -> std::result::Result<(), String> {
         let written: Vec<(&[u8], u64)> = self
             .kv
@@ -256,7 +260,7 @@ impl Written {
             .map(|(key, sum)| (key.as_slice(), *sum))
             .collect();
         differs(
-            &format!("the committed files under {prefix:?}"),
+            || format!("the committed files under {prefix:?}"),
             &written,
             read,
         )
@@ -381,21 +385,29 @@ impl Written {
     }
 }
 
-/// Where rows read differ from rows written, each written row its key and its value's sum, both in key order: the
-/// first row that differs, by its place and its key, or the two counts where one list only holds more rows.
-fn differs(what: &str, written: &[(&[u8], u64)], read: &[(Vec<u8>, Vec<u8>)]) -> Option<String> {
+/// Where rows read differ from rows written, each row its key and its value's sum, both in key order: the first row
+/// that differs, by its place and its key, or the two counts where one list only holds more rows. What was read is
+/// named (`what`) only where they differ.
+fn differs(
+    what: impl FnOnce() -> String,
+    written: &[(&[u8], u64)],
+    read: &[(&[u8], u64)],
+) -> Option<String> {
     let at = written
         .iter()
         .zip(read)
-        .position(|((key, sum_of), (got, value))| *key != got.as_slice() || *sum_of != sum(value));
+        .position(|(written, read)| written != read);
+    if at.is_none() && written.len() == read.len() {
+        return None;
+    }
+    let what = what();
     match at {
-        None if written.len() == read.len() => None,
         None => Some(format!(
             "{what} read {} rows, and {} were written there",
             read.len(),
             written.len()
         )),
-        Some(at) if written[at].0 == read[at].0.as_slice() => Some(format!(
+        Some(at) if written[at].0 == read[at].0 => Some(format!(
             "{what} read its row {at} under key {:?} with a value this process never wrote there",
             read[at].0
         )),

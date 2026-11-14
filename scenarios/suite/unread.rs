@@ -15,12 +15,10 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-use temper_kernel::Row;
-
-use super::invariant::{LogUnread, Seen, Sees};
+use super::invariant::{LogUnread, RowsRead, Seen, Sees};
 
 /// One node's log of one actor, as a look read it: the node, the actor, and each row as the node serves it.
-pub type Read = (u64, String, Vec<Row>);
+pub type Read = (u64, String, RowsRead);
 
 /// Each node's log of an actor that a look could not read, with why, for every later look and the run's end.
 #[derive(Debug, Default)]

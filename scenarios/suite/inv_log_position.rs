@@ -292,7 +292,7 @@ impl CheckedAtItsPosition {
         for (node, actor, rows) in read {
             let held = holding.contains(&(node, actor.clone()));
             state
-                .walk(seen, (node, &actor), rows, held)
+                .walk(seen, (node, &actor), &rows, held)
                 .map_err(|what| self.broken(what))?;
         }
         state.hear(seen);
@@ -332,12 +332,12 @@ impl Walks {
 
     /// This node's log of this actor as it reads now: what was walked of it still in place while one holder held it,
     /// and each row past that judged at its position.
-    fn walk(&mut self, seen: &dyn Sees, (node, actor): (u64, &str), rows: Vec<Row>, held: bool) -> Result<(), String> {
+    fn walk(&mut self, seen: &dyn Sees, (node, actor): (u64, &str), rows: &[Row], held: bool) -> Result<(), String> {
         let at = (node, actor.to_owned());
         let mut walk = self.walked.remove(&at).unwrap_or_default();
-        let unmoved = walk.rows.len() <= rows.len() && walk.rows.iter().zip(&rows).all(|(was, now)| was == now);
+        let unmoved = walk.rows.len() <= rows.len() && walk.rows.iter().zip(rows).all(|(was, now)| was == now);
         if !unmoved && walk.held && held {
-            return Err(moved_or_vanished((node, actor), &walk, &rows));
+            return Err(moved_or_vanished((node, actor), &walk, rows));
         }
         if unmoved && walk.held && held {
             let shown_again = walk.commits.get(walk.kept..).unwrap_or_default();
@@ -350,7 +350,7 @@ impl Walks {
         }
         // What it walks now, it shows at this look: a holder's from here on, if this node holds it now.
         walk.held = held;
-        for (index, row) in rows.into_iter().enumerate().skip(walk.rows.len()) {
+        for (index, row) in rows.iter().enumerate().skip(walk.rows.len()) {
             let commit = decoded_row(node, actor, &row.1)?;
             if u64::try_from(index).ok() != Some(commit.position) {
                 return Err(format!(
@@ -380,7 +380,7 @@ impl Walks {
                 walk.records = records.with_stored(&written.record, &written.id, written.fields.clone());
             }
             walk.commits.push(commit);
-            walk.rows.push(row);
+            walk.rows.push(row.clone());
         }
         self.walked.insert(at, walk);
         Ok(())
