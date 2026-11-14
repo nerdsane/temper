@@ -28,8 +28,8 @@ use temper_kernel::control::{ControlReply, ControlRequest};
 use temper_kernel::platform::PlatformMachine;
 use temper_sim::outside::{Answer, Outside, Turn};
 use temper_sim::{
-    BundleStore, Event, Failure, Focus, ModulesStore, NodeView, Options, OutsideWork, Request, Scenario, Schedule, Sim,
-    Step, VaultAt, World,
+    BundleStore, Event, Failure, FaultKind, Focus, ModulesStore, NodeView, Options, OutsideWork, Request, Scenario,
+    Schedule, Sim, Step, VaultAt, World,
 };
 
 use super::apps::{self, Loaded, Place};
@@ -224,6 +224,8 @@ pub struct Storm {
     focus: Focus,
     /// The invariants it holds every step of its run to, and the end look.
     judges: fn() -> Vec<Box<dyn Invariant>>,
+    /// How many steps it draws, each as likely: its seed draws one.
+    steps: &'static [usize],
     /// Whether it recovers as temperd's storms do (decision 208: storm, quiet, recover): its quiet phase asks again, by
     /// its request and under its key, every storm move whose caller the front told nothing (a 503, or no answer), its
     /// shell's asks of its record or not (`Run::open`), and the audit's floor, that its look holds a receipt, is held
@@ -242,6 +244,7 @@ pub const EVERY_INVARIANT: Storm = Storm {
     reads: READS,
     focus: Focus::NONE,
     judges: invariant::every,
+    steps: &STEPS,
     recovers: false,
 };
 
@@ -259,10 +262,18 @@ pub const COMMITS_AND_LOGS: Storm = Storm {
     focus: Focus {
         families: COMMITS_FAMILIES,
         corrupts_disks: true,
+        on_pending_work: &COMMITS_ON_PENDING_WORK,
     },
     judges: invariant::every,
+    steps: &COMMITS_STEPS,
     recovers: true,
 };
+/// How many steps the commits storm draws: 160, the shortest that met its reach targets, the make step drawing new
+/// records under its faults (run/logs/storm-reshape/ in the records, decision 213).
+const COMMITS_STEPS: [usize; 1] = [160];
+/// What the commits storm leans on of the kinds that land on pending work (decision 213): a crash in a commit's disk
+/// work, by this factor on top of its family's.
+const COMMITS_ON_PENDING_WORK: [(FaultKind, u32); 1] = [(FaultKind::CrashInCommit, 8)];
 /// How many tenants the commits storm's platform makes: one, so its callers' moves land on few actors.
 const COMMITS_TENANTS: [usize; 1] = [1];
 /// How many records of the counter its callers ask of, each as likely: few, so races land on one record.
@@ -278,10 +289,13 @@ const COMMITS_KINDS: [(Kind, u32); 4] = [
 ];
 /// How often it draws a read, on the same scale: as often as a move and more, for the reads' judges.
 const COMMITS_READS: u32 = 4_000;
-/// The factor of each family of faults for the commits storm, by `Focus`'s places: crashes 2, torn writes and lost syncs
-/// 2, stalls 2, a takeover 4, the network 1, the store's losses 2, a corrupted upload 1, the disk 2, clock skew 4, a
-/// store's conflict 1, slowness 2, a roll 1.
-const COMMITS_FAMILIES: [u32; 12] = [2, 2, 2, 4, 1, 2, 1, 2, 4, 1, 2, 1];
+/// The factor of each family of faults for the commits storm, by `Focus`'s places: a takeover and clock skew 2, every
+/// other family 1. Chosen by reach (decisions 208 and 213): over seeds 0-38 of 0-63 at 40 to 160 steps, the factors that
+/// had crashes, torn writes, stalls, the store's losses, the disk and slowness at 2 and a takeover and clock skew at 4
+/// let 63 of 620 storm writes reach their record and 19 commit under the faults (a node reached its 228th process in
+/// one run), where these let 244 of 730 reach it and 77 commit, the same as every family at 1 (273 of 771, 77), with
+/// more takeovers (258 against 175) for the commit-path races (run/logs/storm-reshape/ in the records).
+const COMMITS_FAMILIES: [u32; 12] = [1, 1, 1, 2, 1, 1, 1, 1, 2, 1, 1, 1];
 
 impl Storm {
     /// Whether its tenants install this app, by its place among `APP_NAMES` (a written schedule's own app, past them, is
@@ -334,7 +348,7 @@ impl Swarm {
     pub fn of(seed: u64, storm: &Storm) -> Self {
         let mut draw = Schedule::stream(seed, "suite storm");
         let count = NODES[draw.choose(NODES.len())];
-        let steps = STEPS[draw.choose(STEPS.len())];
+        let steps = storm.steps[draw.choose(storm.steps.len())];
         let records = storm.records[draw.choose(storm.records.len())];
         let tenants = storm.tenants[draw.choose(storm.tenants.len())];
         let mut kinds: Vec<(Kind, u32)> = storm
