@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Many real HTTP requests at once: load.py <port> <token file> <threads> <file of lines: method TAB path TAB key TAB body>.
+"""Many HTTP requests at once, over TCP sockets: load.py <port> <token file> <threads> <file of lines: method TAB path TAB key TAB body>.
 Prints what came back, by code, and how long each took. Never prints a credential."""
 import collections, http.client, sys, threading, time, json
 
