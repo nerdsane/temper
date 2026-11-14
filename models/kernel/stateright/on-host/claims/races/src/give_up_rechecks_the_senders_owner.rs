@@ -1,6 +1,6 @@
 //! G-RECHECK on Deliver (4.3, 4.9, M-4, U-1). 4.3 says Deliver has no epoch test, which is safe while a
 //! view holds only confirmed commits. With a fence at the reply a replaced holder's view can hold its
-//! own Close, which the next owner's Snap drops, so a GiveUp must pass the gate.
+//! own Close, which the next owner's Snap drops, so a GiveUp must pass the recheck.
 //! Removed: Deliver sends from the view. reg frees a value whose record is still open in the restore.
 
 use stateright::{Model, Property};

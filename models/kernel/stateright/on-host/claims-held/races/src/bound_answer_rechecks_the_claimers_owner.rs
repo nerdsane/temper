@@ -1,6 +1,6 @@
 //! G-RECHECK on a bound answer (4.4, 4.9, L-6, U-1). A handler can run on a replaced holder, and its view
 //! can hold its own create before a Recheck. That create can be dropped by the next owner's Snap, so
-//! AnswerCheck's `bound`, which sends no write of its own, must pass the gate too.
+//! AnswerCheck's `bound`, which sends no write of its own, must pass the recheck too.
 //! Removed: `bound` leaves from the view. The value is bound for good to a record no restore holds.
 
 use stateright::{Model, Property};

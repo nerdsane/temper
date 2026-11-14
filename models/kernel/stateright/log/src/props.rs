@@ -47,7 +47,7 @@ fn a_holder_has_loaded_everything_before_it_serves(_: &LogModel, s: &State) -> b
     })
 }
 
-/// A read returned only after the gate sees every commit answered before it.
+/// A read returned only after the recheck sees every commit answered before it.
 fn a_read_sees_every_earlier_answer(_: &LogModel, s: &State) -> bool {
     !s.stale_read
 }
@@ -78,7 +78,7 @@ pub const EXPECTED_TO_FAIL: &[&str] = &["X-1 no_client_is_told_of_a_write_stored
 /// is labelled vacuous.
 fn witnesses() -> Vec<Property<LogModel>> {
     vec![
-        // SC-1, S-4: a write stored by a replaced holder, whose reply the gate then refused.
+        // SC-1, S-4: a write stored by a replaced holder, whose reply the recheck then refused.
         Property::sometimes("W-gate replaced_holders_write_refused_at_the_gate", |_, s: &State| s.shown.reply_refused_for_a_stored_write),
         // SC-3: a repeat of a committed key answered by a holder that took over.
         Property::sometimes("W-repeat repeat_reaches_a_holder_that_took_over", |_, s: &State| s.shown.repeat_answered_after_takeover),
