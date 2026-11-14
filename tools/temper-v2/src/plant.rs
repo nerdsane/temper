@@ -35,6 +35,9 @@ pub const CLEAN_SEEDS: usize = 4;
 /// The verdict of a storm plant whose scenario passed on none of the seeds tried on the clean tree: nothing could judge
 /// the plant, so it is never caught and no row counts it.
 pub const NO_CLEAN_SEED: &str = "no-clean-seed";
+/// The verdict of a plant whose check script ended with no answer, an exit other than 0 and 1, both on the clean tree
+/// and with the plant in: nothing judged it, so it is never caught and no row counts it.
+pub const NO_ANSWER: &str = "no-answer";
 
 pub fn slots() -> usize {
     thread::available_parallelism().map_or(1, |n| (n.get() / 4).max(1))
@@ -70,23 +73,22 @@ struct Clean {
 impl Clean {
     fn shown(&self, check: &str, head: &str) -> String {
         let tried = self.passed.len() + self.failed.len();
-        let known = if self.known > 0 {
-            format!("; {} of them answered by an earlier run at this commit", self.known)
-        } else {
-            String::new()
+        let passed = match self.passed.len() {
+            0 => "on none".to_string(),
+            n => format!("on seeds {}, {n}", listed(&self.passed)),
         };
         let failed = if self.failed.is_empty() {
             String::new()
         } else {
-            format!(", failing on {}", listed(&self.failed))
+            format!("; it failed on {}", listed(&self.failed))
         };
-        let passed = if self.passed.is_empty() {
-            "on none".to_string()
-        } else {
-            format!("on seeds {}", listed(&self.passed))
+        let known = match self.known {
+            0 => String::new(),
+            n => format!("; {n} of them answered by an earlier run at this commit"),
         };
         format!(
-            "plant: {check} passes on the clean tree at {} {passed}, of {tried} of the {} seeds tried{failed}{known}; {} s",
+            "plant: {check} passes on the clean tree at {} {passed} of the {tried} seeds tried, of the {} in \
+             checks/dst-seeds{failed}{known}; {} s",
             &head[..head.len().min(12)],
             self.of,
             self.secs
@@ -320,7 +322,7 @@ impl Bench {
     /// holds of the runs that have ended: then it starts no more and stops the ones still going, which it leaves out.
     fn run_seeds(&self, check: &str, seeds: &[u64], enough: impl Fn(&[Seed]) -> bool + Sync) -> Result<Vec<Seed>> {
         let next = AtomicUsize::new(0);
-        let stop = AtomicBool::new(false);
+        let stop = AtomicBool::new(enough(&[]));
         let ended: Mutex<Vec<Seed>> = Mutex::new(Vec::new());
         let errors: Mutex<Vec<String>> = Mutex::new(Vec::new());
         thread::scope(|scope| {
@@ -571,10 +573,11 @@ impl Bench {
         let verdict = match base {
             Base::Whole(base_code, base_said) => {
                 let (code, text) = self.run_check(&plant.check, true)?;
-                match kept_the_base(&plant.check, *base_code, base_said, &text) {
+                let verdict = match kept_the_base(&plant.check, *base_code, base_said, &text) {
                     Some(why) => ("error", why),
                     None => judged(&plant.check, scenario, invariant, line, code, &text),
-                }
+                };
+                beside_the_base(*base_code, base_said, code, &text, verdict)
             }
             Base::Seeds(clean) => self.on_seeds(plant, &clean.passed)?,
         };
@@ -657,6 +660,9 @@ pub fn before_the_plant(plant: &Plant, scenario: bool, base_code: i32, base_said
             ));
         }
         1 => {}
+        // A check script with no answer on the clean tree, which stopped for another reason than a finding, judges
+        // only by a line it says with the plant in and not on the clean tree.
+        _ if !scenario && plant.line.is_some() => {}
         code => {
             return Some(format!(
                 "{check} fails without the plant, and not on an assertion: exit {code}"
@@ -666,8 +672,34 @@ pub fn before_the_plant(plant: &Plant, scenario: bool, base_code: i32, base_said
     unfit_line(plant, base_said, patch)
 }
 
+/// A plant's verdict beside a check script that ended with no answer on the clean tree, an exit other than 0 and 1: it
+/// says so and why, the clean run's last line. With no answer with the plant in either, the plant is `NO_ANSWER`, never
+/// caught; with exit 1, it is caught only on its line, as `judged` reads it.
+pub fn beside_the_base(
+    base_code: i32,
+    base_said: &str,
+    code: i32,
+    text: &str,
+    judged: (&'static str, String),
+) -> (&'static str, String) {
+    let last = |said: &str| said.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default().to_string();
+    if base_code == 0 || base_code == 1 {
+        return judged;
+    }
+    let none = format!("clean check has no answer: exit {base_code}: {}", last(base_said));
+    if code == 0 || code == 1 {
+        return (judged.0, format!("{none} | {}", judged.1));
+    }
+    (
+        NO_ANSWER,
+        format!("{none} | no answer with the plant either: exit {code}: {}", last(text)),
+    )
+}
+
+/// A clean run that failed on an assertion (exit 1) must have each of its lines said with the plant in too. One with no
+/// answer held no finding for the plant's line to re-word, and the plant's run may stop before the step it stopped at.
 pub fn kept_the_base(check: &str, base_code: i32, base_said: &str, text: &str) -> Option<String> {
-    if base_code == 0 {
+    if base_code != 1 {
         return None;
     }
     let with_it: BTreeSet<&str> = text.lines().collect();
@@ -889,6 +921,7 @@ pub fn judged_cases() -> (usize, Vec<String>) {
 
 type SeedCase<'a> = (&'a str, &'a [(u64, i32, &'a str)], &'a str);
 type FirstCase<'a> = (&'a str, &'a BTreeMap<u64, bool>, Vec<Seed>, Vec<u64>);
+type BesideCase<'a> = (&'a str, i32, i32, (&'static str, String), &'a str);
 
 /// A storm plant's rules on the clean tree's seeds 1, 4 and 6: which of them it is judged on, and its verdict from
 /// their runs.
@@ -996,7 +1029,35 @@ fn seed_cases() -> (usize, Vec<String>) {
             ));
         }
     }
-    (cases.len() + first_cases.len(), broken)
+    let line = "intent-chain: the finish stays pending";
+    let caught = || ("caught", String::new());
+    let beside_cases: [BesideCase<'_>; 4] = [
+        ("its check passes without it", 0, 1, caught(), "caught"),
+        ("its check ends without it with no answer, and exits 1 on its line with it", 2, 1, caught(), "caught"),
+        (
+            "its check ends without it with no answer, and exits 1 not on its line with it",
+            2,
+            1,
+            ("missed", String::new()),
+            "missed",
+        ),
+        (
+            "its check ends with no answer both without it and with it",
+            2,
+            2,
+            ("error", String::new()),
+            NO_ANSWER,
+        ),
+    ];
+    for (what, base_code, code, judged, want) in beside_cases {
+        let (got, _) = beside_the_base(base_code, "the program: a seed failed another way", code, line, judged);
+        if got != want {
+            broken.push(format!(
+                "the plant runner's rules: when {what}, a plant must be {want}, and was {got}"
+            ));
+        }
+    }
+    (cases.len() + first_cases.len() + beside_cases.len(), broken)
 }
 
 type BaseCase<'a> = (&'a str, Option<&'a str>, bool, i32, &'a str, bool);
@@ -1007,7 +1068,7 @@ fn base_cases() -> (usize, Vec<String>) {
         "scope: crates/temper-io/src/listen.rs: Arc shares a trait object, and nothing can read what one holds";
     let patch =
         "diff --git a/x.rs b/x.rs\n--- a/x.rs\n+++ b/x.rs\n@@ -1 +1,2 @@\n fn f() {}\n+static CATALOG: u8 = 0;\n";
-    let cases: [BaseCase<'_>; 8] = [
+    let cases: [BaseCase<'_>; 11] = [
         (
             "its check passes without it and it names no line",
             None,
@@ -1049,13 +1110,30 @@ fn base_cases() -> (usize, Vec<String>) {
             true,
         ),
         (
-            "its check fails without it, not on an assertion",
+            "its check ends without it with no answer, and it names a line the clean run does not say",
             Some(line),
+            false,
+            2,
+            base_red,
+            false,
+        ),
+        (
+            "its check ends without it with no answer, and it names no line",
+            None,
             false,
             2,
             base_red,
             true,
         ),
+        (
+            "its check ends without it with no answer, and it names a line the clean run says",
+            Some("Arc shares a trait object"),
+            false,
+            2,
+            base_red,
+            true,
+        ),
+        ("its scenario crashes without it", Some(line), true, 2, "", true),
         ("its scenario fails without it", Some(line), true, 1, "", true),
         (
             "its scenario passes without it and it names a line",
@@ -1090,7 +1168,7 @@ fn base_cases() -> (usize, Vec<String>) {
         }
     }
     let red = "scope: crates/temper-io/src/listen.rs: Arc shares a trait object\nscope: 1 of 2 crates read";
-    let kept_cases: [KeptCase<'_>; 6] = [
+    let kept_cases: [KeptCase<'_>; 7] = [
         ("its check passes without it", 0, "", "anything at all", false),
         (
             "each of the base's lines is said with it too",
@@ -1125,6 +1203,13 @@ fn base_cases() -> (usize, Vec<String>) {
             1,
             "scope: a finding\nlisten.rs: ok",
             "scope: a finding",
+            false,
+        ),
+        (
+            "its check ended without it with no answer, and that run's lines are gone with it",
+            2,
+            red,
+            "scope: its own line",
             false,
         ),
     ];
