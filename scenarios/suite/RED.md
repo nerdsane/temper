@@ -194,6 +194,10 @@ app's key write may never have been carried out, or may have been lost with its 
 the make. It is a red of its own, not the schedule's race: `commit_time_moves_only_forward` passed the placed commit
 on that seed, and seeds 6, 16 and 19, which placed the same race, pass. Cause not yet known (DST-FINDINGS 227).
 
+Replayed (DST-FINDINGS 227 says how). The platform log answered the make Applied at 4, twice, to two callers. The
+shell's carry-out of the app's key reached the store with a GET once and never its PUT, and each caller was told 503.
+Nothing asked the make again before the run ended, as the storm's quiet phase would have.
+
 ## The inherited-fire schedule places no race yet (log-position's)
 
 a_fire_on_the_rows_a_new_holder_inherited (schedules.rs) never placed its race at its first commits: on the scenarios
