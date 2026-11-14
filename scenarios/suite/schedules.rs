@@ -100,7 +100,7 @@
 use super::apps::{self, Place};
 use super::caller::Claims;
 use super::front;
-use super::invariant::{Sees, ServedLog};
+use super::invariant::ServedLog;
 use super::storm::Run;
 use crate::Ending;
 use crate::client::{Asked, To};
