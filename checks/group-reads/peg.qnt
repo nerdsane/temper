@@ -1,8 +1,8 @@
 // A board and its pegs, where a request makes a peg (S-IR-04, decision 204 (c)): a peg's id is its board's and a part,
 // as its board's group names it. A request that names a peg by an id with no board in it makes none, and nor does Quint
-// make one under such an id, so a peg's parent is always its board, in its board's actor. A peg's ping asks its board's
-// pinged as a later move of the group, by the parent's id. Only the authored part is here: a check writes the marked part
-// as an authoring tool would, and then the one loader reads it.
+// make one under such an id, so a peg's parent's id is always a board's, whose actor holds the peg, though that board may
+// not be there. A peg's ping asks its board's pinged as a later move of the group, by the parent's id. Only the authored
+// part is here: a check writes the marked part as an authoring tool would, and then the one loader reads it.
 module board_record {
   import temper.* from "./temper"
 
