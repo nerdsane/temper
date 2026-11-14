@@ -1283,12 +1283,7 @@ fn a_life_begun_where_the_last_began(run: &mut Run, seed: u64, at: usize) -> Tri
         let said = format!("no node was up after {DRIVE_STEPS} of the seed's steps");
         return Err(life_missed(run, seed, BEGUN_AGAIN, &said));
     };
-    let placed = two_lives_begun_at_one_ms(run, seed, at, (node, &app));
-    // The node comes back, so the next try has every node, unless the seed's own steps already have.
-    if !nodes(run).contains(&node) {
-        run.apply(Step::Boot(node))?;
-    }
-    placed
+    two_lives_begun_at_one_ms(run, seed, at, (node, &app))
 }
 
 /// The race on this node, the counter's app's keys written there in each of two lives begun at one ms on its clock.
@@ -1308,11 +1303,14 @@ fn two_lives_begun_at_one_ms(run: &mut Run, seed: u64, at: usize, (node, app): (
     }
     run.apply(Step::Crash(node))?;
     run.apply(Step::Advance(past_the_lease(run)))?;
-    if let Some(told) = written_anywhere(run, (tenant, id), &format!("life_{at}_before"))? {
+    let before = written_anywhere(run, (tenant, id), &format!("life_{at}_before"))?;
+    // It boots whatever that write was told, so no try leaves down a node its own crash took.
+    let first = booted_at(run, node, widest)?;
+    if let Some(told) = before {
         let said = format!("the platform's write of life_{at}_before at any node's front was told {told}");
         return Err(life_missed(run, seed, BEGUN_AGAIN, &said));
     }
-    let Some(first) = booted_at(run, node, widest)? else {
+    let Some(first) = first else {
         return Err(life_missed(
             run,
             seed,
@@ -1324,7 +1322,7 @@ fn two_lives_begun_at_one_ms(run: &mut Run, seed: u64, at: usize, (node, app): (
         return Err(life_missed(run, seed, BEGUN_AGAIN, &said));
     }
     // Its clock back to the ms its last life began at, and a new life at once.
-    let before = wall_of(run, node).unwrap_or(first);
+    let stepped = wall_of(run, node).unwrap_or(first);
     let run_ms = i64::try_from(run.sim.world().wall_ms()).unwrap_or(i64::MAX);
     let back = i64::try_from(first).unwrap_or(i64::MAX).saturating_sub(run_ms);
     let second = booted_at(run, node, back)?;
@@ -1338,7 +1336,7 @@ fn two_lives_begun_at_one_ms(run: &mut Run, seed: u64, at: usize, (node, app): (
     eprintln!(
         "note: seed {seed} life: node {node}'s two lives began at {first} ms on its clock, stepped back {} ms between \
          them, and each sealed a key of app {id} of tenant {tenant} at its front",
-        before.saturating_sub(first)
+        stepped.saturating_sub(first)
     );
     Ok(())
 }
