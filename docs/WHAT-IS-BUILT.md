@@ -111,7 +111,7 @@ The platform makes tenants, and each binds the issuers it accepts. A caller sign
 | One seed gives one trace | In part | `60-dst` ran 14 of the storm's seeds, and each other scenario's first seed, twice, and no trace differed. Red (heavy): `47-determinism`, the linter that keeps outside values out |
 | The storm's invariants | Not shown | Section 6 |
 | The older scenarios | Retired | At `12d937200`, 325 of the 450 had a red seed. docs/DST-CLAIMS.md replaces them |
-| The promises it holds | In part | docs/DST-CLAIMS.md (read, not run): of 71, 1 covered, 5 partly, 65 not yet, 34 of those judged only by the retired scenarios |
+| The promises it holds | In part | docs/DST-CLAIMS.md (read, not run): of 71, 1 covered, 6 partly, 64 not yet, 33 of those judged only by the retired scenarios |
 | Finding bugs in v2's code and the pinned runtime | In part | docs/DST-FINDINGS.md, part 1, read, and nothing was run again for this: of its 114 bugs, today's suite found 6, retired scenarios on production code under the fault the bug needed 13 (drawn from the seed 11, placed by the script 2), retired scenarios and checks that needed no fault 34, a stand-in or a parallel implementation 9, and use, other checks, the model checker, reviews and audits 52. Each retired world but the host kit drove production code through a client of its own, which a stricter reading counts as a parallel implementation, moving most of the 13 and the 34 there. By audit G's reading of the entries, the suite's RED.md, the simulator audit and docs/DST-CLAIMS.md, a suite judge showed 8 of the bugs, a judge's rule holds 2 more though no run shows the storm reaching them, and 11 are held in part |
 
 ## 10. Models and proofs

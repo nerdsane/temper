@@ -45,14 +45,14 @@ Sesh); made-ids draws only once the setup is over, and at a94723abc the 37 seeds
 12d937200's traces. Of the seeds named here, 8, 25 and 61 install nothing at 9a6830b89, where at ebffd6aee they failed
 the audit's floor (below), and 14 passes.
 
-scenario=a_storm_holds_every_invariant seed=0 commit=9a6830b89ddfdc351a00fb270a2be9c2bd1edca6 assertion=transition 24912: nothing tested: nothing installed under its faults: seed 0's setup made 1 tries at the install path, each of up to 40 requests, and installed no app through the front, so no caller asked anything of one: try 1: 40 requests, 19 through, 18 still to go (next Some(App(0, 1))), the last answered 503
-scenario=a_storm_holds_every_invariant seed=8 commit=9a6830b89ddfdc351a00fb270a2be9c2bd1edca6 assertion=transition 229258: nothing tested: nothing installed under its faults: seed 8's setup made 1 tries at the install path, each of up to 160 requests, and installed no app through the front, so no caller asked anything of one: try 1: 160 requests, 24 through, 18 still to go (next Some(Deploy(0, 2))), the last answered 503
-scenario=a_storm_holds_every_invariant seed=13 commit=9a6830b89ddfdc351a00fb270a2be9c2bd1edca6 assertion=transition 27764: nothing tested: nothing installed under its faults: seed 13's setup made 1 tries at the install path, each of up to 40 requests, and installed no app through the front, so no caller asked anything of one: try 1: 40 requests, 2 through, 2 still to go (next Some(Issuer(0))), the last answered 503
-scenario=a_storm_holds_every_invariant seed=18 commit=9a6830b89ddfdc351a00fb270a2be9c2bd1edca6 assertion=transition 204492: nothing tested: nothing installed under its faults: seed 18's setup made 1 tries at the install path, each of up to 80 requests, and installed no app through the front, so no caller asked anything of one: try 1: 80 requests, 9 through, 12 still to go (next Some(App(0, 0))), the last answered 503
-scenario=a_storm_holds_every_invariant seed=22 commit=9a6830b89ddfdc351a00fb270a2be9c2bd1edca6 assertion=transition 42301: nothing tested: nothing installed under its faults: seed 22's setup made 1 tries at the install path, each of up to 40 requests, and installed no app through the front, so no caller asked anything of one: try 1: 40 requests, 5 through, 13 still to go (next Some(App(0, 2))), the last answered 503
-scenario=a_storm_holds_every_invariant seed=25 commit=9a6830b89ddfdc351a00fb270a2be9c2bd1edca6 assertion=transition 21003: nothing tested: nothing installed under its faults: seed 25's setup made 1 tries at the install path, each of up to 40 requests, and installed no app through the front, so no caller asked anything of one: try 1: 40 requests, 19 through, 13 still to go (next Some(Deploy(1, 4))), the last answered 503
-scenario=a_storm_holds_every_invariant seed=27 commit=9a6830b89ddfdc351a00fb270a2be9c2bd1edca6 assertion=transition 126888: nothing tested: nothing installed under its faults: seed 27's setup made 1 tries at the install path, each of up to 160 requests, and installed no app through the front, so no caller asked anything of one: try 1: 160 requests, 10 through, 18 still to go (next Some(App(0, 3))), the last answered 503
-scenario=a_storm_holds_every_invariant seed=61 commit=9a6830b89ddfdc351a00fb270a2be9c2bd1edca6 assertion=transition 22045: nothing tested: nothing installed under its faults: seed 61's setup made 1 tries at the install path, each of up to 40 requests, and installed no app through the front, so no caller asked anything of one: try 1: 40 requests, 15 through, 18 still to go (next Some(Deploy(0, 2))), the last answered 200
+scenario=a_storm_holds_every_invariant seed=0 commit=1be88eb66d46c00d1a06ee31e96962d6fa535168 assertion=transition 25180: nothing tested: nothing installed under its faults: seed 0's setup made 1 tries at the install path, each of up to 40 requests, and installed no app through the front, so no caller asked anything of one: try 1: 40 requests, 18 through, 18 still to go (next Some(App(0, 1))), the last answered 200
+scenario=a_storm_holds_every_invariant seed=8 commit=1be88eb66d46c00d1a06ee31e96962d6fa535168 assertion=transition 231568: nothing tested: nothing installed under its faults: seed 8's setup made 1 tries at the install path, each of up to 160 requests, and installed no app through the front, so no caller asked anything of one: try 1: 160 requests, 25 through, 18 still to go (next Some(Adopted(0, 3, 3))), the last answered 503
+scenario=a_storm_holds_every_invariant seed=13 commit=1be88eb66d46c00d1a06ee31e96962d6fa535168 assertion=transition 27764: nothing tested: nothing installed under its faults: seed 13's setup made 1 tries at the install path, each of up to 40 requests, and installed no app through the front, so no caller asked anything of one: try 1: 40 requests, 2 through, 2 still to go (next Some(Issuer(0))), the last answered 503
+scenario=a_storm_holds_every_invariant seed=18 commit=1be88eb66d46c00d1a06ee31e96962d6fa535168 assertion=transition 204492: nothing tested: nothing installed under its faults: seed 18's setup made 1 tries at the install path, each of up to 80 requests, and installed no app through the front, so no caller asked anything of one: try 1: 80 requests, 9 through, 12 still to go (next Some(App(0, 0))), the last answered nothing
+scenario=a_storm_holds_every_invariant seed=22 commit=1be88eb66d46c00d1a06ee31e96962d6fa535168 assertion=transition 42301: nothing tested: nothing installed under its faults: seed 22's setup made 1 tries at the install path, each of up to 40 requests, and installed no app through the front, so no caller asked anything of one: try 1: 40 requests, 5 through, 13 still to go (next Some(App(0, 2))), the last answered 503
+scenario=a_storm_holds_every_invariant seed=25 commit=1be88eb66d46c00d1a06ee31e96962d6fa535168 assertion=transition 21003: nothing tested: nothing installed under its faults: seed 25's setup made 1 tries at the install path, each of up to 40 requests, and installed no app through the front, so no caller asked anything of one: try 1: 40 requests, 19 through, 13 still to go (next Some(Deploy(1, 4))), the last answered 503
+scenario=a_storm_holds_every_invariant seed=27 commit=1be88eb66d46c00d1a06ee31e96962d6fa535168 assertion=transition 126888: nothing tested: nothing installed under its faults: seed 27's setup made 1 tries at the install path, each of up to 160 requests, and installed no app through the front, so no caller asked anything of one: try 1: 160 requests, 10 through, 18 still to go (next Some(App(0, 3))), the last answered nothing
+scenario=a_storm_holds_every_invariant seed=61 commit=1be88eb66d46c00d1a06ee31e96962d6fa535168 assertion=transition 22045: nothing tested: nothing installed under its faults: seed 61's setup made 1 tries at the install path, each of up to 40 requests, and installed no app through the front, so no caller asked anything of one: try 1: 40 requests, 15 through, 18 still to go (next Some(Deploy(0, 2))), the last answered 200
 
 ## The storm committed nothing (B, the suite's base)
 
@@ -76,6 +76,14 @@ with no credential). Each caller tried again under its key for 60 s, by the one 
 through. The quiet phase, which asks each again once the faults stop, does not run once the audit's floor has failed
 (mod.rs's `a_storm`), so whether these moves commit then is not shown.
 
+At 1be88eb66, the status draws (B's) on main 545917022, the red lines above are redone, each seed in the class it had at
+9a6830b89; seeds 2 and 14, which passed at 9a6830b89, hold no receipt there, as they do at main 545917022 itself, so
+main's own moves since took them there, not the status draws. Of seeds 0-63 there 22 passed, 34 installed nothing and 8
+held no receipt (2, 9, 14, 34, 36, 37, 51 and 58), seed for seed the ends main 545917022 has; the 34 that install
+nothing have main's traces. Seed 6 passes at both (11 receipts there, 7 at main); it held no receipt, at transition
+22409, on suite-tenant-auth's run at e60b278ae (covers-e60b278ae.log in the records), a tree with more than main
+545917022's. The seeds' runs: run/logs/dstp-B/status-draws-storm-0-63.log in the records.
+
 The storm's fix (made-ids, B's): a move but a make is drawn on a record the client heard one of its moves commit on, or
 on one slot beside those (a record asked of and not heard made, or a fresh one), and a make names a record of its type
 no one made yet. At a94723abc, made-ids on main 12d937200, 11 of seeds 0-63 failed so (1, 4, 15, 19, 27, 31, 38, 46, 51,
@@ -88,8 +96,10 @@ records, its finding 11): the audit read a platform log's reply as a record read
 by its own form; at 12d937200 seeds 2 and 27 hold no receipt instead and seed 11 passes, and at 9a6830b89 seed 2 passes
 and seed 27 installs nothing.
 
-scenario=a_storm_holds_every_invariant seed=9 commit=9a6830b89ddfdc351a00fb270a2be9c2bd1edca6 assertion=transition 54412: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: Judged { receipts: 0, refusals: 0, reads: 94, claim_nothing: 1, unjudged: 249 }
-scenario=a_storm_holds_every_invariant seed=34 commit=9a6830b89ddfdc351a00fb270a2be9c2bd1edca6 assertion=transition 58145: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: Judged { receipts: 0, refusals: 0, reads: 95, claim_nothing: 1, unjudged: 212 }
+scenario=a_storm_holds_every_invariant seed=9 commit=1be88eb66d46c00d1a06ee31e96962d6fa535168 assertion=transition 56796: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: AuditCounts { receipts: 0, refusals: 0, reads: 104, claim_nothing: 1, unjudged: 95 }
+scenario=a_storm_holds_every_invariant seed=34 commit=1be88eb66d46c00d1a06ee31e96962d6fa535168 assertion=transition 57517: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: AuditCounts { receipts: 0, refusals: 0, reads: 76, claim_nothing: 1, unjudged: 77 }
+scenario=a_storm_holds_every_invariant seed=2 commit=1be88eb66d46c00d1a06ee31e96962d6fa535168 assertion=transition 30849: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: AuditCounts { receipts: 0, refusals: 4, reads: 289, claim_nothing: 0, unjudged: 225 }
+scenario=a_storm_holds_every_invariant seed=14 commit=1be88eb66d46c00d1a06ee31e96962d6fa535168 assertion=transition 25946: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: AuditCounts { receipts: 0, refusals: 0, reads: 207, claim_nothing: 0, unjudged: 148 }
 
 ## A move no node showed again (`grants_reach_in_time` at the run's end)
 
@@ -179,7 +189,7 @@ is DST-FINDINGS 202's class above. Seed 0 there passes the setup with the vault 
 installs nothing. So no seed of these stands as the vault's own red or green after that merge; the one red-then-green is
 seed 3 at 4ac4a967e and 12feef44d.
 
-## A made app with no data key on the store (`made_keys_in_the_table` at the run's end; clock-back's, DST-FINDINGS 227, cause not yet known)
+## A made app with no data key on the store (`made_keys_in_the_table` at the run's end; clock-back's, DST-FINDINGS 227, replayed, whether a bug open)
 
 `a_commit_after_its_new_holders_clock_steps_back` seed 2 placed its race and then failed at the run's end on another
 invariant. This is the scenarios binary's line, run as `temper-v2 dst` runs it (opt-level 2, `env -i`, an empty
@@ -189,10 +199,16 @@ run/logs/clock-back/clock-back-clean-and-planted-1fd15f4e6.log), trace 0a9b6fecf
 a_commit_after_its_new_holders_clock_steps_back seed 2: transition 17314: made_keys_in_the_table () broke at the run's end: the app t124b1606ae8ba24fce646592a1506a6d-a817f9f16c50bfa575fc7386e2c991657-control made at 4 of t124b1606ae8ba24fce646592a1506a6d-platform has no data key on the store: nothing holds /suite-cluster/keys/t124b1606ae8ba24fce646592a1506a6d-a817f9f16c50bfa575fc7386e2c991657-/app, so nothing sealed under it opens anywhere
 
 The client heard an app made at position 4 of its tenant's platform log, and at the run's end the operator's store
-holds no data key for that app (S-DOOR-03: a made app's key is in the key table). The cause hasn't been read yet: the
-app's key write may never have been carried out, or may have been lost with its node, after the platform log answered
-the make. It is a red of its own, not the schedule's race: `commit_time_moves_only_forward` passed the placed commit
-on that seed, and seeds 6, 16 and 19, which placed the same race, pass. Cause not yet known (DST-FINDINGS 227).
+holds no data key for that app (S-DOOR-03: a made app's key is in the key table). It is a red of its own, not the
+schedule's race: `commit_time_moves_only_forward` passed the placed commit on that seed, and seeds 6, 16 and 19, which
+placed the same race, pass. The replay below gives the course of events; whether it is a bug is open (DST-FINDINGS 227).
+
+Replayed at abf3c24ac (b6d39fa39 with prints never landed), seed 2, trace 87c59873ab413c08, transition 50612, another
+trace than the 0a9b6fecffc5e362 above; the same trace comes without the prints at 26951de46, b6d39fa39's tree
+(DST-FINDINGS 227 says how). The platform log answered the make Applied at 4 for two callers' requests. The store heard
+one GET for the app's key and no PUT, and each caller was told 503. Nothing asked the make again after caller 92's
+ask. Read from the code, not seen: the suite's quiet phase sends such a request again under its key (quiet.rs
+`settle`), and the schedules in schedules.rs end with none.
 
 ## The inherited-fire schedule places no race yet (log-position's)
 
