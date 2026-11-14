@@ -9,8 +9,8 @@
 //! it names (`pager.artefact`, hex as admission writes it), and which checks/85-suite-verdicts-are-admissions holds to
 //! what admission journals now, as production reads it, so no solver and no compiler runs in a storm. A node reads a bundle it was not started with,
 //! and its modules, from what admission journaled for that app, as temper-serve's program reads its store. The ledger
-//! (ledger.qnt), whose policy turns on a role and a state, loads the same way for inv_policy's table; the storm installs
-//! it once its grant step does. A written schedule may install one more the same way, a guarded counter (guarded.qnt: a
+//! (ledger.qnt), whose policy turns on a role and a state, loads the same way, for inv_policy's table and for the
+//! tenants and sign-in storm, which installs one in each tenant and gives and takes its clerk role. A written schedule may install one more the same way, a guarded counter (guarded.qnt: a
 //! counter whose stop takes a role, so its policy reads a grant, its verdict `guarded.verdict`), which the storm's own
 //! mix never asks of.
 use std::cell::RefCell;

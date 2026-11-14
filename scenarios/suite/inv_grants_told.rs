@@ -19,8 +19,9 @@
 //! (the storm's grant step, `Run::a_grant`), each once, in the order their ends were heard: what the client heard is
 //! only ever added to (`HeardLog`), and one grant's asks are made one after another. Which refusal is "no change" is
 //! production's own mapping of a refusal to its answer (`temper_api::refusal::of_control`, code `no_change`), so the
-//! kernel's no-change refusal (DST-FINDINGS 204's fix) counts here when it lands, and before then no refusal does. No
-//! grant changes a decision of the storm's apps until the ledger's roles join; this holds the grants themselves.
+//! kernel's no-change refusal (DST-FINDINGS 204's fix) counts here when it lands, and before then no refusal does. Only
+//! the tenants storm's ledger turns a decision on a grant, its clerk role (inv_grants judges that); this holds the
+//! grants themselves.
 //!
 //! It says how much it judged, for the seed's report (`judged`): the gives and takes it held to what was told of their
 //! grant before, and the repeats it held to their key's first commit, each once.

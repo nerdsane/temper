@@ -75,7 +75,7 @@ const SETUP_ASKS_EACH: usize = 1;
 const BY_STATUS_ONE_IN: usize = 2;
 /// The storm's moves, each at the number its draw gives it: the record type and the action each asks, which
 /// `Run::a_request` builds each move of. What a status lets a move take is the app's IR's (`Action::sources`).
-const STORM_MOVES: [(&str, &str); 15] = [
+const STORM_MOVES: [(&str, &str); 19] = [
     (COUNTER_SET, "start"),
     (COUNTER_SET, "bump"),
     (COUNTER_SET, "stop"),
@@ -91,6 +91,10 @@ const STORM_MOVES: [(&str, &str); 15] = [
     (JOB_SET, "ask"),
     (TELL_SET, "tell"),
     (TELL_SET, "tell_again"),
+    (ENTRY_SET, "open_entry"),
+    (ENTRY_SET, "amend"),
+    (ENTRY_SET, "post"),
+    (ENTRY_SET, "settle"),
 ];
 /// How many records of each app a storm's callers ask of, each as likely: a storm draw.
 const RECORDS: [usize; 3] = [2, 4, 8];
@@ -106,9 +110,22 @@ const FLYING: [usize; 4] = [1, 2, 4, 8];
 const ONE_IN: usize = 4;
 /// How many people each tenant has, each as likely: its app's maker, person 0, and those it lets in: a storm draw.
 const PEOPLE: [usize; 2] = [2, 3];
-/// One grant step in this many asks for a role, which neither of the storm's apps declares, so it is refused as no grant
-/// its bundle can give; the rest an approver, which a bundle need not declare: a storm draw.
+/// One grant step in this many asks for a role, which no app of the storm's declares, so it is refused as no grant its
+/// bundle can give; the rest an approver, which a bundle need not declare, or, on the ledger, the clerk role its bundle
+/// declares: a storm draw.
 const ROLE_ONE_IN: usize = 4;
+/// One post of the ledger's in this many is asked by a person the client last heard given or taken the clerk role on
+/// that ledger, if it heard one, from a stream of its own, so a grant's change meets the move it changes; the rest by
+/// whoever the storm's people draw gives: a storm draw.
+const BY_A_CLERK_ONE_IN: usize = 2;
+/// One give or take of a ledger's clerk role in this many that the client heard committed is followed, in the same
+/// step, by time passing past the grants' window and then a post by that person on one of the ledger's entries the
+/// client heard made (`Run::a_clerks_post`), so a node that adopted the ledger's grants before the change decides that
+/// post after it, outside the window of its answer from before (S-POLICY-04, decisions 178 and 210): a storm draw.
+const CLERK_POSTS_ONE_IN: usize = 2;
+/// How long time passes before such a post, each as likely: past decision 178's 10 s window, so a node's answer asked
+/// before the change is out of it when the post is decided, the seed's faults drawn meanwhile (`Sim::pass`).
+const CLERK_WAIT_MS: [u64; 2] = [15_000, 35_000];
 /// The role a grant step asks for, which no app of the storm's declares: a name, not a bound.
 const UNDECLARED_ROLE: &str = "reader";
 
@@ -138,6 +155,10 @@ fn job_ask(job: &str) -> Vec<(String, temper_ir::values::Value)> {
 const KEYED_DESTINATION: (&str, [u8; 4]) = (super::inv_keys::KEYED_HOST, [93, 184, 216, 61]);
 /// The teller's record type.
 const TELL_SET: &str = "Tell";
+/// The ledger's record type (apps/ledger.qnt), whose post takes the role `CLERK`, which a grant gives.
+const ENTRY_SET: &str = "Entry";
+/// The role the ledger declares, which its policy lets post an entry (apps/ledger.qnt's `roles`): a name.
+const CLERK: &str = "clerk";
 /// The teller's four destinations, where each answers in the run's one outside world, as teller.qnt declares them: names,
 /// not bounds. Each tell asks one effect of `brief`, which keeps keys for ten seconds, then one of `queried`, which honours
 /// keys and has a status query, `once`, which is at most once, and `bare`, which honours no keys, and then one more of
@@ -301,6 +322,51 @@ pub const FOLLOW_ONS: Storm = Storm {
     steps: &FOLLOW_ONS_STEPS,
     asks_again_in_the_quiet: true,
 };
+/// The tenants and sign-in storm (decision 208, the design's storm 4: run/audit-13-nov/H-temperd-way-design.md in the
+/// records): in each of two or three tenants, with two or three people each, the relay, whose runners now and then
+/// name another tenant's desk, and the ledger (apps/ledger.qnt), whose policy turns on the clerk role a grant gives
+/// and on an entry's state, and whose post arms a settle that fires as the person who posted it. Its callers' moves at
+/// the nodes' fronts, those who ask across what they may (callers_across.rs), the platform giving and taking grants
+/// (the clerk role and approvers on the ledger, approvers on the relay, and now and then a role no app declares),
+/// reads, time passing so a posted entry settles under the faults, and the seed's own schedule, leaning on what moves
+/// a grant's or a tenant log's answer to a node and that answer's window (the network, a takeover and clock skew).
+/// Every invariant judges it; it is the home of those of grants, policies, tenants and callers, and the one storm
+/// whose apps' decisions turn on a grant, so that `grants_reach_in_time` can fail.
+pub const TENANTS_AND_SIGN_IN: Storm = Storm {
+    apps: &["relay", LEDGER_NAME],
+    tenants: &TENANTS,
+    records: &TENANTS_RECORDS,
+    kinds: &TENANTS_KINDS,
+    reads: TENANTS_READS,
+    focus: Focus {
+        families: TENANTS_FAMILIES,
+        corrupts_disks: false,
+    },
+    judges: invariant::every,
+    steps: &TENANTS_STEPS,
+    asks_again_in_the_quiet: true,
+};
+/// How many steps the tenants storm draws: the commits storm's 160 (its reach floors are held over the seed set,
+/// checks/62-storm-reach).
+const TENANTS_STEPS: [usize; 1] = [160];
+/// How many records of each app its callers ask of, each as likely: few, so a grant's change meets moves of the same
+/// entries, and an entry is posted, amended and settled more than once.
+const TENANTS_RECORDS: [usize; 2] = [2, 4];
+/// How often the tenants storm draws each kind of step but a read, on `KINDS`' scale: its callers' moves and the seed's
+/// own schedule as the storm of every invariant draws them, the platform's grants four times as often as there and as
+/// often as a move, since they are its subject, and time passing, so a posted entry's settle comes due under the faults.
+const TENANTS_KINDS: [(Kind, u32); 4] = [
+    (Kind::Request, 2_000),
+    (Kind::Schedule, 8_000),
+    (Kind::Grant, 2_000),
+    (Kind::Time, 1_000),
+];
+/// How often it draws a read, on the same scale: the storm of every invariant's.
+const TENANTS_READS: u32 = 2_000;
+/// The factor of each family of faults for the tenants storm, by `Focus`'s places: a takeover, the network and clock
+/// skew 2 (what delays a grant's or a tenant log's answer, moves its holder, or moves a node's clock against its
+/// window), every other family 1, none 0.
+const TENANTS_FAMILIES: [u32; 12] = [1, 1, 1, 2, 2, 1, 1, 1, 2, 1, 1, 1];
 /// The outside-work storm (decision 208, the design's storm 3: run/audit-13-nov/H-temperd-way-design.md in the
 /// records): one tenant's teller, whose moves each ask plain outside effects of four declared destinations, each
 /// scripted by `tell_turns`, its pager, whose move asks a calling module's run of a destination that honours no keys,
@@ -400,10 +466,12 @@ impl Storm {
         APP_NAMES.get(app).is_none_or(|name| self.apps.contains(name))
     }
 
-    /// How many of the suite's apps its tenants install, as the install path counts them (`installs`): a name it lists
-    /// that is none of `APP_NAMES`, or one it lists twice, adds none.
+    /// How many of the suite's apps its tenants install, as the install path counts them (`installs`), and the ledger,
+    /// each tenant's own past the suite's six and any of a written schedule's own (`Run::ledger_at`), when it lists it:
+    /// a name it lists that is none of these, or one it lists twice, adds none.
     fn installed(&self) -> usize {
-        (0..APP_NAMES.len()).filter(|app| self.installs(*app)).count()
+        let six = (0..APP_NAMES.len()).filter(|app| self.installs(*app)).count();
+        six.saturating_add(usize::from(self.apps.contains(&LEDGER_NAME)))
     }
 }
 
@@ -437,6 +505,7 @@ pub struct Tenant {
     pub waits: Option<Place>,
     pub keyed: Option<Place>,
     pub teller: Option<Place>,
+    pub ledger: Option<Place>,
 }
 
 impl Swarm {
@@ -992,6 +1061,10 @@ fn a_kernel_commit(seed: u64) -> String {
 pub const AUDIENCE: &str = "records";
 /// The apps the storm makes in each tenant, by readable name.
 const APP_NAMES: [&str; 6] = ["counter", "relay", "pager", "waits", "keyed", "teller"];
+/// The ledger's readable name. It is not among `APP_NAMES`, whose places name the written schedules' own apps after
+/// them: a storm that lists it installs it in each tenant at a place past those (`Run::ledger_at`), so no other storm's
+/// or schedule's install path moves.
+const LEDGER_NAME: &str = "ledger";
 /// The pager, among `APP_NAMES`: each tenant's requests to make and deploy it go after the counter's, the relay's and
 /// the waits', so the start's first pass at the install path tries those three first, as it did before the pager.
 const PAGER: usize = 2;
@@ -1124,6 +1197,11 @@ pub struct Run {
     make_draw: Schedule,
     /// The time step's draws (`Run::time_passes`), from a stream of their own, so no other draw moves.
     time_draw: Schedule,
+    /// Which person asks a ledger's post by its clerk (`BY_A_CLERK_ONE_IN`), from a stream of its own.
+    clerk_draw: Schedule,
+    /// Each give or take of a ledger's clerk role the client heard committed, in order: the ledger's place, the person,
+    /// and whether it was a give.
+    clerks_told: Vec<(Place, usize, bool)>,
     made_new: u64,
     asked: u64,
     /// Each actor a caller has written to, with its app's place, its record's type and its id.
@@ -1145,6 +1223,9 @@ pub struct Run {
     pub more: Vec<Option<Place>>,
     /// Their readable names, by the same places.
     more_names: Vec<&'static str>,
+    /// The ledger's place among `fixtures`, past the suite's six and a written schedule's own, when the storm installs it
+    /// (it lists `LEDGER_NAME`): each tenant makes one.
+    ledger_at: Option<usize>,
     /// The storm's apps, by `APP_NAMES`, as the one loader made them, with what admission journals on each, and then a
     /// written schedule's own.
     fixtures: Vec<Loaded>,
@@ -1249,6 +1330,12 @@ impl Run {
         let keyed = apps::keyed().map_err(refused)?;
         let teller = apps::teller().map_err(refused)?;
         let (more_names, more): (Vec<&'static str>, Vec<Loaded>) = more.into_iter().unzip();
+        let ledger = if shape.apps.contains(&LEDGER_NAME) {
+            Some(apps::ledger().map_err(refused)?)
+        } else {
+            None
+        };
+        let ledger_at = ledger.as_ref().map(|_| APP_NAMES.len().saturating_add(more.len()));
         // Every node is configured with the platform's issuer, and its own start records it (S-CLUSTER-02).
         let platform = Issuer::drawn(seed, "https://operator.example/", 1);
         let operator = OperatorConfig {
@@ -1323,6 +1410,7 @@ impl Run {
             apps: [&counter, &relay, &pager, &waits, &keyed, &teller]
                 .into_iter()
                 .chain(&more)
+                .chain(&ledger)
                 .map(|loaded| (loaded.hash.clone(), loaded.app.clone()))
                 .collect(),
             // Each control actor whose app a node serves, with the hash of the bundle it serves, as its deploy goes through.
@@ -1366,6 +1454,8 @@ impl Run {
             again_draw: Schedule::stream(seed, "suite storm key again"),
             make_draw: Schedule::stream(seed, "suite storm make"),
             time_draw: Schedule::stream(seed, "suite storm time"),
+            clerk_draw: Schedule::stream(seed, "suite storm clerks"),
+            clerks_told: vec![],
             made_new: 0,
             asked: 0,
             written: vec![],
@@ -1375,9 +1465,11 @@ impl Run {
             places: vec![],
             more: vec![None; more.len()],
             more_names,
+            ledger_at,
             fixtures: [counter, relay, pager, waits, keyed, teller]
                 .into_iter()
                 .chain(more)
+                .chain(ledger)
                 .collect(),
             outside: outside.clone(),
             pending: vec![],
@@ -1504,6 +1596,7 @@ impl Run {
             (Install::App(_, app), Some(_), Some(person)) => {
                 let readable = APP_NAMES
                     .get(app)
+                    .or_else(|| (Some(app) == self.ledger_at).then_some(&LEDGER_NAME))
                     .or_else(|| self.more_names.get(app.saturating_sub(APP_NAMES.len())))
                     .copied()
                     .unwrap_or_default();
@@ -1707,6 +1800,9 @@ impl Run {
                 for app in apps {
                     self.pending_install(Install::App(tenant, app));
                 }
+                if let Some(ledger) = self.ledger_at {
+                    self.pending_install(Install::App(tenant, ledger));
+                }
                 if shape.installs(PAGER) {
                     if self.first_pass_over {
                         self.pending_install(Install::App(tenant, PAGER));
@@ -1738,7 +1834,8 @@ impl Run {
                 let Some(place) = self.place_of(tenant, app)? else {
                     return Ok(());
                 };
-                if let Some(more) = app.checked_sub(APP_NAMES.len()) {
+                let is_the_ledger = Some(app) == self.ledger_at;
+                if let Some(more) = app.checked_sub(APP_NAMES.len()).filter(|_| !is_the_ledger) {
                     if let Some(installed) = self.more.get_mut(more) {
                         *installed = Some(place);
                     }
@@ -1751,6 +1848,7 @@ impl Run {
                         .or(one.waits)
                         .or(one.keyed)
                         .or(one.teller)
+                        .or(one.ledger)
                         .is_some_and(|known| known.tenant == place.tenant)
                 });
                 let at = at.unwrap_or_else(|| {
@@ -1761,11 +1859,13 @@ impl Run {
                         waits: None,
                         keyed: None,
                         teller: None,
+                        ledger: None,
                     });
                     self.places.len().saturating_sub(1)
                 });
                 if let Some(installed) = self.places.get_mut(at) {
                     match app {
+                        _ if is_the_ledger => installed.ledger = Some(place),
                         0 => installed.counter = Some(place),
                         PAGER => installed.pager = Some(place),
                         WAITS => installed.waits = Some(place),
@@ -2100,6 +2200,7 @@ impl Run {
                     tenant.waits,
                     tenant.keyed,
                     tenant.teller,
+                    tenant.ledger,
                 ]
             })
             .chain(self.more.iter().copied())
@@ -2433,6 +2534,9 @@ impl Run {
             // A tell's own ask again, which its record refuses once it was told, and which asks its four effects if its
             // first ask never committed: an answer all the same.
             ("tell", vec![("path".to_owned(), apps::text(&format!("tell/{record}")))])
+        } else if set == ENTRY_SET {
+            // An entry's amend, which its policy refuses once it is posted: an answer all the same.
+            ("amend", vec![])
         } else {
             ("open_desk", vec![])
         };
@@ -2850,7 +2954,8 @@ impl Run {
                 .or(tenant.pager)
                 .or(tenant.waits)
                 .or(tenant.keyed)
-                .or(tenant.teller)?
+                .or(tenant.teller)
+                .or(tenant.ledger)?
                 .tenant,
             kind,
             person,
@@ -2863,6 +2968,7 @@ impl Run {
             (tenant.waits, [7, 8, 9, 10, 11].as_slice()),
             (tenant.keyed, [12].as_slice()),
             (tenant.teller, [13, 14].as_slice()),
+            (tenant.ledger, [15, 16, 17, 18].as_slice()),
         ]
         .iter()
         .filter(|(app, _)| app.is_some())
@@ -2881,6 +2987,7 @@ impl Run {
             6 => made_of(tenant.pager, PAGE_SET, 5),
             8..=11 => made_of(tenant.waits, WAIT_SET, 7),
             14 => made_of(tenant.teller, TELL_SET, 13),
+            16..=18 => made_of(tenant.ledger, ENTRY_SET, 15),
             _ => None,
         };
         let (drawn, record) = match needs {
@@ -2929,6 +3036,7 @@ impl Run {
             4 => tenant.relay.map(|place| (place, RUNNER_SET)),
             5 => tenant.pager.map(|place| (place, PAGE_SET)),
             7 => tenant.waits.map(|place| (place, WAIT_SET)),
+            15 => tenant.ledger.map(|place| (place, ENTRY_SET)),
             _ => None,
         };
         let record = match make_of {
@@ -2966,6 +3074,27 @@ impl Run {
             6 => (tenant.pager?, set, action, vec![]),
             // A wait: opened, poked, settled, reopened or closed, each by its caller; its timer's fire is the step's.
             7..=11 => (tenant.waits?, set, action, vec![]),
+            // An entry: opened, amended, posted or settled, each by its caller; its policy lets only a clerk post, and
+            // amend only a draft, and its guard lets only its post's timer settle it, so a caller's settle is refused.
+            15..=18 => {
+                let ledger = tenant.ledger?;
+                // A post, now and then, by the person whose clerk role the client last heard given or taken there.
+                let clerk = self
+                    .clerks_told
+                    .iter()
+                    .rev()
+                    .find(|(at, ..)| *at == ledger)
+                    .map(|(_, who, _)| *who);
+                if let (17, Some(clerk)) = (drawn, clerk)
+                    && self.clerk_draw.choose(BY_A_CLERK_ONE_IN) == 0
+                {
+                    let principal = apps::caller_as(ledger.tenant, kind, clerk);
+                    let request = apps::a_move(ledger, (set, &record), (action, vec![]), principal, &key).ok()?;
+                    self.wrote(&request.actor, (ledger, set, &record));
+                    return Some(request);
+                }
+                (ledger, set, action, vec![])
+            }
             // A job asks the keyed app's calling module's run, which calls its destination once naming the key its bundle
             // binds there and once naming none: each job its own record, so each ask is a first move.
             12 => {
@@ -3071,11 +3200,11 @@ impl Run {
     /// a node's front (`POST /tenants/<tenant>/apps/<app>/grants`, and its `/take`; S-POLICY-03, S-POLICY-09,
     /// S-POLICY-10), its choices on a stream of its own. It asks for an approver, which a bundle need not declare, or now
     /// and then for a role no app of the storm's declares, which is refused as no grant its bundle can give, and its take
-    /// as no such grant. What the app's control actor answers, grant by grant, is held to what it told before by
+    /// as no such grant. On the ledger it asks, in place of an approver, the clerk role its bundle declares, which its
+    /// policy lets post an entry, so a grant given or taken changes what a node decides of that move (S-POLICY-04,
+    /// `grants_reach_in_time`). What the app's control actor answers, grant by grant, is held to what it told before by
     /// `grants_held_as_told` (inv_grants_told.rs); this step holds the front's answer to the platform to that actor's reply,
-    /// as production answers it. No grant changes a decision of the storm's apps, whose policies let every person move:
-    /// this holds the grants themselves, written and answered under the seed's faults, and nothing of their effect until
-    /// the ledger's roles join the storm.
+    /// as production answers it. No grant changes a decision of the other apps, whose policies let every person move.
     fn a_grant(&mut self) -> Result<(), Failure> {
         let at = self.grants_draw.choose(self.places.len().max(1));
         let installed: Vec<Place> = self
@@ -3089,6 +3218,7 @@ impl Run {
                     tenant.waits,
                     tenant.keyed,
                     tenant.teller,
+                    tenant.ledger,
                 ]
                 .into_iter()
                 .flatten()
@@ -3104,8 +3234,12 @@ impl Run {
         let person = self.grants_draw.choose(self.swarm.people.max(1));
         let take = self.grants_draw.choose(2) == 0;
         let role = self.grants_draw.choose(ROLE_ONE_IN) == 0;
+        // On the ledger, the role it declares in place of an approver, which no move of the storm's asks for there.
+        let on_the_ledger = self.places.iter().any(|tenant| tenant.ledger == Some(place));
         let gives = if role {
             format!(r#""role":"{UNDECLARED_ROLE}""#)
+        } else if on_the_ledger {
+            format!(r#""role":"{CLERK}""#)
         } else {
             r#""approver":true"#.to_owned()
         };
@@ -3157,6 +3291,48 @@ impl Run {
                 String::from_utf8_lossy(&answer.body)
             )));
         }
+        if on_the_ledger && !role && matches!(replied, Some(ControlReply::Committed { .. })) {
+            self.clerks_told.push((place, person, !take));
+            if self.clerk_draw.choose(CLERK_POSTS_ONE_IN) == 0 {
+                return self.a_clerks_post(place, person);
+            }
+        }
+        Ok(())
+    }
+
+    /// Time passes past the grants' window (`CLERK_WAIT_MS`), the seed's faults drawn meanwhile, and then this person,
+    /// whose clerk role the client just heard given or taken on this ledger, posts one of its entries the client heard
+    /// made, under a key of its own, at a node it draws, left in flight as the storm's own requests are, all its draws
+    /// from the clerks' stream: the post a grant's change changes, whatever status its entry is in, since the policy
+    /// decides it before its step does. With no entry made, nothing more.
+    fn a_clerks_post(&mut self, ledger: Place, person: usize) -> Result<(), Failure> {
+        let entries = self.made_records(ledger, ENTRY_SET);
+        let Some(entry) = entries.get(self.clerk_draw.choose(entries.len().max(1))).cloned() else {
+            return Ok(());
+        };
+        let ms = CLERK_WAIT_MS[self.clerk_draw.choose(CLERK_WAIT_MS.len())];
+        let every = self.swarm.nodes.clone();
+        self.sim.pass(ms, &every, &mut self.judge)?;
+        self.asked = self.asked.saturating_add(1);
+        let key = format!("storm-{}", self.asked);
+        let principal = apps::caller_as(ledger.tenant, CallerKind::Person, person);
+        let request = apps::a_move(ledger, (ENTRY_SET, &entry), ("post", vec![]), principal, &key)
+            .map_err(|why| self.failed(format!("a clerk's post: {why}")))?;
+        self.wrote(&request.actor, (ledger, ENTRY_SET, &entry));
+        let nodes: Vec<u64> = self.sim.world().nodes().iter().map(temper_sim::NodeView::id).collect();
+        let to = nodes
+            .get(self.clerk_draw.choose(nodes.len().max(1)))
+            .map_or(To::Any, |node| To::Prefer(*node));
+        if self.swarm.flying == 1 {
+            drop(self.ask(to, &request)?);
+            return Ok(());
+        }
+        self.begin(to, &request)?;
+        while self.front.in_flight() >= self.swarm.flying {
+            if let Some(over) = self.drive()?.0.first() {
+                return Err(self.unawaited(over));
+            }
+        }
         Ok(())
     }
 
@@ -3182,6 +3358,7 @@ impl Run {
                     (tenant.waits, &[WAIT_SET][..]),
                     (tenant.keyed, &[JOB_SET][..]),
                     (tenant.teller, &[TELL_SET][..]),
+                    (tenant.ledger, &[ENTRY_SET][..]),
                 ]
                 .into_iter()
                 .filter_map(|(place, sets)| Some((place?, sets)))
@@ -3306,6 +3483,7 @@ impl Run {
                     tenant.waits,
                     tenant.keyed,
                     tenant.teller,
+                    tenant.ledger,
                 ]
             })
             .flatten()
