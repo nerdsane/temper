@@ -477,7 +477,9 @@ impl Bench {
                             Ok(None) => return,
                             Err(error) => return failed(error),
                         };
+                        // A run ended by a signal no one here sent (`code` -1) is no answer of the scenario's.
                         if let Some(answers) = keep
+                            && run.code != -1
                             && let Err(error) = self.keep(answers, &seed.to_string(), &run)
                         {
                             return failed(error);
