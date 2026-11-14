@@ -1226,16 +1226,19 @@ impl<A: SimActor> Cluster<A> {
         if let Err(failure) = slot.writer() {
             return Err(ReadFailed::Poisoned(failure));
         }
-        // A read that met what the node never wrote is the disk's change, which this run's record says a fault
-        // made there: no other cause is read as one.
+        // A read that met what the node's process never wrote, on a disk this run's record says a fault changed, is
+        // `Damaged`. On any other disk such a read is the program's own doing, and the rows are what the files hold, as
+        // main read them, for the judges to judge.
         let (read, seen) = slot.observe_seen(|txn| txn.list(prefix));
-        read.map(Some).map_err(|failure| {
-            if seen && self.disk_changed(node) {
-                ReadFailed::Damaged(failure)
-            } else {
-                ReadFailed::Storage(failure)
-            }
-        })
+        match read {
+            Ok(rows) => Ok(Some(rows)),
+            Err(failure) if seen && self.disk_changed(node) => Err(ReadFailed::Damaged(failure)),
+            Err(_) if seen => slot
+                .observe_unheld(|txn| txn.list(prefix))
+                .map(Some)
+                .map_err(ReadFailed::Storage),
+            Err(failure) => Err(ReadFailed::Storage(failure)),
+        }
     }
     /// A fault has changed this node's disk where it lay since the disk was last lost, by the records of what landed.
     #[must_use]

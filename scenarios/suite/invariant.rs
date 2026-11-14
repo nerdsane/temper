@@ -767,9 +767,10 @@ impl<'a> Observed<'a> {
             {
                 Ok(None)
             }
-            // The node's copy read back what it never wrote, so it serves nothing more and is restored from the bucket.
-            Err(ReadFailed::Damaged(_)) => Ok(None),
-            Err(ReadFailed::Storage(failure)) => Err(unread(&failure)),
+            // The node's copy read back what its process never wrote, on a disk a fault changed where it lay, by the
+            // simulator's record of it (`World::disk_damaged`, as main read it): it shows nothing.
+            Err(ReadFailed::Damaged(_)) if self.world.disk_damaged(node) => Ok(None),
+            Err(ReadFailed::Storage(failure) | ReadFailed::Damaged(failure)) => Err(unread(&failure)),
         }
     }
 

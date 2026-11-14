@@ -103,14 +103,11 @@ impl<A: SimActor> Cluster<A> {
         let slot = h.local.slot(actor).ok()?;
         slot.observe_unheld(digest_of).ok()
     }
-    /// As [`Self::rows_digest`], but on a node whose disk a landed fault changed where it lay, the digest of a read
-    /// held to what the node's process wrote, and `None` where that read met what the process never wrote: for the
-    /// recording's read at a run's start, which on such a node read nothing at all before reads were held.
+    /// As [`Self::rows_digest`], but read held to what the node's process wrote, so `None` where the read met anything
+    /// else: for the recording's read at a run's start on a node whose disk a fault changed, which read nothing at all
+    /// there before reads were held. It marks nothing.
     #[must_use]
-    pub fn rows_digest_unless_changed(&self, node: u64, actor: &str) -> Option<u64> {
-        if !self.disk_changed(node) {
-            return self.rows_digest(node, actor);
-        }
+    pub fn rows_digest_held(&self, node: u64, actor: &str) -> Option<u64> {
         let h = self.nodes.get(&node)?;
         if !h.local.has(actor) {
             return None;
