@@ -60,6 +60,7 @@ use crate::policy::{
 use crate::refusal::{Asked, may_ask};
 use crate::scope::{AppScope, RunningScope, ScopeHandle};
 use crate::served::FindsTables;
+use crate::start::BundleUnreadable;
 use crate::{MachineError, NodeRow, OnNode, Txn};
 
 /// What an app's control actor is called, under the app's prefix.
@@ -1281,6 +1282,8 @@ struct Control<'a, G, A> {
     holds: &'a NodeHolds,
     /// What its node can find of this app's bundles, and that app's handle, if a host minted one.
     given: &'a G,
+    /// The bundle this actor's own machine serves, with its table, which it reads before what its node can find.
+    own: Option<(&'a str, &'a TransitionTable)>,
     app: Option<ScopeHandle<AppScope>>,
     /// More than one bundle can serve this app on this node, so its actors follow the pointer.
     follows: bool,
@@ -1289,6 +1292,14 @@ struct Control<'a, G, A> {
 }
 
 impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
+    /// The table of this bundle of this app: its own machine's when it serves that bundle, else what its node finds.
+    fn table_of(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Result<TransitionTable, BundleUnreadable>> {
+        match self.own {
+            Some((serving, table)) if serving == bundle => Some(Ok(table.clone())),
+            Some(_) | None => self.given.table_of(app, bundle),
+        }
+    }
+
     /// One move of this log, under what the pointer names now.
     fn append(
         &self,
@@ -1678,7 +1689,7 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
         let table = self
             .app
             .as_ref()
-            .and_then(|app| self.given.table_of(app, &self.head.bundle));
+            .and_then(|app| self.table_of(app, &self.head.bundle));
         match table {
             Some(Ok(table)) => (table.app().policy.groups.clone(), table.app().policy.roles.clone()),
             Some(Err(_)) | None => (Vec::new(), Vec::new()),
@@ -1807,7 +1818,7 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
             return Ok(None);
         }
         let app = self.app.as_ref().ok_or(ControlRefusal::Undecided)?;
-        match self.given.table_of(app, &self.head.bundle) {
+        match self.table_of(app, &self.head.bundle) {
             Some(Ok(table)) => Ok(Some((table, app))),
             Some(Err(_)) | None => Err(ControlRefusal::Undecided),
         }
@@ -1855,7 +1866,7 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
 
     /// Whether its node can find this bundle of this app, beyond what it was started with.
     fn can_load(&self, bundle: &str) -> bool {
-        let table = self.app.as_ref().and_then(|app| self.given.table_of(app, bundle));
+        let table = self.app.as_ref().and_then(|app| self.table_of(app, bundle));
         matches!(table, Some(Ok(_)))
     }
 
@@ -1889,7 +1900,7 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
         let table = self
             .app
             .as_ref()
-            .and_then(|app| self.given.table_of(app, &self.head.bundle));
+            .and_then(|app| self.table_of(app, &self.head.bundle));
         let converts = matches!(table, Some(Ok(table)) if !table.app().converters.is_empty());
         if converts {
             txn.tell_node(NodeRow::Pass, &position.to_be_bytes());
@@ -2071,7 +2082,7 @@ pub(crate) fn serving_of_row(row: &[u8]) -> Result<Serving, MachineError> {
 /// not adopted.
 pub(crate) fn run_control(
     holds: &NodeHolds,
-    (given, follows): (&impl FindsTables, bool),
+    (given, own, follows): (&impl FindsTables, Option<(&str, &TransitionTable)>, bool),
     asks: &impl AsksTheDoor,
     request: &[u8],
     txn: &mut impl OnNode,
@@ -2089,6 +2100,7 @@ pub(crate) fn run_control(
         head,
         holds,
         given,
+        own,
         app,
         follows,
         asks,
