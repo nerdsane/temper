@@ -571,10 +571,13 @@ impl<'a> Observed<'a> {
             return vec![];
         };
         let owns = |actor: &str, epoch: u64| self.world.owner_epoch(actor) == Some(epoch);
-        let serves = view.actor_reports().into_iter().filter_map(|report| match report.holding {
-            Holding::Serving { epoch } if owns(&report.actor, epoch) => Some((report.actor, epoch)),
-            Holding::Serving { .. } | Holding::NotHeld | Holding::InItsHook | Holding::OnItsWay => None,
-        });
+        let serves = view
+            .actor_reports()
+            .into_iter()
+            .filter_map(|report| match report.holding {
+                Holding::Serving { epoch } if owns(&report.actor, epoch) => Some((report.actor, epoch)),
+                Holding::Serving { .. } | Holding::NotHeld | Holding::InItsHook | Holding::OnItsWay => None,
+            });
         serves.collect()
     }
 
@@ -582,7 +585,10 @@ impl<'a> Observed<'a> {
     #[must_use]
     pub fn life(&self, node: u64) -> Option<u64> {
         let nodes = self.world.nodes();
-        nodes.iter().find(|view| view.id() == node).map(temper_sim::NodeView::boots)
+        nodes
+            .iter()
+            .find(|view| view.id() == node)
+            .map(temper_sim::NodeView::boots)
     }
 
     /// The change files the bucket holds for this actor.
