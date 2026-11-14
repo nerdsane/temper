@@ -3,8 +3,8 @@ import Replay.Proofs
 /-!
 # Two accepted proofs, said in plain Lean
 
-`accepted_proof_refutes_the_facts` speaks of models and formulas. Here it is applied to two real cvc5
-proofs, as the gate's translator writes them in the one proof language, to get theorems that mention
+`accepted_proof_refutes_the_facts` speaks of models and formulas. Here it is applied to two of cvc5's own
+proofs, as the proof check's translator writes them in the one proof language, to get theorems that mention
 neither: one about three integers and one about any number of records. The statements are ordinary Lean,
 so a reader needs to trust neither the translator nor the text of the question to see what was proved.
 -/
