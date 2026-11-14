@@ -245,6 +245,10 @@ struct Counts {
     starts_seen: usize,
     /// Holders whose first look as holder took its start counts from the bucket.
     opened_from_the_bucket: usize,
+    /// Attempts the outside world heard past an effect's first, held to the resend window (`resend_past`), and of them
+    /// those begun, by the judge's lower bound, in the last quarter of their window: the reach a resend plant needs.
+    resends_checked: usize,
+    resends_late: usize,
 }
 
 /// How many, as the report counts.
@@ -923,10 +927,7 @@ fn resend_past(effect: &Effect, (attempt, began): (u32, u64), asked: Option<u64>
     if attempt < 2 {
         return None;
     }
-    let kept = effect
-        .destination
-        .keeps_keys_for
-        .map_or(DEDUP_WINDOW_MS, |kept| kept.0.min(DEDUP_WINDOW_MS));
+    let kept = window_of(effect);
     let since = began.saturating_sub(asked);
     (since > kept).then(|| {
         format!(
@@ -934,6 +935,14 @@ fn resend_past(effect: &Effect, (attempt, began): (u32, u64), asked: Option<u64>
              it: past the {kept} ms its target keeps keys (or the dedup window)"
         )
     })
+}
+
+/// The resend window of an effect (`resend_past`): the shorter of the dedup window and what its target keeps keys for.
+fn window_of(effect: &Effect) -> u64 {
+    effect
+        .destination
+        .keeps_keys_for
+        .map_or(DEDUP_WINDOW_MS, |kept| kept.0.min(DEDUP_WINDOW_MS))
 }
 
 /// Each holder of an actor whose app asks effects that this invariant keeps no record of yet, at its first look as
@@ -1215,7 +1224,14 @@ impl Invariant for EffectsRunAfterTheCommit {
             // start, which began inside the window, so the bound holds it to nothing it broke.
             let began = now.saturating_sub(effect.destination.deadline.0);
             let attempt = heard_attempts.max(started);
-            if let Some(past) = resend_past(&effect, (attempt, began), so_far.asked_seen.get(&key).copied()) {
+            let asked = so_far.asked_seen.get(&key).copied();
+            if let Some(asked) = asked.filter(|_| attempt > 1) {
+                so_far.counts.resends_checked = so_far.counts.resends_checked.saturating_add(1);
+                // Begun in the last quarter of its window, by the lower bound on when it began.
+                let late = began.saturating_sub(asked).saturating_mul(4) >= window_of(&effect).saturating_mul(3);
+                so_far.counts.resends_late = so_far.counts.resends_late.saturating_add(usize::from(late));
+            }
+            if let Some(past) = resend_past(&effect, (attempt, began), asked) {
                 return Err(broken(
                     name,
                     format!(
@@ -1275,10 +1291,16 @@ impl Invariant for EffectsRunAfterTheCommit {
         let Ok(so_far) = self.heard.try_borrow() else {
             return vec![];
         };
-        let Counts { effects, attempts, .. } = so_far.counts;
+        let Counts {
+            effects,
+            attempts,
+            resends_checked,
+            ..
+        } = so_far.counts;
         vec![
             ("effects", len_of(effects)),
             ("attempts the outside world heard", len_of(attempts)),
+            ("resends the outside world heard held to their window", len_of(resends_checked)),
         ]
     }
     fn counted(&self) -> Option<String> {
@@ -1292,6 +1314,7 @@ impl Invariant for EffectsRunAfterTheCommit {
             starts_timed,
             starts_seen,
             opened_from_the_bucket,
+            resends_late,
             ..
         } = so_far.counts;
         let mut slack = so_far.anchor_slack.clone();
@@ -1308,8 +1331,8 @@ impl Invariant for EffectsRunAfterTheCommit {
             lag.get(lag.len() / 2).copied().unwrap_or(0),
         );
         Some(format!(
-            "{outcomes} outcome(s) in one log at the end, {starts_timed} of {starts_seen} start(s) seen timed on their \
-             holder ({opened_from_the_bucket} holder(s) opened from the bucket), and {queries} query(ies) the outside \
+            "{outcomes} outcome(s) in one log at the end, {resends_late} resend(s) heard begun in the last quarter of \
+             their window, {starts_timed} of {starts_seen} start(s) seen timed on their holder ({opened_from_the_bucket} holder(s) opened from the bucket), and {queries} query(ies) the outside \
              world heard, each against the bucket ({rebuilds} rebuild(s)); {matched} bound time(s) taken from a log's \
              look at the row the bucket later held, the bucket {most} ms later at most, {middle} ms at the median, and \
              that look {lag_most} ms at most, {lag_middle} ms at the median, after some node's log first showed the \
