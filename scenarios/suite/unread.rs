@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use temper_kernel::Row;
 
-use super::invariant::{LogUnread, Sees, Seen};
+use super::invariant::{LogUnread, Seen, Sees};
 
 /// One node's log of one actor, as a look read it: the node, the actor, and each row as the node serves it.
 pub type Read = (u64, String, Vec<Row>);

@@ -44,6 +44,10 @@
 //! past them. What a look judges is then what it judged before: the first answer, in the order heard, that names a
 //! tenant told at this look, as this look writes it; and each log read now, row by row, against the tenants told now,
 //! what was sent to its actor so far, the asks going now among it, and what the messages in its log as read now named.
+//! While the run goes on a look reads, after each transition, each log a commit or a restore of it changed (decision
+//! 208: `Seen::shown`), and judges those; where the tenants told differ from those it last judged every log under, it
+//! judges again every log it kept of an actor a node has a place for, as a look after every step judged every log; a
+//! message's senders are read from every such log; and at the run's end it reads and judges every log.
 //!
 //! It says how much it judged, for the seed's report (`judged`): the client's finished asks whose answers it held to the
 //! tenants told, the commits it held to their tenant, and the commits of messages it held to their senders' tenant, each
@@ -57,7 +61,7 @@ use temper_kernel::platform::CLUSTER_LOG;
 use temper_kernel::scope::{RunningScope, ScopeHandle, TenantId, TenantScope, mint_running};
 use temper_sim::Event;
 
-use super::invariant::{Broken, Heard, HeardSoFar, Invariant, Observed, Sees, Snapshot, SpecId, decoded_row};
+use super::invariant::{Broken, Heard, HeardSoFar, Invariant, Observed, Seen, Sees, Snapshot, SpecId, decoded_row};
 use super::unread::Unread;
 
 #[derive(Debug, Default)]
@@ -89,6 +93,9 @@ struct Carried {
     answers_judged: usize,
     commits_judged: BTreeSet<(String, u64)>,
     messages_judged: BTreeSet<(String, u64)>,
+    /// The tenants told, by their places, when a look last judged every log it kept of an actor a node has a place for:
+    /// a look whose tenants told differ judges every such log again, as a look after every step judged every log.
+    judged_under: Option<BTreeMap<Tenant, usize>>,
 }
 
 /// A tenant some look has told is there: its id, how it was written, and the first of the client's finished asks read
@@ -294,18 +301,23 @@ impl NoTenantCrossed {
         }
     }
 
-    /// Each node's log of each actor it holds, as the node serves it now, a message's receiver included, which no
-    /// client may have asked of, and each one an earlier look could not read: each row as the node holds it, and the
-    /// commit it reads as, kept. A read that fails, whatever failed, and a node whose disk a fault changed, which shows
-    /// nothing a commit left, are kept for a later look (`Unread::look`).
-    fn served(&self, seen: &dyn Sees, kept: &mut Carried) -> Result<Vec<ReadNow>, Broken> {
+    /// Each node's log of each actor a commit or a restore of this transition changed (`new`, decision 208), or at the
+    /// run's end each it holds, as the node serves it now, a message's receiver included, which no client may have asked
+    /// of, and each one an earlier look could not read: each row as the node holds it, and the commit it reads as, kept.
+    /// A read that fails, whatever failed, and a node whose disk a fault changed, which shows nothing a commit left, are
+    /// kept for a later look (`Unread::look`).
+    fn served(&self, new: Option<&Seen<'_>>, seen: &dyn Sees, kept: &mut Carried) -> Result<Vec<ReadNow>, Broken> {
         let no_look = |node| {
             seen.disk_damaged(node).then(|| {
                 format!("node {node}'s disk was changed by a fault where it lay, so its rows show nothing of what a commit left")
             })
         };
+        let read = match new {
+            Some(new) => self.unread.look_at(new, seen, no_look),
+            None => self.unread.look(seen, no_look),
+        };
         let mut logs = vec![];
-        for (node, actor, rows) in self.unread.look(seen, no_look).map_err(|why| self.broken(why))? {
+        for (node, actor, rows) in read.map_err(|why| self.broken(why))? {
             kept.read((node, &actor), rows).map_err(|why| self.broken(why))?;
             logs.push((node, actor));
         }
@@ -394,12 +406,14 @@ impl NoTenantCrossed {
         Ok(())
     }
 
-    /// Every commit a message caused was sent from its own tenant: its key is a follow-on key of a sender's commit, as
-    /// that sender's log holds it, and one such sender is in its tenant.
-    fn messages(&self, logs: &[ReadNow], kept: &mut Carried) -> Result<(), Broken> {
+    /// Every commit a message caused, in these logs (`logs`), was sent from its own tenant: its key is a follow-on key of
+    /// a sender's commit, as that sender's log holds it, among the logs kept of actors a node has a place for
+    /// (`senders`), and one such sender is in its tenant.
+    fn messages(&self, (logs, senders_in): (&[ReadNow], &[ReadNow]), kept: &mut Carried) -> Result<(), Broken> {
+        let sending: Vec<Option<Tenant>> = senders_in.iter().map(|(_, actor)| kept.tenant_of(actor)).collect();
         let owns: Vec<Option<Tenant>> = logs.iter().map(|(_, actor)| kept.tenant_of(actor)).collect();
         let mut senders: BTreeMap<&CommitKey, BTreeSet<Option<Tenant>>> = BTreeMap::new();
-        for ((node, actor), own) in logs.iter().zip(&owns) {
+        for ((node, actor), own) in senders_in.iter().zip(&sending) {
             for row in kept.log((*node, actor)) {
                 for key in &row.commit.follow_on_keys {
                     senders.entry(key).or_default().insert(*own);
@@ -441,11 +455,14 @@ impl Invariant for NoTenantCrossed {
     fn covers(&self) -> &'static [SpecId] {
         &[]
     }
-    fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
-        self.look(seen)
+    fn saw(&self, new: &Seen<'_>, now: &Observed<'_>) -> Result<(), Broken> {
+        self.look(Some(new), now)
+    }
+    fn check(&self, _seen: &Observed<'_>) -> Result<(), Broken> {
+        Ok(())
     }
     fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
-        self.look(seen)?;
+        self.look(None, seen)?;
         self.unread.none_left().map_err(|why| self.broken(why))
     }
     fn judged(&self) -> Vec<(&'static str, u64)> {
@@ -465,13 +482,16 @@ impl Invariant for NoTenantCrossed {
 }
 
 impl NoTenantCrossed {
-    /// One look. Every look reads, so a log kept unread is read again at it whatever this look can judge.
-    fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
+    /// One look. Every look reads, so a log kept unread is read again at it whatever this look can judge. It judges the
+    /// logs it read now (`served`); but where the tenants told now differ from those it last judged every log under, and
+    /// at the run's end, every log it kept of an actor a node has a place for now. A message's senders are read from
+    /// every such log.
+    fn look(&self, new: Option<&Seen<'_>>, seen: &dyn Sees) -> Result<(), Broken> {
         let mut kept = self
             .kept
             .try_borrow_mut()
             .map_err(|_| self.broken("this check's state is already in use by another look".to_owned()))?;
-        let logs = self.served(seen, &mut kept)?;
+        let read = self.served(new, seen, &mut kept)?;
         let tenants = kept.tenants(seen);
         kept.hear(seen);
         if tenants.len() < 2 {
@@ -479,7 +499,18 @@ impl NoTenantCrossed {
         }
         self.answers(seen, &kept, &tenants)?;
         kept.answers_judged = kept.heard.asks().len();
+        let mut held: Vec<ReadNow> = vec![];
+        for node in seen.nodes() {
+            let actors = seen.held(node).into_iter().filter(|actor| kept.logs.contains_key(&(node, actor.clone())));
+            held.extend(actors.map(|actor| (node, actor)));
+        }
+        let logs = if new.is_none() || kept.judged_under.as_ref() != Some(&tenants) {
+            kept.judged_under = Some(tenants.clone());
+            held.clone()
+        } else {
+            read
+        };
         self.commits(seen, &logs, &mut kept, &tenants)?;
-        self.messages(&logs, &mut kept)
+        self.messages((&logs, &held), &mut kept)
     }
 }

@@ -67,9 +67,11 @@
 //!
 //! It names no SPEC promise in `covers()` until another hand's plant of S-AUTH-01's own defect is caught against it.
 //!
-//! A log a look can't read, whatever failed, and every log of a node whose disk a fault changed where it lay, is deferred,
-//! never skipped (scenarios/suite/unread.rs): read again at every later look and judged at the first that reads it; at
-//! the run's end, after the quiet phase, one still unread breaks this. Known gap: a commit compaction takes from a log
+//! While the run goes on a look reads, after each transition, each log a commit or a restore of it changed (decision 208:
+//! `Seen::shown`, `Unread::look_at`), and at the run's end every log a node serves. A log a look can't read, whatever
+//! failed, and every log of a node whose disk a fault changed where it lay, is deferred, never skipped
+//! (scenarios/suite/unread.rs): read again at every later look and judged at the first that reads it; at the run's end,
+//! after the quiet phase, one still unread breaks this. Known gap: a commit compaction takes from a log
 //! before any look reads it is never seen.
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -88,7 +90,7 @@ use temper_sim::Event;
 
 use super::front;
 use super::inv_acts_in::{Shown, shown_in};
-use super::invariant::{Broken, FrontTry, Heard, Invariant, Observed, Sees, Snapshot, SpecId, decoded_row};
+use super::invariant::{Broken, FrontTry, Heard, Invariant, Observed, Seen, Sees, Snapshot, SpecId, decoded_row};
 use super::unread::Unread;
 
 #[derive(Debug, Default)]
@@ -230,11 +232,14 @@ impl Invariant for MovesRecordTheirCaller {
     fn covers(&self) -> &'static [SpecId] {
         &[]
     }
-    fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
-        self.look(seen)
+    fn saw(&self, new: &Seen<'_>, now: &Observed<'_>) -> Result<(), Broken> {
+        self.look(Some(new), now)
+    }
+    fn check(&self, _seen: &Observed<'_>) -> Result<(), Broken> {
+        Ok(())
     }
     fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
-        self.look(seen)?;
+        self.look(None, seen)?;
         self.unread.none_left().map_err(|what| self.broken(what))
     }
     fn judged(&self) -> Vec<(&'static str, u64)> {
@@ -287,9 +292,10 @@ impl MovesRecordTheirCaller {
         }
     }
 
-    /// One look: the client's asks finished since the last, then each log that reads now, and each kept from an earlier
-    /// look, its rows past those judged before judged, then each follow-on still waiting for its cause.
-    fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
+    /// One look: the client's asks finished since the last, then each log a commit or a restore of this transition
+    /// changed (`new`, decision 208), or at the run's end each log every node serves, and each kept from an earlier look,
+    /// its rows past those judged before judged, then each follow-on still waiting for its cause.
+    fn look(&self, new: Option<&Seen<'_>>, seen: &dyn Sees) -> Result<(), Broken> {
         let mut kept = self.kept.try_borrow_mut().map_err(|_| self.broken(in_use()))?;
         kept.hear(seen.heard());
         kept.learn(seen.tried());
@@ -298,7 +304,11 @@ impl MovesRecordTheirCaller {
             .map_err(|what| self.broken(what))?;
         kept.were_told(seen.tried()).map_err(|what| self.broken(what))?;
         let no_look = |node| seen.disk_damaged(node).then(|| damaged(node));
-        let read = self.unread.look(seen, no_look).map_err(|what| self.broken(what))?;
+        let read = match new {
+            Some(new) => self.unread.look_at(new, seen, no_look),
+            None => self.unread.look(seen, no_look),
+        }
+        .map_err(|what| self.broken(what))?;
         let mut new = vec![];
         for (node, actor, rows) in read {
             let mut log = kept.logs.remove(&(node, actor.clone())).unwrap_or_default();
