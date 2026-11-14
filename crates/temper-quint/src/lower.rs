@@ -49,6 +49,15 @@ pub struct Closure<'a> {
     env: Env<'a>,
 }
 
+impl<'a> Closure<'a> {
+    /// This function once for each item its body lists as written, with that item as its body, or nothing if its body is
+    /// no list as written.
+    pub fn each_listed(&self) -> Option<Vec<Self>> {
+        let items = crate::forms::list_items(self.body)?;
+        Some(items.iter().map(|body| Self { body, ..self.clone() }).collect())
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Held<'a> {
     Value(Lowered),
