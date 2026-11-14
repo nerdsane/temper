@@ -92,13 +92,14 @@
 //! reads a grant (`judged`), the one kind a state of a control log can decide otherwise than another, and beside them
 //! how many it judged in all.
 //!
-//! It names no SPEC promise in `covers` yet: the storm's grant step gives and takes grants (an approver, or a role no
-//! storm app declares, which is refused), but no policy of the storm's apps reads a grant, so every state of a
-//! control log answers alike and nothing here can fail on the window (the simulator inventory in the records, FR-1 and
-//! FR-2 for the storm). Its plant, a grants change not followed (`AdoptedGrants::heard` adopting only a life's first
-//! answer, run/logs/feat-rework/a-grants-change-not-followed.patch), waits outside plants/ until a storm's app reads
-//! the grants that storm gives and takes. Once it does, expect reds from open cases of DST-FINDINGS 181 and 179
-//! too, true ones against SPEC's
+//! It names no SPEC promise in `covers` yet. The tenants and sign-in storm (`tenants_and_sign_in_hold_through_a_storm`,
+//! decision 208's storm 4) is the one whose app reads a grant: its ledger's post takes the clerk role, which that
+//! storm's grant step gives and takes, so a state of a control log can decide a post otherwise than another, and a
+//! move decided past its window can fail here. The other storms' grant steps give and take grants no policy of
+//! theirs reads (an approver, or a role no app declares, which is refused), so there every state answers alike. Its
+//! plant, a grants change not followed (`AdoptedGrants::heard` adopting only a life's first answer), is filed against
+//! the tenants storm (plants/S-POLICY-04/), and this names S-POLICY-04 once the plant is caught within the checks'
+//! seeds. Reds from open cases of DST-FINDINGS 181 and 179 are to be expected there, true ones against SPEC's
 //! words: a move decided by its actor's holder, whose grants only requests that come in at its own door refresh; an ask
 //! with no answer, which leaves a node on its older grants for another `GRANTS_ASK_AGAIN`; on the control actor's
 //! holder, an ask before a request that finds no answer (179's case 2), and a node that took the control actor over and
