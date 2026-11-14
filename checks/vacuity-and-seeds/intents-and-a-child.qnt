@@ -31,7 +31,7 @@ module hive_record {
   type HiveId = Id
   type Status = Empty | Pulled | Built | Filled
   type Row = { status: Status, cells: int }
-  type Msg = NoMsgs
+  type Msg = DoCap(NoInput)
   type Ask = NoAsks
 
   pure val record: RecordDecl = { name: "Hive", status: "status" }
