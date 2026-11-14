@@ -944,7 +944,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     // This life of the node, which its vault's draws, its nonces and its jitter are keyed on (`temper_host::VaultDraws`,
     // `request_nonce`, `Jitter`): a number drawn from this host's randomness, as its TLS draws its own, so no clock put
     // back, disk lost or count of boots restarted gives two lives one, as a boot's wall ms did (DST-FINDINGS 233).
-    let boot = temper_egress::client::drawn_on_this_host().ok_or(WillNotServe::Malformed("no random number"))?;
+    let boot = temper_egress::vault::drawn_on_this_host().ok_or(WillNotServe::Malformed("no random number"))?;
     let kernel_commit = kernel_commit(settings.kernel_commit.as_deref())
         .map_err(|_| WillNotServe::Usage("--kernel-commit takes a commit in lower-case hex"))?;
     // The authorities every https call of this node trusts, read once (decision 143, item 12).
