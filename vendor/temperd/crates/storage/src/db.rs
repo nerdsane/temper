@@ -1027,7 +1027,8 @@ pub struct Txn<'a> {
     db: &'a mut Writer,
     read_only: bool,
     /// An observer's read, the harness's: it fails on what this process never wrote, as any read does, but leaves the
-    /// database as it was, so what finds damage is production's own reads alone.
+    /// database as it was, so what finds damage is production's own reads alone. It reads a database those reads found
+    /// damaged too, each read held to what this process wrote, so what it judges is what was written.
     observing: bool,
 }
 
@@ -1037,7 +1038,6 @@ impl Txn<'_> {
         if !self.observing {
             return self.db.held(read);
         }
-        self.db.damage.refused()?;
         read(&self.db.written).map_err(|what| {
             self.db.seen.set(true);
             self.db.damage.seen(&what)
@@ -1046,12 +1046,22 @@ impl Txn<'_> {
     /// What a call to SQLite failed with (`Writer::failed`), an observer's marking nothing.
     fn failed(&self, error: rusqlite::Error) -> Failure {
         if self.observing {
+            if matches!(
+                error.sqlite_error_code(),
+                Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase)
+            ) {
+                self.db.seen.set(true);
+            }
             return error.into();
         }
         self.db.failed(error)
     }
+    /// A read may start: not on a damaged database, but an observer's reads each meet what they meet, held to what
+    /// this process wrote as any read is, whatever the node's own reads found before.
     fn usable(&self) -> Result {
-        self.db.damage.refused()?;
+        if !self.observing {
+            self.db.damage.refused()?;
+        }
         if self.read_only {
             Ok(())
         } else {
