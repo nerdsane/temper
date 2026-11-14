@@ -1098,7 +1098,6 @@ mod outside {
     use temper_egress::client::Client;
     use temper_egress::door::{EgressDoor, Outcome};
     use temper_egress::effects::{DoorCall, DoorCalling};
-    use temper_egress::vault::VaultFailed;
     use temper_host::Hosted;
     use temper_host::modules::{FoundApp, FoundBundles, FoundIn};
     use temper_host::node_task::{AskFailed, Asking, Keying, NodeSeam, OutsideWork, Running, Waiting, asks_outside};
@@ -1295,12 +1294,12 @@ mod outside {
         /// A vault of the node's own store reads the value off it, on a thread of its own, as each of this host's calls
         /// holds its thread until done; a read draws nothing, so node and boot name no draw. A node started with no
         /// `--vault-store` keeps no vault, and holds no value.
-        fn read_key<'a>(&'a self, key: &'a VaultKey, version: u64) -> Keying<'a> {
+        fn read_key<'a>(&'a self, key: &'a VaultKey, version: u64, call: DoorCall) -> Keying<'a> {
             let (held, key) = (self.held.clone(), key.clone());
             Box::pin(on_a_thread(move || {
                 let vault = vault_of(held.vault.as_ref(), (0, 0), &held.trusted).ok().flatten();
-                let vault = vault.ok_or(VaultFailed::NoSuchValue)?;
-                run_here(Box::pin(async move { vault.read(&key, version).await }))
+                let Some(vault) = vault else { return Some(call) };
+                run_here(Box::pin(async move { vault.key(&key, version, call).await }))
             }))
         }
     }
