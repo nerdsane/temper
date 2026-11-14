@@ -16,8 +16,12 @@
 //! asked of is judged too, and a row that does not decode breaks the run. A log a look can't read, whatever failed, is
 //! deferred, never skipped (scenarios/suite/unread.rs): read again at every later look and judged whole, beside every
 //! log that look reads, at the first that reads it; at the run's end, after the quiet phase, one still unread breaks
-//! each invariant here that kept it, a log that left its node before a read of it there succeeded among them. Known gap:
-//! a commit compaction takes from a log before any look reads it is never seen.
+//! each invariant here that kept it, a log that left its node before a read of it there succeeded among them. While the
+//! run goes on, `each_arming_ends_once` reads, after each transition, each node's log of each actor a commit or a
+//! restore of that transition changed (decision 208: `Seen::shown`), and every log at the run's end; what changes a log
+//! with no commit or restore, if anything did, it sees at that log's next commit or at the end.
+//! `messages_in_their_senders_order` reads every log each node holds at every look, since it holds each receiver's log
+//! to every sender's. Known gap: a commit compaction takes from a log before any look reads it is never seen.
 //! A fire and a give-up each name the arming they spend, by the position of the commit that armed it (`caused_by`) and
 //! the timer (`fired`), and a `GiveUp` commit names it in its cause as well, so two commits of one log that name one
 //! arming are two ends of it. A message is decided in its receiver under the key its sender's commit stored for it at
@@ -36,7 +40,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use super::invariant::{Broken, Invariant, Observed, Sees, Snapshot, SpecId};
+use super::invariant::{Broken, Invariant, Observed, Seen, Sees, Snapshot, SpecId};
 use super::unread::Unread;
 use temper_ir::kinds::principal::Cause;
 use temper_ir::values::Value;
@@ -66,11 +70,14 @@ impl Invariant for EachArmingEndsOnce {
     fn covers(&self) -> &'static [SpecId] {
         &[]
     }
-    fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
-        self.look(seen)
+    fn saw(&self, new: &Seen<'_>, now: &Observed<'_>) -> Result<(), Broken> {
+        self.look(Some(new), now)
+    }
+    fn check(&self, _seen: &Observed<'_>) -> Result<(), Broken> {
+        Ok(())
     }
     fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
-        self.look(seen)?;
+        self.look(None, seen)?;
         self.unread.none_left().map_err(|what| broken(self.name(), what))
     }
     fn judged(&self) -> Vec<(&'static str, u64)> {
@@ -82,15 +89,16 @@ impl Invariant for EachArmingEndsOnce {
 }
 
 impl EachArmingEndsOnce {
-    /// One look: each log that reads now, and each kept from an earlier look, judged.
-    fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
+    /// One look: each log a commit or a restore of this transition changed (`new`, decision 208), or at the run's end
+    /// each log every node serves, and each kept from an earlier look, judged.
+    fn look(&self, new: Option<&Seen<'_>>, seen: &dyn Sees) -> Result<(), Broken> {
         let mut ends = self.ends_judged.try_borrow_mut().map_err(|_| {
             broken(
                 self.name(),
                 "this check's state is already in use by another look".to_owned(),
             )
         })?;
-        for (node, actor, log) in served(seen, &self.unread).map_err(|what| broken(self.name(), what))? {
+        for (node, actor, log) in served(new, seen, &self.unread).map_err(|what| broken(self.name(), what))? {
             armings_end_once(&actor, &log, |end| {
                 ends.insert((actor.clone(), end));
             })
@@ -130,7 +138,7 @@ impl Invariant for MessagesInTheirSendersOrder {
 impl MessagesInTheirSendersOrder {
     /// One look: each log that reads now, and each kept from an earlier look, judged.
     fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
-        let logs = served(seen, &self.unread).map_err(|what| broken(self.name(), what))?;
+        let logs = served(None, seen, &self.unread).map_err(|what| broken(self.name(), what))?;
         for (node, receiver, log) in &logs {
             let decided =
                 decisions(receiver, log).map_err(|what| broken(self.name(), format!("{what}, on node {node}")))?;
@@ -160,12 +168,19 @@ const fn broken(invariant: &'static str, what: String) -> Broken {
 /// One log `served` gives: the node that serves it, its actor, and its commits.
 type HeldLog = (u64, String, Rc<Vec<CommitRecord>>);
 
-/// Each node's log of each actor it holds, as that node serves it, and each one an earlier look could not read: a read
-/// that fails, whatever failed, is kept for a later look (`Unread::look`), and a row that does not decode is broken.
-/// Every row read is decoded, through what the run's looks decoded before (`Sees::commits_of`).
-fn served(seen: &dyn Sees, unread: &Unread) -> Result<Vec<HeldLog>, String> {
+/// Each node's log of each actor it holds, as that node serves it, or, while the run goes on (`new`), each a commit or a
+/// restore of this transition changed (`Seen::shown`, `Unread::look_at`), and each one an earlier look could not read: a
+/// read that fails, whatever failed, is kept for a later look (`Unread::look`), and a row that does not decode is broken.
+/// Every row read is decoded, through what the run's looks decoded before (`Sees::commits_of`). Of the two invariants
+/// here, `messages_in_their_senders_order` still reads every log at every look, since it holds each receiver's log to
+/// every sender's.
+fn served(new: Option<&Seen<'_>>, seen: &dyn Sees, unread: &Unread) -> Result<Vec<HeldLog>, String> {
     let mut logs = vec![];
-    for (node, actor, rows) in unread.look(seen, |_| None)? {
+    let read = match new {
+        Some(new) => unread.look_at(seen, |_| None, new.shown())?,
+        None => unread.look(seen, |_| None)?,
+    };
+    for (node, actor, rows) in read {
         let (log, failed) = seen.commits_of(node, &actor, &rows);
         if let Some((at, why)) = failed {
             return Err(format!("{actor} on node {node}: row {at} does not decode: {why:?}"));
