@@ -26,6 +26,9 @@
 #   proven, which is what a vacuous rule is.
 # - intent-arms.qnt, one move of which asks for an intent, whose move arms a timer: admitted, each seed holding each fire
 #   to the record the intent's commit moved, as the kernel arms it there.
+# - intents-and-a-child.qnt, a hive whose pull asks for an intent whose move writes the hive and puts its cell, and whose
+#   fill asks for an intent on that cell: admitted, each seed holding each commit an intent made to the record its asking
+#   commit named.
 # - pick-a-seat.qnt, a space whose `pick` takes a seat's id from its caller, guarded on a seat its space holds, a seat
 #   being a child of its space: admitted, its basis naming that input as tried at each seat the state holds, since a
 #   child's id is made of its parent's and no slot names one.
@@ -214,6 +217,15 @@ case "$first" in
     "admission: will not run"*) echo "vacuity-and-seeds: $first"; exit 2 ;;
     "admission: admitted "*) echo "vacuity-and-seeds: intent-arms.qnt: admitted" ;;
     *) fail "intent-arms.qnt, whose intent's move arms a timer, was not admitted: $first" ;;
+esac
+
+# An intent's commit, one on a child among them, moves the record its asking commit named, and each seed holds it to that.
+said="$(admit intents-and-a-child.qnt)" || exit 2
+first="${said%%$'\n'*}"
+case "$first" in
+    "admission: will not run"*) echo "vacuity-and-seeds: $first"; exit 2 ;;
+    "admission: admitted "*) echo "vacuity-and-seeds: intents-and-a-child.qnt: admitted" ;;
+    *) fail "intents-and-a-child.qnt, whose intents move a hive and its cell, was not admitted: $first" ;;
 esac
 
 # A set that misses a kind of fault runs the seeds past it, one at a time, and is refused when they miss it too: so the
