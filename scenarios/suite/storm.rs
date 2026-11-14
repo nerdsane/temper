@@ -56,8 +56,10 @@ const STEPS: [usize; 3] = [40, 80, 160];
 /// set it).
 const SETUP_TRIES: usize = 1;
 /// How many times, at most, the storm's setup before its faults (decision 207) asks each request of the install path in
-/// all: its first ask and one more, as a read of a deploy's adoption is held until the pointer moves and may come back
-/// short once; a request no faults let through in that is a defect, not a draw.
+/// all: its first ask and one more. With no faults, a read of an app's adoption came back short once while the app was
+/// asleep: production's status said `"state":"asleep"` with `adopted_through` null, and the next read said it was
+/// adopted (storm seed 9 at fd400c4c6: its relay's and its waits' reads, of 98 requests; the other 63 seeds asked each
+/// request once). A request no faults let through in two asks is a defect, not a draw.
 const SETUP_ASKS_EACH: usize = 2;
 /// One move but a make in this many, on a record whose status the client heard, is drawn among the storm's moves its
 /// app's IR lets that status take, so an app's later statuses, its timed ones among them, are reached; the rest are
