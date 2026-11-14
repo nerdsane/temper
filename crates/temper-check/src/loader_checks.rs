@@ -23,7 +23,9 @@ use temper_ir::limits::{DepthLeft, Milliseconds, RECURSION};
 use temper_ir::schema::{InputSchema, InputSource, ServerSource};
 use temper_ir::sorted::SortedMap;
 use temper_ir::values::{ERASED_VALUE, Name, Type};
-use temper_step::interpret::reads_and_writes::{follow_on_exprs, is_lookup, is_parent_of, is_the_parent_id};
+use temper_step::interpret::reads_and_writes::{
+    follow_on_exprs, is_lookup, is_own_child_id, is_parent_of, is_the_parent_id,
+};
 use temper_step::interpret::{connective_parts, on_record};
 
 use crate::obligation::{aggregate_form, counts_records};
@@ -1172,7 +1174,7 @@ fn check_spawn(
     )?;
     // A child's id is its parent's and a part (S-COMMIT-04), so a record spawns only its own type's children, under its
     // own id: `child_id(v.id, part)`, which names it as their parent and their actor as its.
-    let own = matches!(id, Expr::Binary(BinaryOp::ChildId, of, _) if **of == Expr::This);
+    let own = is_own_child_id(id);
     refuse_if(
         !own || record.parent.as_ref() != Some(&action.record),
         kind,
