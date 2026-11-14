@@ -313,6 +313,10 @@ def judge(storm, floors, seeds, directory):
         if none:
             print(f'  said no judged line or note (ended before the end look), so they reach no judged: or noted: '
                   f'tag: seeds {ranges(none)}')
+    not_run = sum(1 for why in unfinished.values() if why == 'not run here')
+    stopped = len(unfinished) - not_run
+    open_seeds = ' and '.join(part for part in (f'{stopped} that did not finish' if stopped else '',
+                                               f'{not_run} not run here' if not_run else '') if part)
     failed = []
     for floor in floors:
         counts = {seed: count_of(said, floor) for seed, said in finished.items()}
@@ -324,11 +328,10 @@ def judge(storm, floors, seeds, directory):
         if k >= least:
             verdict = 'holds'
         elif k + u < least:
-            verdict = f'BELOW its floor: {k} and the {u} unfinished make {k + u}'
+            verdict = f'BELOW its floor: {k}, with all {u} seeds that said no coverage line, is {k + u}'
             failed.append(floor)
         else:
-            verdict = (f'CAN\'T BE TOLD: {least - k} more needed, and {u} seeds did not finish, any of which might '
-                       f'reach it')
+            verdict = f'CAN\'T BE TOLD: {least - k} more needed, and {open_seeds} could each reach it or not'
             failed.append(floor)
         extra = f'; {total} in all'
         if 0 < k <= 10:
