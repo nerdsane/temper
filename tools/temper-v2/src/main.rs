@@ -46,6 +46,8 @@ usage: temper-v2 <command>
   ledger-check               the ID list, covers lines, plants and RED.md files agree
   ids [--routes] [SPEC.md]   print SPEC's IDs, or each ID and its route, to regenerate
                              promises/ids.txt and promises/routes.txt
+  inputs <check>...          print each check's name, a tab, and the paths its reads line holds it to,
+                             as its kept pass and the background checks take them from this tree
 
 SPEC.md is read from the path in TEMPER_V2_SPEC, unless one is given here.
 
@@ -143,6 +145,7 @@ fn main() -> ExitCode {
         Some("determinism") => determinism::determinism_cmd(),
         Some("ledger-check") => ledger::check_cmd(),
         Some("ids") => ledger::ids_cmd(rest),
+        Some("inputs") => kept::inputs_cmd(rest),
         _ => {
             print!("{USAGE}");
             return ExitCode::from(2);

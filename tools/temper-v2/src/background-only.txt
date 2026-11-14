@@ -7,6 +7,9 @@
 44-real-socket
 48-explorer-*
 70-plants
+# Builds each distinct cargo command of every check with a reads line, about 40, in a target directory of its own, the
+# whole workspace's every target among them: many minutes from cold and a few warm, so the background checks run it.
+86-reads-name-what-builds
 # Coverage over every scenario on seeds 1, 2 and 3 and every script it doesn't skip: at least 5,141 s, about 86 minutes,
 # on one 4-core slot, and it has never passed on main (16 of 16 runs of the background checks' continuous lane failed by
 # 13 November).
