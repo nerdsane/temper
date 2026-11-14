@@ -1290,7 +1290,9 @@ fn kind_of_key(
                 small_set: picked.collect(),
             }
         }
-        Type::Id(record) => match type_index(app, record) {
+        // A child's id is made of its parent's: such an input takes the parent's slots, and the search names children
+        // under them (`children_named`).
+        Type::Id(record) => match type_index(app, child_type(app, ty).map_or(record, |(_, parent)| parent)) {
             Some(record_type) => InputKind::Id {
                 record_type,
                 first_move: names_a_first_move(app, action, key),
@@ -1308,12 +1310,29 @@ fn kind_of_key(
     }
 }
 
-/// The type an id input names, where it is a child's: its ids are made of a parent's, so no slot names one, and a search
-/// tries each a state holds (S-IR-05).
-fn child_type<'a>(app: &App, ty: &'a Type) -> Option<&'a Name> {
-    let Type::Id(record) = ty else { return None };
-    let declared = app.records.iter().find(|one| one.name == *record)?;
-    declared.parent.as_ref().map(|_| record)
+/// The type an id input names, where it is a child's, with its parent's: a child's id is made of its parent's, so no
+/// slot names one (S-IR-05).
+fn child_type<'a>(app: &'a App, ty: &'a Type) -> Option<(&'a Name, &'a Name)> {
+    match ty {
+        Type::Id(record) => {
+            let declared = app.records.iter().find(|one| one.name == *record)?;
+            declared.parent.as_ref().map(|parent| (record, parent))
+        }
+        Type::Bool
+        | Type::Int
+        | Type::Text
+        | Type::Time
+        | Type::Milliseconds
+        | Type::Blob
+        | Type::Record(_)
+        | Type::List(_)
+        | Type::Set(_)
+        | Type::Map(..)
+        | Type::Sum(_)
+        | Type::ForeignId(_)
+        | Type::User
+        | Type::Principal => None,
+    }
 }
 
 fn caller_keys(input: &InputSchema) -> impl Iterator<Item = (&Name, &Type)> {
@@ -1353,7 +1372,10 @@ fn facts_of(
     for (index, action) in app.actions.iter().enumerate() {
         for (key, ty) in caller_keys(&action.input) {
             action_inputs.push((index, inputs.len()));
-            let stored = child_type(app, ty).map(|child| format!(" (and each stored {})", child.as_str()));
+            let stored = child_type(app, ty).map(|(child, parent)| {
+                let (child, parent) = (child.as_str(), parent.as_str());
+                format!(" (each {child} under these {parent} slots at each text the search tries, and each a state names)")
+            });
             let stored = stored.unwrap_or_default();
             inputs.push(InputFacts {
                 // Words for a report's reader: no code reads this back, so it is no identifier.
@@ -1513,6 +1535,8 @@ fn put_move(one_move: &AppMove, out: &mut Vec<u8>) {
 struct Offered {
     instance: Instance<Pick>,
     actions: Vec<OfferedOfAction>,
+    /// Each text the instance gives an input, under which a search names a child (`children_named`).
+    texts: BTreeSet<String>,
 }
 
 /// What one action is offered on: its type's slots, and each assignment of its inputs on each of them.
@@ -2187,9 +2211,15 @@ impl AppOnTheStep {
                 moves,
             });
         }
+        let picks = instance.inputs.iter().flat_map(|input| input.values.iter());
+        let texts = picks.filter_map(|pick| match pick {
+            Pick::Value(Value::Text(text)) => Some(text.as_str().to_string()),
+            Pick::Value(_) | Pick::Slot(_) => None,
+        });
         let offered = Arc::new(Offered {
             instance: instance.clone(),
             actions,
+            texts: texts.collect(),
         });
         self.offered.with(|kept| *kept = Some(Arc::clone(&offered)));
         offered
@@ -2210,19 +2240,61 @@ impl AppOnTheStep {
     }
 }
 
-/// An action's assignments with each key that names a child also at each record of its type this state holds, or `None`
-/// where that adds none.
-fn widened(app: &App, action: &Action, assignments: &[Input], state: &AppState) -> Option<Vec<Input>> {
+/// An action's assignments in this state, where a key names a child, or `None` where none does. Such a key holds its
+/// parent's slot; it takes instead each id a caller could give it: a child under that parent at each text the search
+/// tries, absent or not, and each child of its type a record or a field of this state holds (S-IR-05, S-WORK-12).
+fn children_named(app: &App, action: &Action, offered: &Offered, at: usize, state: &AppState) -> Option<Vec<Input>> {
     let mut all: Option<Vec<BTreeMap<Name, Value>>> = None;
-    for (key, record) in caller_keys(&action.input).filter_map(|(key, ty)| Some((key, child_type(app, ty)?))) {
-        let rows = state.records.get(record).into_iter().flatten();
-        let ids: Vec<Value> = rows.map(|(id, row)| this_and_id(record, id, row).1).collect();
-        let all = all.get_or_insert_with(|| assignments.iter().map(|input| (**input).clone()).collect());
-        let more = extended(all, key, &ids);
-        all.extend(more);
+    for (key, (record, _)) in caller_keys(&action.input).filter_map(|(key, ty)| Some((key, child_type(app, ty)?))) {
+        let all = all.get_or_insert_with(|| offered.actions[at].assignments.iter().map(|input| (**input).clone()).collect());
+        let mut ids: BTreeSet<OpaqueId> = BTreeSet::new();
+        let parents = all.iter().filter_map(|one| one.get(key));
+        for parent in parents.filter_map(|one| if let Value::Id { id, .. } = one { Some(id) } else { None }) {
+            ids.extend(offered.texts.iter().map(|text| OpaqueId::of_child(parent, text)));
+        }
+        for (of_type, rows) in state.records.iter() {
+            ids.extend(rows.keys().filter(|_| of_type == record).cloned());
+            for field in rows.values().flat_map(|row| row.fields.values()) {
+                ids_held(field, record, DepthLeft::of(RECURSION), &mut ids);
+            }
+        }
+        let ids: Vec<Value> = ids.into_iter().map(|id| Value::Id { record: record.clone(), id }).collect();
+        let mut named = extended(all, key, &ids);
+        named.sort();
+        named.dedup();
+        *all = named;
     }
-    all.filter(|all| all.len() > assignments.len())
-        .map(|all| all.into_iter().map(Arc::new).collect())
+    all.map(|all| all.into_iter().map(Arc::new).collect())
+}
+
+/// Each id of this record type a value holds, as deep as it goes.
+fn ids_held(value: &Value, record: &Name, depth: DepthLeft, ids: &mut BTreeSet<OpaqueId>) {
+    let Ok(below) = depth.deeper() else { return };
+    let mut each = |one: &Value| ids_held(one, record, below.child(), ids);
+    match value {
+        Value::Id { record: of, id } => {
+            if of == record {
+                ids.insert(id.clone());
+            }
+        }
+        Value::Record(fields) => fields.values().for_each(each),
+        Value::List(items) => items.iter().for_each(each),
+        Value::Set(items) => items.items().iter().for_each(each),
+        Value::Map(entries) => entries.iter().for_each(|(key, item)| {
+            each(key);
+            each(item);
+        }),
+        Value::Sum { payload, .. } => payload.iter().for_each(|payload| each(payload)),
+        Value::Bool(_)
+        | Value::Int(_)
+        | Value::Text(_)
+        | Value::Time(_)
+        | Value::Milliseconds(_)
+        | Value::Blob(_)
+        | Value::ForeignId { .. }
+        | Value::User(_)
+        | Value::Principal(_) => {}
+    }
 }
 
 /// These assignments with this key at each of these values.
@@ -2311,13 +2383,14 @@ impl ExploreStep for AppOnTheStep {
 
     fn app_moves(&self, instance: &Instance<Pick>, state: &AppState, moves: &mut Vec<AppMove>) {
         let offered = self.offered_on(instance);
-        for (action, one) in self.app().actions.iter().zip(&offered.actions) {
+        for (at, (action, one)) in self.app().actions.iter().zip(&offered.actions).enumerate() {
             // A child's id is made of its parent's, so its records are those its parent's moves made, and an input that
-            // names one tries each this state holds.
+            // names one takes what this state gives it.
             let stored = state.records.get(&action.record).into_iter().flat_map(BTreeMap::keys);
             let mut records: Vec<&OpaqueId> = stored.filter(|id| !one.records.contains(id)).collect();
-            let widened = widened(self.app(), action, &one.assignments, state);
-            // Widened, its slots' moves are offered again with the rest; if not, as the instance gave them.
+            let widened = children_named(self.app(), action, &offered, at, state);
+            // Where a key names a child, its slots' moves are offered with what this state gives it; if not, as the
+            // instance gave them.
             records.extend(widened.iter().flat_map(|_| &one.records));
             moves.extend(one.moves.iter().filter(|_| widened.is_none()).cloned());
             for record in records {
@@ -2417,10 +2490,11 @@ impl ExploreStep for AppOnTheStep {
                     return None;
                 }
                 let place = self.place_of((&row.set, &row.action));
-                (
-                    Some(place),
-                    Some(self.run(state, place, &row.record, &row.input, (row.cause, row.sent_by()))),
-                )
+                // An intent runs as a move of its sender's actor, so one that names another group's record is refused,
+                // as the kernel refuses it (S-IR-02, S-READ-01).
+                let elsewhere = row.cause == Cause::IntentDelivery && group_id(&row.record) != lane.to.id;
+                let ran = || self.run(state, place, &row.record, &row.input, (row.cause, row.sent_by()));
+                (Some(place), Some(if elsewhere { Ran::Refused } else { ran() }))
             }
             AppMove::Fire { actor, row } => {
                 if state.timers.get(&(actor.clone(), row.timer.clone())) != Some(row) {
