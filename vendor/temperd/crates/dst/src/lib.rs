@@ -297,14 +297,16 @@ pub enum Step {
 pub type Row = (Vec<u8>, Vec<u8>);
 
 /// One actor's database files on a node's disk as an observer last read them (`Cluster::observed_rows_or_failure`):
-/// how many changes the disk had seen then (`SimDisk::changes`), the database file, its write-ahead log, and every row
-/// of `_temperd_kv` they held, in key order.
+/// how many changes the disk had seen then (`SimDisk::changes`), the database file, its write-ahead log, every row
+/// of `_temperd_kv` they held, in key order, and each row's value's sum (`temperd_storage::written::sum`), worked out
+/// once the files are read.
 #[derive(Debug, Default)]
 struct ObservedFiles {
     changes: Option<u64>,
     db: Vec<u8>,
     log: Vec<u8>,
     rows: Vec<Row>,
+    sums: Vec<u64>,
 }
 /// A panic of a handler or a start hook, caught at its poll as the runtime catches it (`run::CatchPanic`), so its run
 /// failed and the node went on: on which node, in which actor, and what it said.
@@ -1297,29 +1299,37 @@ impl<A: SimActor> Cluster<A> {
                 let rows = replay::read_rows_apart(committed_image(&db_now, &log_now)).map_err(
                     |said| ReadFailed::Storage(Failure::new(FailureKind::Other, said.to_string())),
                 )?;
+                let sums = rows
+                    .iter()
+                    .map(|(_, value)| temperd_storage::written::sum(value));
                 *seen = ObservedFiles {
                     changes: None,
                     db: db_now,
                     log: log_now,
+                    sums: sums.collect(),
                     rows,
                 };
             }
             seen.changes = Some(changes);
         }
-        let rows: Vec<Row> = seen
-            .rows
-            .iter()
-            .filter(|(key, _)| key.starts_with(prefix))
-            .cloned()
+        let picked = seen.rows.iter().zip(&seen.sums);
+        let picked: Vec<(&Row, u64)> = picked
+            .filter(|((key, _), _)| key.starts_with(prefix))
+            .map(|(row, sum)| (row, *sum))
             .collect();
-        drop(observed);
+        let read: Vec<(&[u8], u64)> = picked
+            .iter()
+            .map(|((key, _), sum)| (key.as_slice(), *sum))
+            .collect();
         // Held to what the node's process committed (DST-FINDINGS 6), from its record in memory, which reads no disk
         // and no page cache: rows it never wrote, on a disk this run's record says a fault changed, are `Damaged`; on
         // any other disk they are the program's own doing, and the rows are given as read, as main gave them.
         let held = slot
             .writer()
             .map_err(ReadFailed::Poisoned)?
-            .holds_committed(prefix, &rows);
+            .holds_committed(prefix, &read);
+        let rows: Vec<Row> = picked.into_iter().map(|(row, _)| row.clone()).collect();
+        drop(observed);
         match held {
             Err(failure) if self.disk_changed(node) => Err(ReadFailed::Damaged(failure)),
             _ => Ok(Some(rows)),
