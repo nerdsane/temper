@@ -1,5 +1,6 @@
 # A canary: the storm begins its faults after its steps, so its whole workload runs with them held. The guard must
 # fail it: the call after the storm's setup must be begin_faults.
+# expect: decision 207: in scenarios/suite/storm.rs storm, the call after set_up_before_the_faults must be begin_faults; it is begin
 diff --git a/scenarios/suite/storm.rs b/scenarios/suite/storm.rs
 index 519ae06b6..2ae8dfb8d 100644
 --- a/scenarios/suite/storm.rs

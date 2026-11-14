@@ -13,10 +13,15 @@
 set -uo pipefail
 python3 -I checks/dst-guards/guards.py fault-free . || exit $?
 # The guard's own canaries (decision 207's rules, after the 209 stream found its suite rules loosened unseen): each patch
-# in guard-canaries/fault-free/ goes into a worktree of HEAD, and the guard must fail it, exit 1, or this fails.
+# in guard-canaries/fault-free/ goes into a worktree of HEAD, and the guard must fail it, exit 1, by the message its
+# `# expect:` line names, or this fails: a canary another rule also trips can't read as caught.
 missed=0
 for patch in guard-canaries/fault-free/*.patch; do
   [ -e "$patch" ] || continue
+  want=$(sed -n 's/^# expect: //p' "$patch")
+  if [ -z "$want" ]; then
+    echo "canary $(basename "$patch"): names no message by an \`# expect:\` line" >&2; exit 2
+  fi
   tree=$(mktemp -d)
   git worktree add -q --detach "$tree" HEAD || exit 2
   if ! git -C "$tree" apply "$PWD/$patch"; then
@@ -25,10 +30,12 @@ for patch in guard-canaries/fault-free/*.patch; do
   fi
   python3 -I checks/dst-guards/guards.py fault-free "$tree" > "$tree.out" 2>&1
   rc=$?
-  if [ "$rc" = 1 ]; then
-    echo "canary $(basename "$patch"): caught: $(grep -m1 -E 'decision 207|only .* may' "$tree.out" | cut -c1-200)"
+  if [ "$rc" = 1 ] && grep -qF -- "$want" "$tree.out"; then
+    echo "canary $(basename "$patch"): caught: $want"
   else
-    echo "canary $(basename "$patch"): MISSED, the guard exited $rc"; missed=1
+    echo "canary $(basename "$patch"): MISSED, the guard exited $rc without its message: $want"
+    grep -v '^sim copies' "$tree.out" | head -3 | cut -c1-240 | sed 's/^/  | /'
+    missed=1
   fi
   git worktree remove -f "$tree"; rm -f "$tree.out"
 done

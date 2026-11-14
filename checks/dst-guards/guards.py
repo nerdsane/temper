@@ -907,9 +907,9 @@ def suite_rules(tree, counts):
         begin = next((i for i in range(len(toks)) if toks[i][1] == "begin_faults" and enclosing(functions, i) == "storm"),
                      len(toks))
         reached = {name: name for name in HELD_BEFORE}
-        reached.update((toks[i][1], "storm") for i in range(begin)
-                       if toks[i][0] == "id" and toks[i][1] in defined and enclosing(functions, i) == "storm"
-                       and toks[i][1] != "storm")
+        for i in range(begin):
+            if toks[i][0] == "id" and toks[i][1] in defined and enclosing(functions, i) == "storm":
+                reached.setdefault(toks[i][1], "storm")
         grew = True
         while grew:
             grew = False
