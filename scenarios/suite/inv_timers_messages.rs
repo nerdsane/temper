@@ -132,10 +132,13 @@ const fn broken(invariant: &'static str, what: String) -> Broken {
     Broken { invariant, what }
 }
 
+/// One log `served` gives: the node that serves it, its actor, and its commits.
+type HeldLog = (u64, String, Rc<Vec<CommitRecord>>);
+
 /// Each node's log of each actor it holds, as that node serves it, and each one an earlier look could not read: a read
 /// that fails, whatever failed, is kept for a later look (`Unread::look`), and a row that does not decode is broken.
 /// Every row read is decoded, through what the run's looks decoded before (`Sees::commits_of`).
-fn served(seen: &dyn Sees, unread: &Unread) -> Result<Vec<(u64, String, Rc<Vec<CommitRecord>>)>, String> {
+fn served(seen: &dyn Sees, unread: &Unread) -> Result<Vec<HeldLog>, String> {
     let mut logs = vec![];
     for (node, actor, rows) in unread.look(seen, |_| None)? {
         let (log, failed) = seen.commits_of(node, &actor, &rows);
