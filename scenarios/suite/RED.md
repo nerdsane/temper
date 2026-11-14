@@ -470,3 +470,28 @@ seed's trace on main after them, and inv_outside.rs is the same there as at 2ab2
   with effects_run_after_the_commit judging 25 effects. So on seed 16 it was this class that failed the planted run,
   not a_caller_acts_in_its_issuers_tenant, which passes there having judged 1149 asks, 1 try naming another tenant.
   Without the plant, seed 16 passes there under either judge, trace f06814e0f5b50b65.
+
+## A life begun where its last life began (DST-FINDINGS 233)
+
+`a_life_begun_where_its_last_life_began` (schedules.rs) and its judge, `a_nonce_seals_under_a_key_once` (inv_nonces.rs),
+were written over code that already existed, after the serve-draws reviews named it (run/reviews/work-serve-draws-*.md in
+the records). Red at 97187c84e, the two of them alone on main d72520d1d, in a form of the schedule that set up its apps
+before its faults, run as `temper-v2 dst` runs a seed (`env -i`, an empty directory), seeds 0-23 at opt-level 1 on ws-3
+and ws-4 (run/logs/boot-draws/rg6-*-97187c84e-00d3c21d1.log in the records):
+- seed 2, transition 14019, trace 07c522257d359e8e: "a_nonce_seals_under_a_key_once (S-DOOR-03) broke: the store was
+  sent two sealings under the data key of teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-/app that
+  hold one nonce, cbad4ef834f5ed92cba3700d: .../app/life_0_first/22 and then .../app/life_0_second/23, whose bytes
+  differ, so each value can be read from the other";
+- seed 3, transition 31583, trace 7e8686ac531f1dd5: the same, at `life_10_first`/31 and `life_10_second`/32.
+
+Green at 00d3c21d1, the fix on that commit: seeds 2 and 3 pass (30e55285407c2a91, 89ffd6f2b7dfffdf), each with its race
+placed; seeds 4 and 16 placed it and passed in both builds.
+
+That form's set-up-before-the-faults start (an entry in checks/dst-guards/guards.py's HELD_ENDS) and its writes asked for
+as long as a lease were named by their delta review (run/reviews/work-boot-draws-delta-edb35f6f3-488916566.md) and wait
+for Sesh (run/held-for-sesh.md). The form that lands sets up under the seed's faults, as the other written schedules do,
+and asks each write up to `TRIES` times. At 5068c5c26 it placed the race on seed 2 of 0-15 and passed there, and 13 of
+those seeds installed nothing under their faults (run/logs/boot-draws/tip-5068c5c26.log). Its plant,
+plants/S-DOOR-03/a-nodes-vault-draws-alike-in-every-life.patch, on 5068c5c26 fails every seed of 0-15 on this judge, in
+their setups, where nodes restart under the faults and every life of a node then draws alike
+(run/logs/boot-draws/plant-5068c5c26.log).

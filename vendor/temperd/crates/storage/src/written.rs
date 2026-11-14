@@ -249,6 +249,35 @@ impl Written {
         ))
     }
 
+    /// Rows an observer read from the database's committed files, outside every connection, under `prefix`, are
+    /// those this process committed there: the open transaction's writes, which no committed file holds, are not
+    /// among them.
+    pub fn check_committed(
+        &self,
+        prefix: &[u8],
+        read: &[(Vec<u8>, Vec<u8>)],
+    ) -> std::result::Result<(), String> {
+        let written: Vec<(&Vec<u8>, &u64)> = self
+            .kv
+            .range(prefix.to_vec()..)
+            .take_while(|(key, _)| key.starts_with(prefix))
+            .collect();
+        let same = written.len() == read.len()
+            && written
+                .iter()
+                .zip(read)
+                .all(|((key, sum_of), (got, value))| *key == got && **sum_of == sum(value));
+        if same {
+            return Ok(());
+        }
+        Err(format!(
+            "the committed files under {prefix:?} hold {} rows, and {} were committed there, or a row this process \
+             never wrote",
+            read.len(),
+            written.len()
+        ))
+    }
+
     // ---- Timers and the wake row ----
 
     fn timer_now(&self, name: &str) -> Option<&TimerRow> {

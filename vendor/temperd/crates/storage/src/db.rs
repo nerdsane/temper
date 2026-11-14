@@ -472,6 +472,14 @@ impl Writer {
     pub fn damaged(&self) -> bool {
         self.damage.is_found()
     }
+    /// Whether these rows, which an observer read from the database's committed files outside every connection
+    /// (decision 217), are what this process committed under `prefix`: a failure where they are not, which marks
+    /// nothing (`crate::written`).
+    pub fn holds_committed(&self, prefix: &[u8], rows: &[(Vec<u8>, Vec<u8>)]) -> Result {
+        self.written
+            .check_committed(prefix, rows)
+            .map_err(|what| self.damage.seen(&what))
+    }
     /// Whether an observer's read met what this process never wrote since this was last asked, which marks nothing.
     pub fn take_seen(&self) -> bool {
         self.seen.replace(false)
