@@ -541,7 +541,7 @@ impl Look {
 
 impl<'a> Observed<'a> {
     #[must_use]
-    pub const fn of(
+    pub fn of(
         world: &'a World<'a>,
         (heard, asking, (runs, control_commits)): (&'a HeardLog, &'a [Heard], (&'a [RunStarted], &'a [ControlCommit])),
         actors: &'a [String],
@@ -566,13 +566,13 @@ impl<'a> Observed<'a> {
 
     /// The same, seeing these tries at the nodes' fronts, and when each shell took each ask's end.
     #[must_use]
-    pub const fn trying(self, tried: &'a [FrontTry], taken: &'a [(u64, u64)]) -> Self {
+    pub fn trying(self, tried: &'a [FrontTry], taken: &'a [(u64, u64)]) -> Self {
         Self { tried, taken, ..self }
     }
 
     /// The same, decoding a log's rows through what the run's looks decoded of each log before (`Sees::commits_of`).
     #[must_use]
-    pub const fn decoding(self, decoded: &'a DecodedLogs) -> Self {
+    pub fn decoding(self, decoded: &'a DecodedLogs) -> Self {
         Self {
             decoded: Some(decoded),
             ..self
@@ -582,7 +582,7 @@ impl<'a> Observed<'a> {
     /// The same, with what the outside world's services have read so far as the storm's judge has kept it, every
     /// request they read, in order (`World::outside_heard_since`).
     #[must_use]
-    pub const fn hearing(self, outside: &'a [temper_sim::outside::Heard]) -> Self {
+    pub fn hearing(self, outside: &'a [temper_sim::outside::Heard]) -> Self {
         Self {
             outside: Some(outside),
             ..self
