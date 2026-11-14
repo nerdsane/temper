@@ -29,7 +29,7 @@
 # covers = ["S-IR-04"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["checks/group-reads", "checks/authoring-pilot/fill.rs", "tools/seeds", "rust-toolchain.toml", "crate:temper-ir", "crate:temper-quint", "crate:temper-check", "crate:temper-step", "crate:temper-kernel", "crate:temper-policy", "crate:temper-admission", "version:verus", ".cargo", "outside:$TEMPER_V2_SOLVERS"]
+# reads = ["checks/group-reads", "checks/authoring-pilot/fill.rs", "tools/seeds", "scenarios/suite/seeds", "rust-toolchain.toml", "crate:temper-ir", "crate:temper-quint", "crate:temper-check", "crate:temper-step", "crate:temper-kernel", "crate:temper-policy", "crate:temper-admission", "crate:temper-sim", "version:verus", ".cargo", "outside:$TEMPER_V2_SOLVERS"]
 set -uo pipefail
 built="$(mktemp -d)" || exit 2
 trap 'rm -rf "$built"' EXIT

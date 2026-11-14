@@ -11,7 +11,7 @@
 # covers = ["S-DOOR-03"]
 # route = "runtime"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["crate:temper-serve", "crate:temper-admission", "crate:temper-sim", "tools/first-run", "docs/first-run", "version:python3", ".cargo", "outside:/home/user/opt/solvers"]
+# reads = ["crate:temper-serve", "crate:temper-admission", "crate:temper-sim", "scenarios/suite/seeds/table_workload.rs", "scenarios/suite/seeds/watching.rs", "tools/first-run", "docs/first-run", "version:python3", ".cargo", "outside:/home/user/opt/solvers"]
 set -u
 # Beside other checks, what it builds goes to a target directory of its own, compiled in the tree's shared build
 # directory when the runner names one.

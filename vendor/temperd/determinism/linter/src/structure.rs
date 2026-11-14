@@ -440,9 +440,6 @@ const JUDGE_REACH: &[(&str, &[&str])] = &[
         "scenarios/suite/invariant.rs",
         &[
             "temperd_dst::HandlerPanic$",
-            "temperd_dst::ReadFailed$",
-            "temperd_dst::ReadFailed::Poisoned$",
-            "temperd_dst::ReadFailed::Storage$",
             "temperd_storage::failure::Failure$",
             "temperd_storage::failure::FailureKind$",
             "temperd_storage::failure::FailureKind::DiskRefused$",

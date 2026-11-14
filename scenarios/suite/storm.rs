@@ -550,6 +550,8 @@ pub struct Judge {
     /// What the invariants' looks while the run goes on have decoded of each node's log of each actor, so a look decodes
     /// again only the rows that are not as they were (`invariant::commits_of`).
     decoded: invariant::DecodedLogs,
+    /// Each actor's app's control actor, read from its name once a run, for the invariants' looks while the run goes on.
+    controls: invariant::Controls,
     /// Every request the outside world's services have read, as the last look found it: each look adds what they read
     /// since (`World::outside_heard_since`), which is all that is new, as what they have read only grows.
     outside: Vec<temper_sim::outside::Heard>,
@@ -589,7 +591,7 @@ impl Judge {
         let on = |node: u64| world.nodes().into_iter().find(|view| view.id() == node);
         let started = |this: &Self, (node, actor, body, epoch): (u64, &String, &Vec<u8>, Option<u64>), mono_ms| {
             let view = on(node)?;
-            let control = super::inv_grants::control_of(actor);
+            let control = invariant::control_of(actor);
             let held_its_control =
                 control.is_some_and(|control| invariant::holding_on(world, &view).contains(&control));
             Some(RunStarted {
@@ -812,6 +814,7 @@ impl Scenario for Judge {
         )
         .trying(&self.tried, &self.taken)
         .decoding(&self.decoded)
+        .naming(&self.controls)
         .hearing(&self.outside);
         let commits = std::mem::take(&mut self.committed);
         let mut changed = std::mem::take(&mut self.changed);
@@ -1333,6 +1336,7 @@ impl Run {
             tried: vec![],
             taken: vec![],
             decoded: invariant::DecodedLogs::default(),
+            controls: invariant::Controls::default(),
             outside: vec![],
             committed: vec![],
             changed: BTreeSet::new(),

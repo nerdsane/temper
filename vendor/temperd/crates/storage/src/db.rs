@@ -473,9 +473,9 @@ impl Writer {
         self.damage.is_found()
     }
     /// Whether these rows, which an observer read from the database's committed files outside every connection
-    /// (decision 217), are what this process committed under `prefix`: a failure where they are not, which marks
-    /// nothing (`crate::written`).
-    pub fn holds_committed(&self, prefix: &[u8], rows: &[(Vec<u8>, Vec<u8>)]) -> Result {
+    /// (decision 217), each by its key and its value's sum (`crate::written::sum`), are what this process committed
+    /// under `prefix`: a failure where they are not, which marks nothing (`crate::written`).
+    pub fn holds_committed(&self, prefix: &[u8], rows: &[(&[u8], u64)]) -> Result {
         self.written
             .check_committed(prefix, rows)
             .map_err(|what| self.damage.seen(&what))
