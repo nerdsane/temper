@@ -20,16 +20,17 @@ common=$(git rev-parse --path-format=absolute --git-common-dir) || exit 2
 # still: cargo names our crates' output by their place in the workspace, not by the tree, so trees sharing a target
 # would build over one another. And the scenarios binary, whose dep-info names the files it reaches by `#[path]` under
 # the tree that built it, is made to build again in each canary's tree after its patch goes in (its main.rs touched), so
-# a target copied from the clean tree never hands a canary the clean tree's program. One run at a time takes these
-# worktrees, under a lock in the repository's own directory.
+# a target copied from the clean tree never hands a canary the clean tree's program; and a canary whose target is new
+# gets its worktree new as well, so every one of our crates builds there from that tree, never from what the clean tree
+# held. One run at a time takes these worktrees, under a lock in the repository's own directory.
 base="${CARGO_TARGET_DIR:-$PWD/target}"
 head=$(git rev-parse HEAD) || exit 2
 mkdir -p "$common/temper-v2" && exec 5>>"$common/temper-v2/runtime-canary.lock" && flock 5 || exit 2
 seed0() { # seed0 <tree> <target>: storm seed 0's exit, and its failure line in `said`
-  (cd "$1" && CARGO_TARGET_DIR="$2" cargo build -q --locked --bin temper-scenarios) || return 2
+  (cd "$1" && CARGO_TARGET_DIR="$2" cargo build -q --locked --bin temper-scenarios 5>&-) || return 2
   local d rc; d=$(mktemp -d)
   (cd "$d" && timeout 3600 env -i "$2/debug/temper-scenarios" --run a_storm_holds_every_invariant --seed 0 \
-    < /dev/null > out.txt 2> err.txt); rc=$?
+    < /dev/null > out.txt 2> err.txt 5>&-); rc=$?
   said=$(grep -h '^a_storm_holds_every_invariant seed 0: ' "$d/out.txt" "$d/err.txt" | tail -1)
   rm -rf "$d"
   return $rc
@@ -46,13 +47,17 @@ for patch in guard-canaries/runtime/*.patch; do
   want=$(sed -n 's/^# expect: //p' "$patch")
   [ -n "$want" ] || { echo "runtime canary $name: names no message by an \`# expect:\` line" >&2; exit 2; }
   tree="$common/temper-v2/runtime-canary-$name"
-  if ! { [ -e "$tree/.git" ] && git -C "$tree" checkout -q -f --detach "$head" && git -C "$tree" clean -q -fd; }; then
+  fresh=; [ -d "$base/runtime-$name" ] || fresh=1
+  if [ -n "$fresh" ] || ! { [ -e "$tree/.git" ] && git -C "$tree" checkout -q -f --detach "$head" && git -C "$tree" clean -q -fd; }; then
     git worktree remove -f "$tree" 2>/dev/null; rm -rf "$tree"; git worktree prune
     git worktree add -q --detach "$tree" "$head" || exit 2
   fi
   git -C "$tree" apply "$PWD/$patch" || { echo "runtime canary $name: does not apply to HEAD" >&2; exit 2; }
-  touch "$tree/crates/temper-scenarios/src/main.rs" || exit 2
-  [ -d "$base/runtime-$name" ] || cp -a "$base/runtime-clean" "$base/runtime-$name" || exit 2
+  if [ -n "$fresh" ]; then
+    rm -rf "$base/runtime-$name.new" && cp -a "$base/runtime-clean" "$base/runtime-$name.new" &&
+      mv "$base/runtime-$name.new" "$base/runtime-$name" || exit 2
+  fi
+  [ -f "$tree/crates/temper-scenarios/src/main.rs" ] && touch "$tree/crates/temper-scenarios/src/main.rs" || exit 2
   seed0 "$tree" "$base/runtime-$name"; planted=$?
   if [ "$planted" = 1 ] && [[ "$said" == *"$want"* ]]; then
     echo "runtime canary $name: caught at run time: ${said#a_storm_holds_every_invariant seed 0: }"
