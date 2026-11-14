@@ -2053,10 +2053,20 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
     // The longest first, by each plant's seconds in the newest record of it here, and one with none before all of
     // those; the clean runs before any plant, each ordered by the seconds of the plants that wait on it.
     let secs = last_secs(&state);
-    let took = |plant: &Plant| secs.get(&format!("{}/{}", plant.id, plant.name)).copied().unwrap_or(u64::MAX);
+    let took = |plant: &Plant| {
+        secs.get(&format!("{}/{}", plant.id, plant.name))
+            .copied()
+            .unwrap_or(u64::MAX)
+    };
     let mut plants = chosen.clone();
     plants.sort_by_key(|plant| Reverse(took(plant)));
-    let waits_on = |check: &str| chosen.iter().filter(|p| p.check == check).fold(0, |n, p| n.saturating_add(took(p)));
+    let waits_on = |check: &str| {
+        chosen
+            .iter()
+            .filter(|p| p.check == check)
+            .map(|p| took(p))
+            .fold(0, u64::saturating_add)
+    };
     let mut clean = to_run.clone();
     clean.sort_by_key(|check| Reverse(waits_on(check)));
     let left = Mutex::new(Left {
@@ -2170,7 +2180,11 @@ impl<'a> Left<'a> {
         if let Some(check) = self.clean.pop_front() {
             return Job::Clean(check);
         }
-        match self.plants.iter().position(|plant| !self.waiting.contains(plant.check.as_str())) {
+        match self
+            .plants
+            .iter()
+            .position(|plant| !self.waiting.contains(plant.check.as_str()))
+        {
             Some(at) => Job::Plant(self.plants.remove(at)),
             None if self.plants.is_empty() => Job::Done,
             None => Job::Wait,
@@ -2191,7 +2205,8 @@ impl Drop for Running<'_, '_> {
         let mut left = self.left.lock().unwrap_or_else(PoisonError::into_inner);
         left.waiting.remove(self.check);
         if thread::panicking() {
-            left.failed.get_or_insert(format!("{}'s run on the clean tree panicked", self.check));
+            left.failed
+                .get_or_insert(format!("{}'s run on the clean tree panicked", self.check));
         }
         self.answered.notify_all();
     }
