@@ -17,7 +17,10 @@
 # it says).
 # A change to admission, its tools' lock, the generator or an app that changes what production reads of a record fails
 # here until the held record is what admission journals now, which this leaves under its own target directory and
-# names; a change only to the seed program's build or runs does not. An app with a module (the pager) is its spec and
+# names. So does a change to how a seed runs, its trace, commits, takeovers or the faults it landed: the record's own
+# bounds lines are left free, but the policy sheet repeats them row for row, and every sheet row but the seed tool's is
+# held, since a node hands the sheet over whole. A change only to the seed program's build, which moves its tool line
+# and that line's sheet row alone, does not. An app with a module (the pager) is its spec and
 # its module's source, one bundle as an author's tooling writes it (checks/serve-modules/bundle.rs), and what admission
 # compiles of that module, which it writes beside the record as hex and a node loads from there, is held beside the
 # record too, `<name>.artefact`, and must be byte for byte what admission writes of it now. Its module is no sample
@@ -30,7 +33,7 @@
 # covers = ["S-VERIFY-07"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["scenarios/suite/apps", "checks/suite-verdicts", "tools/seeds", "rust-toolchain.toml", "checks/admission-binary/app.qnt", "checks/authoring-pilot/fill.rs", "checks/serve-modules/bundle.rs", "tools/module-compile", "crates", "crate:temper-admission", "crate:temper-check", "crate:temper-ir", "crate:temper-sim", "version:verus", ".cargo", "outside:$TEMPER_V2_SOLVERS"]
+# reads = ["scenarios/suite/apps", "checks/suite-verdicts", "tools/seeds", "rust-toolchain.toml", "checks/admission-binary/app.qnt", "checks/authoring-pilot/fill.rs", "checks/serve-modules/bundle.rs", "checks/vacuity-and-seeds/seed_input.rs", "tools/module-compile", "crates", "crate:temper-admission", "crate:temper-check", "crate:temper-ir", "crate:temper-sim", "version:verus", ".cargo", "outside:$TEMPER_V2_SOLVERS"]
 set -uo pipefail
 dir=scenarios/suite/apps
 # Each app held under scenarios/suite/apps, the storm's, those a suite invariant judges before the storm installs them,
