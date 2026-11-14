@@ -134,6 +134,8 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")}, "begin_fau
 # The simulator's held start and its begin, whose bodies `numbers` pins as it pins the waits', so a change that keeps the
 # faults held past `begin_faults`, or holds fewer of them, needs a row.
 HELD_BODIES = {"start_with_faults_held", "begin_faults"}
+# The storm's setup, which the begin of its faults must follow at once.
+HELD_SETUP = "set_up_before_the_faults"
 WAIT_CALLS = {"drive": "drive", "pass": "pass", "pass_where": "pass-where", "pass_at_the_stores_pace": "pass-at-pace"}
 # In the suite the kit's drive is a wait too (the old folders' calls of it are not counted, as on main).
 SUITE_WAIT_CALLS = {**WAIT_CALLS, "drive_holding": "drive-holding"}
@@ -854,6 +856,13 @@ def suite_rules(tree, counts):
     for path, function, kind in sorted(counts):
         if kind in HELD_CALLS.values() and (path, function) not in HELD_AT:
             broken.append(f"only {', '.join(' '.join(at) for at in sorted(HELD_AT))} may hold a run's faults until it begins them (decision 207): {path} {function} {kind}")
+        if path.startswith(SUITE + "/") and path not in SUITE_PHASE_FILES and kind in PHASE_KINDS:
+            broken.append(f"only {', '.join(sorted(SUITE_PHASE_FILES))} may leave a suite run's faults off: {path} {function} {kind}")
+        allowed = PHASE_FILE_KINDS.get(path)
+        if path in PHASE_FILE_KINDS and allowed is not None and kind in PHASE_KINDS and kind not in allowed:
+            broken.append(f"{path} may leave faults off only by {', '.join(sorted(allowed))}: {path} {function} {kind}")
+        if path == f"{SCENARIO_CODE[1]}/client.rs" and kind in PHASE_KINDS:
+            broken.append(f"the one client the suite uses leaves a run's faults off: {path} {function} {kind}")
     # Each end of the held start is named once, at its one place: the storm's start from the suite's entry, and the
     # begin of its faults in the storm (decision 207). A definition (`fn begin_faults`) is no naming.
     named = {name: [] for name in HELD_ENDS}
@@ -869,13 +878,17 @@ def suite_rules(tree, counts):
             want = ', '.join(' '.join(x) for x in sorted(HELD_ENDS[name]))
             have = ', '.join(' '.join(x) for x in at) or 'nowhere'
             broken.append(f"decision 207: {name} is named once, at {want}; it is named at {have}")
-        if path.startswith(SUITE + "/") and path not in SUITE_PHASE_FILES and kind in PHASE_KINDS:
-            broken.append(f"only {', '.join(sorted(SUITE_PHASE_FILES))} may leave a suite run's faults off: {path} {function} {kind}")
-        allowed = PHASE_FILE_KINDS.get(path)
-        if path in PHASE_FILE_KINDS and allowed is not None and kind in PHASE_KINDS and kind not in allowed:
-            broken.append(f"{path} may leave faults off only by {', '.join(sorted(allowed))}: {path} {function} {kind}")
-        if path == f"{SCENARIO_CODE[1]}/client.rs" and kind in PHASE_KINDS:
-            broken.append(f"the one client the suite uses leaves a run's faults off: {path} {function} {kind}")
+    # And they begin right after the setup: in the storm, the first call after its setup is the begin of its faults, so
+    # no step of the storm's own runs with them held.
+    storm = f"{SUITE}/storm.rs"
+    if storm in tree.files(SUITE, ".rs"):
+        toks = tokens_of(tree.read(storm))
+        functions = functions_of(toks)
+        calls = [toks[i][1] for i in range(len(toks) - 1)
+                 if toks[i][0] == "id" and toks[i + 1][1] == "(" and enclosing(functions, i) == "storm"]
+        after = calls[calls.index(HELD_SETUP) + 1:] if HELD_SETUP in calls else []
+        if not after or after[0] != "begin_faults":
+            broken.append(f"decision 207: in {storm} storm, the call after {HELD_SETUP} must be begin_faults; it is {after[0] if after else 'none'}")
     # The file walk skips folders named tests, examples, benches and target, so the suite may have none: a module there
     # would be read by no rule here.
     if isinstance(tree, Disk):
