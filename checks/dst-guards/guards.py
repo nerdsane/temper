@@ -165,7 +165,7 @@ BEFORE_ALLOWED = {
 BEFORE_PATHS = {
     "apps::a_new_store", "apps::admit", "apps::beside", "apps::counter", "apps::keyed", "apps::modules_named",
     "apps::pager", "apps::relay", "apps::stored", "apps::teller", "apps::waits", "audit::after_the_quiet_phase",
-    "callers_across::Draws::of", "inv_keys::KEY_HANDLE", "front::cluster_root", "front::done",
+    "callers_across::Draws::of", "inv_keys::KEY_HANDLE", "inv_keys::KEYED_HOST", "front::cluster_root", "front::done",
     "front::moved_by", "front::number", "front::request", "front::said", "front::unavailable", "front::under_way",
     "invariant::DecodedLogs::default", "invariant::every", "invariant::said_of",
 }
