@@ -4,7 +4,7 @@ import Explorer.Examples
 # Counterexamples: what goes wrong without each assumption, and where a tempting claim is false
 
 Each theorem here takes a system that drops one assumption, or a line a report might print, and shows
-what goes wrong: a real violation lost, one made up, or a printed line that isn't so. A proof that
+what goes wrong: an actual violation lost, one made up, or a printed line that isn't so. A proof that
 breaks without an assumption shows the proof used it. These show the claim itself would be false.
 -/
 
@@ -12,7 +12,7 @@ namespace Explorer.Examples
 
 /-! ## Dropping an assumption loses a violation -/
 
-/-- A state with records `one` and `two` done, and a real run to it. -/
+/-- A state with records `one` and `two` done, and an actual run to it. -/
 theorem both_done_is_reachable : Reachable flags (true, true, false) :=
   ⟨2, nothingDone, by simp [flags], [.one, .two], rfl, rfl⟩
 
@@ -22,7 +22,7 @@ def collidesWithStart (state : Flags) : Nat :=
   else (if state.1 then 4 else 0) + (if state.2.1 then 2 else 0) + (if state.2.2 then 1 else 0)
 
 /-- **Hashing: comparing fingerprints instead of states.** The same hash, two stores. The table finds
-the violation and the fingerprints report a clean, exhausted search, though a real run reaches it. -/
+the violation and the fingerprints report a clean, exhausted search, though an actual run reaches it. -/
 theorem fingerprints_can_lose_a_violation :
     ended (search flags (hashTable id collidesWithStart fun _ => 0) bothDone roomy) = .found ∧
     ended (search flags (fingerprints collidesWithStart) bothDone roomy) = .exhausted ∧
@@ -69,7 +69,7 @@ theorem two_never_done {count : Nat} {state : Flags} (reached : Reaches twoNever
       rfl
 
 /-- **Renaming: an app that singles out a record.** It fails `renamed_step`, and the canonical search
-makes up a violation: it reports one no real run reaches. -/
+makes up a violation: it reports one no actual run reaches. -/
 theorem step_that_singles_out_a_record_makes_up_a_violation :
     ended (search (twoNeverRuns.canonically sorted) worstTable bothDone roomy) = .found ∧
     ∀ state, Reachable twoNeverRuns state → bothDone state = false := by
@@ -182,7 +182,7 @@ def promoteReport : Report Flags Flag := search (promote.canonically sorted) wor
 
 /-- **Per move, the line would be false.** Every assumption of renaming is met, the search ends
 exhausted, and a line per move prints `one` as never enabled. Yet `one` runs in an initial state of the
-real system. Only `two` runs on what is stored, since `(true, false, _)` is stored as its twin. -/
+actual system. Only `two` runs on what is stored, since `(true, false, _)` is stored as its twin. -/
 theorem move_by_move_line_would_be_false_under_renaming :
     ended promoteReport = .exhausted ∧
     promoteReport.neverEnabled promote id [.one, .two] = [.one] ∧
@@ -205,10 +205,10 @@ theorem action_line_is_exact_by_theorem (action : FlagAction) :
   never_enabled_is_exact_up_to_renaming worstTable_is_lawful promote_renamings_are_harmless roomy
     action_ignores_swaps _ action
 
-/-! ## A run through canonical states isn't a real run -/
+/-! ## A run through canonical states isn't an actual run -/
 
 /-- **The trail the search stores doesn't replay.** With every assumption of renaming met, the stored
-trail is `one`, then `one` again on the renamed state, and the real step refuses that. So the search's
+trail is `one`, then `one` again on the renamed state, and the actual step refuses that. So the search's
 own trail can't be what is printed. `explore_prints_a_run_the_real_step_takes` is what is. -/
 theorem stored_trail_does_not_replay :
     (match (search (flags.canonically sorted) worstTable bothDone roomy).ending with
@@ -219,7 +219,7 @@ theorem stored_trail_does_not_replay :
 /-- A bug in undoing renamings: it forgets to rename the moves back. -/
 def swapsForgettingMoves : RenamingKit Flags Flag Bool := { swaps with renameMove := fun _ move => move }
 
-/-- **A wrong undoing is refused and never printed.** The violation is real, and with this bug `explore`
+/-- **A wrong undoing is refused and never printed.** The violation exists, and with this bug `explore`
 refuses it as a checker defect instead of printing a run that doesn't replay. So a bug here costs a
 wrongly refused bundle, and `every_violation_explore_reports_is_a_real_run` still holds. -/
 theorem wrong_undoing_is_refused_as_a_defect :
@@ -429,7 +429,7 @@ theorem toggles_safe_to_defer : SafeToDefer toggles thirdDone turnTaking turnRan
 
 /-- **Renaming and one order, each safe alone, lose a violation together.** `toggles` meets
 `RenamingsAreHarmless` and `SafeToDefer` separately. Alone, each shortcut finds the violation. With both
-on, the search ends clean and exhausted, though one real move breaks the rule. This is why the
+on, the search ends clean and exhausted, though one actual move breaks the rule. This is why the
 all-shortcuts theorems need renaming to stay harmless on the reduced system. -/
 theorem shortcuts_safe_alone_lose_a_violation_together :
     ended (search (toggles.canonically sorted) worstTable thirdDone roomy) = .found ∧
