@@ -2,7 +2,7 @@
 name = "stream-tie"
 version = "0.1.0"
 edition = "2024"
-description = "Walks the stream model's history pages and holds the real record actor, control actor and the node's grants to it"
+description = "Walks the stream model's history pages and holds the production record actor, control actor and the node's grants to it"
 
 [dependencies]
 small = { path = "../kernel/stateright/small" }

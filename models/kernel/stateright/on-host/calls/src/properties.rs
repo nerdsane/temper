@@ -223,7 +223,7 @@ fn check_send(model: &CallsModel, state: &KernelState, next: &mut KernelState, c
         let start_position = next.log.iter().position(|record| record.by == by && record.starts_attempt(call_id, attempt));
         let move_is_committed = next.stored_key_of_call(call_id).is_some();
         next.ghost.record_check(CALL_AFTER_CONFIRM, start_position.is_some() && move_is_committed);
-        // D29-1: its move and its start are in what the sender's gated replies told it
+        // D29-1: its move and its start are in what the sender's rechecked replies told it
         let sender = &state.nodes[by as usize];
         let view_holds_the_start = start_position.is_some_and(|position| position < sender.view_length as usize);
         let view_holds_the_move = (key.position as usize) < sender.view_length as usize;

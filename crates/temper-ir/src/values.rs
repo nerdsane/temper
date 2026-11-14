@@ -539,7 +539,8 @@ pub enum Type {
 
 /*~ data { ~*/
 
-/// A value of one of the closed types.
+/// A value of one of the closed types. `Id` is the one case that holds a record's id: walks over a value's parts
+/// read it so (temper-admission's `names_a_record` and `ids_held`), so a new case that holds one must be named there.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Value {
     Bool(bool),
