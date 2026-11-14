@@ -6,7 +6,7 @@ import Explorer.Footprints
 
 An assumption nothing can meet would make a theorem say nothing, so this file meets them all, on one
 small system, and counts the states each shortcut saves. `Explorer/Counterexamples.lean` takes the
-assumptions one at a time and shows a real violation lost, or made up, without it.
+assumptions one at a time and shows an actual violation lost, or made up, without it.
 
 Everything here is computed by Lean's kernel (`decide`, with no compiled code): it runs the same
 `search` the theorems are about.
@@ -314,9 +314,9 @@ theorem explore_with_renaming_off_is_justified (bounds : Bounds) :
       bothDone id bounds :=
   explore_report_is_true worstTable_is_lawful noRenaming_is_harmless noRenaming_undoes bounds
 
-/-- **The run undoing the renamings gives is the real one.** The canonical search reaches the violation
+/-- **The run undoing the renamings gives is the actual one.** The canonical search reaches the violation
 by `one`, then `one` again on the renamed state. The run `explore` prints is `one`, then `two`, and the
-real step takes it. `Examples.stored_trail_does_not_replay` is what happens without undoing them. -/
+actual step takes it. `Examples.stored_trail_does_not_replay` is what happens without undoing them. -/
 theorem explore_prints_a_run_the_real_step_takes :
     (match (explore flags worstTable bothDone roomy sorted swaps).ending with
       | .foundViolation trail => (trail.run, replay flags trail.start trail.run)
@@ -362,10 +362,10 @@ theorem one_order_prints_this_line :
 
 /-! ## One order moves a violation deeper, even with every assumption met -/
 
-/-- **Depth under one order is not real depth.** `flags_safe_to_defer` holds, so nothing is lost in the
-end. Yet a real violation two moves away is found by a full search to depth 2, missed by a reduced
+/-- **Depth under one order is not actual depth.** `flags_safe_to_defer` holds, so nothing is lost in the
+end. Yet an actual violation two moves away is found by a full search to depth 2, missed by a reduced
 search to depth 2, and found by a reduced search to depth 3. A report of "explored to depth 2" with
-this shortcut says nothing about two real moves. -/
+this shortcut says nothing about two actual moves. -/
 theorem one_order_moves_a_violation_deeper :
     ended (search flags worstTable bothDone (upTo 2)) = .found ∧
     ended (search (flags.tryingOnly thirdFirst) worstTable bothDone (upTo 2)) = .hitDepthBound ∧

@@ -1,4 +1,4 @@
-; `arith_trichotomy`: the two literals deny `=`, `<` and `>` in that order. Swapped, they are one of the gate's broken proofs.
+; `arith_trichotomy`: the two literals deny `=`, `<` and `>` in that order. Swapped, they are one of the proof check's broken proofs.
 (proves @this)
 (suppose @x (>= a b))
 (suppose @y (not (= a b)))

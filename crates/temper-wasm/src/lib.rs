@@ -52,8 +52,8 @@ pub type DoorAsked = Pin<Box<dyn Future<Output = Result<DoorReply, RunStopped>> 
 
 /// What a calling module's run calls the door through, given each call's place, its request and the instructions the run
 /// has run so far, charged if the kernel ends the run there: the node-local runner that asks its actor through the seam to
-/// journal each call's start, takes the gated reply as its go-ahead, sends it through the one egress door, and journals its
-/// end, or hands back a reply the journal already holds (S-MODULE-11). A pure module never calls it.
+/// journal each call's start, takes the rechecked reply as its go-ahead, sends it through the one egress door, and journals
+/// its end, or hands back a reply the journal already holds (S-MODULE-11). A pure module never calls it.
 pub type ModuleDoor = Box<dyn FnMut(u32, DoorRequest, Count) -> DoorAsked + Send>;
 
 /// Why a host could not be made, a component not read, or not linked. Each is a refusal of the module, never a call.
@@ -242,7 +242,7 @@ fn door_call<'a>(
     })
 }
 
-/// Tells the host's calls that time has passed. A real-time stop for a node's `main` to drive from its clock, every
+/// Tells the host's calls that time has passed. An elapsed-time stop for a node's `main` to drive from its clock, every
 /// `MODULE_DEADLINE_TICK`, since this crate reads no clock. A simulated node has none and stops by instructions alone.
 #[derive(Clone)]
 pub struct DeadlineClock {

@@ -6,7 +6,7 @@ import Translation.Ir
 A question is a quantifier-free formula with free variables, the shape a solver is asked about.
 It is valid when it is true under every assignment of its variables. This file knows nothing of
 apps, moves or runs, and its operators are not the IR's: an IR `atMost` has no term of its own
-here, so the translation has real work to do and can get it wrong.
+here, so the translation has work of its own to do and can get it wrong.
 -/
 
 namespace Translation

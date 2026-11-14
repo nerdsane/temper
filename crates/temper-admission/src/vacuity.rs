@@ -1,4 +1,4 @@
-//! The install gate's last step as admission runs it: the vacuity and seed checks (S-VERIFY-10).
+//! The install checks' last step as admission runs it: the vacuity and seed checks (S-VERIFY-10).
 //!
 //! A rule no action can affect and an action no state within the explorer's bounds enables refuse a bundle, the
 //! refusal printing that search's bounds; both read only the app and the explorer over the one step, as the rules'

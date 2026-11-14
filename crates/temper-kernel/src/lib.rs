@@ -144,8 +144,8 @@ impl<M: ActorMachine + Default + Send + 'static> MakesMachine for M {
 /// Decide and fold for one actor.
 pub trait ActorMachine {
     /// Its start path runs only once its new holder's first snapshot is stored, and so does anything of a caller's
-    /// (S-CLUSTER-03). A real node's machines all ask this. S-LOG-06's kit holds the host with a sample machine that
-    /// doesn't, since a host may also run a handler with that snapshot still on its way.
+    /// (S-CLUSTER-03). A production node's machines all ask this. S-LOG-06's kit holds the host with a sample machine
+    /// that doesn't, since a host may also run a handler with that snapshot still on its way.
     const STARTS_ON_ITS_FIRST_SNAPSHOT: bool = false;
     /// Told, before it starts, the scope the host minted from the name the runtime holds this actor under
     /// (S-TENANT-01), or why that name is in no scope. `Err` here means the actor serves nothing, so a machine

@@ -8,7 +8,7 @@
 //! the listener read is handed to the scenario to answer, by whatever path it answers by, and the listener writes
 //! that answer back.
 //!
-//! It resets a connection as a real stack does: a close with what the caller sent still unread, or a byte from the
+//! It resets a connection as an OS TCP stack does: a close with what the caller sent still unread, or a byte from the
 //! caller after the close, resets it, and the caller loses what it hadn't yet read of what was written back.
 //!
 //! Its faults come from the seed: what a caller sent arrives in pieces of a size the seed picks.

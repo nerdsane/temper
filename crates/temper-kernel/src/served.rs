@@ -283,9 +283,9 @@ impl FindsTables for NodeBundles {
 /// What a caller's request its node may no longer decide under the grants it holds is told (DST-FINDINGS 209).
 const PAST_ITS_WINDOW: &str = "this node last asked for its app's grants more than their window ago";
 
-/// The one real machine for an actor of whichever app its name is in, serving what its node was started with for that
-/// app. It decides nothing itself: a request of its app's control actor goes to [`control`](crate::control), and every
-/// other request to a [`MoveMachine`].
+/// The one production machine for an actor of whichever app its name is in, serving what its node was started with for
+/// that app. It decides nothing itself: a request of its app's control actor goes to [`control`](crate::control), and
+/// every other request to a [`MoveMachine`].
 #[derive(Debug, Default)]
 pub struct ServedMachine {
     moves: Option<MoveMachine>,
