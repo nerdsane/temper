@@ -43,7 +43,7 @@ choice!(
 choice!(
     /// A reading of FENCE's second value, not a choice of 2.2: what G-RECHECK covers.
     /// EveryReplyAndSend is the row's "answers, replies or sends anything", which the host does.
-    /// CommittedRecordsOnly is 4.9's Recheck step alone: `confirmed` is gated, while 4.3's Deliver
+    /// CommittedRecordsOnly is 4.9's Recheck step alone: `confirmed` is rechecked, while 4.3's Deliver
     /// and its repeat answer are as written, with no test of the epoch (F-M9, F-M10).
     ReplyCheck, "REPLY_CHECK", EveryReplyAndSend, CommittedRecordsOnly
 );
@@ -159,7 +159,7 @@ pub struct Config {
     pub snapshots: bool,
     pub start_held: bool,
     pub witness_ghost_in_identity: bool, // WITNESS=exact: witness ghost in state identity
-    pub real_epochs_in_identity: bool, // WITNESS=epochs: the real epoch counts in state identity (W-E4)
+    pub real_epochs_in_identity: bool, // WITNESS=epochs: the actual epoch counts in state identity (W-E4)
     /// G-RECHECK and G-POS by name (plant round 2's MF-2): each is one function in steps.rs that its
     /// step reads, and so do the search's merges that rest on it (R11, R13, R15, R18 in search.rs).
     /// `--set G_RECHECK=out` or `--set G_POS=out` takes the rule out, and those merges with it.
@@ -364,7 +364,7 @@ pub fn named_size(name: &str) -> Result<Config, String> {
             config.workload.push(Work::Spawn);
             config.max_steals = 2;
             config.start_held = true;
-            config.real_epochs_in_identity = true; // W-E4 needs the real epoch counts in state identity
+            config.real_epochs_in_identity = true; // W-E4 needs the actual epoch counts in state identity
         }
         "full" => {
             config.nodes = 3;

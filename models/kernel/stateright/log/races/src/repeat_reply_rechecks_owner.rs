@@ -1,7 +1,7 @@
 //! G-RECHECK on repeats. Protocol 4.2 says a replaced holder that loads again may answer repeats
 //! because they "come from confirmed records". With a fence at the reply that no longer holds:
 //! a load can read a stored write that no holder answered and that the next owner's pending
-//! `Snap` drops. So a repeat's reply passes the gate too.
+//! `Snap` drops. So a repeat's reply passes the recheck too.
 //! Removed: a replaced holder that reloaded answers a repeat from its view.
 
 use stateright::{Model, Property};
