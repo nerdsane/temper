@@ -562,10 +562,10 @@ impl Default for Options {
         Self {
             nodes: vec![1, 2, 3],
             steps: 1_500,
-            // `DiskCorrupted` is left out of these defaults, and so out of the storm: the pinned runtime lets a
-            // changed byte on a node's disk go unnoticed, and its next snapshot carries the byte to the bucket
-            // (DST-FINDINGS 6, open in the runtime). Until this kind is turned on, C-09's simulator, which "injects
-            // every fault at that boundary", torn writes and other disk faults among them, is not met for it.
+            // `DiskCorrupted` is left out of these defaults, and so out of a storm that does not turn it on. The
+            // vendored storage now finds a changed byte on a node's disk and restores the actor from the bucket
+            // (DST-FINDINGS 6); in a storm that leaves this kind out, C-09's simulator, which "injects every fault at
+            // that boundary", torn writes and other disk faults among them, is not met for it.
             faults: FaultKind::ALL
                 .into_iter()
                 .filter(|kind| *kind != FaultKind::DiskCorrupted)
