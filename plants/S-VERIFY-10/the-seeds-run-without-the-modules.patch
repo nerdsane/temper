@@ -15,4 +15,4 @@ index a67e48611..ba6421e0f 100644
 +        held(line, bytes)?;
      }
      let has_modules = !app.module_contracts.is_empty();
-     let (mut answer, mut passed) = answer_of(&tools.seeds, &[], &input)?;
+     let (mut answer, mut passed) = answer_of(tools, &[], &input)?;
