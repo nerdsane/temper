@@ -28,8 +28,9 @@ pub const UNCONFIRMED: &str = "red-reason-unconfirmed";
 /// How many seeds a plant against one of the suite's storm scenarios runs on: the first this many of `checks/dst-seeds`'
 /// seeds that its scenario passes on the clean tree at this commit (decision 203). The storm fails without any plant on
 /// many seeds (scenarios/suite/RED.md), so the plant tool no longer needs the clean storm green on every seed, which it
-/// never was, and a whole run of them took about 8 hours. Four is one seed per core of a 4-core slot, so the clean
-/// seeds and then the plant's runs on them are each about one storm seed's time, 5 to 15 minutes.
+/// never was, and a whole run of them took hours. Four is one seed per core of a 4-core slot, so the plant's runs on
+/// them take about one storm seed's time: at 4de3ee4bd on such a slot, seeds 0 to 11 took 20 to 179 s each, at the
+/// opt-level a plant's run builds, and 2 of the 12 passed.
 pub const CLEAN_SEEDS: usize = 4;
 /// The verdict of a storm plant whose scenario passed on none of the seeds tried on the clean tree: nothing could judge
 /// the plant, so it is never caught and no row counts it.
