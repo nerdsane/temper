@@ -449,7 +449,9 @@ impl Watching {
         Ok(())
     }
 
-    /// The record this commit moved, which only what the workload sent or what armed it says.
+    /// The record this commit moved: a request's is what the workload sent, a fire's what armed it, and any other's,
+    /// an intent's among them, the one it writes first, as the kernel reads a log, since a move writes its own record
+    /// first. So a timer any commit armed fires on the record that commit moved, as the kernel arms it.
     fn moved_by(&mut self, commit: &CommitRecord, fold: &Fold) -> Result<Option<OpaqueId>, String> {
         match commit.cause {
             CommitCause::Move(Cause::Request) => {
@@ -461,7 +463,7 @@ impl Watching {
             CommitCause::Move(Cause::TimerFire) => {
                 fire_behind(self.table.app(), commit, fold).map(|fire| Some(fire.record))
             }
-            _ => Ok(None),
+            _ => Ok(commit.written.first().map(|own| own.id.clone())),
         }
     }
 
