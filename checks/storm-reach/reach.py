@@ -274,8 +274,10 @@ def unfinished_why(directory, seed):
         code = open(os.path.join(directory, f'{seed}.rc'), encoding='utf-8').read().strip()
     except OSError:
         return 'no coverage line'
-    if code in ('124', '137'):
+    if code == '124':
         return f'exit {code}, the 300 s bound'
+    if code == '137':
+        return f'exit {code}, killed (the bound\'s kill after its term, or another)'
     return f'exit {code}, no coverage line'
 
 
@@ -299,8 +301,9 @@ def judge(storm, floors, seeds, directory):
         if why == 'not run here':
             print(f'  not run here, no stderr: seeds {ranges(which)}')
         else:
-            print(f'  did not finish ({why}): seeds {ranges(which)}: a speed finding, each a red of its own until '
-                  f'the speed stream fixes it')
+            speed = ': a speed finding, each a red of its own until the speed stream fixes it' if 'bound' in why else (
+                ': each a red of its own')
+            print(f'  did not finish ({why}): seeds {ranges(which)}{speed}')
     kinds = {k for s in finished.values() for k in list(s.fired) + list(s.never)}
     wants = {f.kind for f in floors}
     if 'reach' in wants:
