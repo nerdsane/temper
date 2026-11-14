@@ -5,10 +5,11 @@
 //! out of that window; a caller's request is in it, on whichever node decides it.
 //!
 //! Its app is the guarded counter (apps/guarded.qnt), which the run's first tenant installs through the front as
-//! grants_wait.rs's run does (`run_of`), before any fault is drawn (decision 207: a schedule whose subject isn't
-//! installing sets up its apps first, as temperd's scripted scenarios set up their actors): a person starts and bumps
-//! one, and only a holder of the role "stopper" stops it, so a stop is permitted by a grant alone. A try, under the seed's
-//! faults throughout, the suite's invariants judging every step as in the storm:
+//! grants_wait.rs's run does, by the storm's own setup with the seed's faults held, and the faults then begin
+//! (`Run::start_set_up_before_the_faults`; decision 207: a schedule whose subject isn't installing sets up its apps
+//! first, as temperd's scripted scenarios set up their actors): a person starts and bumps one, and only a holder of the
+//! role "stopper" stops it, so a stop is permitted by a grant alone. A try, under the seed's faults throughout, the
+//! suite's invariants judging every step as in the storm:
 //! - The platform gives one of the tenant's people, one no try before asked for, the stopper role through a node's front,
 //!   as the storm's grant step gives one (`POST /tenants/<tenant>/apps/<app>/grants`), and is told 200.
 //! - Two fresh guarded counters are started. A fresh actor goes where the runtime places it, not to the door that asked,
@@ -61,7 +62,6 @@
 use super::apps::{self, Place};
 use super::caller::Claims;
 use super::front;
-use super::grants_wait::run_of;
 use super::storm::{Run, move_of};
 use crate::Ending;
 use crate::client::To;
@@ -100,7 +100,10 @@ pub fn a_grant_revoked_while_its_holders_wall_clock_steps_back(seed: u64) -> End
 }
 
 fn scheduled(seed: u64, clock: Clock) -> Ending {
-    let mut run = match run_of(seed) {
+    let started = apps::guarded()
+        .map_err(|why| Ending::failed(String::new(), why))
+        .and_then(|guarded| Run::start_set_up_before_the_faults(seed, vec![("guarded", guarded)]));
+    let mut run = match started {
         Ok(run) => run,
         Err(ending) => return ending,
     };
@@ -109,13 +112,7 @@ fn scheduled(seed: u64, clock: Clock) -> Ending {
 }
 
 fn tries(run: &mut Run, clock: Clock) -> Result<(), Failure> {
-    // The guarded counter is installed before any fault, as temperd's scripted scenarios set up their actors first: this
-    // schedule's subject is a grant's window, not installing, which the storm's install path judges under faults
-    // (decision 207). Then the faults, and every try under them.
-    run.sim.faults_end();
-    let set_up = run.set_up_its_own();
-    run.sim.faults_begin();
-    set_up?;
+    // The guarded counter was installed before any fault, and every try is under them (decision 207).
     let Some(place) = run.more.first().copied().flatten() else {
         return Err(failed(
             run,

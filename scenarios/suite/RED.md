@@ -56,8 +56,10 @@ them). At fd400c4c6, with the outside world's failures still on in the setup, se
 (DST-FINDINGS 230). The class stays the written schedules': their setups ask the install path under the seed's faults
 (`Run::start`, `Run::start_holding`), and their lines here and in 60-dst say so. No schedule's subject is installing
 under faults: that is the installs-under-faults storm's, which the reshape design holds and which is not built yet. It
-must exist before any written schedule moves its setup before its faults, or nothing would ask the install path under
-faults. The storm's lines this section held, at 1be88eb66, are gone with the class.
+must exist before every written schedule's setup is before its faults, or nothing would ask the install path under
+faults. The cut-off schedules (grants_cut_off.rs, DST-FINDINGS 209), whose subject is a grant's window, set up before
+their faults (`Run::start_set_up_before_the_faults`, decision 207 as Sesh confirmed it through the lead on 14
+November); the schedules C-09's row names still ask the install path under them. The storm's lines this section held, at 1be88eb66, are gone with the class.
 
 What the storm's faults reach falls with it (run/logs/dstp-B/setup-first-coverage-3108a7723-vs-e58e930bb.log in the
 records): the install path, 98 or 147 requests a seed, now runs with the faults held, so the storm's faulted stretch is
@@ -136,6 +138,20 @@ first look that saw its asking commit, on a clock with no skew, past the 10,000 
 e58e930bb the seed installed nothing. Not traced here; the lead passes it to 228's fixer.
 
 scenario=a_storm_holds_every_invariant seed=55 commit=3108a772397ea2225c9aa99cbf186a9d74b01503 assertion=transition 57357: effects_run_after_the_commit (S-WORK-07) broke: the outside world heard attempt 3 of td48f3ce7a954f0458dbd04ed6106a417-a3d92be969ed8b3ed50740072bc68abda-Tell-t111's effect 3f3acf3feaf51b786af15b8424d3942bbdad50cc4e5ed52c7dedd99ef02f83a0 to brief, begun no earlier than its 1000 ms deadline before: 10547 ms, on a clock with no skew, after the first look that saw its asking commit as the bucket holds it: past the 10000 ms its target keeps keys (or the dedup window)
+
+At 209's head, work/main-green-209 @ 37a9ab457 (209 on main a77e60e32: the grants' and tenant log's windows counted from the ask,
+decision 210), each seed run alone as `temper-v2 dst` runs one (opt-level 2, `env -i`, an empty directory), two runs
+break on the effects judge (records: run/logs/main-green/209-storm-0-63-37a9ab457-vs-a77e60e32.log and
+209-green-and-handbreak-37a9ab457.log):
+
+a_storm_holds_every_invariant seed 45 (trace 9f7e2408826ea818): transition 125309: effects_run_after_the_commit (S-WORK-07) broke: the outside world heard attempt 3 of tc26797726ef2b8f45b31cad3db72bf11-a0baf36da0a8823162aa310707dc9c04c-Tell-t105's effect dc404fdefaaf8b8b... to brief, begun no earlier than its 1000 ms deadline before: 10186 ms, on a clock with no skew, after the first look that saw its asking commit
+
+a_grant_revoked_while_its_holder_is_cut_off seed 5 (trace 3b1c724547dc5584): transition 46419: effects_run_after_the_commit (S-WORK-07) broke: the outside world heard attempt 2 of t477862f94645b399ad82be029b0f462d-acaca4f7d71918bc33262362056950926-Tell-t463's effect 09b5abc0f0fca171... to brief, begun no earlier than its 1000 ms deadline before: 10088 ms, on a clock with no skew, after the first look that saw its asking commit as the bucket holds it: past the 10000 ms its target keeps keys (or the dedup window)
+
+Main a77e60e32's seeds 0-63 show no such break; seed 45 passes there on another trace, since 209 moves every seed that
+asks a tenant's log or a grant. Both are DST-FINDINGS 228's class (the lead's reading, 14 November): a resend the host
+sends past its target's keys window, since the window is checked only at the start's commit and the go-ahead came late.
+It is the effect worker's, not the grants' window, and does not block 209. 228's fix is to turn both traces green.
 
 ## A failed answer held against a commit a later try made (the audit's, DST-FINDINGS 229)
 
@@ -257,22 +273,6 @@ trace than the 0a9b6fecffc5e362 above; the same trace comes without the prints a
 one GET for the app's key and no PUT, and each caller was told 503. Nothing asked the make again after caller 92's
 ask. Read from the code, not seen: the suite's quiet phase sends such a request again under its key (quiet.rs
 `settle`), and the schedules in schedules.rs end with none.
-
-## A tell's resend past its destination's keys window, at 209's head (`effects_run_after_the_commit`, S-WORK-07; DST-FINDINGS 228)
-
-At work/main-green-209 @ 37a9ab457 (209 on main a77e60e32: the grants' and tenant log's windows counted from the ask,
-decision 210), each seed run alone as `temper-v2 dst` runs one (opt-level 2, `env -i`, an empty directory), two runs
-break on the effects judge (records: run/logs/main-green/209-storm-0-63-37a9ab457-vs-a77e60e32.log and
-209-green-and-handbreak-37a9ab457.log):
-
-a_storm_holds_every_invariant seed 45 (trace 9f7e2408826ea818): transition 125309: effects_run_after_the_commit (S-WORK-07) broke: the outside world heard attempt 3 of tc26797726ef2b8f45b31cad3db72bf11-a0baf36da0a8823162aa310707dc9c04c-Tell-t105's effect dc404fdefaaf8b8b... to brief, begun no earlier than its 1000 ms deadline before: 10186 ms, on a clock with no skew, after the first look that saw its asking commit
-
-a_grant_revoked_while_its_holder_is_cut_off seed 5 (trace 3b1c724547dc5584): transition 46419: effects_run_after_the_commit (S-WORK-07) broke: the outside world heard attempt 2 of t477862f94645b399ad82be029b0f462d-acaca4f7d71918bc33262362056950926-Tell-t463's effect 09b5abc0f0fca171... to brief, begun no earlier than its 1000 ms deadline before: 10088 ms, on a clock with no skew, after the first look that saw its asking commit as the bucket holds it: past the 10000 ms its target keeps keys (or the dedup window)
-
-Main a77e60e32's seeds 0-63 show no such break; seed 45 passes there on another trace, since 209 moves every seed that
-asks a tenant's log or a grant. Both are DST-FINDINGS 228's class (the lead's reading, 14 November): a resend the host
-sends past its target's keys window, since the window is checked only at the start's commit and the go-ahead came late.
-It is the effect worker's, not the grants' window, and does not block 209. 228's fix is to turn both traces green.
 
 ## The inherited-fire schedule places no race yet (log-position's)
 

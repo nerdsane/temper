@@ -855,7 +855,8 @@ pub struct Run {
     pub across: super::callers_across::Draws,
 }
 
-/// How a run's simulator is started: with the seed's faults on from its first step, or held (the storm's alone).
+/// How a run's simulator is started: with the seed's faults on from its first step, or held (the storm's, and a written
+/// schedule's set up before its faults).
 type SimStart = fn(u64, Options, &mut Judge) -> Result<Sim<PlatformMachine>, Failure>;
 
 impl Run {
@@ -884,8 +885,25 @@ impl Run {
         })
     }
 
+    /// The seed's cluster up, holding the storm's apps and these, installed by the storm's own setup with the seed's
+    /// faults held (`set_up_before_the_faults`), and then the faults begun: a written schedule's whose subject is not
+    /// installing, as temperd's scripted scenarios set up their actors first (decision 207). It hands back a run only
+    /// once its faults are on, so no step of the schedule's own comes before them; a setup that fails ends the run.
+    pub fn start_set_up_before_the_faults(seed: u64, more: Vec<(&'static str, Loaded)>) -> Result<Self, Ending> {
+        let mut run = Self::starting(seed, more, |seed, options, judge| {
+            Sim::<PlatformMachine>::start_with_faults_held(seed, options, judge)
+        })?;
+        let begun = run.set_up_before_the_faults().map(|()| run.sim.begin_faults());
+        match begun {
+            Ok(Ok(())) => Ok(run),
+            Ok(Err(why)) => Err(run.ended(Some(run.failed(why)))),
+            Err(failure) => Err(run.ended(Some(failure))),
+        }
+    }
+
     /// The seed's cluster up, holding the storm's apps and these, its simulator started by `start`: under the seed's
-    /// faults from its first step, or, for the storm alone, with them held (`start_for_the_storm`).
+    /// faults from its first step, or with them held, for the storm (`start_for_the_storm`) and a written schedule set
+    /// up before its faults (`start_set_up_before_the_faults`).
     fn starting(seed: u64, more: Vec<(&'static str, Loaded)>, start: SimStart) -> Result<Self, Ending> {
         let swarm = Swarm::of(seed);
         let refused = |why: String| Ending::failed(String::new(), why);
@@ -2109,15 +2127,10 @@ impl Run {
                     .map_or_else(|| "nothing".to_owned(), |status| status.to_string()),
             ));
             if tries.len() >= SETUP_TRIES || self.pending.is_empty() {
-                // A setup with the faults held back that installs nothing failed as a setup (decision 207).
-                let failed = if self.sim.faults_on() {
-                    "nothing tested: nothing installed under its faults"
-                } else {
-                    "the setup failed with no fault drawn"
-                };
                 return Err(self.failed(format!(
-                    "{failed}: seed {}'s setup made {} tries at the install path, each of up to {} requests, and \
-                     installed no {what} through the front, so no caller asked anything of one: {}",
+                    "nothing tested: nothing installed under its faults: seed {}'s setup made {} tries at the install \
+                     path, each of up to {} requests, and installed no {what} through the front, so no caller asked \
+                     anything of one: {}",
                     self.swarm.seed,
                     tries.len(),
                     self.swarm.setup,
