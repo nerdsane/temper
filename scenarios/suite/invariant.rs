@@ -129,6 +129,9 @@ pub fn holding_on(world: &World<'_>, view: &NodeView<'_>) -> Vec<String> {
     holds.map(|report| report.actor).collect()
 }
 
+/// A commit of a control actor its client heard answered: the actor, the transition it was heard at, and its position.
+pub type ControlCommit = (String, usize, u64);
+
 /// A handler's run that began on a node, as its `Event::Started` came, or a request its node's door answered itself
 /// (`World::doors_answered`), which begins and ends at once: which life of which node, when on that node's monotonic
 /// clock and at which transition, of which actor and request, after how many of the client's moments
@@ -184,7 +187,7 @@ pub trait Sees {
     fn grants_heard(&self) -> &[GrantsHeard];
     /// Each commit of a control actor its client heard answered, by that actor, at the transition it was heard, and its
     /// position, in order.
-    fn control_commits(&self) -> &[(String, usize, u64)];
+    fn control_commits(&self) -> &[ControlCommit];
     /// Every request the one client has sent: those that ended, in the order their ends were heard, then those going on.
     fn sent(&self) -> Vec<&Heard>;
     /// The asks the one client is making now, with nothing heard of them yet, in the order sent: what `sent` holds past
@@ -429,7 +432,7 @@ pub struct Observed<'a> {
     heard: &'a HeardLog,
     asking: &'a [Heard],
     runs: &'a [RunStarted],
-    control_commits: &'a [(String, usize, u64)],
+    control_commits: &'a [ControlCommit],
     actors: &'a [String],
     apps: &'a Loaded,
     served: &'a ServedAt,
@@ -445,7 +448,7 @@ impl<'a> Observed<'a> {
         (heard, asking, (runs, control_commits)): (
             &'a HeardLog,
             &'a [Heard],
-            (&'a [RunStarted], &'a [(String, usize, u64)]),
+            (&'a [RunStarted], &'a [ControlCommit]),
         ),
         actors: &'a [String],
         (apps, served): (&'a Loaded, &'a ServedAt),
@@ -707,7 +710,7 @@ impl Sees for Observed<'_> {
     fn runs(&self) -> &[RunStarted] {
         self.runs
     }
-    fn control_commits(&self) -> &[(String, usize, u64)] {
+    fn control_commits(&self) -> &[ControlCommit] {
         self.control_commits
     }
     fn grants_heard(&self) -> &[GrantsHeard] {
@@ -855,7 +858,7 @@ pub struct Snapshot {
     heard: HeardLog,
     asking: Vec<Heard>,
     runs: Vec<RunStarted>,
-    control_commits: Vec<(String, usize, u64)>,
+    control_commits: Vec<ControlCommit>,
     grants_heard: Vec<GrantsHeard>,
     tried: Vec<FrontTry>,
     taken: Vec<(u64, u64)>,
@@ -1028,7 +1031,7 @@ impl Sees for Snapshot {
     fn runs(&self) -> &[RunStarted] {
         &self.runs
     }
-    fn control_commits(&self) -> &[(String, usize, u64)] {
+    fn control_commits(&self) -> &[ControlCommit] {
         &self.control_commits
     }
     fn grants_heard(&self) -> &[GrantsHeard] {

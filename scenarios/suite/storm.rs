@@ -305,7 +305,7 @@ pub struct Judge {
     pub runs: Vec<RunStarted>,
     /// Each commit of a control actor its client heard answered, by that actor, at the transition it was heard, and its
     /// position, in order, for the invariants.
-    pub control_commits: Vec<(String, usize, u64)>,
+    pub control_commits: Vec<invariant::ControlCommit>,
     /// Which of `asking` each call the front sent went as, by the call's id (`sent_as`): an end is its call's.
     calls: BTreeMap<u64, u64>,
     /// The ask being sent now, until its call's id comes back.
