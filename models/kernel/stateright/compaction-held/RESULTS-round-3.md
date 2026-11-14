@@ -36,7 +36,7 @@ Nine of eleven caught.
 
 Both plants change what the stored snapshot and the sealed copy say they hold, and leave the model's reachable states exactly as they were: 23,678 and 598,322, the control's counts. A snapshot whose write began at length 1 and that names length 2 at its finish is, in this model's state, the same as one whose write began at length 2, since nothing keeps what a write read when it began. So no property here can see a snapshot or a copy that names more than it holds, and compaction behind one loses the entries between (S-LOG-10: "only once a durable snapshot covers its position and the columnar copy holds it"; section 4: every snapshot or copy "names, for each actor it holds, the log position it reflects"). C-1 kept the bucket's word apart from the holder's; this is the next step, keeping what the bucket's object holds apart from what it is labelled.
 
-That is a real implementation's slip: a snapshot or a copy that records the log's length at its finish, or the position of the newest commit when it seals, while it folded or copied what it read at its start.
+That is a slip an implementation could well make: a snapshot or a copy that records the log's length at its finish, or the position of the newest commit when it seals, while it folded or copied what it read at its start.
 
 Run 2 shows the proposal works. The `finding-` plants add two ghosts, what a snapshot and a copy read when their write began (kept across the write, cleared by a crash), and two properties, `a_stored_snapshot_holds_what_it_names` (`snapshot_stored_to <= snapshot_holds_to`) and `the_sealed_copy_holds_what_it_names` (`columnar_sealed_to <= columnar_holds_to`):
 

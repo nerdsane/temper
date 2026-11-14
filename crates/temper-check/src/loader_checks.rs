@@ -23,6 +23,7 @@ use temper_ir::limits::{DepthLeft, Milliseconds, RECURSION};
 use temper_ir::schema::{InputSchema, InputSource, ServerSource};
 use temper_ir::sorted::SortedMap;
 use temper_ir::values::{ERASED_VALUE, Name, Type};
+use temper_step::interpret::reads_and_writes::is_own_child_id;
 use temper_step::interpret::reads_and_writes::{follow_on_exprs, is_lookup, is_parent_of, is_the_parent_id};
 use temper_step::interpret::{connective_parts, on_record};
 
@@ -90,6 +91,8 @@ pub enum Problem {
     FollowOnLeavesKeyOut(Name),
     ServerFieldFromCaller(Name),
     FieldLeftUnset(Name),
+    /// A spawn of a type with no parent, or under an id that is not `child_id(v.id, part)` of the record whose child type
+    /// it is (S-COMMIT-04).
     SpawnsNonChild(Name),
     OutlineOutsideLiveness,
     NoDeadline,
@@ -329,9 +332,8 @@ impl<'a> Site<'a> {
         matches!(table, Expr::Table(record) if self.parent == Some(record))
     }
 
-    fn parent_target(&self, follow_on: &FollowOn, expr: &Expr) -> bool {
-        let on_parent = |record: &Name, id: &Expr| core::ptr::eq(id, expr) && self.parent == Some(record);
-        matches!(follow_on, FollowOn::Intent { on: Target::Child { record, id }, .. } if on_parent(record, id))
+    fn parent_target(&self, follow_on: &FollowOn) -> bool {
+        matches!(follow_on, FollowOn::Intent { on: Target::Child { record, .. }, .. } if self.parent == Some(record))
     }
 
     fn check_with_bound(&self, expr: &Expr, bound: &Name) -> Result<(), LoaderRefusal> {
@@ -1105,8 +1107,8 @@ fn check_effects(app: &App, action: &Action, record: &Record, site: &Site<'_>) -
                 id,
                 fields,
             } => {
-                check_spawn(app, action, spawned, fields)?;
                 site.check(id)?;
+                check_spawn(app, action, spawned, id, fields)?;
                 for value in fields.values() {
                     site.check(value)?;
                 }
@@ -1149,6 +1151,7 @@ fn check_spawn(
     app: &App,
     action: &Action,
     spawned: &Name,
+    id: &Expr,
     fields: &SortedMap<Name, Expr>,
 ) -> Result<(), LoaderRefusal> {
     let kind = Kind::Action;
@@ -1166,6 +1169,15 @@ fn check_spawn(
         kind,
         &action.name,
         Problem::OutsideItsActor(spawned.clone()),
+    )?;
+    // A child's id is its parent's and a part (S-COMMIT-04), so a record spawns only its own type's children, under its
+    // own id: `child_id(v.id, part)`, which names it as their parent and their actor as its.
+    let own = is_own_child_id(id);
+    refuse_if(
+        !own || record.parent.as_ref() != Some(&action.record),
+        kind,
+        &action.name,
+        Problem::SpawnsNonChild(spawned.clone()),
     )?;
     for (name, value) in fields {
         let Some(field) = record.field(name) else {
@@ -1336,9 +1348,10 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
         }
         FollowOn::WhenLeft { .. } | FollowOn::WhenHolds { .. } => {}
     }
+    // A made record's id, a module call's input and a child intent's target are each the first of `follow_on_exprs`.
     let (made_under, module_input) = match follow_on {
-        FollowOn::Make { id, .. } => (id.as_ref(), None),
-        FollowOn::ModuleCall { input, .. } => (None, Some(input)),
+        FollowOn::Make { id, .. } => (id.is_some(), false),
+        FollowOn::ModuleCall { .. } => (false, true),
         FollowOn::Message { .. }
         | FollowOn::Intent { .. }
         | FollowOn::ToOtherApp(_)
@@ -1347,17 +1360,17 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
         | FollowOn::OutsideCall { .. }
         | FollowOn::Grant(_)
         | FollowOn::WhenLeft { .. }
-        | FollowOn::WhenHolds { .. } => (None, None),
+        | FollowOn::WhenHolds { .. } => (false, false),
     };
     let own = Site { own_id: true, ..*site };
-    for expr in follow_on_exprs(follow_on) {
+    for (at, expr) in follow_on_exprs(follow_on).into_iter().enumerate() {
         // A child's intent on its parent names it by the parent's id, which only the kernel reads (decision 204 (c)).
-        if is_the_parent_id(expr) && site.parent_target(follow_on, expr) {
+        if at == 0 && is_the_parent_id(expr) && site.parent_target(follow_on) {
             continue;
         }
-        if made_under.is_some_and(|id| core::ptr::eq(id, expr)) {
+        if at == 0 && made_under {
             own.check(expr)?;
-        } else if module_input.is_some_and(|input| core::ptr::eq(input, expr)) {
+        } else if at == 0 && module_input {
             check_module_input(site, &own, expr)?;
         } else {
             site.check(expr)?;

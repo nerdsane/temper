@@ -21,7 +21,9 @@
 # A child's move reads the records of its own type in its group (shelf.qnt, S-IR-04: a guard reads any record of its
 # action's entity group): a shelf makes its books, and a book is lent only while no other book of its shelf is. The
 # admission program admits it too, its explorer enabling a book's lend. And in a group three types deep (hall.qnt), a
-# room's guard reads the seats of its whole hall, every room's, as the step reads its group.
+# room's guard reads the seats of its whole hall, every room's, as the step reads its group. A spawn's id names the
+# spawning record as its parent, as `child_id(v.id, part)` builds it (S-COMMIT-04): the one loader refuses a hall that
+# spawns a room under another hall's id or under its own room's.
 #
 # Exit 1 means a rule is broken, and anything else that stops this is no finding, and exits 2.
 # covers = ["S-IR-04"]

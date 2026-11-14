@@ -21,7 +21,7 @@ Build decision 41 asks for the new log and timers models both ways, compared on 
 | Driver and search code besides | `run.sh` 96, `check_all.sh` 22 | `main.rs` 229 and 292; `fair.rs` 238 |
 
 - **Speed goes to Stateright**, by 11 times in CPU per state on the log and 22 to 29 times on the timers, on graphs of exactly the same size.
-- **Bugs caught: no difference that comes from the tool.** A rule both models hold and check is caught in seconds by both. Every miss comes from what that model chose to include, and the same model in the other tool would miss it too. The list of rules favours the Quint models, which were the source of it. Rules only the Stateright models hold, such as the gate on reads and the timer row, are not on it.
+- **Bugs caught: no difference that comes from the tool.** A rule both models hold and check is caught in seconds by both. Every miss comes from what that model chose to include, and the same model in the other tool would miss it too. The list of rules favours the Quint models, which were the source of it. Rules only the Stateright models hold, such as the recheck on reads and the timer row, are not on it.
 - **Reading is close.** Quint reads nearer to the protocol, and its liveness is one definition. Rust reads better in a long update, and Stateright's failing runs read much better. See below.
 - **The two tools agree exactly.** Step-for-step ports of both Stateright models count the same states as Stateright at all six sizes that finished, from 19,134 to 10,653,431. That is a cross-check of both encodings, whichever tool does the daily work.
 
@@ -58,7 +58,7 @@ Both are one actor, with a fence at the reply and a `Snap` before the first repl
 | Restart as its own step, and an `up` flag | folded into Crash | yes |
 | Sync's step-down, and Drop and Resend (G-SETTLE) | no: the wire keeps every part, and a replaced holder is never told | yes |
 | Fingerprints, so a repeat can differ (G-FP) | yes | no |
-| A read through the gate, with R-1 | no | yes |
+| A read through the recheck, with R-1 | no | yes |
 | L-1 and L-2 as quiescence | no | yes |
 | A copy of each part stays in the wire after it lands (protocol 3.5) | yes | no: removed when stored |
 
@@ -152,7 +152,7 @@ Each rule is removed the same way in both: the Quint side by `REMOVED=<rule>`, a
 | A give-up before the retries are spent | `a_give_up_is_recorded_after_every_retry` | 14 | 7,647 | 2.3 s | not in this model: it journals no retries | | | |
 | A journaled retry does not count | `a_give_up_is_recorded_after_every_retry` | 18 | 20,544 | 2.9 s | not in this model | | | |
 
-Rules only the Stateright models hold are not in these tables, since the Quint models cannot catch what they do not have: the gate on a read, and a timer row that a commit or a takeover sets wrongly (T2 and T6 in that model's own plants).
+Rules only the Stateright models hold are not in these tables, since the Quint models cannot catch what they do not have: the recheck on a read, and a timer row that a commit or a takeover sets wrongly (T2 and T6 in that model's own plants).
 
 Why the rows that differ differ:
 

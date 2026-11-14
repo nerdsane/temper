@@ -8,7 +8,7 @@ index 0525aeda..b4e74a08 100644
 +++ b/models/kernel/verus/on-host/kernel_on_host_proof.rs
 @@ -1024,7 +1024,7 @@ pub open spec fn work_after_transaction(a: Scope, work: Work, commit: Option<Com
  /// Seam, "only if the holder still owns the actor": the fence at the reply. Nothing a replaced holder's
- /// gate holds ever leaves, though what it stored can become visible through a restore (take_over).
+ /// recheck holds ever leaves, though what it stored can become visible through a restore (take_over).
  pub open spec fn g_holder_still_owns(actor: ActorOnHost, generation: nat) -> bool {
 -    generation == actor.owner
 +    generation == actor.owner || generation >= 3

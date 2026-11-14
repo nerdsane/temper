@@ -2,7 +2,7 @@
 name = "platform-tie"
 version = "0.1.0"
 edition = "2024"
-description = "Walks the platform model and holds the real platform logs to it, both ways"
+description = "Walks the platform model and holds the production platform logs to it, both ways"
 
 [dependencies]
 small = { path = "../kernel/stateright/small" }

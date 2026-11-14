@@ -2,7 +2,8 @@
 //! armed that timer; a receiver's log decides one message once, and a sender's messages in its log order; and a sender's
 //! own log ends its messages to one receiver in the order it sent them, each once. That is part of S-WORK-02, S-WORK-03,
 //! S-WORK-05 and S-WORK-09, which these name in `covers` once a plant shows each failing within the checks' seeds
-//! (run/unit-notes/new-dst-design.md). The storm's apps arm no timer yet, and its relay's runners send one message each.
+//! (run/unit-notes/new-dst-design.md). Of the storm's apps, the waits arm a timer, the status timer that lapses a wait
+//! left waiting for 30 s (apps/waits.qnt), and the relay's runners send one message each.
 //! A plant that has a receiver decide a copy again, its key's entry unread (crates/temper-kernel/src/commit/delivery.rs,
 //! `receive`), was caught by "decided twice" at seeds 0 and 15 of seeds 0 to 19 of the storm and at 17 of seeds 20 to
 //! 199, in runs never landed with the simulator's own checks set aside; read only of the actors a client asked of, as

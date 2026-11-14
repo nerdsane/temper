@@ -34,7 +34,7 @@ Each is the shortest run, one thread, at the size named. The README says what ea
 
 ## Walked against the code
 
-`models/stream-tie` walked this model's history steps against the real record actor, control actor and node's grants, built at commit `83b9c6878`, which has main up to `0d854aeba` in it, on `workspace-temper-v2-4`, 9 November 2026. `stream-tie walk`, reading its two rules from `checks/models-of-the-rest/walks.txt`, printed the same as it had at `8772dd60a` before that merge:
+`models/stream-tie` walked this model's history steps against the code's record actor, control actor and node's grants, built at commit `83b9c6878`, which has main up to `0d854aeba` in it, on `workspace-temper-v2-4`, 9 November 2026. `stream-tie walk`, reading its two rules from `checks/models-of-the-rest/walks.txt`, printed the same as it had at `8772dd60a` before that merge:
 
 ```
 stream-tie: 300 walks at each of 3 sizes, 36000 steps, 3000 moves written and 3000 landed, 1482 pages that held a move (991 after a cursor), 2727 pages refused (681 with a cursor, 2682 after the answer), 2736 empty pages, 192 of a record not there, 647 read with a write on its way, 600 grants taken and 3167 takes refused, the model and the machine at one on each
