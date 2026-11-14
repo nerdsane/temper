@@ -109,7 +109,7 @@ pub enum SeedStepError {
     InputNoHash,
     /// The seed program's input has no app after the hash.
     InputNoApp,
-    /// A line of the seed program's input past the hash and the app is no `module <name> <hash> <hex>` line.
+    /// A line of the seed program's input past the hash and the app is no `<name> <hash> <hex>` line.
     InputPastTheApp,
     /// The app in the seed program's input is not hex.
     InputAppNotHex,
