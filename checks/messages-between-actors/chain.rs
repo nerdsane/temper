@@ -1,7 +1,8 @@
 //! `checks/49-messages-between-actors`, the program on the production machine (S-WORK-05): a move an intent ran that asks
 //! another intent of its own record leaves that one to run after it, as the first did, through the one generator, the
-//! one loader and the production machine, on `chain.qnt`, through a seam. No app the suite's storm installs chains
-//! intents, so the storm reaches no such move. What this program stands in for is what a shell does: the rows behind
+//! one loader and the production machine, on `chain.qnt`, through a seam; and so does an intent that the path of a
+//! message's unknown end asks, and an outside call that a move an intent ran asks keeps a wake-up while it waits. No app
+//! the suite's storm installs asks an intent at all, so the storm reaches none of these. What this program stands in for is what a shell does: the rows behind
 //! one actor's transactions, the wake-up its timers last heard, and the delivery of that wake-up when it comes due.
 //!
 //! The script builds this file against the crates and runs it. Exit 1 is a broken promise, and anything else that stops
@@ -18,7 +19,8 @@ use temper_check::loader_checks::Ceilings;
 use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
-use temper_ir::values::{Name, OpaqueId};
+use temper_ir::limits::message_ends_unknown_after;
+use temper_ir::values::{Name, OpaqueId, Value};
 use temper_kernel::commit::{CommitRecord, MoveMachine, MoveReply, MoveRequest, Serving};
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
@@ -131,15 +133,26 @@ impl Actor {
 
     /// One request of this move on `c1`, a second later, and what it committed.
     fn ask(&mut self, called: &str) -> Result<(MoveReply, Vec<CommitRecord>), Stopped> {
+        self.ask_of("Chain", called, "c1", Vec::new())
+    }
+
+    /// One request of this move on this record, a second later, and what it committed.
+    fn ask_of(
+        &mut self,
+        set: &str,
+        called: &str,
+        record: &str,
+        input: Vec<(String, Value)>,
+    ) -> Result<(MoveReply, Vec<CommitRecord>), Stopped> {
         self.seam.now_ms += 1_000;
         self.moves += 1;
         let before = self.seam.rows.clone();
         let person = OpaqueId::new("person".to_string());
         let request = MoveRequest {
-            set: name("Chain")?,
+            set: name(set)?,
             action: name(called)?,
-            record: OpaqueId::new("c1".to_string()),
-            input: Vec::new(),
+            record: OpaqueId::new(record.to_string()),
+            input,
             principal: Principal::verified(CallerKind::Person, person.clone(), Some(person)),
             key: format!("move-{}", self.moves),
             trace_context: Vec::new(),
@@ -180,20 +193,46 @@ fn applied(commits: &[CommitRecord], action: &str) -> Option<Vec<String>> {
     Some(intents.collect())
 }
 
-fn check(broken: &mut Vec<String>) -> Result<(), Stopped> {
-    let app = loaded(CHAIN)?;
+/// The production machine for one actor of the app, under the door, at the seam's start.
+fn actor_of(app: &App) -> Actor {
     let serving = Serving {
         bundle: "a fixture's bundle".to_string(),
         control_position: 0,
     };
-    let mut actor = Actor {
-        machine: under_the_door(TransitionTable::new(app), serving),
+    Actor {
+        machine: under_the_door(TransitionTable::new(app.clone()), serving),
         seam: Seam {
             now_ms: 10_000,
             ..Seam::default()
         },
         moves: 0,
-    };
+    }
+}
+
+/// The intent a commit just asked runs when the wake-up comes: what that run committed of this action, or what broke.
+fn runs_next(actor: &mut Actor, action: &str, asked_by: &str, broken: &mut Vec<String>) -> Result<bool, Stopped> {
+    match actor.wake()? {
+        Some(ran) if applied(&ran, action).is_some() => Ok(true),
+        Some(ran) => {
+            broken.push(format!(
+                "{asked_by} asked {action}, and when the wake-up came it left {ran:?}"
+            ));
+            Ok(false)
+        }
+        // All this sees is that it did not run, not why: whether it was queued and left with no wake-up, or never queued.
+        None => {
+            broken.push(format!(
+                "the {action}, asked by {asked_by}, stays pending or was never queued, and never runs"
+            ));
+            Ok(false)
+        }
+    }
+}
+
+fn check(broken: &mut Vec<String>) -> Result<(), Stopped> {
+    let app = loaded(CHAIN)?;
+    // A chain: the start asks the step, and the step, a move an intent ran, asks the finish.
+    let mut actor = actor_of(&app);
     let (_, opened) = actor.ask("open")?;
     if applied(&opened, "open").is_none() {
         return Err(Stopped(format!("the chain's open left {opened:?}")));
@@ -204,30 +243,51 @@ fn check(broken: &mut Vec<String>) -> Result<(), Stopped> {
             "the chain's start answered {reply:?} and left {started:?}, not an intent of step"
         )));
     }
-    // The start's intent runs when its wake-up comes, and the step it runs asks the finish.
-    match actor.wake()? {
-        Some(stepped) if applied(&stepped, "step") == Some(vec!["finish".to_string()]) => {}
-        Some(stepped) => {
-            return Err(Stopped(format!(
-                "the start's intent left {stepped:?}, not a step asking the finish"
-            )));
-        }
-        None => {
-            broken.push("the step, asked by the start, stays pending or was never queued, and never runs".to_string());
-            return Ok(());
-        }
+    if runs_next(&mut actor, "step", "the start", broken)? {
+        runs_next(&mut actor, "finish", "the step, a move an intent ran", broken)?;
     }
-    // The step's own intent is in its commit, so a wake-up comes for it and runs it. All this sees is whether the finish
-    // ran, not why it didn't: whether it was queued and left with no wake-up, or never queued at all.
-    match actor.wake()? {
-        Some(finished) if applied(&finished, "finish").is_some() => {}
-        Some(finished) => broken.push(format!(
-            "the step's intent, when its wake-up came, left {finished:?}, not the finish it asks"
-        )),
-        None => broken.push(
-            "the finish, asked by the step, a move an intent ran, stays pending or was never queued, and never runs"
+
+    // A note: its message to its desk goes unanswered past its bound and ends unknown, its path lost runs, and the settle
+    // lost asks runs after it.
+    let mut actor = actor_of(&app);
+    let desk = Value::Id {
+        record: name("Desk")?,
+        id: OpaqueId::new("d1".to_string()),
+    };
+    let (reply, written) = actor.ask_of("Note", "write", "n1", vec![("desk".to_string(), desk)])?;
+    if applied(&written, "write").is_none() {
+        return Err(Stopped(format!(
+            "the note's write answered {reply:?} and left {written:?}"
+        )));
+    }
+    if actor.wake()?.is_none() {
+        return Err(Stopped(
+            "the note's write left no wake-up to send its message".to_string(),
+        ));
+    }
+    actor.seam.now_ms = actor
+        .seam
+        .now_ms
+        .saturating_add(message_ends_unknown_after().0)
+        .saturating_add(60_000);
+    if runs_next(&mut actor, "lost", "the note's message, past its bound", broken)? {
+        runs_next(
+            &mut actor,
+            "settle",
+            "the lost path's move, run by a message's unknown end",
+            broken,
+        )?;
+    }
+
+    // A ring: the dial, a move an intent ran, asks an outside call, and a wake-up stands while it waits (S-WORK-01).
+    let mut actor = actor_of(&app);
+    actor.ask_of("Ring", "hang", "r1", Vec::new())?;
+    actor.ask_of("Ring", "ring", "r1", Vec::new())?;
+    if runs_next(&mut actor, "dial", "the ring", broken)? && actor.seam.wake.is_none() {
+        broken.push(
+            "the dial, a move an intent ran, asked an outside call, and the machine left no wake-up while it waits"
                 .to_string(),
-        ),
+        );
     }
     Ok(())
 }
@@ -242,7 +302,10 @@ fn main() -> ExitCode {
         println!("the program: intent-chain: {line}");
     }
     if broken.is_empty() {
-        println!("the program: intent-chain: a move an intent ran asked another intent, and that one ran after it");
+        println!(
+            "the program: intent-chain: a move an intent ran, or a message's unknown end ran, asked an intent, and that \
+             one ran after it, and an outside call such a move asked kept a wake-up"
+        );
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
