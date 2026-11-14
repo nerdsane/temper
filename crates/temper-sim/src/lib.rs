@@ -844,14 +844,14 @@ pub enum Event {
         made: Vec<Vec<u8>>,
         sends: Vec<(String, Vec<u8>)>,
     },
-    /// A run's transaction committed on this node, as the run's report to its node says: what the `Committing` before
-    /// it read, `rows` every row it left, if they could be read, and `made` the keys of those it wrote. Once for each
-    /// commit, as it commits, for an observer that hears each commit once (decision 208). A commit whose node went
-    /// down before its report has none.
+    /// A run's transaction committed on this node, as the run's report to its node says, with `made`, the keys the
+    /// `Committing` before it read that it wrote: which log changed, for an observer that reads each commit once, from
+    /// its node, as it commits (decision 208). Once for each commit. A commit whose node went
+    /// down before its report has none, and neither has one a plant takes as failed (`Plant::RunsTakenAsFailed`,
+    /// `Plant::TimerRunsTakenAsFailed`), which has its `RolledBack`.
     Committed {
         node: u64,
         actor: String,
-        rows: Option<Vec<Row>>,
         made: Vec<Vec<u8>>,
     },
     /// A failed run's transaction rolled back on this node, and these keys show now that did not, or held

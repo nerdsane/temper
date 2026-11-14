@@ -106,8 +106,7 @@ pub struct Committed {
     pub node: u64,
     pub life: u64,
     pub actor: String,
-    /// Every row the commit left, if they could be read, and the keys of those it wrote.
-    pub rows: Option<Vec<temper_kernel::Row>>,
+    /// The keys of the rows it wrote, as its `Committing` read them.
     pub made: Vec<Vec<u8>>,
 }
 

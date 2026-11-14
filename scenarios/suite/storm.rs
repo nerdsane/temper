@@ -229,6 +229,12 @@ impl Storm {
     fn installs(&self, app: usize) -> bool {
         APP_NAMES.get(app).is_none_or(|name| self.apps.contains(name))
     }
+
+    /// How many of the suite's apps its tenants install, as the install path counts them (`installs`): a name it lists
+    /// that is none of `APP_NAMES`, or one it lists twice, adds none.
+    fn installed(&self) -> usize {
+        (0..APP_NAMES.len()).filter(|app| self.installs(*app)).count()
+    }
 }
 
 /// What one seed's storm turns on, from a stream of its own, so the same seed always gets the same run.
@@ -476,20 +482,18 @@ impl Scenario for Judge {
             watch.heard(event, world.transition());
         }
         // A commit, kept with the life of its node it came in, for the next look's invariants to hear once.
-        if let Event::Committed {
-            node,
-            actor,
-            rows,
-            made,
-        } = event
-        {
+        if let Event::Committed { node, actor, made } = event {
             let nodes = world.nodes();
-            let life = nodes.iter().find(|view| view.id() == *node).map_or(0, NodeView::boots);
+            let Some(life) = nodes.iter().find(|view| view.id() == *node).map(NodeView::boots) else {
+                return Err(format!(
+                    "a commit of {actor} on node {node} was reported while no node up is node {node}, so it is of no \
+                     life an observer can name"
+                ));
+            };
             self.committed.push(invariant::Committed {
                 node: *node,
                 life,
                 actor: actor.clone(),
-                rows: rows.clone(),
                 made: made.clone(),
             });
             return Ok(());
@@ -1959,7 +1963,7 @@ impl Run {
     pub fn install_tree_holds(&self) -> usize {
         let (of_apps, of_its_own): (Vec<Install>, Vec<Install>) =
             Install::every_kind().into_iter().partition(|kind| kind.of_an_app());
-        let apps = self.storm.apps.len().saturating_add(self.more_names.len());
+        let apps = self.storm.installed().saturating_add(self.more_names.len());
         let of_a_tenant = of_its_own.len().saturating_add(apps.saturating_mul(of_apps.len()));
         self.swarm.tenants.saturating_mul(of_a_tenant)
     }
