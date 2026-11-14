@@ -1,4 +1,5 @@
 check: 85-vacuity-and-seeds
+line: intent-arms.qnt, whose intent's move arms a timer, was not admitted
 by: plantwriter-2
 why: S-VERIFY-10 (admission's seed set holds each commit to what the step does on its record): the seed watcher takes a commit an intent ran as moving no record, so a timer that commit arms is tied to no record, and its fire is not held to the record the intent's move moved.
 
