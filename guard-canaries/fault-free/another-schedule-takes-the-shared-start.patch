@@ -1,0 +1,16 @@
+# A canary: another written schedule takes the written schedules' start set up before the faults, with no review
+# letting it. The guard must still fail it: that start is named only by the schedules HELD_ENDS lets take it.
+# expect: decision 207: start_set_up_before_the_faults is named once, at scenarios/suite/grants_cut_off.rs scheduled; it is named at
+diff --git a/scenarios/suite/grants_wait.rs b/scenarios/suite/grants_wait.rs
+index 8b0452322..5ddae7410 100644
+--- a/scenarios/suite/grants_wait.rs
++++ b/scenarios/suite/grants_wait.rs
+@@ -579,7 +579,7 @@ pub fn tries(run: &mut Run) -> Result<(), Failure> {
+ /// The run, holding the guarded counter too, which its first tenant installs through the front.
+ pub fn run_of(seed: u64) -> Result<Run, Ending> {
+     let guarded = apps::guarded().map_err(|why| Ending::failed(String::new(), why))?;
+-    Run::start_holding(seed, vec![("guarded", guarded)])
++    Run::start_set_up_before_the_faults(seed, vec![("guarded", guarded)])
+ }
+ 
+ /// The last try, under the seed's faults, on fresh counters placed as a try places its own (`placed`): the node holding
