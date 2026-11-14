@@ -35,12 +35,13 @@ use super::simulator::{show_event, show_world};
 use super::{Hyp, Library, Sighting, Simulator, registered};
 use crate::{Event, Failure, FaultKind, NodeView, Options, Plant, Request, Scenario, Schedule, Sim, World};
 
-/// Seeds every rule here runs first. Every one must boot and keep every property.
+/// The plain seeds, every one run before the fault floor may stop, and the seeds each property's break on an actual run
+/// is looked for in. Every one must boot and keep every property.
 const SEEDS: u64 = 64;
 /// The most seeds, from seed 0, that a rule held over the seed set runs before it says no seed showed what it looks for:
-/// each fault kind landing, each property breaking on an actual run, an actual rollback and a library run judged, and
-/// the library deciding before a scenario. The plain seeds run SEEDS, and go on past them only until every kind has
-/// landed, each kept to every property. A rule that finds its case sooner stops there (DST-FINDINGS 235).
+/// each fault kind landing, an actual rollback and a library run judged, and the library deciding before a scenario.
+/// The plain seeds run SEEDS, and go on past them only until every kind has landed, each kept to every property. A rule
+/// that finds its case sooner stops there (DST-FINDINGS 235).
 const MOST_SEEDS: u64 = 1_024;
 /// Seeds of the kernel's own machine.
 const KERNEL_SEEDS: u64 = 16;
@@ -949,7 +950,7 @@ fn what_a_failed_run_sends_reaches_nobody(report: &mut Report) {
 
 /// Whether hyp's library heard this property broken on some seed's actual run.
 fn breaks<M: MakesMachine>(property: &str, options: &Options, guest: impl Fn() -> GuestListening) -> bool {
-    (0..MOST_SEEDS).any(|seed| {
+    (0..SEEDS).any(|seed| {
         let mut guest = guest();
         // The run may end there, on the simulator's own library, or go on to its end.
         drop(run_seed::<M>(seed, options.clone(), &[], &mut guest));
@@ -1115,8 +1116,8 @@ fn a_rollback_and_a_library_run_are_judged(report: &mut Report) {
 fn the_library_decides_before_a_scenario(report: &mut Report) {
     // A rollback is one event for both, with nothing before it to judge. Each seed from 0 is run until one shows the
     // case, up to MOST_SEEDS. A seed shows nothing of it when its run reads no commit as a rollback, or when the first
-    // rollback the scenario speaks at is one the library heard nothing broken in (an actual rollback, which leaves
-    // nothing): there was nothing for the library to decide first.
+    // rollback the scenario speaks at is one the library heard nothing broken in, a rollback that left nothing: there
+    // was nothing for the library to decide first.
     let options = Options {
         plant: Some(Plant::RunsTakenAsFailed),
         ..Options::default()
@@ -1137,10 +1138,13 @@ fn the_library_decides_before_a_scenario(report: &mut Report) {
             {
                 continue;
             }
-            Err(failure) => report.broken.push(format!(
-                "the library did not decide before a scenario, and the run said, at seed {seed}: {}",
-                failure.message
-            )),
+            Err(failure) => {
+                report.broken.push(format!(
+                    "the library did not decide before a scenario, and the run said, at seed {seed}: {}",
+                    failure.message
+                ));
+                return;
+            }
             Ok(_) => continue,
         }
         decided = Some(seed);
@@ -1165,10 +1169,13 @@ fn the_library_decides_before_a_scenario(report: &mut Report) {
         };
         match run_seed::<WritesAndTimers>(seed, Options::default(), &records_ahead(), &mut guest) {
             Err(failure) if guest.said_of_a_world && failure.message.starts_with("owner_epoch_never_goes_back ") => {}
-            Err(failure) => report.broken.push(format!(
-                "the library did not decide before a scenario in a look at the world, and the run said, at seed {seed}: {}",
-                failure.message
-            )),
+            Err(failure) => {
+                report.broken.push(format!(
+                    "the library did not decide before a scenario in a look at the world, and the run said, at seed {seed}: {}",
+                    failure.message
+                ));
+                return;
+            }
             Ok(_) => continue,
         }
         decided = Some(seed);
