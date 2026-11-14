@@ -28,7 +28,7 @@ use temper_api::{
 use temper_egress::authorities::Authorities;
 use temper_egress::client::Client;
 use temper_egress::cluster_api::host_alone;
-use temper_egress::vault::{Draws, Vault};
+use temper_egress::vault::Vault;
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::grants::{GrantsAsk, NodeGrants, heard_within_the_window};
 use temper_host::modules::{self, BesideABundle, FoundBundles, FoundIn, ModulesStore, NamedBytes};
@@ -37,7 +37,7 @@ use temper_host::program::{ProgramSeam, node_program};
 use temper_host::start::{StartSaid, StartWork, Starting};
 use temper_host::status::{kernel_commit, node_report};
 use temper_host::status::{placed, served_on_board, start_ended};
-use temper_host::{BundleStore, Given, Hosted};
+use temper_host::{BundleStore, Given, Hosted, VaultDraws};
 use temper_io::listen::{Reading, Ready, listen_from_now};
 use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
 use temper_ir::built_from;
@@ -485,7 +485,7 @@ struct Shell {
     started_verdicts: ScopedMap<VerdictsAt>,
     /// Where admission keeps each app's store, by the app's key prefix.
     stores: Option<String>,
-    vault: Option<Vault<RootKey, ShellDraws>>,
+    vault: Option<Vault<RootKey, VaultDraws>>,
     /// What this life of the node follows of its apps' grants, which a machine may be waiting on.
     grants: NodeGrants,
     /// What makes each request's nonce its own (`temper_host::request_nonce`): the root key's file, this node, this boot,
@@ -550,50 +550,20 @@ impl Shell {
 /// draws nothing, so the two share nothing.
 type VaultAt = (String, String, KeyBytes);
 
-/// The vault's randomness on this node: a digest of the root key's file, this node, this boot and how many came before
-/// it, since a program of ours reads no other source, and only who holds the root can work it out.
-struct ShellDraws {
-    seed: KeyBytes,
-    node: u64,
-    boot: u64,
-    count: AtomicU64,
-}
-
-impl Draws for ShellDraws {
-    fn draw(&self) -> u64 {
-        let count = self.count.fetch_add(1, Ordering::Relaxed).saturating_add(1);
-        let mut framed = b"vault".to_vec();
-        framed.extend_from_slice(&self.seed);
-        framed.extend_from_slice(&self.node.to_be_bytes());
-        framed.extend_from_slice(&self.boot.to_be_bytes());
-        framed.extend_from_slice(&count.to_be_bytes());
-        let mut drawn = [0; size_of::<u64>()];
-        for (to, from) in drawn.iter_mut().zip(sha256(&framed).0) {
-            *to = from;
-        }
-        u64::from_be_bytes(drawn)
-    }
-}
-
 /// The vault this node keeps on the operator's store, if it was told of one: under the root key, in the bucket's name,
-/// with [`ShellDraws`] for its randomness.
+/// with [`VaultDraws`] for its randomness, of the root key's file, this node and this boot.
 fn vault_of(
     at: Option<&VaultAt>,
     (node, boot): (u64, u64),
     trusted: &Authorities,
-) -> Result<Option<Vault<RootKey, ShellDraws>>, WillNotServe> {
+) -> Result<Option<Vault<RootKey, VaultDraws>>, WillNotServe> {
     let Some((store, bucket, seed)) = at else {
         return Ok(None);
     };
     let seed = *seed;
     let table = KeyTable::new(bucket, RootKey::from_configuration(KeyMaterial::from_bytes(seed)))
         .map_err(|_| WillNotServe::Malformed("--bucket is no one segment"))?;
-    let draw = ShellDraws {
-        seed,
-        node,
-        boot,
-        count: AtomicU64::new(0),
-    };
+    let draw = VaultDraws::new(seed, node, boot);
     let client = Client::on_this_host(trusted);
     let vault = Vault::new(client, store, table, draw)
         .map_err(|_| WillNotServe::Malformed("--vault-store is no URL the one parse takes"))?;
@@ -1030,7 +1000,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         listen_from_now(&settings.listen, said, reading, answering, ready.clone()).map_err(WillNotServe::Listener)?;
     say(&format!("serve: listening on {}", settings.listen));
     // What each effect's jitter draws from: this boot, under what only this operator's root key says.
-    let jitter = sha256(&[seed.as_slice(), boot.to_be_bytes().as_slice()].concat()).0;
+    let jitter = temper_host::Jitter::of_a_boot(&seed, boot);
     let seam = ServeSeam(node, grants.clone(), status);
     let parts = OutsideBegins {
         apps: outside_work,
@@ -1090,7 +1060,6 @@ fn main() -> ExitCode {
 mod outside {
     use core::future::Future;
     use core::pin::Pin;
-    use core::sync::atomic::{AtomicU64, Ordering};
     use std::sync::Arc;
     use std::task::Context;
 
@@ -1099,10 +1068,9 @@ mod outside {
     use temper_egress::door::{EgressDoor, Outcome};
     use temper_egress::effects::{DoorCall, DoorCalling};
     use temper_egress::vault::VaultFailed;
-    use temper_host::Hosted;
+    use temper_host::{Hosted, Jitter};
     use temper_host::modules::{FoundApp, FoundBundles, FoundIn};
     use temper_host::node_task::{AskFailed, Asking, Keying, NodeSeam, OutsideWork, Running, Waiting, asks_outside};
-    use temper_ir::hash::sha256;
     use temper_ir::kinds::door::Door;
     use temper_ir::limits::{Count, MODULE_DEADLINE_TICK, Milliseconds};
     use temper_ir::values::{Name, Value};
@@ -1125,9 +1093,8 @@ mod outside {
         doors: Vec<Door>,
         door: EgressDoor,
         modules: ModulesHere,
-        /// What makes each draw of jitter its own: a digest of the root key's file and this boot.
-        seed: KeyBytes,
-        draws: AtomicU64,
+        /// What its jitter draws from: the root key's file and this boot, or the seam it was copied from.
+        jitter: Jitter,
         /// What the node holds that its outside work reads, as its operator configured it.
         held: Held,
     }
@@ -1147,28 +1114,21 @@ mod outside {
     impl OnThisHost {
         /// It takes its authorities whole and copies nothing, so `clone` calls this and this never calls back: a copy is the
         /// caller's to make.
-        fn of(node: ThisNode, doors: &[Door], modules: ModulesHere, (seed, held): (KeyBytes, Held)) -> Self {
+        fn of(node: ThisNode, doors: &[Door], modules: ModulesHere, (jitter, held): (Jitter, Held)) -> Self {
             let refused: Vec<&str> = held.api_names.iter().map(String::as_str).collect();
             Self {
                 node,
                 door: EgressDoor::new(Client::on_this_host(&held.trusted), doors, &refused),
                 doors: doors.to_vec(),
                 modules,
-                seed,
-                draws: AtomicU64::new(0),
+                jitter,
                 held,
             }
         }
 
         /// The seam an app this node finds in its store as it runs is loaded from: no doors, and no modules yet.
-        fn finding(node: ThisNode, modules: ModulesHere, made: (KeyBytes, Held)) -> Self {
+        fn finding(node: ThisNode, modules: ModulesHere, made: (Jitter, Held)) -> Self {
             Self::of(node, &[], modules, made)
-        }
-
-        fn drawn(&self) -> KeyBytes {
-            let mut fed = self.seed.to_vec();
-            fed.extend_from_slice(&self.draws.fetch_add(1, Ordering::Relaxed).to_be_bytes());
-            sha256(&fed).0
         }
     }
 
@@ -1178,7 +1138,7 @@ mod outside {
                 self.node.clone(),
                 &self.doors,
                 self.modules.clone(),
-                (self.drawn(), self.held.clone()),
+                (self.jitter.clone(), self.held.clone()),
             )
         }
     }
@@ -1205,11 +1165,7 @@ mod outside {
         }
 
         fn random(&self) -> u64 {
-            let mut bytes = 0_u64.to_be_bytes();
-            for (to, from) in bytes.iter_mut().zip(self.drawn()) {
-                *to = from;
-            }
-            u64::from_be_bytes(bytes)
+            self.jitter.random()
         }
 
         fn send(&self, call: DoorCall) -> DoorCalling<'_> {
@@ -1259,7 +1215,7 @@ mod outside {
                         self.node.clone(),
                         &found.ir.doors,
                         modules,
-                        (self.drawn(), self.held.clone()),
+                        (self.jitter.clone(), self.held.clone()),
                     ))
                 }
                 Err(Some(refused)) => {
@@ -1363,7 +1319,7 @@ mod outside {
             found: found.clone(),
         };
         let mut works = OutsideWork::new(asking.into_iter().map(|(prefix, doors)| {
-            let seam = OnThisHost::of(node.clone(), &doors, modules.clone(), (seed, keeps.clone()));
+            let seam = OnThisHost::of(node.clone(), &doors, modules.clone(), (Jitter::from_seed(seed), keeps.clone()));
             (prefix, seam)
         }));
         // An app this node finds in its store as it runs has its outside work here too, by the node's program's rule
@@ -1374,7 +1330,7 @@ mod outside {
                 clock: clock.clone(),
                 found,
             };
-            let seam = OnThisHost::finding(node.clone(), none, (seed, keeps.clone()));
+            let seam = OnThisHost::finding(node.clone(), none, (Jitter::from_seed(seed), keeps.clone()));
             works = works.finding_others_by(found_in, seam);
         }
         // A module call stops at its deadline only if this goes on (S-MODULE-09). It never ends, and dies with the process.

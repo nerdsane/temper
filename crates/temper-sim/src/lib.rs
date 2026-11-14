@@ -93,7 +93,7 @@ use temperd_ownership::store::{Operation, Response};
 use temperd_ownership::{APP_MARK, Effect, Now, Process, RequestId, Timing};
 pub use temperd_storage::failure::{Failure as StoreFailure, FailureKind as StoreFailureKind};
 use temperd_storage::node::Notice;
-pub use vault::{NodeVault, VaultAt, VaultDraws};
+pub use vault::{NodeVault, VaultAt};
 pub use watch::{
     BootSeen, CutSeen, CutShape, ENDED_EARLY, FullBootSeen, FullSeen, HeldBack, InstallSeen, LossSeen, RollSeen,
     TurnSeen, Watch,
@@ -1340,7 +1340,6 @@ pub struct World<'a> {
     vault: Option<&'a VaultAt>,
     root_key: Option<temper_kernel::seal::KeyBytes>,
     vaults: &'a vault::Vaults,
-    seed: u64,
     /// The nodes a written schedule's cut keeps one from opening a connection to the other now, if one does, and when on
     /// the run's clock the cut ends.
     connections_cut: Option<((u64, u64), u64)>,
@@ -1396,17 +1395,17 @@ impl World<'_> {
         self.vault.is_some()
     }
     /// The vault this node keeps for its life now, as its program made it (`temper-serve`'s `vault_of`): none if the run
-    /// keeps none or the node is down. A life's vault dies with it, and the next life of its node makes its own.
+    /// keeps none or the node is down. A life's vault dies with it, and the next life of its node makes its own. It draws
+    /// as serve's does (`temper_host::VaultDraws`), under the run's root key, for its node and the boot this life's
+    /// program read, so there is none before that program has begun, as serve makes its vault once it has read its boot.
     #[must_use]
     pub fn vault(&self, node: u64) -> Option<NodeVault> {
         let (Some(at), Some(root)) = (self.vault, self.root_key) else {
             return None;
         };
-        if !self.cluster.booted(node) {
-            return None;
-        }
+        let boot_ms = self.node(node)?.boot_ms()?;
         self.vaults
-            .of_a_life((self.seed, node, self.cluster.boots(node)), at, root)
+            .of_a_life((node, self.cluster.boots(node), boot_ms), at, root)
     }
     /// Every whole request the outside world's services have read so far, in order, as each service's own log would show
     /// it: where it reached, what it named, and its headers and body. A scenario reads what a destination received, or how
@@ -3713,7 +3712,6 @@ impl<M: MakesMachine> Sim<M> {
             vault: self.options.vault.as_ref(),
             root_key: self.options.root_key,
             vaults: &self.vaults,
-            seed: self.seed,
             connections_cut: self.cut_now(),
             grants_heard: &self.grants_heard,
             doors_answered: &self.doors_answered,
@@ -4939,7 +4937,16 @@ impl<M: MakesMachine> Sim<M> {
                 }
             }
             for (node, actor, epoch) in std::mem::take(&mut self.confirmed_heard) {
-                if self.cluster.booted(node) {
+                // Its work draws its jitter under the boot this life's program read, as serve's under the one it read
+                // once `Node::start` returned. A life whose program has not begun hears no commit.
+                let boot_ms = self
+                    .programs
+                    .get(&node)
+                    .filter(|program| program.boots == self.cluster.boots(node))
+                    .and_then(|program| program.boot_ms);
+                if self.cluster.booted(node)
+                    && let Some(boot_ms) = boot_ms
+                {
                     let finding = match (
                         self.found.get(&node),
                         &self.options.store,
@@ -4963,8 +4970,9 @@ impl<M: MakesMachine> Sim<M> {
                         api_names: &self.api_hosts,
                         finding,
                         vault,
+                        boot: (self.root_key(), boot_ms),
                     };
-                    self.outside_work.heard((node, self.seed), &reach, &actor, epoch);
+                    self.outside_work.heard(node, &reach, &actor, epoch);
                 }
             }
             let mut asked = vec![];
@@ -5333,6 +5341,14 @@ impl<M: MakesMachine> Sim<M> {
         self.world().node(node).and_then(|view| view.wall_ms())
     }
 
+    /// The root key's seed each node is configured with, as serve reads its `--root-key`: the run's, or else one of the
+    /// run's own from its seed, since every node of serve has one.
+    fn root_key(&self) -> temper_kernel::seal::KeyBytes {
+        self.options
+            .root_key
+            .unwrap_or_else(|| temper_ir::hash::sha256(&self.seed.to_be_bytes()).0)
+    }
+
     /// Each node's turn at following its apps' grants, as a real node's program does (`temper_host::grants::NodeGrants`):
     /// what came of each ask; what each commit of a control actor it confirms asks again, as serve's `hear_grants` asks;
     /// what a machine left wanting, asked something with none adopted; each by the same steps as a caller's. Nothing asks on a clock alone (S-WORK-04, decision 177): what a caller asks
@@ -5469,7 +5485,6 @@ impl<M: MakesMachine> Sim<M> {
             vault: self.options.vault.as_ref(),
             root_key: self.options.root_key,
             vaults: &self.vaults,
-            seed: self.seed,
             connections_cut: self.cut_now(),
             grants_heard: &self.grants_heard,
             doors_answered: &self.doors_answered,
