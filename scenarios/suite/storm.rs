@@ -415,18 +415,12 @@ impl Storm {
         APP_NAMES.get(app).is_none_or(|name| self.apps.contains(name))
     }
 
-    /// How many of the suite's apps its tenants install, as the install path counts them (`installs`), the ledger among
-    /// them when it lists it (`installs_the_ledger`): a name it lists that is none of these, or one it lists twice, adds
-    /// none.
+    /// How many of the suite's apps its tenants install, as the install path counts them (`installs`), and the ledger,
+    /// each tenant's own past the suite's six and any of a written schedule's own (`Run::ledger_at`), when it lists it:
+    /// a name it lists that is none of these, or one it lists twice, adds none.
     fn installed(&self) -> usize {
         let six = (0..APP_NAMES.len()).filter(|app| self.installs(*app)).count();
-        six.saturating_add(usize::from(self.installs_the_ledger()))
-    }
-
-    /// Whether its tenants install the ledger, each its own, past the suite's six apps and any of a written schedule's
-    /// own (`Run::ledger_at`).
-    fn installs_the_ledger(&self) -> bool {
-        self.apps.contains(&LEDGER_NAME)
+        six.saturating_add(usize::from(self.apps.contains(&LEDGER_NAME)))
     }
 }
 
@@ -1171,7 +1165,7 @@ pub struct Run {
     /// Their readable names, by the same places.
     more_names: Vec<&'static str>,
     /// The ledger's place among `fixtures`, past the suite's six and a written schedule's own, when the storm installs it
-    /// (`Storm::installs_the_ledger`): each tenant makes one.
+    /// (it lists `LEDGER_NAME`): each tenant makes one.
     ledger_at: Option<usize>,
     /// The storm's apps, by `APP_NAMES`, as the one loader made them, with what admission journals on each, and then a
     /// written schedule's own.
@@ -1277,7 +1271,7 @@ impl Run {
         let keyed = apps::keyed().map_err(refused)?;
         let teller = apps::teller().map_err(refused)?;
         let (more_names, more): (Vec<&'static str>, Vec<Loaded>) = more.into_iter().unzip();
-        let ledger = if shape.installs_the_ledger() {
+        let ledger = if shape.apps.contains(&LEDGER_NAME) {
             Some(apps::ledger().map_err(refused)?)
         } else {
             None
