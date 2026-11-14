@@ -2,7 +2,7 @@
 //! how many bytes a state takes.
 //!
 //! The search only ever steps states it decoded from its store, and a reported run replays from `start`.
-//! So a state here knows which of the two it is in, and a step can lie to one and not the other, on any
+//! So a state here knows which of the two it is in, and a step can tell the two different things, on any
 //! of the paths a reported run goes through (S-VERIFY-04).
 
 use temper_step::explore::{AppFacts, ExploreStep, FollowOn, Instance, PendingRow, Renaming, RuleAt, RuleFacts, Taken};

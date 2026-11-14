@@ -1,7 +1,7 @@
 check: 47-determinism
 line: nondeterministic_hash_map_type: use of nondeterministic `std::collections::HashMap`
 why: no trick, outside the core: the type is written as temper_host::HashMap, and hash order
-decides. Where it is really defined is a path no list names.
+decides. Where it is in fact defined is a path no list names.
 
 diff --git a/crates/temper-host/src/lib.rs b/crates/temper-host/src/lib.rs
 index 1ea2121a2..975dd3055 100644

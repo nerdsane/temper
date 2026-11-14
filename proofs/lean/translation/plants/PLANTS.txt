@@ -1,6 +1,6 @@
 # One planted bug per line: patch name, then what its patch must do.
 #   refutes <witness>   the proof must fail, and the witness must prove the main claim false there
-#   real-runs           the real runs must fail to build: the theorem would hold of nothing, or the
+#   real-runs           RealRuns must fail to build: the theorem would hold of nothing, or the
 #                       meaning is wrong in a way no proof about rules has to notice
 #   survives            the proof and the example must still build: what this proof cannot catch
 drop-an-action                          refutes Witness.DropAnAction

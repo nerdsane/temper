@@ -166,7 +166,7 @@ impl NodeSeam for Seam {
         Box::pin(async move { call.through(&self.door).await })
     }
 
-    /// The real host on the real engine, here and now: its units are the engine's and no clock reads them, so a seed runs the
+    /// Production's host and engine, here and now: its units are the engine's and no clock reads them, so a seed runs the
     /// same call the same. A simulated node ticks no deadline, and stops a call by its instructions alone.
     /// A calling module's run goes on here too, its fiber waiting on each door call as the seed's schedule answers the asks
     /// it makes, and its instance kept meanwhile.
@@ -183,8 +183,8 @@ impl NodeSeam for Seam {
         })
     }
 
-    /// As `temper-serve`'s seam loads an app its node found in its store as it ran: its modules by the real engine, from what
-    /// the run's store holds of them, and a door over its own doors alone, in the run's one world.
+    /// As `temper-serve`'s seam loads an app its node found in its store as it ran: its modules by the production engine,
+    /// from what the run's store holds of them, and a door over its own doors alone, in the run's one world.
     fn load_app(&self, found: &FoundApp) -> Option<Self> {
         let host = self.host.as_ref()?;
         let artefacts: Vec<NamedArtefact> = found
@@ -312,7 +312,7 @@ impl NodesWork {
                 random: Schedule::stream(seed.wrapping_add(node), "effects"),
                 runs: vec![],
             }));
-            // Each app's seam reaches that app's doors alone, as a real node's does. Its calls share one door, where serve
+            // Each app's seam reaches that app's doors alone, as serve's does. Its calls share one door, where serve
             // builds one for each call. Each refuses the cluster's own API, by the names its operator gave (S-DOOR-07).
             let refused: Vec<&str> = reach.api_names.iter().map(String::as_str).collect();
             let seams = reach.apps.iter().map(|(prefix, doors)| {
@@ -410,7 +410,7 @@ struct ProgramDesk {
     replies: BTreeMap<u64, Option<Vec<u8>>>,
     pointers_on: bool,
     handlers_on: bool,
-    /// When the wait it is in ends, on its node's monotonic clock, as a real node's thread sleeps until then.
+    /// When the wait it is in ends, on its node's monotonic clock, as a production node's thread sleeps until then.
     waits_until: Option<u64>,
 }
 
@@ -431,7 +431,7 @@ impl ProgramSeamHere {
     }
 }
 
-/// A wait of a node's program, until this time on its node's monotonic clock, as a real node's thread sleeps.
+/// A wait of a node's program, until this time on its node's monotonic clock, as a production node's thread sleeps.
 pub(crate) struct ProgramWait<'a> {
     seam: &'a ProgramSeamHere,
     until: u64,

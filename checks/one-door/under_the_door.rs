@@ -1,4 +1,4 @@
-//! What a check's fixture machine runs under, now that a machine with no door moves nothing (S-AUTH-04): the real
+//! What a check's fixture machine runs under, now that a machine with no door moves nothing (S-AUTH-04): the one
 //! door, over the app it serves, with a statement that lets every caller make every move of the app. Policy is not
 //! what these fixtures are about, so it decides nothing they assert, and their moves still go through it.
 use temper_ir::kinds::App;
@@ -40,7 +40,7 @@ fn every_move_permitted(app: &App) -> Policy {
     }
 }
 
-/// The one real machine serving this table, its moves going through the real door.
+/// The one kernel machine serving this table, its moves going through the one door.
 pub fn under_the_door(table: TransitionTable, serving: Serving) -> MoveMachine {
     let mut app = table.app().clone();
     app.policy = every_move_permitted(&app);

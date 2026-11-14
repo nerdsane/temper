@@ -1,5 +1,5 @@
 #!/bin/bash
-# A real node's status (S-CLUSTER-07), as checks/44-serve-status reads it: tools/first-run/status.sh <run directory> <bucket
+# A running node's status (S-CLUSTER-07), as checks/44-serve-status reads it: tools/first-run/status.sh <run directory> <bucket
 # endpoint> <bucket name> <file of the bucket's keys> [tenant]. From a checkout with temper-serve, temper-admission and temper-seeds
 # built. Bucket, admission and node are separate processes. Every key is made here, for this run, and nothing prints one.
 #

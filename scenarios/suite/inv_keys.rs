@@ -84,6 +84,10 @@ pub struct KeyGoesWhereBound {
     keyed: Cell<u64>,
     /// Every request the outside world had heard at the last look.
     scanned: Cell<u64>,
+    /// How many of what the outside world heard the looks have held to this so far: what it heard only grows, and each
+    /// request is held to it alone, so a look holds the requests past these, and those before passed at an earlier look.
+    /// Each run has one judge, whose looks read one list, so no look reads fewer than these.
+    held: Cell<usize>,
 }
 
 impl Invariant for KeyGoesWhereBound {
@@ -96,8 +100,9 @@ impl Invariant for KeyGoesWhereBound {
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
         let forms = forms();
         let bound = format!("{PREFIX}{KEY_CANARY}");
-        let (mut keyed_calls, mut scanned) = (0_u64, 0_u64);
-        for heard in seen.outside_heard() {
+        let (mut keyed_calls, mut scanned) = (self.keyed.get(), self.scanned.get());
+        let all = seen.outside_heard();
+        for heard in all.get(self.held.get()..).unwrap_or_default() {
             let path = path_of(&heard.target);
             let keyed = heard.tls_name.as_deref() == Some(KEYED_HOST);
             let carried = heard.header(HEADER);
@@ -143,6 +148,7 @@ impl Invariant for KeyGoesWhereBound {
         }
         self.keyed.set(keyed_calls);
         self.scanned.set(scanned);
+        self.held.set(all.len());
         Ok(())
     }
     fn judged(&self) -> Vec<(&'static str, u64)> {

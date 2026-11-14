@@ -1,14 +1,14 @@
 //! `checks/49-moves-by-type-and-name`, second part (S-IR-05, decision 191 (o)): each URL's move is the move of the type
 //! its set names, and no other type's move of that name.
 //!
-//! The fixture's app runs on the real machine under the real Cedar door, one machine per actor, the way a node runs
+//! The fixture's app runs on the kernel machine under the Cedar door, one machine per actor, the way a node runs
 //! one actor per entity group. Each request's path goes through temper-api's own `route_of`, which says its set, its
 //! record and its action, and reaches its actor as the claim task sends a move there: the set its path names around
 //! the move. What each move did is read from the commit it left: which type's action it ran and which records it wrote.
 //! A `close` on a Line in an Order's group closes that Line and leaves its Order open; the Order's own `close` then
 //! closes the Order and leaves the Line as it was; an Order and a Shelf under one id each take their own `open` and
 //! `close`; and a set that declares no move of a name runs none of another type's. The script builds this against the
-//! real crates once the first part has passed.
+//! workspace's crates once the first part has passed.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -76,7 +76,7 @@ impl Txn for Rows {
     }
 }
 
-/// An actor: its one real machine under the real door, and its rows.
+/// An actor: its one kernel machine under the one door, and its rows.
 struct Actor {
     machine: MoveMachine,
     rows: Rows,

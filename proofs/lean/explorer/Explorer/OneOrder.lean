@@ -11,17 +11,17 @@ records nor both write records that one rule reads". The search here is the ordi
 records gives `Independent`, the first half of it.
 
 **This shortcut changes depth.** Renaming and hashing don't, and this one does: a deferred move runs
-later, so a violation `count` moves away in the real system can be further away in the reduced one.
+later, so a violation `count` moves away in the actual system can be further away in the reduced one.
 `Examples.one_order_moves_a_violation_one_level_deeper` has a violation one move away that a reduced
 search misses at depth 1 and finds at depth 2. So:
 
 * an exhausted reduced search means no violation at any depth (`one_order_exhausted_means_clean`);
-* a reduced search to depth `count * (maxRank + 1)` covers `count` real moves
+* a reduced search to depth `count * (maxRank + 1)` covers `count` actual moves
   (`one_order_finds_a_violation`), and that example shows less isn't enough at `count` 1 and `maxRank` 1;
-* "explored to depth N" under this shortcut means N moves of the **reduced** search, not N real moves.
+* "explored to depth N" under this shortcut means N moves of the **reduced** search, not N actual moves.
 
 The "never enabled" line reads every move at each stored state, deferred ones too. Then it loses nothing
-either: what a real run can enable, a stored state enables (`one_order_keeps_what_can_run`), and the
+either: what an actual run can enable, a stored state enables (`one_order_keeps_what_can_run`), and the
 rule doesn't come into it.
 -/
 
@@ -82,7 +82,7 @@ theorem step_tryingOnly {before after : State} {move : Move} :
   simp only [Step, System.tryingOnly, List.mem_filter]
   exact and_right_comm
 
-/-- **Nothing is made up.** A run of the reduced search is a real run. -/
+/-- **Nothing is made up.** A run of the reduced search is an actual run. -/
 theorem replay_of_tryingOnly {state last : State} {run : List Move}
     (replayed : replay (sys.tryingOnly tried) state run = some last) :
     replay sys state run = some last := by
@@ -162,7 +162,7 @@ theorem unseen_run {run : List Move} (unseen : ∀ move ∈ run, Unseen sys bad 
       unseen move (by simp) _ _ first]
 
 /-- The step behind `one_order_keeps_a_violation`. The extra count of `maxRank - rank state` is what lets
-each real move pay for all the deferring before it, and no more. -/
+each actual move pay for all the deferring before it, and no more. -/
 theorem one_order_keeps_a_violation_counting {rank : State → Nat} {maxRank : Nat}
     (safe : SafeToDefer sys bad tried rank maxRank) {state last : State} {run : List Move}
     (replayed : replay sys state run = some last) (breaks : bad last = true) :
@@ -249,7 +249,7 @@ decreasing_by
   · exact Prod.Lex.left _ _ (by omega)
   · exact Prod.Lex.right _ lower
 
-/-- **The shortcut loses no violation.** If a real run from `state` ends in a violation, a run of the
+/-- **The shortcut loses no violation.** If an actual run from `state` ends in a violation, a run of the
 reduced search from `state` ends in one too, and it is at most `run.length * (maxRank + 1)` moves long.
 It need not be the same state: if the rule can see a move, the reduced search may stop at an earlier
 state that already breaks the rule. -/
@@ -266,7 +266,7 @@ theorem one_order_keeps_a_violation {rank : State → Nat} {maxRank : Nat}
   · omega
 
 /-- **A violation is found when the reduced depth allows for deferring.** A violation within `count`
-real moves is found if the depth bound is at least `count * (maxRank + 1)` and both budgets have room
+actual moves is found if the depth bound is at least `count * (maxRank + 1)` and both budgets have room
 for the states of the reduced search within that depth. -/
 theorem one_order_finds_a_violation {Seen : Type} {store : Store State Seen} (lawful : store.Lawful)
     {rank : State → Nat} {maxRank : Nat} (safe : SafeToDefer sys bad tried rank maxRank)
@@ -290,7 +290,7 @@ theorem one_order_finds_a_violation {Seen : Type} {store : Store State Seen} (la
     ⟨reduced.length, short, start, initial, reduced, rfl, reducedRun⟩
     reachedBreaks deepEnough listed roomForStates roomForBytes
 
-/-- The real depth a reduced search has covered, once it has seen no violation within `reducedDepth`. -/
+/-- The actual depth a reduced search has covered, once it has seen no violation within `reducedDepth`. -/
 theorem clean_of_one_order_clean {rank : State → Nat} {maxRank : Nat}
     (safe : SafeToDefer sys bad tried rank maxRank) {reducedDepth count : Nat}
     (enough : count * (maxRank + 1) ≤ reducedDepth)
@@ -309,8 +309,8 @@ theorem clean_of_one_order_clean {rank : State → Nat} {maxRank : Nat}
     have := clean reached ⟨reduced.length, short, start, initial, reduced, rfl, reducedRun⟩
     simp [reachedBreaks] at this
 
-/-- What a report of the reduced search means **about the real system**. A depth it reached says only
-how far the reduced search went: it covers `count` real moves once `count * (maxRank + 1)` is within
+/-- What a report of the reduced search means **about the actual system**. A depth it reached says only
+how far the reduced search went: it covers `count` actual moves once `count * (maxRank + 1)` is within
 that depth. -/
 def Report.IsTrueTryingOneOrder (report : Report State Move) (sys : System State Move)
     (bad : State → Bool) (maxRank : Nat) : Prop :=
@@ -321,8 +321,8 @@ def Report.IsTrueTryingOneOrder (report : Report State Move) (sys : System State
     ∀ count, count * (maxRank + 1) ≤ report.depthReached → CleanWithin sys bad count
   | .checkerDefect _ => False
 
-/-- **Trying one order keeps the report true.** A reported violation is a real run. An exhausted
-search means no violation at any depth. A search that stops at a bound claims only the real depth its
+/-- **Trying one order keeps the report true.** A reported violation is an actual run. An exhausted
+search means no violation at any depth. A search that stops at a bound claims only the actual depth its
 reduced depth covers. -/
 theorem search_trying_one_order_is_true {store : Store State Seen} (lawful : store.Lawful)
     {rank : State → Nat} {maxRank : Nat} (safe : SafeToDefer sys bad tried rank maxRank)
@@ -477,8 +477,8 @@ decreasing_by
     exact Prod.Lex.left _ _ (by omega)
   · exact Prod.Lex.right _ lower
 
-/-- **What a real run can enable, the reduced search stores a state that enables.** If `move` can run
-after a real run from `state`, it can run in a state the reduced search reaches from `state`, in at most
+/-- **What an actual run can enable, the reduced search stores a state that enables.** If `move` can run
+after an actual run from `state`, it can run in a state the reduced search reaches from `state`, in at most
 `run.length * (maxRank + 1)` moves. Only the swaps and the limit on deferring are used, so this holds
 whatever the rule is. -/
 theorem one_order_keeps_what_can_run {rank : State → Nat} {maxRank : Nat}
@@ -493,13 +493,13 @@ theorem one_order_keeps_what_can_run {rank : State → Nat} {maxRank : Nat}
   · simp [empty]
   · omega
 
-/-- **Under one order the line says only true things about the real system.** An action on the list has
-no move that runs in any real state within `count` moves, once `count * (maxRank + 1)` is within the
-depth reached. An action off the list has a move that runs after a real run within that depth. The line
+/-- **Under one order the line says only true things about the actual system.** An action on the list has
+no move that runs in any actual state within `count` moves, once `count * (maxRank + 1)` is within the
+depth reached. An action off the list has a move that runs after an actual run within that depth. The line
 reads every move at each stored state, not only those tried.
 
 This is one-sided at a depth bound: an action off the list may be enabled only further than `count`
-real moves. `one_order_never_enabled_is_exact_when_exhausted` is the exact case. -/
+actual moves. `one_order_never_enabled_is_exact_when_exhausted` is the exact case. -/
 theorem one_order_never_enabled_is_true {store : Store State Seen} (lawful : store.Lawful)
     {rank : State → Nat} {maxRank : Nat} (safe : SafeToDefer sys bad tried rank maxRank)
     (bounds : Bounds) (actionOf : Move → Action) (actions : List Action) (action : Action) :
@@ -533,7 +533,7 @@ theorem one_order_never_enabled_is_true {store : Store State Seen} (lawful : sto
     exact none ⟨state, ⟨count, le, reaches_of_tryingOnly reached⟩, move, after, same, step⟩
 
 /-- **A reduced search that ends exhausted prints an exact line.** An action on it has no move that
-runs in any state a real run reaches, at any depth, and every action off it has one that does. -/
+runs in any state an actual run reaches, at any depth, and every action off it has one that does. -/
 theorem one_order_never_enabled_is_exact_when_exhausted {store : Store State Seen}
     (lawful : store.Lawful) {rank : State → Nat} {maxRank : Nat}
     (safe : SafeToDefer sys bad tried rank maxRank) {bounds : Bounds}

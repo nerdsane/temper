@@ -8,4 +8,4 @@ must-break: undoRenamings_replays
 -        | .ok moves => .ok (kit.renameMove (kit.undo toCanonical) move :: moves)
 +        | .ok moves => .ok (move :: moves)
  
- /-- The real run to the end of a stored trail, once it has replayed and shown that it breaks the
+ /-- The actual run to the end of a stored trail, once it has replayed and shown that it breaks the

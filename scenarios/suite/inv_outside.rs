@@ -9,8 +9,10 @@
 //! destinations, one whose target keeps keys for ten seconds (first, and again last, so the last is first sent after
 //! its record's others), one with a status query, one at most once and one that honours no keys, each of whose targets
 //! follows its destination's script (storm.rs, `tell_turns`); the seed's faults come on top. A calling module's door calls are inv_modules.rs's: their resend and status query are not built
-//! (docs/NOT-WIRED.md), and the outside world's requests at a destination no plain effect names are not read here, but
-//! one that carries a plain effect's key is.
+//! (docs/NOT-WIRED.md), and the outside world's requests at a host that no app asking plain effects declares, other
+//! than its calling modules' destinations, are not read here, but one that carries a plain effect's key is. A plain
+//! effect at a destination a calling module also runs through is broken where its commit is read, since the two are
+//! told apart by host.
 //!
 //! [`EffectsRunAfterTheCommit`] holds S-WORK-07's sentences:
 //! - "performed only after its move's commit is confirmed ... each attempt is journaled when it starts ... takes the
@@ -134,7 +136,7 @@
 //! the done answer is journaled, judged but not planted.
 //!
 //! SPEC's first S-WORK-07 defect, the call made while its move is still being committed, has no site this judge is the
-//! first to see: the only gate between a commit and the send is the runtime's reply fence, and a fence moved to the
+//! first to see: the only hold between a commit and the send is the runtime's reply fence, and a fence moved to the
 //! holder's own disk is stopped by temperd's own audit ("reply 1 not eligible", vendor/temperd/crates/dst/src/audit.rs)
 //! before any tell (the plant writer's run at seed 6).
 //!
@@ -149,11 +151,13 @@
 //! route = "dst"
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use temper_egress::effects::KEY_HEADER;
 use temper_ir::kinds::App;
-use temper_ir::kinds::action::{FollowOn, OutcomePaths};
+use temper_ir::kinds::action::OutcomePaths;
 use temper_ir::kinds::door::{Destination, Door, Reach};
+use temper_ir::kinds::module::ModuleForm;
 use temper_ir::kinds::principal::Cause;
 use temper_ir::values::{Name, Value};
 use temper_kernel::commit::CommitRecord;
@@ -161,6 +165,7 @@ use temper_kernel::effects::{AttemptEnd, EffectEntry, EffectOutcome};
 use temper_kernel::log::LOG_PREFIX;
 use temper_sim::outside::Heard as Request;
 use temper_step::Planned;
+use temper_step::interpret::reads_and_writes::calls_out;
 
 use super::invariant::{Broken, Invariant, Observed, Sees, Snapshot, SpecId};
 use super::unread::Unread;
@@ -174,6 +179,7 @@ const DEDUP_WINDOW_MS: u64 = 30 * 24 * 60 * 60 * 1_000;
 pub struct EffectsRunAfterTheCommit {
     unread: Unread,
     heard: RefCell<HeardSoFar>,
+    folds: Folds,
 }
 
 /// S-DOOR-12, judged after every step: see the file's doc.
@@ -181,6 +187,7 @@ pub struct EffectsRunAfterTheCommit {
 pub struct EffectsThatMayRepeatSaySo {
     unread: Unread,
     heard: RefCell<HeardSoFar>,
+    folds: Folds,
 }
 
 /// What a look carries to the next of the outside world's log: how many of its requests it judged, the effects every
@@ -342,20 +349,34 @@ fn declared<'a>(app: &'a App, name: &Name) -> Option<(&'a Destination, Option<St
     })
 }
 
-/// The hosts of the destinations an app's plain effects name.
-fn effect_hosts(app: &App) -> Vec<String> {
-    let named: BTreeSet<&Name> = app
-        .actions
+/// The destinations a calling module of this app runs through, whose door calls `inv_modules` judges.
+fn of_a_module(app: &App) -> BTreeSet<&Name> {
+    app.module_contracts
         .iter()
-        .flat_map(|action| &action.follow_ons)
-        .filter_map(|follow_on| match follow_on {
-            FollowOn::OutsideCall { destination, .. } => Some(destination),
+        .filter_map(|contract| match &contract.form {
+            ModuleForm::Calling { destinations } => Some(destinations),
+            ModuleForm::Pure => None,
+        })
+        .flatten()
+        .collect()
+}
+
+/// The hosts an app's plain effects may reach, for an app whose moves ask any (`calls_out`): those of the destinations
+/// its bundle declares, other than one a calling module of it runs through. A plain effect at such a destination is
+/// broken where a commit asks it (`asked_in`), so every effect a commit asks goes to one of these hosts.
+fn effect_hosts(app: &App) -> Vec<String> {
+    if !calls_out(app) {
+        return vec![];
+    }
+    let modules = of_a_module(app);
+    app.doors
+        .iter()
+        .filter_map(|door| match door {
+            Door::Destination(destination) if !modules.contains(&destination.name) => {
+                declared(app, &destination.name).and_then(|(_, host, _)| host)
+            }
             _ => None,
         })
-        .collect();
-    named
-        .into_iter()
-        .filter_map(|name| declared(app, name).and_then(|(_, host, _)| host))
         .collect()
 }
 
@@ -410,6 +431,16 @@ fn asked_in(actor: &str, app: &App, commit: &CommitRecord) -> Result<Vec<Effect>
             return Err(format!(
                 "{actor} at position {}: its effect {} goes to {}, which a connection service reaches: this judge reads \
                  the outside world's requests at a destination's own endpoint, and judges none of these",
+                commit.position,
+                one.key,
+                destination.as_str()
+            ));
+        }
+        if of_a_module(app).contains(destination) {
+            return Err(format!(
+                "{actor} at position {}: its effect {} goes to {}, which a calling module of its app runs through too: \
+                 this judge tells a plain effect's requests from a module's door calls by their host, and judges none \
+                 at such a destination",
                 commit.position,
                 one.key,
                 destination.as_str()
@@ -474,19 +505,11 @@ fn moved_record(actor: &str, app: &App, commit: &CommitRecord) -> Result<String,
     }
 }
 
-/// Whether this app's moves ask any plain effect.
-fn asks_effects(app: &App) -> bool {
-    app.actions
-        .iter()
-        .flat_map(|action| &action.follow_ons)
-        .any(|follow_on| matches!(follow_on, FollowOn::OutsideCall { .. }))
-}
-
 /// One log's commits, decoded, with the actor and node it is of.
 struct Log {
     node: Option<u64>,
     actor: String,
-    commits: Vec<CommitRecord>,
+    commits: Rc<Vec<CommitRecord>>,
     /// Each commit's row as the log holds it, by the commit's place among `commits`.
     rows: Vec<Vec<u8>>,
 }
@@ -516,10 +539,24 @@ fn served(seen: &dyn Sees, unread: &Unread) -> Result<Vec<(Log, App)>, String> {
         let Some(app) = seen.app_served(&actor) else {
             continue;
         };
-        if !asks_effects(app) {
+        if !calls_out(app) {
             continue;
         }
-        logs.push((decode(Some(node), &actor, &rows)?, app.clone()));
+        // Each row decoded as `decode` decodes it, through what the run's looks decoded of this log before (`commits_of`).
+        let (commits, failed) = seen.commits_of(node, &actor, &rows);
+        if let Some((at, why)) = failed {
+            return Err(format!("{actor} on node {node}: row {at} does not decode: {why:?}"));
+        }
+        let rows = rows.into_iter().map(|(_, row)| row).collect();
+        logs.push((
+            Log {
+                node: Some(node),
+                actor,
+                commits,
+                rows,
+            },
+            app.clone(),
+        ));
     }
     Ok(logs)
 }
@@ -553,7 +590,7 @@ fn decode(node: Option<u64>, actor: &str, rows: &[temper_kernel::Row]) -> Result
     Ok(Log {
         node,
         actor: actor.to_owned(),
-        commits,
+        commits: Rc::new(commits),
         rows: held,
     })
 }
@@ -570,7 +607,7 @@ struct Journaled {
 }
 
 /// What a log says of every effect it asks: each effect by its key, and where each stands.
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Folded {
     effects: Vec<(String, Effect)>,
     journaled: BTreeMap<String, Journaled>,
@@ -592,11 +629,44 @@ enum Clause {
     Door12,
 }
 
+/// What [`fold`] made of each node's log at the last look that folded it, by its node and actor: the commits it folded,
+/// the app it folded them by, and what came of it. A fold reads nothing but its log's node, actor and commits, the app
+/// and the clause, which is one judge's own, so the same commits by the same app fold to the same, and a look folds
+/// again only a log whose commits are not those (`commits_of` hands back the kept ones, the same allocation, which this
+/// keeps alive, for rows as they were) or whose app is another.
+#[derive(Debug, Default)]
+struct Folds(RefCell<BTreeMap<(u64, String), Fold>>);
+
+/// One log's last fold: the commits it folded, the app it folded them by, and what came of it.
+type Fold = (Rc<Vec<CommitRecord>>, App, Result<Rc<Folded>, String>);
+
+impl Folds {
+    /// This node's log folded by this app, as [`fold`] folds it.
+    fn of(&self, log: &Log, app: &App, clause: Clause) -> Result<Rc<Folded>, String> {
+        let Some(node) = log.node else {
+            return fold(log, app, clause).map(Rc::new);
+        };
+        let key = (node, log.actor.clone());
+        if let Ok(kept) = self.0.try_borrow()
+            && let Some((commits, by, folded)) = kept.get(&key)
+            && Rc::ptr_eq(commits, &log.commits)
+            && by == app
+        {
+            return folded.clone();
+        }
+        let folded = fold(log, app, clause).map(Rc::new);
+        if let Ok(mut kept) = self.0.try_borrow_mut() {
+            kept.insert(key, (Rc::clone(&log.commits), app.clone(), folded.clone()));
+        }
+        folded
+    }
+}
+
 /// One log, folded in order and held to each rule of the clause asked; the first a commit breaks, named.
 fn fold(log: &Log, app: &App, clause: Clause) -> Result<Folded, String> {
     let mut folded = Folded::default();
     let named = log.named();
-    for commit in &log.commits {
+    for commit in log.commits.iter() {
         let at = commit.position;
         let asked = asked_in(&log.actor, app, commit);
         let asked = match (asked, clause) {
@@ -942,7 +1012,7 @@ fn open_holders(seen: &Observed<'_>, so_far: &mut HeardSoFar, holders: &BTreeSet
         if so_far.held.contains_key(actor) {
             continue;
         }
-        let Some(app) = seen.app_served(actor).filter(|app| asks_effects(app)) else {
+        let Some(app) = seen.app_served(actor).filter(|app| calls_out(app)) else {
             continue;
         };
         let rows = seen
@@ -1102,7 +1172,10 @@ impl Invariant for EffectsRunAfterTheCommit {
             .retain(|actor, holder| holders.contains(&(holder.node, actor.clone())));
         open_holders(seen, &mut so_far, &holders).map_err(|what| broken(name, what))?;
         for (log, app) in &logs {
-            let folded = fold(log, app, Clause::Work07).map_err(|what| broken(name, what))?;
+            let folded = self
+                .folds
+                .of(log, app, Clause::Work07)
+                .map_err(|what| broken(name, what))?;
             keep_effects(&mut so_far.effects, &folded, Clause::Work07).map_err(|what| broken(name, what))?;
             seen_starts(&mut so_far, &folded);
             for (key, _) in &folded.effects {
@@ -1245,7 +1318,7 @@ impl Invariant for EffectsRunAfterTheCommit {
         // Each actor a caller asked of whose app asks effects, as the bucket's files rebuild it at the end, held to the
         // same rules: so a log no look read, and no heard request brought in from the bucket, is judged too.
         for actor in seen.actors() {
-            let Some(app) = seen.app_served(actor).filter(|app| asks_effects(app)) else {
+            let Some(app) = seen.app_served(actor).filter(|app| calls_out(app)) else {
                 continue;
             };
             let rows = seen
@@ -1352,7 +1425,7 @@ impl EffectsRunAfterTheCommit {
         let candidates: BTreeSet<String> = seen
             .actors()
             .iter()
-            .filter(|actor| seen.app_served(actor).is_some_and(asks_effects))
+            .filter(|actor| seen.app_served(actor).is_some_and(calls_out))
             .cloned()
             .collect();
         for actor in candidates {
@@ -1364,7 +1437,7 @@ impl EffectsRunAfterTheCommit {
     }
 }
 
-/// The hosts of the destinations the plain effects of every app a caller asked of name.
+/// The hosts plain effects reach: those every app a caller asked of declares for them (`effect_hosts`).
 fn hosts_of(seen: &dyn Sees) -> BTreeSet<String> {
     seen.actors()
         .iter()
@@ -1385,7 +1458,10 @@ impl Invariant for EffectsThatMayRepeatSaySo {
         let logs = served(seen, &self.unread).map_err(|what| broken(name, what))?;
         let mut so_far = self.heard.try_borrow_mut().map_err(|_| broken(name, in_use()))?;
         for (log, app) in &logs {
-            let folded = fold(log, app, Clause::Door12).map_err(|what| broken(name, what))?;
+            let folded = self
+                .folds
+                .of(log, app, Clause::Door12)
+                .map_err(|what| broken(name, what))?;
             keep_effects(&mut so_far.effects, &folded, Clause::Door12).map_err(|what| broken(name, what))?;
         }
         so_far.counts.effects = so_far.effects.len();
@@ -1428,7 +1504,7 @@ impl Invariant for EffectsThatMayRepeatSaySo {
             folds.push(fold(log, app, Clause::Door12).map_err(|what| broken(name, what))?);
         }
         for actor in seen.actors() {
-            let Some(app) = seen.app_served(actor).filter(|app| asks_effects(app)) else {
+            let Some(app) = seen.app_served(actor).filter(|app| calls_out(app)) else {
                 continue;
             };
             let rows = seen

@@ -1,11 +1,11 @@
-//! What the suite judges a run by. An invariant is checked after every step of a run, and reads only what a real
+//! What the suite judges a run by. An invariant is checked after every step of a run, and reads only what an outside
 //! observer could see: the answers the one client heard, the bucket's files, and each node's log as it serves it. Never
 //! the simulator's private state. Each names the SPEC promises it holds (`covers`), for run/unit-notes/suite-coverage.md.
 #![expect(
     dead_code,
     reason = "what an observer sees, for the suite's invariants that come next (run/unit-notes/new-dst-design.md)"
 )]
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -480,7 +480,7 @@ pub type Loaded = [(String, App)];
 /// Each app's control actor, by its runtime name, with the hash of the bundle its app was loaded under there.
 pub type ServedAt = [(String, String)];
 
-/// What a real observer of the run can see at one moment.
+/// What an outside observer of the run can see at one moment.
 pub struct Observed<'a> {
     world: &'a World<'a>,
     heard: &'a HeardLog,
@@ -493,11 +493,41 @@ pub struct Observed<'a> {
     tried: &'a [FrontTry],
     taken: &'a [(u64, u64)],
     decoded: Option<&'a DecodedLogs>,
+    /// What the outside world's services have read so far, as the storm's judge keeps it (`hearing`), so a look reads
+    /// only what is new since the last one; `None` reads it from the world.
+    outside: Option<&'a [temper_sim::outside::Heard]>,
+    /// What this look has read once, for the rest of its life ([`Look`]).
+    look: Look,
+}
+
+/// What one look read of the run's memory, answered again from what it read: an `Observed` holds a shared borrow of the
+/// run's world, so no step can be taken while it lives, and the nodes, each node's actors and holdings, and what the
+/// outside world heard, which are read from memory alone, are the same at every ask before the next step. A node's log
+/// is read again at each ask: a read of its database goes through SQLite's page cache, which every connection in the
+/// process shares, so a read made or left out changes which pages later reads find there.
+#[derive(Default)]
+struct Look {
+    nodes: OnceCell<Vec<u64>>,
+    held: RefCell<BTreeMap<u64, Vec<String>>>,
+    holding: RefCell<BTreeMap<u64, Vec<String>>>,
+    outside: OnceCell<Vec<temper_sim::outside::Heard>>,
+}
+
+/// What `make` makes, made at the first ask under `key` in a look and the same at every later one (`Look`).
+fn once<V: Clone>(kept: &RefCell<BTreeMap<u64, V>>, key: u64, make: impl FnOnce() -> V) -> V {
+    if let Some(made) = kept.try_borrow().ok().and_then(|kept| kept.get(&key).cloned()) {
+        return made;
+    }
+    let made = make();
+    if let Ok(mut kept) = kept.try_borrow_mut() {
+        kept.insert(key, made.clone());
+    }
+    made
 }
 
 impl<'a> Observed<'a> {
     #[must_use]
-    pub const fn of(
+    pub fn of(
         world: &'a World<'a>,
         (heard, asking, (runs, control_commits)): (&'a HeardLog, &'a [Heard], (&'a [RunStarted], &'a [ControlCommit])),
         actors: &'a [String],
@@ -515,20 +545,32 @@ impl<'a> Observed<'a> {
             tried: &[],
             taken: &[],
             decoded: None,
+            outside: None,
+            look: Look::default(),
         }
     }
 
     /// The same, seeing these tries at the nodes' fronts, and when each shell took each ask's end.
     #[must_use]
-    pub const fn trying(self, tried: &'a [FrontTry], taken: &'a [(u64, u64)]) -> Self {
+    pub fn trying(self, tried: &'a [FrontTry], taken: &'a [(u64, u64)]) -> Self {
         Self { tried, taken, ..self }
     }
 
     /// The same, decoding a log's rows through what the run's looks decoded of each log before (`Sees::commits_of`).
     #[must_use]
-    pub const fn decoding(self, decoded: &'a DecodedLogs) -> Self {
+    pub fn decoding(self, decoded: &'a DecodedLogs) -> Self {
         Self {
             decoded: Some(decoded),
+            ..self
+        }
+    }
+
+    /// The same, with what the outside world's services have read so far as the storm's judge has kept it, every
+    /// request they read, in order (`World::outside_heard_since`).
+    #[must_use]
+    pub fn hearing(self, outside: &'a [temper_sim::outside::Heard]) -> Self {
+        Self {
+            outside: Some(outside),
             ..self
         }
     }
@@ -548,7 +590,10 @@ impl<'a> Observed<'a> {
     /// The nodes there are.
     #[must_use]
     pub fn nodes(&self) -> Vec<u64> {
-        self.world.nodes().iter().map(temper_sim::NodeView::id).collect()
+        self.look
+            .nodes
+            .get_or_init(|| self.world.nodes().iter().map(temper_sim::NodeView::id).collect())
+            .clone()
     }
 
     /// Each actor a client has asked of, by its runtime name: its tenant's and app's scope, then the name its app's door
@@ -562,11 +607,13 @@ impl<'a> Observed<'a> {
     /// may have asked of.
     #[must_use]
     pub fn held(&self, node: u64) -> Vec<String> {
-        let nodes = self.world.nodes();
-        nodes
-            .iter()
-            .find(|view| view.id() == node)
-            .map_or_else(Vec::new, temper_sim::NodeView::actors)
+        once(&self.look.held, node, || {
+            let nodes = self.world.nodes();
+            nodes
+                .iter()
+                .find(|view| view.id() == node)
+                .map_or_else(Vec::new, temper_sim::NodeView::actors)
+        })
     }
 
     /// Each ask the one client has finished, and how its last try ended.
@@ -599,11 +646,13 @@ impl<'a> Observed<'a> {
     /// the bucket's owner record names, so the one node the runtime says owns it.
     #[must_use]
     pub fn holding(&self, node: u64) -> Vec<String> {
-        let nodes = self.world.nodes();
-        nodes
-            .iter()
-            .find(|view| view.id() == node)
-            .map_or_else(Vec::new, |view| holding_on(self.world, view))
+        once(&self.look.holding, node, || {
+            let nodes = self.world.nodes();
+            nodes
+                .iter()
+                .find(|view| view.id() == node)
+                .map_or_else(Vec::new, |view| holding_on(self.world, view))
+        })
     }
 
     /// The change files the bucket holds for this actor.
@@ -710,8 +759,11 @@ impl<'a> Observed<'a> {
     /// Every whole request the outside world's services read, in the order they read them: what each service's own log
     /// would show of what reached it, below the I/O boundary (`World::outside_heard`). None in a run with no outside world.
     #[must_use]
-    pub fn outside_heard(&self) -> Vec<temper_sim::outside::Heard> {
-        self.world.outside_heard()
+    pub fn outside_heard(&self) -> &[temper_sim::outside::Heard] {
+        match self.outside {
+            Some(kept) => kept,
+            None => self.look.outside.get_or_init(|| self.world.outside_heard()),
+        }
     }
 
     /// This actor's rows as the bucket's files rebuild them at this step, by temperd's own reader (`World::rebuilt_rows`):

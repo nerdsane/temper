@@ -1,5 +1,5 @@
 #!/bin/bash
-# Two real nodes on one bucket: tools/first-run/two-nodes.sh <run directory> <bucket endpoint> <bucket name> <file of the bucket's keys>
+# Two running nodes on one bucket: tools/first-run/two-nodes.sh <run directory> <bucket endpoint> <bucket name> <file of the bucket's keys>
 # From a checkout with temper-serve, temper-admission and temper-seeds built, as tools/first-run/run.sh runs one. Each node
 # has its own disk, listener and Messaging port, and both read one --stores and start with no --app, so each finds the app
 # in its store as it runs: the path an app installed through the front takes. Through node 1: a tenant, an issuer, an app,

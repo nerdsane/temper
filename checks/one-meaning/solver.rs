@@ -1,6 +1,6 @@
-//! The evaluator against a real solver, on a sample of terms (S-VERIFY-05): each term the step over solver terms built
-//! on a move, with its variables set to that move's values, under definitions of its functions in the solver's own
-//! language. The solver must read it as the evaluator did.
+//! The evaluator against an actual solver, on a sample of terms (S-VERIFY-05): each term the step over solver terms
+//! built on a move, with its variables set to that move's values, under definitions of its functions in the
+//! solver's own language. The solver must read it as the evaluator did.
 //!
 //! What the sample leaves out, it says: a quantifier over every value, the function a `filter`, a `transform` or a `fold`
 //! declared for itself, and the library's opaque functions, none of which a solver can compute from what it is told.

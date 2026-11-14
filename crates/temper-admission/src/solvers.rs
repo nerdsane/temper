@@ -45,7 +45,7 @@ impl From<IoFailure> for SolverFailure {
     }
 }
 
-/// Where the gate's tools are.
+/// Where the install checks' tools are.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tools {
     pub cvc5: String,
@@ -171,13 +171,13 @@ pub enum SecondOpinion {
     Agrees,
     /// It could not say, which is no objection.
     NoAnswer,
-    /// It found a counterexample, and so the gate fails.
+    /// It found a counterexample, and so the check fails.
     Counterexample,
 }
 
 /// Puts a question to Z3 (S-VERIFY-03), under its own resource count. Z3 prints `(error ...)` for what it
 /// can't read and then answers on what it kept, so anything but its one answer means the question went
-/// unasked: that is no opinion, and no run of the gate, as in `judge_claims`.
+/// unasked: that is no opinion, and no run of the check, as in `judge_claims`.
 pub fn second_opinion(tools: &Tools, question: &str) -> Result<SecondOpinion, SolverFailure> {
     second_opinion_counted(tools, question, Z3_WORK.value()).map(|(opinion, _)| opinion)
 }

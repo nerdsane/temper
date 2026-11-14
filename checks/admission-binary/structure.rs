@@ -2,8 +2,8 @@
 //!
 //! What a crate names is the compiler's to say: this reads its dump of each crate after name resolution and
 //! macro expansion, as `checks/one-step/structure.rs` does, so an alias, a glob import or a macro hides nothing
-//! and a comment fakes nothing. What links what is cargo's resolved graph. The rest runs the real program,
-//! and `fixtures.rs` the real journal and load decision.
+//! and a comment counts for nothing. What links what is cargo's resolved graph. The rest runs the production program,
+//! and `fixtures.rs` the production journal and load decision.
 //!
 //! What this can't see: a method call, which the dump does not resolve, on a value a function it may name
 //! returned; another path handed to the one read each of two functions may make, or that read run twice
@@ -137,7 +137,7 @@ const NOT_IN_SERVE: [&str; 4] = [ADMISSION, "temper-check", "temper-quint", "tem
 const SERVE_BUILT_FROM: [&str; 2] = ["temper-kernel", "temper-host"];
 /// The crate that decides what a serving node loads.
 const DECIDES_LOAD: &str = "temper-kernel";
-/// An app the one loader takes, with its marked part left to the real generator, so what the real program
+/// An app the one loader takes, with its marked part left to the one generator, so what the production program
 /// writes for it comes from past its first step.
 const APP: &str = "checks/admission-binary/app.qnt";
 /// The linter, as `temper-v2 determinism` builds it.
@@ -599,7 +599,7 @@ fn no_modes(built: &Path) -> Result<Vec<String>> {
     }
 }
 
-/// What the I/O crate reaches, what the linter says, the fixtures and the real program.
+/// What the I/O crate reaches, what the linter says, the fixtures and the production program.
 fn past_the_names(root: &Path, built: &Path, broken: &mut Vec<String>) -> Result<()> {
     broken.extend(what_io_reaches(root, built)?);
     broken.extend(linter_findings(root, built)?);
@@ -743,7 +743,7 @@ fn succeed(command: &mut Command, doing: &str) -> Result<Output> {
     Ok(out)
 }
 
-/// The two programs, and the fixtures that link the real crates. Returns where the programs are.
+/// The two programs, and the fixtures that link v2's crates. Returns where the programs are.
 fn build_programs(root: &Path, built: &Path) -> Result<PathBuf> {
     let target = kept().join("target");
     let debug = target.join("debug");
@@ -792,7 +792,7 @@ fn run_fixtures(built: &Path, mode: &str) -> Result<Vec<String>> {
     }
 }
 
-// ---- the real program ----
+// ---- the production program ----
 
 /// What a run left.
 struct Run {
@@ -916,7 +916,7 @@ fn link_tools(tools: &[(&str, PathBuf)], directory: &Path) -> Result<PathBuf> {
         .map_err(|e| format!("a search path: {e}"))
 }
 
-/// The real program, on anything it could be told and every search path that should stop it, and then, with
+/// The production program, on anything it could be told and every search path that should stop it, and then, with
 /// the pinned tools, under whatever could change what it writes.
 fn runs(root: &Path, debug: &Path, built: &Path) -> Result<Vec<String>> {
     let program = debug.join(ADMISSION);
@@ -960,7 +960,7 @@ fn runs(root: &Path, debug: &Path, built: &Path) -> Result<Vec<String>> {
         ));
     }
 
-    // Every tool another build, which needs no real one.
+    // Every tool another build, which needs no installed one.
     let fake = new_dir(work.join("fake"))?;
     for name in ["cvc5", "z3", "verus", "rustc"] {
         another_build(None, &fake.join(name))?;
@@ -984,7 +984,7 @@ fn runs(root: &Path, debug: &Path, built: &Path) -> Result<Vec<String>> {
     };
     tools.push((SEEDS, debug.join(SEEDS)));
 
-    // The real tools, with one replaced by another build of itself.
+    // The pinned tools, with one replaced by another build of itself.
     for (replaced, real) in &tools {
         let swapped = new_dir(work.join(format!("swapped-{replaced}")))?;
         let others: Vec<(&str, PathBuf)> = tools.iter().filter(|(name, _)| name != replaced).cloned().collect();

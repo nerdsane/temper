@@ -49,7 +49,7 @@ pub const PROOF_CHECKER_TABLE: &str = "7c2ba60acd52e35f33315badf2463079e9b8d7a07
 /// with this.
 pub const CALIBRATED_VALUES: &str = "8fc18c4bef0932dd1767b00939396a606ca8222956f6077931377a470358ab6f";
 
-/// The gate's step that compares a version with the one it replaces (S-VERIFY-01, S-EVOLVE-02), as a verdict names it.
+/// The install checks' step comparing a version with its predecessor (S-VERIFY-01, S-EVOLVE-02), as a verdict names it.
 pub const STORED_RECORDS: &str = "the evolution check against stored records";
 
 /// How the comparison's line in a verdict's basis, or its refusal, opens, then the version's hash in hex and a colon: for
@@ -296,7 +296,7 @@ pub struct ModuleReviews {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VerdictRecord {
     pub key: VerdictKey,
-    /// The gate step that refused the bundle, if one did, and why.
+    /// The install checks' step that refused the bundle, if one did, and why.
     pub refused_at: Option<String>,
     pub rules: Vec<RuleVerdict>,
     /// What the evolution result also depends on: one position per actor it read.
@@ -415,8 +415,8 @@ impl VerdictRecord {
         Ok(text)
     }
 
-    /// Whether this verdict lets a bundle be served: no gate step refused it, its review refused nothing and no rule is
-    /// rejected.
+    /// Whether this verdict lets a bundle be served: no step of the install checks refused it, its review refused
+    /// nothing and no rule is rejected.
     pub fn is_admitting(&self) -> bool {
         self.refused_at.is_none()
             && self.review.refused.is_none()

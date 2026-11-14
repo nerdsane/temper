@@ -8,5 +8,5 @@
 -  (if action.arms everyPath outline then [] else [cannotStartWaiting whenever eventually action])
 +    else [])
  
- /-- The questions about one record: the outline's arrivals must be real actions on the type that move
+ /-- The questions about one record: the outline's arrivals must be declared actions on the type that move
  existing records, or nothing can be asked. -/

@@ -1,4 +1,4 @@
-//! The seed set of the install gate's last step (S-VERIFY-10), and what the seed program answers of a bundle, which
+//! The seed set of the install checks' last step (S-VERIFY-10), and what the seed program answers of a bundle, which
 //! admission reads back. It is here, in the IR crate, so that the seed program, which runs the simulator, links no
 //! loader: admission hands it the app the one loader made, as the IR's canonical bytes (`SeedInput`), and nothing of a
 //! skin crosses (`checks/49-one-loader`). Its answer comes back the same way, through the IR's one encoder, so no word of
