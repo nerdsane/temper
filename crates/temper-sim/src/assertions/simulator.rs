@@ -200,8 +200,9 @@ fn show_owner_record<B: Backend>(library: &mut Library<B>, actor: &str, world: &
     }
 }
 
-/// What these rows of a node's database show of the actor, and its writes. A disk a fault changed where it lay holds
-/// what no commit wrote, so whether its rows are whole commits says nothing, and only its writes are shown.
+/// What these rows of a node's database show of the actor, and its writes: the writes and the pairs its rows make, on
+/// every node. A read of a disk a fault changed where it lay is held to what the node's process wrote there
+/// (`temperd_storage::written`), so the rows it reads are rows that were written.
 fn show_stored<B: Backend>(library: &mut Library<B>, node: u64, actor: &str, rows: &[Row]) -> Vec<String> {
     let writes = write_names(rows.iter().map(|(key, _)| key));
     let pairs = pair_names(rows);
