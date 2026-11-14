@@ -52,7 +52,7 @@
 //! grant yet.
 //!
 //! A move the client heard refused by the policy writes nothing, and this file judges none: inv_grants judges each
-//! against the grants and their window (S-POLICY-04), and inv_policy (policy_holds) against the policy's text. inv_grants asks the door through this file's `Asked`, `heard_committed` and `WINDOW_MS`.
+//! against the grants and their window (S-POLICY-04), and inv_policy (policy_holds) against the policy's text. inv_grants asks the door through this file's `Asked` and `heard_committed`.
 //!
 //! A look reads every log it read before, as it did, and judges only what is new: what it carries to the next is what
 //! later looks need. Each ask the client finished is read once, for its key, its move and the position its answer is a
@@ -72,7 +72,6 @@ use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecI
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::Action;
 use temper_ir::kinds::principal::Cause;
-use temper_ir::limits::{ALLOWED_CLOCK_SKEW, GRANTS_ASK_AGAIN};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_kernel::commit::{CommitKey, CommitRecord, MoveReply, MoveRequest, asked_first, move_of};
 use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest, grants_in};
@@ -628,39 +627,22 @@ fn control_log_of(
     Ok(longest)
 }
 
-/// How long after a grant's change was answered a node that doesn't hold its app's control actor may still decide a
-/// caller's request without it, on a clock with no skew (S-POLICY-04, decision 178). That node asks again before it
-/// decides once `GRANTS_ASK_AGAIN` has passed on its own clock since it last asked, and a node's clock may run up to the
-/// stated skew either side of true time (S-WORK-02), so its own clock can be read back by twice that over the window.
-pub(super) const WINDOW_MS: u64 = GRANTS_ASK_AGAIN
-    .value()
-    .0
-    .saturating_add(ALLOWED_CLOCK_SKEW.value().0.saturating_mul(2));
-
 /// The length of the shortest prefix of the control log that holds every change of it the client heard committed
-/// before an ask was sent at the moment `sent_at` (`Heard::sent_at`), or with a window, by more than it before.
-pub(super) fn heard_committed(
-    heard: &[Heard],
-    control: &str,
-    (sent_at, sent_after, window): (usize, u64, Option<u64>),
-    ended_by: &BTreeMap<u64, u64>,
-) -> usize {
+/// before an ask was sent at the moment `sent_at` (`Heard::sent_at`), each as a look saw it end (`ended_by`).
+pub(super) fn heard_committed(heard: &[Heard], control: &str, sent_at: usize, ended_by: &BTreeMap<u64, u64>) -> usize {
     // Each ask whose end was heard before this one was sent, and the time of the look that first saw it end.
     let before = heard
         .iter()
         .filter(|one| one.ended_at.is_some_and(|ended| ended < sent_at));
-    let committed = before
-        .filter_map(|one| Some((one, *ended_by.get(&one.id)?)))
-        .filter_map(|(one, ended)| {
-            let Some(Event::Answered { reply, .. }) = &one.ended else {
-                return None;
-            };
-            let ControlReply::Committed { position } = ControlReply::from_bytes(reply).ok()? else {
-                return None;
-            };
-            let long_before = window.is_none_or(|window| sent_after.saturating_sub(ended) > window);
-            (one.actor == control && long_before).then_some(position)
-        });
+    let committed = before.filter(|one| ended_by.contains_key(&one.id)).filter_map(|one| {
+        let Some(Event::Answered { reply, .. }) = &one.ended else {
+            return None;
+        };
+        let ControlReply::Committed { position } = ControlReply::from_bytes(reply).ok()? else {
+            return None;
+        };
+        (one.actor == control).then_some(position)
+    });
     committed.max().map_or(0, |position| {
         usize::try_from(position).unwrap_or(usize::MAX).saturating_add(1)
     })
