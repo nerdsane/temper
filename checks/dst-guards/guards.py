@@ -136,6 +136,13 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")}, "begin_fau
 HELD_BODIES = {"start_with_faults_held", "begin_faults"}
 # The storm's setup, which the begin of its faults must follow at once.
 HELD_SETUP = "set_up_before_the_faults"
+# What the storm runs before its faults begin (decision 207): its start, which takes the first pass over the install path
+# (`starting`, `found`), its setup, and what `storm` calls before `begin_faults`; and the storm.rs functions that run its
+# workload, a step of its mix or a written schedule's setup under faults. No function the first reach, by naming it in
+# storm.rs, to a fixed point, may be one of the second, so no draw of the storm's own runs with its faults held.
+HELD_BEFORE = {"start_for_the_storm", HELD_SETUP}
+MIX_STEPS = {"a_step", "a_request", "a_grant", "a_read", "set_up_until", "set_up_a_counter", "set_up_the_waits",
+             "set_up_its_own"}
 WAIT_CALLS = {"drive": "drive", "pass": "pass", "pass_where": "pass-where", "pass_at_the_stores_pace": "pass-at-pace"}
 # In the suite the kit's drive is a wait too (the old folders' calls of it are not counted, as on main).
 SUITE_WAIT_CALLS = {**WAIT_CALLS, "drive_holding": "drive-holding"}
@@ -889,6 +896,30 @@ def suite_rules(tree, counts):
         after = calls[calls.index(HELD_SETUP) + 1:] if HELD_SETUP in calls else []
         if not after or after[0] != "begin_faults":
             broken.append(f"decision 207: in {storm} storm, the call after {HELD_SETUP} must be begin_faults; it is {after[0] if after else 'none'}")
+        # And no step of the storm's mix runs before them: what each storm.rs function names of storm.rs's functions,
+        # as a call or as a value, a name standing for every function of that name; reached from the storm's start, its
+        # setup, and what `storm` names before `begin_faults`.
+        defined = {name for name, _, _, _, _ in functions}
+        names = {}
+        for name, _, _, first, last in functions:
+            names.setdefault(name, set()).update(
+                toks[i][1] for i in range(first, last + 1) if toks[i][0] == "id" and toks[i][1] in defined)
+        begin = next((i for i in range(len(toks)) if toks[i][1] == "begin_faults" and enclosing(functions, i) == "storm"),
+                     len(toks))
+        reached = {name: name for name in HELD_BEFORE}
+        reached.update((toks[i][1], "storm") for i in range(begin)
+                       if toks[i][0] == "id" and toks[i][1] in defined and enclosing(functions, i) == "storm"
+                       and toks[i][1] != "storm")
+        grew = True
+        while grew:
+            grew = False
+            for name, by in list(reached.items()):
+                for called in names.get(name, ()):
+                    if called not in reached:
+                        reached[called] = by
+                        grew = True
+        for name in sorted(MIX_STEPS & set(reached)):
+            broken.append(f"decision 207: {storm} runs {name} before the storm's faults begin, by way of {reached[name]}")
     # The file walk skips folders named tests, examples, benches and target, so the suite may have none: a module there
     # would be read by no rule here.
     if isinstance(tree, Disk):

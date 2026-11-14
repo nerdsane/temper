@@ -56,12 +56,14 @@ const STEPS: [usize; 3] = [40, 80, 160];
 /// (STEPS). One, as the setup has always had: more tries raise this bound, which is held for Sesh (run/held-for-sesh.md
 /// in the records, with the measure that would set it). The storm's own setup is before its faults (decision 207).
 const SETUP_TRIES: usize = 1;
-/// How many times, at most, the storm's setup before its faults (decision 207) asks any one request of the install path:
-/// its first ask and one more. With the simulator's faults held, a read of an app's adoption came back short once while
-/// the app was asleep: production's status said `"state":"asleep"` with `adopted_through` null, and the next read said
-/// it was adopted (storm seed 9 at fd400c4c6: its relay's and its waits' reads, of 98 requests; the other 63 seeds asked
-/// each request once; DST-FINDINGS 230). Then the outside world's seeded failures were still on; from the setup that
-/// holds them too, a request the setup's held faults let through in no two asks is a defect, not a draw.
+/// How many times, at most, the storm's setup before its faults (decision 207) lets any one request of the install path
+/// be asked in all, counted on the request (`Pending::asks`): its first ask, the start's own pass (`found`) or the
+/// setup's for one queued after that pass, and one more. With the simulator's faults held, a read of an app's adoption
+/// came back short once while the app was asleep: production's status said `"state":"asleep"` with `adopted_through`
+/// null, and the next read said it was adopted (storm seed 9 at fd400c4c6: its relay's and its waits' reads, of 98
+/// requests, each asked twice by the setup then; the other 63 seeds' setups asked each request once; DST-FINDINGS 230).
+/// Then the outside world's seeded failures were still on; from the setup that holds them too, a request the setup's
+/// held faults let through in no two asks is a defect, not a draw.
 const SETUP_ASKS_EACH: usize = 2;
 /// One move but a make in this many, on a record whose status the client heard, is drawn among the storm's moves its
 /// app's IR lets that status take, so an app's later statuses, its timed ones among them, are reached; the rest are
@@ -597,12 +599,14 @@ impl Signer {
 
 /// A request of the install path the storm has not yet heard go through, under the key it was first sent with, which
 /// each later try of it carries, as a real operator's does; for a status read, the version its last read answered,
-/// which its next read waits to see change (`?after=`).
+/// which its next read waits to see change (`?after=`); and how many times it has been asked, the start's own pass
+/// (`found`) among them, which the storm's setup before its faults holds to `SETUP_ASKS_EACH`.
 #[derive(Clone, Debug)]
 struct Pending {
     is: Install,
     key: String,
     after: Option<String>,
+    asks: usize,
 }
 
 /// A commit an operator names, in lower-case hex, as long as git's: from a stream of its own, so every draw before it is
@@ -1000,7 +1004,7 @@ impl Run {
     /// A request of the install path, to be sent under a key of its own.
     fn pending_install(&mut self, is: Install) {
         let key = self.a_key();
-        self.pending.push(Pending { is, key, after: None });
+        self.pending.push(Pending { is, key, after: None, asks: 0 });
     }
 
     /// The first request of the install path not yet gone through that `this` takes, tried, and put at the back if it
@@ -1022,11 +1026,14 @@ impl Run {
     /// One request of the install path, by its tries at a node's front under its key (`at_a_door`), and what it made if
     /// it went through: then it is done, and what comes next of the install path is to be sent. Says whether it went.
     fn install(&mut self, at: usize) -> Result<bool, Failure> {
-        let Some(Pending { is, key, after }) = self.pending.get(at).cloned() else {
+        let Some(Pending { is, key, after, .. }) = self.pending.get(at).cloned() else {
             return Ok(false);
         };
         let queued_under = key.clone();
         self.install_requests = self.install_requests.saturating_add(1);
+        if let Some(pending) = self.pending.get_mut(at) {
+            pending.asks = pending.asks.saturating_add(1);
+        }
         let platform = (self.platform.clone(), "platform".to_owned(), "operator".to_owned());
         let made = match is {
             Install::Tenant => None,
@@ -1956,25 +1963,26 @@ impl Run {
 
     /// The storm's setup, before any fault (decision 207): the install path alone, with the seed's faults held, asked
     /// until it has all gone through the front, with nothing of the storm's own mix among it, each request asked at most
-    /// `SETUP_ASKS_EACH` times. With the faults held a request that has not gone through in that many asks is a defect,
-    /// so the setup fails the seed as a setup that failed, naming that request. After an ask that did not go through,
-    /// one of the scheduler's own steps passes before the next, so the nodes' own work goes on.
+    /// `SETUP_ASKS_EACH` times in all, the start's own pass (`found`) among them. With the faults held a request that has
+    /// not gone through in that many asks is a defect, so the setup fails the seed as a setup that failed, naming that
+    /// request and its key. After an ask that did not go through, one of the scheduler's own steps passes before the
+    /// next, so the nodes' own work goes on.
     fn set_up_before_the_faults(&mut self) -> Result<(), Failure> {
-        let mut asked: BTreeMap<String, usize> = BTreeMap::new();
-        while let Some(next) = self.pending.first().map(|pending| pending.is) {
-            let times = asked.entry(format!("{next:?}")).or_default();
-            if *times >= SETUP_ASKS_EACH {
-                let times = *times;
+        let mut most = usize::from(self.install_requests > 0);
+        while let Some(Pending { is, key, asks, .. }) = self.pending.first().cloned() {
+            if asks >= SETUP_ASKS_EACH {
                 return Err(self.failed(format!(
-                    "the setup failed, with the seed's faults held: seed {}'s setup asked {next:?} of the install path \
-                     {times} times and it did not go through, the last answered {}; {} requests of the path still to go",
+                    "the setup failed, with the seed's faults held: seed {}'s install path asked {} under its key {key} \
+                     {asks} times, the start's own pass among them, and it did not go through, the last answered {}; \
+                     {} requests of the path still to go",
                     self.swarm.seed,
+                    self.what_it_is(is),
                     self.last_install_heard
                         .map_or_else(|| "nothing".to_owned(), |status| status.to_string()),
                     self.pending.len()
                 )));
             }
-            *times = times.saturating_add(1);
+            most = most.max(asks.saturating_add(1));
             let through = self.installs_through;
             self.install_next(|_| true)?;
             if self.installs_through == through {
@@ -1985,11 +1993,8 @@ impl Run {
         // held: one line on stderr, which `temper-v2 dst` reads past as a note, and which the trace holds nothing of.
         eprintln!(
             "note: seed {} setup with its faults held: {} requests of the install path asked, {} through, at most {} \
-             asks of one",
-            self.swarm.seed,
-            self.install_requests,
-            self.installs_through,
-            asked.values().max().copied().unwrap_or(0)
+             asks of one, the start's own pass among them",
+            self.swarm.seed, self.install_requests, self.installs_through, most
         );
         self.drain()
     }
