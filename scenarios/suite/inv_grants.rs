@@ -31,9 +31,9 @@
 //!   didn't hold the control actor as the run began, the state of each answer of that log the node's life heard by the
 //!   run's end whose ask was sent no more than 10 s before a moment of the run, on its clock, and the newest it had
 //!   heard while one such answer held the window open in the run ([`window_states`]); a run on a node that held the
-//!   control actor is under the holder's states. A move none
-//!   of whose runs was within the window of an answer's ask breaks this: it was decided past its window. A request a
-//!   node's door answered itself is a run of that node that begins and ends at once.
+//!   control actor is under the holder's states. A move none of whose runs was within the window of an answer's ask
+//!   breaks this: it was decided past its window. A request a node's door answered itself is a run of that node that
+//!   begins and ends at once.
 //!
 //! The move holds if the real door, asked as its machine asks it, says what the client heard under some state in that
 //! range: lets it through for an applied move, its receipt, or a move refused only after the policy let it through (by
