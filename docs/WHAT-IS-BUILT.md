@@ -112,7 +112,7 @@ The platform makes tenants, and each binds the issuers it accepts. A caller sign
 | The storm's invariants | Not shown | Section 6 |
 | The older scenarios | Retired | At `12d937200`, 325 of the 450 had a red seed. docs/DST-CLAIMS.md replaces them |
 | The promises it holds | In part | docs/DST-CLAIMS.md (read, not run): of 71, 1 covered, 4 partly, 66 not yet, 35 of those judged only by the retired scenarios |
-| Finding bugs in v2's code and the pinned runtime | Works | docs/DST-FINDINGS.md, part 1 |
+| Finding bugs in v2's code and the pinned runtime | In part | docs/DST-FINDINGS.md, part 1, read and not run again since the older scenarios were retired: of its 115 bugs, today's suite found 7, retired scenarios under faults the seed drew 11 and under a fault the script placed 2, retired scenarios and checks that needed no fault 34, a stand-in or a parallel implementation 9, and use, other checks, the model checker, reviews and audits 52. Today's suite has a judge for 10 of them, and for 11 in part |
 
 ## 10. Models and proofs
 

@@ -1,8 +1,8 @@
-# Bugs found by DST
+# Bugs found, and what found each
 
 Sesh, 8 November: "all bugs found by proper DST setup need to be recorded".
 
-A failure counts here when a scenario fails on code that already exists. A red before the code exists doesn't count. A mistake in the scenario itself doesn't count unless it hid a real bug.
+An entry is a bug in code that already existed when it was found. Not every entry was found by DST: Part 1's table below says what found each, and only those classed S and R were found by a scenario with faults drawn from the seed. A red before the code exists doesn't count. A mistake in the scenario itself doesn't count unless it hid a real bug.
 
 - **Scenario:** with the seed on record. Seeds move when a schedule changes.
 - **Found at:** the earliest commit on record. "First listed" means the commit that first wrote it in `scenarios/host/conformance/KNOWN-FAILING.md`.
@@ -12,11 +12,25 @@ A failure counts here when a scenario fails on code that already exists. A red b
 - **Counts:** a count of seeds or runs is what the run behind it printed, as its entry's author wrote it down. Those runs' logs are kept outside this repo, in the build records, or were scratch runs never kept, so no count here can be reproduced from the repo alone. Where an entry names the commit and the seeds, a rerun there is the way to check it.
 - **Numbers:** seven numbers were each given to two findings: 34, 40, 41, 44, 48, 49 and 56. On 13 November the later of each pair, by its place in this file, took a new number, and its heading says which it had.
 
-Part 1 is what we want from DST: bugs it found in the implementation. Part 2 is the opposite: bugs in DST's own harness. A harness bug can hide real bugs or report false ones, so it's recorded, but never counted as DST finding a bug.
+Part 1 is bugs in the implementation, our code and the pinned runtime, whatever found them. Part 2 is bugs in DST's own harness. A harness bug can hide bugs or report false ones, so it's recorded, but never counted as DST finding a bug.
 
 This record starts from what was written down by 9 November, so some details are missing, and it says so where they are.
 
-# Part 1: bugs DST found in the implementation
+# Part 1: bugs in the implementation, and what found each
+
+Read again on 13 November, from each entry's own Scenario, Found by and Where lines, the history of its fix in git, and each retired scenario's file at the commit the entry names. Nothing was run again for this. Decision 204 (a) retired every scenario outside `scenarios/suite` at `96ad8e0bf`, and no entry below has been run again since, so no count here says what today's suite would find.
+
+| What found it | Entries |
+|---|---|
+| Today's suite: the storm or one of its written schedules | 7 |
+| A retired scenario on production code, under faults the seed drew | 11 |
+| A retired scenario on production code, under a fault its script placed | 2 |
+| A retired scenario, a check's measure or a scratch scenario that needed no fault | 34 |
+| A stand-in or a parallel implementation: the host conformance kit's sample actor (S-LOG-06), the Takeover fault's re-aiming of a request, or `Sim::call`'s own listing | 9 |
+| Not DST: use of a running node, a check over sockets, the model checker, a program check, a review, an audit or a probe, with any scenario written after | 52 |
+| The entry doesn't say | 0 |
+
+Of the 115, 93 have a fix on main in production code (`crates/` but `temper-sim` and the scenarios, or `vendor/temperd` but its `dst` crate), 11 of them with a change to the simulator or to `vendor/temperd/crates/dst` beside it. 20 have no fix on main. 201's fix is in the suite's audit alone, so it moves to Part 2 (its Filed line), and 186's is in `tools/`. By `docs/DST-CLAIMS.md`, today's suite has a judge that names the bug's SPEC ID, or would see the bug, for 10 of the 115, in part for 11, and for 93 none; for 201 the judge was what was wrong. Each entry's row is in the build records, outside this repo (`run/audit-13-nov/G-findings-part1.md`).
 
 ## 1. A timer on an unloaded actor another node owns never ran
 
@@ -927,6 +941,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Wrong:** the audit's rule B takes each of the shell's asks as an answer the client heard (`Judge::heard`), so the first try's failure is held against the commit its own retry made. Its one exception, "a later ask under its key told Applied at that very position", counts only at the look after the quiet phase, not at the look after the storm. S-COMMIT-02 is about what a caller is told, and this caller was told the commit. The kernel and the shell told no lie here.
 - **Where:** the suite's audit (`scenarios/suite/audit.rs`, rule B and `made_later`), the storm's harness. Neither module calls' code nor the kernel's outcomes. The pager makes it reachable: a page's first move took the disk fault.
 - **Fixed:** f364c90c2 (the concurrent front's landing, under decision 191 (n)): the later-ask exception counts at both looks, a later ask under the key, sent after the failed answer's end was heard, told `Applied` at that very position. Rule B still judges every refused or failed answer the kernel gave, so a retry told `Replayed` onto a commit the failed try made still fails it (S-COMMIT-02's "every kernel operation"; judging only what a caller was told was a loosening, and was taken back before the landing). Red then green on one base: seed 11 at f09d84ed5 is red as above (trace 30a99d0291ad46ae, transition 12047), and green with only that exception's change over it (scratch c5b656f02, never pushed; trace b8f96ac3faa45865), both on ws-9 at opt-level 0 (run/logs/dstp-B/finding-201-seed11.log in the records). On main seed 11 passes at both c64b2f138 (trace 7a3736ddb879b17e) and f364c90c2 (2f9c1ddf01f323c3): the merges after f09d84ed5 moved its draw off the fault, so main has no red of it to turn green.
+- **Filed:** in Part 1, though its fix is in the suite's audit alone (`scenarios/suite/audit.rs`), which is part of the harness, and the kernel and the shell told the caller no more than they knew. It moves to Part 2.
 
 ## 185. A write under its caller's key whose try never ran, or stopped before its key was looked up, was answered failed, though an earlier try under its key had committed
 
