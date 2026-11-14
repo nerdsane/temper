@@ -22,6 +22,9 @@ pub const TOO_BIG: &str = "too_big_for_a_term";
 /// How many times over a number is doubled to get there, each doubling a term twice the size.
 const TERM_DOUBLINGS: u32 = 21;
 pub const CHILD: &str = "Slot";
+/// The one case on the stored record's kept child: its move reads its parent's record by the parent's id (decision 204
+/// (c)), which only a child's move reads.
+pub const PARENT_OF: &str = "parent_of";
 /// The id of the stored record every case but the first moves runs on.
 pub const STORED_ID: &str = "box-1";
 const NOW: i128 = 90_061_000;
@@ -712,6 +715,20 @@ pub fn the_app() -> App {
     actions.push(action("spawn_again", from_open(), vec![spawn_child("kept")]));
     actions.push(action("set_child", from_open(), vec![set_child("kept")]));
     actions.push(action("set_no_child", from_open(), vec![set_child("absent")]));
+    let parent = binary(BinaryOp::Get, Expr::Table(name(RECORD)), unary(UnaryOp::ParentOf, Expr::OwnId));
+    let holds = Effect::Set {
+        on: Target::This,
+        field: name("holds"),
+        value: Expr::Field {
+            of: Box::new(parent),
+            record: name(RECORD),
+            field: name("n"),
+        },
+    };
+    actions.push(Action {
+        record: name(CHILD),
+        ..action(PARENT_OF, from_open(), vec![holds])
+    });
     actions.push(Action {
         guard: vec![Require {
             condition: lit(Value::Bool(false)),
@@ -848,7 +865,9 @@ pub fn someone() -> Principal {
     )
 }
 
+/// A move of this case on this record, or on its kept child for the case a child's move is.
 pub fn a_move(action: &str, id: &str, principal: Principal, cause: Cause, schema: &InputSchema) -> Move {
+    let on_the_child = action == PARENT_OF;
     let now = Time(Int::from_i128(NOW));
     let server = ServerValues {
         principal: principal.clone(),
@@ -859,9 +878,9 @@ pub fn a_move(action: &str, id: &str, principal: Principal, cause: Cause, schema
         .check_request(&[("by".to_owned(), int(3))], &server)
         .expect("a fixture's input has its form");
     Move {
-        set: name(RECORD),
+        set: name(if on_the_child { CHILD } else { RECORD }),
         action: name(action),
-        record: OpaqueId::new(id.to_owned()),
+        record: OpaqueId::new(if on_the_child { format!("{id}.kept") } else { id.to_owned() }),
         input,
         now,
         principal,
@@ -918,7 +937,7 @@ pub fn expected() -> (BTreeSet<String>, BTreeSet<String>) {
     applied.extend(following().iter().map(|(called, _)| (*called).to_owned()));
     applied.extend(LEFT_IN.iter().map(|(called, _)| (*called).to_owned()));
     applied.extend(IF_ANY.iter().map(|(called, _)| (*called).to_owned()));
-    applied.extend(["open_or_add", "spawn", "set_child"].map(str::to_owned));
+    applied.extend(["open_or_add", "spawn", "set_child", PARENT_OF].map(str::to_owned));
     let mut refused: BTreeSet<String> = stopping().iter().map(|(called, _)| (*called).to_owned()).collect();
     refused.extend(
         [

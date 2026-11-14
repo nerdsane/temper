@@ -1,4 +1,4 @@
-pub const OPERATORS: [&str; 85] = [
+pub const OPERATORS: [&str; 86] = [
     "and",
     "or",
     "not",
@@ -60,6 +60,7 @@ pub const OPERATORS: [&str; 85] = [
     "as_text",
     "child_id",
     "person_of",
+    "parent_of",
     "acting_for",
     "own_id",
     "sender",
@@ -101,8 +102,10 @@ pub const FORMS: [&str; 12] = [
     "policy_rule",
 ];
 
-pub const WRAPPER_ONLY: [&str; 9] = [
+pub const WRAPPER_ONLY: [&str; 11] = [
     "children_of",
+    "in_group",
+    "names_its_parents",
     "written_over",
     "child_of",
     "wrapper_ids",

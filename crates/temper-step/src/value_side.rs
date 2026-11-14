@@ -100,6 +100,8 @@ pub enum Asked<T> {
     ChildId(T, T),
     IdOf(Name, T),
     PersonOf(T),
+    /// The id of the parent a child's id names.
+    ParentOf(T),
     Format(Seq<u8>, Seq<T>),
     CronNext(Seq<u8>, Seq<u8>, T),
     Digest(T),
@@ -429,6 +431,8 @@ pub trait ValueSide: Sized {
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::IdOf(*record, *id), made), @*/;
     fn person_of(&mut self, principal: &Self::Term) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::PersonOf(*principal), made), @*/;
+    fn parent_of(&mut self, child: &Self::Term) -> Step<Self::Term> /*@ named made @*/
+    /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::ParentOf(*child), made), @*/;
 
     fn format(&mut self, template: &Text, values: Vec<Self::Term>) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::Format(template@, values@), made), @*/;

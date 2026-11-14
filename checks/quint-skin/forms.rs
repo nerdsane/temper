@@ -389,6 +389,75 @@ fn the_own_id_and_sender(dir: &Path, answered: &mut BTreeSet<&'static str>, brok
     the_sender(&table, restated.next_records(), answered, broken);
 }
 
+/// `parent_of`, on `checks/group-reads/space.qnt` (S-IR-04, decision 204 (c)): in a child's move, the key of a lookup of its
+/// parent's table and an intent's target. A task's start reads its space by it and applies while the space is open, and a
+/// seat's take reads it so too, refused by that guard's link while its space is paused, and plans its intent on its space
+/// by it, through the step on the group's one actor's records, as worked out by hand here.
+fn the_parent_of(dir: &Path, answered: &mut BTreeSet<&'static str>, broken: &mut Vec<String>) {
+    let read = fs::read_to_string(dir.join("../group-reads/space.qnt")).map_err(|why| why.to_string());
+    let written = read.and_then(|text| generate_marked_part(&text).map_err(|why| format!("{why:?}")));
+    let loaded = written.and_then(|text| load(&[file("space.qnt", &text)], &CEILINGS).map_err(|why| format!("{why:?}")));
+    let table = match loaded {
+        Ok(admitted) => TransitionTable::new(admitted.ir),
+        Err(why) => {
+            broken.push(format!("parent_of: checks/group-reads/space.qnt does not load: {why}"));
+            return;
+        }
+    };
+    let id = |record: &str, of: &str| Value::Id { record: name(record), id: OpaqueId::new(of.to_string()) };
+    let on = |set: &str, action: &str, record: &str, keys: &[(&str, Value)], cause: Cause| -> Option<Move> {
+        let declared = table.app().action(&name(set), &name(action))?;
+        let principal = Principal::verified(CallerKind::Person, OpaqueId::new("someone".to_string()), None);
+        let request: Vec<(String, Value)> = keys.iter().map(|(key, value)| (key.to_string(), value.clone())).collect();
+        let now = Time(Int::from_i128(0));
+        let server = ServerValues { principal: principal.clone(), commit_time: now.clone(), stored_bytes: None };
+        let input = declared.input.check_request(&request, &server).ok()?;
+        let record = OpaqueId::new(record.to_string());
+        Some(Move { set: declared.record.clone(), action: declared.name.clone(), record, input, now, principal, cause })
+    };
+    let made = [
+        on("Space", "open", "s1", &[], Cause::Request),
+        on("Seat", "place", "s1.a", &[], Cause::IntentDelivery),
+        on("Task", "post", "s1.t", &[], Cause::IntentDelivery),
+    ];
+    let mut open = Some(ActorRecords::new());
+    for one in &made {
+        open = match (open, one) {
+            (Some(group), Some(one)) => moved(&table, &group, one).ok(),
+            _ => None,
+        };
+    }
+    let (Some(open), Some(start), Some(pause), Some(take)) = (
+        open,
+        on("Task", "start", "s1.t", &[], Cause::Request),
+        on("Space", "pause", "s1", &[], Cause::Request),
+        on("Seat", "take", "s1.a", &[], Cause::Request),
+    ) else {
+        broken.push("parent_of: the space, its seat and its task could not be made".to_string());
+        return;
+    };
+    let intent_of = |outcome: StepOutcome| match outcome {
+        StepOutcome::Applied(done) => done.follow_ons().iter().find_map(|planned| match planned {
+            Planned::Intent { action, on: Some((record, which)), .. } => Some((action.clone(), record.clone(), which.clone())),
+            _ => None,
+        }),
+        StepOutcome::Refused(_) => None,
+    };
+    let started = matches!(step(&table, &open, &start), StepOutcome::Applied(_));
+    let taken = intent_of(step(&table, &open, &take));
+    let paused = moved(&table, &open, &pause).map(|group| step(&table, &group, &take));
+    let refused_there = matches!(&paused, Ok(StepOutcome::Refused(refused))
+        if refused.refusal == Refusal::Guard { sentence: temper_ir::kinds::Sentence("Its space is open.".to_string().into()) });
+    let by_hand = Some((name("noted"), name("Space"), id("Space", "s1")));
+    if started && taken == by_hand && refused_there {
+        answered.insert("parent_of");
+    } else {
+        broken.push(format!(
+            "parent_of: a task's start applied: {started}, a seat's take planned {taken:?} and a take in a paused space gave {paused:?}, and by hand they are true, {by_hand:?} and a refusal: its space is open"
+        ));
+    }
+}
+
 /// `sender`, on the entry and the note of `forms/sender.qnt`, through the real step as the kernel runs a move a message
 /// caused, handed the record that sent it (decision 191 (j)).
 fn the_sender(table: &TransitionTable, notes: &ActorRecords, answered: &mut BTreeSet<&'static str>, broken: &mut Vec<String>) {
@@ -1147,6 +1216,7 @@ fn main() -> ExitCode {
             }
             the_own_id_and_sender(dir, &mut answered, &mut broken);
             the_minted_id(dir, &mut answered, &mut broken);
+            the_parent_of(dir, &mut answered, &mut broken);
             println!("quint-forms: not yet: cron_next's answer through the step, which waits on S-WORK-10's cron function");
             for operator in OPERATORS.iter().chain(FORMS.iter()).filter(|operator| !answered.contains(*operator)) {
                 broken.push(format!("the closed operator {operator} has no answer worked out by hand that holds"));
