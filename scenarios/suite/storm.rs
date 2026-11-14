@@ -1070,6 +1070,33 @@ impl Judge {
     /// (`invariant::said_of`). A run that fails before its end look reports nothing, as it passes nothing. And for each
     /// invariant that covers a SPEC ID, how many events it judged in all, in the one form `temper-v2 dst` keeps
     /// (`judged: <invariant> <count>`), so that a pass on which it judged none counts for none of its covers.
+    /// What each invariant has judged so far, by its kinds (`Invariant::judged`), in the order of `invariants`.
+    fn judged_now(&self) -> Vec<Vec<(&'static str, u64)>> {
+        self.invariants.iter().map(|invariant| invariant.judged()).collect()
+    }
+
+    /// What each invariant that names what it judges has judged since `before` (`judged_now`), as `<invariant> judged
+    /// <count> <kind>, ...`, every kind of its own named, those it judged none of since as 0.
+    fn judged_since(&self, before: &[Vec<(&'static str, u64)>]) -> Vec<String> {
+        let mut said = vec![];
+        for (at, invariant) in self.invariants.iter().enumerate() {
+            let now = invariant.judged();
+            if now.is_empty() {
+                continue;
+            }
+            let was = before.get(at).map_or(&[][..], Vec::as_slice);
+            let each: Vec<String> = now
+                .iter()
+                .map(|(kind, count)| {
+                    let then = was.iter().find(|(one, _)| one == kind).map_or(0, |(_, then)| *then);
+                    format!("{} {kind}", count.saturating_sub(then))
+                })
+                .collect();
+            said.push(format!("{} judged {}", invariant.name(), each.join(", ")));
+        }
+        said
+    }
+
     fn report(&self, seed: u64) {
         for said in self
             .invariants
@@ -2452,6 +2479,8 @@ impl Run {
     pub fn storm(&mut self) -> Result<(), Failure> {
         self.set_up_before_the_faults()?;
         self.sim.begin_faults().map_err(|why| self.failed(why))?;
+        // What each invariant had judged as the faults began, so the storm can say what each judged under them.
+        let as_the_faults_began = self.judge.judged_now();
         self.across.begin();
         if self.shape.asks_again_in_the_quiet {
             self.reach = Some(Reach::default());
@@ -2473,6 +2502,11 @@ impl Run {
         // `temper-v2 dst` reads past as a note, and which the trace holds nothing of (the reach floors read it).
         if let Some(reach) = self.reach.take() {
             eprintln!("note: seed {} reach: {}", self.swarm.seed, reach.summary());
+        }
+        // What each invariant judged from the faults' beginning to here, the storm's end, not the setup's work before
+        // them nor the quiet phase's after: one line each on stderr, read past as a note (the reach floors read it).
+        for said in self.judge.judged_since(&as_the_faults_began) {
+            eprintln!("note: seed {} judged under faults: {said}", self.swarm.seed);
         }
         Ok(())
     }

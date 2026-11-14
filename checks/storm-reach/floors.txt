@@ -20,6 +20,11 @@
 # - noted:<invariant>, noted:<invariant>:<kind>  the end look's note `note: seed <n> judged: <invariant> judged ...`
 #   (scenarios/suite/invariant.rs `said_of`) names some kind above 0, or names that kind above 0. For the invariants
 #   that name no SPEC ID, which say no judged: line.
+# - faulted:<invariant>, faulted:<invariant>:<kind>  the storm's note `note: seed <n> judged under faults: <invariant>
+#   judged <count> <kind>, ...` (scenarios/suite/storm.rs `Run::storm`, `Judge::judged_since`) names some kind above 0,
+#   or names that kind above 0: what the invariant judged from the faults' beginning to the storm's end, so the setup's
+#   work before the faults and the quiet phase's after them reach none of it. Said once the storm's steps drain, by every
+#   storm that sets up before its faults, for each invariant that names what it judges.
 # - reach:<count>  the storm's reach line (`note: seed <n> reach: ...`, storm.rs `Reach::summary`, said by a storm that
 #   asks again in its quiet phase once its steps drain) says the count above 0. Its counts, by their words: storm writes;
 #   reached their record; committed under faults; key again: the same request; key again: the same request on a
