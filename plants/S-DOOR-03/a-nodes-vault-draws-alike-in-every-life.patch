@@ -1,7 +1,7 @@
-check: a_life_begun_where_its_last_life_began
+check: commits_and_logs_hold_through_a_storm
 invariant: a_nonce_seals_under_a_key_once
 by: plant-boot-draws
-why: S-DOOR-03, DST-FINDINGS 233 brought back: a node's vault draws its keys and nonces from the root key's seed, the node and a count, and leaves out the life its shell drew as it booted, so every life of a node draws one sequence. A node that seals one of an app's vault keys in a life and another in its next life seals two values under the app's one data key with one nonce, which a_nonce_seals_under_a_key_once says is broken.
+why: S-DOOR-03, DST-FINDINGS 233 brought back: a node's vault draws its keys and nonces from the root key's seed, the node and a count, and leaves out the life its shell drew as it booted, so every life of a node draws one sequence. A node that seals one of an app's vault keys in a life and another in its next life seals two values under the app's one data key with one nonce, which a_nonce_seals_under_a_key_once says is broken. Caught by the commits storm on 18 of the 61 seeds that pass without it at 26069ecda (run/logs/storms/waits-final-26069ecda-64.log in the records), where a_life_begun_where_its_last_life_began, which keeps its own judge, passes clean on few seeds.
 
 diff --git a/crates/temper-host/src/lib.rs b/crates/temper-host/src/lib.rs
 index 75ee3af85..ec4fe2800 100644

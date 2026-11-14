@@ -78,18 +78,64 @@ audit, and missed on the other 28; plants/S-COMMIT-03/a-key-reused-with-other-pa
 plants/S-DOOR-03/a-nodes-vault-draws-alike-in-every-life.patch is caught on 18 by `a_nonce_seals_under_a_key_once` (5,
 8, 9, 18, 24, 25, 33, 35, 37, 41, 45, 49, 51, 53, 55, 58, 59 and 60). plants/S-COMMIT-02/a-failed-listing-reads-as-no-
 files.patch, filed against the storm of every invariant, is missed on all 61 (why, not traced: its case is a read of a
-record that exists answered absent, and the counter's policy refuses every read this storm asks; the waits landing after
-this one asks reads its policy answers).
+record that exists answered absent, and the counter's policy refuses every read this storm asks; the waits landing,
+below, asks reads its policy answers, and misses it too).
 
 The same writer's plant that compares a repeat without its action was missed on all 19 clean seeds at 3e0a4eda3
 (run/logs/storms/plant7a-2-3e0a4eda3.log): the storm never asks that plant's case, another action with the same input
 under one key, since the key-again step sends input its own action takes and no two of the counter's actions take one
 input (with the input carried over unchanged, the kernel refused it as bad input before the key's dedup: DST-FINDINGS
-232). S-COMMIT-03's own defect needs an app with two such actions in this storm, which is the next landing's.
+232). S-COMMIT-03's own defect needs an app with two such actions in this storm, which the waits landing, below, gives
+it.
 
 scenario=commits_and_logs_hold_through_a_storm seed=30 commit=91537d884 assertion=transition 19093: a_log_has_no_gap () broke at the run's end: cluster-platform on node 1: its log never read again before the run's end, so what it holds was never judged: cluster-platform on node 1: its log read back what that node never wrote: this database read back what this process never wrote to it: the committed files under [99, 111, 109, 109, 105, 116, 47] hold 3 rows, and 3 were committed there, or a row this process never wrote (1 log(s) unread in all)
 scenario=commits_and_logs_hold_through_a_storm seed=48 commit=91537d884 assertion=transition 91503: a_log_has_no_gap () broke at the run's end: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Counter-n1 on node 1: its log never read again before the run's end, so what it holds was never judged: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Counter-n1 on node 1: its log read back what that node never wrote: this database read back what this process never wrote to it: the committed files under [99, 111, 109, 109, 105, 116, 47] hold 0 rows, and 1 were committed there, or a row this process never wrote (1 log(s) unread in all)
 scenario=commits_and_logs_hold_through_a_storm seed=50 commit=91537d884 assertion=transition 47537: a_log_has_no_gap () broke at the run's end: cluster-platform on node 4: its log never read again before the run's end, so what it holds was never judged: cluster-platform on node 4: its log read back what that node never wrote: this database read back what this process never wrote to it: the committed files under [99, 111, 109, 109, 105, 116, 47] hold 3 rows, and 3 were committed there, or a row this process never wrote (1 log(s) unread in all)
+
+## The waits beside the counter (S-COMMIT-03's own defect; work/commits-two-actions)
+
+The commits storm's tenant installs the waits beside its counter (work/commits-two-actions), whose moves all take no
+input, and the key-again step asks a wait's committed move again under its key as a sibling action with the same, empty,
+input (a settle for a poke, a poke for a settle or an open, a close for a reopen and a reopen for a close), so
+S-COMMIT-03's key compared with its action is what tells it from a repeat. Its make is at 1,500 (storm.rs
+`COMMITS_KINDS`): with the waits in, more of a make's asks were answered 503 before they reached the kernel, nearly all
+on the API's ask of the tenant's platform log left unanswered under the faults past decision 200's window
+(run/logs/storms/trace3-*.log in the records; why that ask goes unanswered more often is not traced, and the question is
+on run/board.md, Sat 14 Nov, 11:50 am).
+
+Seeds 0-63 at 26069ecda (main 32cc28d58 merged, finding 6's fix in), opt-level 1, 300 s each
+(run/logs/storms/waits-final-26069ecda-64.log): all 64 ended within the bound, the longest in 99 s. 61 passed. 28, 34
+and 59 failed `a_log_has_no_gap` at the run's end in the latent class above ("its log read back what that node never
+wrote", held for Sesh by the 11:33 AM row). Its reach floors all hold, 16 of 16
+(run/logs/storms/reach-commits-storm-26069ecda-64.txt): `a_read_holds_its_log_at_its_position` judged reads on 9 of 64
+seeds (16 in all); makes told committed under the faults on 39 (166 in all), CrashBetweenWrites on 43, a write committed
+under faults on 47, key-again's other input on a committed key on 39 and another action on 44, key reuses judged on 44.
+CrashInCommit landed on 3 seeds (41, 53 and 60), its floor the installs storm's.
+
+Its plants on those 61 clean seeds (the same log): plants/S-COMMIT-03/a-key-compared-without-its-action.patch
+(plantwriter-2's, S-COMMIT-03's own defect) is caught on 14 (0, 3, 6, 16, 18, 21, 23, 24, 26, 35, 38, 39, 40 and 62) by
+`a_repeat_gets_its_first_receipt`, under one Wait key a receipt for one write and a receipt for its sibling action at
+the same position; plants/S-COMMIT-02/a-key-conflict-that-commits-anyway.patch on 27, all by
+`a_repeat_gets_its_first_receipt`; plants/S-COMMIT-03/a-key-reused-with-other-params-is-a-new-write.patch on 43, 25 by
+`a_repeat_gets_its_first_receipt` and 18 by the audit; plants/S-DOOR-03/a-nodes-vault-draws-alike-in-every-life.patch on
+18 by `a_nonce_seals_under_a_key_once`. plants/S-COMMIT-02/a-failed-listing-reads-as-no-files.patch is missed on all 61
+here too (its case is the door's listing of an actor's files failing, and in this storm it never fails: a scratch count
+at 26069ecda, never to land, saw 0 failed listings at the door over the 64 seeds against 1,817 that found no files,
+run/logs/storms/listing-trace-waits.log; which fault would fail it, if any the harness draws, is not traced). A plant no
+storm reaches is a judge that cannot fail there: this one waits for a storm shape that fails the door's listing.
+
+The audit's second proof of a key conflict (audit.rs `another_writes`): a refusal that reflects the commit's position or
+a later one, its reflected position held first to the rebuilt log (S-LOG-02), with another write's receipt at that
+position heard at any time. Seed 33 needs it: the move's own write, asked again in the quiet phase, was refused as the
+key's conflict before the key-again step's write, which held the key, was heard to commit; red at ee3f26ed4 and green at
+282d6454c on one trace (run/logs/storms/two-actions-282d6454c-64.log). A scratch plant that tells a key's conflict as
+decided on the log one commit before its last is caught on seed 33 and passes the other 61 clean seeds there; it is not
+filed, since no SPEC ID names a reply's reflected position as its decision's (docs/DST-CLAIMS.md; the question is on
+run/board.md, Sat 14 Nov, 11:25 am).
+
+scenario=commits_and_logs_hold_through_a_storm seed=28 commit=26069ecda assertion=transition 124963: a_log_has_no_gap () broke at the run's end: teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-control on node 1: its log never read again before the run's end, so what it holds was never judged: teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-control on node 1: its log read back what that node never wrote: this database read back what this process never wrote to it: the committed files under [99, 111, 109, 109, 105, 116, 47] read 4 rows, and 6 were written there (1 log(s) unread in all)
+scenario=commits_and_logs_hold_through_a_storm seed=34 commit=26069ecda assertion=transition 38762: a_log_has_no_gap () broke at the run's end: cluster-platform on node 2: its log never read again before the run's end, so what it holds was never judged: cluster-platform on node 2: its log read back what that node never wrote: this database read back what this process never wrote to it: the committed files under [99, 111, 109, 109, 105, 116, 47] read its row 2 under key [99, 111, 109, 109, 105, 116, 47, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 50] with a value this process never wrote there (1 log(s) unread in all)
+scenario=commits_and_logs_hold_through_a_storm seed=59 commit=26069ecda assertion=transition 14552: a_log_has_no_gap () broke at the run's end: cluster-platform on node 1: its log never read again before the run's end, so what it holds was never judged: cluster-platform on node 1: its log read back what that node never wrote: this database read back what this process never wrote to it: the committed files under [99, 111, 109, 109, 105, 116, 47] read 1 rows, and 3 were written there (1 log(s) unread in all)
 
 ## Nothing installed under the seed's faults
 

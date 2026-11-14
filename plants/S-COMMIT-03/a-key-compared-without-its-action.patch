@@ -1,0 +1,20 @@
+check: commits_and_logs_hold_through_a_storm
+invariant: a_repeat_gets_its_first_receipt
+by: plantwriter-2
+why: S-COMMIT-03, the entry's defect (L2-059): a repeat is compared without its action, so a write under a committed key that asks another action, with the same params from the same caller, is answered with the first write's receipt instead of a typed conflict.
+
+diff --git a/crates/temper-kernel/src/dedup.rs b/crates/temper-kernel/src/dedup.rs
+index a511c058a..6d3fc15b5 100644
+--- a/crates/temper-kernel/src/dedup.rs
++++ b/crates/temper-kernel/src/dedup.rs
+@@ -218,8 +218,9 @@ pub(crate) fn move_digest(request: &MoveRequest) -> Result<Vec<u8>, MachineError
+ 
+ /// What a repeat is compared by: the action, the digest of the params and the principal.
+ pub(crate) fn fingerprint(action: &Name, params: &[u8], principal: &Principal) -> Result<Vec<u8>, MachineError> {
++    // A repeat is compared by its params and its principal.
++    let _action = action;
+     let mut fed = Vec::new();
+-    write(action, &mut fed)?;
+     put_bytes(params, &mut fed)?;
+     write(principal, &mut fed)?;
+     Ok(sha256(&fed).0.to_vec())
