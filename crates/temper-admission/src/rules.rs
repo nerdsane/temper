@@ -285,7 +285,13 @@ pub fn judge_rules_under(
             // A run that ends on a send its receiver refuses shows the send's claim false, so the fix is the send's.
             fix: match &searched.ending {
                 Ending::SendRefused(run) => Some(send_fix(&run.moves)),
-                _ => issued.suggested_fix(),
+                Ending::Broken(_)
+                | Ending::NeverAnswered(_)
+                | Ending::Exhausted
+                | Ending::HitDepthBound
+                | Ending::RanOutOfBudget(_)
+                | Ending::AssignmentsPastBudget { .. }
+                | Ending::CheckerDefect(_) => issued.suggested_fix(),
             },
             follows: match &rule.form {
                 RuleForm::RecordLiveness { record, .. } => Some(record.as_str().to_string()),

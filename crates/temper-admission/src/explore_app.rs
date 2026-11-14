@@ -1290,11 +1290,11 @@ fn kind_of_key(
                 small_set: picked.collect(),
             }
         }
-        // A child's id is made of its parent's: such an input takes the parent's slots, and the search names children
-        // under them (`children_named`).
-        Type::Id(record) => match type_index(app, child_type(app, ty).map_or(record, |(_, parent)| parent)) {
+        Type::Id(record) => match type_index(app, record) {
+            // A child's id is made of its parent's: such an input takes the parent's slots, and the search names
+            // children under them (`children_named`).
             Some(record_type) => InputKind::Id {
-                record_type,
+                record_type: child_type(app, ty).and_then(|(_, parent)| type_index(app, parent)).unwrap_or(record_type),
                 first_move: names_a_first_move(app, action, key),
             },
             None => InputKind::Wide { small_set: Vec::new() },
@@ -1312,27 +1312,9 @@ fn kind_of_key(
 
 /// The type an id input names, where it is a child's, with its parent's: a child's id is made of its parent's, so no
 /// slot names one (S-IR-05).
-fn child_type<'a>(app: &'a App, ty: &'a Type) -> Option<(&'a Name, &'a Name)> {
-    match ty {
-        Type::Id(record) => {
-            let declared = app.records.iter().find(|one| one.name == *record)?;
-            declared.parent.as_ref().map(|parent| (record, parent))
-        }
-        Type::Bool
-        | Type::Int
-        | Type::Text
-        | Type::Time
-        | Type::Milliseconds
-        | Type::Blob
-        | Type::Record(_)
-        | Type::List(_)
-        | Type::Set(_)
-        | Type::Map(..)
-        | Type::Sum(_)
-        | Type::ForeignId(_)
-        | Type::User
-        | Type::Principal => None,
-    }
+fn child_type<'a>(app: &'a App, ty: &Type) -> Option<(&'a Name, &'a Name)> {
+    let child = app.records.iter().find(|one| *ty == Type::Id(one.name.clone()))?;
+    child.parent.as_ref().map(|parent| (&child.name, parent))
 }
 
 fn caller_keys(input: &InputSchema) -> impl Iterator<Item = (&Name, &Type)> {
