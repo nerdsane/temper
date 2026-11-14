@@ -40,6 +40,6 @@ for patch in guard-canaries/fault-free/*.patch; do
   git worktree remove -f "$tree"; rm -f "$tree.out"
 done
 [ "$missed" = 0 ] || exit 1
-# What the guard's walk can't see, the fronts refuse at run time (decision 207): the runtime hold's canary, storm seed 0
-# with it and without it (checks/dst-guards/runtime-canary.sh).
+# What the guard's walk can't see, the run refuses (decision 207): the runtime hold's canaries, each on storm seed 0
+# with its own message, and the clean seed 0 passing (checks/dst-guards/runtime-canary.sh).
 bash checks/dst-guards/runtime-canary.sh

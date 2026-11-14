@@ -140,8 +140,10 @@ HELD_BODIES = {"start_with_faults_held", "begin_faults", "faults_held", "with_he
 # The storm's setup, which the begin of its faults must follow at once.
 HELD_SETUP = "set_up_before_the_faults"
 # What the storm runs before its faults begin (decision 207) is held at run time: while the run's faults are held, the
-# fronts fail the run on any caller not marked as the install path's (front.rs `Front::drive`, `storm::OfTheInstallPath`,
-# whose making the guard holds to `install`, below). This walk is a quick first line before that, and no more: from the
+# fronts fail the run on any caller not marked as the install path's (front.rs `Front::drive`), and a node takes no ask
+# but under that mark (`Sim::refuse_while_held`, first in `Sim::call` and `Sim::send`); the mark is the simulator's
+# `HeldPass`, whose making the guard holds to the storm's `install` (HELD_ENDS, `held_pass_rules`). This walk is a quick
+# first line before that, and no more: from the
 # storm's start, which takes the first pass over the install path (`starting`, `found`), its setup, and what `storm`
 # names before `begin_faults`, it follows the names of storm.rs's functions and item-level const and static items, to a
 # fixed point, and each function it reaches must be one of BEFORE_ALLOWED (a name stands for every storm.rs function of

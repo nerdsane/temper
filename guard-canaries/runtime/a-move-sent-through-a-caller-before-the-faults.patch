@@ -1,15 +1,13 @@
-# A canary the guard's walk can't see, which only the fronts' refusal at run time catches (decision 207): the
-# storm's setup sends a move of its own through `a_caller`, the sender the install path's requests and the mix's
-# moves share, with the seed's faults held. The guard passes it (its walk allows `a_caller`); the storm with it
-# fails at its setup, "a storm request was sent before the faults began" (Front::drive). It is no plant, since a
-# plant may not edit the suite, which judges the code: checks/60-no-phase-without-faults runs it on storm seed 0, with
-# the clean seed 0 beside it (checks/dst-guards/runtime-canary.sh).
-
+# A runtime canary, which the guard's walk can't see (it allows `a_caller`): the storm's setup sends a move of its own
+# through `a_caller`, the sender the install path's requests and the mix's moves share, with the seed's faults held.
+# The fronts refuse it (Front::drive). checks/60-no-phase-without-faults runs it on storm seed 0, with the clean seed 0
+# beside it (checks/dst-guards/runtime-canary.sh); it is no plant, since a plant may not edit the suite.
+# expect: a storm request was sent before the faults began: POST /apps/x/records/Counter/r0/bump
 diff --git a/scenarios/suite/storm.rs b/scenarios/suite/storm.rs
-index bf1663cbc..e7467dc05 100644
+index 85f79700a..1fae03d64 100644
 --- a/scenarios/suite/storm.rs
 +++ b/scenarios/suite/storm.rs
-@@ -1982,6 +1982,13 @@ impl Run {
+@@ -1984,6 +1984,13 @@ impl Run {
      /// request and its key. After an ask that did not go through, one of the scheduler's own steps passes before the
      /// next, so the nodes' own work goes on.
      fn set_up_before_the_faults(&mut self) -> Result<(), Failure> {
@@ -17,7 +15,7 @@ index bf1663cbc..e7467dc05 100644
 +            To::Any,
 +            Some("Counter-r0"),
 +            (("POST", "/apps/x/records/Counter/r0/bump"), "k", None, "{}"),
-+            &[],
++            (&[], None),
 +        );
 +        self.until_over(caller)?;
          let mut most = usize::from(self.install_requests > 0);

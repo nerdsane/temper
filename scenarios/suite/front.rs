@@ -14,10 +14,11 @@
 //! another request's end: two callers' moves of one record can be at their actor at once, from two nodes.
 //!
 //! While the run's faults are held (decision 207), the fronts send no try of a caller not marked as the install path's
-//! (`temper_sim::HeldPass`, which only the storm's `install` makes): `Front::drive` fails the run, naming the request, so no
-//! request of the storm's own runs under no fault, whatever way the code began it. Its canary, the dodge of the guard's
-//! walk the reach review found (guard-canaries/runtime/a-move-sent-through-a-caller-before-the-faults.patch): the
-//! storm's setup sends a move through `a_caller`, which the walk allows, and the run fails at its setup.
+//! (`temper_sim::HeldPass`, which only the storm's `install` makes, handed with its request): `Front::drive` fails the
+//! run, naming the request, and each ask of a marked caller enters its node under the mark (`Sim::with_held_pass`), as
+//! `Sim::call` and `Sim::send` take no other while the faults are held. Its canaries, run by
+//! checks/60-no-phase-without-faults on storm seed 0, are in guard-canaries/runtime/: a move sent through `a_caller`,
+//! which the guard's walk allows, and an ask straight through `Sim::call`, past the fronts.
 use core::future::Future;
 use core::pin::Pin;
 use core::task::{Context, Poll, Waker};
