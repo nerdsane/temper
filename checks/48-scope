@@ -364,11 +364,11 @@ const HOST_NAME_UNDER: &str = concat!(
 const HOST_FILE_CTX_NAMED: usize = 2;
 /// The one move's transaction: what it holds, where it is made, and what stands before the actor's state.
 const TXN: &str = "HandlerTxn";
-const TXN_FIELDS: &str = "< > { ctx : & mut Ctx , scope : Result < RunningScope , InputError > , now_ms : u64 , }";
+const TXN_FIELDS: &str = "< > { ctx : & mut Ctx , scope : Result < RunningScope , InputError > , now : Now , }";
 const TXN_HEADER: &str = "< > HandlerTxn < >";
 const TXN_FNS: [(&str, &str); 1] = [(
     "new",
-    "let now_ms = Now :: sample ( ) . wall_ms ; let scope = running_scope ( ctx ) ; Self { ctx , scope , now_ms }",
+    "let now = Now :: sample ( ) ; let scope = running_scope ( ctx ) ; Self { ctx , scope , now }",
 )];
 const SEAM_HEADER: &str = "Txn for HandlerTxn < >";
 /// How the seam sends: under the handle, by name, and a send that was not written fails the move (decision 164 (v)).
