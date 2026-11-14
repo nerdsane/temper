@@ -445,11 +445,7 @@ impl<'a> Observed<'a> {
     #[must_use]
     pub const fn of(
         world: &'a World<'a>,
-        (heard, asking, (runs, control_commits)): (
-            &'a HeardLog,
-            &'a [Heard],
-            (&'a [RunStarted], &'a [ControlCommit]),
-        ),
+        (heard, asking, (runs, control_commits)): (&'a HeardLog, &'a [Heard], (&'a [RunStarted], &'a [ControlCommit])),
         actors: &'a [String],
         (apps, served): (&'a Loaded, &'a ServedAt),
     ) -> Self {
