@@ -38,11 +38,14 @@ use super::invariant::{Broken, Invariant, Observed, Sees, SpecId};
 /// The key the root key seals every data key under, as this file names it.
 const ROOT: &str = "the cluster's root key";
 
+/// By a key and a nonce: the target the first sealing the store was sent under them went to, and its bytes.
+type FirstSealings = BTreeMap<(String, NonceBytes), (String, Vec<u8>)>;
+
 /// Each nonce the store has been sent under one key, and what the first sealing that held it was.
 #[derive(Debug, Default)]
 pub struct ANonceSealsUnderAKeyOnce {
     /// By the key and the nonce: the target the first sealing that held them went to, and its bytes.
-    sealed: RefCell<BTreeMap<(String, NonceBytes), (String, Vec<u8>)>>,
+    sealed: RefCell<FirstSealings>,
     /// How many of what the outside world heard the looks have read: what it heard only grows, so a look reads the
     /// requests past these.
     held: Cell<usize>,
