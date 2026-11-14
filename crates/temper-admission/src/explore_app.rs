@@ -398,7 +398,8 @@ impl Row {
 }
 
 /// Whether this holds an id a renaming would send elsewhere. A value too deep to read is treated as if it did, so that
-/// it takes the way that looks at it.
+/// it takes the way that looks at it. `Value::Id` is the one case that holds a record's id, as `Value`'s definition
+/// says, so a new case that holds one must be named here.
 fn names_a_record(value: &Value, depth: DepthLeft) -> bool {
     let Ok(below) = depth.deeper() else {
         return true;
@@ -2238,7 +2239,8 @@ fn children_named(
     all.map(|all| all.into_iter().map(Arc::new).collect())
 }
 
-/// Each id of this record type a value holds, as deep as it goes.
+/// Each id of this record type a value holds, as deep as it goes. `Value::Id` is the one case that holds a record's
+/// id, as `Value`'s definition says, so a new case that holds one must be named here.
 fn ids_held(value: &Value, record: &Name, depth: DepthLeft, ids: &mut BTreeSet<OpaqueId>) {
     let Ok(below) = depth.deeper() else { return };
     if let Value::Id { record: of, id } = value
