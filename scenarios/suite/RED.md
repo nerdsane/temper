@@ -213,42 +213,66 @@ failed the run where that happened; on the same 15 seeds, with main 942707b50 me
 (run/logs/call-id-pairing/row16-order-redgreen-8fb3d1f7d.log in the records), so no run here shows it. From 8fb3d1f7d an
 end goes in by the moment it was heard, and the 15 seeds give the same trace there as at 80e144136.
 
-## The effects judge reads a log's tail row as a commit (inv_outside's, triage-storm54)
+## The effects judge read a log's tail row as a commit (inv_outside's, triage-storm54; fixed at 1f927ceee)
 
-From the tenant-window landing (036447c3e: decision 200's 10 s window, finding 202's step 2) on, the storm's seed 54
-ends at transition 32351 on effects_run_after_the_commit (S-WORK-07): "...-Tell-t87 in the bucket: row 33 does not
-decode: ... a commit row's schema version". The red is the judge's, not production's.
+From the tenant-window landing (036447c3e: decision 200's 10 s window, finding 202's step 2) to 14d8963e0, the
+storm's seed 54 ended at transition 32351 on effects_run_after_the_commit (S-WORK-07): "...-Tell-t87 in the bucket:
+row 33 does not decode: ... a commit row's schema version". The red was the judge's, not production's. It is fixed at
+1f927ceee, where the effects judges read the bucket's commit rows only.
 
 - The writer. Row 33 is that actor's `tail-from` row. The kernel's one commit path (`append_commit` in
   crates/temper-kernel/src/commit.rs) stores it by `read_models::store_rows_of`, in the commit's own transaction, at
   every 32nd position (LOG_TAIL_COMMITS, S-CLUSTER-06), beside the commits under `commit/`. It holds a position's 8
   bytes and no schema version, as read_models.rs writes it.
-- The reader. inv_outside's `decode` reads each row it is handed as a CommitRecord. A node's rows reach it held to
-  LOG_PREFIX already (`Observed::log_rows`). Its five reads of the bucket hand it every row the bucket rebuilds to:
-  four in effects_run_after_the_commit (`open_holders`, a holder's look, `rebuilt` and the run's end) and one in
-  effects_that_may_repeat_say_so's end. Those rows (`Observed::bucket_rows`, and `Snapshot::rebuilt` at the end) are
-  temperd's `replay::restorable_rows`: every row of the actor's `_temperd_kv`, in key order. So once a log holds
-  position 32, its rows are `commit/00000000000000000000` to `commit/00000000000000000032`, and then `tail-from` at
-  row 33. The audit's `log_of`, inv_grants' `confirmed` and inv_reads' end look read the same rows and keep only
-  LOG_PREFIX's.
+- The reader. Before 1f927ceee, inv_outside's `decode` read each row it was handed as a CommitRecord. A node's rows
+  reach it held to LOG_PREFIX already (`Observed::log_rows`). Its five reads of the bucket handed it every row the
+  bucket rebuilds to: four in effects_run_after_the_commit (`open_holders`, a holder's look, `rebuilt` and the run's
+  end) and one in effects_that_may_repeat_say_so's end. Those rows (`Observed::bucket_rows`, and `Snapshot::rebuilt`
+  at the end) are temperd's `replay::restorable_rows`: every row of the actor's `_temperd_kv`, in key order. So once
+  a log holds position 32, its rows are `commit/00000000000000000000` to `commit/00000000000000000032`, and then
+  `tail-from` at row 33. The audit's `log_of`, inv_grants' `confirmed` and inv_reads' end look read the same rows and
+  keep only LOG_PREFIX's.
 - The row as read. On a scratch build of 9dd4631e2 whose error names the row (never pushed), seed 54 fails at the
   same transition with the same trace: key "tail-from", value 8 bytes [00, 00, 00, 00, 00, 00, 00, 20] (position 32),
   34 rows, the last three keys "commit/00000000000000000031", "commit/00000000000000000032" and "tail-from".
-- Without it. On a second scratch build of 9dd4631e2, whose `decode` keeps only LOG_PREFIX rows (never pushed), seed
-  54 passes, trace c59387b1e66e0c60; effects_run_after_the_commit judged 11 effects and 6 outcomes, over 86 bucket
-  rebuilds. That change is to inv_outside.rs, so it needs a red line here and its own review. It is not made here.
+- The fix. 1f927ceee sends the five bucket reads through `bucket_log`, which keeps the rows under LOG_PREFIX and
+  decodes those, as `Observed::log_rows` reads a node's log and as the audit, inv_grants and inv_reads read these same
+  bucket rows. These judges judge commits, and `tail-from` is no commit. A row under LOG_PREFIX that does not decode
+  still breaks them.
 
 The landing did not bring the bug in: `decode` read the bucket's rows the same way at 517d092e6. It moved seed 54's
-run onto a bucket read of Tell-t87's log past position 32. The judge breaks on any bucket read of an actor asking
-effects whose log has reached position 32, so it passes a seed only where no such read comes. Seed 54 is the only
-one known.
-Seed 54 alone (`env -i`, an empty directory, opt-level 0), on main's commits, in one run on ws-7 through run/ws-run
+run onto a bucket read of Tell-t87's log past position 32. The old judge broke on any bucket read of an actor asking
+effects whose log had reached position 32, so it passed a seed only where no such read came. Seed 54 alone (`env -i`,
+an empty directory, opt-level 0), on main's commits, in one run on ws-7 through run/ws-run
 (run/logs/triage-storm54/r1-9dd4631e2-run.log in the records):
 - passes at 517d092e6 (trace df3959eda2200135); at e24179bf4 (the door listing), d9e3fab7a and 96ad8e0bf
   (5e9e173febf06f9f); at 8f0cbdd87, after inv_outside's starts and finding 211's fix (713c4414ada1f6cc); and at
   2f229acfe and ae2a7d481 (ffa8e6c24b919a8a);
 - fails as above at 036447c3e (1f0338a419404340), and at 9dd4631e2 with the same trace.
-At main 14d8963e0, `temper-v2 dst` on ws-8 printed this line, trace 8a609823c6ff1125
+At main 14d8963e0, `temper-v2 dst` on ws-8 printed the line below, trace 8a609823c6ff1125
 (run/logs/triage-storm54/dst54-14d8963e0-run.log in the records).
+
+Red, then green, the storm's binary run alone as above at opt-level 1, by run/ws-run on ws-7, one log each (in the
+records, run/logs/triage-storm54/):
+- Seed 54 (rg2-1f927ceee-run.log). At 14d8963e0 it fails as above, trace 8a609823c6ff1125, the trace `temper-v2 dst`
+  gave there at opt-level 2. With inv_outside.rs as 1f927ceee holds it, on 14d8963e0, it passes, trace
+  6664114a840014c7: effects_run_after_the_commit judged 11 effects, 12 attempts and 6 outcomes over 86 bucket
+  rebuilds, and effects_that_may_repeat_say_so 11 effects' labels and 14 attempts and queries. That is the fix's own
+  file: inv_outside.rs is the same at 14d8963e0 and at 2ab2ae1e6, 1f927ceee's parent. At 2ab2ae1e6 seed 54 no longer
+  makes that read, and it passes there and at 1f927ceee with one trace, c7af8dc67cfa321b. Its run moved between
+  14d8963e0 and 2ab2ae1e6, where the storm's pairing of ends by call id (DST-FINDINGS 222) and job 4's seed answers
+  landed; which of them moved it was not bisected.
+- Seeds 0-63 at 2ab2ae1e6 and at 1f927ceee (rg-1f927ceee-run.log: audit A's 15 and 54; rg2-1f927ceee-run.log: the
+  other 48). All 64 give the same trace and the same end at both, and the effects judges' counts are the same at both
+  on each of the 17 that pass: 11 effects judged on seed 54, 25 on 16, 40 on 23, 47 on 35 and 12 on 37, and none on
+  the other 12. 34 seeds install nothing and 13 hold no receipt to the bucket, as above. At 2ab2ae1e6 no seed failed
+  on a row that does not decode, so none read a `tail-from` row there.
+- Seed 16 with plants/S-AUTH-02/the-tenant-header-names-the-tenant.patch, at f78996eb0 (rg3-seed16-plant-run.log).
+  The second plant writer met this class there, at 61de4d1e2: f78996eb0 with three plant files added. With the old
+  judge it fails at transition 59856, "...-Tell-t82 in the bucket: row 33 does not decode: ... a commit row's schema
+  version", trace 12b8f5a66e0e82c3. With the plant and 1f927ceee's inv_outside.rs it passes, trace 7c0e5644133ebc55,
+  with effects_run_after_the_commit judging 25 effects. So on seed 16 it was this class that failed the planted run,
+  not a_caller_acts_in_its_issuers_tenant, which passes there having judged 1149 asks, 1 try naming another tenant.
+  Without the plant, seed 16 passes there under either judge, trace f06814e0f5b50b65.
 
 scenario=a_storm_holds_every_invariant seed=54 commit=14d8963e0820a63bacfe48d1d5bc494596aaf2de assertion=transition 32351: effects_run_after_the_commit (S-WORK-07) broke: teaca29d548843eae4646f3be4859ff31-a7993ddda98ea052ab8754bd52bdf9b74-Tell-t87 in the bucket: row 33 does not decode: MachineError("Malformed { reading: \"a commit row's schema version\" }")
