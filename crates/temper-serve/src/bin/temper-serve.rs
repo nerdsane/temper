@@ -1188,6 +1188,10 @@ mod outside {
             Box::pin(on_a_thread(move || ThisNode::wait_ms(wait.0)))
         }
 
+        fn now_ms(&self) -> u64 {
+            ThisNode::now_ms()
+        }
+
         fn random(&self) -> u64 {
             let mut bytes = 0_u64.to_be_bytes();
             for (to, from) in bytes.iter_mut().zip(self.drawn()) {

@@ -679,6 +679,11 @@ pub enum GoAhead {
         /// The move a refusal goes on to, if the effect declares one.
         refused_path: Option<Name>,
         deadline: Milliseconds,
+        /// For a resend, the last moment it may be sent, on the clock of the holder that journaled its start: where the
+        /// window of what its target keeps keys for and the effects' retry window ends (S-WORK-07, S-DOOR-12). The gate
+        /// may let the go-ahead go long after the start, and an attempt with no time left is not sent. A first attempt
+        /// has none, as the window bounds resends only.
+        send_by: Option<u64>,
     },
     No,
 }
@@ -692,6 +697,7 @@ impl GoAhead {
                 request,
                 refused_path,
                 deadline,
+                send_by,
             } => {
                 out.push(b's');
                 put_text(destination.as_str(), &mut out)?;
@@ -704,6 +710,13 @@ impl GoAhead {
                     None => out.push(0),
                 }
                 put_number(deadline.0, &mut out);
+                match send_by {
+                    Some(at) => {
+                        out.push(1);
+                        put_number(*at, &mut out);
+                    }
+                    None => out.push(0),
+                }
             }
             Self::No => out.push(b'n'),
         }
@@ -718,6 +731,7 @@ impl GoAhead {
                 request: read_value(&mut reader)?,
                 refused_path: if reader.present()? { Some(reader.name()?) } else { None },
                 deadline: Milliseconds(reader.number()?),
+                send_by: if reader.present()? { Some(reader.number()?) } else { None },
             },
             b'n' => Self::No,
             _ => {
@@ -802,6 +816,13 @@ impl WaitingEffect {
     /// An attempt begun at this time is inside what the destination's target keeps keys for and the dedup window.
     pub(crate) fn may_begin_at(&self, at: u64, destination: Option<&Destination>) -> bool {
         at.saturating_sub(self.asked_at) <= resend_window(destination)
+    }
+
+    /// How long after this time an attempt may still begin inside that window: none once it has ended.
+    pub(crate) fn window_left(&self, at: u64, destination: Option<&Destination>) -> u64 {
+        self.asked_at
+            .saturating_add(resend_window(destination))
+            .saturating_sub(at)
     }
 
     /// This attempt ended unknown and its destination's query has yet to end.

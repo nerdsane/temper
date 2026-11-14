@@ -3284,7 +3284,9 @@ impl MoveMachine {
     /// effect has moved on, it is not this holder's to send, or its time has not come. A resend past what its target
     /// keeps keys for and the effects' retry window begins nothing, and ends unknown; that window never stops a first
     /// attempt, however long it waited behind its record's other effects, as it bounds resends only (S-DOOR-12,
-    /// S-WORK-07).
+    /// S-WORK-07). A resend's go-ahead says when that window ends on this holder's clock, the one its node reads
+    /// when the gate lets the go-ahead go, which may be long after this start: what it has left of the window at this
+    /// commit's time, from what that clock reads now.
     fn begin_attempt(
         &mut self,
         position: u64,
@@ -3296,7 +3298,8 @@ impl MoveMachine {
         let Some(effect) = log.effects.in_flight(key).cloned() else {
             return Ok(GoAhead::No);
         };
-        let (app, now) = (self.table.app(), log.commit_time(txn.now()));
+        let clock_ms = txn.now();
+        let (app, now) = (self.table.app(), log.commit_time(clock_ms));
         let now_ms = seam_ms(&now).unwrap_or(0);
         let declared = destination_named(app, &effect.asked.destination);
         let waits = effect.retry_at.is_some_and(|at| now_ms < at);
@@ -3319,6 +3322,7 @@ impl MoveMachine {
             request: effect.request.clone(),
             refused_path: effect.paths.refused.clone(),
             deadline: deadline_of(declared),
+            send_by: (attempt > 1).then(|| clock_ms.saturating_add(effect.window_left(now_ms, declared))),
         };
         let started = EffectEntry::Started {
             key: effect.asked.key.clone(),
