@@ -470,8 +470,8 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
     async fn activate(given: &Given, ctx: &mut Ctx) -> Result<Self, String> {
         let mut machine = M::machine();
         let mut txn = HandlerTxn::new(ctx);
-        let given = &AtItsTime(given, txn.now.mono_ms);
         machine.runs_in(txn.scope.clone()).map_err(|e| e.0)?;
+        let given = &AtItsTime(given, txn.now.mono_ms);
         told_what_it_serves(&mut machine, given, &txn.scope);
         // The node wakes this once what it waits for is there. Past the runtime's limit on a hook, it gives up.
         UntilItCanServe {
