@@ -90,6 +90,8 @@ pub enum Problem {
     FollowOnLeavesKeyOut(Name),
     ServerFieldFromCaller(Name),
     FieldLeftUnset(Name),
+    /// A spawn of a type with no parent, or under an id that is not `child_id(v.id, part)` of the record whose child type
+    /// it is (S-COMMIT-04).
     SpawnsNonChild(Name),
     OutlineOutsideLiveness,
     NoDeadline,
@@ -1105,8 +1107,8 @@ fn check_effects(app: &App, action: &Action, record: &Record, site: &Site<'_>) -
                 id,
                 fields,
             } => {
-                check_spawn(app, action, spawned, id, fields)?;
                 site.check(id)?;
+                check_spawn(app, action, spawned, id, fields)?;
                 for value in fields.values() {
                     site.check(value)?;
                 }
