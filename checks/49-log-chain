@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Each actor's log is hash-chained, a receipt and a read name the head at what they reflect, and the owner-only read of a
-# range gives a tool what it verifies from. This runs the real machine and walks what it answers, an
-# honest log and each way root can change one. A live cluster under QA's hands is S-LOG-07's own route, and this is what
-# holds the code it runs on.
+# range gives a tool what it verifies from. This runs the production machine and walks what it answers, an
+# untampered log and each way root can change one. A live cluster under QA's hands is S-LOG-07's own route, and this is
+# what holds the code it runs on.
 # covers = ["S-LOG-07"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).

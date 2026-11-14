@@ -5,8 +5,8 @@
 # number read in a body or don't, what a caller hears of a control actor's refusal, a reply with a corrupt refusal
 # is no reply, what a machine does on an actor with no files, and an app of every form as the solver's questions. A
 # machine and what a node holds print the same on every run.
-# None of this is a real path, so 61-no-unrun-code doesn't count what this runs as run (decision 109): what only this reaches
-# is on that check's list, and in docs/NOT-WIRED.md with the unit that owes its caller.
+# None of this is a path production takes, so 61-no-unrun-code doesn't count what this runs as run (decision 109): what
+# only this reaches is on that check's list, and in docs/NOT-WIRED.md with the unit that owes its caller.
 # Exit 1 means a promise is broken, and exit 2 means this could not run.
 # covers = ["C-14"]
 # route = "structure"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The two proofs meet: if the checker accepts a proof of each question the translation asks of a rule, the rule
 # holds on every run. This runs that proof's own check: it builds the link over the checker's proof and the
-# translation's, on the worked app's three questions, written, proved and judged for real, and it rests on Lean's
+# translation's, on the worked app's three questions, actually written, proved and judged, and it rests on Lean's
 # three standard axioms and no more. No Rust builds these questions yet, as checks/49-core-proofs prints.
 # Exit 1 means the proof failed, and exit 2 means this could not run.
 # covers = ["C-12"]
