@@ -328,7 +328,8 @@ def judge(storm, floors, seeds, directory):
         if k >= least:
             verdict = 'holds'
         elif k + u < least:
-            verdict = f'BELOW its floor: {k}, with all {u} seeds that said no coverage line, is {k + u}'
+            verdict = 'BELOW its floor' + (f': {k + u} even if every seed without a coverage line ({u}) reached it'
+                                           if u else '')
             failed.append(floor)
         else:
             verdict = f'CAN\'T BE TOLD: {least - k} more needed, and {open_seeds} could each reach it or not'
