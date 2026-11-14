@@ -18,19 +18,19 @@
 //!   within the storm by the one client's tries (a handler that failed on a node's disk, its request asked again and
 //!   committed on another node: DST-FINDINGS 201) and in the quiet phase for every keyed write the storm left with no
 //!   answer, which may then commit. A later ask told `Replayed` onto that commit is no such ask: the commit was there
-//!   before it, so the refused or failed answer is held to it. Nor is the commit of another write under the same key
-//!   held against a write refused as that key's conflict (S-COMMIT-03: "the same key with a different action, params
-//!   or principal is a typed conflict"), as a focused storm's key-again step asks them (decision 208), but only where the
-//!   bucket shows that commit is the other write's and not the refused one's: it is the one applied commit under the
-//!   key, it holds the other write's caller and action, as the client sent that write under the key before the refused
-//!   one's end was heard, and its action or caller is not the refused write's, or the client heard the other write told
-//!   a receipt at the commit's position. Two applied commits under one key never pass so (a key commits at most once,
-//!   S-COMMIT-03, and one may be the refused write's own), and neither does a commit the bucket can't tell apart from
-//!   the refused write's own: a conflict whose own write committed is broken as any refused write that committed is.
-//!   plants/S-COMMIT-02/a-key-conflict-that-commits-anyway.patch puts that case in production, and
-//!   `a_repeat_gets_its_first_receipt` meets it first, at the look where the key's second commit shows (commits storm
-//!   seeds 42 and 45 at fb033ce3f; at seed 2 the quiet phase's repeat of the conflict is answered its receipt). Such a
-//!   conflict, held, counts among the refusals.
+//!   before it, so the refused or failed answer is held to it. Nor is the commit of another write under the same key held
+//!   against a write refused as that key's conflict (S-COMMIT-03: "the same key with a different action, params or
+//!   principal is a typed conflict"), where the refused write is one the commits storm's key-again step sent as another
+//!   write under a key the client heard commit (decision 208; `Judge::other_writes`), and only where the bucket and the
+//!   order the client heard show the commit is not the refused write's: it is the one applied commit under the key, it
+//!   holds the action and the caller of another write the client sent under that key on that actor, that write was told a
+//!   receipt at the commit's position, and that receipt was heard before the refused write was sent, so the commit was
+//!   there before it. Two applied commits under one key never pass so (a key commits at most once, S-COMMIT-03), and no
+//!   other refusal does: a repeat of the quiet phase's, or a front's later try, refused as its key's conflict is held to
+//!   the bucket as any refusal is. plants/S-COMMIT-02/a-key-conflict-that-commits-anyway.patch puts a conflict's own
+//!   commit in production, and `a_repeat_gets_its_first_receipt` meets it first, as the key's second commit shows (on 15
+//!   of the commits storm's 19 clean seeds, run/logs/storms/plant7a-1.log in the records). Such a conflict, held, counts
+//!   among the refusals.
 //! - **A read reflects only what is confirmed (S-LOG-02).** A read's or a page's answer that reflects a position
 //!   reflects one the rebuilt log holds. The storm's read step (`Run::a_read`) asks reads through the nodes' fronts;
 //!   this counts what it judges, and the run's end says the counts. A platform log's read is held by its own reply's
@@ -102,6 +102,20 @@ pub struct AuditCounts {
 #[derive(Debug, Default)]
 pub struct Audit {
     judged: BTreeSet<usize>,
+    /// The callers the key-again step sent as another write under a key the client heard commit (`another_writes`).
+    other_writes: BTreeSet<u64>,
+}
+
+impl Audit {
+    /// An audit that knows which callers the storm sent as another write under a committed key
+    /// (`Judge::other_writes`).
+    #[must_use]
+    pub const fn with_other_writes(other_writes: BTreeSet<u64>) -> Self {
+        Self {
+            judged: BTreeSet::new(),
+            other_writes,
+        }
+    }
 }
 
 /// The key a write was sent under, by the kernel's own forms, if it is a write under one.
@@ -158,16 +172,23 @@ fn receipt_at(heard: &Heard) -> Option<u64> {
 }
 
 /// Whether the bucket shows the commit under this key is another write's than this ask's (S-COMMIT-03 keeps each
-/// commit's key with its action, a digest of its params and its principal): it is the one applied commit under the key in
-/// this log, and some other ask the client sent under that key on that actor is of another write, whose principal and
-/// action the commit holds; that ask is another caller's request at a node's front than this one's (never a try of this
-/// one's own request, whose tries may differ), and its end was heard before this one was sent, so a commit of its, there
-/// at its end, came before this ask; and the commit is not this ask's own write, by its action or its principal, which
-/// are not this ask's, or by that other ask's receipt at the commit's position, heard before this ask was sent. The params'
-/// digest is the kernel's own, which no judge here computes again (inv_commit.rs), so two writes of one action and one
-/// caller under one key are told apart only by the receipt. Two applied commits under one key are never another's: a key
-/// commits at most once, and one of them may be this ask's own.
-fn another_writes(log: &BTreeMap<u64, Vec<u8>>, key: &str, one: &Heard, heard: &[Heard]) -> bool {
+/// commit's key with its action, a digest of its params and its principal), where this ask is one the key-again step
+/// sent as another write under a key the client heard commit (`other_writes`, `Judge::other_writes`; no storm asked
+/// such a write before it): it is the one applied commit under the key in this log; some other ask the client sent
+/// under that key on that actor, of another write than this ask's by its record type, action, record, input or
+/// principal, was told a receipt (`Applied` or `Replayed`) at that commit's position, and that receipt was heard before
+/// this ask was sent; and the commit holds that ask's action and principal. So the commit was in the log before this
+/// ask was sent, and is not its move. Any other refusal as the key's conflict, a repeat of the quiet phase's or a try of
+/// a front's among them, is held to the bucket as any refusal is.
+fn another_writes(
+    log: &BTreeMap<u64, Vec<u8>>,
+    key: &str,
+    (one, heard): (&Heard, &[Heard]),
+    other_writes: &BTreeSet<u64>,
+) -> bool {
+    if !one.front_request.is_some_and(|caller| other_writes.contains(&caller)) {
+        return false;
+    }
     let Some(own) = request_of(&one.body) else {
         return false;
     };
@@ -185,16 +206,12 @@ fn another_writes(log: &BTreeMap<u64, Vec<u8>>, key: &str, one: &Heard, heard: &
         };
         other.id != one.id
             && other.actor == one.actor
-            && other.front_request.is_some()
-            && other.front_request != one.front_request
-            && one.sent_after_the_end_of(other)
             && asked.key == key
             && !one_write(&asked, &own)
+            && receipt_at(other) == Some(commit.position)
+            && one.sent_after_the_end_of(other)
             && commit.action == asked.action
             && commit.principal == asked.principal
-            && (commit.action != own.action
-                || commit.principal != own.principal
-                || receipt_at(other) == Some(commit.position))
     })
 }
 
@@ -342,7 +359,7 @@ impl Audit {
                             Some(applied) if made_later(applied) => {
                                 judged.unjudged = judged.unjudged.saturating_add(1);
                             }
-                            Some(_) if a_conflict && another_writes(held, &key, one, heard) => {
+                            Some(_) if a_conflict && another_writes(held, &key, (one, heard), &self.other_writes) => {
                                 judged.refusals = judged.refusals.saturating_add(1);
                             }
                             Some(applied) => {
@@ -462,7 +479,7 @@ pub fn after_the_storm(run: &Run) -> Result<(), Failure> {
         trace: run.sim.trace_hash(),
     };
     let sim = &run.sim;
-    let judged = Audit::default()
+    let judged = Audit::with_other_writes(run.judge.other_writes.clone())
         .look(&run.judge.heard, |actor| sim.rebuilt_rows(actor))
         .map_err(fails)?;
     // A storm that asks again in its quiet phase holds the floor after its quiet phase
@@ -497,8 +514,12 @@ fn the_floor_after_the_quiet_phase(judged: AuditCounts) -> Result<(), String> {
 /// not held against that write (the module's doc says why). It asks a floor of its own only of a storm that asks again
 /// in its quiet phase (`holds_its_floor`, `the_floor_after_the_quiet_phase`); of any other, the look after the storm
 /// holds that. What it gives is how much it judged, by rule.
-pub fn after_the_quiet_phase(seen: &Snapshot, holds_its_floor: bool) -> Result<AuditCounts, String> {
-    let judged = Audit::default()
+pub fn after_the_quiet_phase(
+    seen: &Snapshot,
+    holds_its_floor: bool,
+    other_writes: &BTreeSet<u64>,
+) -> Result<AuditCounts, String> {
+    let judged = Audit::with_other_writes(other_writes.clone())
         .look(Sees::heard(seen), |actor| seen.rebuilt(actor))
         .map_err(|message| format!("the audit after the quiet phase ({}): {message}", COVERS.join(", ")))?;
     if holds_its_floor {
