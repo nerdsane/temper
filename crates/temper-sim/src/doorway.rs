@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
 
 use temper_io::listen::{
-    Answers, Connection, Ended, Listener, Turns, Waiting, deadline_from, held_for_its_node, take_connections,
+    Answer, Connection, Ended, Listener, Turns, Waiting, deadline_from, held_for_its_node, take_connections,
 };
 pub use temper_io::listen::{Held, Reading, Reads, Ready};
 use temper_ir::limits::Milliseconds;
@@ -122,7 +122,7 @@ impl<R: Send + 'static> Doorway<R> {
         let listener = SimListener { door: door.clone() };
         let turns = SimTurns { door: door.clone() };
         let asks_of = door.clone();
-        let answering: Answers<R> = Arc::new(move |request| {
+        let answering = move |request| -> Answer {
             let ticket = {
                 let mut door = held(&asks_of);
                 let ticket = door.next_ask;
@@ -135,7 +135,7 @@ impl<R: Send + 'static> Doorway<R> {
                 door: asks_of.clone(),
                 ticket,
             })
-        });
+        };
         let listening = Box::pin(async move {
             let said = (Arc::new(busy), Arc::new(not_ready));
             take_connections(&listener, turns, said, reading, answering, ready).await
