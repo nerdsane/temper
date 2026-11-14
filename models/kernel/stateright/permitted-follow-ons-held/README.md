@@ -2,7 +2,7 @@
 
 > The first `permitted-follow-ons`, which this copy began beside, was retired on 13 November (decision 204 (b)): this copy holds all it held. Where this file names `permitted-follow-ons` or `../permitted-follow-ons`, it means that copy as it stood at main `12d937200`.
 
-`../permitted-follow-ons` with what the second plant round found it doesn't read (`../plant-round-2/RESULTS.md`, P-1 to P-4), made into parts of a new model beside it, as C-11's default puts anything new: `../permitted-follow-ons`'s logic is unchanged. What S-AUTH-06's proof has to keep, over a family of small bundles of one shape: every one admission admits runs its follow-on for each identity that can arm it, passes the door at fire only with what its armer holds then, and never leaves a record stuck. It is small, checked to a stated size, and proves nothing for any size. S-AUTH-06's route is admission's proof of each real bundle, and no check covers that row, so **this doesn't meet it**. It says what such a proof must say.
+`../permitted-follow-ons` with what the second plant round found it doesn't read (`../plant-round-2/RESULTS.md`, P-1 to P-4), made into parts of a new model beside it, as C-11's default puts anything new: `../permitted-follow-ons`'s logic is unchanged. What S-AUTH-06's proof has to keep, over a family of small bundles of one shape: every one admission admits runs its follow-on for each identity that can arm it, passes the door at fire only with what its armer holds then, and never leaves a record stuck. It is small, checked to a stated size, and proves nothing for any size. S-AUTH-06's route is admission's proof of each proposed bundle, and no check covers that row, so **this doesn't meet it**. It says what such a proof must say.
 
 ## What it is
 
