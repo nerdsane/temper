@@ -28,8 +28,8 @@ use temper_kernel::control::{ControlReply, ControlRequest};
 use temper_kernel::platform::PlatformMachine;
 use temper_sim::outside::{Answer, Outside, Turn};
 use temper_sim::{
-    BundleStore, Event, Failure, ModulesStore, NodeView, Options, OutsideWork, Request, Scenario, Schedule, Sim, Step,
-    VaultAt, World,
+    BundleStore, Event, Failure, Focus, ModulesStore, NodeView, Options, OutsideWork, Request, Scenario, Schedule, Sim,
+    Step, VaultAt, World,
 };
 
 use super::apps::{self, Loaded, Place};
@@ -207,9 +207,15 @@ const READ_ROUTES: usize = 4;
 pub struct Storm {
     /// The apps each of its tenants installs, by their readable names in `APP_NAMES`.
     apps: &'static [&'static str],
+    /// How many tenants its platform makes, and how many records of each app its callers ask of, each as likely: its
+    /// seed draws one of each.
+    tenants: &'static [usize],
+    records: &'static [usize],
     /// How often it draws each kind of step but a read, and a read, on one scale, before its seed scales them.
     kinds: &'static [(Kind, u32)],
     reads: u32,
+    /// What faults it leans on (`Options::weighted_for_a_focused_storm`).
+    focus: Focus,
     /// The invariants it holds every step of its run to, and the end look.
     judges: fn() -> Vec<Box<dyn Invariant>>,
 }
@@ -218,10 +224,44 @@ pub struct Storm {
 /// schedules start as.
 pub const EVERY_INVARIANT: Storm = Storm {
     apps: &APP_NAMES,
+    tenants: &TENANTS,
+    records: &RECORDS,
     kinds: &KINDS,
     reads: READS,
+    focus: Focus::NONE,
     judges: invariant::every,
 };
+
+/// The commits and logs storm (decision 208, the design's storm 1: run/audit-13-nov/H-temperd-way-design.md in the
+/// records): one tenant's counter, a few records of it, its callers' moves and reads at the nodes' fronts and the seed's
+/// own schedule, leaning on what moves an actor and its log (crashes, torn writes and lost syncs, stalls, takeovers, the
+/// store's losses, the disk, clock skew and a slow store), and drawing disk corruption with the disk's faults (decision
+/// 209). Every invariant judges it; it is the home of those of one commit and one log.
+pub const COMMITS_AND_LOGS: Storm = Storm {
+    apps: &["counter"],
+    tenants: &COMMITS_TENANTS,
+    records: &COMMITS_RECORDS,
+    kinds: &COMMITS_KINDS,
+    reads: COMMITS_READS,
+    focus: Focus {
+        families: COMMITS_FAMILIES,
+        corrupts_disks: true,
+    },
+    judges: invariant::every,
+};
+/// How many tenants the commits storm's platform makes: one, so its callers' moves land on few actors.
+const COMMITS_TENANTS: [usize; 1] = [1];
+/// How many records of the counter its callers ask of, each as likely: few, so races land on one record.
+const COMMITS_RECORDS: [usize; 2] = [2, 4];
+/// How often the commits storm draws each kind of step but a read, on `KINDS`' scale: its callers' moves and the seed's
+/// own schedule; its apps install before any fault, and its counter reads no grant.
+const COMMITS_KINDS: [(Kind, u32); 2] = [(Kind::Request, 2_000), (Kind::Schedule, 8_000)];
+/// How often it draws a read, on the same scale: as often as a move and more, for the reads' judges.
+const COMMITS_READS: u32 = 4_000;
+/// The factor of each family of faults for the commits storm, by `Focus`'s places: crashes 2, torn writes and lost syncs
+/// 2, stalls 2, a takeover 4, the network 1, the store's losses 2, a corrupted upload 1, the disk 2, clock skew 4, a
+/// store's conflict 1, slowness 2, a roll 1.
+const COMMITS_FAMILIES: [u32; 12] = [2, 2, 2, 4, 1, 2, 1, 2, 4, 1, 2, 1];
 
 impl Storm {
     /// Whether its tenants install this app, by its place among `APP_NAMES` (a written schedule's own app, past them, is
@@ -275,8 +315,8 @@ impl Swarm {
         let mut draw = Schedule::stream(seed, "suite storm");
         let count = NODES[draw.choose(NODES.len())];
         let steps = STEPS[draw.choose(STEPS.len())];
-        let records = RECORDS[draw.choose(RECORDS.len())];
-        let tenants = TENANTS[draw.choose(TENANTS.len())];
+        let records = storm.records[draw.choose(storm.records.len())];
+        let tenants = storm.tenants[draw.choose(storm.tenants.len())];
         let mut kinds: Vec<(Kind, u32)> = storm
             .kinds
             .iter()
@@ -898,6 +938,11 @@ impl Run {
         Self::starting(seed, &EVERY_INVARIANT, vec![], true)
     }
 
+    /// The seed's cluster up for a run of this focused storm, as `start_for_the_storm` starts one (decision 208).
+    pub fn start_for(seed: u64, storm: &'static Storm) -> Result<Self, Ending> {
+        Self::starting(seed, storm, vec![], true)
+    }
+
     /// The seed's cluster up, holding the storm's apps, under the seed's faults from its first step: a written
     /// schedule's, whose setup installs under them.
     pub fn start(seed: u64) -> Result<Self, Ending> {
@@ -983,7 +1028,7 @@ impl Run {
                 cluster: CLUSTER.to_owned(),
                 world,
             }),
-            ..Options::weighted_for_a_storm(seed)
+            ..Options::weighted_for_a_focused_storm(seed, storm.focus)
         };
         let mut judge = Judge {
             invariants: (storm.judges)(),

@@ -47,6 +47,10 @@ pub const SCENARIOS: &[Entry] = &[
         run: a_storm,
     },
     Entry {
+        name: "commits_and_logs_hold_through_a_storm",
+        run: commits_and_logs,
+    },
+    Entry {
         name: "the_log_models_traces_replay_on_the_cluster",
         run: mbt::run,
     },
@@ -81,6 +85,15 @@ pub const SCENARIOS: &[Entry] = &[
 fn a_storm(seed: u64) -> Ending {
     match storm::Run::start_for_the_storm(seed) {
         // The audit holds what the client heard to the bucket as the storm left it (audit.rs), before the quiet phase.
+        Ok(run) => then_quiet(run, |run| run.storm().and_then(|()| audit::after_the_storm(run))),
+        Err(ending) => ending,
+    }
+}
+
+/// One seed of the commits and logs storm (decision 208): one tenant's counter, as `a_storm` runs the storm of every
+/// invariant, its audit after it and then its quiet phase.
+fn commits_and_logs(seed: u64) -> Ending {
+    match storm::Run::start_for(seed, &storm::COMMITS_AND_LOGS) {
         Ok(run) => then_quiet(run, |run| run.storm().and_then(|()| audit::after_the_storm(run))),
         Err(ending) => ending,
     }
