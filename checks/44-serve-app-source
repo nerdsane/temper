@@ -3,16 +3,19 @@
 # real node with no --app, a real bucket and real disk, with the source and admission programs of their own. temper-source
 # pins main of a bare git directory to its commit and writes that commit's bundle, claiming the hash admission then gives
 # those bytes. Main moves after it was pinned: the source resolves main to another commit and hash, the pinned commit to
-# the same bytes, and a branch that isn't there to nothing. The pinned bytes go to the one bundle route (S-VERIFY-01):
+# the same bytes, and a branch that isn't there to nothing; with a replace ref that puts main's new tree in place of the
+# pinned commit's, the pinned commit still gives its own bytes. The pinned bytes go to the one bundle route (S-VERIFY-01):
 # claiming the moved main's hash, they are refused `claimed_hash_differs` and nothing is deployed; claiming their own,
 # they are deployed through the app's control log as a plain upload is, and the app's first write and read are answered
 # under them, while main names another commit.
 # The bucket is docker's SeaweedFS, pinned by its digest, so a machine this runs on needs docker and that image or a way
 # to pull it. Exit 1 means a promise is broken, and exit 2 means this could not run.
+# It is a script, not agents using a live v2 as users, which is what SPEC's route for S-VERIFY-01, qa, is, so it
+# can't meet that row.
 # covers = ["S-VERIFY-01"]
-# route = "qa"
+# route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["crate:temper-serve", "crate:temper-admission", "crate:temper-sim", "crate:temper-source", "tools/first-run", "docs/first-run", "version:python3", "version:git", ".cargo", "outside:/home/user/opt/solvers", "scenarios/kernel/quint-apps/table_workload.rs", "scenarios/kernel/quint-apps/watching.rs"]
+# reads = ["crate:temper-serve", "crate:temper-admission", "crate:temper-sim", "crate:temper-source", "tools/first-run", "docs/first-run", "version:python3", "version:git", ".cargo", "outside:/home/user/opt/solvers", "scenarios/suite/seeds/table_workload.rs", "scenarios/suite/seeds/watching.rs"]
 set -uo pipefail
 if [ -n "${TEMPER_V2_SHARED_BUILD:-}" ]; then
     export CARGO_BUILD_BUILD_DIR="$TEMPER_V2_SHARED_BUILD" CARGO_TARGET_DIR="$TEMPER_V2_SHARED_BUILD/checks/${0##*/}"
@@ -83,6 +86,12 @@ moved=$(pinned_of moved) moved_claim=$(claimed_of moved)
 [ "$(pinned_of again)" = "$pinned" ] && [ "$(claimed_of again)" = "$claimed" ] ||
     wrong "the pinned commit, resolved again after main moved, did not give its own id and hash"
 cmp -s "$out/pinned.bundle" "$out/again.bundle" || wrong "the pinned commit, resolved again, did not give the same bytes"
+# A replace ref of the pinned commit's tree, by main's new one, changes nothing the source says of that commit: with the
+# ref made, or this step judges nothing.
+grep -qE "^\\\$ the pinned commit's tree replaced by main's: [0-9a-f]{40}" "$printed" ||
+    wrong "no replace ref of the pinned commit's tree was made, so the replace step judged nothing"
+[ "$(pinned_of replaced)" = "$pinned" ] && cmp -s "$out/pinned.bundle" "$out/replaced.bundle" ||
+    wrong "with a replace ref of its tree, the pinned commit gave other bytes: claimed $(claimed_of replaced), main's new commit $moved_claim"
 nowhere=$(sed -n '/^\$ temper-source .* no-such-branch /,/^exit /p' "$printed")
 grep -q '^source: not resolved: ' <<<"$nowhere" && grep -qxF "exit 1" <<<"$nowhere" ||
     wrong "a branch that isn't there was not refused by the source: $(tr '\n' ' ' <<<"$nowhere" | cut -c1-200)"

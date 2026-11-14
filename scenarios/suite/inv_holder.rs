@@ -13,6 +13,9 @@
 //! once, at the first look that sees it: an answer is judged by the answers before it alone, and what the client heard
 //! is only ever added to (`HeardLog`), so a later look judges only those after the ones it judged. A look carries to
 //! the next only how many answers it has judged and the head the first of them to name each position named there.
+//!
+//! What it judged, for the seed's report (`judged`): each answer at a position an earlier answer named, which is the
+//! one it can find two heads at; the first answer at a position is only kept, so it is counted beside, not judged.
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -27,11 +30,14 @@ pub struct OneHolderAtAPosition {
 }
 
 /// The answers judged so far, from the first: how many of them are judged, and the head the first of those to name each
-/// position of an actor named there.
+/// position of an actor named there; and, for the report, how many named a position, and how many of those named one an
+/// earlier answer had named.
 #[derive(Debug, Default)]
 struct Heads {
     judged: usize,
     heads: BTreeMap<(String, u64), Vec<u8>>,
+    named: u64,
+    named_again: u64,
 }
 
 impl Invariant for OneHolderAtAPosition {
@@ -50,12 +56,15 @@ impl Invariant for OneHolderAtAPosition {
         let Heads {
             judged: so_far,
             heads: told,
+            named: named_one,
+            named_again,
         } = &mut *judged;
         for heard in heard.get(*so_far..).unwrap_or_default() {
             if let Some(Event::Answered { reply, .. }) = &heard.ended
                 && let Some((position, head)) = named(&heard.actor, &heard.body, reply)
             {
                 let at = (heard.actor.clone(), position);
+                *named_one = named_one.saturating_add(1);
                 match told.get(&at) {
                     Some(before) if *before != head => {
                         return Err(Broken {
@@ -67,7 +76,7 @@ impl Invariant for OneHolderAtAPosition {
                             ),
                         });
                     }
-                    Some(_) => {}
+                    Some(_) => *named_again = named_again.saturating_add(1),
                     None => {
                         told.insert(at, head);
                     }
@@ -76,6 +85,16 @@ impl Invariant for OneHolderAtAPosition {
             *so_far = so_far.saturating_add(1);
         }
         Ok(())
+    }
+    fn judged(&self) -> Vec<(&'static str, u64)> {
+        let Ok(heads) = self.judged.try_borrow() else {
+            return vec![];
+        };
+        vec![("answers at a position an earlier answer named", heads.named_again)]
+    }
+    fn counted(&self) -> Option<String> {
+        let heads = self.judged.try_borrow().ok()?;
+        Some(format!("{} answers named a position", heads.named))
     }
 }
 

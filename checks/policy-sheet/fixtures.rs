@@ -12,8 +12,11 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use temper_admission::gate::{verdict_on, verdict_with};
+use temper_admission::rules::explore_rules;
 use temper_admission::solvers::Tools;
 use temper_admission::store::record_text;
+use temper_check::explorer::Budget;
+use temper_check::gate::{Judged, bundle_of_files, verdict_record_of};
 use temper_check::loader::{Admitted, BundleFile, LoadRefusal, generate_marked_part, load};
 use temper_check::loader_checks::{Ceilings, Problem};
 use temper_check::sheet::{
@@ -26,19 +29,24 @@ use temper_ir::kinds::policy::{ActionRef, Decision, GroupRef, Grantable, RoleRef
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::App;
 use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, POLICY_WORK};
-use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
+use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
 use temper_ir::verdict_record::{Basis, PinnedTool, RuleOutcome, RuleVerdict, THIS_RELEASE, VerdictKey, VerdictRecord};
 use temper_kernel::policy::{
     ActingFor, Authority, HeldGrant, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer, ReadRequest,
     RequestPrincipal, RequestResource,
 };
 use temper_policy::CedarDoor;
+use temper_step::interpret::actions_it_sends_to;
 use temper_step::interpret::printed_form::printed;
 
 const CONTACTS: &str = "checks/policy-sheet/contacts";
 const COUNTER: &str = "checks/admission-binary/app.qnt";
 const ALL_PROVEN: &str = "checks/explorer/gate_apps/all_proven.qnt";
 const LAMPS: &str = "checks/explorer/gate_apps/lamps.qnt";
+/// An app with no rule whose moves send.
+const SENDER: &str = "checks/quint-skin/forms/sender.qnt";
+/// An app with no rule and no send whose lines are children of its orders.
+const CHILD_OF: &str = "checks/policy-sheet/child-of.qnt";
 /// Every sample bundle: what uses every form the library lists, and what stays small.
 const SAMPLES: [&str; 9] = [
     CONTACTS,
@@ -831,6 +839,161 @@ fn the_sheet_shows_each_real_verdict(found: &mut Findings) -> Result<(), String>
     Ok(())
 }
 
+/// The rows of the sheet's table of module contracts, each as its cells.
+fn module_rows(sheet: &[String]) -> Vec<Vec<&str>> {
+    let heading = "## Module contracts: what each proves and what it leaves unchecked";
+    let rows = sheet.iter().skip_while(|line| *line != heading).skip(3);
+    let rows = rows.take_while(|line| line.starts_with("| "));
+    rows.map(|line| line.trim_matches('|').split(" | ").map(str::trim).collect()).collect()
+}
+
+/// What the sheet says a module proves is what this verdict proved, and a module it holds no build of proves nothing,
+/// whatever its contract claims (S-MODULE-08): here no tool ran, since the gate stopped at the rules for want of a solver.
+fn a_module_not_built_proves_nothing(found: &mut Findings) -> Result<(), String> {
+    let files = bundle_at(CONTACTS)?;
+    let record = verdict_on(&bundle_of_files(&files), Vec::new());
+    found.check(
+        !record.is_admitting() && record.modules.is_empty(),
+        format!("{CONTACTS} was admitted, or its modules built, with no solver and no prover: {:?}", record.refused_at),
+    );
+    let rows = module_rows(&record.sheet);
+    for contract in &loaded(CONTACTS)?.ir.module_contracts {
+        let named = contract.name.as_str();
+        let proves = rows.iter().find(|row| row.first() == Some(&named)).and_then(|row| row.get(3));
+        found.check(
+            proves.is_some_and(|cell| cell.starts_with("not proved")),
+            format!("module {named} was never proved, as its step never ran, and the sheet says it proves: {proves:?}"),
+        );
+    }
+    Ok(())
+}
+
+/// The sheet is drawn from the record as it ends: a bundle refused at the last refusal there is, an IR with no canonical
+/// bytes for a node to serve, has a sheet that says it was refused.
+fn the_sheet_says_the_last_refusal(found: &mut Findings) -> Result<(), String> {
+    let spec = spec_of(COUNTER)?;
+    let mut admitted = loaded(COUNTER)?;
+    // A field's type nested past what one form may hold, so the IR has no canonical bytes.
+    let mut deep = Type::Int;
+    for _ in 0..300 {
+        deep = Type::List(Box::new(deep));
+    }
+    let field = admitted.ir.records.first_mut().and_then(|record| record.fields.first_mut());
+    field.ok_or_else(|| format!("{COUNTER} has no record with a field"))?.ty = deep;
+    let judged = Judged {
+        admitted: Some(admitted),
+        ..Judged::past_the_rules(Vec::new(), Vec::new())
+    };
+    let record = verdict_record_of(spec.as_bytes(), judged, Vec::new());
+    found.check(
+        record.refused_at.is_some() && record.stored.is_none(),
+        format!("an IR with no canonical bytes was given a stored form: {:?}", record.refused_at),
+    );
+    found.check(
+        !has_line(&record.sheet, "Admission admitted this bundle."),
+        format!("a bundle refused at {:?} has a sheet that says admission admitted it", record.refused_at),
+    );
+    Ok(())
+}
+
+/// The statuses sender.qnt's move a message from its entry lands on is taken from, and statuses that refuse that
+/// message once its note was restated: the entry's message names no path for a refusal, so it claims none will come
+/// (S-WORK-12).
+const HEARS_ANY: &str = "{ name: \"noted\", from: Statuses([Current, Restated]) }";
+const HEARS_WHILE_CURRENT: &str = "{ name: \"noted\", from: Statuses([Current]) }";
+
+/// An app with no rules still has its sends to search, a search the rules' step runs beside the rules' own, and a child
+/// record with its parent is among them. Admission with its tools runs it, says what it found and to what bounds, and
+/// refuses a send its receiver refuses where it claims none will come; with no tools named, the verdict names that
+/// search as not run, and why. Every step not run is named (S-VERIFY-03).
+fn the_search_over_sends_runs_without_rules(found: &mut Findings) -> Result<(), String> {
+    let solvers = env::var("TEMPER_V2_SOLVERS").map_err(|_| "TEMPER_V2_SOLVERS names no solvers".to_owned())?;
+    let tools = Tools {
+        cvc5: format!("{solvers}/cvc5"),
+        z3: format!("{solvers}/z3"),
+        ethos: String::new(),
+        logos: String::new(),
+        calculus: String::new(),
+        scratch: String::new(),
+    };
+    let app = loaded(SENDER)?.ir;
+    let due = explore_rules(&app, &Budget::CALIBRATED).sends.len();
+    found.check(
+        app.rules.is_empty() && due > 0,
+        format!("{SENDER} should have no rule and sends to search, and it has {} rules and {due} searches", app.rules.len()),
+    );
+    let spec = spec_of(SENDER)?;
+    let not_run = |record: &VerdictRecord| record.basis.steps_not_run.iter().any(|step| step.contains("search over sends"));
+    let record = verdict_with(spec.as_bytes(), Vec::new(), &tools);
+    let searched: Vec<&String> = record.basis.bounds.iter().filter(|bound| bound.starts_with("the sends of")).collect();
+    found.check(
+        record.is_admitting() && !not_run(&record) && searched.len() == due,
+        format!(
+            "admission should search {SENDER}'s {due} sets of sends, say how each ended and admit it, and it says {:?}, bounds {:?}, steps not run {:?}",
+            record.refused_at, record.basis.bounds, record.basis.steps_not_run
+        ),
+    );
+    // Each says how far its search went and the bounds it searched to, as the vacuity step's line of a search does.
+    found.check(
+        searched.iter().all(|bound| bound.contains("; explored to depth ") && bound.contains("; bounds: ")),
+        format!("each search of {SENDER}'s sends should name its depth, states and bounds, and they say {searched:?}"),
+    );
+    let unsearched = verdict_on(spec.as_bytes(), Vec::new());
+    let why = |record: &VerdictRecord| {
+        let steps = &record.basis.steps_not_run;
+        steps.iter().any(|step| step.contains("search over sends") && step.ends_with("no explorer was named to run it"))
+    };
+    found.check(
+        why(&unsearched),
+        format!("with no tools named, {SENDER}'s verdict should name its search of sends as not run, and why: {:?}", unsearched.basis.steps_not_run),
+    );
+    let text = fs::read_to_string(SENDER).map_err(|e| format!("{SENDER}: {e}"))?;
+    if !text.contains(HEARS_ANY) {
+        return Err(format!("{SENDER} no longer holds the move this check changes"));
+    }
+    // Its marked part written again by the loader's own generator, generate_marked_part, as the moves it is written
+    // from changed.
+    let changed = text.replace(HEARS_ANY, HEARS_WHILE_CURRENT);
+    let refusing = generate_marked_part(&changed).map_err(|refusal| format!("{SENDER}, changed: {refusal:?}"))?;
+    let refused = verdict_with(refusing.as_bytes(), Vec::new(), &tools);
+    let says = refused.refused_at.as_deref().unwrap_or_default();
+    found.check(
+        !refused.is_admitting() && says.starts_with("a verdict for every rule") && says.contains("its receiver refuses a send"),
+        format!(
+            "an app with no rule whose note refuses its entry's message once restated, where that message names no path for a refusal, should be refused at its search of sends, and it says {:?}",
+            refused.refused_at
+        ),
+    );
+    // A child with its parent is searched as what a record sends is, though the app sends nothing: a child comes only of
+    // its parent's moves.
+    let app = loaded(CHILD_OF)?.ir;
+    let due = explore_rules(&app, &Budget::CALIBRATED).sends.len();
+    let sends = app.actions.iter().any(|one| !actions_it_sends_to(one).is_empty());
+    found.check(
+        app.rules.is_empty() && !sends && app.records.iter().any(|one| one.parent.is_some()) && due > 0,
+        format!(
+            "{CHILD_OF} should have no rule, no send, a child record and a search of sends to run, and it has {} rules, sends {sends}, {due} searches",
+            app.rules.len()
+        ),
+    );
+    let spec = spec_of(CHILD_OF)?;
+    let record = verdict_with(spec.as_bytes(), Vec::new(), &tools);
+    let searched = record.basis.bounds.iter().filter(|bound| bound.starts_with("the sends of")).count();
+    found.check(
+        record.is_admitting() && !not_run(&record) && searched == due,
+        format!(
+            "admission should search {CHILD_OF}'s child with its parent and admit it, and it says {:?}, bounds {:?}",
+            record.refused_at, record.basis.bounds
+        ),
+    );
+    let unsearched = verdict_on(spec.as_bytes(), Vec::new());
+    found.check(
+        why(&unsearched),
+        format!("with no tools named, {CHILD_OF}'s verdict should name its search of sends as not run, and why: {:?}", unsearched.basis.steps_not_run),
+    );
+    Ok(())
+}
+
 /// A statement's condition and a module's constraint have no sentence, so they read as what they hold.
 fn the_printed_form_says_what_it_holds(found: &mut Findings) {
     let read_score = Expr::Field {
@@ -907,6 +1070,9 @@ fn run(found: &mut Findings) -> Result<(), String> {
     no_sentence_no_admission(found)?;
     the_gate_journals_the_sheet(found)?;
     the_sheet_shows_each_real_verdict(found)?;
+    a_module_not_built_proves_nothing(found)?;
+    the_sheet_says_the_last_refusal(found)?;
+    the_search_over_sends_runs_without_rules(found)?;
     the_printed_form_says_what_it_holds(found);
     owners_and_the_approver_read_it(found)
 }

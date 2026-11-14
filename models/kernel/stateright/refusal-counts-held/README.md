@@ -1,5 +1,9 @@
 # The refusal-counts model, held to what its plants found
 
+> The first `refusal-counts`, which this copy began beside, was retired on 13 November (decision 204 (b)): this copy holds all it held. Where this file names `refusal-counts` or `../refusal-counts`, it means that copy as it stood at main `12d937200`.
+
+> On 13 November (decision 204 (b)), `one_commit_a_period`'s race is judged by `one_log_entry_a_period` alone, read off the log, in place of `at_most_one_commit_a_period`, whose ghost is the guard's own flag; and `kept_until_committed`'s by `only_a_nodes_crash_loses_a_count` alone, in place of `a_node_lets_go_only_of_what_a_commit_holds`, whose flag only the rule-out branch set. Both properties stay.
+
 `../refusal-counts` with what the second independent plant round (`../plant-round-2/RESULTS-2.md`, its findings RC-1 and RC-2) found that model doesn't read. It stands beside `../refusal-counts`, as C-11's default puts anything new: `../refusal-counts` is as it was, and its rows in `checks/models-of-the-rest/results.txt` are unchanged. It is checked to a stated size and proves nothing for any size.
 
 What it models is `../refusal-counts`'s: S-OBSERVE-07, nodes that count what they refused each period, send it once the period ends and keep it until it is committed, and the app's control actor's holder, which commits what reached it once a period, in one commit, each key once; a crash, a replaced holder, a lost and a repeated send. That README says what it leaves out; all of it holds here. This one says what is new.
@@ -36,7 +40,7 @@ Not yet: nothing on `main` commits a count (`docs/NOT-WIRED.md`, "A refused read
 
 ## Runs
 
-`RESULTS.md` has what each run found. No check runs this model yet: its rows for `checks/models-of-the-rest/results.txt` wait for Sesh's words on branch `work/models-held-d-sprt-pins`. On a workspace, never on the laptop:
+`RESULTS.md` has what each run found. `checks/79-models-of-the-rest` runs this model, at the sizes its results file pins. On a workspace, never on the laptop:
 
 ```sh
 cargo run --release --offline --locked -- check --threads=4      # about a minute

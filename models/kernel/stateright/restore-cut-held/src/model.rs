@@ -3,7 +3,7 @@
 //! a time, so they aren't one moment. At any state the store can be lost, and a restore builds a new app from the copies. `restore` here
 //! is what's under test, and `props.rs` asks of each state what a restore then would hold.
 //!
-//! restore-cut-held is `../restore-cut` with what the second plant round (`../plant-round-2/RESULTS-2.md`, RX-1) found: what a copy
+//! restore-cut-held is `restore-cut` with what the second plant round (`../plant-round-2/RESULTS-2.md`, RX-1) found: what a copy
 //! holds was measured only against the copy's own record of itself. Here `observe` keeps, for each actor, how long its log was
 //! when its copy was last taken, from what each step changed in the copies, whatever branch it took.
 
@@ -22,8 +22,6 @@ pub struct Commit {
     pub rests: Option<Rests>,
     /// When it committed, so a loss can be measured against the copy.
     pub at: u8,
-    /// Whether it holds a value sealed under the user's key.
-    pub sealed: bool,
 }
 
 /// What a copy of an actor holds: how far its snapshot reached, and how far its log reached past that.
@@ -39,21 +37,15 @@ pub struct State {
     pub logs: Vec<Vec<Commit>>,
     pub copies: Vec<Copy>,
     pub now: u8,
-    /// The user's key is destroyed: what's sealed under it reads as nothing.
-    pub key_destroyed: bool,
-    /// Ghost: a restore rewound what serves.
-    pub live_rewound: bool,
     /// Ghost, set by `observe`: how long each actor's log was when its copy was last taken (RX-1).
     pub log_at_copy: Vec<u8>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Step {
-    Commit { actor: u8, rests: Option<Rests>, sealed: bool },
+    Commit { actor: u8, rests: Option<Rests> },
     TakeCopy(u8),
     Tick,
-    Erase,
-    RestoreInPlace,
 }
 
 #[derive(Clone, Debug)]
@@ -63,7 +55,6 @@ pub struct Size {
     pub commits: u8,
     pub interval: u8,
     pub max_time: u8,
-    pub erasure: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -98,22 +89,8 @@ pub const RULES: &[Rule] = &[
         name: "copies_go_out_at_the_stated_interval",
         entry: "S-LOG-12",
         says: "a loss of the store loses at most the moves since the last copy and what a move-back takes",
-        breaks: &["a_loss_costs_at_most_one_interval_of_moves"],
+        breaks: &["a_loss_loses_only_the_moves_of_the_last_interval"],
         size: "default",
-    },
-    Rule {
-        name: "a_restore_destroys_each_listed_key_first",
-        entry: "S-LOG-12, S-LOG-08",
-        says: "a restore destroys every key on the destroyed-key list before it serves",
-        breaks: &["no_restore_brings_back_an_erased_value"],
-        size: "erasure",
-    },
-    Rule {
-        name: "a_restore_builds_a_new_app",
-        entry: "S-LOG-12, B-01",
-        says: "a restore never rewinds or rewrites the live log",
-        breaks: &["the_live_log_only_grows"],
-        size: "small",
     },
     // RX-1: what a copy holds, against the log it copied.
     Rule {
@@ -168,14 +145,6 @@ impl RestoreCut {
         }
         cut
     }
-
-    /// What of a restore's reads can come back of a sealed value.
-    pub fn reads_a_sealed_value_back(&self, s: &State) -> bool {
-        s.key_destroyed && !self.has("a_restore_destroys_each_listed_key_first") && {
-            let cut = self.restore(s);
-            (0..cut.len()).any(|actor| s.logs[actor][..cut[actor] as usize].iter().any(|commit| commit.sealed))
-        }
-    }
 }
 
 impl Model for RestoreCut {
@@ -188,8 +157,6 @@ impl Model for RestoreCut {
             logs: vec![vec![]; actors],
             copies: vec![Copy::default(); actors],
             now: 0,
-            key_destroyed: false,
-            live_rewound: false,
             log_at_copy: vec![0; actors],
         }]
     }
@@ -198,14 +165,11 @@ impl Model for RestoreCut {
         let total: usize = s.logs.iter().map(Vec::len).sum();
         if total < self.size.commits as usize {
             for actor in 0..self.size.actors {
-                steps.push(Step::Commit { actor, rests: None, sealed: false });
-                if self.size.erasure {
-                    steps.push(Step::Commit { actor, rests: None, sealed: true });
-                }
+                steps.push(Step::Commit { actor, rests: None });
                 for other in 0..self.size.actors {
                     if other != actor {
                         for position in 0..s.logs[other as usize].len() as u8 {
-                            steps.push(Step::Commit { actor, rests: Some(Rests { on_actor: other, at_position: position }), sealed: false });
+                            steps.push(Step::Commit { actor, rests: Some(Rests { on_actor: other, at_position: position }) });
                         }
                     }
                 }
@@ -215,12 +179,6 @@ impl Model for RestoreCut {
             steps.push(Step::TakeCopy(actor));
         }
         steps.push(Step::Tick);
-        if self.size.erasure {
-            steps.push(Step::Erase);
-        }
-        if !self.has("a_restore_builds_a_new_app") {
-            steps.push(Step::RestoreInPlace);
-        }
     }
 
     fn next_state(&self, s: &State, step: Step) -> Option<State> {
@@ -247,8 +205,8 @@ impl RestoreCut {
     fn step(&self, s: &State, step: Step) -> Option<State> {
         let mut next = s.clone();
         match step {
-            Step::Commit { actor, rests, sealed } => {
-                next.logs[actor as usize].push(Commit { rests, at: s.now, sealed });
+            Step::Commit { actor, rests } => {
+                next.logs[actor as usize].push(Commit { rests, at: s.now });
             }
             // A snapshot and the log after it, of one actor, at this time. A later copy of an actor reaches at least as far.
             Step::TakeCopy(actor) => {
@@ -277,26 +235,6 @@ impl RestoreCut {
                 }
                 next.now += 1;
             }
-            Step::Erase => {
-                if s.key_destroyed {
-                    return None;
-                }
-                next.key_destroyed = true;
-            }
-            Step::RestoreInPlace => {
-                let cut = self.restore(s);
-                let mut any = false;
-                for actor in 0..cut.len() {
-                    if (cut[actor] as usize) < s.logs[actor].len() {
-                        next.logs[actor].truncate(cut[actor] as usize);
-                        any = true;
-                    }
-                }
-                if !any {
-                    return None;
-                }
-                next.live_rewound = true;
-            }
         }
         Some(next)
     }
@@ -312,11 +250,10 @@ impl Small for RestoreCut {
     }
 
     fn at(size: &str, sets: &[(String, u32)], without: Option<&'static str>) -> Option<Self> {
-        let base = Size { name: size.into(), actors: 3, commits: 4, interval: 1, max_time: 2, erasure: false };
+        let base = Size { name: size.into(), actors: 3, commits: 4, interval: 1, max_time: 2 };
         let mut chosen = match size {
             "default" => base,
             "small" => Size { actors: 2, commits: 2, ..base },
-            "erasure" => Size { actors: 2, commits: 3, erasure: true, ..base },
             _ => return None,
         };
         for (name, number) in sets {
@@ -336,13 +273,12 @@ impl Small for RestoreCut {
     fn describe(&self) -> String {
         let c = &self.size;
         format!(
-            "one app, size {} (ACTORS {}, COMMITS {}, INTERVAL {}, MAX_TIME {}, ERASURE {}){}",
+            "one app, size {} (ACTORS {}, COMMITS {}, INTERVAL {}, MAX_TIME {}){}",
             c.name,
             c.actors,
             c.commits,
             c.interval,
             c.max_time,
-            c.erasure,
             self.without.map_or(String::new(), |rule| format!(", without {rule}")),
         )
     }

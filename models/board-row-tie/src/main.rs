@@ -4,9 +4,9 @@
 //! `NodeFacts` says, and what it says here is the model's own state. At each step the two must agree on what the row names,
 //! what is drained, what each handler serves under, and when a deploy is answered. `README.md` says what this reaches and
 //! what it doesn't.
-#[path = "../../kernel/stateright/board/src/model.rs"]
+#[path = "../../kernel/stateright/board-held/src/model.rs"]
 mod model;
-#[path = "../../kernel/stateright/board/src/props.rs"]
+#[path = "../../kernel/stateright/board-held/src/props.rs"]
 mod props;
 
 use model::{Board, Entry, Position, State, Step};
@@ -310,8 +310,8 @@ struct Real {
     rows: Rows,
     /// A handler's write, not landed.
     tail: Option<Rows>,
-    /// What a dead holder left on the wire.
-    late: Option<Rows>,
+    /// What dead holders left on the wire, oldest first, as board-held keeps a late write for each older life.
+    late: Vec<Rows>,
     /// The position each proposal's move got, by the model's number.
     proposals: BTreeMap<u8, u64>,
     /// What this life of the node keeps, which handlers and turns read and write.
@@ -361,7 +361,7 @@ impl Real {
             app,
             rows,
             tail: None,
-            late: None,
+            late: Vec::new(),
             proposals: BTreeMap::new(),
             board: BTreeMap::new(),
             pointers: Pointers::default(),
@@ -726,7 +726,8 @@ fn step_both(m: &Board, s: &State, step: Step, real: &mut Real, reached: &mut Re
         }
         Step::ControlLateLands if next.is_some() => {
             let landed = after.control.log.len() > s.control.log.len();
-            if let (Some(late), true) = (real.late.take(), landed) {
+            let late = (!real.late.is_empty()).then(|| real.late.remove(0));
+            if let (Some(late), true) = (late, landed) {
                 let epoch = real.rows.epoch;
                 real.rows = late;
                 real.rows.epoch = epoch;
@@ -735,7 +736,9 @@ fn step_both(m: &Board, s: &State, step: Step, real: &mut Real, reached: &mut Re
         }
         // The process dies: its control actor's holder and its node's life go with it, and the next life's board is empty.
         Step::Restart if next.is_some() => {
-            real.late = real.tail.take();
+            if let Some(tail) = real.tail.take() {
+                real.late.push(tail);
+            }
             real.rows.epoch += 1;
             real.machine = Real::started(&real.control, &real.rows, &real.given)?;
             real.pointers = Pointers::default();

@@ -851,6 +851,14 @@ pub const SEEDS_AT_ADMISSION: Limit<Count> = Limit::new(
     Reason::Spec("S-VERIFY-10: a failing seed in a fixed simulator seed set refuses a bundle"),
 );
 
+/// How many seeds past the set admission may run, one at a time, for a bundle whose set passed but did not reach every
+/// kind of fault it must, until its runs reach them (Sesh, decision 202). Each must pass too.
+pub const SEEDS_PAST_THE_SET: Limit<Count> = Limit::new(
+    "seeds a bundle may run past the set, for a kind of fault the set did not reach",
+    Count(8),
+    Reason::Spec("S-VERIFY-10: a fixed seed set, which a set that misses a kind of fault extends (decision 202)"),
+);
+
 /// How many states one rule's search may explore.
 pub const EXPLORED_STATES_PER_RULE: Limit<Count> = Limit::new(
     "explored states per rule",
@@ -1036,10 +1044,11 @@ pub const EFFECT_LONGEST_WAIT: Limit<Milliseconds> = Limit::new(
     Reason::Spec("S-WORK-07: an effect is resent at a stated backoff, so a long outage costs few attempts"),
 );
 
-/// How long after its commit an effect may begin an attempt, three days, well inside the dedup window, so no attempt
-/// outlives v2's record of its key, and with its waits that is some 25 attempts.
+/// How long after its commit an effect may begin a resend, three days, well inside the dedup window, so no resend
+/// outlives v2's record of its key, and with its waits that is some 25 attempts. A first attempt is not held to it,
+/// since nothing was sent before it (S-DOOR-12).
 pub const EFFECT_RETRY_WINDOW: Limit<Milliseconds> = Limit::new(
-    "how long after its commit an effect's attempts may begin",
+    "how long after its commit an effect's resends may begin",
     Milliseconds(259_200_000),
     Reason::Spec("S-WORK-07: retries stop at a stated bound inside the dedup window, and then the effect ends unknown"),
 );

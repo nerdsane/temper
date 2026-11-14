@@ -19,15 +19,16 @@
 //! that does will read the log's `KeyDestroyed` here. A vault value's own seal is `values_sealed_at_their_version`'s,
 //! below.
 //!
-//! check = "a_storm_holds_every_invariant"
-//! invariant = "made_keys_in_the_table"
-//! covers = ["S-DOOR-03"] owner = "sim-vault"
-//! route = "dst"
+//! It names no SPEC promise in `covers` yet: an ID it names counts only on a plant of that ID filed against it, by
+//! another hand, that it caught (AGENTS.md, "Suite invariants"), and the four plants under plants/S-DOOR-03 name
+//! `values_sealed_at_their_version`, none this. It names S-DOOR-03 again once such a plant is caught by it.
 //!
 //! What it passes: a key on the store that no node then reads back right, which the keyed outside call judges (S-DOOR-10,
 //! outside-door's), and an app's key made under the right name and root but never used to seal anything.
+//!
+//! It says how many apps made it judged, for the seed's report (`judged`): none on a run that never reaches its end.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
 use temper_egress::vault::{object_named, opened};
@@ -47,7 +48,11 @@ use temper_kernel::seal::KeyMaterial;
 use super::apps::{self, Loaded};
 use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId};
 
-pub struct MadeKeysInTheTable;
+#[derive(Debug, Default)]
+pub struct MadeKeysInTheTable {
+    /// The apps made whose data key it found on the store and opened, at the run's end.
+    judged: Cell<u64>,
+}
 
 /// An app the platform's log answered made, as the shell heard it: the log, the position of the commit that made it,
 /// the runtime name of the app's control actor, under the scope its answer named, and the app's id, if it named one.
@@ -109,7 +114,7 @@ impl Invariant for MadeKeysInTheTable {
         "made_keys_in_the_table"
     }
     fn covers(&self) -> &'static [SpecId] {
-        &["S-DOOR-03"]
+        &[]
     }
     /// Nothing while the run goes on: an app's key is the store's only once its make has been answered.
     fn check(&self, _seen: &Observed<'_>) -> Result<(), Broken> {
@@ -146,8 +151,12 @@ impl Invariant for MadeKeysInTheTable {
                     app.control, app.position, app.log
                 )));
             }
+            self.judged.set(self.judged.get().saturating_add(1));
         }
         Ok(())
+    }
+    fn judged(&self) -> Vec<(&'static str, u64)> {
+        vec![("apps made whose data key it opened on the store", self.judged.get())]
     }
 }
 
@@ -204,6 +213,10 @@ pub struct ValuesSealedAtTheirVersion {
     looked: RefCell<usize>,
     /// Each table of [`WRITERS`], by its place there, with its bundle's app as the storm loads it, once loaded.
     writers: RefCell<Option<Vec<(usize, App)>>>,
+    /// For the seed's report (`judged`): the vault writes' decisions (a) held to the policy as the asks finished, and at
+    /// the run's end the applied writes (b) held to what their commits sealed and the sealed values (c) found on the
+    /// store.
+    judged: Cell<(u64, u64, u64)>,
 }
 
 /// A fixture bundle with a statement that names a vault write, and whom that statement lets write the app's keys: data
@@ -380,6 +393,11 @@ fn built_ins_permit(principal: &Principal, user: Option<&OpaqueId>) -> bool {
     }
 }
 
+/// How many, as the report counts.
+fn len_of(count: usize) -> u64 {
+    u64::try_from(count).unwrap_or(u64::MAX)
+}
+
 impl ValuesSealedAtTheirVersion {
     fn broken(what: String) -> Broken {
         Broken {
@@ -465,9 +483,20 @@ impl Invariant for ValuesSealedAtTheirVersion {
             .try_borrow_mut()
             .map_err(|_| Self::broken("this check's state is already in use by another look".to_owned()))?;
         let heard = seen.heard();
-        self.decided_as_permitted(seen, &decisions(heard.get(*looked..).unwrap_or_default()))?;
+        let decided = decisions(heard.get(*looked..).unwrap_or_default());
+        self.decided_as_permitted(seen, &decided)?;
+        let (a, b, c) = self.judged.get();
+        self.judged.set((a.saturating_add(len_of(decided.len())), b, c));
         *looked = heard.len();
         Ok(())
+    }
+    fn judged(&self) -> Vec<(&'static str, u64)> {
+        let (decisions, writes, values) = self.judged.get();
+        vec![
+            ("vault writes' decisions held to the policy", decisions),
+            ("applied writes held to what they sealed", writes),
+            ("sealed values found on the store", values),
+        ]
     }
     fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
         let Some((cluster, root)) = seen.vault_configured() else {
@@ -546,6 +575,8 @@ impl Invariant for ValuesSealedAtTheirVersion {
                 )));
             }
         }
+        let (a, _, c) = self.judged.get();
+        self.judged.set((a, len_of(written.len()), c));
         // (c): each value sealed is on the store at its version and opens there as its own key and as no other.
         let names: BTreeSet<Name> = written.iter().filter_map(|write| write.handle.clone()).collect();
         let mut users: BTreeSet<Option<OpaqueId>> = BTreeSet::from([None]);
@@ -600,6 +631,8 @@ impl Invariant for ValuesSealedAtTheirVersion {
                 }
             }
         }
+        let (a, b, _) = self.judged.get();
+        self.judged.set((a, b, len_of(judged.len())));
         // (d): the store holds only what the commits the shell read made or sealed, each value of a write heard applied.
         let applied: BTreeSet<(&str, u64)> = written
             .iter()

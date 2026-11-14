@@ -4,7 +4,7 @@
     plants.py [plant name ...]      run them, each control first as listed
     plants.py --list                name them
 
-The plants are `../plant-round-2`'s for `../entity-groups` (work/plant-round-2, plants/entity-groups.py, 10 November), each moved onto
+The plants are `../plant-round-2`'s for `entity-groups` (work/plant-round-2, plants/entity-groups.py, 10 November), each moved onto
 this model's text where that text moved, and named as there. A plant this model's own change made a rule is marked so. Each line
 printed: plant | arguments | each property that fails, with the length of its shortest failing run, or NOT CAUGHT. A full search
 finds which properties fail, and each is searched again with ../small's shortest-run search (--stop), whose run is printed, step

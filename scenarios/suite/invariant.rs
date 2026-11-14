@@ -62,11 +62,54 @@ pub trait Invariant {
     fn at_the_end(&self, _seen: &Snapshot) -> Result<(), Broken> {
         Ok(())
     }
-    /// How much it has judged, as one clause of the run's report on stderr (`Judge::at_the_end`), if it counts that: a
-    /// pass of an invariant that judged nothing looks like one that judged much, and this tells them apart.
+    /// How much it has judged, as one clause of the run's report on stderr (`Judge::report`), if it counts that: a pass
+    /// of an invariant that judged nothing looks like one that judged much, and this tells them apart. Beside `judged`,
+    /// what it says more.
     fn counted(&self) -> Option<String> {
         None
     }
+    /// How many events of each kind it judges it has judged so far, for its line of the run's report at the end look,
+    /// broken or not (`Judge::report`); a run that fails before its end look reports nothing. A kind with none says
+    /// "judged nothing", and one all of whose kinds judged nothing says it judged nothing, and that it backs none of its
+    /// covers on that run. Empty for one that doesn't count so yet.
+    fn judged(&self) -> Vec<(&'static str, u64)> {
+        vec![]
+    }
+}
+
+/// One invariant's line of the run's report: how many events of each kind it judged, and what else it counts, or, if
+/// it judged none, that it judged nothing; `None` from one that counts neither way.
+#[must_use]
+pub fn said_of(invariant: &dyn Invariant) -> Option<String> {
+    let kinds = invariant.judged();
+    let counted = invariant.counted();
+    if kinds.is_empty() {
+        return counted;
+    }
+    let name = invariant.name();
+    let said = if kinds.iter().all(|(_, count)| *count == 0) {
+        let none: Vec<String> = kinds.iter().map(|(kind, _)| format!("0 {kind}")).collect();
+        let covers = invariant.covers();
+        let backs = if covers.is_empty() {
+            String::new()
+        } else {
+            format!(", so on this run it backs none of {}", covers.join(", "))
+        };
+        format!("{name} judged nothing ({}){backs}", none.join(", "))
+    } else {
+        let each: Vec<String> = kinds
+            .iter()
+            .map(|(kind, count)| match count {
+                0 => format!("{kind}: judged nothing"),
+                _ => format!("{count} {kind}"),
+            })
+            .collect();
+        format!("{name} judged {}", each.join(", "))
+    };
+    Some(match counted {
+        Some(more) => format!("{said}; {more}"),
+        None => said,
+    })
 }
 
 /// The reads an invariant may make of a run: of the run as it is now (`Observed`), or as it was once its quiet phase
@@ -98,6 +141,11 @@ pub trait Sees {
     /// The asks the one client is making now, with nothing heard of them yet, in the order sent: what `sent` holds past
     /// `heard`.
     fn asking(&self) -> &[Heard];
+    /// Each try at a node's front so far, in the order begun: the HTTP request its caller sent and the answer it was shown.
+    fn tried(&self) -> &[FrontTry];
+    /// Each ask whose end its shell has taken, by the ask's id, with the shells' moment it was taken at
+    /// (`Heard::made_at`), in that order.
+    fn taken(&self) -> &[(u64, u64)];
     /// The app a bundle of this hash is, as the storm loaded it.
     fn app_of(&self, bundle: &str) -> Option<&App>;
     /// The app this actor is one of, as the storm loaded it at its app's place.
@@ -121,6 +169,10 @@ pub fn every() -> Vec<Box<dyn Invariant>> {
         // First, so a handler's panic is named as the cause of what it breaks next, a poisoned lock's read among them.
         Box::new(super::inv_no_panic::NoHandlerPanicked),
         Box::new(super::inv_no_gap::NoGap::default()),
+        Box::new(super::inv_commit::CommitTimeMovesOnlyForward::default()),
+        Box::new(super::inv_commit::RecordsBeginWithTheirFirstMove::default()),
+        Box::new(super::inv_commit::ARepeatGetsItsFirstReceipt::default()),
+        Box::new(super::inv_reads::AReadHoldsItsLogAtItsPosition::default()),
         Box::new(super::inv_holder::OneHolderAtAPosition::default()),
         Box::new(super::inv_timers_messages::EachArmingEndsOnce::default()),
         Box::new(super::inv_timers_messages::MessagesInTheirSendersOrder::default()),
@@ -130,18 +182,20 @@ pub fn every() -> Vec<Box<dyn Invariant>> {
         Box::new(super::inv_tenant::NoTenantCrossed::default()),
         Box::new(super::inv_policy::PolicyHolds::default()),
         Box::new(super::inv_durable::LaterAnswersSeeAReceipt::default()),
-        Box::new(super::inv_deploy::ADeployAsksOnce),
+        Box::new(super::inv_deploy::ADeployAsksOnce::default()),
         Box::new(super::inv_modules::DoorCallsJournaledOnce::default()),
         Box::new(super::inv_modules::EachCallEndsOnce::default()),
         Box::new(super::inv_modules::SendsOnceAJournaledStart::default()),
-        Box::new(super::inv_vault::MadeKeysInTheTable),
+        Box::new(super::inv_vault::MadeKeysInTheTable::default()),
         Box::new(super::inv_vault::ValuesSealedAtTheirVersion::default()),
         Box::new(super::inv_status_timers::StatusTimersFollowTheirStatus::default()),
         Box::new(super::inv_status_timers::FiresOnlyLiveArmings::default()),
-        Box::new(super::inv_keys::KeyGoesWhereBound),
-        Box::new(super::inv_keys::KeyStaysInside),
+        Box::new(super::inv_keys::KeyGoesWhereBound::default()),
+        Box::new(super::inv_keys::KeyStaysInside::default()),
         Box::new(super::inv_outside::EffectsRunAfterTheCommit::default()),
         Box::new(super::inv_outside::EffectsThatMayRepeatSaySo::default()),
+        Box::new(super::inv_acts_in::ActsInItsTenant::default()),
+        Box::new(super::inv_who::MovesRecordTheirCaller::default()),
         // Last: it runs every request and fire again, so a defect another invariant here judges breaks that one first.
         Box::new(super::inv_log_position::CheckedAtItsPosition::default()),
     ]
@@ -165,11 +219,38 @@ pub struct Heard {
     pub sent_at: usize,
     /// The moment its end was heard, or its time ran out with none heard; `None` while it goes on.
     pub ended_at: Option<usize>,
+    /// The moment its shell made it, among the shells' own moments, each the making of an ask or the taking of an
+    /// ask's end by its shell (`Sees::taken`), in the order they happened; and its node's monotonic clock then, as the
+    /// front last read it, and when its end came, as the shell stamps what it hears (none while the node is down, or
+    /// for an end not heard).
+    pub made_at: u64,
+    pub made_mono: Option<u64>,
+    pub ended_mono: Option<u64>,
     /// The caller at a node's front it was asked for, by that caller's number (`Front::begin_tries`), or none.
     pub front_request: Option<u64>,
     /// The try of that caller's request it was asked for, each try an HTTP request at a node's front, by the front's
     /// count of them, or none.
     pub front_try: Option<u64>,
+}
+
+/// One try at a node's front, each an HTTP request, as its caller sees it: the request it sent, as it sent it, its
+/// credential and every header among it, and the answer it was shown, if one came. Its asks are those whose
+/// `Heard::front_try` is its `try_of`.
+#[derive(Clone, Debug)]
+pub struct FrontTry {
+    /// The caller it is a try of (`Heard::front_request`), and which try of the run's it is (`Heard::front_try`).
+    pub caller: u64,
+    pub try_of: u64,
+    /// The node whose front it went to.
+    pub node: u64,
+    pub request: temper_api::ApiRequest,
+    /// The answer its caller was shown: `None` while it goes on, or once its node's life ended under it with none.
+    pub answer: Option<temper_api::ApiAnswer>,
+    /// When it began, and when it ended, on the run's clock.
+    pub began_ms: u64,
+    pub ended_ms: Option<u64>,
+    /// Which of its node's processes it went to, as the front last read the node's boots: none while the node is down.
+    pub life: Option<u64>,
 }
 
 /// Each ask the one client has finished, in the order their ends were heard, each as it was when it finished: rows are
@@ -301,6 +382,8 @@ pub struct Observed<'a> {
     actors: &'a [String],
     apps: &'a Loaded,
     served: &'a ServedAt,
+    tried: &'a [FrontTry],
+    taken: &'a [(u64, u64)],
 }
 
 impl<'a> Observed<'a> {
@@ -318,7 +401,15 @@ impl<'a> Observed<'a> {
             actors,
             apps,
             served,
+            tried: &[],
+            taken: &[],
         }
+    }
+
+    /// The same, seeing these tries at the nodes' fronts, and when each shell took each ask's end.
+    #[must_use]
+    pub const fn trying(self, tried: &'a [FrontTry], taken: &'a [(u64, u64)]) -> Self {
+        Self { tried, taken, ..self }
     }
 
     /// The run's clock.
@@ -556,6 +647,12 @@ impl Sees for Observed<'_> {
     fn asking(&self) -> &[Heard] {
         self.asking
     }
+    fn tried(&self) -> &[FrontTry] {
+        self.tried
+    }
+    fn taken(&self) -> &[(u64, u64)] {
+        self.taken
+    }
     fn app_of(&self, bundle: &str) -> Option<&App> {
         Observed::app_of(self, bundle)
     }
@@ -634,12 +731,14 @@ pub struct Snapshot {
     actors: Vec<String>,
     heard: HeardLog,
     asking: Vec<Heard>,
+    tried: Vec<FrontTry>,
+    taken: Vec<(u64, u64)>,
     apps: Vec<(String, App)>,
     served: Vec<(String, String)>,
     /// Each actor it can name whose change files the bucket holds some of.
     stored: BTreeSet<String>,
-    /// Each actor a client asked of, with its rows as the bucket's files rebuilt them when this was taken, for the
-    /// audit's look after the quiet phase (audit.rs).
+    /// Each actor a client asked of, and each app's control actor, with its rows as the bucket's files rebuilt them when
+    /// this was taken, for the audit's look after the quiet phase (audit.rs) and grants_reach_in_time's at the end.
     rebuilt: BTreeMap<String, BucketRows>,
     /// What the operator's object store held, by each object's target, and the vault's configuration, if any.
     objects: BTreeMap<String, Vec<u8>>,
@@ -735,6 +834,8 @@ impl Snapshot {
             actors: seen.actors().to_vec(),
             heard: seen.heard.clone(),
             asking: seen.asking.to_vec(),
+            tried: seen.tried.to_vec(),
+            taken: seen.taken.to_vec(),
             apps: seen.apps.to_vec(),
             served: seen.served.to_vec(),
             objects: Sees::store_objects(seen),
@@ -800,6 +901,12 @@ impl Sees for Snapshot {
     }
     fn asking(&self) -> &[Heard] {
         &self.asking
+    }
+    fn tried(&self) -> &[FrontTry] {
+        &self.tried
+    }
+    fn taken(&self) -> &[(u64, u64)] {
+        &self.taken
     }
     fn app_of(&self, bundle: &str) -> Option<&App> {
         app_of(&self.apps, bundle)

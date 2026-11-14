@@ -3,14 +3,41 @@
 //! node's reads alone ([`NodeReads`]), so a node and a simulator of one run the same rule over their own reads.
 //!
 //! v2's own patch (decision 188): these were `temperd_runtime::node::Node`'s methods, moved here as they were written,
-//! with the node's reads behind a trait.
-use std::collections::BTreeMap;
+//! with the node's reads behind a trait, and [`WithFiles`], which `Node::has_files` kept in its own body.
+use std::collections::{BTreeMap, BTreeSet};
 
 use temperd_ownership::store::{Operation, Response};
 use temperd_ownership::{Owner, actor_prefix, is_shortened, named_in, owner_key};
 
 use crate::MessageId;
 use crate::core::View;
+
+/// How many actors a node remembers seeing a file of, so a warm request pays for no listing. Past this it forgets them
+/// all, and each costs one listing more.
+const KEPT_WITH_FILES: usize = 65_536;
+
+/// The actors a node's door has seen a file of, in this life of the node. A file stays, so these need no listing: the
+/// door asks [`WithFiles::seen`] before it lists, and tells [`WithFiles::listed`] what a listing found.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WithFiles(BTreeSet<String>);
+
+impl WithFiles {
+    /// A listing found a file of this actor before, so it has files and needs no listing now.
+    #[must_use]
+    pub fn seen(&self, actor: &str) -> bool {
+        self.0.contains(actor)
+    }
+
+    /// A listing of this actor ended, and found a file of it or none.
+    pub fn listed(&mut self, actor: &str, any: bool) {
+        if any {
+            if self.0.len() >= KEPT_WITH_FILES {
+                self.0.clear();
+            }
+            self.0.insert(actor.to_owned());
+        }
+    }
+}
 
 /// What a node's facts read of the node they are about: its clock, what its execution holds, and its store.
 pub trait NodeReads {

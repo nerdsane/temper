@@ -3,7 +3,15 @@
 # proof step, real Verus and the real gate: a sound module passes, also one that says assume in a comment, and refused are
 # a value its contract forbids (a negative amount where the contract says at least zero), an author's `ensures true`, an
 # ensures through assume(false), admit, external_body in each spelling, an assumed spec, a macro, unsafe code, a source
-# that closes or leaves open the place it is put in, and an answer of another type. A constraint a guard checks at the
+# that closes or leaves open the place it is put in, an answer of another type, and a branch on `cfg!`, which reads the
+# target it is built for: Verus runs for the host and rustc builds for wasm32, so Verus would prove a branch no node runs.
+# A call under a cfg attribute, and a cfg_attr, are refused too, and a sound module that says cfg only in a comment, a
+# string or a longer name passes.
+# What reads the place a source sits in is refused when called: line!(), with its bound set between the line Verus
+# reads and the line rustc builds (read from the two files admission writes), column!(), file!() and module_path!(),
+# and each under another name a `use` item gives it (cfg as c, line as here, in a brace group). A
+# sound module whose variables are named cfg, line, column, file and module_path passes, and a source's own
+# `global size_of usize == 8` proves and then stops rustc's build for wasm32. A constraint a guard checks at the
 # boundary is not held to a proof, and a rule resting on a score staying under 100, with neither a guard nor a constraint,
 # is rejected as false. A Verus that can't run, or that proves nothing and exits 0, passes nothing. A tool run by admission
 # sees no environment and Verus needs one, so this runs the real step with a Verus that has its environment back

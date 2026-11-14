@@ -53,7 +53,7 @@ pub struct RuleJudgement {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RulesJudged {
     pub rules: Vec<RuleJudgement>,
-    /// Each search of sends no rule's search holds, as (what it covers, how it ended).
+    /// Each search of sends no rule's search holds, as (what it covers, how it ended and to what bounds).
     pub sends: Vec<(String, String)>,
     /// Stored states over every search.
     pub states: u64,
@@ -169,7 +169,10 @@ pub fn judge_rules_under(
     }
     let mut sends = Vec::new();
     for searched in &report.sends {
-        sends.push((searched.rule.clone().unwrap_or_default(), said_by(searched)));
+        // As the vacuity step's line of a search does: how it ended, how far it went and the bounds it searched to.
+        let printed = format!("{searched}");
+        let said: Vec<&str> = printed.lines().map(str::trim).collect();
+        sends.push((searched.rule.clone().unwrap_or_default(), said.join("; ")));
         if matches!(searched.ending, Ending::SendRefused(_)) {
             defect = Some(said_by(searched));
         }
@@ -235,6 +238,11 @@ pub fn judge_rules_under(
             reach: reach_of(app, rule),
             exploration,
             proof: outcome,
+            // Not read from the question: it is what every question asked today assumes, and nothing here computes it.
+            // A record's liveness rule is asked that what it leads to holds at once wherever its condition does, which
+            // assumes nothing of what the kernel does, and any other liveness rule is asked nothing (`obligations_of`),
+            // so the checker's clause on a proven liveness rule holds only as far as that does. A question that asks of
+            // a fair step, or of someone acting, must set this from what it asks.
             assumes: Assumes::OnlyWhatTheKernelDoes,
         };
         let basis = Basis::today(solver.clone(), this_checker(), Vec::new(), Vec::new());

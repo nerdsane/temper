@@ -20,12 +20,15 @@
 //!
 //! What it can't judge, it counts rather than passes over: a write of a commit no request of the client's caused (a
 //! timer's fire, a delivery, a message, a module's answer, the kernel's own), or whose request the client's record
-//! doesn't hold. `door_holds` says how many of each a look found; nothing yet asks a floor of them at a run's end
-//! (`at_the_end` could), so a storm that judges no write is not yet caught (inventory row "inv_door write side's gaps"
-//! names it). A log read that fails, whatever failed, is no look at that log, and neither is a log on
-//! a disk a fault changed where it lay, nor a node's serving none of it: it is kept, and read again at every later look
-//! until it reads, and what it holds is judged then, since what a log was judged at keeps only the commits judged. One still unread at the run's end,
-//! after the quiet phase, breaks it (`at_the_end`).
+//! doesn't hold. `door_holds` says how many of each a look found, and the seed's report says how many in all (`judged`,
+//! and `counted` beside it); nothing yet asks a floor of them at a run's end (`at_the_end` could), so a storm that
+//! judges no write is not yet caught (inventory row "inv_door write side's gaps" names it), only said. A walk that
+//! stops at a log it can't read keeps none of what it counted on that walk, and the commits it judged are passed over
+//! when the log is walked again, so the count can be low, never high. A log read that fails, whatever failed, is no
+//! look at that log, and neither is a log on a disk a fault changed where it lay, nor a node's serving none of it: it
+//! is kept, and read again at every later look until it reads, and what it holds is judged then, since what a log was
+//! judged at keeps only the commits judged. One still unread at the run's end, after the quiet phase, breaks it
+//! (`at_the_end`).
 //!
 //! It names no SPEC promise in `covers` yet. The same defect planted at the machine's own two asks, `policy_says_first`
 //! and `ask_policy` (the kernel asking its door of an App's or a stranger's move as a person's, as
@@ -60,7 +63,7 @@
 //! is the commit there that a walk from the first row would find and pass over, writing what it wrote. Any other log, and
 //! one whose last walk broke, is walked from its first row, as before. Each control log keeps the rows it decoded and
 //! what they hold, and is decoded again only when its rows are not the same.
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -114,7 +117,7 @@ pub enum Stopped {
 
 /// How many writes a look judged, and how many it could not.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Judged {
+pub struct DoorCounts {
     pub writes: u64,
     pub unjudged: u64,
 }
@@ -135,17 +138,17 @@ pub fn door_holds<'a>(
         impl Fn(&str, u64) -> Option<(MoveRequest, BTreeSet<String>)>,
     ),
     (judged_at, stood): (&mut BTreeMap<u64, CommitRecord>, &mut Stood),
-) -> Result<Judged, Stopped> {
+) -> Result<DoorCounts, Stopped> {
     let RunningScope::Actor(actor) =
         mint_running(served.actor).map_err(|why| Stopped::Broke(format!("{}: {why:?}", served.actor)))?
     else {
         // A tenant's platform log runs no app's door.
-        return Ok(Judged::default());
+        return Ok(DoorCounts::default());
     };
     let serving_in = actor.app();
     // The door of each bundle the log's commits ran under, made once.
     let mut doors: BTreeMap<String, Door> = BTreeMap::new();
-    let mut judged = Judged::default();
+    let mut judged = DoorCounts::default();
     for commit in served.log {
         let mut judge = None;
         let seen_before = judged_at.get(&commit.position) == Some(commit);
@@ -249,6 +252,8 @@ pub struct DoorHolds {
     walked: RefCell<BTreeMap<(u64, String), Walked>>,
     /// Each node's log of an app's control actor, as last decoded.
     controls: RefCell<BTreeMap<(u64, String), Decoded>>,
+    /// How many writes the looks so far judged, and how many they could not, each counted on each node that serves it.
+    counts: Cell<DoorCounts>,
 }
 
 impl Invariant for DoorHolds {
@@ -275,6 +280,15 @@ impl Invariant for DoorHolds {
             ))),
             None => Ok(()),
         }
+    }
+    fn judged(&self) -> Vec<(&'static str, u64)> {
+        vec![("writes asked of the door", self.counts.get().writes)]
+    }
+    fn counted(&self) -> Option<String> {
+        Some(format!(
+            "{} writes not judged, since no request of the client's caused them or its record doesn't hold that request",
+            self.counts.get().unjudged
+        ))
     }
 }
 
@@ -395,7 +409,13 @@ impl DoorHolds {
                 std::mem::take(&mut walk.stood)
             };
             match door_holds(served, (app_of, sent_as), (at, &mut stood)) {
-                Ok(_) => {}
+                Ok(found) => {
+                    let so_far = self.counts.get();
+                    self.counts.set(DoorCounts {
+                        writes: so_far.writes.saturating_add(found.writes),
+                        unjudged: so_far.unjudged.saturating_add(found.unjudged),
+                    });
+                }
                 // A walk that stopped came to no end: the next walks this log from its first row.
                 Err(Stopped::Broke(why)) => {
                     *walk = Walked::default();

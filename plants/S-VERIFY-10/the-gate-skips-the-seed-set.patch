@@ -3,15 +3,15 @@ line: vacuity-and-seeds: lamp.qnt's basis does not name seed 1 passing with comm
 why: S-VERIFY-10: with the seed program named, the gate's last step passes the vacuity checks and never runs the fixed seed set, and still says the step is whole, so a bundle is admitted with no seed run and nothing of a fault reached.
 
 diff --git a/crates/temper-admission/src/gate.rs b/crates/temper-admission/src/gate.rs
-index 57c93e17d..09b5b64b1 100644
+index cd066b410..303af1b18 100644
 --- a/crates/temper-admission/src/gate.rs
 +++ b/crates/temper-admission/src/gate.rs
-@@ -129,7 +129,8 @@ fn last_step(app: &App, bundle: &[u8], seeds: Option<&SeedTools>) -> LastStep {
-             ..LastStep::not_run()
+@@ -113,7 +113,8 @@ fn last_step(app: &App, bundle: &[u8], seeds: Option<&SeedTools>, modules: &[(St
+             ..LastStep::default()
          };
-     }
--    match seeds_of(app, bundle, seeds) {
-+    let _ = (bundle, seeds);
+     };
+-    match seeds_of(app, bundle, seeds, modules) {
++    let _ = (bundle, seeds, modules);
 +    match Ok::<Vec<String>, String>(Vec::new()) {
          Ok(lines) => {
              bounds.extend(lines);

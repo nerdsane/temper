@@ -110,8 +110,10 @@ pub fn framed(answer: &ApiAnswer) -> Vec<u8> {
     out
 }
 
-pub fn not_ready() -> Vec<u8> {
-    framed(&failed(FailureCode::Runtime))
+/// What a listener answers a whole request it held to its deadline before its node was ready (S-CLUSTER-03): serve
+/// frames it (`framed`), and the simulator's front gives it to its caller as it is.
+pub fn not_ready() -> ApiAnswer {
+    failed(FailureCode::Runtime)
 }
 
 pub fn busy() -> Vec<u8> {

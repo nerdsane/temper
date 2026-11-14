@@ -42,11 +42,14 @@ if said="$("$tie" replay "$root/models/trace-tie/samples/illegal.log")"; then
     exit 1
 fi
 
-# The real program under the check. Only the trace check's own word counts here: any other failure is
-# a crash of this check, and catches no plant.
+# The program under the check: the suite's storm, production's machine on every node under the seed's
+# faults, which the trace check judges at every step (decision 204 (a) took the trace check's own sample-actor
+# scenario, every_protocol_step_is_judged, away with the old scenarios). Only the trace check's own word counts
+# here: any other failure, another of the storm's invariants breaking first included, is a crash of this check,
+# and catches no plant.
 cd "$root"
 code=0
-said="$(cargo run -q --locked -p temper-v2 -- dst every_protocol_step_is_judged --seeds 4 2>&1)" || code=$?
+said="$(cargo run -q --locked -p temper-v2 -- dst a_storm_holds_every_invariant --seeds 4 2>&1)" || code=$?
 if [ "$code" -ne 0 ]; then
     tail -n 5 <<<"$said" | cut -c1-300
     grep -qF "trace check:" <<<"$said" && exit 1

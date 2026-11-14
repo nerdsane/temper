@@ -1,8 +1,11 @@
 //! The HTTP front of each node, as temper-serve runs production's API: production's own shell loop
 //! (`temper_api::shell::answer`) on one node, its asks through that node's door by the one client, once each, as a
-//! node's shell asks. The verdicts it reads of a bundle are what the real admission program journaled on it in that
-//! app's place in the storm's store (apps.rs), as temper-serve's program reads its store: nothing of the route, of the
-//! shell's loop or of admission's verdict is the suite's.
+//! node's shell asks. Each request begins as serve's does, once: held at its node until the node is ready, then past
+//! what the node asks of its grants before a request (`Sim::before_a_request`). Its nonces are serve's derivation
+//! (`temper_host::request_nonce`). The listener and the HTTP framing are not run here (AGENTS.md, docs/DST-CLAIMS.md).
+//! The verdicts it reads of a bundle are what the admission program journaled on it in that app's place in the
+//! storm's store (apps.rs), as temper-serve's program reads its store: nothing of the route, of the shell's loop or of
+//! admission's verdict is the suite's.
 //!
 //! Many requests are in flight at the fronts at once, as temper-serve answers each connection on a thread of its own:
 //! each request's shell is a future of production's loop, and each caller's tries of its request are the one client's
@@ -12,7 +15,7 @@
 use core::future::Future;
 use core::pin::Pin;
 use core::task::{Context, Poll, Waker};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -20,21 +23,23 @@ use temper_api::shell::{self, AskEnded, ShellsNode};
 use temper_api::{
     Admitting, Api, ApiAnswer, ApiRequest, NodeHeard, Route, StatusHeard, StatusMoved, newly_served, route_of,
 };
+use temper_host::grants::heard_within_the_window;
+use temper_host::request_nonce;
 use temper_host::status::{node_report, served_on_board};
 use temper_ir::limits::{Milliseconds, STATUS_WAIT_HELD};
 use temper_ir::verdict_record::VerdictRecord;
 use temper_kernel::Row;
 use temper_kernel::admitted::verdicts_among;
-use temper_kernel::caller::{NodeClaims, VerifyingAsk};
+use temper_kernel::caller::NodeClaims;
 use temper_kernel::outcome::CallEnded;
 use temper_kernel::outside::Journaled;
 use temper_kernel::platform::PlatformMachine;
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce};
 use temper_kernel::status::{ActorReport, AppServed, KernelCommit, NodeReport};
-use temper_sim::{ASK_HEAR_ITS_END_MS, ASK_WITHIN_MS, Event, Failure, NodeVault, Schedule, Sim};
+use temper_sim::{ASK_HEAR_ITS_END_MS, ASK_WITHIN_MS, Begun, Event, Failure, NodeVault, Schedule, Sim};
 
 use super::apps;
-use super::invariant::Heard;
+use super::invariant::{FrontTry, Heard};
 use super::storm::Judge;
 use crate::client::{self, Ask, Asks, To, Tries, Turn, Way};
 
@@ -42,13 +47,14 @@ use crate::client::{self, Ask, Asks, To, Tries, Turn, Way};
 /// journals what its operator admits; and every request in flight at the nodes' fronts.
 pub struct Front {
     api: Rc<Api>,
-    nonces: Schedule,
+    /// The cluster's root key, which each node's shell derives its nonces under, as serve's under its `--root-key`.
+    root: KeyBytes,
     /// The name of the storm's store of admission's verdicts, which its nodes also read (`temper_sim::BundleStore::at`).
     pub store: String,
     /// What the shells in flight ask of their nodes, and what came of it.
     book: Rc<RefCell<Book>>,
-    /// What each node's life keeps of the cluster log's claims of pairs, with that life, as serve's process keeps its
-    /// own: a node's later life, or a node that is down, keeps none of an earlier one's.
+    /// What each node's life keeps of what the cluster's log and its claimed tenants' logs answered, with that life, as
+    /// serve's process keeps its own: a node's later life, or a node that is down, keeps none of an earlier one's.
     claims: Rc<RefCell<BTreeMap<u64, LifesClaims>>>,
     /// Each caller with a request in flight, its shell going on or its next try to come.
     callers: Vec<Calling>,
@@ -77,7 +83,7 @@ impl Front {
     pub fn of(seed: u64, root: KeyBytes, store: &str) -> Self {
         Self {
             api: Rc::new(Api::new(KeyMaterial::from_bytes(root))),
-            nonces: Schedule::stream(seed, "suite front nonces"),
+            root,
             store: store.to_owned(),
             book: Rc::new(RefCell::new(Book::default())),
             claims: Rc::default(),
@@ -86,14 +92,6 @@ impl Front {
             next_caller: 0,
             tries_begun: 0,
         }
-    }
-
-    fn nonce(&mut self) -> Nonce {
-        let mut bytes = [0; 12];
-        for byte in &mut bytes {
-            *byte = u8::try_from(self.nonces.choose(256)).unwrap_or(0);
-        }
-        Nonce(bytes)
     }
 
     /// A caller's request, by the one client's tries (`client::Tries`): its first try at the node `to` names if that
@@ -116,6 +114,7 @@ impl Front {
             moves: moves.map(|actor| (actor.to_owned(), to)),
             shell: None,
             reads_a_status_at: None,
+            tried: None,
         })
     }
 
@@ -130,6 +129,7 @@ impl Front {
             moves: moves.map(|actor| (actor.to_owned(), To::Prefer(node))),
             shell: None,
             reads_a_status_at: None,
+            tried: None,
         })
     }
 
@@ -156,6 +156,7 @@ impl Front {
         if !over.is_empty() || self.callers.is_empty() {
             return Ok(Driven { over, stepped: false });
         }
+        self.hand_over_takes(judge);
         let before = sim.world().transition();
         sim.run_for(1, judge)?;
         let world = sim.world();
@@ -182,6 +183,7 @@ impl Front {
     fn go_on(&mut self, (sim, judge): (&mut Sim<PlatformMachine>, &mut Judge)) -> Result<Vec<Over>, Failure> {
         let mut over = vec![];
         loop {
+            self.hand_over_takes(judge);
             self.send((sim, judge))?;
             judge.settle(&mut self.book.borrow_mut());
             // A send can take the run on, its node's listener holding it or the node stopped, past an ask's time.
@@ -197,7 +199,7 @@ impl Front {
                     0
                 };
                 let mut calling = waiting.remove(next);
-                let (moved, ended) = self.turn(&mut calling, &world);
+                let (moved, ended) = self.turn(&mut calling, &world, &mut judge.tried);
                 went_on = went_on || moved;
                 match ended {
                     Some(answer) => over.push(Over {
@@ -207,16 +209,19 @@ impl Front {
                     None => self.callers.push(calling),
                 }
             }
-            if !went_on && self.book.borrow().queued.is_empty() {
+            let idle = {
+                let book = self.book.borrow();
+                book.queued.is_empty() && book.beginning.is_empty()
+            };
+            if !went_on && idle {
                 return Ok(over);
             }
         }
     }
 
     /// Each ask whose end no one heard in the time a node promises it, or, where the run was asked for a transition and
-    /// took none (`moved` false), every ask going on, ended unheard, as the one client's own wait for an end ends
-    /// (`client::ask_to`): it looks before each transition it would wait on, so an ask whose time ran out while it was
-    /// being sent waits on no transition more.
+    /// took none (`moved` false), every ask going on, ended unheard: it looks before each transition it would wait on,
+    /// so an ask whose time ran out while it was being sent waits on no transition more.
     fn unheard(&self, judge: &mut Judge, now_ms: u64, moved: bool) {
         let mut book = self.book.borrow_mut();
         let unheard: Vec<u64> = book
@@ -233,8 +238,20 @@ impl Front {
         book.until.retain(|id, _| judge.is_asking(*id));
     }
 
-    /// Each ask the shells made, sent once, in the order they made them.
+    /// Each end a shell has taken since the last time, handed to the judge, as it was taken (`Judge::taken`): before each
+    /// send, and before each transition, so every look sees each one its shells have taken.
+    fn hand_over_takes(&self, judge: &mut Judge) {
+        judge.taken.append(&mut self.book.borrow_mut().taken);
+    }
+
+    /// Each request whose shell is to begin, begun at its node as serve's begins one, once (`Sim::before_a_request`: its
+    /// listener's hold, and the node's asks of its grants before a request); then each ask the shells made, sent once, in
+    /// the order they made them.
     fn send(&self, (sim, judge): (&mut Sim<PlatformMachine>, &mut Judge)) -> Result<(), Failure> {
+        while let Some((try_of, node, life)) = self.next_beginning() {
+            let begun = sim.before_a_request(node, life, judge)?;
+            self.book.borrow_mut().begun.insert(try_of, begun);
+        }
         loop {
             let Some(ask) = ({
                 let mut book = self.book.borrow_mut();
@@ -262,6 +279,9 @@ impl Front {
                     id: ask.id,
                     sent_at: 0,
                     ended_at: None,
+                    made_at: ask.made_at,
+                    made_mono: ask.made_mono,
+                    ended_mono: None,
                     front_request: Some(ask.caller),
                     front_try: Some(ask.try_of),
                 },
@@ -269,19 +289,26 @@ impl Front {
             );
             let sent = Ask {
                 way: ask.way,
-                is,
                 actor: &ask.actor,
                 body: &ask.body,
             };
-            client::send_now(sim, judge, ask.node, sent)?;
+            let call = client::send_now(sim, judge, ask.node, sent)?;
+            judge.sent_as(call);
         }
     }
 
-    /// The clocks each shell reads, and the vault each node's life keeps, as the run has them now. Once each transition,
-    /// each node's board is read as serve's pointer turns read it, so each app it newly says it serves is told to its
-    /// status waits. And what each node a shell reads a status at says of itself, as a status reads it there
-    /// (`OnNode::reports`): only those nodes, since a read of every node after every transition would read each of its
-    /// actors for nothing.
+    /// The first request whose shell is to begin, taken off the queue: its try's number, its node and the life of the
+    /// node it came to.
+    fn next_beginning(&self) -> Option<(u64, u64, Option<u64>)> {
+        let mut book = self.book.borrow_mut();
+        (!book.beginning.is_empty()).then(|| book.beginning.remove(0))
+    }
+
+    /// The clocks each shell reads, and the vault each node's life keeps, as the run has them now. Once each
+    /// transition, each node's board is read as serve's pointer turns read it, so each app it newly says it serves is
+    /// told to its status waits. And what each node a shell reads a status at says of itself, as a status reads it
+    /// there (`OnNode::reports`): only those nodes, since a read of every node after every transition would read each
+    /// of its actors for nothing.
     fn read_clocks(&self, sim: &Sim<PlatformMachine>) {
         let world = sim.world();
         let mut book = self.book.borrow_mut();
@@ -301,15 +328,14 @@ impl Front {
             .map(|view| Life {
                 node: view.id(),
                 boots: view.boots(),
+                mono_ms: view.mono_ms().unwrap_or_default(),
+                boot_ms: view.boot_ms(),
             })
             .collect();
         let lives = book.lives.clone();
-        self.claims.borrow_mut().retain(|node, kept| {
-            lives.contains(&Life {
-                node: *node,
-                boots: kept.boots,
-            })
-        });
+        self.claims
+            .borrow_mut()
+            .retain(|node, kept| lives.iter().any(|life| life.node == *node && life.boots == kept.boots));
         if book.boards_read_at != Some(world.transition()) {
             book.boards_read_at = Some(world.transition());
             for view in &nodes {
@@ -343,7 +369,13 @@ impl Front {
 
     /// One caller goes on as far as it can without the run moving: whether it did anything, and its last try's answer
     /// if it is over.
-    fn turn(&mut self, calling: &mut Calling, world: &temper_sim::World<'_>) -> (bool, Option<Option<ApiAnswer>>) {
+    /// Each try it begins, and the answer each was shown, goes in `tried`, as its caller sees it.
+    fn turn(
+        &mut self,
+        calling: &mut Calling,
+        world: &temper_sim::World<'_>,
+        tried: &mut Vec<FrontTry>,
+    ) -> (bool, Option<Option<ApiAnswer>>) {
         let mut context = Context::from_waker(Waker::noop());
         let mut moved = false;
         loop {
@@ -357,6 +389,9 @@ impl Front {
                     calling.shell = None;
                     calling.reads_a_status_at = None;
                     moved = true;
+                    if let Some(one) = calling.tried.take().and_then(|at| tried.get_mut(at)) {
+                        one.ended_ms = Some(world.elapsed_ms());
+                    }
                     match calling.tries.as_mut() {
                         Some(tries) => tries.heard_nothing(world.elapsed_ms()),
                         None => return (true, Some(None)),
@@ -366,6 +401,10 @@ impl Front {
                 calling.shell = None;
                 calling.reads_a_status_at = None;
                 moved = true;
+                if let Some(one) = calling.tried.take().and_then(|at| tried.get_mut(at)) {
+                    one.answer = Some(answer.clone());
+                    one.ended_ms = Some(world.elapsed_ms());
+                }
                 match calling.tries.as_mut() {
                     Some(tries) => tries.heard(answer.clone(), unavailable(&answer), world.elapsed_ms()),
                     None => return (true, Some(Some(answer))),
@@ -389,21 +428,42 @@ impl Front {
                 caller: calling.id,
                 try_of: self.tries_begun,
                 moves: calling.moves.clone(),
-                nonce: self.nonce(),
+                root: self.root,
                 store: self.store.clone(),
                 keeps_a_vault: world.keeps_vaults(),
                 vault: world.vault(node),
                 life: self.book.borrow().life_of(node),
                 claims: Rc::clone(&self.claims),
+                asked_last: Cell::new(0),
+                began_in: Cell::new((0, 0)),
             };
             let request = (calling.request)(world.elapsed_ms());
+            calling.tried = Some(tried.len());
+            tried.push(FrontTry {
+                caller: calling.id,
+                try_of: self.tries_begun,
+                node,
+                request: request.clone(),
+                answer: None,
+                began_ms: world.elapsed_ms(),
+                ended_ms: None,
+                life: self.book.borrow().life_of(node),
+            });
             let reads_a_status = matches!(
                 route_of(&request.method, &request.path),
                 Some(Route::Status { .. } | Route::AppStatus { .. })
             );
             calling.reads_a_status_at = reads_a_status.then_some(node);
             let api = Rc::clone(&self.api);
-            calling.shell = Some(Box::pin(async move { shell::answer(&api, &on, &request).await }));
+            // As serve's listener hands a whole request to its shell, which asks its grants before it answers
+            // (`Shell::answer`); one its listener held to its deadline is told so (`temper_api::http::not_ready`).
+            calling.shell = Some(Box::pin(async move {
+                if on.begun().await {
+                    shell::answer(&api, &on, &request).await
+                } else {
+                    temper_api::http::not_ready()
+                }
+            }));
             moved = true;
         }
     }
@@ -440,6 +500,8 @@ struct Calling {
     shell: Option<Pin<Box<dyn Future<Output = ApiAnswer>>>>,
     /// The node its try's shell reads a status at, while it goes on.
     reads_a_status_at: Option<u64>,
+    /// Where its try going on is in the judge's record of the tries (`Judge::tried`).
+    tried: Option<usize>,
 }
 
 /// What the shells in flight ask of their nodes, shared between each shell (`OnNode`), the front that sends their asks
@@ -474,13 +536,34 @@ pub struct Book {
     dropped: BTreeSet<u64>,
     /// Each node up and how many processes it has had, as the front last read them, so one life is told from the next.
     lives: Vec<Life>,
+    /// When on its node's monotonic clock each ask's end was heard, by the ask's id, as the judge heard it
+    /// (`Judge::heard`), until its shell takes it.
+    heard_mono: BTreeMap<u64, u64>,
+    /// The ask a shell has just taken the end of, and when that end was heard, for its `heard_reply`.
+    just_heard: Option<(u64, u64)>,
+    /// Each try whose shell is to begin, by the front's count of tries, at its node and the life of the node it came to,
+    /// in the order they came.
+    beginning: Vec<(u64, u64, Option<u64>)>,
+    /// How each try's beginning ended, by the front's count of tries, until its shell takes it.
+    begun: BTreeMap<u64, Begun>,
+    /// How many nonces each life of each node has made, by the node and its count of processes, as serve's shell counts
+    /// its requests.
+    nonces_made: BTreeMap<(u64, u64), u64>,
+    /// How many of the shells' moments there have been, each the making of an ask or the taking of an end
+    /// (`Heard::made_at`), and each end taken since the judge was last handed them, by its ask's id, with its moment.
+    shell_moments: u64,
+    taken: Vec<(u64, u64)>,
 }
 
-/// A node up, and how many processes it has had, which tells its life from an earlier one's.
+/// A node up, how many processes it has had, which tells its life from an earlier one's, and its monotonic clock, which
+/// the window of what it heard counts on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Life {
     node: u64,
     boots: u64,
+    mono_ms: u64,
+    /// Its wall clock when its program began (`NodeView::boot_ms`).
+    boot_ms: Option<u64>,
 }
 
 /// What one life of a node keeps of the cluster log's claims of pairs, with which of the node's processes it is.
@@ -496,9 +579,22 @@ impl Book {
         self.lives.iter().find(|life| life.node == node).map(|life| life.boots)
     }
 
+    /// This node's monotonic clock, as the front last read it: none while it is down.
+    fn mono_of(&self, node: u64) -> Option<u64> {
+        self.lives
+            .iter()
+            .find(|life| life.node == node)
+            .map(|life| life.mono_ms)
+    }
+
     /// That this ask ended so, for its shell to take.
     pub fn ended(&mut self, id: u64, ended: AskEnded) {
         self.ended.insert(id, ended);
+    }
+
+    /// When on its node's monotonic clock this ask's end came, which its shell stamps what it keeps of it with.
+    pub fn heard_at(&mut self, id: u64, mono_ms: u64) {
+        self.heard_mono.insert(id, mono_ms);
     }
 
     /// What these nodes heard that may move a status, in the order they heard it, each told to its node's status waits.
@@ -557,6 +653,9 @@ struct Queued {
     actor: String,
     body: Vec<u8>,
     to: To,
+    /// The shells' moment it was made at, and its node's monotonic clock then (`Heard::made_at`).
+    made_at: u64,
+    made_mono: Option<u64>,
 }
 
 /// How an ask's end, as the client heard it, reads to the shell that made it.
@@ -582,7 +681,8 @@ struct OnNode {
     try_of: u64,
     /// The actor of its caller's own move, if it asks one, and where its caller's first try went.
     moves: Option<(String, To)>,
-    nonce: Nonce,
+    /// The cluster's root key, which its nonces are derived under.
+    root: KeyBytes,
     /// Where admission journals its verdicts.
     store: String,
     /// Whether the node was told of a vault, and the vault its life kept when the try began, which dies with that life
@@ -592,16 +692,34 @@ struct OnNode {
     /// The life of the node when the try began, whose claims its shell reads and keeps to: a reply its shell hears after
     /// that life ended is not kept, as serve's shell ends with its process.
     life: Option<u64>,
-    /// What each node's life keeps of the cluster log's claims (`Front::claims`).
+    /// What each node's life keeps of what the cluster's log and its claimed tenants' logs answered (`Front::claims`).
     claims: Rc<RefCell<BTreeMap<u64, LifesClaims>>>,
+    /// The id of the ask its shell made last, whose end `heard_reply` is told of.
+    asked_last: Cell<u64>,
+    /// The life of its node its request began in and that life's boot, once it has begun (`begun`): what its nonces
+    /// are derived under, as serve's shell derives them under its own process's.
+    began_in: Cell<(u64, u64)>,
 }
 
 impl OnNode {
+    /// Its request begins at its node, once, in the life of the node it came to, as serve's listener hands it on and
+    /// its shell asks its grants: the front begins it (`Front::send`), and this awaits how that ended.
+    fn begun(&self) -> Beginning<'_> {
+        self.book
+            .borrow_mut()
+            .beginning
+            .push((self.try_of, self.node, self.life));
+        Beginning { on: self }
+    }
+
     /// One ask, once, by this way in: the front sends it, and this awaits its end.
     fn once(&self, way: Way, actor: &str, body: &[u8]) -> Awaiting {
         let mut book = self.book.borrow_mut();
         book.last_ask = book.last_ask.saturating_add(1);
         let id = book.last_ask;
+        self.asked_last.set(id);
+        book.shell_moments = book.shell_moments.saturating_add(1);
+        let (made_at, made_mono) = (book.shell_moments, book.mono_of(self.node));
         // The asks of its caller's own move are its caller's, and go where its first try went.
         let to = match &self.moves {
             Some((moved, to)) if moved == actor => *to,
@@ -616,10 +734,47 @@ impl OnNode {
             actor: actor.to_owned(),
             body: body.to_vec(),
             to,
+            made_at,
+            made_mono,
         });
         Awaiting {
             book: Rc::clone(&self.book),
             id,
+        }
+    }
+}
+
+/// How a request's beginning at its node ended, which the front tells and this takes. One whose node's life ended
+/// first, before or after its node handed it on, is never over, and its caller hears nothing, as a dropped connection
+/// tells it nothing.
+struct Beginning<'a> {
+    on: &'a OnNode,
+}
+
+impl Future for Beginning<'_> {
+    /// Whether its node's listener handed it on, or else held it to its deadline.
+    type Output = bool;
+    fn poll(self: Pin<&mut Self>, _context: &mut Context<'_>) -> Poll<bool> {
+        let on = self.on;
+        let mut book = on.book.borrow_mut();
+        let begun = book.begun.remove(&on.try_of);
+        // The life it began in, as the front last read the node: one gone since took the connection with it.
+        let life = book
+            .lives
+            .iter()
+            .find(|life| life.node == on.node && Some(life.boots) == on.life)
+            .and_then(|life| Some((life.boots, life.boot_ms?)));
+        match (begun, life) {
+            (Some(Begun::Goes), Some(began_in)) => {
+                on.began_in.set(began_in);
+                Poll::Ready(true)
+            }
+            (Some(Begun::NotReady), _) => Poll::Ready(false),
+            (Some(Begun::Goes | Begun::Gone), _) => {
+                book.dropped.insert(on.caller);
+                Poll::Pending
+            }
+            (None, _) => Poll::Pending,
         }
     }
 }
@@ -633,15 +788,21 @@ struct Awaiting {
 impl Future for Awaiting {
     type Output = AskEnded;
     fn poll(self: Pin<&mut Self>, _context: &mut Context<'_>) -> Poll<AskEnded> {
-        match self.book.borrow_mut().ended.remove(&self.id) {
-            Some(ended) => Poll::Ready(ended),
+        let mut book = self.book.borrow_mut();
+        match book.ended.remove(&self.id) {
+            Some(ended) => {
+                book.just_heard = book.heard_mono.remove(&self.id).map(|mono_ms| (self.id, mono_ms));
+                book.shell_moments = book.shell_moments.saturating_add(1);
+                let at = book.shell_moments;
+                book.taken.push((self.id, at));
+                Poll::Ready(ended)
+            }
             None => Poll::Pending,
         }
     }
 }
 
-/// A shell's wait, until the run's clock reaches `until_ms`, or the run, asked for a transition, takes none, as the
-/// one client's wait ends then (`client::wait`).
+/// A shell's wait, until the run's clock reaches `until_ms`, or the run, asked for a transition, takes none.
 struct Until {
     book: Rc<RefCell<Book>>,
     until_ms: u64,
@@ -697,10 +858,10 @@ impl Future for Carrying {
 }
 
 /// A status wait a shell holds (`?after=`), as serve's holds one: until what its node has heard since the wait last
-/// looked may have moved what it reads, by production's rule (`temper_api::StatusHeard::still_holds`), or the longest a wait
-/// is held passes on the node's own clock (`STATUS_WAIT_HELD`), or the run, asked for a transition, takes none, as the
-/// one client's wait ends then (`client::wait`). If the node's life that kept its vault ends while it holds, its caller
-/// hears nothing, as serve's held thread dies with its process.
+/// looked may have moved what it reads, by production's rule (`temper_api::StatusHeard::still_holds`), or the longest a
+/// wait is held passes on the node's own clock (`STATUS_WAIT_HELD`), or the run, asked for a transition, takes none. If
+/// the node's life that kept its vault ends while it holds, its caller hears nothing, as serve's held thread dies with
+/// its process.
 struct HeldWait<'a> {
     book: Rc<RefCell<Book>>,
     node: u64,
@@ -745,8 +906,15 @@ impl ShellsNode for OnNode {
     fn now_ms(&self) -> u64 {
         self.book.borrow().clock_of(self.node)
     }
+    /// As serve's shell takes each nonce (`temper_host::request_nonce`): under the cluster's root key, for this node,
+    /// the boot of the life its request began in, and how many nonces that life made before.
     fn nonce(&self) -> Nonce {
-        self.nonce
+        let (boots, boot_ms) = self.began_in.get();
+        let mut book = self.book.borrow_mut();
+        let made = book.nonces_made.entry((self.node, boots)).or_default();
+        let count = *made;
+        *made = made.saturating_add(1);
+        request_nonce(&self.root, self.node, boot_ms, count)
     }
     fn wait_ms(&self, ms: u64) -> impl Future<Output = ()> {
         let book = self.book.borrow();
@@ -818,16 +986,24 @@ impl ShellsNode for OnNode {
     }
     fn heard_no_verdict(&self, _asked: &Admitting, _hash: &str) {}
     fn heard_a_move(&self, _actor: &str, _ended: CallEnded<'_>) {}
-    fn kept(&self, asked: &VerifyingAsk) -> Option<Vec<u8>> {
+    /// As serve's: under the window by this node's own monotonic clock, through the host's one rule.
+    fn kept(&self, actor: &str, body: &[u8], claim: bool) -> Option<Vec<u8>> {
+        let mono_ms = self.book.borrow().mono_of(self.node)?;
         let kept = self.claims.borrow();
         let lifes = kept.get(&self.node)?;
+        let fresh = |heard_ms| heard_within_the_window(heard_ms, mono_ms);
         (Some(lifes.boots) == self.life)
-            .then(|| lifes.claims.reply_to(asked))
+            .then(|| lifes.claims.reply_to(actor, body, claim, fresh))
             .flatten()
     }
-    fn heard_of_the_door(&self, asked: &VerifyingAsk, reply: &[u8]) {
-        let now = self.book.borrow().life_of(self.node);
-        let Some(life) = self.life.filter(|life| now == Some(*life)) else {
+    /// Stamped with when its end came, as the judge heard it (`Judge::heard`), as serve's shell stamps what it hears.
+    fn heard_reply(&self, actor: &str, body: &[u8], reply: &[u8], claim: bool) {
+        let (now, mono_ms) = {
+            let mut book = self.book.borrow_mut();
+            let heard = book.just_heard.take().filter(|(id, _)| *id == self.asked_last.get());
+            (book.life_of(self.node), heard.map(|(_, mono_ms)| mono_ms))
+        };
+        let (Some(life), Some(mono_ms)) = (self.life.filter(|life| now == Some(*life)), mono_ms) else {
             return;
         };
         let mut kept = self.claims.borrow_mut();
@@ -838,7 +1014,7 @@ impl ShellsNode for OnNode {
                 claims: NodeClaims::default(),
             };
         }
-        lifes.claims.heard(asked, reply);
+        lifes.claims.heard(actor, body, reply, claim, mono_ms);
     }
 }
 
