@@ -1047,7 +1047,6 @@ pub fn judged_cases() -> (usize, Vec<String>) {
 
 type SeedCase<'a> = (&'a str, &'a [(u64, i32, &'a str)], &'a str);
 type FirstCase<'a> = (&'a str, &'a BTreeMap<u64, bool>, Vec<Seed>, Vec<u64>);
-type BesideCase<'a> = (&'a str, i32, i32, (&'static str, String), &'a str);
 
 /// A storm plant's rules on the clean tree's seeds 1, 4 and 6: which of them it is judged on, and its verdict from
 /// their runs.
