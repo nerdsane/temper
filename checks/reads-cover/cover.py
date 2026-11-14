@@ -8,8 +8,10 @@ A file its build compiles that those inputs leave out can change while the old p
 reads line this finds the cargo commands in its script and in the scripts under checks/ and tools/ it names,
 builds each distinct one once with --message-format=json in the target directory given, reads the dep-info rustc
 writes beside each artifact of a package in this tree, and holds every file there under this tree to the check's
-inputs. Two commands of temper-v2 build too, as tools/temper-v2/src says: `dst`, the workspace's temper-scenarios
-(dst.rs, `build`), and `determinism`, every target of the workspace under every feature (determinism.rs). A build
+inputs. Six commands of temper-v2 build too, as tools/temper-v2/src says (TOOL_BUILDS): `dst`, the workspace's
+temper-scenarios (dst.rs, `build`), `determinism`, every target of the workspace under every feature
+(determinism.rs), and `core-build`, `crate-graph`, `no-escapes` and `ledger-check`, every target of the workspace
+(structure.rs's `compiler_reads`). A build
 runs in the debug profile whatever the command asks, since the profile changes no file compiled here. A command that
 names no package, binary or workspace builds where it was run, such as a model under models/, so it is named as
 not judged. Exit 1 is a compiled file a reads line misses, and exit 2 that this could not tell.
@@ -21,18 +23,24 @@ import re
 import subprocess
 import sys
 
-ROOT = os.path.realpath(os.getcwd())
-TARGET = os.path.realpath(sys.argv[1])
-TOOL = sys.argv[2]
+ROOT = TARGET = TOOL = None  # set by `start`, inside the run's handler
 
 # How a script runs cargo: by name, or through a variable holding its path (tools/seeds/pinned.sh's "$cargo").
 CARGO = re.compile(r'(?:^|[\s(;&|`])(?:cargo|"\$cargo"|\$cargo|"\$\{cargo\}"|\$\{cargo\})\s+(build|run|test|check|clippy)\b(.*)')
 # Where a shell command's words end.
 ENDS = re.compile(r"\|\||&&|;|\||\)|`|\s[0-9]?[<>]")
-# What temper-v2's own commands build, as dst.rs's `build` and determinism.rs's check run them.
+# What temper-v2's own commands build, in the words build_of writes: dst.rs's `build`, determinism.rs's check, and
+# structure.rs's `compiler_reads`, the workspace's every target, which core-build, crate-graph and no-escapes run
+# (structure.rs) and ledger-check too (ledger.rs). core-build's build of the core for no operating system compiles
+# those crates' files again, for another target.
+EVERY_TARGET = ("check", ("--all-targets", "--workspace"))
 TOOL_BUILDS = {
     "dst": ("build", ("--bin", "temper-scenarios", "--workspace")),
-    "determinism": ("check", ("--workspace", "--all-targets", "--all-features")),
+    "determinism": ("check", ("--all-features", "--all-targets", "--workspace")),
+    "core-build": EVERY_TARGET,
+    "crate-graph": EVERY_TARGET,
+    "no-escapes": EVERY_TARGET,
+    "ledger-check": EVERY_TARGET,
 }
 
 
@@ -241,7 +249,16 @@ def main():
     sys.exit(1 if failing else 0)
 
 
-try:
+def start():
+    global ROOT, TARGET, TOOL
+    if len(sys.argv) != 3:
+        cannot("usage: cover.py <a target directory of this check's own> <temper-v2's binary>")
+    ROOT, TARGET, TOOL = os.path.realpath(os.getcwd()), os.path.realpath(sys.argv[1]), sys.argv[2]
     main()
-except (OSError, ValueError, KeyError, IndexError) as error:
+
+
+# Exit 1 is a miss alone: anything this didn't expect, whatever it is, is could not tell.
+try:
+    start()
+except Exception as error:
     cannot(f"{type(error).__name__}: {error}")
