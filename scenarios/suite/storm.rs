@@ -199,6 +199,38 @@ const READS: u32 = 2_000;
 /// `reports`, which answers none today), so that a status read is answered by the node and not by the front.
 const READ_ROUTES: usize = 4;
 
+/// One storm of the suite, as data (decision 208: a few storms, each over a couple of the suite's apps and its own
+/// invariants, as temperd's own storms are each their own, vendor/temperd/crates/dst/src/scenarios/swarm.rs): the apps
+/// each of its tenants installs, how often it draws each kind of step before its seed scales the mix, and the
+/// invariants it holds every step of its run to. Every storm runs on the same `Run`, through the same front, setup and
+/// quiet phase.
+pub struct Storm {
+    /// The apps each of its tenants installs, by their readable names in `APP_NAMES`.
+    apps: &'static [&'static str],
+    /// How often it draws each kind of step but a read, and a read, on one scale, before its seed scales them.
+    kinds: &'static [(Kind, u32)],
+    reads: u32,
+    /// The invariants it holds every step of its run to, and the end look.
+    judges: fn() -> Vec<Box<dyn Invariant>>,
+}
+
+/// The storm of every app of the suite and every invariant (`a_storm_holds_every_invariant`), and the storm the written
+/// schedules start as.
+pub const EVERY_INVARIANT: Storm = Storm {
+    apps: &APP_NAMES,
+    kinds: &KINDS,
+    reads: READS,
+    judges: invariant::every,
+};
+
+impl Storm {
+    /// Whether its tenants install this app, by its place among `APP_NAMES` (a written schedule's own app, past them, is
+    /// the schedule's to install).
+    fn installs(&self, app: usize) -> bool {
+        APP_NAMES.get(app).is_none_or(|name| self.apps.contains(name))
+    }
+}
+
 /// What one seed's storm turns on, from a stream of its own, so the same seed always gets the same run.
 #[derive(Clone, Debug)]
 pub struct Swarm {
@@ -231,15 +263,16 @@ pub struct Tenant {
 }
 
 impl Swarm {
-    /// This seed's storm.
+    /// This seed's run of this storm.
     #[must_use]
-    pub fn of(seed: u64) -> Self {
+    pub fn of(seed: u64, storm: &Storm) -> Self {
         let mut draw = Schedule::stream(seed, "suite storm");
         let count = NODES[draw.choose(NODES.len())];
         let steps = STEPS[draw.choose(STEPS.len())];
         let records = RECORDS[draw.choose(RECORDS.len())];
         let tenants = TENANTS[draw.choose(TENANTS.len())];
-        let mut kinds: Vec<(Kind, u32)> = KINDS
+        let mut kinds: Vec<(Kind, u32)> = storm
+            .kinds
             .iter()
             .map(|(kind, weight)| (*kind, weight.saturating_mul(SCALES[draw.choose(SCALES.len())])))
             .collect();
@@ -250,7 +283,7 @@ impl Swarm {
         let flying = FLYING[Schedule::stream(seed, "suite storm flying").choose(FLYING.len())];
         // The reads' scale from a stream of its own as well.
         let scale = SCALES[Schedule::stream(seed, "suite storm reads mix").choose(SCALES.len())];
-        kinds.push((Kind::Read, READS.saturating_mul(scale)));
+        kinds.push((Kind::Read, storm.reads.saturating_mul(scale)));
         Self {
             seed,
             nodes: (1..=count).collect(),
@@ -718,6 +751,8 @@ impl Judge {
 pub struct Run {
     pub sim: Sim<PlatformMachine>,
     pub judge: Judge,
+    /// The storm it is a run of: its apps, its mix of steps and its invariants.
+    storm: &'static Storm,
     pub swarm: Swarm,
     /// The run's one outside world, the same the nodes reach, where the keyed app's destination is told how to answer.
     outside: Outside,
@@ -791,26 +826,31 @@ impl Run {
     /// The seed's cluster up for the storm, holding the storm's apps, with the seed's faults held until its setup has
     /// installed them (`Run::storm`, decision 207), as temperd's own storm starts from ready actors.
     pub fn start_for_the_storm(seed: u64) -> Result<Self, Ending> {
-        Self::starting(seed, vec![], true)
+        Self::starting(seed, &EVERY_INVARIANT, vec![], true)
     }
 
     /// The seed's cluster up, holding the storm's apps, under the seed's faults from its first step: a written
     /// schedule's, whose setup installs under them.
     pub fn start(seed: u64) -> Result<Self, Ending> {
-        Self::starting(seed, vec![], false)
+        Self::starting(seed, &EVERY_INVARIANT, vec![], false)
     }
 
     /// The same, and its first tenant made installs these apps too, each under its readable name, through the same
     /// install path as the storm's own, under the seed's faults: a written schedule's own apps, which the storm's mix
     /// never asks of.
     pub fn start_holding(seed: u64, more: Vec<(&'static str, Loaded)>) -> Result<Self, Ending> {
-        Self::starting(seed, more, false)
+        Self::starting(seed, &EVERY_INVARIANT, more, false)
     }
 
-    /// The seed's cluster up, holding the storm's apps and these, under the seed's faults from its first step or, for
-    /// the storm, with them held (`start_for_the_storm`).
-    fn starting(seed: u64, more: Vec<(&'static str, Loaded)>, faults_held: bool) -> Result<Self, Ending> {
-        let swarm = Swarm::of(seed);
+    /// The seed's cluster up for a run of this storm, holding its apps and these, under the seed's faults from its first
+    /// step or, for the storm, with them held (`start_for_the_storm`).
+    fn starting(
+        seed: u64,
+        storm: &'static Storm,
+        more: Vec<(&'static str, Loaded)>,
+        faults_held: bool,
+    ) -> Result<Self, Ending> {
+        let swarm = Swarm::of(seed, storm);
         let refused = |why: String| Ending::failed(String::new(), why);
         let (counter, relay) = (apps::counter().map_err(refused)?, apps::relay().map_err(refused)?);
         let pager = apps::pager().map_err(refused)?;
@@ -877,7 +917,7 @@ impl Run {
             ..Options::weighted_for_a_storm(seed)
         };
         let mut judge = Judge {
-            invariants: invariant::every(),
+            invariants: (storm.judges)(),
             heard: HeardLog::default(),
             asking: vec![],
             ends: vec![],
@@ -918,6 +958,7 @@ impl Run {
         let mut run = Self {
             sim,
             judge,
+            storm,
             front: Front::of(seed, root, &at),
             platform,
             made: vec![],
@@ -1232,13 +1273,17 @@ impl Run {
             Install::Issuer(tenant) => {
                 // The first tenant made installs a written schedule's own apps too.
                 let more = if tenant == 0 { self.more_names.len() } else { 0 };
-                for app in (0..APP_NAMES.len().saturating_add(more)).filter(|app| *app != PAGER) {
+                let storm = self.storm;
+                let apps = (0..APP_NAMES.len().saturating_add(more)).filter(|app| *app != PAGER && storm.installs(*app));
+                for app in apps {
                     self.pending_install(Install::App(tenant, app));
                 }
-                if self.first_pass_over {
-                    self.pending_install(Install::App(tenant, PAGER));
-                } else {
-                    self.pagers_after_the_first_pass.push(tenant);
+                if storm.installs(PAGER) {
+                    if self.first_pass_over {
+                        self.pending_install(Install::App(tenant, PAGER));
+                    } else {
+                        self.pagers_after_the_first_pass.push(tenant);
+                    }
                 }
             }
             Install::App(tenant, app) => {
@@ -1878,7 +1923,7 @@ impl Run {
     pub fn install_tree_holds(&self) -> usize {
         let (of_apps, of_its_own): (Vec<Install>, Vec<Install>) =
             Install::every_kind().into_iter().partition(|kind| kind.of_an_app());
-        let apps = APP_NAMES.len().saturating_add(self.more_names.len());
+        let apps = self.storm.apps.len().saturating_add(self.more_names.len());
         let of_a_tenant = of_its_own.len().saturating_add(apps.saturating_mul(of_apps.len()));
         self.swarm.tenants.saturating_mul(of_a_tenant)
     }
