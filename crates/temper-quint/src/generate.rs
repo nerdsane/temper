@@ -259,9 +259,8 @@ fn write_record_part(program: &Program<'_>, module: &Indexed<'_>, out: &mut Stri
                 return refuse_missing(child, "record");
             };
             // Its own type's names are its module's own, which it can't qualify.
-            let at = (child.name != module.name)
-                .then(|| format!("{}::", child.name))
-                .unwrap_or_default();
+            let of = format!("{}::", child.name);
+            let at = if child.name == module.name { "" } else { of.as_str() };
             out.push_str(&format!("    {}_rows: {at}{child_wire}Id -> {at}Row,\n", child.name));
         }
         out.push_str("  }\n");
