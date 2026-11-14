@@ -135,14 +135,12 @@ impl FiresOnlyLiveArmings {
             .look(seen, |_| None)
             .map_err(|what| broken(self.name(), what))?
         {
-            let mut log = Vec::with_capacity(rows.len());
-            for (at, (_, row)) in rows.iter().enumerate() {
-                log.push(CommitRecord::from_row(row).map_err(|why| {
-                    broken(
-                        self.name(),
-                        format!("{actor} on node {node}: row {at} does not decode: {why:?}"),
-                    )
-                })?);
+            let (log, failed) = seen.commits_of(node, &actor, &rows);
+            if let Some((at, why)) = failed {
+                return Err(broken(
+                    self.name(),
+                    format!("{actor} on node {node}: row {at} does not decode: {why:?}"),
+                ));
             }
             ends_only_live_armings(&log, |end| {
                 ends.insert((actor.clone(), end));
@@ -207,14 +205,12 @@ impl StatusTimersFollowTheirStatus {
             if on_status.is_empty() {
                 continue;
             }
-            let mut log = Vec::with_capacity(rows.len());
-            for (at, (_, row)) in rows.iter().enumerate() {
-                log.push(CommitRecord::from_row(row).map_err(|why| {
-                    broken(
-                        self.name(),
-                        format!("{actor} on node {node}: row {at} does not decode: {why:?}"),
-                    )
-                })?);
+            let (log, failed) = seen.commits_of(node, &actor, &rows);
+            if let Some((at, why)) = failed {
+                return Err(broken(
+                    self.name(),
+                    format!("{actor} on node {node}: row {at} does not decode: {why:?}"),
+                ));
             }
             follows_its_status(app, &on_status, &log, (&actor, &mut judged))
                 .map_err(|what| broken(self.name(), format!("{what}, in {actor}'s log on node {node}")))?;
