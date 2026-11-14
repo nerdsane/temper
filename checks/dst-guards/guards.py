@@ -133,15 +133,19 @@ HELD_AT = {(f"{SUITE}/storm.rs", "start_for_the_storm")}
 HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")}, "begin_faults": {(f"{SUITE}/storm.rs", "storm")}}
 # The simulator's held start and its begin, whose bodies `numbers` pins as it pins the waits', so a change that keeps the
 # faults held past `begin_faults`, or holds fewer of them, needs a row.
-HELD_BODIES = {"start_with_faults_held", "begin_faults"}
+HELD_BODIES = {"start_with_faults_held", "begin_faults", "faults_held"}
 # The storm's setup, which the begin of its faults must follow at once.
 HELD_SETUP = "set_up_before_the_faults"
-# What the storm runs before its faults begin (decision 207): its start, which takes the first pass over the install path
-# (`starting`, `found`), its setup, and what `storm` names before `begin_faults`; and, by what each of them names in
-# storm.rs, to a fixed point, every storm.rs function and item-level const or static item they reach. Only these may be
-# reached: the start and the install path, the scheduler's own steps and the drain, and the helpers they name (a name
-# stands for every storm.rs function of that name, so a few more are listed: `at_the_end`, `move_of`, `start`,
-# `status_after`). No step of the storm's mix, no sender of its requests and no written schedule's setup is among them.
+# What the storm runs before its faults begin (decision 207) is held at run time: while the run's faults are held, the
+# fronts fail the run on any caller not marked as the install path's (front.rs `Front::drive`, `storm::OfTheInstallPath`,
+# whose making the guard holds to `install`, below). This walk is a quick first line before that, and no more: from the
+# storm's start, which takes the first pass over the install path (`starting`, `found`), its setup, and what `storm`
+# names before `begin_faults`, it follows the names of storm.rs's functions and item-level const and static items, to a
+# fixed point, and each function it reaches must be one of BEFORE_ALLOWED (a name stands for every storm.rs function of
+# that name, so a few more are listed: `at_the_end`, `move_of`, `start`, `status_after`). It holds functions, not what
+# they send: `a_caller` and the `at_a_door` chain send the install path's requests and the mix's moves and grants alike,
+# so it can't tell one from the other; and it reads storm.rs only, so a call out of it by a path it does not know (a
+# `Self::` or another type's path, a receiver other than `self`, a `use ... as`, an imported const) is not seen.
 HELD_BEFORE = {"start_for_the_storm", HELD_SETUP}
 BEFORE_ALLOWED = {
     # The start, its first pass over the install path, and the setup.
@@ -155,12 +159,13 @@ BEFORE_ALLOWED = {
     "steps", "drive", "until_over", "unawaited", "drain", "snapshot", "report", "at_the_end", "failed",
 }
 # The other suite modules' functions and items the reach may name by their path: the fixtures and the front's reading of
-# answers, the judges' list and its looks, the callers' draws, and the key handle the vault keeps; and, by a `use`, the
-# caller's hex. Any other is refused.
+# answers, the judges' list and its looks, the callers' draws, and the key handle the vault keeps. Any other named so,
+# `module::f` or `super::module::f`, is refused, as is a bare or `self.` call of a function only another suite file
+# defines and storm.rs binds by no `let`.
 BEFORE_PATHS = {
     "apps::a_new_store", "apps::admit", "apps::beside", "apps::counter", "apps::keyed", "apps::modules_named",
     "apps::pager", "apps::relay", "apps::stored", "apps::teller", "apps::waits", "audit::after_the_quiet_phase",
-    "callers_across::Draws::of", "inv_keys::KEY_HANDLE", "hex", "front::cluster_root", "front::done",
+    "callers_across::Draws::of", "inv_keys::KEY_HANDLE", "front::cluster_root", "front::done",
     "front::moved_by", "front::number", "front::request", "front::said", "front::unavailable", "front::under_way",
     "invariant::DecodedLogs::default", "invariant::every", "invariant::said_of",
 }
@@ -888,10 +893,7 @@ def before_the_faults(tree, storm, toks, functions):
     for i in range(len(toks) - 2):
         if (toks[i][1] in ("const", "static") and toks[i + 1][0] == "id" and toks[i + 2][1] == ":"
                 and enclosing(functions, i) == "-"):
-            j = i
-            while j < len(toks) - 1 and toks[j][1] != ";":
-                j += 1
-            spans.setdefault(toks[i + 1][1], []).append((i, j))
+            spans.setdefault(toks[i + 1][1], []).append((i, item_end(toks, i)))
     begin = next((i for i in range(len(toks)) if toks[i][1] == "begin_faults" and enclosing(functions, i) == "storm"),
                  len(toks))
     reached = {name: name for name in HELD_BEFORE}
@@ -918,6 +920,7 @@ def before_the_faults(tree, storm, toks, functions):
         if path != storm:
             elsewhere.update(name for name, _, _, _, _ in functions_of(tokens_of(tree.read(path))))
     elsewhere -= defined
+    elsewhere -= {toks[i + 1][1] for i in range(len(toks) - 1) if toks[i][1] == "let" and toks[i + 1][0] == "id"}
     left = set()
     for name, by in sorted(reached.items()):
         for first, last in spans.get(name, ()):
@@ -937,11 +940,20 @@ def before_the_faults(tree, storm, toks, functions):
                         left.add((name, "::".join(path), by))
                     continue
                 # A bare or method call of a function only another suite file defines.
-                if (t in elsewhere and t not in BEFORE_PATHS and toks[i + 1][1] == "(" and toks[i - 1][1] != "."
-                        and len(path) == 1):
+                if t in elsewhere and toks[i + 1][1] == "(" and toks[i - 1][1] != "." and len(path) == 1:
                     left.add((name, t, by))
                 if t in elsewhere and toks[i + 1][1] == "(" and toks[i - 1][1] == "." and toks[i - 2][1] == "self":
                     left.add((name, f"self.{t}", by))
+    made = [enclosing(functions, i) for i in range(1, len(toks) - 1)
+            if toks[i][1] == "OfTheInstallPath" and toks[i + 1][1] == "(" and toks[i - 1][1] != "struct"]
+    if made != ["install"]:
+        broken.append(f"decision 207: the install path's mark (OfTheInstallPath) is made once, in {storm} install; it is "
+                      f"made in {', '.join(made) or 'none'}")
+    for path in tree.files(SUITE, ".rs") + tree.files(SCENARIO_CODE[1], ".rs"):
+        if path != storm:
+            other = tokens_of(tree.read(path))
+            if any(other[i][1] == "OfTheInstallPath" and other[i + 1][1] == "(" for i in range(len(other) - 1)):
+                broken.append(f"decision 207: the install path's mark (OfTheInstallPath) is made outside {storm}: {path}")
     for name, called, by in sorted(left):
         broken.append(f"decision 207: before the storm's faults begin, {storm} {name} calls {called}, another suite "
                       f"module's, by way of {by}: only BEFORE_PATHS may be called from there")
