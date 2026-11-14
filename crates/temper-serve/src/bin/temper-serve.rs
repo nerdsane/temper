@@ -1,4 +1,4 @@
-//! `temper-serve`: one real node on a real bucket and real disk, answering the routes over plain HTTP.
+//! `temper-serve`: one production node on an S3 bucket and a local disk, answering the routes over plain HTTP.
 //!
 //! It starts as `temper-serve --node <number> --listen <address> --bucket-endpoint <url> --bucket <name>
 //! --bucket-keys <file> --data <directory> --root-key <file> --platform-issuer <file> --messaging <address>
@@ -1080,8 +1080,8 @@ fn main() -> ExitCode {
     }
 }
 
-/// A node's outside work on this host (S-WORK-07): the real [`temper_host::node_task::NodeWork`] over the real door and
-/// the real module host, each app's own. A wait of any kind gets a thread of its own, since this host's network and a
+/// A node's outside work on this host (S-WORK-07): the production [`temper_host::node_task::NodeWork`] over the door
+/// and the module host, each app's own. A wait of any kind gets a thread of its own, since this host's network and a
 /// node's ask both hold theirs, so one slow destination delays only its own effect, a destination's deadline can end a
 /// wait for it, and a module call runs beside what handlers do, under its limits (S-MODULE-09).
 ///
@@ -1398,7 +1398,7 @@ mod outside {
 
 /// Everything `--app` does, here alone, so that removing it is deleting this module and its flag (decision 193 (c)): a
 /// boot-time load of the bundle a verdict names, which writes nothing to the log, and no app source, since what it names
-/// is a verdict, not a bundle's bytes for the gate (decision 190).
+/// is a verdict, not a bundle's bytes for the install checks (decision 190).
 mod startup {
     use temper_api::Api;
     use temper_host::grants::NodeGrants;

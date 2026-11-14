@@ -2130,9 +2130,9 @@ pub trait MoveTable: Send + 'static {
     }
 }
 
-/// What a host makes the one real machine from, for the app `T` names. It is no machine itself: what it makes is a
-/// [`PlatformMachine`] beside a [`ServedMachine`] over a [`MoveMachine`], which is what a node runs for every actor it
-/// holds, so there is no second implementation of [`ActorMachine`] to differ from them.
+/// What a host makes the one production machine from, for the app `T` names. It is no machine itself: what it makes is
+/// a [`PlatformMachine`] beside a [`ServedMachine`] over a [`MoveMachine`], which is what a node runs for every actor
+/// it holds, so there is no second implementation of [`ActorMachine`] to differ from them.
 #[derive(Debug)]
 pub struct MachineFrom<T>(PhantomData<T>);
 
@@ -3031,7 +3031,7 @@ impl MoveMachine {
     /// no end belongs to a life that is gone, since a life never asks a place twice, so it ends unknown here and is never
     /// sent again blind. At the next place, past its most calls the run ends failed with no result, its earlier calls'
     /// effects standing (S-MODULE-09); to a destination its contract does not declare, the call is journaled refused and
-    /// nothing leaves; and otherwise its start is journaled, with the request's digest, and the gated reply is the go-ahead.
+    /// nothing leaves; otherwise its start is journaled, with the request's digest, and the rechecked reply is the go-ahead.
     fn door_call(
         &mut self,
         position: u64,
@@ -3284,7 +3284,7 @@ impl MoveMachine {
     /// effect has moved on, it is not this holder's to send, or its time has not come. A resend past what its target
     /// keeps keys for and the effects' retry window begins nothing, and ends unknown; that window never stops a first
     /// attempt, however long it waited behind its record's other effects, as it bounds resends only (S-DOOR-12,
-    /// S-WORK-07). A resend's go-ahead says how much of that window is left at this commit's time, since the reply gate
+    /// S-WORK-07). A resend's go-ahead says how much of that window is left at this commit's time, since the recheck
     /// may let it go long after this start, and its node sends nothing once that much has passed on its own clocks.
     fn begin_attempt(
         &mut self,
