@@ -1756,7 +1756,7 @@ fn roles_seen(seen: &dyn Sees, actor: &str, who: &Principal) -> Result<Vec<BTree
 }
 
 /// The longest log of this actor that a node holding a place for it serves: `Err` where one of them doesn't read, or
-/// lies on a disk a fault changed.
+/// sits on a disk a fault changed.
 fn longest_log(seen: &dyn Sees, actor: &str) -> Result<Vec<CommitRecord>, String> {
     let mut longest = vec![];
     for node in seen.nodes() {

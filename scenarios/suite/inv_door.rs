@@ -615,7 +615,7 @@ fn controls_held(held: &[(u64, Vec<String>)]) -> BTreeMap<String, Vec<(u64, Stri
 }
 
 /// The longest log of this actor's app's control actor that any node serves: a node decides under grants it heard from
-/// that log, as far as it had come. `Err` if one of them doesn't read now, or lies on a disk a fault damaged, so the
+/// that log, as far as it had come. `Err` if one of them doesn't read now, or sits on a disk a fault damaged, so the
 /// longest isn't known; `None` if no node serves it now (DST-FINDINGS 210). Each is read now, in the order `controls`
 /// holds them, and decoded only if its rows changed.
 fn control_log_of(

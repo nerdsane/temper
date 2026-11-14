@@ -8,7 +8,7 @@
 # S-CLUSTER-05's barrier clause is read here, from barrier-on-host, as a check that covers that ID. 73 reads the model
 # but covers only C-11, and 75 never reads it.
 #
-# And a plant can be caught here. A plant's bench lies at <checkout>/.git/plant-worktree-N. Its own root manifest
+# And a plant can be caught here. A plant's bench is at <checkout>/.git/plant-worktree-N. Its own root manifest
 # excludes models/, so cargo goes on up to the checkout's, which doesn't, and refuses to build a model that stands
 # there: 73 and 75 exit 2 at a bench, whatever the plant. Taking the root's `exclude` further is Sesh's. So this check
 # builds a copy of the models outside any tree, and the rows a plant of C-11 or S-CLUSTER-05 needs, log's, timers' and

@@ -10,9 +10,10 @@
 //! its record's others), one with a status query, one at most once and one that honours no keys, each of whose targets
 //! follows its destination's script (storm.rs, `tell_turns`); the seed's faults come on top. A calling module's door calls are inv_modules.rs's: their resend and status query are not built
 //! (docs/NOT-WIRED.md), and the outside world's requests at a host that no app asking plain effects declares, other
-//! than its calling modules' destinations, are not read here, but one that carries a plain effect's key is. A plain
-//! effect at a destination a calling module also runs through is broken where its commit is read, since the two are
-//! told apart by host.
+//! than one only its calling modules run through, are not read here, but one that carries a plain effect's key is. A
+//! destination both a calling module and an outside call name is read from the start, as the two are told apart by
+//! host: a module's door call there is read as a plain effect's request, and a plain effect there is broken where its
+//! commit is read.
 //!
 //! [`EffectsRunAfterTheCommit`] holds S-WORK-07's sentences:
 //! - "performed only after its move's commit is confirmed ... each attempt is journaled when it starts ... takes the
@@ -171,7 +172,7 @@ use temper_kernel::effects::{AttemptEnd, EffectEntry, EffectOutcome};
 use temper_kernel::log::LOG_PREFIX;
 use temper_sim::outside::Heard as Request;
 use temper_step::Planned;
-use temper_step::interpret::reads_and_writes::calls_out;
+use temper_step::interpret::reads_and_writes::{calls_out, outside_destinations};
 
 use super::invariant::{Broken, Invariant, Observed, Sees, Snapshot, SpecId};
 use super::unread::Unread;
@@ -375,17 +376,20 @@ fn of_a_module(app: &App) -> BTreeSet<&Name> {
 }
 
 /// The hosts an app's plain effects may reach, for an app whose moves ask any (`calls_out`): those of the destinations
-/// its bundle declares, other than one a calling module of it runs through. A plain effect at such a destination is
-/// broken where a commit asks it (`asked_in`), so every effect a commit asks goes to one of these hosts.
+/// its outside calls name (`outside_destinations`), and those of the others its bundle declares but one only a calling
+/// module of it runs through. A destination both a calling module and an outside call name is read from the start, so a
+/// request there is judged whether or not a look reads its commit, and a plain effect there is broken where a commit
+/// asks it (`asked_in`).
 fn effect_hosts(app: &App) -> Vec<String> {
     if !calls_out(app) {
         return vec![];
     }
-    let modules = of_a_module(app);
+    let (named, modules) = (outside_destinations(app), of_a_module(app));
+    let read = |name: &Name| named.contains(name) || !modules.contains(name);
     app.doors
         .iter()
         .filter_map(|door| match door {
-            Door::Destination(destination) if !modules.contains(&destination.name) => {
+            Door::Destination(destination) if read(&destination.name) => {
                 declared(app, &destination.name).and_then(|(_, host, _)| host)
             }
             _ => None,
@@ -452,8 +456,8 @@ fn asked_in(actor: &str, app: &App, commit: &CommitRecord) -> Result<Vec<Effect>
         if of_a_module(app).contains(destination) {
             return Err(format!(
                 "{actor} at position {}: its effect {} goes to {}, which a calling module of its app runs through too: \
-                 this judge tells a plain effect's requests from a module's door calls by their host, and judges none \
-                 at such a destination",
+                 this judge tells a plain effect's requests from a module's door calls by their host, so it can't \
+                 tell them apart at such a destination",
                 commit.position,
                 one.key,
                 destination.as_str()
