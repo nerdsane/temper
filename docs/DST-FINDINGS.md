@@ -1219,6 +1219,15 @@ This record starts from what was written down by 9 November, so some details are
 
 # Part 2: bugs in the DST harness itself
 
+## 229. The audit held a wait's failed answer against a commit a later try under its key made, since it names a commit's maker only when told Applied
+
+- **Scenario:** `a_storm_holds_every_invariant` seed 38, at fd400c4c6 (`work/dstp-B-setup-first`, decision 207: the storm installs its apps before any fault), trace 0dd1da7f1fa116a6, transition 13734, on ws-8; traced by the lead's seed-38 tracer.
+- **Found at:** fd400c4c6, the first run of storm seeds 0-63 with the setup before the faults.
+- **What the judge saw:** the audit after the storm (S-LOG-02, S-COMMIT-02), its rule B: "teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-r6: the client heard storm-102 refused or failed, and the bucket holds its move applied at 0: Failed { code: Store, reflects: Reflects { actor: \"teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-r6\", position: None } }".
+- **Wrong:** production answered right. Tries 107, 111 and 113 under storm-102 each failed on node 1's full disk after their key lookup found nothing, and rolled back (`RolledBack { left: [] }`), with no other try under that key out at the time, so each was told `Failed { code: Store }`, nothing of its move committed. Try 116 (call 715) made the commit at position 0 and was told `Unknown`, its asking node's lease having run out; try 121 was told `Replayed { 0 }`. The audit holds a failed answer against every applied commit under its key but one a later ask was told `Applied` at (`made_later`), so a commit whose maker was told `Unknown`, and whose next ask was told `Replayed`, was held against the failed tries before it.
+- **Where:** the audit, `made_later` in `Audit::look` (scenarios/suite/audit.rs).
+- **Fixed:** open.
+
 ## 226. The effects judges read a log's `tail-from` row from the bucket as a commit, so a run whose effects log reached position 32 failed
 
 - **Scenario:** `a_storm_holds_every_invariant` seed 54, from main 036447c3e to 14d8963e0: "transition 32351: effects_run_after_the_commit (S-WORK-07) broke: ...-Tell-t87 in the bucket: row 33 does not decode: MachineError(Malformed { reading: "a commit row's schema version" })" (`scenarios/suite/RED.md`'s tail-from section). Also seed 16 at f78996eb0 with `plants/S-AUTH-02/the-tenant-header-names-the-tenant.patch` in: Tell-t82's row 33, at transition 59856.
@@ -1639,14 +1648,6 @@ This record starts from what was written down by 9 November, so some details are
 - **Scenario:** `a_storm_holds_every_invariant` seed 4, at fd400c4c6 (`work/dstp-B-setup-first`, decision 207: the storm installs its apps before any fault), trace 8ca599a00dccc715, transition 16599, on ws-8.
 - **Found at:** fd400c4c6, the first run of storm seeds 0-63 with the setup before the faults.
 - **What the judge saw:** `effects_run_after_the_commit` (S-WORK-07) broke: "the outside world heard attempt 2 of td48f3ce7a954f0458dbd04ed6106a417-a3d92be969ed8b3ed50740072bc68abda-Tell-t102's effect 0db2d0484df9a3d44e8b66da119864585b6ae496c66975fd6ec9b9bad32f9409 to brief, begun no earlier than its 1000 ms deadline before: 12106 ms, on a clock with no skew, after the first look that saw its asking commit as the bucket holds it: past the 10000 ms its target keeps keys (or the dedup window)".
-- **Where:** not traced yet (the lead has a tracer on it).
-- **Fixed:** open.
-
-## 229. A wait's open was told Failed { code: Store }, and the bucket holds its move applied at position 0
-
-- **Scenario:** `a_storm_holds_every_invariant` seed 38, at fd400c4c6 (as 228), trace 0dd1da7f1fa116a6, transition 13734, on ws-8.
-- **Found at:** fd400c4c6, the same run as 228.
-- **What the judge saw:** the audit after the storm (S-LOG-02, S-COMMIT-02), its rule B: "teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-r6: the client heard storm-102 refused or failed, and the bucket holds its move applied at 0: Failed { code: Store, reflects: Reflects { actor: \"teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-r6\", position: None } }". No later ask under storm-102 was told `Applied` at that position, which is the one commit the audit does not hold against a refused or failed write.
 - **Where:** not traced yet (the lead has a tracer on it).
 - **Fixed:** open.
 
