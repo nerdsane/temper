@@ -40,7 +40,7 @@ use temper_sim::{ASK_HEAR_ITS_END_MS, ASK_WITHIN_MS, Begun, Event, Failure, Node
 
 use super::apps;
 use super::invariant::{FrontTry, Heard};
-use super::storm::Judge;
+use super::storm::{Judge, OfTheInstallPath};
 use crate::client::{self, Ask, Asks, To, Tries, Turn, Way};
 
 /// The routes, as one cluster's program runs them, with the cluster's root key the seed draws, and where admission
@@ -64,6 +64,10 @@ pub struct Front {
     next_caller: u64,
     /// How many tries the callers have begun, each an HTTP request at a node's front.
     tries_begun: u64,
+    /// The run's seed, which a failure of the fronts names.
+    seed: u64,
+    /// The install path's mark for the next caller begun (`storm::Run::install`), which that caller carries.
+    next_install: Option<OfTheInstallPath>,
 }
 
 /// The cluster's root key the seed draws, which every node of its run is configured with, as each of serve's reads its
@@ -91,6 +95,8 @@ impl Front {
             order: Schedule::stream(seed, "suite front poll order"),
             next_caller: 0,
             tries_begun: 0,
+            seed,
+            next_install: None,
         }
     }
 
@@ -115,6 +121,7 @@ impl Front {
             shell: None,
             reads_a_status_at: None,
             tried: None,
+            install: None,
         })
     }
 
@@ -130,14 +137,22 @@ impl Front {
             shell: None,
             reads_a_status_at: None,
             tried: None,
+            install: None,
         })
     }
 
     fn begin(&mut self, mut calling: Calling) -> u64 {
         self.next_caller = self.next_caller.saturating_add(1);
         calling.id = self.next_caller;
+        calling.install = self.next_install.take();
         self.callers.push(calling);
         self.next_caller
+    }
+
+    /// The next caller begun is a request of the install path, by its mark, which only the install path makes
+    /// (decision 207).
+    pub fn of_the_install_path(&mut self, mark: OfTheInstallPath) {
+        self.next_install = Some(mark);
     }
 
     /// How many callers have a request in flight.
@@ -151,7 +166,25 @@ impl Front {
     /// node promises an ask passes; and each caller that can go on goes on, in an order the seed draws, as far as it can
     /// without the run moving. If any caller is over, this says which, with its last try's answer, and the run has not
     /// moved. Otherwise, with any in flight, the run takes one transition under its faults (`stepped`).
+    /// While the run's faults are held, only the install path's requests go out (decision 207): a caller begun without
+    /// its mark, whatever way the code began it, fails the run here, before any try of it is sent.
     pub fn drive(&mut self, (sim, judge): (&mut Sim<PlatformMachine>, &mut Judge)) -> Result<Driven, Failure> {
+        if sim.faults_held()
+            && let Some(calling) = self.callers.iter().find(|calling| calling.install.is_none())
+        {
+            let world = sim.world();
+            let request = (calling.request)(world.elapsed_ms());
+            return Err(Failure {
+                seed: self.seed,
+                transition: world.transition(),
+                message: format!(
+                    "a storm request was sent before the faults began: {} {}, not a request of the install path \
+                     (decision 207)",
+                    request.method, request.path
+                ),
+                trace: sim.trace_hash(),
+            });
+        }
         let over = self.go_on((sim, judge))?;
         if !over.is_empty() || self.callers.is_empty() {
             return Ok(Driven { over, stepped: false });
@@ -500,6 +533,9 @@ struct Calling {
     shell: Option<Pin<Box<dyn Future<Output = ApiAnswer>>>>,
     /// The node its try's shell reads a status at, while it goes on.
     reads_a_status_at: Option<u64>,
+    /// The install path's mark, if it is that path's request (`storm::OfTheInstallPath`): while the run's faults are
+    /// held, a caller without it fails the run before any try of it is sent (`Front::drive`).
+    install: Option<OfTheInstallPath>,
     /// Where its try going on is in the judge's record of the tries (`Judge::tried`).
     tried: Option<usize>,
 }

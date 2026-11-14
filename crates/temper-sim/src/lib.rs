@@ -2038,6 +2038,13 @@ impl<M: MakesMachine> Sim<M> {
         Ok(())
     }
 
+    /// Whether this run's faults are held: started by [`Self::start_with_faults_held`] and not yet begun by
+    /// [`Self::begin_faults`]. What a run may do before its faults begin is read from this, the one place they are held.
+    #[must_use]
+    pub const fn faults_held(&self) -> bool {
+        self.held_faults.is_some()
+    }
+
     /// Boot the nodes, and let them take their leases.
     pub fn start(seed: u64, options: Options, scenario: &mut impl Scenario) -> Result<Self, Failure> {
         // Nothing the simulator runs may read the machine's clock: what reads time does it on a node, under its clock.
