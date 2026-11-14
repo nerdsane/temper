@@ -516,7 +516,9 @@ pub fn step_on_message(table: &TransitionTable, actor: &ActorRecords, one: &Move
 /// absent id.
 fn step_named(table: &TransitionTable, actor: &ActorRecords, one: &Move, sender: Option<&Value>) -> StepOutcome {
     let app = table.app();
-    let makes = app.action(&one.set, &one.action).is_some_and(|action| !matches!(action.sources, Sources::Statuses(_)));
+    let makes = app
+        .action(&one.set, &one.action)
+        .is_some_and(|action| !matches!(action.sources, Sources::Statuses(_)));
     let declared = app.record(&one.set).and_then(|declared| declared.parent.as_ref());
     let (mut parent, mut id) = (declared.filter(|_| makes), one.record.clone());
     while let Some(above) = parent {

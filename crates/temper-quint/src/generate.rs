@@ -285,7 +285,10 @@ fn write_record_part(program: &Program<'_>, module: &Indexed<'_>, out: &mut Stri
         })
         .collect();
     let parents = core::iter::successors(parent_of(module), |parent| {
-        let above = program.modules.iter().find(|other| record_of(other).is_some_and(|(wire, _)| wire == *parent));
+        let above = program
+            .modules
+            .iter()
+            .find(|other| record_of(other).is_some_and(|(wire, _)| wire == *parent));
         above.and_then(|above| parent_of(above))
     });
     let part = RecordPart {
