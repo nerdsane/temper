@@ -10,9 +10,7 @@
 //!
 //! A log leaves the list only when a look reads it. One whose node shows no log of it at a look (the node is down, the
 //! actor has left it, or a handler has its database open) stays on it, as inv_door keeps one: that node has shown none
-//! of what the log held, so a copy that left its node before a read of it there succeeded breaks at the run's end. But
-//! one: a read that found its node's copy changed where it lay (`LogUnread::Damaged`, DST-FINDINGS 6) is released once
-//! a look reads that actor's log on any node, as the field `damaged` says why.
+//! of what the log held, so a copy that left its node before a read of it there succeeded breaks at the run's end.
 //! Known gap: a commit compaction takes from a log before any look reads it is never seen.
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -28,11 +26,6 @@ pub type Read = (u64, String, Vec<Row>);
 #[derive(Debug, Default)]
 pub struct Unread {
     kept: RefCell<BTreeMap<(u64, String), String>>,
-    /// The kept logs whose read found their node's copy changed where it lay (`LogUnread::Damaged`): such a copy is
-    /// served no more, and its actor is restored from the bucket, so one of them is released once a look reads that
-    /// actor's log on any node. What the copy held past the bucket was never confirmed, answered or read into an
-    /// answer, and what the bucket holds is in the restored copy that look reads.
-    damaged: RefCell<BTreeSet<(u64, String)>>,
     changed: Changed,
 }
 
@@ -114,7 +107,6 @@ impl Unread {
         no_look: impl Fn(u64) -> Option<String>,
     ) -> Result<Vec<Read>, String> {
         let mut kept = self.kept.try_borrow_mut().map_err(|_| in_use())?;
-        let mut damaged = self.damaged.try_borrow_mut().map_err(|_| in_use())?;
         let mut to_read: BTreeSet<(u64, String)> = kept.keys().cloned().collect();
         to_read.extend(self.changed.to_read(new, seen)?);
         let mut read = vec![];
@@ -140,21 +132,7 @@ impl Unread {
                 Err(LogUnread::Failed(why)) => {
                     kept.insert((node, actor), why);
                 }
-                Err(LogUnread::Damaged(why)) => {
-                    damaged.insert((node, actor.clone()));
-                    kept.insert((node, actor), why);
-                }
             }
-        }
-        // A changed copy's log is released once its actor's log reads on any node, as `damaged` says.
-        for (_, actor, _) in &read {
-            damaged.retain(|(node, of)| {
-                let released = of == actor;
-                if released {
-                    kept.remove(&(*node, of.clone()));
-                }
-                !released
-            });
         }
         Ok(read)
     }

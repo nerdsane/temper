@@ -32,11 +32,9 @@ pub type ServedLog = Vec<(Vec<u8>, CommitRecord)>;
 pub enum LogUnread {
     /// A lock a handler's panic poisoned (`ReadFailed::Poisoned`): a handler's panic is a bug, whoever sees it.
     Poisoned(String),
-    /// Any other failure, the storage's own (`ReadFailed::Storage`).
+    /// Any other failure, the storage's own (`ReadFailed::Storage`), and a read that met what the node's process never
+    /// wrote to its copy (`ReadFailed::Damaged`): kept, as any failed read is, until a read of that copy succeeds.
     Failed(String),
-    /// The node's copy read back what its process never wrote to it (`ReadFailed::Damaged`): that copy is served no
-    /// more, and the actor is restored from the bucket, so a later read of its log on any node is what it holds.
-    Damaged(String),
 }
 
 impl LogUnread {
@@ -44,7 +42,7 @@ impl LogUnread {
     #[must_use]
     pub fn said(&self) -> &str {
         match self {
-            Self::Poisoned(said) | Self::Failed(said) | Self::Damaged(said) => said,
+            Self::Poisoned(said) | Self::Failed(said) => said,
         }
     }
 }
@@ -698,7 +696,7 @@ impl<'a> Observed<'a> {
             ReadFailed::Storage(failure) => {
                 LogUnread::Failed(format!("{actor} on node {node}: its log does not read: {failure}"))
             }
-            ReadFailed::Damaged(failure) => LogUnread::Damaged(format!(
+            ReadFailed::Damaged(failure) => LogUnread::Failed(format!(
                 "{actor} on node {node}: its log read back what that node never wrote: {failure}"
             )),
         })

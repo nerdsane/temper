@@ -282,7 +282,7 @@ impl ActsSoFar {
                     continue;
                 }
                 Err(LogUnread::Poisoned(why)) => return Err(why),
-                Err(LogUnread::Failed(why) | LogUnread::Damaged(why)) => {
+                Err(LogUnread::Failed(why)) => {
                     self.platform_unread.insert((node, log), why);
                     continue;
                 }

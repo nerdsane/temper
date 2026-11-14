@@ -852,7 +852,10 @@ impl Capturer {
                 )));
             }
         }
-        self.scrub_next = first + count;
+        // The pages this read reached are checked: the next scrub starts past them, or over from the first page when it
+        // reached none (the file ends before them, so they are in the log alone, or the read was torn).
+        let reached = u32::try_from(bytes.len() / PAGE_SIZE).unwrap_or(count).min(count);
+        self.scrub_next = if reached == 0 { 1 } else { first + reached };
         Ok(())
     }
     /// Each page these frames write whose newest version before them is the database file's, held to what the files

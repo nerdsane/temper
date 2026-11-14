@@ -415,7 +415,7 @@ pub fn every_call_has_an_outcome(seen: &Observed<'_>) -> Result<bool, String> {
             let rows = match seen.log_rows(node, &actor) {
                 Ok(Some(rows)) => rows,
                 // Not shown now, or a read that failed: not yet, never skipped, as the quiet phase asks again.
-                Ok(None) | Err(LogUnread::Failed(_) | LogUnread::Damaged(_)) => return Ok(false),
+                Ok(None) | Err(LogUnread::Failed(_)) => return Ok(false),
                 Err(LogUnread::Poisoned(why)) => return Err(why),
             };
             let mut asked: BTreeSet<String> = BTreeSet::new();

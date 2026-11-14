@@ -1174,21 +1174,10 @@ impl<A: SimActor> Cluster<A> {
                         None => self.audit.commit_with_no_call(&activation, saved.seq),
                     }
                     if self.audit.opaque && !slot.is_closed() {
-                        // An observer's read that meets what the owner never wrote, on a disk a fault changed, leaves
-                        // this commit's rows unread, which the audit then holds to nothing: it marks nothing, so
-                        // what the owner finds is its own reads' alone.
-                        let (read, seen) = slot.observe_seen(|txn| txn.list(b""));
-                        match read {
-                            Ok(rows) => {
-                                let rows = replay::hash_rows(rows.iter());
-                                self.audit.owner_rows(&activation, saved.seq, rows);
-                            }
-                            Err(_) if seen && self.disk_changed(node) => {
-                                self.coverage.insert("a commit's rows read back changed on its disk");
-                                self.audit.owner_rows_unread(&activation, saved.seq);
-                            }
-                            Err(failure) => return Err(failure.into()),
-                        }
+                        // An observer's read, which marks nothing, so what the owner finds is its own reads' alone.
+                        let rows = slot.observe(|txn| txn.list(b""))?;
+                        let rows = replay::hash_rows(rows.iter());
+                        self.audit.owner_rows(&activation, saved.seq, rows);
                     }
                     if slot.is_closed() {
                         self.coverage.insert("a commit landed after a fence");
