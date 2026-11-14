@@ -1923,6 +1923,8 @@ pub struct Sim<M: MakesMachine> {
     taking_outside_turns: bool,
     /// The kinds the run was started with, which a last look's [`Self::quiet`] does not clear from its coverage.
     kinds_on: Vec<FaultKind>,
+    /// The seed's faults while a run started with them held has not begun them ([`Self::start_with_faults_held`]).
+    held_faults: Option<Vec<FaultKind>>,
 }
 
 /// Whether each run keeps its fault coverage when it ends. Only the scenarios binary's `--coverage` sets it, so no trace
@@ -2004,6 +2006,38 @@ fn open_store_ops<A: SimActor>(cluster: &Cluster<A>) -> impl Iterator<Item = (Io
 }
 
 impl<M: MakesMachine> Sim<M> {
+    /// Boot the nodes and let them take their leases, as [`Self::start`] does, with the seed's faults held: each step
+    /// draws none of them until [`Self::begin_faults`], and the kinds it was given stay its coverage. For a run that
+    /// installs its apps before any fault, as temperd's own storm starts from ready actors
+    /// (vendor/temperd/crates/dst/src/scenarios/mod.rs `storm`; decision 207); what it installs under no faults is no
+    /// part of what its faults test, and installs under faults are the written schedules' setups'.
+    pub fn start_with_faults_held(seed: u64, options: Options, scenario: &mut impl Scenario) -> Result<Self, Failure> {
+        let mut options = options;
+        let held = std::mem::take(&mut options.faults);
+        // The outside world's own seeded failures are held with them: its far sides answer as scripted until then.
+        if let Some(outside) = &options.outside {
+            outside.world.end_seeded_faults();
+        }
+        let mut sim = Self::start(seed, options, scenario)?;
+        sim.kinds_on.clone_from(&held);
+        sim.held_faults = Some(held);
+        Ok(sim)
+    }
+
+    /// The held faults begin: from the next step on, the run draws the seed's faults by the rates it was started with,
+    /// and its outside world fails by the seed again. An error if the run held none, or has begun them already.
+    pub fn begin_faults(&mut self) -> Result<(), String> {
+        let held = self
+            .held_faults
+            .take()
+            .ok_or_else(|| "begin_faults: this run holds no faults to begin".to_owned())?;
+        self.options.faults = held;
+        if let Some(outside) = &self.options.outside {
+            outside.world.resume_seeded_faults();
+        }
+        Ok(())
+    }
+
     /// Boot the nodes, and let them take their leases.
     pub fn start(seed: u64, options: Options, scenario: &mut impl Scenario) -> Result<Self, Failure> {
         // Nothing the simulator runs may read the machine's clock: what reads time does it on a node, under its clock.
@@ -2127,6 +2161,7 @@ impl<M: MakesMachine> Sim<M> {
             found_host: None,
             modules_store: None,
             kinds_on: vec![],
+            held_faults: None,
         };
         sim.kinds_on.clone_from(&sim.options.faults);
         sim.cluster.record_outputs();

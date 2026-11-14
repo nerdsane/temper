@@ -1239,6 +1239,16 @@ Each entry's row is in audit G.
 
 # Part 2: bugs in the DST harness itself
 
+## 229. The audit held a wait's failed answer against a commit a later try under its key made, since it names a commit's maker only when told Applied
+
+- **Scenario:** `a_storm_holds_every_invariant` seed 38, at fd400c4c6 (`work/dstp-B-setup-first`, decision 207: the storm installs its apps before any fault), trace 0dd1da7f1fa116a6, transition 13734, on ws-8; traced by the lead's seed-38 tracer.
+- **Found at:** fd400c4c6, the first run of storm seeds 0-63 with the setup before the faults.
+- **What the judge saw:** the audit after the storm (S-LOG-02, S-COMMIT-02), its rule B: "teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-r6: the client heard storm-102 refused or failed, and the bucket holds its move applied at 0: Failed { code: Store, reflects: Reflects { actor: \"teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-r6\", position: None } }".
+- **Wrong:** production answered right. Tries 107, 111 and 113 under storm-102 each failed on node 1's full disk after their key lookup found nothing, and rolled back (`RolledBack { left: [] }`), with no other try under that key out at the time, so each was told `Failed { code: Store }`, nothing of its move committed. Try 116 (call 715) made the commit at position 0 and was told `Unknown`, its asking node's lease having run out; try 121 was told `Replayed { 0 }`. The audit holds a failed answer against every applied commit under its key but one a later ask was told `Applied` at (`made_later`; read from scenarios/suite/audit.rs:225-236, not from the trace), so a commit whose maker was told `Unknown`, and whose next ask was told `Replayed`, was held against the failed tries before it.
+- **Node 1's disk:** the tracer's prints (scratch/trace-seed38 at 4cc950888, never to land; run4.err, kept in the records as run/logs/dstp-B/trace-seed38-run4.err) show no disk step on node 1 between `FillDisk(1, Some(4096))` at T9861 and try 116's commit there at T10653 (durable at T10675), the next being `FailDisk(1, 204)` at T10703: the seed's fill did not clear on a schedule of its own before that commit, which ran under the same 4,096 bytes of room the three tries before it failed in. Why it fit where they had not is not traced.
+- **Where:** the audit, `made_later` in `Audit::look` (scenarios/suite/audit.rs).
+- **Fixed:** open.
+
 ## 226. The effects judges read a log's `tail-from` row from the bucket as a commit, so a run whose effects log reached position 32 failed
 
 - **Scenario:** `a_storm_holds_every_invariant` seed 54, from main 036447c3e to 14d8963e0: "transition 32351: effects_run_after_the_commit (S-WORK-07) broke: ...-Tell-t87 in the bucket: row 33 does not decode: MachineError(Malformed { reading: "a commit row's schema version" })" (`scenarios/suite/RED.md`'s tail-from section). Also seed 16 at f78996eb0 with `plants/S-AUTH-02/the-tenant-header-names-the-tenant.patch` in: Tell-t82's row 33, at transition 59856.
@@ -1665,6 +1675,24 @@ Each entry's row is in audit G.
 - **Fixed:** this push. Both run under their node's clock (`Cluster::on_its_clock`, the scope the executor uses), and `Sim::start` installs a default clock that panics, so anything that reads a clock outside every node's scope ends the run and reads no real time.
 
 # Not sorted
+
+## 228. A tell's second attempt to `brief` began, by the judge's lower bound, 12,106 ms after the first look that saw its asking commit, past the 10,000 ms its target keeps keys
+
+- **Scenario:** `a_storm_holds_every_invariant` seed 4, at fd400c4c6 (`work/dstp-B-setup-first`, decision 207: the storm installs its apps before any fault), trace 8ca599a00dccc715, transition 16599, on ws-8.
+- **Found at:** fd400c4c6, the first run of storm seeds 0-63 with the setup before the faults.
+- **What the judge saw:** `effects_run_after_the_commit` (S-WORK-07) broke: "the outside world heard attempt 2 of td48f3ce7a954f0458dbd04ed6106a417-a3d92be969ed8b3ed50740072bc68abda-Tell-t102's effect 0db2d0484df9a3d44e8b66da119864585b6ae496c66975fd6ec9b9bad32f9409 to brief, begun no earlier than its 1000 ms deadline before: 12106 ms, on a clock with no skew, after the first look that saw its asking commit as the bucket holds it: past the 10000 ms its target keeps keys (or the dedup window)".
+- **Where:** not traced yet (the lead has a tracer on it).
+- **Fixed:** open.
+
+## 230. Not sure: an app's held status read came back short while the app was asleep, in the storm's setup with the simulator's faults held
+
+- **Scenario:** the storm's setup before its faults (decision 207), storm seed 9 at fd400c4c6, traced on a scratch print of each install answer that did not go through (43577f318, never to land), trace e08357744cc26f59, on ws-2 (kept in the records as run/logs/dstp-B/setup-trace-seed9-43577f318.log).
+- **What the trace shows:** the setup asked 100 requests of the install path and 98 went through; the two asked again were reads of a deploy's adoption, `Adopted(0, 1, 3)` (the relay) at transition 4065 and `Adopted(0, 3, 3)` (the waits) at transition 4179. Each was answered `{"version":"…","app":"…","tenant":"…","readable_name":"relay","state":"asleep","failed_actors":[],"bundle":null,"adopted_through":null,"next_due_ms":null,"nodes":[]}` (the waits' the same, `"readable_name":"waits"`), and the next read of each said the app was adopted. The simulator's faults were held until the setup ended; the outside world's own seeded failures were then still on (from the commit that lands this, they are held too). The other 63 seeds of 0-63 asked each request once.
+- **The open question:** should a held status read (`?after=`) of an asleep app hold until the app is adopted, or answer at once, as it did here?
+- **What SPEC says (read from SPEC, S-CLUSTER-07, not from the log):** the platform "can read through the kernel's API … one typed status per app, giving … its state, read from the index and each node's loaded list (asleep while none of its actors is loaded, starting, serving while some of its actors are loaded and its control actor is not, ready once its control actor is (S-CLUSTER-03) …) …, the bundle hash it serves, … and can wait on a change of that status instead of polling (S-WORK-04)". It says an asleep app's state is `asleep`, and that a wait ends on a change of that status. It does not say whether an asleep app's status names the bundle it serves, or whether the read should hold until a node adopts it.
+- **The Part 1 reading (read from SPEC):** S-CLUSTER-07 lists "the bundle hash it serves" among every app's status fields and excepts no asleep app, so an asleep app's status that names no bundle (`"bundle":null`) would be production's to fix; and if the read should hold, a client that needs a second read is polling (S-WORK-04).
+- **Where it would sit:** Part 1 if production should hold the read, or name the bundle an asleep app serves; Part 2 if the setup's second ask is the right reading. The storm's setup asks each request at most twice in all, the start's own pass among them (`SETUP_ASKS_EACH`), and cites this entry for why.
+- **Fixed:** open.
 
 ## 42. The simulator's node under the seam served before its first snapshot
 
