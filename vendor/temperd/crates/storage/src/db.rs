@@ -201,7 +201,13 @@ pub struct Capturer {
     damage: Damage,
     /// The log `note_log` last read is the one the read before it saw: no reset between them.
     same_log: bool,
+    /// The page of the database file the next scrub starts at (`Capturer::scrub`).
+    scrub_next: u32,
 }
+
+/// How many pages of the database file each pass and each checkpoint hold to the chain's sums, round robin, so a byte
+/// changed where it lay in a page no read and no rewrite reaches is found within a bounded number of passes.
+pub const SCRUB_PAGES: u32 = 4;
 
 /// One actor's database, for code on one thread.
 pub struct ActorDb {
@@ -337,6 +343,7 @@ impl ActorDb {
                 sums: None,
                 damage: damage.clone(),
                 same_log: false,
+                scrub_next: 1,
             },
             writer: Writer {
                 connection: writer,
@@ -653,6 +660,7 @@ impl Capturer {
                 self.mark
             )));
         }
+        self.scrub(&wal)?;
         let end = self.mark.min(wal.frames.len());
         let frames = wal.frames.get(self.captured..end).unwrap_or(&[]);
         if frames.is_empty() && !snapshot {
@@ -754,6 +762,7 @@ impl Capturer {
                 self.mark
             )));
         }
+        self.scrub(&wal)?;
         self.checkpointer
             .query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()))
             .map_err(text)?;
@@ -806,6 +815,45 @@ impl Capturer {
     }
     fn read_wal(&self) -> Wal {
         Wal::parse(&self.disk.files.read(&self.wal_path()))
+    }
+    /// The next `SCRUB_PAGES` pages of the database file, from where the last scrub stopped, held to what the files so
+    /// far say each holds, as `rewritten_from_the_file` holds a page a commit rewrites: a byte changed where it lay in a
+    /// page that no read and no rewrite reaches is found here, not only at the next snapshot. A page whose newest
+    /// version is in a frame of the log already copied is the log's, which a checkpoint may or may not have copied into
+    /// the file yet, and is passed over; one past the file's end is in the log alone. Nothing here is read before the
+    /// files so far say what the database holds (`sums`).
+    fn scrub(&mut self, wal: &Wal) -> Result {
+        let Some(sums) = &self.sums else {
+            return Ok(());
+        };
+        let pages = sums.pages();
+        if pages == 0 {
+            return Ok(());
+        }
+        let first = if self.scrub_next == 0 || self.scrub_next > pages {
+            1
+        } else {
+            self.scrub_next
+        };
+        let count = SCRUB_PAGES.min(pages - first + 1);
+        let in_the_log: BTreeSet<u32> = wal.frames[..self.captured.min(wal.frames.len())]
+            .iter()
+            .map(|f| f.page)
+            .collect();
+        let at = (first as usize - 1).saturating_mul(PAGE_SIZE);
+        let bytes = self
+            .disk
+            .files
+            .read_range(&ActorDb::path(&self.dir), at, count as usize * PAGE_SIZE);
+        for (number, page) in (first..first + count).zip(bytes.chunks_exact(PAGE_SIZE)) {
+            if !in_the_log.contains(&number) && sums.holds(number, page) == Some(false) {
+                return Err(self.damage.found(format!(
+                    "page {number} of the database file does not hold what the files so far say"
+                )));
+            }
+        }
+        self.scrub_next = first + count;
+        Ok(())
     }
     /// Each page these frames write whose newest version before them is the database file's, held to what the files
     /// so far say it holds. SQLite read it from the file to write it again whole, so a byte changed where it lay

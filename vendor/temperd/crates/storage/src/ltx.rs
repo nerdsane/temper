@@ -313,6 +313,11 @@ impl PageSums {
     pub const fn rolling(&self) -> u64 {
         self.rolling
     }
+    /// How many pages of the database these sums say it has.
+    #[must_use]
+    pub fn pages(&self) -> u32 {
+        u32::try_from(self.sums.len()).unwrap_or(u32::MAX)
+    }
     /// Whether this page holds what these sums say page `number` holds: `None` for the lock page and for a page past
     /// the database's end, which they say nothing of.
     #[must_use]
