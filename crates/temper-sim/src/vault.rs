@@ -1,12 +1,9 @@
 //! Each node's vault in a run, as `temper-serve`'s `vault_of` makes one when its node is told of a store
 //! (`--vault-store`): the same [`Vault`] over the run's one outside world, where the store is an object-store peer off
 //! every node that takes the seed's faults like any peer, under the cluster's key table, which the root key the run is
-//! configured with wraps. Its draws are not serve's: serve's are no I/O but a derivation of its own (`ShellDraws` in
-//! temper-serve.rs, a SHA-256 of the root key's seed, the node, its boot and a count), which no run here makes. Here they
-//! are the seed's, a stream of its own for each life of each node, folding in its node and its boot as serve's do, so no
-//! life draws the keys or nonces another drew. That is short of C-09, which substitutes only the I/O boundary: DST runs
-//! none of serve's derivation until it is production code both call. A vault is made for one life of its node and dies
-//! with it, as serve's dies with its process.
+//! configured with wraps. Its draws are serve's own, which are no I/O: [`VaultDraws`], a digest of the root key's seed,
+//! the node, the boot its life's program read and how many that life's vault drew before, as serve's shell gives its
+//! vault. A vault is made for one life of its node and dies with it, as serve's dies with its process.
 
 use std::collections::BTreeMap;
 use std::fmt::{self, Debug};
@@ -15,11 +12,11 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use temper_egress::client::Client;
-use temper_egress::vault::{Draws, Vault};
+use temper_egress::vault::Vault;
+use temper_host::VaultDraws;
 use temper_kernel::keys::{KeyTable, RootKey};
 use temper_kernel::outside::Journaled;
 use temper_kernel::seal::{KeyBytes, KeyMaterial};
-use temperd_dst::Schedule;
 
 use crate::outside::Outside;
 
@@ -42,29 +39,6 @@ impl Debug for VaultAt {
             .field("store", &self.store)
             .field("cluster", &self.cluster)
             .finish_non_exhaustive()
-    }
-}
-
-/// The randomness one life of one node's vault draws its keys and nonces from in a run: the seed's, a stream of its
-/// own, as the module doc says, where serve's shell gives its vault `ShellDraws`.
-pub struct VaultDraws(Mutex<Schedule>);
-
-impl VaultDraws {
-    /// The stream of this life of this node, in the run of this seed.
-    fn of(seed: u64, node: u64, life: u64) -> Self {
-        Self(Mutex::new(Schedule::stream(
-            seed,
-            &format!("the vault of node {node}, life {life}"),
-        )))
-    }
-}
-
-impl Draws for VaultDraws {
-    fn draw(&self) -> u64 {
-        let mut drawn = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let high = drawn.choose(1 << 32) as u64;
-        let low = drawn.choose(1 << 32) as u64;
-        (high << 32) | low
     }
 }
 
@@ -110,7 +84,7 @@ pub(crate) fn made(at: &VaultAt, root: KeyBytes, draws: VaultDraws) -> Result<No
 
 /// Whether a run can make its nodes' vaults from this, as serve refuses to start a node it can't make one for.
 pub(crate) fn can_be_made(at: &VaultAt, root: KeyBytes) -> Result<(), &'static str> {
-    made(at, root, VaultDraws::of(0, 0, 0)).map(drop)
+    made(at, root, VaultDraws::new(root, 0, 0)).map(drop)
 }
 
 /// The vault each node keeps for its life now, made the first time that life asks for it.
@@ -130,11 +104,12 @@ impl Debug for Vaults {
 }
 
 impl Vaults {
-    /// The vault of this life of this node, in the run of this seed: the one it already keeps, or a new one, since a
-    /// life before it took its own with it.
+    /// The vault of this life of this node, which its program began at this time on its wall clock: the one it already
+    /// keeps, or a new one, drawing as serve's under the root key for this node and that boot, since a life before it
+    /// took its own with it.
     pub(crate) fn of_a_life(
         &self,
-        (seed, node, life): (u64, u64, u64),
+        (node, life, boot_ms): (u64, u64, u64),
         at: &VaultAt,
         root: KeyBytes,
     ) -> Option<NodeVault> {
@@ -144,7 +119,7 @@ impl Vaults {
         {
             return Some(vault.clone());
         }
-        let vault = NodeVault(Arc::new(made(at, root, VaultDraws::of(seed, node, life)).ok()?));
+        let vault = NodeVault(Arc::new(made(at, root, VaultDraws::new(root, node, boot_ms)).ok()?));
         of.insert(node, (life, vault.clone()));
         Some(vault)
     }

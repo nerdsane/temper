@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Lean's definition of what an app means is a model, and it must not drift into a second meaning (decision 51,
-# C-12). So sampled moves go through both: apps in the part of the IR Lean models, which the real loader
-# admits, and steps on them, through the real Rust step and through `Meaning`, each printing every record and
+# C-12). So sampled moves go through both: apps in the part of the IR Lean models, which the production loader
+# admits, and steps on them, through the production Rust step and through `Meaning`, each printing every record and
 # every queued follow-on after every step. They must print the same. Of the follow-ons, only a timer's fire
 # reaches a Rust move so far, so what a row's end leads to is the sample program's reading, and it says so. Then
 # bugs planted in `Meaning` must each make them differ, so a comparison that sees nothing can't pass.

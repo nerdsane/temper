@@ -4,10 +4,10 @@
 # read statements on it; a StoredRecord is built only from the fold of a log; a read's reply holds a record only as what
 # that function made; only the functions named take a record out of a fold. From the kernel's types: a move's answer
 # holds no value. From the MIR of the other crates a node links: none reads a log row or makes a machine no policy door
-# decides. Compiled against the real crates: nothing outside makes either by any spelling tried. Through the real
-# machine and door on a fixture app: each caller reads exactly the fields a statement lets through, decided on what the
-# log holds at that read, an engine error withholds everything, and a guard's read of another record of its actor is
-# decided for the move's caller and a refusal there says nothing of that record.
+# decides. Compiled against the production crates: nothing outside makes either by any spelling tried. Through the
+# production machine and door on a fixture app: each caller reads exactly the fields a statement lets through, decided
+# on what the log holds at that read, an engine error withholds everything, and a guard's read of another record of its
+# actor is decided for the move's caller and a refusal there says nothing of that record.
 # covers = ["S-READ-01"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).

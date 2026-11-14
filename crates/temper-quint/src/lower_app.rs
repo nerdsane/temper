@@ -498,7 +498,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         held: &BTreeMap<&'a str, IrType>,
         depth: DepthLeft,
     ) -> Result<IrType, Refusal> {
-        let below = self.lowering.below(module, ty.span, depth)?;
+        let below = self.lowering.below(module, ty.span, depth.deeper())?;
         Ok(match &ty.kind {
             TypeKind::Int => IrType::Int,
             TypeKind::Str => IrType::Text,
@@ -545,7 +545,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         span: Span,
         depth: DepthLeft,
     ) -> Result<IrType, Refusal> {
-        let below = self.lowering.below(module, span, depth)?;
+        let below = self.lowering.below(module, span, depth.deeper())?;
         let Some((behind, declared)) = self.program().find_type(module, name) else {
             return self.refuse_named(module, span, Reason::UnknownType, name.last().text);
         };
@@ -569,7 +569,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         depth: DepthLeft,
     ) -> Result<IrType, Refusal> {
         let (at, span) = place;
-        let below = self.lowering.below(at, span, depth)?;
+        let below = self.lowering.below(at, span, depth.deeper())?;
         if self.program().is_from_library(behind) {
             match named {
                 "Time" => return Ok(IrType::Time),
@@ -716,7 +716,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         ty: &IrType,
         depth: DepthLeft,
     ) -> Result<Value, Refusal> {
-        let below = self.lowering.below(module, expr.span, depth)?;
+        let below = self.lowering.below(module, expr.span, depth.deeper())?;
         let int_of = |value: i128| Int::from_i128(value);
         Ok(match (&expr.kind, ty) {
             (ExprKind::Boolean(value), IrType::Bool) => Value::Bool(*value),
@@ -1228,7 +1228,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         depth: DepthLeft,
         out: &mut Vec<Require>,
     ) -> Result<(), Refusal> {
-        let below = self.lowering.below(module, expr.span, depth)?;
+        let below = self.lowering.below(module, expr.span, depth.deeper())?;
         if matches!(expr.kind, ExprKind::Boolean(true)) {
             return Ok(());
         }
@@ -1310,7 +1310,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         env: &mut Env<'a>,
         depth: DepthLeft,
     ) -> Result<(), Refusal> {
-        let below = self.lowering.below(module, Span { start: 0, end: 0 }, depth)?;
+        let below = self.lowering.below(module, Span { start: 0, end: 0 }, depth.deeper())?;
         let temper_quint_parser::Definition::Operator(inner) = definition else {
             return Err(Refusal::plain(
                 self.text_of(module),
@@ -1338,7 +1338,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<(Vec<Effect>, Vec<FollowOn>), Refusal> {
-        let below = self.lowering.below(module, expr.span, depth)?;
+        let below = self.lowering.below(module, expr.span, depth.deeper())?;
         if let ExprKind::Record { spread: None, .. } = &expr.kind {
             let (Some(next), Some(follow)) = (field_of(expr, "next"), field_of(expr, "follow")) else {
                 return self.refuse(module, expr.span, Reason::ApplyNotAMove);
@@ -1389,7 +1389,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<(Vec<Effect>, Option<Ir>), Refusal> {
-        let below = self.lowering.below(module, next.span, depth)?;
+        let below = self.lowering.below(module, next.span, depth.deeper())?;
         let mut effects = Vec::new();
         let status = self.statuses.get(record).map(|(field, _)| field.clone());
         let mut left = None;
@@ -1454,7 +1454,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         depth: DepthLeft,
         effects: &mut Vec<Effect>,
     ) -> Result<(), Refusal> {
-        let below = self.lowering.below(module, expr.span, depth)?;
+        let below = self.lowering.below(module, expr.span, depth.deeper())?;
         let called = table_call(expr);
         let Some((operator, table, key, row)) = called else {
             let held = self.lowering.lower_value(module, expr, env, below.child())?;
@@ -1507,7 +1507,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<BTreeMap<Name, Lowered>, Refusal> {
-        let below = self.lowering.below(module, expr.span, depth)?;
+        let below = self.lowering.below(module, expr.span, depth.deeper())?;
         let field_of_identity = |field: &Name| {
             identity.map(|of| Ir::Field {
                 of: Box::new(of.clone()),
@@ -1628,7 +1628,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         depth: DepthLeft,
         (left, all): (&Ir, &BTreeSet<Name>),
     ) -> Result<Option<BTreeSet<Name>>, Refusal> {
-        let below = self.lowering.below(module, condition.span, depth)?;
+        let below = self.lowering.below(module, condition.span, depth.deeper())?;
         let compared = |op: &BinaryOperator| matches!(op, BinaryOperator::Equal | BinaryOperator::NotEqual);
         if let ExprKind::Binary {
             operator,
@@ -1695,7 +1695,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         depth: DepthLeft,
         (left, all): (&Ir, &BTreeSet<Name>),
     ) -> Result<Option<BTreeSet<Name>>, Refusal> {
-        let below = self.lowering.below(module, span, depth)?;
+        let below = self.lowering.below(module, span, depth.deeper())?;
         let mut so_far = if both { all.clone() } else { BTreeSet::new() };
         for item in items {
             let Some(holds) = self.statuses_where(module, item, env, below.child(), (left, all))? else {
@@ -1718,7 +1718,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         depth: DepthLeft,
         (left, all): (&Ir, &BTreeSet<Name>),
     ) -> Result<Option<Name>, Refusal> {
-        let below = self.lowering.below(module, read.span, depth)?;
+        let below = self.lowering.below(module, read.span, depth.deeper())?;
         let read = self.lowering.lower_value(module, read, env, below.child())?;
         if read.expr != *left {
             return Ok(None);
@@ -1743,7 +1743,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         out: &mut Vec<FollowOn>,
         when: &LeftIn,
     ) -> Result<(), Refusal> {
-        let below = self.lowering.below(module, expr.span, depth)?;
+        let below = self.lowering.below(module, expr.span, depth.deeper())?;
         if let Some(items) = list_items(expr) {
             for item in items {
                 let (holds, follow_on) = self.read_follow(module, item, env, below.child())?;
@@ -1817,7 +1817,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<(Option<FollowOn>, FollowOn), Refusal> {
-        let below = self.lowering.below(module, expr.span, depth)?;
+        let below = self.lowering.below(module, expr.span, depth.deeper())?;
         let Some((form, payload)) = constructor_of(expr) else {
             return self.refuse(module, expr.span, Reason::FollowOnNotLiteral);
         };
@@ -2047,7 +2047,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<Lowered, Refusal> {
-        let below = self.lowering.below(module, expr.span, depth)?;
+        let below = self.lowering.below(module, expr.span, depth.deeper())?;
         self.lowering.lower_value(module, expr, env, below.child())
     }
 
@@ -2059,7 +2059,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<GrantChange, Refusal> {
-        let below = self.lowering.below(module, payload.span, depth)?;
+        let below = self.lowering.below(module, payload.span, depth.deeper())?;
         let holder = self.literal_field(module, payload, "holder")?;
         let holder = self.lowering.lower_value(module, holder, env, below.child())?.expr;
         let what = self.read_grantable(module, self.literal_field(module, payload, "what")?)?;
@@ -2122,7 +2122,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<MoveValue, Refusal> {
-        let below = self.lowering.below(module, expr.span, depth)?;
+        let below = self.lowering.below(module, expr.span, depth.deeper())?;
         let Some((label, payload)) = constructor_of(expr) else {
             return self.refuse(module, expr.span, Reason::MoveValueNotLiteral);
         };
@@ -2342,7 +2342,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         let span = definition.span;
         let name = self.lowering.wire(index, definition.name.last().text, span)?;
         let env: Env<'a> = Vec::new();
-        let below = self.lowering.below(index, span, DepthLeft::of(RECURSION))?;
+        let below = self.lowering.below(index, span, DepthLeft::of(RECURSION).deeper())?;
         let sentence_of = |reading: &Self, expr: &'a Expr<'a>| -> Result<Sentence, Refusal> {
             match text_of(expr) {
                 Some(text) => Ok(Sentence(text.to_string().into())),
@@ -2474,7 +2474,7 @@ impl<'p, 'a> Reading<'p, 'a> {
     }
 
     fn read_condition(&mut self, index: usize, condition: &'a Expr<'a>, depth: DepthLeft) -> Result<RuleForm, Refusal> {
-        let below = self.lowering.below(index, condition.span, depth)?;
+        let below = self.lowering.below(index, condition.span, depth.deeper())?;
         if let ExprKind::Call { operator, arguments } = &condition.kind
             && operator.last().text == "every"
             && let [table, function] = arguments.as_slice()
@@ -2493,7 +2493,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         notes: &'a Expr<'a>,
         depth: DepthLeft,
     ) -> Result<(Vec<HelperFact>, Vec<ProofStep>), Refusal> {
-        let below = self.lowering.below(index, notes.span, depth)?;
+        let below = self.lowering.below(index, notes.span, depth.deeper())?;
         let Some(items) = list_items(notes) else {
             return self.not_literal(index, notes.span, "notes");
         };

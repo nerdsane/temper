@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# What a handler sends, on the serving program itself, as a real process on a real bucket and real disk, by
+# What a handler sends, on the serving program itself, as an OS process on a SeaweedFS bucket and the host's disk, by
 # tools/first-run/errands.sh: a move's message reaches a record of another actor through a node's Messaging, its end comes back as
 # the sender's next move, a timer comes due with nothing asking, and each of those holds across a kill -9, as a caller reads
 # them back over HTTP. The simulator held the same app under faults, in a_quint_message_reaches_another_actor, until decision

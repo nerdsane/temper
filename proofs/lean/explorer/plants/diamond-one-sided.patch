@@ -1,4 +1,4 @@
-wrong: a move run first may stop the one deferred, so what a real run enables can be lost
+wrong: a move run first may stop the one deferred, so what an actual run enables can be lost
 must-break: carry_along one_order_keeps_what_can_run_counting
 --- a/Explorer/OneOrder.lean
 +++ b/Explorer/OneOrder.lean
