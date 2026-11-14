@@ -4,7 +4,7 @@
 
 ## In short
 
-- **Every protocol property holds at every size that finished**: SC-1, the replaced SC-5 and SC-2 (2.2's FENCE row), SC-3, S-4, the gate on reads, and L-1 and L-2 as quiescence.
+- **Every protocol property holds at every size that finished**: SC-1, the replaced SC-5 and SC-2 (2.2's FENCE row), SC-3, S-4, the recheck on reads, and L-1 and L-2 as quiescence.
 - **The seam's words fail.** "A replaced holder's work never becomes visible" is false as worded: X-1 fails at every size, shortest run 11 steps with one steal and no crash (F-L1).
 - **All 20 race models behave as required**: each holds with its rule, with its witnesses reached, and fails with its rule removed.
 - **Four findings** for the protocol's owner, below. None changes a step of the model.
@@ -28,7 +28,7 @@ The seam says "a replaced holder's work never becomes visible". 4.9 says a resto
  8. Recover(1)            n1 reads restore(a), which holds it, and stages its Snap
  9. StoreReceive(2, 0)
 10. Recheck(1)            n1 is Holder
-11. Read(1)               a client reads a write that n0's gate will refuse
+11. Read(1)               a client reads a write that n0's recheck will refuse
 ```
 
 n0's reply is refused for good, so no client was told it committed, and a retry of key 0 gets the first receipt from n1. What holds, checked at every size: no restore holds a write stored after a later owner's `Snap` (SC-2r), and every answered commit is in every later restore (SC-5r). So a write's fate stays unknown until the next owner's load decides it, and it can go either way. A fence at the reply cannot do better with one write per commit, by argument: the store takes the write, and the new owner cannot tell it from one that was answered.
@@ -37,9 +37,9 @@ Way forward, for the protocol's owner: the seam should read "work stored after t
 
 ### F-L2: a replaced holder's load holds a write that no one answered
 
-4.2 says Load has no epoch check, and that this is safe because a replaced holder's "receipts and repeat answers come from confirmed records". With a fence at the reply that is false, and S-3 ViewsAreConfirmed is false with it: a load reads what is in the restore now, which can hold a stored write that no gate released and that the next owner's pending `Snap` drops. So a repeat's reply must pass the gate too, and so must every reply from a handler that wrote nothing.
+4.2 says Load has no epoch check, and that this is safe because a replaced holder's "receipts and repeat answers come from confirmed records". With a fence at the reply that is false, and S-3 ViewsAreConfirmed is false with it: a load reads what is in the restore now, which can hold a stored write that no recheck released and that the next owner's pending `Snap` drops. So a repeat's reply must pass the recheck too, and so must every reply from a handler that wrote nothing.
 
-The model takes the gate, and holds. With the gate removed from a repeat's reply, a temporary one-line copy of the model fails SC-5r (`--size=two-nodes --mode=shortest`, BFS, 435,040 states), 18 steps:
+The model takes the recheck, and holds. With the recheck removed from a repeat's reply, a temporary one-line copy of the model fails SC-5r (`--size=two-nodes --mode=shortest`, BFS, 435,040 states), 18 steps:
 
 ```
  1. Acquire(0)  2. Recover(0)  3. StoreReceive(1, 0)  4. Recheck(0)   n0 holds epoch 1
@@ -53,7 +53,7 @@ The model takes the gate, and holds. With the gate removed from a repeat's reply
 18. StoreReceive(3, 0)                                                the Snap drops it: the answer is lost
 ```
 
-The race `repeat_reply_rechecks_owner` is the same rule in 4 steps. The race `read_reply_rechecks_owner` is the same rule for a read: 3 steps. Way forward: 4.2's reason changes to "every reply passes the gate"; S-3 is restated for a fence at the reply; and a conformance scenario checks that the host's ownership check covers a handler that wrote nothing.
+The race `repeat_reply_rechecks_owner` is the same rule in 4 steps. The race `read_reply_rechecks_owner` is the same rule for a read: 3 steps. Way forward: 4.2's reason changes to "every reply passes the recheck"; S-3 is restated for a fence at the reply; and a conformance scenario checks that the host's ownership check covers a handler that wrote nothing.
 
 ### F-L3: 4.7's snapshot and compaction need their rules restated for areas
 
@@ -66,7 +66,7 @@ Way forward: a cached snapshot belongs to its own area, and a restore reads only
 
 ### F-L4: a write can be restored while its send is dropped
 
-The seam says a handler's writes and sends take effect together, and that a reply and its sends leave only if the holder still owns the actor. F-L1's route splits them: the replaced holder's gate drops the send, and the write is restored. The race `restored_commit_sends_its_messages`, removed, ends at rest with the restored commit's message never sent:
+The seam says a handler's writes and sends take effect together, and that a reply and its sends leave only if the holder still owns the actor. F-L1's route splits them: the replaced holder's recheck drops the send, and the write is restored. The race `restored_commit_sends_its_messages`, removed, ends at rest with the restored commit's message never sent:
 
 ```
 1. HandlerWritesAndSends  2. WriteLands  3. NewOwnerWinsTheEpoch  4. GateRefusesTheSend  5. NewOwnerLoads
@@ -123,8 +123,8 @@ The author planted one-line changes in temporary copies of the main model, and s
 | Plant | Caught by | Shortest run |
 |---|---|---|
 | Recheck does not read the epoch record | SC-5r | 10 steps |
-| A repeat's reply skips the gate | SC-5r | 18 steps (F-L2) |
-| A read's reply skips the gate | R-1 | 12 steps |
+| A repeat's reply skips the recheck | SC-5r | 18 steps (F-L2) |
+| A read's reply skips the recheck | R-1 | 12 steps |
 | A key's check sees only this epoch's commits | SC-3 | 12 steps |
 | A restore takes only the newest area | SC-5r | 8 steps |
 | Recover loads nothing | SC-5r | 10 steps |
