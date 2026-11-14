@@ -1942,6 +1942,8 @@ pub struct Sim<M: MakesMachine> {
     held_faults: Option<Vec<FaultKind>>,
     /// How many asks under the install path's mark are entering a node now (`with_held_pass`).
     passes_open: usize,
+    /// A request of the workload's own the scheduler drew while the faults were held, refused at its step.
+    held_refused: Option<(String, usize)>,
 }
 
 /// Whether each run keeps its fault coverage when it ends. Only the scenarios binary's `--coverage` sets it, so no trace
@@ -2208,6 +2210,7 @@ impl<M: MakesMachine> Sim<M> {
             kinds_on: vec![],
             held_faults: None,
             passes_open: 0,
+            held_refused: None,
         };
         sim.kinds_on.clone_from(&sim.options.faults);
         sim.cluster.record_outputs();
@@ -2428,6 +2431,12 @@ impl<M: MakesMachine> Sim<M> {
             Some(step) => step,
             None => self.ordinary_step(scenario),
         };
+        if let Some((actor, bytes)) = self.held_refused.take() {
+            return Err(self.failure(format!(
+                "an ask entered a node before the faults began: {actor}, {bytes} bytes, the workload's own, not under the \
+                 install path's mark (decision 207)"
+            )));
+        }
         self.take(step, scenario)?;
         if let Some((node, holder)) = self.creep_wanted.take() {
             self.creep(node, holder, scenario)?;
@@ -4075,6 +4084,11 @@ impl<M: MakesMachine> Sim<M> {
         let Some(request) = scenario.next_request(&mut self.work) else {
             return vec![];
         };
+        // Decision 207: while the faults are held, a request of the workload's own is refused, at the step that drew it.
+        if self.faults_held() && self.passes_open == 0 {
+            self.held_refused = Some((request.actor, request.body.len()));
+            return vec![];
+        }
         // A node whose clock creeps ahead is the one that can take an actor from a live holder.
         let creeping = self.later.iter().find_map(|(_, step)| match step {
             Step::ClockAhead(node, _) if from.contains(node) => Some(*node),
@@ -4688,6 +4702,7 @@ impl<M: MakesMachine> Sim<M> {
         // What a script held for this moment comes to the node's listener, which holds it as any caller's until the node is
         // ready, and the turn goes on meanwhile.
         for (_, actor, body) in held {
+            self.refuse_while_held(&actor, &body)?;
             if let Some(step) = self.handed_on_or_held(node, Request { actor, body }) {
                 self.take(step, scenario)?;
             }

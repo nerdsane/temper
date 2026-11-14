@@ -958,7 +958,8 @@ def before_the_faults(tree, storm, toks, functions):
 def held_pass_rules(tree):
     """The simulator's side of the install path's mark (decision 207): `HeldPass` derives `Debug` only and no impl but
     its own gives it a trait (no `Clone`, `Copy` or `Default`), it is made only by `HeldPass::of_the_install_path`, whose
-    body `numbers` pins, and `Sim::call` and `Sim::send` each refuse an ask while the faults are held, first."""
+    body `numbers` pins, and `Sim::call` and `Sim::send` each refuse an ask while the faults are held, first, as do the
+    row-move injection (`between_a_turn_and_its_work`) and the scheduler's draw of the workload's own requests."""
     broken = []
     lib = f"{SIM}/lib.rs"
     if lib not in tree.files(SIM, ".rs"):
@@ -985,6 +986,14 @@ def held_pass_rules(tree):
                                  for first, _ in bodies):
             broken.append(f"decision 207: {lib} Sim::{name} refuses an ask while the faults are held first "
                           "(`self.refuse_while_held(actor, body)?;`)")
+    # The other ways a request enters a node: what a script held for a row's move, and the workload's own requests the
+    # scheduler draws, each refused while the faults are held, at its step.
+    for name, must in (("between_a_turn_and_its_work", "refuse_while_held"), ("request_steps", "held_refused"),
+                       ("scheduled_step", "held_refused")):
+        bodies = [(first, last) for fname, _, _, first, last in functions if fname == name]
+        if not bodies or not all(any(toks[k][1] == must for k in range(first, last)) for first, last in bodies):
+            broken.append(f"decision 207: {lib} {name} names {must}, so a request that enters a node by it while the "
+                          "faults are held is refused")
     return broken
 
 
