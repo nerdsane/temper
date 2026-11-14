@@ -40,8 +40,6 @@ pub struct Before {
     commit: Option<(Hold, u64)>,
     /// The stream a wake's frame gets, if this step reads one.
     wake_stream: Option<u64>,
-    /// How many faults the harness had seen land before this step.
-    landed: usize,
 }
 
 /// A bucket request this step applies.
@@ -139,10 +137,7 @@ fn says_result(result: &Result<Vec<u8>, SendError>) -> Option<Says> {
 
 /// What this step is about to do, read before it runs.
 pub fn before_step<A: SimActor>(step: &Step, cluster: &Cluster<A>) -> Before {
-    let mut before = Before {
-        landed: cluster.landed.len(),
-        ..Before::default()
-    };
+    let mut before = Before::default();
     match step {
         Step::Apply(id) => {
             let op = cluster.operations().find_map(|(on, op, _)| (on == *id).then_some(op));
