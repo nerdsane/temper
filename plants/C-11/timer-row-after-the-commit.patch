@@ -5,9 +5,9 @@ why: SPEC's own variant of C-11: a production commit path writes a timer row aft
 diff --git a/vendor/temperd/crates/storage/src/db.rs b/vendor/temperd/crates/storage/src/db.rs
 --- a/vendor/temperd/crates/storage/src/db.rs
 +++ b/vendor/temperd/crates/storage/src/db.rs
-@@ -424,6 +424,9 @@ impl Writer {
-             Ok(()) => {
+@@ -535,6 +535,9 @@
                  self.open = false;
+                 self.written.keep();
                  self.seq += self.wrote as u64;
 +                if self.wrote {
 +                    let _ = self.connection.execute("INSERT OR REPLACE INTO _temperd_timers(name, deadline_ms, payload, retries_left, attempt, generation) VALUES ('after-commit', 253370764800000, x'', 0, 0, 999999)", []);

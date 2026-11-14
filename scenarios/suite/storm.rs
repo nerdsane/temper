@@ -328,15 +328,16 @@ const COMMITS_STEPS: [usize; 1] = [160];
 const COMMITS_TENANTS: [usize; 1] = [1];
 /// How many records of each of its apps its callers ask of, each as likely: few, so races land on one record.
 const COMMITS_RECORDS: [usize; 2] = [2, 4];
-/// How often the commits storm draws each kind of step but a read, on `KINDS`' scale: its callers' moves, the seed's own
-/// schedule, a move asked again under its key, and a new record's make; its apps install before any fault, and
+/// How often the commits storm draws each kind of step but a read, on `KINDS`' scale: its callers' moves, the seed's
+/// own schedule, a move asked again under its key, and a new record's make; its apps install before any fault, and
 /// neither reads a grant. The make is at 1,500, chosen by reach once the waits were beside the counter: with them, more
 /// of a make's asks were answered 503 before they reached the kernel (630 of 933, 67.5%, against 569 of 985, 57.8%,
-/// counter-only, finding 6's fix in), the extra ones nearly all the API's ask of the tenant's platform log unanswered
-/// under the faults past decision 200's 10 s window (seeds 28-63: 257 such against 191, every other cause the same or
-/// fewer; why that ask goes unanswered more often, not traced), so at 1,000 makes were told committed
-/// under the faults on 30 of 64 seeds, below their floor of 31, and at 1,500 on 39 (run/logs/storms/trace2-*.log and
-/// two-actions-make1500-64.log in the records).
+/// counter-only, finding 6's fix in; run/logs/storms/trace2-*.log), the extra ones nearly all the API's ask of the
+/// tenant's platform log unanswered under the faults past decision 200's 10 s window (seeds 28-63: 257 such against
+/// 191, run/logs/storms/trace3-*-28-63.log; why that ask goes unanswered more often, not traced), so at 1,000 makes
+/// were told committed under the faults on 30 of 64 seeds, below their floor of 31
+/// (run/logs/storms/reach-commits-storm-ee3f26ed4-64.txt in the records), and at 1,500 on 39
+/// (reach-commits-storm-26069ecda-64.txt, 166 in all).
 const COMMITS_KINDS: [(Kind, u32); 4] = [
     (Kind::Request, 2_000),
     (Kind::Schedule, 8_000),

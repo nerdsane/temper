@@ -192,8 +192,15 @@ fn receipt_at(heard: &Heard) -> Option<u64> {
 /// commit is not this write's move). A commit of another principal alone shows nothing, and a receipt for one of
 /// another principal than this ask's proves nothing: each try is signed again and resolved by the door it reaches, so
 /// an earlier send of this same write may have committed under another principal. The params' digest is the kernel's
-/// own, which no judge here computes again (inv_commit.rs). Any other refusal as the key's conflict is held to the
-/// bucket as any refusal is.
+/// own, which no judge here computes again (inv_commit.rs). The second proof asks no order of the receipt, and that is
+/// no loosening. The order put the commit in the log before this ask was sent. That ruled out a conflict decided before
+/// the commit existed, which the refusal's reflected position, held to the rebuilt log, rules out as well. It also
+/// ruled out a commit made after this ask was sent, by this ask or by an earlier send of its write still on its way,
+/// which the reflected position does not. Such a commit is this write's only if the other write's receipt is not its
+/// own. With that receipt its own, the commit is not this write's move, which is all S-COMMIT-02 asks of a refusal.
+/// Whether a receipt is its own write's rests on the kernel's params digest (inv_commit.rs): the first proof rests on
+/// it for a commit made before this ask was sent, the second for one made after as well. Any other refusal as the key's
+/// conflict is held to the bucket as any refusal is.
 fn another_writes(
     log: &BTreeMap<u64, Vec<u8>>,
     key: &str,

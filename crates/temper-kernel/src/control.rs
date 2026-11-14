@@ -1053,17 +1053,6 @@ pub fn grants_in(log: &[CommitRecord]) -> Vec<Grant> {
     grants
 }
 
-/// Whoever holds an ownership grant at the end of this log and has not been erased. No rule reads this any more (decision
-/// 191 (l)), and no move gives an ownership: it stays only for the frozen scenario and the model that name it, and goes
-/// with them (run/unit-notes/new-dst-design.md's deletion row).
-pub fn owners_in(log: &[CommitRecord]) -> Vec<OpaqueId> {
-    let holders = grants_in(log)
-        .into_iter()
-        .filter(|one| one.gives == Grantable::Ownership);
-    let owners: BTreeSet<OpaqueId> = holders.map(|one| one.holder).collect();
-    owners.into_iter().collect()
-}
-
 /// What these grants, as a control actor's log holds them, give a move decided at this time (S-POLICY-04).
 pub(crate) fn authority_at(grants: &[Grant], now: &Time) -> Authority {
     let gives = |one: &&Grant| one.reads_whole() && !one.ended_at(now);
