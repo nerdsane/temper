@@ -1,4 +1,4 @@
-//! Writes an app's marked part with the real generator, as its author would before proposing it, so the binary a release
+//! Writes an app's marked part with the one generator, as its author would before proposing it, so the binary a release
 //! tries is tried on a bundle the loader takes. Built by `release.rs` against the very crates of that build.
 
 use std::env;

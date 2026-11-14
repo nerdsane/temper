@@ -2,14 +2,14 @@
 //! `checks/82-proof-budget`.
 //!
 //! `search <scratch>` holds S-VERIFY-04 and `follow-ons <solvers> <scratch>` holds S-WORK-12, each on small step
-//! functions of its own and on small apps through the real step, checked against Stateright and TLC on the
+//! functions of its own and on small apps through the one step, checked against Stateright and TLC on the
 //! same instance. `proof-budget <solvers>
 //! <scratch>` holds B-04, and `calibrate <solvers> <scratch>` prints what B-04's numbers were worked out
 //! from, by the clock, which is for its one calibration and turns nothing red. `instructions <scratch>` is
 //! B-04's comparison alone, for a machine with a hardware counter to judge what `search` and `proof-budget`
 //! can't where there is none. `lean-agreement <scratch>` is what `search` asks of the explorer against Lean,
 //! alone. Each exits 1 when a promise fails and 2 when it can't tell, such as when TLC does not finish or
-//! there is no counter. `gate-times` measures the install gate's second step on real apps, and judges nothing.
+//! there is no counter. `gate-times` measures the install checks' second step on users' apps, and judges nothing.
 
 mod apps;
 mod b04;

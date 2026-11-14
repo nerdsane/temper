@@ -1,4 +1,4 @@
-//! `checks/48-explorer-small` (S-VERIFY-04): the real search on one small system, in the workspace's own
+//! `checks/48-explorer-small` (S-VERIFY-04): the production search on one small system, in the workspace's own
 //! profile, where every other run of the explorer is a release build. The script builds this file alone, as a
 //! program.
 //!

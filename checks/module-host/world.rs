@@ -1,4 +1,4 @@
-//! The fixture `checks/49-module-inputs` and `checks/49-module-host` share: a real machine under the real policy door,
+//! The fixture `checks/49-module-inputs` and `checks/49-module-host` share: a kernel machine under the one policy door,
 //! with only the seam's rows in memory, holding an order with a small note and a 4 MiB field beside it.
 
 use std::collections::BTreeMap;

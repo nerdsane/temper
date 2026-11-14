@@ -1,5 +1,5 @@
-//! `checks/49-module-build` (S-MODULE-03), through the real build step, the pinned rustc and the real engine. Exit 1 is a
-//! broken rule, and exit 2 means this could not run.
+//! `checks/49-module-build` (S-MODULE-03), through the production build step, the pinned rustc and the node's engine.
+//! Exit 1 is a broken rule, and exit 2 means this could not run.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -78,7 +78,7 @@ fn built_bytes(store: &str, found: &Found, contract: &ModuleContract) -> Result<
     fs::read(&path).map_err(|why| format!("{path}: {why}"))
 }
 
-/// A build from the real source runs through the real host, with what it answers being what its source says.
+/// A build from its own source runs through the production host, with what it answers being what its source says.
 fn runs_as_it_says(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(), String> {
     let contract = every_shape(EVERY_SHAPE);
     found.builder("first").prove_and_build(&contract, EVERY_SHAPE)?;
@@ -186,8 +186,8 @@ fn floats_here(input: i64) -> Option<i64> {
 }
 
 /// A module that calls f64's floor, ceil and sqrt proves and builds, reads as taking nothing but its one import, and
-/// answers on the real engine what the same Rust gives here, bit for bit: floor, ceil, abs and sqrt are each one exact
-/// WebAssembly instruction.
+/// answers on the node's engine what the same Rust gives here, bit for bit: floor, ceil, abs and sqrt are each one
+/// exact WebAssembly instruction.
 fn floats_are_their_own(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(), String> {
     let contract = pure_contract("floats", FLOATS, Type::Int, Type::Int);
     if let Err(why) = found.builder("floats").prove_and_build(&contract, FLOATS) {
@@ -225,8 +225,8 @@ fn floats_are_their_own(found: &Found, compiler: &Compiler, broken: &mut Vec<Str
     if named != ["f64::abs", "f64::floor", "f64::ceil", "f64::sqrt"] {
         broken.push(format!("a module of f64's abs, floor, ceil and sqrt is said to trust {named:?}"));
     }
-    // Through the real gate, a module that reads its text as an f64 and calls the four is admitted, and its verdict names
-    // each of the five after the kernel's trusted base.
+    // Through the install checks themselves, a module that reads its text as an f64 and calls the four is admitted,
+    // and its verdict names each of the five after the kernel's trusted base.
     let scorer = "use core::str::FromStr;\npub fn call(input: Input) -> Option<Answer> {\n    match f64::from_str(input.says.as_str()) {\n        Ok(read) => Some((read.floor() + read.ceil() + read.abs().sqrt()) as i64),\n        Err(_) => None,\n    }\n}\n";
     let mut builder = found.builder("floats-gate");
     let mut reviewer = PassesAll;
@@ -271,7 +271,7 @@ const CLAMPS: &str = r#"pub fn call(input: Input) -> Option<Answer> {
 "#;
 
 /// A module may call `clamp` as it calls any of f64's and f32's own functions (Sesh, decision 192 (e)): it proves and
-/// builds, its trusted lines name `f64::clamp` and `f32::clamp`, and on the real engine it answers what the same Rust
+/// builds, its trusted lines name `f64::clamp` and `f32::clamp`, and on the node's engine it answers what the same Rust
 /// gives here while its bounds are in order, and where they are crossed or one is NaN, where `clamp` stops, its call ends
 /// failed as any trap does (S-MODULE-08, S-MODULE-09), with nothing answered. It reads as taking its one import alone, and
 /// its verdict line for each says it may stop.
@@ -353,8 +353,8 @@ fn escapes_here(input: i64) -> Option<i64> {
 
 /// A module may call any function of Rust's core and alloc its source can call, each as opaque (Sesh, decision 197 (a):
 /// "what if some new set of app wanna do something ... it won't be able to do it"), with no list of which: one that calls
-/// `char::from_u32` proves and builds, its trusted lines name it, it reads as taking its one import alone, and on the real
-/// engine it answers what the same Rust gives here.
+/// `char::from_u32` proves and builds, its trusted lines name it, it reads as taking its one import alone, and on
+/// the node's engine it answers what the same Rust gives here.
 fn core_and_alloc_are_opaque(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(), String> {
     let contract = pure_contract("escapes", ESCAPES, Type::Int, Type::Int);
     let mut builder = found.builder("escapes");
@@ -413,7 +413,7 @@ const UNITS: &str = r#"pub fn call(input: Input) -> Option<Answer> {
 
 /// A function of alloc's, which returns a type of alloc's Verus reads nothing inside, is given as core's are: the module
 /// proves and builds, its trusted lines name `String::from_utf16` and the type it returns, each of alloc's, and on the
-/// real engine it answers what the same Rust gives here.
+/// node's engine it answers what the same Rust gives here.
 fn of_alloc_too(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(), String> {
     let contract = pure_contract("units", UNITS, Type::Int, Type::Int);
     let mut builder = found.builder("units");
@@ -452,7 +452,7 @@ fn of_alloc_too(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) ->
     Ok(())
 }
 
-/// What is given no stand-in, through the real Verus: a trait's inherited method, here the count an iterator of
+/// What is given no stand-in, through the pinned Verus: a trait's inherited method, here the count an iterator of
 /// `char::decode_utf16` takes from Iterator, which the pinned Verus takes no stand-in for, is refused, naming it and
 /// saying to call the type's own method.
 fn what_is_not_given(found: &Found, broken: &mut Vec<String>) {
@@ -524,7 +524,7 @@ fn called_in(lines: &[String], module: &str) -> Vec<String> {
 
 /// For each float, a module that calls every function of the standard library's a source may of it, and adds what each
 /// gives into its answer, so none is built away: Verus reads every stand-in admission gives, rustc builds each from the
-/// toolchain's own code with nothing imported for it, and the module runs on the real engine.
+/// toolchain's own code with nothing imported for it, and the module runs on the node's engine.
 fn every_float_function_builds(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(), String> {
     let host = ModuleHost::new().map_err(|why| format!("{why:?}"))?;
     let ceilings = Ceilings {
@@ -607,7 +607,7 @@ fn built_past_verus(found: &Found, compiler: &Compiler, called: &str, source: &s
 
 /// What keeps a module from the host is that nothing outside it is given (Sesh, decision 191 (o)). A source that reads the
 /// clock is refused by Verus, as no stand-in gives one. Built past Verus, a module still reaches nothing: each reads as
-/// taking its one import alone, and on the real engine reading either clock stops the call where it is read, a file
+/// taking its one import alone, and on the node's engine reading either clock stops the call where it is read, a file
 /// answers that it is unsupported, and a map's order is one on every call and every load.
 fn the_host_gives_nothing(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(), String> {
     for (what, source) in [("the wall clock", WALL_CLOCK), ("the monotonic clock", MONOTONIC_CLOCK)] {
@@ -722,11 +722,11 @@ fn nothing_else_builds(found: &Found, broken: &mut Vec<String>) {
     }
     let refused = verdict_on(&bundle_of_files(&with_binary), Vec::new());
     if !refused.refused_at.as_deref().is_some_and(|why| why.starts_with(PARSE)) {
-        broken.push(format!("the gate took a compiled module out of a bundle: {:?}", refused.refused_at));
+        broken.push(format!("the install checks took a compiled module out of a bundle: {:?}", refused.refused_at));
     }
     let raw = b"temper-bundle\nscorer.rs 8\n\0asm\xff\xff\xff\xff\n".to_vec();
     if verdict_on(&raw, Vec::new()).is_admitting() {
-        broken.push("the gate took bytes that aren't text as a module's source".to_string());
+        broken.push("the install checks took bytes that aren't text as a module's source".to_string());
     }
 }
 

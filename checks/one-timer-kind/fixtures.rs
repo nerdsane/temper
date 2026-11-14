@@ -1,7 +1,7 @@
-//! `checks/49-one-timer-kind` (S-WORK-01): the real step and the real machine, on a real app, through the seam. What
+//! `checks/49-one-timer-kind` (S-WORK-01): the one step and the kernel machine, on a whole app, through the seam. What
 //! this program stands in for is what a shell does: the rows behind a transaction and what its timers heard.
 //!
-//! The script builds this file against the real crates and runs it. Exit 1 is a broken rule.
+//! The script builds this file against v2's crates and runs it. Exit 1 is a broken rule.
 
 #[path = "../one-door/under_the_door.rs"]
 mod under_the_door;

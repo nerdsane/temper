@@ -2,9 +2,9 @@
 //! its name, as the URL `<Set>('<id>')/App.<Action>` carries it, so two types may each declare a move of one name.
 //!
 //! The fixture's three record types each declare `close`, two of them a first move `open`, and one is a child of
-//! another, so two of its closes sit in one entity group. Through the real generator and the one loader it loads, with
+//! another, so two of its closes sit in one entity group. Through the one generator and the one loader it loads, with
 //! each of those moves its own action of its own type. One type declaring one name twice is still refused. The script
-//! builds this against the real crates, and runs the routing part only once this has passed.
+//! builds this against v2's crates, and runs the routing part only once this has passed.
 
 use std::fs;
 use std::path::Path;

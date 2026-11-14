@@ -1,6 +1,6 @@
 //! What a node serves is what the verdict that lets it load holds, read with the IR crate's one decoder (S-IR-01,
 //! S-EVOLVE-08). `checks/49-one-loader` and `checks/49-bundle-hash` each build this beside their fixtures, against
-//! the real loader and admission: a node reads a verdict from its text, and what that holds must read back through
+//! the one loader and admission: a node reads a verdict from its text, and what that holds must read back through
 //! `from_ir_bytes`, the decoder a node's `read_stored` calls, as exactly the `App` the one loader made. Only that
 //! decoder and the skin's lowering build an `App` (`checks/quint-skin/powers_inside.rs`), and nothing a node serves
 //! from links the skin (`checks/quint-skin/one_loader_graph.rs`), so this is the only way a node has to an app.
@@ -13,7 +13,7 @@ use temper_ir::kinds::App;
 use temper_ir::limits::{DepthLeft, RECURSION};
 use temper_ir::verdict_record::VerdictRecord;
 
-/// An app with no rule and no module, which is what the gate admits today, with its marked part still to write.
+/// An app with no rule and no module, which is what the install checks take today, with its marked part still to write.
 const ADMITTED_TODAY: &str = r#"module note_record {
   import temper.* from "./temper"
 
