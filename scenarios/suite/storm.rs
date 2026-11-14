@@ -274,7 +274,7 @@ pub const COMMITS_AND_LOGS: Storm = Storm {
     asks_again_in_the_quiet: true,
 };
 /// How many steps the commits storm draws: 160, the shortest that met its reach targets, the make step drawing new
-/// records under its faults (run/logs/storm-reshape/ in the records, decision 213).
+/// records under its faults (run/logs/storm-reshape/ in the records, decision 208).
 const COMMITS_STEPS: [usize; 1] = [160];
 /// How many tenants the commits storm's platform makes: one, so its callers' moves land on few actors.
 const COMMITS_TENANTS: [usize; 1] = [1];
@@ -292,7 +292,7 @@ const COMMITS_KINDS: [(Kind, u32); 4] = [
 /// How often it draws a read, on the same scale: as often as a move and more, for the reads' judges.
 const COMMITS_READS: u32 = 4_000;
 /// The factor of each family of faults for the commits storm, by `Focus`'s places: a takeover and clock skew 2, every
-/// other family 1. Chosen by reach (decisions 208 and 213): over seeds 0-38 of 0-63 at 40 to 160 steps, the factors that
+/// other family 1. Chosen by reach (decision 208): over seeds 0-38 of 0-63 at 40 to 160 steps, the factors that
 /// had crashes, torn writes, stalls, the store's losses, the disk and slowness at 2 and a takeover and clock skew at 4
 /// let 63 of 620 storm writes reach their record and 19 commit under the faults (a node reached its 228th process in
 /// one run), where these let 244 of 730 reach it and 77 commit, the same as every family at 1 (273 of 771, 77), with
@@ -1079,16 +1079,10 @@ pub struct Run {
 type SimStart = fn(u64, Options, &mut Judge) -> Result<Sim<PlatformMachine>, Failure>;
 
 impl Run {
-    /// The seed's cluster up for the storm, holding the storm's apps, with the seed's faults held until its setup has
-    /// installed them (`Run::storm`, decision 207), as temperd's own storm starts from ready actors.
-    pub fn start_for_the_storm(seed: u64) -> Result<Self, Ending> {
-        Self::starting(seed, &EVERY_INVARIANT, vec![], |seed, options, judge| {
-            Sim::<PlatformMachine>::start_with_faults_held(seed, options, judge)
-        })
-    }
-
-    /// The seed's cluster up for a run of this focused storm, as `start_for_the_storm` starts one (decision 208).
-    pub fn start_for(seed: u64, shape: &'static Storm) -> Result<Self, Ending> {
+    /// The seed's cluster up for a storm (`EVERY_INVARIANT`, or a focused storm of decision 208), holding its apps,
+    /// with the seed's faults held until its setup has installed them (`Run::storm`, decision 207), as temperd's own
+    /// storm starts from ready actors.
+    pub fn start_for_the_storm(seed: u64, shape: &'static Storm) -> Result<Self, Ending> {
         Self::starting(seed, shape, vec![], |seed, options, judge| {
             Sim::<PlatformMachine>::start_with_faults_held(seed, options, judge)
         })
