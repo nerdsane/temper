@@ -1,6 +1,6 @@
-# The first real run
+# The first run outside the simulator
 
-A real Quint app answering over real HTTP from a real `temper-serve` process, on the real temperd runtime, with a real S3-compatible bucket and real disk. Bucket, admission and node are separate processes. What follows is what ran, on what, and what did not.
+A Quint app answering over HTTP on TCP from a running `temper-serve` process, on the pinned temperd runtime, with an S3-compatible bucket and the host's disk, none of it simulated. Bucket, admission and node are separate processes. What follows is what ran, on what, and what did not.
 
 ## What ran
 
@@ -8,29 +8,29 @@ A real Quint app answering over real HTTP from a real `temper-serve` process, on
 |---|---|
 | Commit | `9f228485` on `work/serve`, the tree that landed on main with the four lines below |
 | Where | `workspace-temper-v2-3`, a workspace, on 9 November 2026, about 13:30 UTC |
-| The node | `target/debug/temper-serve`, one process, `Hosted<PlatformMachine>`, with a `ServedMachine` for an app's actors and the Cedar door on each move and read, on `temperd_runtime::Runtime`: real threads, real SQLite files under `--data`, one node with no Messaging. It links no loader, no skin and no `temper-check`, and holds what the verdict holds, through the IR's one decoder |
+| The node | `target/debug/temper-serve`, one process, `Hosted<PlatformMachine>`, with a `ServedMachine` for an app's actors and the Cedar door on each move and read, on `temperd_runtime::Runtime`: OS threads, SQLite files on disk under `--data`, one node with no Messaging. It links no loader, no skin and no `temper-check`, and holds what the verdict holds, through the IR's one decoder |
 | The bucket | SeaweedFS 4.53 `4ab66fb76`, `chrislusf/seaweedfs@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0`, in docker on loopback: a tool outside the repo, not linked and no dependency. It is not AWS S3 |
 | Admission | `target/debug/temper-admission`, its own process, with its pinned tools on `PATH`, writing to the app's own store, named by the app's handle's `app_key_prefix()` (decision 82). The verdict it writes holds the IR's canonical bytes of what the one loader made, and `decide_load` picks that verdict, so a node decodes and serves only what a verdict named |
-| The app | `docs/first-run/spec.qnt`: the notes app of `scenarios/read/first-path/world.rs`, with its marked part written by the generator and two more statements, so a person may read a note and only a role closes one. It has no rules and no modules, which was all the gate admitted that day: its verdict's basis names the steps that had not run. A second app has no verdict at all |
-| The caller | `curl`, from `tools/first-run/run.sh`, under ES256 credentials from keys that script makes for that run. No real credential, and no credential or key printed |
+| The app | `docs/first-run/spec.qnt`: the notes app of `scenarios/read/first-path/world.rs`, with its marked part written by the generator and two more statements, so a person may read a note and only a role closes one. It has no rules and no modules, which was all admission admitted that day: its verdict's basis names the steps that had not run. A second app has no verdict at all |
+| The caller | `curl`, from `tools/first-run/run.sh`, under ES256 credentials from keys that script makes for that run. No production credential, and no credential or key printed |
 
 The bucket answers what the runtime asks of one, and the node's start probes the same: a write if absent, again, is 412; a write if it matches, under the wrong tag, is 412, and under the right one 200; a missing read is 404.
 
 ## What is thin
 
-Each of these is real as far as it goes, and none is a stand-in. `docs/NOT-WIRED.md` says who thickens each.
+Each of these works as far as it goes, and none is a stand-in. `docs/NOT-WIRED.md` says who thickens each.
 
-- **One node's answer.** A running node learns an app from what admission wrote for it under `--stores`, with no restart, and `POST /apps/<id>/bundles` answers `"nodes_confirmed":true` once this node has adopted it. That says what this node knows: beyond one node the barrier waits on `cluster-and-barrier`. A new version over a deployed one names the version it replaces in its `parent` file, admission is given that version's files beside it, and its verdict names the version it was compared with; `checks/44-serve-evolves` runs that on a real node, and this run deploys a first version and no second.
+- **One node's answer.** A running node learns an app from what admission wrote for it under `--stores`, with no restart, and `POST /apps/<id>/bundles` answers `"nodes_confirmed":true` once this node has adopted it. That says what this node knows: beyond one node the barrier waits on `cluster-and-barrier`. A new version over a deployed one names the version it replaces in its `parent` file, admission is given that version's files beside it, and its verdict names the version it was compared with; `checks/44-serve-evolves` runs that on a running node, and this run deploys a first version and no second.
 - **A bundle's hash is over its spec's text.** The node links no loader and no skin, and decodes the verdict's bytes through the IR's one decoder. But S-EVOLVE-08 wants the lowered IR inside the hash, and what binds the IR here is that it sits inside the verdict that names the hash. Moving it into the hash needs what proposes a bundle to send canonical bytes, since a route can't lower a spec, and `checks/49-bundle-hash` and `checks/44-admission-out-of-serve` hold today's hash.
 - **Plain HTTP on loopback.** No TLS: that needs a `uses` line and a linter row only Sesh can approve.
-- **One node, and nothing between actors.** No Messaging, so what a handler sends leaves no node, and no follow-on or outside effect runs. So this says nothing of temperd's transport: the failing real-gRPC tests of `temperd-runtime --test messaging` run a code path this node does not, and no handler here failed to start. Since then a node takes part in Messaging, and a handler's message reaches its receiver: `docs/used-as-a-user/wire-way-in.md` says what ran. An outside effect still runs nowhere.
+- **One node, and nothing between actors.** No Messaging, so what a handler sends leaves no node, and no follow-on or outside effect runs. So this says nothing of temperd's transport: the failing gRPC tests of `temperd-runtime --test messaging` run a code path this node does not, and no handler here failed to start. Since then a node takes part in Messaging, and a handler's message reaches its receiver: `docs/used-as-a-user/wire-way-in.md` says what ran. An outside effect still runs nowhere.
 - **One door per cold ask.** A request for an actor with no files lists the bucket through `Node::has_files` and is answered at `at_the_door` with no claim. A listing has the bucket client's own timeouts, and a node forgets past 65,536 actors it has seen files of, which costs each one listing more.
 - **What a node finds as it runs.** It reads and decodes a bundle's verdicts from disk for each activation and each description, with nothing kept between them, and its turn at its apps' pointers runs on one thread on a clock of 50 ms, so a control actor that answers slowly holds up every app's turn on that node.
-- **Open files.** A node holds files open for each actor: under a shell's default of 1,024, `temper-v2-wt/temperd-tests`' run saw a real node's store fail at about 75 actors, and at the pin a message then went unanswered for 60 s, undiagnosed. No program of v2's may raise the limit, so `temper-serve` says at start what it has (`node: Max open files ...`), and `tools/first-run/run.sh` asks for all the shell allows. Nothing here ran near it: this run holds five actors.
+- **Open files.** A node holds files open for each actor: under a shell's default of 1,024, `temper-v2-wt/temperd-tests`' run saw a running node's store fail at about 75 actors, and at the pin a message then went unanswered for 60 s, undiagnosed. No program of v2's may raise the limit, so `temper-serve` says at start what it has (`node: Max open files ...`), and `tools/first-run/run.sh` asks for all the shell allows. Nothing here ran near it: this run holds five actors.
 - **What an operator names.** Each app by its key prefix, bundle's hash and verdicts directory on the command line; the root key and the bucket's keys as files, with nothing rotating them. A request's nonce is a digest of the root key, the node's number, the boot's clock and a count, not a random draw.
 - **The app.** No rule was proven in this run. An app with rules is admitted now. Admission's last step, the vacuity and seed checks, runs too, and a verdict names it as not run only when it did not run whole (`crates/temper-check/src/gate.rs`). `docs/used-as-a-user/admit-with-rules.md` took one to a running node by `tools/first-run/with-rules.sh` on 9 November, when that step did not run yet (decision 115).
 
-## A role on a real node
+## A role on a running node
 
 Run by `checks/44-serve-runs` on `workspace-temper-v2-5`, 9 November 2026, about 15:35 UTC, at `9e60c686`, and written as it ran then. Since 11 November the kernel holds no app owners (decision 191 (l)): the same routes take whom the policy of the version the app serves permits (`crates/temper-api/src/kernel_routes.rs`). A person with no grant is refused `close`, which only the role `closer` permits. The app's owner gives that role by `POST /apps/<id>/grants`, naming the person's subject, and the node's door, which reads the control actor's log, lets the same person's move through. After `kill -9` a new life reads the same log and lets a second one through. The owner takes the role by `POST /apps/<id>/grants/take`, and the next one is refused. That one node asks the log at boot and on each commit of it that it confirms, with a second's wait in the script between an owner's answer and the next move, and no barrier.
 
@@ -47,10 +47,10 @@ Run by `checks/44-serve-runs` on `workspace-temper-v2-5`, 9 November 2026, about
 
 ## What did not run
 
-- The whole of `checks/61-no-unrun-code`. `checks/44-serve-runs` runs the real program, and by that check's own method, on this one script alone, 15 functions of `crates/temper-serve/` ran and none did not, and 9 of `crates/temper-io/src/listen.rs` and none. A function counts only if its process ends as a program does, not by `kill -9`, so its last life ends when its bucket goes away and the node stops itself.
+- The whole of `checks/61-no-unrun-code`. `checks/44-serve-runs` runs the production program, and by that check's own method, on this one script alone, 15 functions of `crates/temper-serve/` ran and none did not, and 9 of `crates/temper-io/src/listen.rs` and none. A function counts only if its process ends as a program does, not by `kill -9`, so its last life ends when its bucket goes away and the node stops itself.
 - `temper-v2 check` and `plant all` were not run: the background checks run them on main.
 - Nothing here ran under a fault: it is one run on one healthy machine, and a `kill -9`. The simulator is where the faults are.
-- A real gRPC run: this is one node. temperd's own real-gRPC tests (`temperd-runtime --test messaging`) are another agent's, and this says nothing of them.
+- A run over gRPC between nodes: this is one node. temperd's own gRPC tests (`temperd-runtime --test messaging`) are another agent's, and this says nothing of them.
 
 ## The check lines, which Sesh allowed
 
@@ -63,7 +63,7 @@ Run by `checks/44-serve-runs` on `workspace-temper-v2-5`, 9 November 2026, about
 | `checks/admission-binary/structure.rs` | `SERVE_MAY_NAME` gains `"listen"` | Nothing it names takes a connection |
 | `checks/48-scope` | `door_uses` gains an arm for `crates/temper-serve/src/bin/temper-serve.rs`: its import of `mint_running`, and a call of it | `NodeBundles::hold` takes a handle, the door is the only way to one, and a node's program has to hold a bundle before any actor runs. The name comes from the operator's command line, and no request or record picks it |
 
-And one that is no line: `checks/44-serve-runs` runs the real program on a real bucket, and needs docker and the bucket's image, pinned by its digest, on whichever machine runs it. On the background checks' `workspace-temper-v2`, docker 29.9.2-2 is there and that digest pulls, and `checks/61-no-unrun-code` runs it side by side with the rest. It exits 2 where it can't run.
+And one that is no line: `checks/44-serve-runs` runs the production program on a SeaweedFS bucket, and needs docker and the bucket's image, pinned by its digest, on whichever machine runs it. On the background checks' `workspace-temper-v2`, docker 29.9.2-2 is there and that digest pulls, and `checks/61-no-unrun-code` runs it side by side with the rest. It exits 2 where it can't run.
 
 ## What the checks said
 
