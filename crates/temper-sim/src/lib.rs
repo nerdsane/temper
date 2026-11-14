@@ -57,7 +57,7 @@ use temper_io::listen::{Held, Ready};
 use temper_ir::encoding::from_ir_bytes;
 use temper_ir::kinds::App;
 use temper_ir::kinds::door::Door;
-use temper_ir::limits::{DepthLeft, RECURSION, WAKE_SCAN_EVERY};
+use temper_ir::limits::{ALLOWED_CLOCK_SKEW, DepthLeft, RECURSION, WAKE_SCAN_EVERY};
 use temper_kernel::asks::Asks;
 use temper_kernel::commit::{MoveRequest, Serving};
 use temper_kernel::control::position_on_board;
@@ -139,6 +139,11 @@ const STALL_SPREAD_MS: usize = 2_900;
 /// How many small moves a creeping clock takes, a third of a lease each with a renewal between. Then it
 /// reads other nodes' leases as lapsed, and it has kept its own.
 const CREEPS: u64 = 4;
+/// The farthest a creep puts a node's clock ahead: with the widest skew each way on it and on another node, no two
+/// nodes' clocks are further apart than the skew SPEC states, within which the simulator keeps each node's clock (C-09,
+/// S-WORK-02: `ALLOWED_CLOCK_SKEW`). At a lease of 20 s the fourth creep would go 26,666 ms ahead, past it (decision
+/// 208).
+const WIDEST_CREEP_MS: u64 = ALLOWED_CLOCK_SKEW.value().0.saturating_sub(2 * WIDEST_SKEW_MS);
 
 /// A workload's callers wait for this many calls at most, so that work under way is not starved by more.
 const CALLS_OUT: usize = 6;
@@ -4545,7 +4550,7 @@ impl<M: MakesMachine> Sim<M> {
             // The creep is a fault being carried out: no other is drawn inside it.
             self.drive_drawing(scenario, leases_only, |_| false, false)?;
             if self.up().contains(&node) {
-                self.take(Step::ClockAhead(node, creeps * lease / 3), scenario)?;
+                self.take(Step::ClockAhead(node, (creeps * lease / 3).min(WIDEST_CREEP_MS)), scenario)?;
             }
         }
         for peer in self.options.nodes.clone() {
