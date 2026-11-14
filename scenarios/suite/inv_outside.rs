@@ -45,8 +45,10 @@
 //!   every look since, began after that look (a holder's first look as holder takes the bucket's start counts then,
 //!   since it journals nothing before it holds), so a resend that look already puts past the bound breaks, heard or
 //!   not; and a resend the outside world hears began no earlier than its destination's deadline before, as an attempt
-//!   reaches its target within its deadline of its start or not at all. A start first shown on another node is held only
-//!   by the second, and one whose asking commit no look has seen in the bucket yet by neither.
+//!   reaches its target within its deadline of its start or not at all, each attempt heard past the first held so,
+//!   whether or not an earlier one was heard: one heard while the bucket holds more than one start of its effect may
+//!   follow an attempt that never went out (DST-FINDINGS 228). A start first shown on another node is held only by the
+//!   second, and one whose asking commit no look has seen in the bucket yet by neither.
 //! - "at most one effect per record is in flight ... a second effect waiting as a durable intent in log order": no
 //!   attempt of an effect starts while an effect its record asked before it has no outcome, each effect's record read
 //!   from its asking commit, the one record the move wrote of the type its action is declared on, and the record its
@@ -1206,13 +1208,19 @@ impl Invariant for EffectsRunAfterTheCommit {
             }
             // The retry bound, on the simulator's own clock (`resend_past`): an attempt reaches its target within its
             // destination's deadline of its start, or not at all, so one heard now began no earlier than a deadline ago.
+            // Every attempt past the first is held to it, measured from the effect's first ask, whether or not an earlier
+            // attempt was heard: one heard while the bucket holds more than one start of its effect may be a resend
+            // after an attempt that never went out (a holder lost before its send, a key that would not read, a send
+            // past its window: DST-FINDINGS 228), and if it is the first attempt after all, it began before the later
+            // start, which began inside the window, so the bound holds it to nothing it broke.
             let began = now.saturating_sub(effect.destination.deadline.0);
-            if let Some(past) = resend_past(&effect, (heard_attempts, began), so_far.asked_seen.get(&key).copied()) {
+            let attempt = heard_attempts.max(started);
+            if let Some(past) = resend_past(&effect, (attempt, began), so_far.asked_seen.get(&key).copied()) {
                 return Err(broken(
                     name,
                     format!(
-                        "the outside world heard attempt {heard_attempts} of {actor}'s effect {key} to {}, begun no \
-                         earlier than its {} ms deadline before: {past}",
+                        "the outside world heard attempt {heard_attempts} of {actor}'s effect {key} to {}, while the \
+                         bucket holds {started} start(s) of it, begun no earlier than its {} ms deadline before: {past}",
                         effect.to, effect.destination.deadline.0
                     ),
                 ));
