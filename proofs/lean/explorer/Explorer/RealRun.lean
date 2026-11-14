@@ -14,8 +14,8 @@ then for a violation that actual run, replayed.
 Two theorems say what this gives, and they rest on different things:
 
 * `every_violation_explore_reports_is_a_real_run` assumes **nothing**. The replay is inside `explore`,
-  so a report is real whatever `canon` and the renamings do. If they are wrong, what suffers is the next
-  theorem, never this one.
+  so what it reports is an actual run whatever `canon` and the renamings do. If they are wrong, what
+  suffers is the next theorem, never this one.
 * `explore_report_is_true` assumes the renamings are right. Then the replay never fails: an actual
   violation comes out as a violation and never as a defect.
 -/
