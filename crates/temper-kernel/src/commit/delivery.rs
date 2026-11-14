@@ -501,7 +501,10 @@ impl MoveMachine {
             return set_wake(Some(log.next_wake_ms(now_ms)?), txn);
         };
         self.run_intent(log, &intent, txn)?;
-        set_wake(left.then_some(now_ms), txn)
+        // The intent's own commit may ask more work, a later intent of its own among it, which set a wake-up for it: one
+        // left with nothing else pending would otherwise take that wake-up back (DST findings 225).
+        let after = LogSoFar::read(self.table.app(), txn)?;
+        set_wake((left || after.has_work_pending()).then_some(now_ms), txn)
     }
 
     /// The host has spent the wake-up's retries on a run that failed. No intent or message is ended by that, so with any
