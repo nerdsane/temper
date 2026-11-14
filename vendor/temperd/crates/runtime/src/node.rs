@@ -118,6 +118,19 @@ impl<T: Clone> Latest<T> {
     }
 }
 
+impl<T: Default> Latest<T> {
+    /// Reads and writes it as one step, as its default until something is written, so no other thread's write comes
+    /// between. A value no thread clones out, such as a map that is reached one entry at a time, is kept so.
+    pub fn with<R>(&self, change: impl FnOnce(&mut T) -> R) -> R {
+        change(held(&self.0).get_or_insert_with(T::default))
+    }
+    /// The same, but if a thread panicked while it held it, nothing is read or written and this is `None`.
+    pub fn with_unbroken<R>(&self, change: impl FnOnce(&mut T) -> R) -> Option<R> {
+        let mut held = self.0.lock().ok()?;
+        Some(change(held.get_or_insert_with(T::default)))
+    }
+}
+
 /// What came of one send.
 type Heard = Result<Vec<u8>, SendError>;
 

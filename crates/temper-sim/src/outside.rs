@@ -303,6 +303,13 @@ impl Outside {
         self.state().heard.clone()
     }
 
+    /// Those past the first `from` of them: what a reader that kept the first `from` has not heard yet, since what has
+    /// been heard is only ever added to.
+    #[must_use]
+    pub fn heard_since(&self, from: usize) -> Vec<Heard> {
+        self.state().heard.get(from..).unwrap_or_default().to_vec()
+    }
+
     /// How many steps have failed by the seed so far.
     #[must_use]
     pub fn faults(&self) -> u64 {
