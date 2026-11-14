@@ -171,8 +171,10 @@ BEFORE_ALLOWED = {
     # A request at a node's front, by its tries under its key, and what its answers say.
     "at_a_door", "at_a_door_as", "at_a_door_refused_only_as", "at_the_front_by", "a_caller", "the_callers", "heard",
     "ended", "position_told", "a_moment", "actors", "move_of", "status_after",
-    # The scheduler's own steps, what is in flight to its end, and the judges' looks.
-    "steps", "drive", "until_over", "unawaited", "drain", "snapshot", "report", "at_the_end", "failed",
+    # The scheduler's own steps, what is in flight to its end, and the judges' looks, the judge's hearing of each event
+    # among them (`Judge::ran`, which reads what is open and what stopped before its key).
+    "steps", "drive", "until_over", "unawaited", "drain", "snapshot", "report", "at_the_end", "failed", "ran", "open",
+    "stopped_before_its_key",
 }
 # The other suite modules' functions and items the reach may name by their path: the fixtures and the front's reading of
 # answers, the judges' list and its looks, the callers' draws, and the key handle the vault keeps. Any other named so,
@@ -181,7 +183,8 @@ BEFORE_ALLOWED = {
 BEFORE_PATHS = {
     "apps::a_new_store", "apps::admit", "apps::beside", "apps::counter", "apps::keyed", "apps::modules_named",
     "apps::pager", "apps::relay", "apps::stored", "apps::teller", "apps::waits", "audit::after_the_quiet_phase",
-    "callers_across::Draws::of", "inv_keys::KEY_HANDLE", "inv_keys::KEYED_HOST", "front::cluster_root", "front::done",
+    "callers_across::Draws::of", "inv_keys::KEY_HANDLE", "inv_keys::KEYED_HOST", "inv_grants::control_of",
+    "invariant::holding_on", "front::cluster_root", "front::done",
     "front::moved_by", "front::number", "front::request", "front::said", "front::unavailable", "front::under_way",
     "invariant::DecodedLogs::default", "invariant::every", "invariant::said_of",
 }
