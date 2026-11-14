@@ -1056,7 +1056,11 @@ pub fn a_commit_after_its_new_holders_clock_steps_back(seed: u64) -> Ending {
         return run.ended(Some(failure));
     }
     tried_up_to(run, MOVED_TRIES, |run, at| {
-        a_commit_after_its_holders_clock_steps_back(run, seed, &format!("c-clock-{at}"))
+        let tried = a_commit_after_its_holders_clock_steps_back(run, seed, &format!("c-clock-{at}"));
+        if let Err(Missed::Placing(failure)) = &tried {
+            eprintln!("note: seed {seed} try {at} missed: {}", failure.message);
+        }
+        tried
     })
 }
 
