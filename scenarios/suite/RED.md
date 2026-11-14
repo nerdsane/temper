@@ -58,8 +58,9 @@ them). At fd400c4c6, with the outside world's failures still on in the setup, se
 under faults: that is the installs-under-faults storm's, which the reshape design holds and which is not built yet. It
 must exist before every written schedule's setup is before its faults, or nothing would ask the install path under
 faults. The cut-off schedules (grants_cut_off.rs, DST-FINDINGS 209), whose subject is a grant's window, set up before
-their faults (`Run::start_set_up_before_the_faults`, decision 207 as Sesh confirmed it through the lead on 14
-November); the schedules C-09's row names still ask the install path under them. The storm's lines this section held, at 1be88eb66, are gone with the class.
+their faults (`Run::start_set_up_before_the_faults`, decision 207, Sesh's confirmation of 13 November); the schedules
+C-09's row names still ask the install path under them. The storm's lines this section held, at 1be88eb66, are gone with
+the class.
 
 What the storm's faults reach falls with it (run/logs/dstp-B/setup-first-coverage-3108a7723-vs-e58e930bb.log in the
 records): the install path, 98 or 147 requests a seed, now runs with the faults held, so the storm's faulted stretch is
