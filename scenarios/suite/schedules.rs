@@ -79,15 +79,32 @@
 //!   a fresh counter, the stopped holder resumed or booted again first; with none of `MOVED_TRIES` placed, the run fails
 //!   with the last try's words. A keyed write held twice it leaves to the suite's `a_repeat_gets_its_first_receipt`,
 //!   which holds at every step that no key is in two commits of one log.
+//! - A life of a node begun where its last life began. On the counter's app again, whose data key the storm's own setup
+//!   made before any fault, as a schedule whose subject is not installing sets up (decision 207), the faults on after it:
+//!   a node runs its wall clock as far ahead of the run's as a skew can, crashes, and stays down past any lease it held,
+//!   while the platform writes one of the app's vault keys at another node, so the holders that write asks are up; it
+//!   boots, and its program begins at a wall ms; the platform writes another of the app's keys at exactly that node's
+//!   front, one try at a time, which its shell seals on its own vault before it answers; its clock then steps back to
+//!   that ms, as a clock an operator or a time server puts back does, and it crashes and boots at once, so its next life
+//!   begins at the same ms on its clock; and the platform writes a third key there the same way. The race is placed when
+//!   both lives began at one ms and each of their writes was answered done at that node in that life, said at its end
+//!   (`note: ... life: ...`). The two values are under one data key, and `a_nonce_seals_under_a_key_once` says at each
+//!   step whether their nonces were one (DST-FINDINGS 233): a node's draws keyed on its boot's wall ms draw them alike.
+//!   A life whose ms differs, a node that leaves its life on the way, or a write not answered done is a race not placed,
+//!   said with "nothing tested", and the next try goes on; with none of `MOVED_TRIES` placed, the run fails with the
+//!   last try's words.
 //!
 //! It names no SPEC promise until a plant registered for it shows it can fail (run/unit-notes/new-dst-design.md); what
 //! each of the counter's holds is S-COMMIT-03's, but the clock-back schedule's, which is S-COMMIT-01's, and what the
 //! wait's holds is S-WORK-02's.
 use super::apps::{self, Place};
-use super::invariant::ServedLog;
+use super::caller::Claims;
+use super::front;
+use super::invariant::{Sees, ServedLog};
 use super::storm::Run;
 use crate::Ending;
 use crate::client::{Asked, To};
+use temper_api::kernel_routes::VAULT_EXPECTED_HEADER;
 use temper_ir::kinds::principal::CallerKind;
 use temper_ir::values::{Name, Time, Value};
 use temper_kernel::commit::{CommitKey, CommitRecord};
@@ -1123,6 +1140,228 @@ pub fn a_takeover_with_an_upload_in_flight(seed: u64) -> Ending {
 
 pub fn a_stale_permit_after_a_commit_moves_the_log_on(seed: u64) -> Ending {
     scheduled(seed, "stale", stale_permit_after_a_commit_moves_the_log_on)
+}
+
+/// The step of the life schedule's race a try that didn't place it names.
+const BEGUN_AGAIN: &str = "the life begun again";
+
+/// The counter's app, by its tenant's id and its own as the API named them: the app whose data key the install path
+/// made, whose keys the life schedule writes.
+fn counter_app(run: &Run) -> Option<(String, String)> {
+    let place = place_of(run)?;
+    let hex = |id: &str| u128::from_str_radix(id, 16).ok();
+    run.made.iter().find_map(|made| {
+        let (_, app) = made.apps.iter().find(|(_, app)| hex(app) == Some(place.app))?;
+        (hex(&made.tenant) == Some(place.tenant)).then(|| (made.tenant.clone(), app.clone()))
+    })
+}
+
+/// This node's own wall clock now, as a caller reads it: none for a node with no process.
+fn wall_of(run: &Run, node: u64) -> Option<u64> {
+    let world = run.sim.world();
+    world
+        .nodes()
+        .iter()
+        .find(|view| view.id() == node)
+        .and_then(|view| view.wall_ms())
+}
+
+/// The platform's first write of this key of the counter's app, at version 0, under its own key, as the install path
+/// writes an app's own key (`Install::AppKey`), signed now.
+fn a_key_written(run: &Run, (tenant, app): (&str, &str), handle: &str, now_ms: u64) -> temper_api::ApiRequest {
+    let path = format!("/tenants/{tenant}/apps/{app}/vault/{handle}");
+    let credential = run.platform.signed(&Claims::of("platform", "operator", now_ms));
+    let mut request = front::post(&path, handle, Some(&credential), &format!("the value of {handle}"));
+    request.headers.push((VAULT_EXPECTED_HEADER.to_owned(), "0".to_owned()));
+    request
+}
+
+/// What an answer says, for a try's words.
+fn told_of(answer: Option<&temper_api::ApiAnswer>) -> String {
+    answer.map_or_else(
+        || "no answer".to_owned(),
+        |answer| format!("{} {}", answer.status, String::from_utf8_lossy(&answer.body)),
+    )
+}
+
+/// That write at whichever node takes work, by the one client's rule, asked again under its key up to `TRIES` times
+/// until it is answered done: nothing then, or else what it was told last.
+fn written_anywhere(run: &mut Run, app: (&str, &str), handle: &str) -> Result<Option<String>, Failure> {
+    let mut told = String::new();
+    for _ in 0..TRIES {
+        let platform = run.platform.clone();
+        let (path, key) = (
+            format!("/tenants/{}/apps/{}/vault/{handle}", app.0, app.1),
+            handle.to_owned(),
+        );
+        let request_of = move |now_ms: u64| {
+            let credential = platform.signed(&Claims::of("platform", "operator", now_ms));
+            let mut request = front::post(&path, &key, Some(&credential), &format!("the value of {key}"));
+            request.headers.push((VAULT_EXPECTED_HEADER.to_owned(), "0".to_owned()));
+            request
+        };
+        let answer = run.at_a_front(To::Any, None, Box::new(request_of))?;
+        if answer.as_ref().is_some_and(front::done) {
+            return Ok(None);
+        }
+        told = told_of(answer.as_ref());
+    }
+    Ok(Some(told))
+}
+
+/// That write at exactly this node's front, one try at a time and none at any other node, asked again under its key
+/// while the node stays in the life it is in, until the run's clock is past a lease from its first try, so a lease the
+/// node's last life held has run out, and for no more than `DRIVE_STEPS` tries: nothing once it is answered done, so
+/// that node's shell sealed every value it sealed for it, on its own vault, in this life, before it answered; else what
+/// it was told, and where.
+fn sealed_at(run: &mut Run, node: u64, app: (&str, &str), handle: &str) -> Result<Option<String>, Failure> {
+    let life_of = |run: &Run| {
+        run.sim
+            .world()
+            .nodes()
+            .iter()
+            .find(|view| view.id() == node)
+            .map(temper_sim::NodeView::boots)
+    };
+    let life = life_of(run);
+    let mut told = String::new();
+    let until_ms = run.sim.world().elapsed_ms().saturating_add(past_the_lease(run));
+    for _ in 0..DRIVE_STEPS {
+        if run.sim.world().elapsed_ms() > until_ms {
+            break;
+        }
+        let request = a_key_written(run, app, handle, run.sim.world().elapsed_ms());
+        let answer = run.once_at_a_front(node, request)?;
+        if life_of(run) != life {
+            return Ok(Some(format!(
+                "node {node} left its life {life:?} while the write of {handle} went on"
+            )));
+        }
+        if answer.as_ref().is_some_and(front::done) {
+            return Ok(None);
+        }
+        told = told_of(answer.as_ref());
+    }
+    Ok(Some(format!(
+        "the platform's write of {handle} at node {node}'s front was told {told}"
+    )))
+}
+
+/// The life schedule's race not placed at this step: nothing tested on this try, and the next goes on.
+fn life_missed(run: &Run, seed: u64, step: &str, said: &str) -> Missed {
+    not_placed_at(run, seed, step, format!("{said}: nothing tested"))
+}
+
+/// A node booted, its clock first where this offset from the run's puts it and the node crashed, if it is up: the ms
+/// its program began at, on its own clock, as it reads it once the boot is taken (the program begins in that step).
+fn booted_at(run: &mut Run, node: u64, offset_ms: i64) -> Result<Option<u64>, Failure> {
+    if nodes(run).contains(&node) {
+        if !clock_to(run, node, offset_ms)? {
+            return Ok(None);
+        }
+        run.apply(Step::Crash(node))?;
+    }
+    run.apply(Step::Boot(node))?;
+    Ok(wall_of(run, node))
+}
+
+fn a_life_begun_where_the_last_began(run: &mut Run, seed: u64, at: usize) -> Tried {
+    let Some(app) = counter_app(run) else {
+        let said = "the storm's setup made no counter app through the front whose keys to write";
+        return Err(life_missed(run, seed, BEGUN_AGAIN, said));
+    };
+    // A node up to place it on, the seed's own steps taken until one is, as its faults bring nodes back.
+    for _ in 0..DRIVE_STEPS {
+        if !nodes(run).is_empty() {
+            break;
+        }
+        run.steps(1)?;
+    }
+    let up = nodes(run);
+    let drawn = Schedule::stream(seed, &format!("which node lives twice, try {at}")).choose(up.len().max(1));
+    let Some(&node) = up.get(drawn) else {
+        let said = format!("no node was up after {DRIVE_STEPS} of the seed's steps");
+        return Err(life_missed(run, seed, BEGUN_AGAIN, &said));
+    };
+    let placed = two_lives_begun_at_one_ms(run, seed, at, (node, &app));
+    // The node comes back, so the next try has every node, unless the seed's own steps already have.
+    if !nodes(run).contains(&node) {
+        run.apply(Step::Boot(node))?;
+    }
+    placed
+}
+
+/// The race on this node, the counter's app's keys written there in each of two lives begun at one ms on its clock.
+fn two_lives_begun_at_one_ms(run: &mut Run, seed: u64, at: usize, (node, app): (u64, &(String, String))) -> Tried {
+    let widest = i64::try_from(WIDEST_SKEW_MS).unwrap_or(i64::MAX);
+    let (tenant, id) = (app.0.as_str(), app.1.as_str());
+    // Its clock as far ahead as a skew can put it, so it has the widest room to step back to the ms its next life begins
+    // at, and down past any lease its last life held; meanwhile the platform writes a key of the app at another node,
+    // whose holders of the app's control actor and its tenant's log are then up, so this life's own write waits on none.
+    if !clock_to(run, node, widest)? {
+        return Err(life_missed(
+            run,
+            seed,
+            BEGUN_AGAIN,
+            &format!("node {node} has no clock to step"),
+        ));
+    }
+    run.apply(Step::Crash(node))?;
+    run.apply(Step::Advance(past_the_lease(run)))?;
+    if let Some(told) = written_anywhere(run, (tenant, id), &format!("life_{at}_before"))? {
+        let said = format!("the platform's write of life_{at}_before at any node's front was told {told}");
+        return Err(life_missed(run, seed, BEGUN_AGAIN, &said));
+    }
+    let Some(first) = booted_at(run, node, widest)? else {
+        return Err(life_missed(
+            run,
+            seed,
+            BEGUN_AGAIN,
+            &format!("node {node} did not boot"),
+        ));
+    };
+    if let Some(said) = sealed_at(run, node, (tenant, id), &format!("life_{at}_first"))? {
+        return Err(life_missed(run, seed, BEGUN_AGAIN, &said));
+    }
+    // Its clock back to the ms its last life began at, and a new life at once.
+    let before = wall_of(run, node).unwrap_or(first);
+    let run_ms = i64::try_from(run.sim.world().wall_ms()).unwrap_or(i64::MAX);
+    let back = i64::try_from(first).unwrap_or(i64::MAX).saturating_sub(run_ms);
+    let second = booted_at(run, node, back)?;
+    if second != Some(first) {
+        let said = format!("node {node}'s next life began at {second:?} ms on its clock, not at {first}");
+        return Err(life_missed(run, seed, BEGUN_AGAIN, &said));
+    }
+    if let Some(said) = sealed_at(run, node, (tenant, id), &format!("life_{at}_second"))? {
+        return Err(life_missed(run, seed, BEGUN_AGAIN, &said));
+    }
+    eprintln!(
+        "note: seed {seed} life: node {node}'s two lives began at {first} ms on its clock, stepped back {} ms between \
+         them, and each sealed a key of app {id} of tenant {tenant} at its front",
+        before.saturating_sub(first)
+    );
+    Ok(())
+}
+
+pub fn a_life_begun_where_its_last_life_began(seed: u64) -> Ending {
+    scheduled_on_lives(seed)
+}
+
+/// The life schedule's run: its apps installed by the storm's own setup with the seed's faults held, and the faults
+/// begun, as a written schedule whose subject is not installing starts (decision 207), and its race tried under them
+/// until it is placed or `MOVED_TRIES` have missed.
+fn scheduled_on_lives(seed: u64) -> Ending {
+    let run = match Run::start_set_up_before_the_faults(seed, vec![]) {
+        Ok(run) => run,
+        Err(ending) => return ending,
+    };
+    tried_up_to(run, MOVED_TRIES, |run, at| {
+        let tried = a_life_begun_where_the_last_began(run, seed, at);
+        if let Err(Missed::Placing(failure)) = &tried {
+            eprintln!("note: seed {seed} try {at} missed: {}", failure.message);
+        }
+        tried
+    })
 }
 
 /// A run started as the storm starts one, and this schedule in place of its step mix, placed on a fresh counter until
