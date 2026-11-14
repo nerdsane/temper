@@ -213,19 +213,19 @@ fn check(broken: &mut Vec<String>) -> Result<(), Stopped> {
             )));
         }
         None => {
-            broken.push("the start's commit asked an intent and left no wake-up to run it".to_string());
+            broken.push("the step, asked by the start, stays pending or was never queued, and never runs".to_string());
             return Ok(());
         }
     }
-    // The step's own intent is in its commit, so a wake-up is set for it and runs it.
+    // The step's own intent is in its commit, so a wake-up comes for it and runs it. All this sees is whether the finish
+    // ran, not why it didn't: whether it was queued and left with no wake-up, or never queued at all.
     match actor.wake()? {
         Some(finished) if applied(&finished, "finish").is_some() => {}
         Some(finished) => broken.push(format!(
             "the step's intent, when its wake-up came, left {finished:?}, not the finish it asks"
         )),
         None => broken.push(
-            "the step, a move an intent ran, asked another intent, and the machine left no wake-up for it: the finish \
-             stays pending and never runs"
+            "the finish, asked by the step, a move an intent ran, stays pending or was never queued, and never runs"
                 .to_string(),
         ),
     }
