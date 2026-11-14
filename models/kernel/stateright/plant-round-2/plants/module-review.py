@@ -1,4 +1,4 @@
-"""module-review: S-VERIFY-08's review step in the install gate, with S-VERIFY-01's start and end."""
+"""module-review: S-VERIFY-08's review step in the install checks, with S-VERIFY-01's start and end."""
 
 M = "src/model.rs"
 SILENCE = "                Some(Heard::Said(Said::Nothing, _)) => why.unreachable |= self.has(NO_REVIEWER),"

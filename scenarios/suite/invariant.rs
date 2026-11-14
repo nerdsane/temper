@@ -1,4 +1,4 @@
-//! What the suite judges a run by. An invariant is checked after every step of a run, and reads only what a real
+//! What the suite judges a run by. An invariant is checked after every step of a run, and reads only what an outside
 //! observer could see: the answers the one client heard, the bucket's files, and each node's log as it serves it. Never
 //! the simulator's private state. Each names the SPEC promises it holds (`covers`), for run/unit-notes/suite-coverage.md.
 #![expect(
@@ -480,7 +480,7 @@ pub type Loaded = [(String, App)];
 /// Each app's control actor, by its runtime name, with the hash of the bundle its app was loaded under there.
 pub type ServedAt = [(String, String)];
 
-/// What a real observer of the run can see at one moment.
+/// What an outside observer of the run can see at one moment.
 pub struct Observed<'a> {
     world: &'a World<'a>,
     heard: &'a HeardLog,

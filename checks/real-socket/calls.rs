@@ -1,8 +1,8 @@
-//! The door's client on this host's real sockets, under `checks/44-real-socket`. Each far side is a real
+//! The door's client on this host's OS sockets, under `checks/44-real-socket`. Each far side is a TCP
 //! listener on loopback that hears one call and answers it with the bytes named here. A scenario runs the
 //! client over the simulator's network, so only this runs `OsNetwork`, and the replies no scenario's far side
 //! sends. Its TLS far sides are rustls's own server, with certificates the script made with openssl, so the
-//! client's TLS meets a server and a certificate it did not make, on a real socket, with this host's randomness
+//! client's TLS meets a server and a certificate it did not make, on an OS socket, with this host's randomness
 //! and clock (decision 143, item 12). The script's first argument is the directory those certificates are in.
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
@@ -34,7 +34,7 @@ const BOUNDS: Bounds = Bounds {
 const OK_HEAD: &str = "HTTP/1.1 200 OK\r\n";
 const END_OF_HEAD: &[u8] = b"\r\n\r\n";
 
-/// The real network, which completes each step before it returns, so a future is never left waiting.
+/// The OS network, which completes each step before it returns, so a future is never left waiting.
 fn finished<T>(future: impl Future<Output = T>) -> T {
     let mut future = pin!(future);
     let mut context = Context::from_waker(Waker::noop());
@@ -84,7 +84,7 @@ fn head_from(socket: &mut impl Read) -> Vec<u8> {
     heard
 }
 
-/// What the client makes of `reply` over a real socket, and what the far side heard from it.
+/// What the client makes of `reply` over an OS socket, and what the far side heard from it.
 fn over_a_socket(reply: &str) -> (Result<Reply, ClientError>, Vec<u8>) {
     let (address, hearing) = far_side(reply.to_string());
     let target = target(&format!("http://{address}/asked?for=this"));
@@ -103,7 +103,7 @@ fn trusting(keys: &str, authority: &str) -> Result<Client, NotAnAuthority> {
     Authorities::from_pem(&pem).map(|trusted| Client::on_this_host(&trusted))
 }
 
-/// A real TLS server on loopback, rustls's own, that shows the certificate in `{name}.pem` to one connection,
+/// A TLS server on loopback, rustls's own, that shows the certificate in `{name}.pem` to one connection,
 /// reads one request's head and answers `reply`, then says TLS's last word and closes. It gives what it heard,
 /// or nothing if the handshake did not finish.
 fn tls_far_side(keys: &str, name: &str, reply: &'static str) -> (SocketAddr, thread::JoinHandle<Vec<u8>>) {
@@ -172,7 +172,7 @@ fn main() -> ExitCode {
         }
     };
 
-    // ---- what a far side sends, on a real socket ----
+    // ---- what a far side sends, on an OS socket ----
     let replies = [
         (
             "a body of a stated length",
@@ -303,7 +303,7 @@ fn main() -> ExitCode {
         format!("{got:?}"),
     );
 
-    // A far side that hears the call and never answers: the wait is the one given, on the real clock.
+    // A far side that hears the call and never answers: the wait is the one given, on the wall clock.
     let silent = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port on loopback");
     let at = silent.local_addr().expect("a listener has an address");
     let (done, finish) = mpsc::channel();

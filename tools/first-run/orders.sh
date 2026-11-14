@@ -1,8 +1,8 @@
 #!/bin/bash
 # An app used as its users would: tools/first-run/orders.sh <run directory> <bucket endpoint> <bucket name> <file of the bucket's keys>
 # From a checkout with temper-serve, temper-admission and temper-check built, on a bucket no earlier run used. The spec is
-# what its author wrote, and its marked part is written by the real generator, as an author's tool does before proposing
-# it. Bucket, admission and node are separate processes, every key is made here, and nothing prints one.
+# what its author wrote, and its marked part is written by the production generator, as an author's tool does before
+# proposing it. Bucket, admission and node are separate processes, every key is made here, and nothing prints one.
 # docs/used-as-a-user/wire-node-b.md says what it did.
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -78,7 +78,7 @@ said() { sed -n "s/.*\"$1\":\"\\([^\"]*\\)\".*/\\1/p" "$base/out/said"; }
 big=123456789012345678901234567890
 place() { printf '{"label":"%s","total":"%s","due":1700000000000}' "$1" "$2"; }
 
-# ---- the author's tool: the marked part, by the real generator ----
+# ---- the author's tool: the marked part, by the production generator ----
 rustc --edition 2024 -o "$base/fill" -L "dependency=$deps" --extern "temper_check=$built/libtemper_check.rlib" \
     --extern "temper_ir=$built/libtemper_ir.rlib" "$root/checks/authoring-pilot/fill.rs" || exit 1
 "$base/fill" "$authored" "$spec" "$base/out/read" || exit 1

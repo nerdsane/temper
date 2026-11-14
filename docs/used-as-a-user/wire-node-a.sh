@@ -69,7 +69,7 @@ in_the_bucket() {
 }
 
 echo "---- admission, of a personal value by a door not declared to carry it"
-# An author's tool writes the marked part with the real generator before a bundle is proposed. The one on main is the
+# An author's tool writes the marked part with the production generator before a bundle is proposed. The one on main is the
 # authoring pilot's, checks/authoring-pilot/fill.rs, built here against this checkout's own build.
 rustc --edition 2024 -o "$base/fill" -L "dependency=$built/deps" \
     --extern "temper_check=$built/libtemper_check.rlib" --extern "temper_ir=$built/libtemper_ir.rlib" \

@@ -73,7 +73,7 @@ variable {encode : State → Code} {hash : Code → Nat} {bytes : (Nat → List 
 variable {rank : State → Nat} {maxRank : Nat}
 
 /-- **With every shortcut on, the search loses no violation**, for a `tried` that keeps renaming harmless
-as above. A violation within `count` real moves is found if the depth bound allows for deferring and
+as above. A violation within `count` actual moves is found if the depth bound allows for deferring and
 both budgets have room for the states stored. -/
 theorem all_shortcuts_find_a_violation (oneToOne : ∀ one other, encode one = encode other → one = other)
     (harmless : RenamingsAreHarmless (sys.tryingOnly tried) bad canon rename renameMove)
@@ -98,7 +98,7 @@ theorem all_shortcuts_find_a_violation (oneToOne : ∀ one other, encode one = e
     ⟨reduced.length, short, start, initial, reduced, rfl, reducedRun⟩
     reachedBreaks deepEnough listed roomForStates roomForBytes
 
-/-- What a report means **about the real system** with every shortcut on. -/
+/-- What a report means **about the actual system** with every shortcut on. -/
 def Report.IsTrueWithAllShortcuts (report : Report State Move) (sys : System State Move)
     (bad : State → Bool) (maxRank : Nat) : Prop :=
   match report.ending with
@@ -110,7 +110,7 @@ def Report.IsTrueWithAllShortcuts (report : Report State Move) (sys : System Sta
 
 /-- **With every shortcut on, the report is true**, for a `tried` that keeps renaming harmless as above.
 A reported violation is really reached, an exhausted search means no violation at any depth, and a
-search that stops at a bound claims only the real depth its depth covers. -/
+search that stops at a bound claims only the actual depth its depth covers. -/
 theorem all_shortcuts_report_truly (oneToOne : ∀ one other, encode one = encode other → one = other)
     (harmless : RenamingsAreHarmless (sys.tryingOnly tried) bad canon rename renameMove)
     (safe : SafeToDefer sys bad tried rank maxRank) (bounds : Bounds) :
@@ -143,9 +143,9 @@ theorem all_shortcuts_report_truly (oneToOne : ∀ one other, encode one = encod
   | checkerDefect _ =>
     simp only [shape] at ending
 
-/-- **With every shortcut on, a reported violation is a real run through the real step.** As for
+/-- **With every shortcut on, a reported violation is an actual run through the actual step.** As for
 `explore` alone, this assumes nothing: the replay is inside it, and a run of the reduced system is a
-run of the real one. -/
+run of the actual one. -/
 theorem all_shortcuts_report_real_runs [DecidableEq State] {kit : RenamingKit State Move Renaming}
     {bounds : Bounds} {trail : Trail State Move}
     (found : (explore (sys.tryingOnly tried) (hashTable encode hash bytes) bad bounds canon kit).ending =
@@ -155,10 +155,10 @@ theorem all_shortcuts_report_real_runs [DecidableEq State] {kit : RenamingKit St
   obtain ⟨initial, replayed, breaks⟩ := every_violation_explore_reports_is_a_real_run found
   exact ⟨initial, replay_of_tryingOnly replayed, breaks⟩
 
-/-- **With every shortcut on, the "never enabled" line says only true things about the real system.** An
-action on the list has no move that runs in any real state within `count` moves, once
+/-- **With every shortcut on, the "never enabled" line says only true things about the actual system.** An
+action on the list has no move that runs in any actual state within `count` moves, once
 `count * (maxRank + 1)` is within the depth reached. An action off the list has a move that runs after
-a real run within that depth. Here renaming has to be harmless on the real system, not only the reduced
+an actual run within that depth. Here renaming has to be harmless on the actual system, not only the reduced
 one, since the line reads every move at a stored state. -/
 theorem all_shortcuts_never_enabled_is_true
     (oneToOne : ∀ one other, encode one = encode other → one = other)
@@ -211,8 +211,8 @@ theorem all_shortcuts_never_enabled_is_true
       (reducedHarmless.canonical_state_is_real (reducedHarmless.canonical_form_is_reached reached))⟩,
       move, after, same, step⟩
 
-/-- **With every shortcut on, a search that ends exhausted prints an exact line**, about every state a
-real run reaches at any depth. -/
+/-- **With every shortcut on, a search that ends exhausted prints an exact line**, about every state an
+actual run reaches at any depth. -/
 theorem all_shortcuts_never_enabled_is_exact_when_exhausted
     (oneToOne : ∀ one other, encode one = encode other → one = other)
     (harmless : RenamingsAreHarmless sys bad canon rename renameMove)

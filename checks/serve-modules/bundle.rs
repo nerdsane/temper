@@ -1,5 +1,5 @@
 //! Writes a bundle of an app's spec and its modules' sources, as an author's tooling would: the spec's generated part
-//! filled in by the one generator and the files in the one bundle form the gate reads. It decides nothing.
+//! filled in by the one generator and the files in the one bundle form the install checks read. It decides nothing.
 //!
 //! ```text
 //! bundle <spec> <bundle file> <module source>...      prints the bundle's hash

@@ -1,9 +1,9 @@
-//! `stream-tie walk [rule ...]`: seeded walks of the stream model's history steps (S-READ-05), each asked of the real code too: a
-//! record's actor and its app's control actor, each on the one machine a host makes (`ServedMachine`, handed the real Cedar doors as
-//! `temper_host` hands them), over rows in memory, and what the node adopts of that app's grants (`AdoptedGrants::heard`), handed
-//! to each machine before each run as a host hands it. At each step the two must agree on what was written and landed, whether
-//! the caller still holds its grant in the log and on the node, and on each page: refused or not, the position it reflects and
-//! the moves it holds. Then each rule named, or else each `walks.txt` names for
+//! `stream-tie walk [rule ...]`: seeded walks of the stream model's history steps (S-READ-05), each asked of production code too: a
+//! record's actor and its app's control actor, each on the one machine a host makes (`ServedMachine`, handed the production Cedar
+//! doors as `temper_host` hands them), over rows in memory, and what the node adopts of that app's grants (`AdoptedGrants::heard`),
+//! handed to each machine before each run as a host hands it. At each step the two must agree on what was written and landed,
+//! whether the caller still holds its grant in the log and on the node, and on each page: refused or not, the position it reflects
+//! and the moves it holds. Then each rule named, or else each `walks.txt` names for
 //! this tie, is taken out of the model in turn, and the walks must find the two apart, so a rule named is one these walks hold the
 //! code to. `README.md` says what this reaches and what it doesn't.
 #[path = "../../kernel/stateright/stream/src/model.rs"]
@@ -255,8 +255,8 @@ fn app() -> App {
     }
 }
 
-/// The order's actor, as the door names it for its type and id (decision 135, DST findings 171): what a real request to
-/// the order reaches, and the one name the kernel takes for the actor that holds it.
+/// The order's actor, as the door names it for its type and id (decision 135, DST findings 171): what a request to
+/// the order reaches in production, and the one name the kernel takes for the actor that holds it.
 fn order_actor() -> String {
     name_at_the_door(&name(ORDER), THE_ORDER)
 }
@@ -303,7 +303,7 @@ fn answer(machine: &mut ServedMachine, given: &Given, request: &[u8], txn: &mut 
     }
 }
 
-/// The real record actor and control actor on one node, and the node's following of the app's grants.
+/// The production record actor and control actor on one node, and the node's following of the app's grants.
 struct Real {
     /// What the node was started with: the app's one bundle, deciding under the grants it follows, and what it has adopted
     /// of them.

@@ -1,7 +1,7 @@
 //! Finding 7 on the main case, G-RECHECK on a repeat (4.2, 4.9, the replaced SC-5). Load has no epoch
 //! check. With a fence at the store a replaced holder's view held only confirmed records, so its answers
-//! were true. With a fence at the reply a load can hold a stored record no gate released, which the next
-//! owner's Snap drops, so a repeat's answer must pass the gate too.
+//! were true. With a fence at the reply a load can hold a stored record no recheck released, which the next
+//! owner's Snap drops, so a repeat's answer must pass the recheck too.
 //! Removed: Request answers a repeat from the view, with no read of the epoch record.
 
 use stateright::{Model, Property};

@@ -1,10 +1,10 @@
-# Used as a user: a real tool of a small business's size
+# Used as a user: a working tool of a small business's size
 
 Recorded on 9 November 2026, at the commits named below. "Today" and "now" here mean then, and main has moved since: see `README.md` in this folder.
 
 An agent building a tool on Temper from outside, from `docs/FIRST-RUN.md`, `docs/first-run/spec.qnt` and `tools/first-run/run.sh`, and reading code only after something failed. The tool is Spoke and Chain, a bicycle repair shop invented for this, `user-big-app/shop.qnt`: customers, parts, mechanics, jobs and invoices; a unique email on a customer and a unique SKU on a part; a job's accept sending a message to its part, its bench one to a mechanic, an invoice one to its customer; a quote that lapses after seven days and an invoice that falls due after its terms, both timers; an invoice charged to a card gateway outside; a manager's role for a write-off; six rules, one across jobs and invoices. Smaller apps on the way to it are beside it (`a-part`, `b-customer-part`, `c-three`, `d-four`, `e-five`), with `coord.qnt` for rules across two records and `module.qnt` for a module.
 
-Everything below is real: a SeaweedFS bucket in docker (`chrislusf/seaweedfs@sha256:ccad23e1...`, as `tools/first-run/run.sh` has it), keys made in files for each run and never printed, the real `temper-admission` with its pinned solvers, the real `temper-serve` on a real disk, and real HTTP from curl and Python in other processes. The first admission ran on `workspace-temper-v2-10`; everything else on `workspace-temper-v2-7`, at a load of 20 to 150 on 16 threads all the while, so every time here is that machine's. The scripts are in `user-big-app/`: `lib.sh` (bucket, keys, node, calls), `run1.sh` (tenant, issuer, app, admission, node, deploy, then a `drive*.sh`), `admit.sh` and `admit5.sh` (generator and admission, timed), `gateway.py` (the card gateway), `tap.py` and `tapread.py` (a recorder between the node and its bucket). Findings are by their number in `docs/DST-FINDINGS.md`.
+Nothing below is simulated: a SeaweedFS bucket in docker (`chrislusf/seaweedfs@sha256:ccad23e1...`, as `tools/first-run/run.sh` has it), keys made in files for each run and never printed, the built `temper-admission` with its pinned solvers, `temper-serve` running on the host's disk, and HTTP over TCP from curl and Python in other processes. The first admission ran on `workspace-temper-v2-10`; everything else on `workspace-temper-v2-7`, at a load of 20 to 150 on 16 threads all the while, so every time here is that machine's. The scripts are in `user-big-app/`: `lib.sh` (bucket, keys, node, calls), `run1.sh` (tenant, issuer, app, admission, node, deploy, then a `drive*.sh`), `admit.sh` and `admit5.sh` (generator and admission, timed), `gateway.py` (the card gateway), `tap.py` and `tapread.py` (a recorder between the node and its bucket). Findings are by their number in `docs/DST-FINDINGS.md`.
 
 ## Where it stands, at b92cda18
 
@@ -121,7 +121,7 @@ Each run: a tenant and an issuer made by the operator, an app made by its owner,
 
 ### The fix for finding 65, and again as a user
 
-`told_on_nothing` sends a reply that names claims to the actor (c4647466). `a_first_create_through_the_door_claims_its_value_once`, which sends each ask through the door as a real node does, was red on seeds 0 and 1 at b5f76e7c and passed on both at c4647466 and again at b92cda18, with the same traces (`scenarios/kernel/unique-key-claims/RED.md`). `two_creates_of_one_value_make_one_record` passed seeds 0 and 1 at b92cda18 with the traces it had before the fix.
+`told_on_nothing` sends a reply that names claims to the actor (c4647466). `a_first_create_through_the_door_claims_its_value_once`, which sends each ask through the door as a production node does, was red on seeds 0 and 1 at b5f76e7c and passed on both at c4647466 and again at b92cda18, with the same traces (`scenarios/kernel/unique-key-claims/RED.md`). `two_creates_of_one_value_make_one_record` passed seeds 0 and 1 at b92cda18 with the traces it had before the fix.
 
 ### Again as a user at b92cda18: main with findings 62 and 65 fixed (`runs/r7.txt`, `runs/admit7-b92cda18.txt`)
 

@@ -551,7 +551,7 @@ pub fn note_repeat_answered(next: &mut KernelState, before: &KernelState, node: 
     }
 }
 
-/// An epoch moved: the real count R12 relabels away, and grantedAt (3.8).
+/// An epoch moved: the actual count R12 relabels away, and grantedAt (3.8).
 pub fn note_epoch_moved(next: &mut KernelState, actor: Actor) {
     next.witness.real_epochs[actor as usize] += 1;
     next.witness.granted_at[actor as usize] = next.store(actor).history().len() as u8;

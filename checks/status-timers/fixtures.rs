@@ -1,9 +1,9 @@
-//! `checks/49-status-timers` (S-WORK-01, decision 191 (p) item 4): a timer declared on a status, through the real
-//! generator, the one loader, the real step and the real machine, on a real app, through the seam. What this program
+//! `checks/49-status-timers` (S-WORK-01, decision 191 (p) item 4): a timer declared on a status, through the one
+//! generator, the one loader, the one step and the kernel machine, on a whole app, through the seam. What this program
 //! stands in for is what a shell does: the rows behind a transaction, what its timers heard, and the deliveries it
 //! makes of what they heard.
 //!
-//! The script builds this file against the real crates and runs it. Exit 1 is a broken rule, and anything else that
+//! The script builds this file against v2's crates and runs it. Exit 1 is a broken rule, and anything else that
 //! stops it exits 2.
 
 #[path = "../one-door/under_the_door.rs"]
@@ -103,7 +103,7 @@ impl Txn for Seam {
     }
 }
 
-/// One record's actor: the real machine serving the app, and the seam it runs on.
+/// One record's actor: the kernel machine serving the app, and the seam it runs on.
 struct Actor {
     machine: MoveMachine,
     seam: Seam,
@@ -130,7 +130,7 @@ fn time_of(ms: u64) -> Time {
     Time(Int::from_i128(i128::from(ms)))
 }
 
-/// The fixture through the real generator and the one loader, as an author's file is admitted.
+/// The fixture through the one generator and the one loader, as an author's file is admitted.
 fn loaded(text: &str) -> Result<App, String> {
     let written = generate_marked_part(text).map_err(|why| format!("the generator refused it: {why:?}"))?;
     let files = [BundleFile {

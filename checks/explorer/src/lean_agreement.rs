@@ -1,7 +1,7 @@
-//! Lean's model of the search (C-12) against the real explorer, on the same random systems. Each line of
+//! Lean's model of the search (C-12) against the production explorer, on the same random systems. Each line of
 //! a `.systems` file under `proofs/lean/explorer/agreement` is one system, and the same line of its
 //! `.endings` file is what Lean's `explore` says of it: how it ended, the depth, the states, the actions
-//! never enabled, and a violation's real run. `proofs/lean/explorer/check.sh` holds Lean to that file and
+//! never enabled, and a violation's concrete run. `proofs/lean/explorer/check.sh` holds Lean to that file and
 //! this holds the explorer to it, so the checks need no Lean.
 //!
 //! One difference is known, and it is counted here and not hidden. Each move tried counts as an explored
@@ -373,7 +373,7 @@ fn one_set(set: &str, cut_short_allowed: usize, log: &mut Log) -> Result<(), Str
     Ok(())
 }
 
-/// Lean's `keepNew` leaves the store as it was when a state is there already. So must the real one: what the
+/// Lean's `keepNew` leaves the store as it was when a state is there already. So must the production one: what the
 /// bytes budget reads depends on what is stored and nothing else, at any size of the table. That includes 1
 /// and 2, where the table is full when it is looked in.
 fn a_state_already_stored_spends_nothing(log: &mut Log) {

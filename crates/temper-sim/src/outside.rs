@@ -10,7 +10,7 @@
 //! Its faults come from the seed: a step waits some turns of the scheduler, a reply comes in pieces, and
 //! now and then a name, a connection or a read fails.
 //!
-//! A peer whose first bytes open a TLS handshake answers as a real TLS server: rustls's own, with a certificate
+//! A peer whose first bytes open a TLS handshake answers as a production TLS server: rustls's own, with a certificate
 //! made from the seed, signed by this world's one authority, which the client is told to trust, unless a
 //! scenario says it shows another ([`Shown`]) or cuts the handshake ([`Cut`]). The client runs rustls's own client
 //! over this network, as a node does over its sockets (decision 143, item 12), so what verifies a certificate

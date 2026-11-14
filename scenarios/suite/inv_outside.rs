@@ -9,8 +9,10 @@
 //! destinations, one whose target keeps keys for ten seconds (first, and again last, so the last is first sent after
 //! its record's others), one with a status query, one at most once and one that honours no keys, each of whose targets
 //! follows its destination's script (storm.rs, `tell_turns`); the seed's faults come on top. A calling module's door calls are inv_modules.rs's: their resend and status query are not built
-//! (docs/NOT-WIRED.md), and the outside world's requests at a destination no plain effect names are not read here, but
-//! one that carries a plain effect's key is.
+//! (docs/NOT-WIRED.md), and the outside world's requests at a host that no app asking plain effects declares, other
+//! than its calling modules' destinations, are not read here, but one that carries a plain effect's key is. A plain
+//! effect at a destination a calling module also runs through is broken where its commit is read, since the two are
+//! told apart by host.
 //!
 //! [`EffectsRunAfterTheCommit`] holds S-WORK-07's sentences:
 //! - "performed only after its move's commit is confirmed ... each attempt is journaled when it starts ... takes the
@@ -134,7 +136,7 @@
 //! the done answer is journaled, judged but not planted.
 //!
 //! SPEC's first S-WORK-07 defect, the call made while its move is still being committed, has no site this judge is the
-//! first to see: the only gate between a commit and the send is the runtime's reply fence, and a fence moved to the
+//! first to see: the only hold between a commit and the send is the runtime's reply fence, and a fence moved to the
 //! holder's own disk is stopped by temperd's own audit ("reply 1 not eligible", vendor/temperd/crates/dst/src/audit.rs)
 //! before any tell (the plant writer's run at seed 6).
 //!
@@ -153,8 +155,9 @@ use std::rc::Rc;
 
 use temper_egress::effects::KEY_HEADER;
 use temper_ir::kinds::App;
-use temper_ir::kinds::action::{FollowOn, OutcomePaths};
+use temper_ir::kinds::action::OutcomePaths;
 use temper_ir::kinds::door::{Destination, Door, Reach};
+use temper_ir::kinds::module::ModuleForm;
 use temper_ir::kinds::principal::Cause;
 use temper_ir::values::{Name, Value};
 use temper_kernel::commit::CommitRecord;
@@ -162,6 +165,7 @@ use temper_kernel::effects::{AttemptEnd, EffectEntry, EffectOutcome};
 use temper_kernel::log::LOG_PREFIX;
 use temper_sim::outside::Heard as Request;
 use temper_step::Planned;
+use temper_step::interpret::reads_and_writes::calls_out;
 
 use super::invariant::{Broken, Invariant, Observed, Sees, Snapshot, SpecId};
 use super::unread::Unread;
@@ -345,20 +349,34 @@ fn declared<'a>(app: &'a App, name: &Name) -> Option<(&'a Destination, Option<St
     })
 }
 
-/// The hosts of the destinations an app's plain effects name.
-fn effect_hosts(app: &App) -> Vec<String> {
-    let named: BTreeSet<&Name> = app
-        .actions
+/// The destinations a calling module of this app runs through, whose door calls `inv_modules` judges.
+fn of_a_module(app: &App) -> BTreeSet<&Name> {
+    app.module_contracts
         .iter()
-        .flat_map(|action| &action.follow_ons)
-        .filter_map(|follow_on| match follow_on {
-            FollowOn::OutsideCall { destination, .. } => Some(destination),
+        .filter_map(|contract| match &contract.form {
+            ModuleForm::Calling { destinations } => Some(destinations),
+            ModuleForm::Pure => None,
+        })
+        .flatten()
+        .collect()
+}
+
+/// The hosts an app's plain effects may reach, for an app whose moves ask any (`calls_out`): those of the destinations
+/// its bundle declares, other than one a calling module of it runs through. A plain effect at such a destination is
+/// broken where a commit asks it (`asked_in`), so every effect a commit asks goes to one of these hosts.
+fn effect_hosts(app: &App) -> Vec<String> {
+    if !calls_out(app) {
+        return vec![];
+    }
+    let modules = of_a_module(app);
+    app.doors
+        .iter()
+        .filter_map(|door| match door {
+            Door::Destination(destination) if !modules.contains(&destination.name) => {
+                declared(app, &destination.name).and_then(|(_, host, _)| host)
+            }
             _ => None,
         })
-        .collect();
-    named
-        .into_iter()
-        .filter_map(|name| declared(app, name).and_then(|(_, host, _)| host))
         .collect()
 }
 
@@ -413,6 +431,16 @@ fn asked_in(actor: &str, app: &App, commit: &CommitRecord) -> Result<Vec<Effect>
             return Err(format!(
                 "{actor} at position {}: its effect {} goes to {}, which a connection service reaches: this judge reads \
                  the outside world's requests at a destination's own endpoint, and judges none of these",
+                commit.position,
+                one.key,
+                destination.as_str()
+            ));
+        }
+        if of_a_module(app).contains(destination) {
+            return Err(format!(
+                "{actor} at position {}: its effect {} goes to {}, which a calling module of its app runs through too: \
+                 this judge tells a plain effect's requests from a module's door calls by their host, and judges none \
+                 at such a destination",
                 commit.position,
                 one.key,
                 destination.as_str()
@@ -477,14 +505,6 @@ fn moved_record(actor: &str, app: &App, commit: &CommitRecord) -> Result<String,
     }
 }
 
-/// Whether this app's moves ask any plain effect.
-fn asks_effects(app: &App) -> bool {
-    app.actions
-        .iter()
-        .flat_map(|action| &action.follow_ons)
-        .any(|follow_on| matches!(follow_on, FollowOn::OutsideCall { .. }))
-}
-
 /// One log's commits, decoded, with the actor and node it is of.
 struct Log {
     node: Option<u64>,
@@ -519,7 +539,7 @@ fn served(seen: &dyn Sees, unread: &Unread) -> Result<Vec<(Log, App)>, String> {
         let Some(app) = seen.app_served(&actor) else {
             continue;
         };
-        if !asks_effects(app) {
+        if !calls_out(app) {
             continue;
         }
         // Each row decoded as `decode` decodes it, through what the run's looks decoded of this log before (`commits_of`).
@@ -992,7 +1012,7 @@ fn open_holders(seen: &Observed<'_>, so_far: &mut HeardSoFar, holders: &BTreeSet
         if so_far.held.contains_key(actor) {
             continue;
         }
-        let Some(app) = seen.app_served(actor).filter(|app| asks_effects(app)) else {
+        let Some(app) = seen.app_served(actor).filter(|app| calls_out(app)) else {
             continue;
         };
         let rows = seen
@@ -1298,7 +1318,7 @@ impl Invariant for EffectsRunAfterTheCommit {
         // Each actor a caller asked of whose app asks effects, as the bucket's files rebuild it at the end, held to the
         // same rules: so a log no look read, and no heard request brought in from the bucket, is judged too.
         for actor in seen.actors() {
-            let Some(app) = seen.app_served(actor).filter(|app| asks_effects(app)) else {
+            let Some(app) = seen.app_served(actor).filter(|app| calls_out(app)) else {
                 continue;
             };
             let rows = seen
@@ -1405,7 +1425,7 @@ impl EffectsRunAfterTheCommit {
         let candidates: BTreeSet<String> = seen
             .actors()
             .iter()
-            .filter(|actor| seen.app_served(actor).is_some_and(asks_effects))
+            .filter(|actor| seen.app_served(actor).is_some_and(calls_out))
             .cloned()
             .collect();
         for actor in candidates {
@@ -1417,7 +1437,7 @@ impl EffectsRunAfterTheCommit {
     }
 }
 
-/// The hosts of the destinations the plain effects of every app a caller asked of name.
+/// The hosts plain effects reach: those every app a caller asked of declares for them (`effect_hosts`).
 fn hosts_of(seen: &dyn Sees) -> BTreeSet<String> {
     seen.actors()
         .iter()
@@ -1484,7 +1504,7 @@ impl Invariant for EffectsThatMayRepeatSaySo {
             folds.push(fold(log, app, Clause::Door12).map_err(|what| broken(name, what))?);
         }
         for actor in seen.actors() {
-            let Some(app) = seen.app_served(actor).filter(|app| asks_effects(app)) else {
+            let Some(app) = seen.app_served(actor).filter(|app| calls_out(app)) else {
                 continue;
             };
             let rows = seen

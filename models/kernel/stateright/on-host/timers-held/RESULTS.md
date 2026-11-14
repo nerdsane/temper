@@ -75,4 +75,4 @@ With G-POS in, the second client move's write can never land (its spot is filled
 - `--set CLIENTS_STOP=0`, the comparison graph.
 - Any plant at `default` or a wide-clock size; the plants ran at the sizes the round ran them at.
 - A shortest-run search for each L-3q "at most" length, as the round's judge takes at most three per plant.
-- Nothing ran on a real bucket or in the simulator; the host's facts are `../timers`'s reading of the seam.
+- Nothing ran on an object store's bucket or in the simulator; the host's facts are `../timers`'s reading of the seam.

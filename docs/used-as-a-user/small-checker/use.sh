@@ -1,9 +1,10 @@
 #!/bin/bash
 # The small checker's first user: bash docs/used-as-a-user/small-checker/use.sh [run directory]
-# From the root of a checkout, on a machine with docker, the bucket's image and admission's pinned tools where a workspace
-# keeps them. As tools/first-run/run.sh and with-rules.sh do: its own bucket, the real temper-serve with --stores and no
-# app, a tenant, an issuer and three apps over HTTP, each app's marked part written by the real generator, the real
-# temper-admission on each into that app's own store while the node runs, then each owner's deploy, and moves over HTTP.
+# From the root of a checkout, on a machine with docker, the bucket's image and admission's pinned tools where a
+# workspace keeps them. As tools/first-run/run.sh and with-rules.sh do: its own bucket, the production temper-serve
+# with --stores and no app, a tenant, an issuer and three apps over HTTP, each app's marked part written by the
+# production generator, the production temper-admission on each into that app's own store while the node runs, then
+# each owner's deploy, and moves over HTTP.
 # Every key is made here, for this run, and nothing prints one.
 set -u
 root=$(pwd)
