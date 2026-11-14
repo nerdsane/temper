@@ -85,6 +85,15 @@
 //! (the kernel's own, which a judge would have to compute again), a repeat refused where it should have its receipt, a
 //! repeat past If-Match or a pin, and a caller's key that equals a follow-on's.
 //!
+//! It names S-COMMIT-03 in `covers` on the commits storm, where plants/S-COMMIT-03/a-key-conflict-that-commits-anyway.patch
+//! (a write under another write's key answered the typed conflict whose move commits under that key anyway) broke it on
+//! 15 of the storm's 19 clean seeds of 0-63, by a key in two commits of one log: seeds 3, 4, 8, 11, 19, 26, 29, 40, 41,
+//! 42, 45, 53, 54, 56 and 57, at 513ddea68 and again at 313d856c0 (run/logs/storms/plant7a-1.log in the records).
+//! check = "commits_and_logs_hold_through_a_storm"
+//! invariant = "a_repeat_gets_its_first_receipt"
+//! covers = ["S-COMMIT-03"] owner = "suite-commit-log"
+//! route = "dst"
+//!
 //! While the run goes on, each judges, after each transition, the node's log of each actor that a commit or a restore
 //! of that transition changed or may have (a run's transaction about to commit there, rolled back, its node's report
 //! that it committed, or a restore: `Seen::changed`), read from that node as it serves it (`Seen::shown`,
@@ -564,7 +573,7 @@ impl Invariant for ARepeatGetsItsFirstReceipt {
         "a_repeat_gets_its_first_receipt"
     }
     fn covers(&self) -> &'static [SpecId] {
-        &[]
+        &["S-COMMIT-03"]
     }
     fn saw(&self, new: &Seen<'_>, now: &Observed<'_>) -> Result<(), Broken> {
         self.look(Some(new), now)

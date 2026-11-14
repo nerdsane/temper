@@ -1,7 +1,7 @@
 check: commits_and_logs_hold_through_a_storm
 invariant: a_repeat_gets_its_first_receipt
-by: storm-reshape, at the coordinator's ask (14 November), for the audit's key-conflict rule in 7a's review
-why: S-COMMIT-02 and S-COMMIT-03: a write under a key that already names another write is answered the typed conflict, as S-COMMIT-03 says, but its move commits anyway under that key, so a write its caller was told refused committed, and the key commits twice.
+by: storm-reshape
+why: S-COMMIT-02 and S-COMMIT-03: a write under a key that already names another write is answered the typed conflict, as S-COMMIT-03 says, but its move commits anyway under that key, so a write its caller was told refused committed, and the key commits twice. Kept here until a review says it can go: its copy under plants/S-COMMIT-03/ is the one filed against the invariant that catches it.
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
 index 04c92708b..3d8f62fa8 100644
