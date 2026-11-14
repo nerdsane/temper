@@ -1300,7 +1300,10 @@ impl Invariant for EffectsRunAfterTheCommit {
         vec![
             ("effects", len_of(effects)),
             ("attempts the outside world heard", len_of(attempts)),
-            ("resends the outside world heard held to their window", len_of(resends_checked)),
+            (
+                "resends the outside world heard held to their window",
+                len_of(resends_checked),
+            ),
         ]
     }
     fn counted(&self) -> Option<String> {
