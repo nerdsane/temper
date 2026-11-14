@@ -1288,13 +1288,14 @@ impl<A: SimActor> Cluster<A> {
             }
             None => {}
         }
-        let db = temperd_storage::db::ActorDb::path(&h.local.dir(actor));
-        let log = h.local.log_path(actor);
         let mut observed = self.observed.borrow_mut();
         let seen = observed.entry((node, actor.to_owned())).or_default();
-        // The files are as they were when the disk has seen no change since; else they are looked at whole.
+        // The files are as they were when the disk has seen no change since; else they are looked at whole, by their
+        // paths, which only then are worked out.
         let changes = disk.changes();
         if seen.changes != Some(changes) {
+            let db = temperd_storage::db::ActorDb::path(&h.local.dir(actor));
+            let log = h.local.log_path(actor);
             let same = seen.changes.is_some()
                 && disk.image_is(&db, &seen.db)
                 && disk.image_is(&log, &seen.log);
