@@ -1300,10 +1300,9 @@ impl<A: SimActor> Cluster<A> {
                 && disk.image_is(&log, &seen.log);
             if !same {
                 let (db_now, log_now) = (disk.image(&db), disk.image(&log));
-                let rows =
-                    replay::read_rows(committed_image(&db_now, &log_now)).map_err(|said| {
-                        ReadFailed::Storage(Failure::new(FailureKind::Other, said.to_string()))
-                    })?;
+                let rows = replay::read_rows_apart(committed_image(&db_now, &log_now)).map_err(
+                    |said| ReadFailed::Storage(Failure::new(FailureKind::Other, said.to_string())),
+                )?;
                 *seen = ObservedFiles {
                     changes: None,
                     db: db_now,
@@ -1632,6 +1631,8 @@ impl<A: SimActor> Cluster<A> {
                     self.die(n, None)?;
                 }
                 self.disks.remove(&n).ok_or("node never booted")?;
+                // What an observer read of the lost disk goes with it: a new disk counts its changes from none.
+                self.observed.borrow_mut().retain(|(node, _), _| *node != n);
                 self.lost_power.remove(&n);
                 self.coverage.insert("a node was lost with its disk");
                 // A new machine comes up in its place, with a clock of its own.
@@ -2912,14 +2913,24 @@ fn owns(a: &Activation, response: &Response) -> bool {
 }
 
 /// What a reader of a database finds in it: its file's pages, each overlaid by the last committed frame of that page in
-/// its write-ahead log, as SQLite's recovery counts frames (`temperd_storage::wal::Wal`, its salts and checksums), and
-/// cut to the size the last commit gives it (v2's own patch, decision 217).
+/// its write-ahead log, as SQLite's recovery counts frames (`temperd_storage::wal::Wal`, its salts and checksums, and
+/// no frame from one of page 0 on), and cut to the size the last commit gives it, or the file's own, rounded up to a
+/// whole page as SQLite rounds it (v2's own patch, decision 217).
 fn committed_image(db: &[u8], log: &[u8]) -> Vec<u8> {
     use temperd_storage::ltx::PAGE_SIZE;
     let wal = temperd_storage::wal::Wal::parse(log);
-    let frames = &wal.frames[..wal.committed()];
+    let valid = wal
+        .frames
+        .iter()
+        .take_while(|frame| frame.page != 0)
+        .count();
+    let committed = wal.frames[..valid]
+        .iter()
+        .rposition(|frame| frame.commit_size != 0)
+        .map_or(0, |at| at + 1);
+    let frames = &wal.frames[..committed];
     let mut image = db.to_vec();
-    let mut pages = image.len() / PAGE_SIZE;
+    let mut pages = image.len().div_ceil(PAGE_SIZE);
     for frame in frames {
         let at = (frame.page as usize).saturating_sub(1) * PAGE_SIZE;
         if image.len() < at + PAGE_SIZE {
