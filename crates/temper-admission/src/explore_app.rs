@@ -1315,6 +1315,8 @@ fn kind_of_key(
 /// The type an id input names, where it is a child's, with its parent's: a child's id is made of its parent's, so no
 /// slot names one (S-IR-05).
 fn child_type<'a>(app: &'a App, ty: &Type) -> Option<(&'a Name, &'a Name)> {
+    // Only an id type names a record, so the input's type is compared with each record type's id type: a new kind of
+    // type that names a record must be added here, as `kind_of_key` names each case.
     let child = app.records.iter().find(|one| *ty == Type::Id(one.name.clone()))?;
     child.parent.as_ref().map(|parent| (&child.name, parent))
 }
@@ -2205,7 +2207,8 @@ impl AppOnTheStep {
         let offered = Arc::new(Offered {
             instance: instance.clone(),
             actions,
-            texts: texts.collect(),
+            // One fresh part beside them, so an absent child is tried where the instance gives no text.
+            texts: texts.chain([FRESH_TEXT.to_string()]).collect(),
         });
         self.offered.with(|kept| *kept = Some(Arc::clone(&offered)));
         offered

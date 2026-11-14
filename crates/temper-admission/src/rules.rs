@@ -119,11 +119,12 @@ fn no_question_text(why: NoQuestion) -> &'static str {
 }
 
 /// What fixes a rule whose search found a send its receiver refuses, where the send names no path for a refusal. A
-/// message or a make may be given one; an intent and a timer's fire have none, so only a guard is open to them.
-const MESSAGE_FIX: &str = "its search found a message its receiver refuses, where the message names no path for a \
-    refusal: guard the move that sends it, or give the message a path for a refusal";
-const GUARD_FIX: &str = "its search found an intent or a timer's fire its receiver refuses, and neither has a path for \
-    a refusal: guard the move that asks for it";
+/// message or a make may be given one; an intent has none, so only a guard is open to it. A refused send's run always
+/// ends on its delivery (`refuse_send` is the `Deliver` arm's).
+const MESSAGE_FIX: &str = "its search found a message or a make its receiver refuses, where it names no path for a \
+    refusal: guard the move that sends it, or give it a path for a refusal";
+const GUARD_FIX: &str = "its search found an intent its receiver refuses, and an intent has no path for a refusal: \
+    guard the move that asks for it";
 
 /// The fix for a run that ends on this refused send, by what the send is.
 fn send_fix(run: &[AppMove]) -> &'static str {

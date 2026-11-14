@@ -251,14 +251,15 @@ case "$first" in
     "admission: admitted "*) echo "vacuity-and-seeds: pick-a-seat.qnt: admitted" ;;
     *) fail "pick-a-seat.qnt, whose pick is guarded on a seat its space holds, was not admitted: $first" ;;
 esac
-grep -qF "seat of pick (each Seat under these Space slots at each text the search tries, and each a state names) in [" <<<"$said" ||
-    fail "pick-a-seat.qnt's basis does not name its seat input as tried at each stored seat"
+grep -E "^bound vacuity: " <<<"$said" |
+    grep -qF "seat of pick (each Seat under these Space slots at each text the search tries, and each a state names) in [" ||
+    fail "pick-a-seat.qnt's vacuity bound does not name its seat input as tried under each Space slot and at each seat the state names"
 # The same unguarded, with a rule that holds: the rule's search finds the send refused, and the fix names the send.
 said="$(admit pick-any-seat.qnt)" || exit 2
 first="${said%%$'\n'*}"
 case "$first" in
     *"change the rule"*) fail "pick-any-seat.qnt's refusal tells its author to change the rule, for a refused send: $first" ;;
-    *"refused "*": a verdict for every rule: rejected open_stays_open (rejected-false: its search found an intent or a timer's fire its receiver refuses, and neither has a path for a refusal: guard the move that asks for it)"*)
+    *"refused "*": a verdict for every rule: rejected open_stays_open (rejected-false: its search found an intent its receiver refuses, and an intent has no path for a refusal: guard the move that asks for it)"*)
         echo "vacuity-and-seeds: pick-any-seat.qnt: refused for its intent to a seat that isn't there, its fix naming the send" ;;
     *) fail "pick-any-seat.qnt was not refused for its intent to a seat that isn't there, with a fix that names the send: $first" ;;
 esac
