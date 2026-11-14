@@ -103,15 +103,15 @@ pub struct AuditCounts {
 #[derive(Debug, Default)]
 pub struct Audit {
     judged: BTreeSet<usize>,
-    /// The callers the key-again step sent as another write under a key the client heard commit (`another_writes`).
-    other_writes: BTreeSet<u64>,
+    /// The writes the key-again step sent as another write under a key the client heard commit, in the kernel's form
+    /// (`another_writes`).
+    other_writes: Vec<Vec<u8>>,
 }
 
 impl Audit {
-    /// An audit that knows which callers the storm sent as another write under a committed key
-    /// (`Judge::other_writes`).
+    /// An audit that knows which writes the storm sent as another write under a committed key (`Judge::other_writes`).
     #[must_use]
-    pub const fn with_other_writes(other_writes: BTreeSet<u64>) -> Self {
+    pub const fn with_other_writes(other_writes: Vec<Vec<u8>>) -> Self {
         Self {
             judged: BTreeSet::new(),
             other_writes,
@@ -173,26 +173,33 @@ fn receipt_at(heard: &Heard) -> Option<u64> {
 }
 
 /// Whether the bucket shows the commit under this key is another write's than this ask's (S-COMMIT-03 keeps each
-/// commit's key with its action, a digest of its params and its principal), where this ask is one the key-again step
-/// sent as another write under a key the client heard commit (`other_writes`, `Judge::other_writes`; no storm asked
-/// such a write before it): it is the one applied commit under the key in this log; some other ask the client sent
-/// under that key on that actor, of another write than this ask's by its record type, action, record, input or
-/// principal, was told a receipt (`Applied` or `Replayed`) at that commit's position, and that receipt was heard before
-/// this ask was sent; and the commit holds that ask's action and principal. So the commit was in the log before this
-/// ask was sent, and is not its move. Any other refusal as the key's conflict, a repeat of the quiet phase's or a try of
-/// a front's among them, is held to the bucket as any refusal is.
+/// commit's key with its action, a digest of its params and its principal), where this ask is of a write the key-again
+/// step sent as another write under a key the client heard commit, by its record type, action, record, input and
+/// principal, however often it was asked (the quiet phase's repeats of it among them; `other_writes`,
+/// `Judge::other_writes`; no storm asked such a write before that step): it is the one applied commit under the key in
+/// this log; some other ask the client sent under that key on that actor, of another write than this ask's, was told a
+/// receipt (`Applied` or `Replayed`) at that commit's position, and that receipt was heard before this ask was sent;
+/// and the commit holds that ask's action and principal. So the commit was in the log before this ask was sent, and
+/// is not its move. Any other refusal as the key's conflict, a repeat of another write's or a front's later try of one
+/// among them, is held to the bucket as any refusal is.
 fn another_writes(
     log: &BTreeMap<u64, Vec<u8>>,
     key: &str,
     (one, heard): (&Heard, &[Heard]),
-    other_writes: &BTreeSet<u64>,
+    other_writes: &[Vec<u8>],
 ) -> bool {
-    if !one.front_request.is_some_and(|caller| other_writes.contains(&caller)) {
-        return false;
-    }
     let Some(own) = request_of(&one.body) else {
         return false;
     };
+    // This ask is one the key-again step sent, or a repeat of it, by its write: its record type, action, record, input
+    // and principal.
+    let marked = other_writes
+        .iter()
+        .filter_map(|body| request_of(body))
+        .any(|marked| one_write(&marked, &own));
+    if !marked {
+        return false;
+    }
     let applied: Vec<CommitRecord> = log
         .values()
         .filter_map(|row| CommitRecord::from_row(row).ok())
@@ -518,9 +525,9 @@ fn the_floor_after_the_quiet_phase(judged: AuditCounts) -> Result<(), String> {
 pub fn after_the_quiet_phase(
     seen: &Snapshot,
     holds_its_floor: bool,
-    other_writes: &BTreeSet<u64>,
+    other_writes: &[Vec<u8>],
 ) -> Result<AuditCounts, String> {
-    let judged = Audit::with_other_writes(other_writes.clone())
+    let judged = Audit::with_other_writes(other_writes.to_vec())
         .look(Sees::heard(seen), |actor| seen.rebuilt(actor))
         .map_err(|message| format!("the audit after the quiet phase ({}): {message}", COVERS.join(", ")))?;
     if holds_its_floor {

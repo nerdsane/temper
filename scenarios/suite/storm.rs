@@ -438,10 +438,10 @@ pub struct Judge {
     /// Which of `heard` are a storm move's own asks whose caller the front told nothing (a 503, or no answer): the move
     /// is open to its caller whatever the shell heard of it, so the quiet phase asks it again under its key.
     pub told_nothing: Vec<usize>,
-    /// Each caller at a node's front (`Heard::front_request`) the key-again step sent as another write under a key the
-    /// client heard commit (`Run::a_key_again`): the only asks the audit holds to that other write's commit under their
-    /// key rather than to one of their own (audit.rs `another_writes`).
-    pub other_writes: BTreeSet<u64>,
+    /// Each write the key-again step sent as another write under a key the client heard commit (`Run::a_key_again`), as
+    /// the kernel's form of it: the only writes, however often asked (its quiet phase's repeats among them), the audit
+    /// holds to that other write's commit under their key rather than to one of their own (audit.rs `another_writes`).
+    pub other_writes: Vec<Vec<u8>>,
     /// Every event since a written schedule began to listen, in order, each with the transition it came at and the
     /// run's clock then: what an observer of the nodes' network and reports heard, for that schedule's own judging.
     /// `None` while none listens.
@@ -1072,9 +1072,6 @@ pub struct Run {
     /// Each of the storm's moves begun and left in flight at the fronts (`begin`), by its caller's number, with where its
     /// first try went.
     flying: Vec<(u64, Request, To)>,
-    /// Whether the request now being sent is the key-again step's another write under a key the client heard commit, so
-    /// its caller is kept among the judge's `other_writes` (`ask`, `begin`).
-    another_write: bool,
     /// Each keyed move at a node's front whose caller the front told nothing (a 503, or no answer), by its request and
     /// where it was sent, in the order its caller's tries ended: what such a storm asks again in its quiet phase
     /// (`Storm::asks_again_in_the_quiet`), its shell's asks of its record or not.
@@ -1236,7 +1233,7 @@ impl Run {
             served: vec![],
             by_a_shell: vec![],
             told_nothing: vec![],
-            other_writes: BTreeSet::new(),
+            other_writes: vec![],
             listened: None,
             watch: None,
             moves: vec![],
@@ -1293,7 +1290,6 @@ impl Run {
             installs_through: 0,
             last_install_heard: None,
             flying: vec![],
-            another_write: false,
             told_nothing: vec![],
             reach: None,
             asked_as: BTreeMap::new(),
@@ -1955,9 +1951,6 @@ impl Run {
             (("POST", &path), &key, signer.as_ref(), &body),
             (&[], None),
         );
-        if self.another_write {
-            self.judge.other_writes.insert(caller);
-        }
         let answer = self.until_over(caller)?;
         self.the_callers(request, (caller, to), answer.as_ref())
     }
@@ -1972,9 +1965,6 @@ impl Run {
             (("POST", &path), &key, signer.as_ref(), &body),
             (&[], None),
         );
-        if self.another_write {
-            self.judge.other_writes.insert(caller);
-        }
         self.flying.push((caller, request.clone(), to));
         Ok(())
     }
@@ -2578,7 +2568,7 @@ impl Run {
             .iter()
             .find(|(actor, _)| *actor == same.actor)
             .map(|(_, at)| at.clone());
-        // Whether this is another write under a key the client heard commit: then its caller is kept for the audit
+        // Whether this is another write under a key the client heard commit: then the write is kept for the audit
         // (`Judge::other_writes`).
         let mut another = false;
         let request = match at {
@@ -2634,16 +2624,14 @@ impl Run {
         let to = nodes
             .get(self.again_draw.choose(nodes.len().max(1)))
             .map_or(To::Any, |node| To::Prefer(*node));
-        self.another_write = another;
+        if another {
+            self.judge.other_writes.push(request.body.clone());
+        }
         if self.swarm.flying == 1 {
-            let asked = self.ask(to, &request);
-            self.another_write = false;
-            drop(asked?);
+            drop(self.ask(to, &request)?);
             return Ok(());
         }
-        let begun = self.begin(to, &request);
-        self.another_write = false;
-        begun?;
+        self.begin(to, &request)?;
         while self.front.in_flight() >= self.swarm.flying {
             if let Some(over) = self.drive()?.0.first() {
                 return Err(self.unawaited(over));
