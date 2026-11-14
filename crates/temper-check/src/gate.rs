@@ -243,10 +243,12 @@ pub struct LastStep {
     pub whole: bool,
 }
 
+/// Every step before the last ran and passed, or this would not be asked, so the last is the one step not run until it
+/// runs: refused, or whole.
 fn after_the_last(mut judged: Judged, last: LastStep) -> Judged {
     judged.bounds.extend(last.bounds);
     if last.refused.is_some() || last.whole {
-        judged.steps_not_run.retain(|step| step != VACUITY);
+        judged.steps_not_run.clear();
     }
     if let Some(why) = last.refused {
         judged.refused_at = Some(format!("{VACUITY}: {why}"));
@@ -990,12 +992,13 @@ fn without_tools(app: &App) -> Judged {
 
 /// What a verdict with no explorer named says of an app with no rule whose moves send, or with a child record: the
 /// rules' step searches the sends beside its rules, a child with its parent among them, and here nothing searched them.
+/// With no rule, the rules' step stops before it runs only on a move that raises, and is then listed as not run whole.
 fn unsearched(mut judged: Judged) -> Judged {
     let sends = |app: &App| app.actions.iter().any(|one| !actions_it_sends_to(one).is_empty());
     let child = |app: &App| app.records.iter().any(|one| one.parent.is_some());
-    let unruled = |app: &App| app.rules.is_empty() && (sends(app) || child(app));
+    let unruled = |app: &App| app.rules.is_empty() && (sends(app) || child(app)) && a_move_that_raises(app).is_none();
     let unsearched = judged.admitted.as_ref().is_some_and(|admitted| unruled(&admitted.ir));
-    if unsearched && !judged.steps_not_run.iter().any(|step| step == RULE_VERDICTS) {
+    if unsearched {
         judged.steps_not_run.insert(0, SENDS_NOT_SEARCHED.to_string());
     }
     judged
