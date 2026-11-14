@@ -171,7 +171,8 @@ impl GrantsHeldAsTold {
                 ))
             };
             // What the grant is now, and whether this give or take was held to what was told of it before: a refusal
-            // or an answer that says nothing of the grant, and a grant the app can't give, are held to nothing told.
+            // or an answer that says nothing of the grant, a grant the app can't give, and a grant whose state before is
+            // unknown are held to nothing told.
             let (now, held_to_told) = match (gives, declared, &told, was) {
                 (_, _, Told::Other(reply), _) => {
                     return Err(wrong(format!(
@@ -216,7 +217,8 @@ impl GrantsHeldAsTold {
                 (_, true, _, _) => return Err(wrong(format!("it had been told that grant was {was:?}"))),
             };
             kept.held.insert(at, now);
-            if held_to_told {
+            // A grant whose state before was not known holds the answer to nothing told.
+            if held_to_told && was != Held::Unknown {
                 kept.judged = kept.judged.saturating_add(1);
             }
         }

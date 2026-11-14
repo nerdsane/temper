@@ -100,10 +100,11 @@ pub struct Seen<'a> {
     /// and is not heard to be over (`Event::RestoreBegan`), as a restore installs its rows at a step no event names;
     /// and every log of a node a fault changed the disk of where it lay (`World::disk_damaged`), which no event names.
     ///
-    /// The other disk work on an actor's database changes none of its rows: a checkpoint, a compaction and a capture's
-    /// parts move what the database holds between its files, or read it, and a read torn there fails (the disk's torn
-    /// read answers an I/O error, which ends that work); a crash in any of them takes the node down, and its logs come
-    /// back only through a restore, which `Event::RestoreBegan` names.
+    /// The other disk work on an actor's database changes none of its rows: a checkpoint and a compaction move what the
+    /// database holds between its files, and a capture's parts read it for an upload. A read torn there either fails (a
+    /// page read answers an I/O error, which ends that work) or comes back empty (a whole read of the write-ahead log's
+    /// file, which feeds only what the capture uploads, never the rows); a crash in any of them takes the node down, and
+    /// its logs come back only through a restore, which `Event::RestoreBegan` names.
     pub changed: &'a BTreeSet<(u64, String)>,
     /// How many of the asks the one client finished (`Sees::heard`), of the tries at the nodes' fronts (`Sees::tried`)
     /// and of the ends the shells took (`Sees::taken`) the last look had: those past them are new.
