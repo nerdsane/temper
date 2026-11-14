@@ -1,7 +1,7 @@
 check: a_storm_holds_every_invariant
 invariant: a_caller_acts_in_its_issuers_tenant
 by: plantwriter-2
-why: S-AUTH-02, the entry's defect (L2-L12): the door takes the request's tenant from its X-Tenant-Id header instead of the verified issuer's binding, so a token from tenant A's issuer with tenant B's header acts in B.
+why: S-AUTH-02, the entry's defect (L2-L12): the door takes the request's tenant from its X-Tenant-Id header instead of the verified issuer's binding, so a request whose X-Tenant-Id names another tenant than its issuer's is let in instead of refused.
 
 diff --git a/crates/temper-kernel/src/caller.rs b/crates/temper-kernel/src/caller.rs
 index 321a43718..c67f45450 100644
