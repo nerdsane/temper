@@ -74,15 +74,18 @@
 //! - A refusal a client heard is judged under the states its record stood in from the last look before its ask: a
 //!   tail a node lost after that look, unacknowledged, can leave the state it was decided on out of them.
 //! - Nothing yet asks a floor of how much a run judged.
-//! - A commit that a node's log held only between two looks, gone at the next, is never read: the looks come after
-//!   every transition, so only a transition that both wrote it and dropped the log could do that.
+//! - A commit that a node's log held only between two reads of that log, gone at the next, is never read: while the run
+//!   goes on a look reads, after each transition, each log a commit or a restore of it changed or may have (decision
+//!   208: `Seen::shown`, `unread::Changed`), so only a change with neither, or a transition that both wrote a commit and
+//!   dropped the log, could do that. At the run's end it reads every log.
 //! - A version a deploy serves is judged only once its table is here. No storm deploys a second version yet, since
 //!   production refuses one over a deployed bundle until evolution lands.
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::apps::{self, Loaded};
-use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId};
+use super::invariant::{Broken, Heard, Invariant, Observed, Seen, Sees, Snapshot, SpecId};
+use super::unread::Changed;
 
 use temper_ir::kinds::App;
 use temper_ir::kinds::policy::{Grantable, RoleRef, Who};
@@ -1245,6 +1248,9 @@ impl From<String> for Unjudged {
 #[derive(Default)]
 pub struct PolicyHolds {
     kept: RefCell<Kept>,
+    /// Which logs a look reads (decision 208): while the run goes on, each a commit or a restore of the transition
+    /// changed, and at the run's end each every node has a place for.
+    changed: Changed,
 }
 
 impl Invariant for PolicyHolds {
@@ -1254,11 +1260,14 @@ impl Invariant for PolicyHolds {
     fn covers(&self) -> &'static [SpecId] {
         covers()
     }
-    fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
-        self.look(seen).map_err(|what| self.broken(what))
+    fn saw(&self, new: &Seen<'_>, now: &Observed<'_>) -> Result<(), Broken> {
+        self.look(Some(new), now).map_err(|what| self.broken(what))
+    }
+    fn check(&self, _seen: &Observed<'_>) -> Result<(), Broken> {
+        Ok(())
     }
     fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
-        self.look(seen).map_err(|what| self.broken(what))?;
+        self.look(None, seen).map_err(|what| self.broken(what))?;
         let kept = self
             .kept
             .try_borrow_mut()
@@ -1306,9 +1315,11 @@ impl PolicyHolds {
         }
     }
 
-    /// One look: each log each node holds, and each one no look could read before, read now and judged where it reads;
-    /// then each ask the client finished since the last look.
-    fn look(&self, seen: &dyn Sees) -> Result<(), String> {
+    /// One look: each log a commit or a restore of this transition changed (`new`, decision 208), or at the run's end each
+    /// log each node holds, and each one no look could read before, and each of an actor waiting for its owner to serve
+    /// it, on the node that owns it, read now and judged where it reads; then each ask the client finished since the
+    /// last look.
+    fn look(&self, new: Option<&Seen<'_>>, seen: &dyn Sees) -> Result<(), String> {
         let mut kept = self
             .kept
             .try_borrow_mut()
@@ -1342,12 +1353,13 @@ impl PolicyHolds {
                 .or_insert_with(|| lengths.get(&ask.actor).copied().unwrap_or(0));
         }
         let mut to_read: BTreeSet<(u64, String)> = unread.keys().cloned().collect();
-        // Each actor each node owns now, by what its status reports.
+        to_read.extend(self.changed.to_read(new, seen)?);
+        // Each actor each node owns now, by what its status reports; one waiting for its owner to serve it is read there.
         let mut owns: BTreeSet<(u64, String)> = BTreeSet::new();
         for node in seen.nodes() {
-            to_read.extend(seen.held(node).into_iter().map(|actor| (node, actor)));
             owns.extend(seen.holding(node).into_iter().map(|actor| (node, actor)));
         }
+        to_read.extend(owns.iter().filter(|(_, actor)| waiting.contains_key(actor)).cloned());
         // Each actor whose log the node that owns it served this look.
         let mut read_now: BTreeSet<String> = BTreeSet::new();
         for (node, actor) in to_read {
@@ -1366,6 +1378,9 @@ impl PolicyHolds {
             let log = match seen.served_log(node, &actor) {
                 Ok(Some(log)) => log,
                 Ok(None) => {
+                    if new.is_some() {
+                        self.changed.read(seen, (node, &actor), false)?;
+                    }
                     if let Some(why) = unread.remove(&(node, actor.clone())) {
                         let gone = format!("its log on node {node} went from there before a look read it ({why})");
                         waiting.entry(actor).or_insert(gone);
@@ -1378,6 +1393,7 @@ impl PolicyHolds {
                 }
             };
             unread.remove(&(node, actor.clone()));
+            self.changed.read(seen, (node, &actor), true)?;
             if owns.contains(&(node, actor.clone())) {
                 read_now.insert(actor.clone());
             }

@@ -210,7 +210,7 @@ type HeldLog = (u64, String, Rc<Vec<CommitRecord>>);
 fn served(new: Option<&Seen<'_>>, seen: &dyn Sees, unread: &Unread) -> Result<Vec<HeldLog>, String> {
     let mut logs = vec![];
     let read = match new {
-        Some(new) => unread.look_at(seen, |_| None, new.shown())?,
+        Some(new) => unread.look_at(new, seen, |_| None)?,
         None => unread.look(seen, |_| None)?,
     };
     for (node, actor, rows) in read {

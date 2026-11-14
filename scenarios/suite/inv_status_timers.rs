@@ -224,7 +224,7 @@ impl StatusTimersFollowTheirStatus {
 /// and each kept; at the run's end, each every node serves, and each kept.
 fn read(new: Option<&Seen<'_>>, seen: &dyn Sees, unread: &Unread) -> Result<Vec<Read>, String> {
     match new {
-        Some(new) => unread.look_at(seen, |_| None, new.shown()),
+        Some(new) => unread.look_at(new, seen, |_| None),
         None => unread.look(seen, |_| None),
     }
 }

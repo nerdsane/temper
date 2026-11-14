@@ -151,7 +151,7 @@ impl LogWalk {
         let no_look = |node| seen.disk_damaged(node).then(|| damaged(node));
         let read = match new {
             None => self.unread.look(seen, no_look)?,
-            Some(new) => self.unread.look_at(seen, no_look, new.shown())?,
+            Some(new) => self.unread.look_at(new, seen, no_look)?,
         };
         for (node, actor, rows) in read {
             let (start, mut so_far) = match logs.remove(&(node, actor.clone())) {

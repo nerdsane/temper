@@ -274,7 +274,7 @@ impl CheckedAtItsPosition {
     fn look(&self, new: Option<&Seen<'_>>, seen: &dyn Sees) -> Result<(), Broken> {
         let no_look = |node| seen.disk_damaged(node).then(|| damaged(node));
         let read = match new {
-            Some(new) => self.unread.look_at(seen, no_look, new.shown()),
+            Some(new) => self.unread.look_at(new, seen, no_look),
             None => self.unread.look(seen, no_look),
         }
         .map_err(|what| self.broken(what))?;

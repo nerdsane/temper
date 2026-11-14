@@ -71,7 +71,7 @@ impl NoGap {
         let no_look = |node| seen.disk_damaged(node).then(|| damaged(node));
         let read = match new {
             None => self.unread.look(seen, no_look),
-            Some(new) => self.unread.look_at(seen, no_look, new.shown()),
+            Some(new) => self.unread.look_at(new, seen, no_look),
         }
         .map_err(|what| self.broken(what))?;
         self.judge(seen, &read)
