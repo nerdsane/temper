@@ -7,7 +7,7 @@ index 3a79e2c8a..fe628ddb2 100644
 --- a/scenarios/suite/storm.rs
 +++ b/scenarios/suite/storm.rs
 @@ -889,7 +889,7 @@ impl Run {
-         let mut run = Self::starting(seed, more, |seed, options, judge| {
+         let mut run = Self::starting(seed, &EVERY_INVARIANT, more, |seed, options, judge| {
              Sim::<PlatformMachine>::start_with_faults_held(seed, options, judge)
          })?;
 -        let begun = run.set_up_before_the_faults().map(|()| run.sim.begin_faults());

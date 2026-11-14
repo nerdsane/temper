@@ -29,6 +29,7 @@ use temper_step::{Planned, TransitionTable};
 const SPACE: &str = include_str!("space.qnt");
 const PEG: &str = include_str!("peg.qnt");
 const SHELF: &str = include_str!("shelf.qnt");
+const HALL: &str = include_str!("hall.qnt");
 /// The timer the machine sets to run its pending work, an intent among it.
 const WAKE: &str = "kernel-wake";
 
@@ -729,6 +730,24 @@ fn shelves(broken: &mut Vec<String>) -> Result<(), Stopped> {
     Ok(())
 }
 
+/// A room's guard counts the seats of its whole hall, every room's (S-IR-04: the group's records): with three seats in
+/// a hall, no room adds a fourth, though the room asked has one.
+fn halls(broken: &mut Vec<String>) -> Result<(), Stopped> {
+    let app = loaded(HALL).map_err(|why| Stopped(format!("the one loader refused the hall: {why}")))?;
+    let mut hall = Group::of(&app);
+    let part = |of: &str| vec![("part".to_string(), Value::Text(of.to_string().into()))];
+    applied("the hall's build", &hall.ask("Hall", "build", "h1", Vec::new())?, "build", broken);
+    for room in ["a", "b"] {
+        applied("the hall's add_room", &hall.ask("Hall", "add_room", "h1", part(room))?, "add_room", broken);
+    }
+    for (room, seat) in [("h1.a", "a"), ("h1.a", "b"), ("h1.b", "a")] {
+        applied("a room's add_seat", &hall.ask("Room", "add_seat", room, part(seat))?, "add_seat", broken);
+    }
+    let fourth = hall.ask("Room", "add_seat", "h1.b", part("b"))?;
+    refused_by("a fourth seat in the hall", &fourth, "A hall seats three at most.", broken);
+    Ok(())
+}
+
 fn check(broken: &mut Vec<String>) -> Result<(), Stopped> {
     let app = match loaded(SPACE) {
         Ok(app) => app,
@@ -745,7 +764,8 @@ fn check(broken: &mut Vec<String>) -> Result<(), Stopped> {
     served(&app, broken)?;
     served_with_a_sibling_intent(broken)?;
     pegs(broken)?;
-    shelves(broken)
+    shelves(broken)?;
+    halls(broken)
 }
 
 fn main() -> ExitCode {

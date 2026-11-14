@@ -9,7 +9,7 @@
 # covers = ["C-07", "C-09"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["scenarios", "crates/temper-scenarios", "promises/ids.txt", "checks/dst-guards", "guard-canaries/fault-free", "version:python3"]
+# reads = ["scenarios", "crates/temper-scenarios", "crate:temper-scenarios", "promises/ids.txt", "checks/dst-guards", "guard-canaries/fault-free", "guard-canaries/runtime", "version:python3"]
 set -uo pipefail
 python3 -I checks/dst-guards/guards.py fault-free . || exit $?
 # The guard's own canaries (decision 207's rules, after the 209 stream found its suite rules loosened unseen): each patch
@@ -39,4 +39,7 @@ for patch in guard-canaries/fault-free/*.patch; do
   fi
   git worktree remove -f "$tree"; rm -f "$tree.out"
 done
-exit $missed
+[ "$missed" = 0 ] || exit 1
+# What the guard's walk can't see, the run refuses (decision 207): the runtime hold's canaries, each on storm seed 0
+# with its own message, and the clean seed 0 passing (checks/dst-guards/runtime-canary.sh).
+bash checks/dst-guards/runtime-canary.sh

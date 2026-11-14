@@ -454,11 +454,13 @@ fn write_template(
         out.push_str("    val v: View = {\n      id: id,\n      self: ");
         out.push_str(row);
         out.push_str(",\n");
+        // A root's children are every record of their type in its group, as the step's table in its move is; a middle
+        // record's own children are fewer than that table, so it reads its group's records of each type (S-IR-04).
         for child in children {
             out.extend([
                 "      ",
                 child.name,
-                if has_children {
+                if has_children && parents == 0 {
                     "_rows: children_of("
                 } else {
                     "_rows: in_group("

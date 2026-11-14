@@ -29,7 +29,7 @@ const CEILINGS: Ceilings = Ceilings {
     destination_deadline: Milliseconds(30_000),
 };
 /// The samples walked, each with its own file, and how many seeds and steps each takes.
-const SAMPLES: [(&str, &[&str]); 11] = [
+const SAMPLES: [(&str, &[&str]); 12] = [
     ("checks/quint-skin/apps/parcels.qnt", &[]),
     ("checks/quint-skin/apps/shelves.qnt", &[]),
     ("checks/quint-skin/apps/pagers.qnt", &[]),
@@ -43,6 +43,8 @@ const SAMPLES: [(&str, &[&str]); 11] = [
     ("checks/group-reads/peg.qnt", &[]),
     // A child whose move reads its own type's records in its group.
     ("checks/group-reads/shelf.qnt", &[]),
+    // A group three types deep, whose middle record's guard reads the seats of its whole group.
+    ("checks/group-reads/hall.qnt", &[]),
     // A timer on a status, whose arming and cancel the step works out and the generator's wrapper writes too.
     ("checks/status-timers/waits.qnt", &[]),
     (
@@ -58,8 +60,9 @@ const STEPS: usize = 40;
 /// So few moves compared would say nothing of the step.
 const MOVES_AT_LEAST: u64 = 100;
 /// Later moves of a child, which Quint takes only on the ids of the children its parent made: a book's two, which read
-/// the other books of its shelf, and a label's scan, names no other sample's move has.
-const CHILD_MOVES: [&str; 3] = ["lend", "bring_back", "scan"];
+/// the other books of its shelf, a label's scan, and a room's add_seat, a middle record's, which reads its whole hall:
+/// names no other sample's move has.
+const CHILD_MOVES: [&str; 4] = ["lend", "bring_back", "scan", "add_seat"];
 /// The times the kernel keeps on a record, which are not Quint's: its stubs read as this.
 const STAMPS: [&str; 2] = ["created", "updated"];
 

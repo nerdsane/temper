@@ -12,6 +12,13 @@
 //! (`client::Tries`). The front sends each ask a shell makes, once, as it makes it, and every shell and caller goes on
 //! after each transition of the run, those that can in an order the seed draws (`Front::drive`). Nothing waits for
 //! another request's end: two callers' moves of one record can be at their actor at once, from two nodes.
+//!
+//! While the run's faults are held (decision 207), the fronts send no try of a caller not marked as the install path's
+//! (`temper_sim::HeldPass`, which only the storm's `install` makes, handed with its request): `Front::drive` fails the
+//! run, naming the request, and each ask of a marked caller enters its node under the mark (`Sim::with_held_pass`), as
+//! `Sim::call` and `Sim::send` take no other while the faults are held. Its canaries, run by
+//! checks/60-no-phase-without-faults on storm seed 0, are in guard-canaries/runtime/: a move sent through `a_caller`,
+//! which the guard's walk allows, and an ask straight through `Sim::call`, past the fronts.
 use core::future::Future;
 use core::pin::Pin;
 use core::task::{Context, Poll, Waker};
@@ -36,7 +43,7 @@ use temper_kernel::outside::Journaled;
 use temper_kernel::platform::PlatformMachine;
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce};
 use temper_kernel::status::{ActorReport, AppServed, KernelCommit, NodeReport};
-use temper_sim::{ASK_HEAR_ITS_END_MS, ASK_WITHIN_MS, Begun, Event, Failure, NodeVault, Schedule, Sim};
+use temper_sim::{ASK_HEAR_ITS_END_MS, ASK_WITHIN_MS, Begun, Event, Failure, HeldPass, NodeVault, Schedule, Sim};
 
 use super::apps;
 use super::invariant::{FrontTry, Heard};
@@ -64,6 +71,8 @@ pub struct Front {
     next_caller: u64,
     /// How many tries the callers have begun, each an HTTP request at a node's front.
     tries_begun: u64,
+    /// The run's seed, which a failure of the fronts names.
+    seed: u64,
 }
 
 /// The cluster's root key the seed draws, which every node of its run is configured with, as each of serve's reads its
@@ -91,6 +100,7 @@ impl Front {
             order: Schedule::stream(seed, "suite front poll order"),
             next_caller: 0,
             tries_begun: 0,
+            seed,
         }
     }
 
@@ -104,7 +114,7 @@ impl Front {
         to: To,
         moves: Option<&str>,
         request: Box<dyn Fn(u64) -> ApiRequest>,
-        now_ms: u64,
+        (now_ms, pass): (u64, Option<HeldPass>),
     ) -> u64 {
         self.begin(Calling {
             id: 0,
@@ -115,6 +125,7 @@ impl Front {
             shell: None,
             reads_a_status_at: None,
             tried: None,
+            install: pass,
         })
     }
 
@@ -130,6 +141,7 @@ impl Front {
             shell: None,
             reads_a_status_at: None,
             tried: None,
+            install: None,
         })
     }
 
@@ -151,7 +163,25 @@ impl Front {
     /// node promises an ask passes; and each caller that can go on goes on, in an order the seed draws, as far as it can
     /// without the run moving. If any caller is over, this says which, with its last try's answer, and the run has not
     /// moved. Otherwise, with any in flight, the run takes one transition under its faults (`stepped`).
+    /// While the run's faults are held, only the install path's requests go out (decision 207): a caller begun without
+    /// its mark, whatever way the code began it, fails the run here, before any try of it is sent.
     pub fn drive(&mut self, (sim, judge): (&mut Sim<PlatformMachine>, &mut Judge)) -> Result<Driven, Failure> {
+        if sim.faults_held()
+            && let Some(calling) = self.callers.iter().find(|calling| calling.install.is_none())
+        {
+            let world = sim.world();
+            let request = (calling.request)(world.elapsed_ms());
+            return Err(Failure {
+                seed: self.seed,
+                transition: world.transition(),
+                message: format!(
+                    "a storm request was sent before the faults began: {} {}, not a request of the install path \
+                     (decision 207)",
+                    request.method, request.path
+                ),
+                trace: sim.trace_hash(),
+            });
+        }
         let over = self.go_on((sim, judge))?;
         if !over.is_empty() || self.callers.is_empty() {
             return Ok(Driven { over, stepped: false });
@@ -291,7 +321,16 @@ impl Front {
                 actor: &ask.actor,
                 body: &ask.body,
             };
-            let call = client::send_now(sim, judge, ask.node, sent)?;
+            // An ask of the install path's caller enters its node under that caller's mark (decision 207).
+            let pass = self
+                .callers
+                .iter()
+                .find(|calling| calling.id == ask.caller)
+                .and_then(|calling| calling.install.as_ref());
+            let call = match pass {
+                Some(pass) => sim.with_held_pass(pass, |sim| client::send_now(sim, judge, ask.node, sent))?,
+                None => client::send_now(sim, judge, ask.node, sent)?,
+            };
             judge.sent_as(call);
         }
     }
@@ -498,6 +537,10 @@ struct Calling {
     shell: Option<Pin<Box<dyn Future<Output = ApiAnswer>>>>,
     /// The node its try's shell reads a status at, while it goes on.
     reads_a_status_at: Option<u64>,
+    /// The install path's mark, if it is that path's request (`temper_sim::HeldPass`), handed with the request: while
+    /// the run's faults are held, a caller without it fails the run before any try of it is sent (`Front::drive`), and
+    /// each ask of one with it enters its node under it (`Sim::with_held_pass`).
+    install: Option<HeldPass>,
     /// Where its try going on is in the judge's record of the tries (`Judge::tried`).
     tried: Option<usize>,
 }
