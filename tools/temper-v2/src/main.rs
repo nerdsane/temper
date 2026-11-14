@@ -50,9 +50,9 @@ usage: temper-v2 <command>
 SPEC.md is read from the path in TEMPER_V2_SPEC, unless one is given here.
 
 A change that could loosen what judges (see push.rs) reaches main only with --approved \"Per decision
-<N>[ (<item>)]; reviewed run/reviews/<name>.md\", read from the records, which are not in this repo:
-TEMPER_V2_DECISIONS names their DECISIONS.md, which must hold decision N as Sesh's, and the review must be a
-file under run/reviews beside it. With no records to read, push takes no approval. Adding a check, a
+<N>[ (<item>)]; reviewed run/reviews/<name>.md\", read from the records' own DECISIONS.md, the one
+TEMPER_V2_DECISIONS names, never from the copy at this repo's root. It must hold decision N as Sesh's, and the
+review must be a file under run/reviews beside it. With no records to read, push takes no approval. Adding a check, a
 scenario, a plant or a model needs none.
 ";
 
