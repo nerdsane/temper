@@ -137,12 +137,31 @@ HELD_BODIES = {"start_with_faults_held", "begin_faults"}
 # The storm's setup, which the begin of its faults must follow at once.
 HELD_SETUP = "set_up_before_the_faults"
 # What the storm runs before its faults begin (decision 207): its start, which takes the first pass over the install path
-# (`starting`, `found`), its setup, and what `storm` calls before `begin_faults`; and the storm.rs functions that run its
-# workload, a step of its mix or a written schedule's setup under faults. No function the first reach, by naming it in
-# storm.rs, to a fixed point, may be one of the second, so no draw of the storm's own runs with its faults held.
+# (`starting`, `found`), its setup, and what `storm` names before `begin_faults`; and, by what each of them names in
+# storm.rs, to a fixed point, every storm.rs function and item-level const or static item they reach. Only these may be
+# reached: the start and the install path, the scheduler's own steps and the drain, and the helpers they name (a name
+# stands for every storm.rs function of that name, so a few more are listed: `at_the_end`, `move_of`, `start`,
+# `status_after`). No step of the storm's mix, no sender of its requests and no written schedule's setup is among them.
 HELD_BEFORE = {"start_for_the_storm", HELD_SETUP}
-MIX_STEPS = {"a_step", "a_request", "a_grant", "a_read", "set_up_until", "set_up_a_counter", "set_up_the_waits",
-             "set_up_its_own"}
+BEFORE_ALLOWED = {
+    # The start, its first pass over the install path, and the setup.
+    "start_for_the_storm", "starting", "start", "found", HELD_SETUP, "pending_install", "install_next", "install",
+    "made_by", "what_it_is", "app_at", "place_of", "front_of", "person_of", "a_key", "a_kernel_commit", "a_value",
+    "signed", "kind", "of",
+    # A request at a node's front, by its tries under its key, and what its answers say.
+    "at_a_door", "at_a_door_as", "at_a_door_refused_only_as", "at_the_front_by", "a_caller", "the_callers", "heard",
+    "ended", "position_told", "a_moment", "actors", "move_of", "status_after",
+    # The scheduler's own steps, what is in flight to its end, and the judges' looks.
+    "steps", "drive", "until_over", "unawaited", "drain", "snapshot", "report", "at_the_end", "failed",
+}
+# The other suite modules' functions the reach may call by their path: the fixtures and the front's reading of answers,
+# the judges' list and its looks, and the callers' draws. A call by path into any other is refused.
+BEFORE_PATHS = {
+    "apps::a_new_store", "apps::admit", "apps::counter", "apps::keyed", "apps::pager", "apps::relay", "apps::teller",
+    "apps::waits", "audit::after_the_quiet_phase", "callers_across::Draws::of", "front::cluster_root", "front::done",
+    "front::moved_by", "front::number", "front::request", "front::said", "front::unavailable", "front::under_way",
+    "invariant::DecodedLogs::default", "invariant::every", "invariant::said_of",
+}
 WAIT_CALLS = {"drive": "drive", "pass": "pass", "pass_where": "pass-where", "pass_at_the_stores_pace": "pass-at-pace"}
 # In the suite the kit's drive is a wait too (the old folders' calls of it are not counted, as on main).
 SUITE_WAIT_CALLS = {**WAIT_CALLS, "drive_holding": "drive-holding"}
@@ -853,6 +872,79 @@ ENTRY_TAIL = (
 )
 
 
+def before_the_faults(tree, storm, toks, functions):
+    """What the storm runs before its faults begin, walked from its start, its setup, and what `storm` names before
+    `begin_faults`: storm.rs functions and item-level const and static items, by what each names, to a fixed point. Each
+    function reached must be in BEFORE_ALLOWED; no call in the reach may leave by path into another suite module but by
+    BEFORE_PATHS, nor name a function another suite file defines and storm.rs does not (a `use` of it, or a trait method
+    on the run written elsewhere)."""
+    broken = []
+    defined = {name for name, _, _, _, _ in functions}
+    spans = {}
+    for name, _, _, first, last in functions:
+        spans.setdefault(name, []).append((first, last))
+    for i in range(len(toks) - 2):
+        if (toks[i][1] in ("const", "static") and toks[i + 1][0] == "id" and toks[i + 2][1] == ":"
+                and enclosing(functions, i) == "-"):
+            j = i
+            while j < len(toks) - 1 and toks[j][1] != ";":
+                j += 1
+            spans.setdefault(toks[i + 1][1], []).append((i, j))
+    begin = next((i for i in range(len(toks)) if toks[i][1] == "begin_faults" and enclosing(functions, i) == "storm"),
+                 len(toks))
+    reached = {name: name for name in HELD_BEFORE}
+    for i in range(begin):
+        if toks[i][0] == "id" and toks[i][1] in spans and enclosing(functions, i) == "storm":
+            reached.setdefault(toks[i][1], "storm")
+    grew = True
+    while grew:
+        grew = False
+        for name, by in list(reached.items()):
+            for first, last in spans.get(name, ()):
+                for i in range(first, last + 1):
+                    if toks[i][0] == "id" and toks[i][1] in spans and toks[i][1] not in reached:
+                        reached[toks[i][1]] = by
+                        grew = True
+    for name in sorted(n for n in reached if n in defined and n not in BEFORE_ALLOWED):
+        broken.append(f"decision 207: {storm} reaches {name} before the storm's faults begin, by way of {reached[name]}: "
+                      "only the install path, the scheduler's steps and the drain may run then (BEFORE_ALLOWED)")
+    # The suite's modules, as its entry declares them, and the functions the other suite files define.
+    entry = tokens_of(tree.read(f"{SUITE}/mod.rs"))
+    modules = {entry[i + 1][1] for i in range(len(entry) - 1) if entry[i][1] == "mod" and entry[i + 1][0] == "id"}
+    elsewhere = set()
+    for path in tree.files(SUITE, ".rs"):
+        if path != storm:
+            elsewhere.update(name for name, _, _, _, _ in functions_of(tokens_of(tree.read(path))))
+    elsewhere -= defined
+    left = set()
+    for name, by in sorted(reached.items()):
+        for first, last in spans.get(name, ()):
+            for i in range(first, last + 1):
+                k, t, _ = toks[i]
+                if k != "id" or toks[i - 1][1] == "::":
+                    continue
+                # A call by path: `front::said(`, `super::audit::after_the_quiet_phase(`, `crate::suite::x::y(`.
+                j, path = i, [t]
+                while j + 2 <= last and toks[j + 1][1] == "::" and toks[j + 2][0] == "id":
+                    j += 2
+                    path.append(toks[j][1])
+                while path and path[0] in ("super", "crate", "suite", "self"):
+                    path = path[1:]
+                if len(path) > 1 and path[0] in modules and toks[j + 1][1] in ("(", "!", ")", ",", ";"):
+                    if "::".join(path) not in BEFORE_PATHS:
+                        left.add((name, "::".join(path), by))
+                    continue
+                # A bare or method call of a function only another suite file defines.
+                if t in elsewhere and toks[i + 1][1] == "(" and toks[i - 1][1] != "." and len(path) == 1:
+                    left.add((name, t, by))
+                if t in elsewhere and toks[i + 1][1] == "(" and toks[i - 1][1] == "." and toks[i - 2][1] == "self":
+                    left.add((name, f"self.{t}", by))
+    for name, called, by in sorted(left):
+        broken.append(f"decision 207: before the storm's faults begin, {storm} {name} calls {called}, another suite "
+                      f"module's, by way of {by}: only BEFORE_PATHS may be called from there")
+    return broken
+
+
 def suite_rules(tree, counts):
     """What the suite may not do, so that a suite wait outside quiet.rs is one under the storm's faults, with nothing
     taken on trust (the lead's three rules, 11 November): only quiet.rs leaves a run's faults off; a suite file names
@@ -896,30 +988,7 @@ def suite_rules(tree, counts):
         after = calls[calls.index(HELD_SETUP) + 1:] if HELD_SETUP in calls else []
         if not after or after[0] != "begin_faults":
             broken.append(f"decision 207: in {storm} storm, the call after {HELD_SETUP} must be begin_faults; it is {after[0] if after else 'none'}")
-        # And no step of the storm's mix runs before them: what each storm.rs function names of storm.rs's functions,
-        # as a call or as a value, a name standing for every function of that name; reached from the storm's start, its
-        # setup, and what `storm` names before `begin_faults`.
-        defined = {name for name, _, _, _, _ in functions}
-        names = {}
-        for name, _, _, first, last in functions:
-            names.setdefault(name, set()).update(
-                toks[i][1] for i in range(first, last + 1) if toks[i][0] == "id" and toks[i][1] in defined)
-        begin = next((i for i in range(len(toks)) if toks[i][1] == "begin_faults" and enclosing(functions, i) == "storm"),
-                     len(toks))
-        reached = {name: name for name in HELD_BEFORE}
-        for i in range(begin):
-            if toks[i][0] == "id" and toks[i][1] in defined and enclosing(functions, i) == "storm":
-                reached.setdefault(toks[i][1], "storm")
-        grew = True
-        while grew:
-            grew = False
-            for name, by in list(reached.items()):
-                for called in names.get(name, ()):
-                    if called not in reached:
-                        reached[called] = by
-                        grew = True
-        for name in sorted(MIX_STEPS & set(reached)):
-            broken.append(f"decision 207: {storm} runs {name} before the storm's faults begin, by way of {reached[name]}")
+        broken.extend(before_the_faults(tree, storm, toks, functions))
     # The file walk skips folders named tests, examples, benches and target, so the suite may have none: a module there
     # would be read by no rule here.
     if isinstance(tree, Disk):
