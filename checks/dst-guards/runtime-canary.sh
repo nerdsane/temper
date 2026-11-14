@@ -12,8 +12,14 @@
 # held by the guard's order rule alone.
 set -uo pipefail
 common=$(git rev-parse --path-format=absolute --git-common-dir) || exit 2
-# A fixed worktree and target for each, so a run after this one builds only what changed.
+# One target for the clean tree and every canary's, kept between runs, and a fixed worktree for each canary, kept too:
+# the crates from outside build once there, and each tree's own crates keep their own build output beside the others',
+# since cargo names a crate's output by its source's path, so a run builds only what changed since the last (the DST
+# lead, 14 November: four cold builds, one target each, took over ten minutes on a loaded workspace). Each tree builds
+# the same command, so each finds the same features. A canary's worktree is set back to HEAD before its patch goes in.
 base="${CARGO_TARGET_DIR:-$PWD/target}"
+shared="$base/runtime"
+head=$(git rev-parse HEAD) || exit 2
 seed0() { # seed0 <tree> <target>: storm seed 0's exit, and its failure line in `said`
   (cd "$1" && CARGO_TARGET_DIR="$2" cargo build -q --locked --bin temper-scenarios) || return 2
   local d rc; d=$(mktemp -d)
@@ -23,7 +29,7 @@ seed0() { # seed0 <tree> <target>: storm seed 0's exit, and its failure line in 
   rm -rf "$d"
   return $rc
 }
-seed0 "$PWD" "$base/runtime-clean"; clean=$?
+seed0 "$PWD" "$shared"; clean=$?
 if [ "$clean" != 0 ]; then
   echo "runtime canaries: the clean tree's storm seed 0 exits $clean, so no canary can be told from it: ${said:-}" >&2
   exit 2
@@ -35,11 +41,12 @@ for patch in guard-canaries/runtime/*.patch; do
   want=$(sed -n 's/^# expect: //p' "$patch")
   [ -n "$want" ] || { echo "runtime canary $name: names no message by an \`# expect:\` line" >&2; exit 2; }
   tree="$common/temper-v2/runtime-canary-$name"
-  git worktree remove -f "$tree" 2>/dev/null; rm -rf "$tree"; git worktree prune
-  git worktree add -q --detach "$tree" HEAD || exit 2
-  git -C "$tree" apply "$PWD/$patch" || { echo "runtime canary $name: does not apply to HEAD" >&2; git worktree remove -f "$tree"; exit 2; }
-  seed0 "$tree" "$base/runtime-$name"; planted=$?
-  git worktree remove -f "$tree"
+  if ! { [ -e "$tree/.git" ] && git -C "$tree" checkout -q -f --detach "$head" && git -C "$tree" clean -q -fd; }; then
+    git worktree remove -f "$tree" 2>/dev/null; rm -rf "$tree"; git worktree prune
+    git worktree add -q --detach "$tree" "$head" || exit 2
+  fi
+  git -C "$tree" apply "$PWD/$patch" || { echo "runtime canary $name: does not apply to HEAD" >&2; exit 2; }
+  seed0 "$tree" "$shared"; planted=$?
   if [ "$planted" = 1 ] && [[ "$said" == *"$want"* ]]; then
     echo "runtime canary $name: caught at run time: ${said#a_storm_holds_every_invariant seed 0: }"
   else
