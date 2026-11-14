@@ -509,7 +509,7 @@ pub struct Observed<'a> {
 /// which changes nothing of the run, so a read made once and answered again changes no later read.
 #[derive(Default)]
 struct Look<'a> {
-    /// The nodes up, as the world views them (`World::nodes`), which every ask of a node in a look reads.
+    /// The nodes up, as the world views them (`World::nodes`), made once a look for `Observed::views` and `view`.
     views: OnceCell<Vec<temper_sim::NodeView<'a>>>,
     nodes: OnceCell<Vec<u64>>,
     held: RefCell<BTreeMap<u64, Vec<String>>>,
