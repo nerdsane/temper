@@ -57,6 +57,9 @@ const WALKS_AT_ONCE: usize = 4;
 const STEPS: usize = 40;
 /// So few moves compared would say nothing of the step.
 const MOVES_AT_LEAST: u64 = 100;
+/// Later moves of a child, which Quint takes only on the ids of the children its parent made: a book's two, which read
+/// the other books of its shelf, and a label's scan.
+const CHILD_MOVES: [&str; 3] = ["lend", "give_back", "scan"];
 /// The times the kernel keeps on a record, which are not Quint's: its stubs read as this.
 const STAMPS: [&str; 2] = ["created", "updated"];
 
@@ -842,7 +845,8 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
     let others: Vec<(&str, &[&str])> = args.iter().skip(3).map(|other| (other.as_str(), [].as_slice())).collect();
-    let samples = if others.is_empty() { SAMPLES.to_vec() } else { others };
+    let walks_all = others.is_empty();
+    let samples = if walks_all { SAMPLES.to_vec() } else { others };
     let mut count = Count::default();
     for sample in samples {
         match walk_sample(Path::new(root), Path::new(built), sample, &mut count) {
@@ -861,6 +865,11 @@ fn main() -> ExitCode {
     }
     if count.compared < MOVES_AT_LEAST {
         println!("quint-walks-the-step: {} moves compared, too few to say anything", count.compared);
+        return ExitCode::FAILURE;
+    }
+    let never: Vec<&str> = CHILD_MOVES.into_iter().filter(|one| !count.actions.iter().any(|took| took.ends_with(one))).collect();
+    if walks_all && !never.is_empty() {
+        println!("quint-walks-the-step: no walk compared a child's {never:?}, so a child's later moves went unwalked");
         return ExitCode::FAILURE;
     }
     println!(
