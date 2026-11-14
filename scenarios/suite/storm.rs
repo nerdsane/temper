@@ -1,21 +1,23 @@
 //! The storm runner, after temperd's own DST storms (vendor/temperd/crates/dst/src/scenarios/swarm.rs). A seed draws
-//! its run: how many nodes, which apps are loaded, the mix of steps and how many there are. Each step is one draw: a
-//! caller's request through the one client (crates/temper-scenarios/src/client.rs) at a node's door, or a step of
-//! the seed's own schedule, which draws the faults of the simulator's fault model by its weights, or a request of the
-//! install path the storm has not yet heard go through: the platform making a tenant or binding its issuer, a person
-//! making an app, or proposing its bundle, each by a caller who sends it again under its key after a `503`, as an
-//! operator does, for as long as a node promises its caller of an ask; and the platform reading the status of an app
-//! whose deploy went through, at whichever node it reaches, until it says the app is adopted through it, each read
-//! held until the status changes. What a fault kept from going through at the
-//! start is drawn again later. The storm's own steps count from its first app installed through the front, after a
-//! setup that draws the storm's own mix of steps under the same faults for as many requests of the install path as the
-//! seed draws, as it draws the storm's length; a setup that installs nothing in that many fails the seed. A seed also
-//! draws how many of its callers' requests are in flight at once at most (`FLYING`): with one, a request step's request
-//! is answered before the next step, as a caller who waits for each answer asks; with more, a request step begins its
-//! request and the storm goes on, every request in flight at the nodes' fronts going on with each transition the run
-//! takes (front.rs), until as many are in flight as the seed drew, and what is still in flight at the storm's end goes
-//! on to its end before anything looks at what the storm left. Every invariant (`invariant::every`) is checked after
-//! every transition of the run, whatever took it.
+//! its run: how many nodes, which apps are loaded, the mix of steps and how many there are. The storm runs in temperd's
+//! order (decision 207). First its setup, with every one of the seed's faults held, the outside world's seeded failures
+//! among them, asks the whole install path through the nodes' fronts, as an operator does: the platform making a tenant
+//! or binding its issuer, a person making an app or proposing its bundle, and the platform reading the status of an app
+//! whose deploy went through until it says the app is adopted, each read held until the status changes. Each request is
+//! asked at most `SETUP_ASKS_EACH` times, and a setup that does not install all of it fails the seed as a setup that
+//! failed. Then the faults begin (`Sim::begin_faults`), and each of the storm's own steps is one draw under them: a
+//! caller's request through the one client (crates/temper-scenarios/src/client.rs) at a node's front, a grant given or
+//! taken, a read, or a step of the seed's own schedule, which draws the faults of the simulator's fault model by its
+//! weights. The setup has installed everything by then, so the storm's install and deploy kinds find nothing of the
+//! path left to send, and each takes a step of the seed's schedule instead. The install path asked under the seed's
+//! faults is the written schedules' setups' (`Run::start`, `Run::start_holding`): each draws the storm's mix of steps
+//! under those faults for as many requests of the install path as the seed draws (`Swarm::setup`), and fails "nothing
+//! installed" when that many install nothing it waits for. A seed also draws how many of its callers' requests are in
+//! flight at once at most (`FLYING`): with one, a request step's request is answered before the next step, as a caller
+//! who waits for each answer asks; with more, a request step begins its request and the storm goes on, every request in
+//! flight at the nodes' fronts going on with each transition the run takes (front.rs), until as many are in flight as
+//! the seed drew, and what is still in flight at the storm's end goes on to its end before anything looks at what the
+//! storm left. Every invariant (`invariant::every`) is checked after every transition of the run, whatever took it.
 use core::net::{IpAddr, Ipv4Addr};
 use std::collections::{BTreeMap, BTreeSet};
 

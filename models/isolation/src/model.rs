@@ -3,8 +3,8 @@
 //!
 //! This file is the thing under test. `World` is one flat set of maps, as a process's memory and a bucket are, one
 //! function builds every key from its scope, and one door decides. Nothing here keeps apps apart by construction, so
-//! a removed rule makes real keys collide. `truth.rs` says what should be so, app by app, and `props.rs` compares,
-//! and also reads this store directly.
+//! a removed rule makes the store's keys collide. `truth.rs` says what should be so, app by app, and `props.rs`
+//! compares, and also reads this store directly.
 
 use crate::props;
 use crate::truth::{AppState, Status, Truth};
