@@ -2257,22 +2257,32 @@ fn share_arg(rest: &[String]) -> Result<Option<(usize, usize)>> {
 
 /// The checks that share `at` of `of` takes, of the plants chosen. Each share takes whole checks, so a check's clean run
 /// happens on one machine only, once, and each plant is judged there against its own check's clean answer, as in a run
-/// of all of them on one machine. The checks go longest first, by their plants' seconds in the newest record of each
-/// here (`last_secs`; a plant with none counts as the longest recorded, and each plant as at least 1), the name first on
-/// a tie, each to the share with the fewest seconds so far, the lowest on a tie. Every share reads the same plants at
-/// the same commit, and the same records once the background checks give each machine the records of the machine that
-/// keeps them, so the shares together take each check once. Which share takes a check changes how its plants are
-/// judged in nothing: it is the split of one run's work, as the benches split a run's on one machine.
+/// of all of them on one machine. Each plant counts as its seconds in the newest record of it here (`last_secs`); one
+/// with none as the mean of its check's plants that have one, or with none of those as the median of every chosen plant
+/// that has one, and each as at least 1. The checks go longest first by their plants' sum, the name first on a tie, each
+/// to the share with the fewest seconds so far, the lowest on a tie. Every share reads the same plants at the same
+/// commit, and the same records once the background checks give each machine the records of the machine that keeps
+/// them, so the shares together take each check once. Which share takes a check changes how its plants are judged in
+/// nothing: it is the split of one run's work over machines, as the benches split a run's on one machine.
 fn share_of<'a>(chosen: &[&'a Plant], secs: &HashMap<String, u64>, at: usize, of: usize) -> BTreeSet<&'a str> {
-    let longest = secs.values().copied().max().unwrap_or(0);
+    let recorded = |plant: &Plant| secs.get(&format!("{}/{}", plant.id, plant.name)).copied();
+    let mut known: Vec<u64> = chosen.iter().filter_map(|plant| recorded(plant)).collect();
+    known.sort_unstable();
+    let median = known.get(known.len() / 2).copied().unwrap_or(1);
+    let mut of_check: BTreeMap<&str, (u64, u64)> = BTreeMap::new();
+    for plant in chosen {
+        if let Some(took) = recorded(plant) {
+            let (sum, count) = of_check.entry(plant.check.as_str()).or_default();
+            *sum = sum.saturating_add(took);
+            *count += 1;
+        }
+    }
     let mut by_check: BTreeMap<&str, u64> = BTreeMap::new();
     for plant in chosen {
-        let took = secs
-            .get(&format!("{}/{}", plant.id, plant.name))
-            .copied()
-            .unwrap_or(longest);
+        let mean = of_check.get(plant.check.as_str()).map(|(sum, count)| sum / count);
+        let took = recorded(plant).or(mean).unwrap_or(median).max(1);
         let sum = by_check.entry(plant.check.as_str()).or_default();
-        *sum = sum.saturating_add(took.max(1));
+        *sum = sum.saturating_add(took);
     }
     let mut checks: Vec<(&str, u64)> = by_check.into_iter().collect();
     checks.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
