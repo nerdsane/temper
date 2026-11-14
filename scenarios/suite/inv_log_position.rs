@@ -83,13 +83,13 @@
 //!   the actor at each look between them are compared.
 //!
 //! While the run goes on it reads, after each transition, each node's log of each actor a commit or a restore of that
-//! transition changed, from that node as it serves it (decision 208: `Seen::shown`, `Unread::look_at`), and at the run's
-//! end every log a node serves; which node holds each log is read at every look, so a log one holder held at every look
-//! between two reads of it is held to the rows it showed at the first. A log a look can't read is deferred, never skipped
-//! (scenarios/suite/unread.rs), as is every log of a node whose disk a fault changed where it lay, which shows nothing
-//! of what a commit left: read again at every later look and judged at the first that reads it, and one still unread at
-//! the run's end breaks this. Known gap: a row written and gone again between two reads of its log, or taken before any
-//! look reads it, is never seen.
+//! transition changed, from that node as it serves it (decision 208: `Seen::shown`, `Unread::look_at`), and at the
+//! run's end every log a node serves; which node holds each log is read at every look, so a log one holder held at
+//! every look between two reads of it is held to the rows it showed at the first. A log a look can't read is deferred,
+//! never skipped (scenarios/suite/unread.rs), as is every log of a node whose disk a fault changed where it lay, which
+//! shows nothing of what a commit left: read again at every later look and judged at the first that reads it, and one
+//! still unread at the run's end breaks this. Known gap: a row written and gone again between two reads of its log, or
+//! taken before any look reads it, is never seen.
 //!
 //! A look carries each node's log of each actor as it last walked it: its rows, its commits and the records they leave,
 //! so a later look whose rows start with those same rows walks only the new ones. Each request the client sent is read

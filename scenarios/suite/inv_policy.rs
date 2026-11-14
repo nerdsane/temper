@@ -76,8 +76,8 @@
 //! - Nothing yet asks a floor of how much a run judged.
 //! - A commit that a node's log held only between two reads of that log, gone at the next, is never read: while the run
 //!   goes on a look reads, after each transition, each log a commit or a restore of it changed or may have (decision
-//!   208: `Seen::shown`, `unread::Changed`), so only a change with neither, or a transition that both wrote a commit and
-//!   dropped the log, could do that. At the run's end it reads every log.
+//!   208: `Seen::shown`, `unread::Changed`), so only a change with neither, or a transition that both wrote a commit
+//!   and dropped the log, could do that. At the run's end it reads every log.
 //! - A version a deploy serves is judged only once its table is here. No storm deploys a second version yet, since
 //!   production refuses one over a deployed bundle until evolution lands.
 use std::cell::RefCell;
@@ -1315,10 +1315,10 @@ impl PolicyHolds {
         }
     }
 
-    /// One look: each log a commit or a restore of this transition changed (`new`, decision 208), or at the run's end each
-    /// log each node holds, and each one no look could read before, and each of an actor waiting for its owner to serve
-    /// it, on the node that owns it, read now and judged where it reads; then each ask the client finished since the
-    /// last look.
+    /// One look: each log a commit or a restore of this transition changed (`new`, decision 208), or at the run's end
+    /// each log each node holds, and each one no look could read before, and each of an actor waiting for its owner to
+    /// serve it, on the node that owns it, read now and judged where it reads; then each ask the client finished since
+    /// the last look.
     fn look(&self, new: Option<&Seen<'_>>, seen: &dyn Sees) -> Result<(), String> {
         let mut kept = self
             .kept
@@ -1354,7 +1354,8 @@ impl PolicyHolds {
         }
         let mut to_read: BTreeSet<(u64, String)> = unread.keys().cloned().collect();
         to_read.extend(self.changed.to_read(new, seen)?);
-        // Each actor each node owns now, by what its status reports; one waiting for its owner to serve it is read there.
+        // Each actor each node owns now, by what its status reports; one waiting for its owner to serve it is read
+        // there.
         let mut owns: BTreeSet<(u64, String)> = BTreeSet::new();
         for node in seen.nodes() {
             owns.extend(seen.holding(node).into_iter().map(|actor| (node, actor)));

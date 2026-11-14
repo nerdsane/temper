@@ -30,10 +30,11 @@ pub struct Unread {
     changed: Changed,
 }
 
-/// Which logs a look reads (decision 208): while the run goes on, each node's log of an actor that a commit or a restore
-/// of the transition changed or may have (`Seen::shown`), and each such log whose node showed none of it at an earlier
-/// look (a handler had its database open), while its node has a place for its actor, as a look after every step read
-/// every log a node had a place for; at the run's end, each log every node has a place for.
+/// Which logs a look reads (decision 208): while the run goes on, each node's log of an actor that the transition
+/// changed or may have (`Seen::shown`), and each such log whose node showed none of it at an earlier look (a handler
+/// had its database open) or that its invariant could not judge yet (`Unread::again`), while its node has a place for
+/// its actor, as a look after every step read every log a node had a place for; at the run's end, each log every node
+/// has a place for.
 #[derive(Debug, Default)]
 pub struct Changed {
     showing: RefCell<BTreeSet<(u64, String)>>,
@@ -59,8 +60,8 @@ impl Changed {
         Ok(to_read)
     }
 
-    /// What a read of this log came to, while the run goes on: it showed the log, or its node showed none of it, when it
-    /// is read again at a later look while its node has a place for its actor.
+    /// What a read of this log came to, while the run goes on: it showed the log, or its node showed none of it, when
+    /// it is read again at a later look while its node has a place for its actor.
     pub fn read(&self, seen: &dyn Sees, (node, actor): (u64, &str), shown: bool) -> Result<(), String> {
         let mut showing = self.showing.try_borrow_mut().map_err(|_| in_use())?;
         if !shown && seen.held(node).iter().any(|held| held == actor) {
@@ -73,17 +74,17 @@ impl Changed {
 }
 
 impl Unread {
-    /// One look: each log each node holds now, and each one an earlier look could not read, read now. A log that reads is
-    /// handed back to be judged. One whose read fails is kept, and so is every log of a node that `no_look` says shows
-    /// nothing now, with its why; but a read that fails on a lock a handler's panic poisoned is `Err` at once. One kept
-    /// whose node shows none of it now stays kept: it has been read nowhere.
+    /// One look: each log each node holds now, and each one an earlier look could not read, read now. A log that reads
+    /// is handed back to be judged. One whose read fails is kept, and so is every log of a node that `no_look` says
+    /// shows nothing now, with its why; but a read that fails on a lock a handler's panic poisoned is `Err` at once.
+    /// One kept whose node shows none of it now stays kept: it has been read nowhere.
     pub fn look(&self, seen: &dyn Sees, no_look: impl Fn(u64) -> Option<String>) -> Result<Vec<Read>, String> {
         self.read(None, seen, no_look)
     }
 
-    /// A look at the logs this transition's events changed (`new`), as `Changed` names them, and each one an earlier look
-    /// could not read, read now as `look` reads them: for an invariant that reads a log once each commit or restore
-    /// changes it (decision 208), not every log after every step.
+    /// A look at the logs this transition's events changed (`new`), as `Changed` names them, and each one an earlier
+    /// look could not read, read now as `look` reads them: for an invariant that reads a log once each commit or
+    /// restore changes it (decision 208), not every log after every step.
     pub fn look_at(
         &self,
         new: &Seen<'_>,
@@ -91,6 +92,12 @@ impl Unread {
         no_look: impl Fn(u64) -> Option<String>,
     ) -> Result<Vec<Read>, String> {
         self.read(Some(new), seen, no_look)
+    }
+
+    /// A log a look read that its invariant can't judge yet, as its app is not known yet: read again at every later
+    /// look while its node has a place for its actor, as a look after every step read every log, until it is judged.
+    pub fn again(&self, seen: &dyn Sees, (node, actor): (u64, &str)) -> Result<(), String> {
+        self.changed.read(seen, (node, actor), false)
     }
 
     /// The logs kept, and those `Changed` names, read.

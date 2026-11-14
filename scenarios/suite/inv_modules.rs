@@ -4,15 +4,16 @@
 //! call's request at most once, and only one a log journaled as started. These name no SPEC promise in `covers` until a
 //! plant another hand writes shows each failing within the checks' seeds (run/unit-notes/suite-coverage.md).
 //!
-//! Each node's log of each actor it holds is read, as that node serves it (`Sees::held`), so a run's record that no client
-//! asked of is judged too: while the run goes on, after each transition that a commit or a restore changed it in
+//! Each node's log of each actor it holds is read, as that node serves it (`Sees::held`), so a run's record that no
+//! client asked of is judged too: while the run goes on, after each transition that a commit or a restore changed it in
 //! (decision 208: `Seen::shown`, `Unread::look_at`), and at the run's end every log. The destinations a calling module
-//! declares are kept from each log read, so each look holds the outside world's requests to every one seen so far. A log a look can't read is deferred, never skipped (scenarios/suite/unread.rs): it is kept and
-//! read again at every later look, and at the run's end every log still kept must read. Whether a request the outside
-//! world heard has a journaled start is judged at a look that leaves no log kept, as it needs every log; the starts
-//! seen so far are kept between looks, since a journaled start stays in its log. A row that does not decode breaks the
-//! run. A resend under the same key is not built for a module's door call (docs/NOT-WIRED.md), so a call is heard at
-//! most once; once it is, this counts the starts journaled per key instead.
+//! declares are kept from each log read, so each look holds the outside world's requests to every one seen so far. A
+//! log a look can't read is deferred, never skipped (scenarios/suite/unread.rs): it is kept and read again at every
+//! later look, and at the run's end every log still kept must read. Whether a request the outside world heard has a
+//! journaled start is judged at a look that leaves no log kept, as it needs every log; the starts seen so far are kept
+//! between looks, since a journaled start stays in its log. A row that does not decode breaks the run. A resend under
+//! the same key is not built for a module's door call (docs/NOT-WIRED.md), so a call is heard at most once; once it is,
+//! this counts the starts journaled per key instead.
 //!
 //! Each says how much it judged, for the seed's report (`judged`): the door calls whose journal it read, by actor, run
 //! and place; the module calls whose outcome it read, by actor and call; and the door calls the outside world heard at

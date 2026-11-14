@@ -92,11 +92,18 @@ pub trait Invariant {
 pub struct Seen<'a> {
     /// Each commit of the transition, in the order their reports came.
     pub commits: &'a [Committed],
-    /// Each restore of the transition that made a holder's database ready, in the order they came.
-    pub restored: &'a [Restored],
-    /// Each node's log of an actor that an event of this transition changed or may have: one a run's transaction was
-    /// about to commit to (`Event::Committing`, after whose step its node's database holds the commit, as a look after
-    /// every step saw it), rolled back (`Event::RolledBack`), committed (`Event::Committed`), or restored.
+    /// Each node's log of an actor that this transition changed or may have: one whose database's commit number moved
+    /// since the last look, or that its node newly has a place for (`NodeView::commit_now`: whatever moved it, a run of
+    /// the kernel's own as much as a caller's); one a run's transaction was about to commit to (`Event::Committing`,
+    /// after whose step its node's database holds the commit, as a look after every step saw it), rolled back
+    /// (`Event::RolledBack`), committed (`Event::Committed`), or restored (`Event::Restored`); one whose restore began
+    /// and is not heard to be over (`Event::RestoreBegan`), as a restore installs its rows at a step no event names;
+    /// and every log of a node a fault changed the disk of where it lay (`World::disk_damaged`), which no event names.
+    ///
+    /// The other disk work on an actor's database changes none of its rows: a checkpoint, a compaction and a capture's
+    /// parts move what the database holds between its files, or read it, and a read torn there fails (the disk's torn
+    /// read answers an I/O error, which ends that work); a crash in any of them takes the node down, and its logs come
+    /// back only through a restore, which `Event::RestoreBegan` names.
     pub changed: &'a BTreeSet<(u64, String)>,
     /// How many of the asks the one client finished (`Sees::heard`), of the tries at the nodes' fronts (`Sees::tried`)
     /// and of the ends the shells took (`Sees::taken`) the last look had: those past them are new.
@@ -107,8 +114,8 @@ pub struct Seen<'a> {
 
 impl Seen<'_> {
     /// Each node's log of an actor that an event of this transition changed or may have (`changed`), by the node and
-    /// the actor, once each. An invariant that judges logs reads these from their nodes, as a look after every step read
-    /// every log, and judges what is new in them (`Unread::look_at`).
+    /// the actor, once each. An invariant that judges logs reads these from their nodes, as a look after every step
+    /// read every log, and judges what is new in them (`Unread::look_at`).
     #[must_use]
     pub fn shown(&self) -> BTreeSet<(u64, String)> {
         self.changed.clone()
@@ -124,15 +131,6 @@ pub struct Committed {
     pub actor: String,
     /// The keys of the rows it wrote, as its `Committing` read them.
     pub made: Vec<Vec<u8>>,
-}
-
-/// One restore that made a holder's database ready (`temper_sim::Event::Restored`), with the life of its node it came
-/// in: which log it changed.
-#[derive(Clone, Debug)]
-pub struct Restored {
-    pub node: u64,
-    pub life: u64,
-    pub actor: String,
 }
 
 /// One invariant's line of the run's report: how many events of each kind it judged, and what else it counts, or, if

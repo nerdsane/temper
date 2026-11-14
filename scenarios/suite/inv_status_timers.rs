@@ -199,7 +199,13 @@ impl StatusTimersFollowTheirStatus {
             .try_borrow_mut()
             .map_err(|_| broken(self.name(), in_use()))?;
         for (node, actor, rows) in read(new, seen, &self.unread).map_err(|what| broken(self.name(), what))? {
+            // A log whose app no node serves yet is read again at every look until one does, while the run goes on.
             let Some(app) = seen.app_served(&actor) else {
+                if new.is_some() {
+                    self.unread
+                        .again(seen, (node, &actor))
+                        .map_err(|what| broken(self.name(), what))?;
+                }
                 continue;
             };
             let on_status = timers_on_a_status(app);
@@ -220,8 +226,8 @@ impl StatusTimersFollowTheirStatus {
     }
 }
 
-/// The logs a look judges: while the run goes on, each a commit or a restore of this transition changed (`Seen::shown`),
-/// and each kept; at the run's end, each every node serves, and each kept.
+/// The logs a look judges: while the run goes on, each a commit or a restore of this transition changed
+/// (`Seen::shown`), and each kept; at the run's end, each every node serves, and each kept.
 fn read(new: Option<&Seen<'_>>, seen: &dyn Sees, unread: &Unread) -> Result<Vec<Read>, String> {
     match new {
         Some(new) => unread.look_at(new, seen, |_| None),

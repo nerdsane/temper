@@ -102,8 +102,13 @@ pub(super) fn show_event<B: Backend>(library: &mut Library<B>, event: &Event, wo
                 sends: &sends,
             });
         }
-        // What a damaged disk shows after a rollback may differ from what the run began on by the damage alone.
-        Event::RolledBack { node, actor, left } if !world.disk_damaged(*node) => library.see(&Sighting::RolledBack {
+        // What a damaged disk shows after a rollback may differ from what the run began on by the damage alone, and a
+        // rollback whose database did not read left what can't be told.
+        Event::RolledBack {
+            node,
+            actor,
+            left: Some(left),
+        } if !world.disk_damaged(*node) => library.see(&Sighting::RolledBack {
             node: *node,
             actor,
             left: &words(left),

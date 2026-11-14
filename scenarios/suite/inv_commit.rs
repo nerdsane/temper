@@ -70,13 +70,13 @@
 //! While the run goes on, each judges, after each transition, the node's log of each actor that a commit or a restore
 //! of that transition changed or may have (a run's transaction about to commit there, rolled back, its node's report
 //! that it committed, or a restore: `Seen::changed`), read from that node as it serves it (`Seen::shown`,
-//! `Unread::look_at`), not every log after every step. Each judges each such
-//! log from the first row no earlier look judged in it, when its rows begin with the rows judged before, with what
-//! judging those left; any other log is judged again from its first row. A log a look can't read, and every log of a
-//! node whose disk a fault changed where it lay, is kept and read again at every later look, never skipped (unread.rs).
-//! At the run's end, after the quiet phase, each judges every log a node serves, as a look after every step did before,
-//! and each still kept then breaks the judge that kept it. A row that does not decode breaks it. What changes a log with
-//! no commit or restore, if anything did, is seen at that log's next commit or at the end.
+//! `Unread::look_at`), not every log after every step. Each judges each such log from the first row no earlier look
+//! judged in it, when its rows begin with the rows judged before, with what judging those left; any other log is judged
+//! again from its first row. A log a look can't read, and every log of a node whose disk a fault changed where it lay,
+//! is kept and read again at every later look, never skipped (unread.rs). At the run's end, after the quiet phase, each
+//! judges every log a node serves, as a look after every step did before, and each still kept then breaks the judge
+//! that kept it. A row that does not decode breaks it. A log changed with no commit or restore heard, by a restore
+//! before its report or by a fault on its node's disk, is read at every look while that lasts (`Seen::changed`).
 //!
 //! Each says how much it judged, for the seed's report (`judged`, and `counted` beside it), each commit once however
 //! many logs and looks showed it, by its actor and position.
@@ -139,8 +139,8 @@ struct InALog<'a> {
 impl LogWalk {
     /// One look: the logs it reads, their commits handed to `judge` in order from the first no earlier look judged in
     /// each, each with what the commits before it left. While the run goes on, those are the logs a commit or a restore
-    /// of this transition changed (`Seen::shown`), and each kept from an earlier look, read from their nodes now; at the
-    /// run's end (`new` none), every log the snapshot holds, and each kept.
+    /// of this transition changed (`Seen::shown`), and each kept from an earlier look, read from their nodes now; at
+    /// the run's end (`new` none), every log the snapshot holds, and each kept.
     fn look(
         &self,
         new: Option<&Seen<'_>>,
