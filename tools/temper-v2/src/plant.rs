@@ -2170,9 +2170,12 @@ enum Job<'a> {
 impl<'a> Left<'a> {
     /// A bench's next job: a check's clean run while one is left to start, else the first plant left whose check's
     /// answer is in, so that no plant waits on another check's clean run. A bench waits while every plant left waits on
-    /// a clean run still going, and is done once nothing is left or a clean run failed, which ends the plant run with
-    /// that error and no verdict, as it ended before any plant ran. Which bench runs what, and when, changes no verdict:
-    /// a plant is judged against its own check's clean answer, on a bench of its own.
+    /// a clean run still going, and is done once nothing is left or a clean run failed. A failed clean run ends the
+    /// plant run with that error and records no verdict, as before; the plants already going finish first, and what
+    /// they print counts for nothing. Which bench runs what, and when, changes how a plant is judged in nothing: it is
+    /// judged against its own check's clean answer, on a bench of its own. Only an answer that rests on time or memory
+    /// (a script's own time limit, `SEED_MINUTES`, the box's memory) can fall another way under other load, as it can
+    /// between two runs of one tool.
     fn next(&mut self) -> Job<'a> {
         if self.failed.is_some() {
             return Job::Done;
