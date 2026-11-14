@@ -1,7 +1,7 @@
 //! A workload as production sends one: many clients over many records, each asking one thing at a time and
 //! asking until it hears.
 //!
-//! A client lives outside every node. Each attempt goes in by whichever node the seed picks, down the real
+//! A client lives outside every node. Each attempt goes in by whichever node the seed picks, down the production
 //! path, and the node it went in by can die with it. Then, or when it is told its attempt failed, or when it
 //! has waited as long as it will, the client asks again under the same key, with the attempt before perhaps
 //! still out, until an answer comes back. Only then does it ask something new. So what a seed's faults take

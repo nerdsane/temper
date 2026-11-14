@@ -1,7 +1,7 @@
 //! The IR's one canonical, versioned byte encoding (S-IR-03).
 //!
 //! A type joins the encoding by implementing `Canonical`. What each `//@` line says is proved by Verus
-//! over this very file: `checks/47-ir-encoding-proof` makes those lines real and runs the verifier,
+//! over this very file: `checks/47-ir-encoding-proof` turns those lines into code and runs the verifier,
 //! and a plain build reads them as comments, so the code that is proved is the code that ships.
 //!
 //! The forms of version 1: a `u8` is itself, a `u16` two bytes and a `u64` eight, highest first; a bool

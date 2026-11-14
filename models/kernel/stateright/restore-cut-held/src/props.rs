@@ -46,7 +46,7 @@ fn no_restored_move_rests_on_what_was_not_restored(m: &RestoreCut, s: &State) ->
     is_whole(s, &m.restore(s))
 }
 
-/// A restore keeps every move a whole cut can, from what the copies reached. The copy's own reach is what a real copy holds: its log.
+/// A restore keeps every move a whole cut can, from what the copies reached. The copy's own reach is what a stored copy holds: its log.
 fn a_restore_keeps_all_that_the_move_back_allows(m: &RestoreCut, s: &State) -> bool {
     let reach: Vec<u8> = s.copies.iter().map(|copy| copy.log_to).collect();
     m.restore(s) == greatest_cut(s, &reach)

@@ -6,7 +6,7 @@
 //! anything, and any other answer says it was not. Whichever it is, a call holds to its destination's deadline: a body
 //! still unread at the deadline is unknown, and an attempt with no time left is not sent.
 //!
-//! A call is a [`DoorCall`], which owns all it says, because the real network holds its thread while a step is under
+//! A call is a [`DoorCall`], which owns all it says, because the OS network holds its thread while a step is under
 //! way: a node runs one where its deadline can still end the wait for it.
 //!
 //! A call goes with a key only when it asks for one, by its handle (decision 173): an `OutsideCall`'s request by a

@@ -8,7 +8,7 @@ pub type Key = u8;
 /// A write's place in its epoch's area. The `Snap` fills spot 0.
 pub type Spot = u8;
 
-/// What makes a stored record the write a part carries, for the reply gate.
+/// What makes a stored record the write a part carries, for the recheck.
 pub trait Written: Copy {
     fn is_same_write(&self, other: &Self) -> bool;
 }

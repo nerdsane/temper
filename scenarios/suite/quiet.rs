@@ -8,8 +8,8 @@
 //!   more: a commit's repeat under its key gets its first receipt (S-COMMIT-03), a key conflict's or a missing key's
 //!   is refused again for that reason or the policy's, and any other refusal's is decided again, on the log it finds,
 //!   since a refused attempt keeps no key (S-COMMIT-03's default). That the key applied at most once in its actor's
-//!   log is the suite's at-most-once invariant's (T1's inv_once), which is not yet in `invariant::every`, so it is not
-//!   yet checked here or in the storm;
+//!   log is `a_repeat_gets_its_first_receipt`'s (inv_commit.rs), in `invariant::every`: no key is in two commits of a
+//!   log it reads, through the storm and this phase and at the end look;
 //! - every actor the storm asked of decides a write: its log commits it, or its app's own rules refuse it. A runtime
 //!   failure, or an answer the kernel cannot read, is no decision;
 //! - every node's start of each actor it holds has ended, ready or failed for a reason it states (S-CLUSTER-03);

@@ -1,6 +1,6 @@
 //! A rolling upgrade from the seed, and an install's place in the schedule.
 //!
-//! A roll drains each node through the runtime's real shutdown, lets it exit once it holds nothing or
+//! A roll drains each node through the runtime's production shutdown, lets it exit once it holds nothing or
 //! its grace is up, and waits for it to come back and take its lease, one node at a time. Faults stay
 //! on throughout, and a node a fault kills on the way is simply back sooner.
 //!
@@ -83,7 +83,7 @@ impl<M: MakesMachine> Sim<M> {
         step.or_else(|| scanning.then(|| self.scan_step()).flatten())
     }
 
-    /// The elected scanner's next scan, brought forward. It takes a real scan a whole minute to come
+    /// The elected scanner's next scan, brought forward. It takes a production scan a whole minute to come
     /// round, and most of a run's simulated time is far shorter than that.
     fn scan_step(&self) -> Option<Step> {
         let scanner = self.up().into_iter().find(|node| self.cluster.is_scanner(*node))?;

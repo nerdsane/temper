@@ -77,7 +77,7 @@ pub struct State {
     pub moved_on: u8,
     /// Whether this life's instance has drifted from what the journal's requests were: a read outside its journal.
     pub drifted: bool,
-    /// The places the destination has answered, one entry per request it received and answered: a real destination answers a
+    /// The places the destination has answered, one entry per request it received and answered: a live destination answers a
     /// request once (MR-5), so a reply the runner drops is not made good by a second answer.
     pub answered: Vec<u8>,
     /// Ghost, set by `observe` whenever a request reaches the destination once the run's final outcome is journaled (MR-3).

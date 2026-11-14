@@ -3,7 +3,7 @@
 
 The explorer knows an app only through a `System`. Nothing here says what a state or a move is, and
 `step` can be any function at all. So the search's theorems hold for every app, and each shortcut's holds
-for every app that meets what that shortcut assumes, which nothing yet shows of a real app.
+for every app that meets what that shortcut assumes, which nothing yet shows of an app in use.
 -/
 
 namespace Explorer
@@ -21,7 +21,7 @@ structure System (State Move : Type) where
 
 variable {State Move : Type}
 
-/-- One real step: the explorer tries `move` in `before`, and the step takes it to `after`. -/
+/-- One actual step: the explorer tries `move` in `before`, and the step takes it to `after`. -/
 def Step (sys : System State Move) (before : State) (move : Move) (after : State) : Prop :=
   move ∈ sys.moves before ∧ sys.step before move = some after
 
@@ -43,16 +43,16 @@ def replay (sys : System State Move) : State → List Move → Option State
       | none => none
     else none
 
-/-- `Reaches sys count state`: a real run of exactly `count` moves, from an initial state, ends in
+/-- `Reaches sys count state`: an actual run of exactly `count` moves, from an initial state, ends in
 `state`. This is what "reachable" means everywhere below. -/
 def Reaches (sys : System State Move) (count : Nat) (state : State) : Prop :=
   ∃ start ∈ sys.initial, ∃ run : List Move, run.length = count ∧ replay sys start run = some state
 
-/-- A real run of at most `depth` moves ends in `state`. -/
+/-- An actual run of at most `depth` moves ends in `state`. -/
 def WithinMoves (sys : System State Move) (depth : Nat) (state : State) : Prop :=
   ∃ count ≤ depth, Reaches sys count state
 
-/-- A real run of any length ends in `state`. -/
+/-- An actual run of any length ends in `state`. -/
 def Reachable (sys : System State Move) (state : State) : Prop :=
   ∃ count, Reaches sys count state
 

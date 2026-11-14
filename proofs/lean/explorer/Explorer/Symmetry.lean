@@ -8,14 +8,14 @@ state". The search here is the ordinary one, run on `sys.canonically canon`: the
 state put in canonical form before it is stored.
 
 What this needs from the app is `RenamingsAreHarmless`. With it, depth is exact: the canonical search
-reaches, in `count` moves, exactly the canonical forms of what the real system reaches in `count`
-moves. So no violation is lost, none is made up, and the depth printed is the real depth.
+reaches, in `count` moves, exactly the canonical forms of what the actual system reaches in `count`
+moves. So no violation is lost, none is made up, and the depth printed is the actual depth.
 
-The Lean here takes `rename` as given. Whether an app's real step and rule do ignore renaming is what
+The Lean here takes `rename` as given. Whether an app's actual step and rule do ignore renaming is what
 `RenamingsAreHarmless` assumes, and `Explorer/Counterexamples.lean` shows what goes wrong when one doesn't.
 
 A run the canonical search stores replays through `sys.canonically canon`, not through `sys`: each of
-its steps may rename the records. `canonical_state_is_real` says a real run of the same length exists,
+its steps may rename the records. `canonical_state_is_real` says an actual run of the same length exists,
 and `Explorer/RealRun.lean` undoes the renamings to get it.
 
 The "never enabled" line has to be per action here. A renaming turns one move into its twin, so the
@@ -77,7 +77,7 @@ theorem renamed_reaches (names : Renaming) {count : Nat} {state : State}
     obtain ⟨before, move, reachedBefore, step⟩ := reaches_succ.mp reached
     exact (ih reachedBefore).step (harmless.renamed_step _ _ _ _ step)
 
-/-- No state is lost: what the real system reaches, the canonical search reaches in canonical form,
+/-- No state is lost: what the actual system reaches, the canonical search reaches in canonical form,
 in the same number of moves. -/
 theorem canonical_form_is_reached {count : Nat} {state : State} (reached : Reaches sys count state) :
     Reaches (sys.canonically canon) count (canon state) := by
@@ -92,8 +92,8 @@ theorem canonical_form_is_reached {count : Nat} {state : State} (reached : Reach
     refine (ih reachedBefore).step (step_canonically.mpr ⟨_, renamedStep, ?_⟩)
     exact (harmless.canon_ignores_renaming names state).symm
 
-/-- No state is made up: what the canonical search stores is really reached, by a real run through
-the real step, in the same number of moves. So a violation it reports is a real run of that length. -/
+/-- No state is made up: what the canonical search stores is really reached, by an actual run through
+the actual step, in the same number of moves. So a violation it reports is an actual run of that length. -/
 theorem canonical_state_is_real {count : Nat} {state : State}
     (reached : Reaches (sys.canonically canon) count state) : Reaches sys count state := by
   induction count generalizing state with
@@ -136,7 +136,7 @@ theorem rule_ignores_canon (state : State) : bad (canon state) = bad state := by
   obtain ⟨names, isRenaming⟩ := harmless.canon_is_a_renaming state
   rw [isRenaming, harmless.rule_ignores_renaming]
 
-/-- If the canonical search saw no violation within `depth`, the real system has none there. -/
+/-- If the canonical search saw no violation within `depth`, the actual system has none there. -/
 theorem clean_within_of_canonical {depth : Nat}
     (clean : CleanWithin (sys.canonically canon) bad depth) : CleanWithin sys bad depth := by
   rintro state ⟨count, le, reached⟩
@@ -145,7 +145,7 @@ theorem clean_within_of_canonical {depth : Nat}
 
 end RenamingsAreHarmless
 
-/-- What a report of the canonical search means **about the real system**. -/
+/-- What a report of the canonical search means **about the actual system**. -/
 def Report.IsTrueUpToRenaming (report : Report State Move) (sys : System State Move)
     (bad : State → Bool) (canon : State → State) (bounds : Bounds) : Prop :=
   (∀ state, state ∈ report.visitedStates ↔
@@ -160,8 +160,8 @@ def Report.IsTrueUpToRenaming (report : Report State Move) (sys : System State M
   | .checkerDefect _ => False
 
 /-- **Renaming keeps the report true.** Depth is exact, the states stored are exactly the canonical
-forms of the real ones within that depth, a reported violation is really reached, and a clean ending
-means clean in the real system. -/
+forms of the actual ones within that depth, a reported violation is really reached, and a clean ending
+means clean in the actual system. -/
 theorem search_up_to_renaming_is_true {store : Store State Seen} (lawful : store.Lawful)
     (harmless : RenamingsAreHarmless sys bad canon rename renameMove) (bounds : Bounds) :
     (search (sys.canonically canon) store bad bounds).IsTrueUpToRenaming sys bad canon bounds := by
@@ -200,7 +200,7 @@ theorem search_up_to_renaming_is_true {store : Store State Seen} (lawful : store
     | checkerDefect _ =>
       simp only [shape] at ending
 
-/-- **Renaming loses no violation within the bounds.** A violation within `depth` moves of the real
+/-- **Renaming loses no violation within the bounds.** A violation within `depth` moves of the actual
 system is found, as long as the depth bound reaches it and both budgets have room for the canonical
 states within `depth`. -/
 theorem search_up_to_renaming_finds_a_violation {store : Store State Seen} (lawful : store.Lawful)
@@ -222,8 +222,8 @@ theorem enables_canonically (actionOf : Move → Action) (state : State) (action
     enables (sys.canonically canon) actionOf state action = enables sys actionOf state action := by
   simp [enables, System.canonically]
 
-/-- **With renaming on, the "never enabled" line is exactly true of the real system.** This is the
-mode admission runs. An action on the list has no move that runs in any real state within the depth
+/-- **With renaming on, the "never enabled" line is exactly true of the actual system.** This is the
+mode admission runs. An action on the list has no move that runs in any actual state within the depth
 reached, and every action it leaves off has one that does.
 
 It needs one thing more than `RenamingsAreHarmless`: a renamed move is a move of the same action. The

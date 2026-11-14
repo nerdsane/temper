@@ -590,7 +590,7 @@ impl NodeGrants {
 
 impl NodeGrants {
     /// Whether this actor's start waits for its app's grants and nothing has woken it: whatever drives the node holds
-    /// back a wake of it till then, as a real waker does not fire (the simulator's executor, which wakes by its schedule).
+    /// back a wake of it till then, as a production waker does not fire (the simulator's executor wakes by its schedule).
     #[must_use]
     pub fn holds_a_start_of(&self, actor: &RunningScope) -> bool {
         match actor {

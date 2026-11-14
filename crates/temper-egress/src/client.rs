@@ -327,7 +327,7 @@ pub struct Client {
 }
 
 impl Client {
-    /// The client a node uses: this host's real network, and rustls's standard provider, trusting exactly these
+    /// The client a node uses: this host's OS network, and rustls's standard provider, trusting exactly these
     /// authorities, which its operator names in one file. With none, no `https` target is reached.
     pub fn on_this_host(trusted: &Authorities) -> Self {
         let crypto = Arc::new(rustls::crypto::ring::default_provider());
