@@ -1261,7 +1261,7 @@ fn served_under<'a>(apps: &'a Loaded, served: &ServedAt, control: &str) -> Optio
 }
 
 /// The runtime name of this actor's app's control actor, if the actor is of an app.
-pub fn control_of(actor: &str) -> Option<String> {
+pub(super) fn control_of(actor: &str) -> Option<String> {
     let Ok(RunningScope::Actor(actor)) = mint_running(actor) else {
         return None;
     };
