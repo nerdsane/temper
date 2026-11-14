@@ -2144,10 +2144,16 @@ impl<M: MakesMachine> Sim<M> {
         asked
     }
 
+    /// Whether the run's faults are held and no ask under the install path's mark is entering a node now: what every way
+    /// a request enters a node refuses while it holds (decision 207).
+    const fn held_without_a_pass(&self) -> bool {
+        self.faults_held() && self.passes_open == 0
+    }
+
     /// Decision 207: while the run's faults are held, an ask enters a node only under the install path's mark, whatever
     /// way the code sent it; any other fails the run, naming it.
     fn refuse_while_held(&self, way: &str, actor: &str, body: &[u8]) -> Result<(), Failure> {
-        if self.faults_held() && self.passes_open == 0 {
+        if self.held_without_a_pass() {
             return Err(self.failure(format!(
                 "an ask entered a node before the faults began, by {way}: {actor}, {} bytes, not under the install \
                  path's mark (decision 207)",
@@ -4176,7 +4182,7 @@ impl<M: MakesMachine> Sim<M> {
             return vec![];
         };
         // Decision 207: while the faults are held, a request of the workload's own is refused, at the step that drew it.
-        if self.faults_held() && self.passes_open == 0 {
+        if self.held_without_a_pass() {
             self.held_refused = Some((request.actor, request.body.len()));
             return vec![];
         }

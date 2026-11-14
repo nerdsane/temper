@@ -145,7 +145,7 @@ HELD_ORDER = {(f"{SUITE}/storm.rs", "start_set_up_before_the_faults"):
 # The simulator's held start and its begin, whose bodies `numbers` pins as it pins the waits', so a change that keeps the
 # faults held past `begin_faults`, or holds fewer of them, needs a row.
 HELD_BODIES = {"start_with_faults_held", "begin_faults", "faults_held", "with_held_pass", "refuse_while_held",
-               "of_the_install_path"}
+               "of_the_install_path", "held_without_a_pass"}
 # The storm's setup, which the begin of its faults must follow at once.
 HELD_SETUP = "set_up_before_the_faults"
 # What the storm runs before its faults begin (decision 207) is held at run time: while the run's faults are held, the
@@ -175,6 +175,8 @@ BEFORE_ALLOWED = {
     # among them (`Judge::ran`, which reads what is open and what stopped before its key).
     "steps", "drive", "until_over", "unawaited", "drain", "snapshot", "report", "at_the_end", "failed", "ran", "open",
     "stopped_before_its_key",
+    # What the storm's tenants install, read of its own data (the reshape's `Storm::installs` and `Storm::installed`).
+    "installs", "installed",
 }
 # The other suite modules' functions and items the reach may name by their path: the fixtures and the front's reading of
 # answers, the judges' list and its looks, the callers' draws, and the key handle the vault keeps. Any other named so,
@@ -1007,11 +1009,11 @@ def held_pass_rules(tree):
     for i in range(1, len(toks) - 1):
         if toks[i][1] == "of_the_install_path" and toks[i - 1][1] != "fn":
             broken.append(f"decision 207: {lib} {enclosing(functions, i)} names of_the_install_path, which only the storm's install may")
-        nxt = [toks[k][1] for k in range(i + 1, min(i + 3, len(toks)))]
-        writes = nxt[:1] in (["="], ["+="], ["-="]) and nxt[1:2] != ["="] or nxt[:2] in (["+", "="], ["-", "="])
-        if (toks[i][1] == "passes_open" and toks[i - 1][1] == "." and writes
-                and enclosing(functions, i) != "with_held_pass"):
-            broken.append(f"decision 207: {lib} {enclosing(functions, i)} writes passes_open, which only with_held_pass may")
+        # Named at all, so no write through `&mut` gets by: in its field, where the run is made, where a mark opens a
+        # pass, and in the one predicate that reads it.
+        if toks[i][1] == "passes_open" and enclosing(functions, i) not in ("-", "start", "with_held_pass", "held_without_a_pass"):
+            broken.append(f"decision 207: {lib} {enclosing(functions, i)} names passes_open, which only with_held_pass and "
+                          "held_without_a_pass may")
     for name in ("call", "send", "before_a_request"):
         bodies = [(first, last) for fname, _, _, first, last in functions if fname == name]
         if not bodies or not all(toks[first + 1][1] == "self" and toks[first + 3][1] == "refuse_while_held"
@@ -1021,6 +1023,7 @@ def held_pass_rules(tree):
     # The other ways a request enters a node: what a script held for a row's move, and the workload's own requests the
     # scheduler draws, each refused while the faults are held, before it is handed on or its step taken.
     for name, must, before in (("between_a_turn_and_its_work", "refuse_while_held", "handed_on_or_held"),
+                               ("request_steps", "held_without_a_pass", "handed_on_or_held"),
                                ("request_steps", "held_refused", "handed_on_or_held"),
                                ("scheduled_step", "held_refused", "take")):
         bodies = [(first, last) for fname, _, _, first, last in functions if fname == name]
