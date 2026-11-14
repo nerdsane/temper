@@ -175,6 +175,7 @@ const DEDUP_WINDOW_MS: u64 = 30 * 24 * 60 * 60 * 1_000;
 pub struct EffectsRunAfterTheCommit {
     unread: Unread,
     heard: RefCell<HeardSoFar>,
+    folds: Folds,
 }
 
 /// S-DOOR-12, judged after every step: see the file's doc.
@@ -182,6 +183,7 @@ pub struct EffectsRunAfterTheCommit {
 pub struct EffectsThatMayRepeatSaySo {
     unread: Unread,
     heard: RefCell<HeardSoFar>,
+    folds: Folds,
 }
 
 /// What a look carries to the next of the outside world's log: how many of its requests it judged, the effects every
@@ -585,7 +587,7 @@ struct Journaled {
 }
 
 /// What a log says of every effect it asks: each effect by its key, and where each stands.
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Folded {
     effects: Vec<(String, Effect)>,
     journaled: BTreeMap<String, Journaled>,
@@ -605,6 +607,36 @@ impl Folded {
 enum Clause {
     Work07,
     Door12,
+}
+
+/// What [`fold`] made of each node's log at the last look that folded it, by its node and actor: the commits it folded,
+/// the app it folded them by, and what came of it. A fold reads nothing but its log's node, actor and commits, the app
+/// and the clause, which is one judge's own, so the same commits by the same app fold to the same, and a look folds
+/// again only a log whose commits are not those (`commits_of` hands back the kept ones, the same allocation, which this
+/// keeps alive, for rows as they were) or whose app is another.
+#[derive(Debug, Default)]
+struct Folds(RefCell<BTreeMap<(u64, String), (Rc<Vec<CommitRecord>>, App, Result<Rc<Folded>, String>)>>);
+
+impl Folds {
+    /// This node's log folded by this app, as [`fold`] folds it.
+    fn of(&self, log: &Log, app: &App, clause: Clause) -> Result<Rc<Folded>, String> {
+        let Some(node) = log.node else {
+            return fold(log, app, clause).map(Rc::new);
+        };
+        let key = (node, log.actor.clone());
+        if let Ok(kept) = self.0.try_borrow()
+            && let Some((commits, by, folded)) = kept.get(&key)
+            && Rc::ptr_eq(commits, &log.commits)
+            && by == app
+        {
+            return folded.clone();
+        }
+        let folded = fold(log, app, clause).map(Rc::new);
+        if let Ok(mut kept) = self.0.try_borrow_mut() {
+            kept.insert(key, (Rc::clone(&log.commits), app.clone(), folded.clone()));
+        }
+        folded
+    }
 }
 
 /// One log, folded in order and held to each rule of the clause asked; the first a commit breaks, named.
@@ -1117,7 +1149,10 @@ impl Invariant for EffectsRunAfterTheCommit {
             .retain(|actor, holder| holders.contains(&(holder.node, actor.clone())));
         open_holders(seen, &mut so_far, &holders).map_err(|what| broken(name, what))?;
         for (log, app) in &logs {
-            let folded = fold(log, app, Clause::Work07).map_err(|what| broken(name, what))?;
+            let folded = self
+                .folds
+                .of(log, app, Clause::Work07)
+                .map_err(|what| broken(name, what))?;
             keep_effects(&mut so_far.effects, &folded, Clause::Work07).map_err(|what| broken(name, what))?;
             seen_starts(&mut so_far, &folded);
             for (key, _) in &folded.effects {
@@ -1400,7 +1435,10 @@ impl Invariant for EffectsThatMayRepeatSaySo {
         let logs = served(seen, &self.unread).map_err(|what| broken(name, what))?;
         let mut so_far = self.heard.try_borrow_mut().map_err(|_| broken(name, in_use()))?;
         for (log, app) in &logs {
-            let folded = fold(log, app, Clause::Door12).map_err(|what| broken(name, what))?;
+            let folded = self
+                .folds
+                .of(log, app, Clause::Door12)
+                .map_err(|what| broken(name, what))?;
             keep_effects(&mut so_far.effects, &folded, Clause::Door12).map_err(|what| broken(name, what))?;
         }
         so_far.counts.effects = so_far.effects.len();
