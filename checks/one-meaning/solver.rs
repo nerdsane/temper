@@ -124,7 +124,7 @@ const DEFINITIONS: &str = r#"
 
 /// The functions a solver is told nothing of, so a term that holds one is no sample.
 fn is_opaque(function: &str) -> bool {
-    matches!(function, "format" | "cron_next" | "digest" | "calendar" | "person_of")
+    matches!(function, "format" | "cron_next" | "digest" | "calendar" | "person_of" | "parent_of")
 }
 
 fn quoted(text: &str) -> String {

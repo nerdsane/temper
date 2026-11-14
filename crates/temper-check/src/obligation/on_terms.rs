@@ -65,6 +65,7 @@ pub const SIGNATURE: &[(&str, &[Of], Of)] = &[
     ("id_of", &[Of::Word, Of::Held], Of::Held),
     ("id_named", &[Of::Word, Of::Held], Of::Held),
     ("person_of", &[Of::Held], Of::Held),
+    ("parent_of", &[Of::Held], Of::Held),
     ("format", &[Of::Held, Of::Held], Of::Held),
     ("cron_next", &[Of::Held, Of::Held, Of::Held], Of::Held),
     ("digest", &[Of::Held], Of::Held),
@@ -812,6 +813,10 @@ impl ValueSide for OnTerms {
 
     fn person_of(&mut self, principal: &TermId) -> Step<TermId> {
         self.apply("person_of", vec![*principal])
+    }
+
+    fn parent_of(&mut self, child: &TermId) -> Step<TermId> {
+        self.apply("parent_of", vec![*child])
     }
 
     fn format(&mut self, template: &Text, values: Vec<TermId>) -> Step<TermId> {
