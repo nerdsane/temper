@@ -210,7 +210,7 @@ impl LogWalk {
                 }
                 so_far.keys.entry(commit.key.clone()).or_insert(commit.position);
             }
-            logs.insert((node, actor), (rows, so_far));
+            logs.insert((node, actor), (rows.to_vec(), so_far));
         }
         Ok(())
     }

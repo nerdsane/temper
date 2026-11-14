@@ -550,7 +550,7 @@ impl Log {
 
 /// Each node's log of each actor whose app asks plain effects, as that node serves it, and each one an earlier look
 /// could not read, decoded: a read that fails is kept for a later look, and a row that does not decode is broken.
-fn served(seen: &dyn Sees, unread: &Unread) -> Result<Vec<(Log, App)>, String> {
+fn served<'s>(seen: &'s dyn Sees, unread: &Unread) -> Result<Vec<(Log, &'s App)>, String> {
     let mut logs = vec![];
     for (node, actor, rows) in unread.look(seen, |_| None)? {
         let Some(app) = seen.app_served(&actor) else {
@@ -564,7 +564,7 @@ fn served(seen: &dyn Sees, unread: &Unread) -> Result<Vec<(Log, App)>, String> {
         if let Some((at, why)) = failed {
             return Err(format!("{actor} on node {node}: row {at} does not decode: {why:?}"));
         }
-        let rows = rows.into_iter().map(|(_, row)| row).collect();
+        let rows = rows.iter().map(|(_, row)| row.clone()).collect();
         logs.push((
             Log {
                 node: Some(node),
@@ -572,7 +572,7 @@ fn served(seen: &dyn Sees, unread: &Unread) -> Result<Vec<(Log, App)>, String> {
                 commits,
                 rows,
             },
-            app.clone(),
+            app,
         ));
     }
     Ok(logs)

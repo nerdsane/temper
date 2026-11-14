@@ -571,8 +571,8 @@ fn served(seen: &dyn Sees, node: u64, actor: &str) -> Read {
         Err(LogUnread::Failed(why)) => return Ok(Err((Unread::Failed, why))),
     };
     let mut log = vec![];
-    for (_, row) in rows {
-        let commit = CommitRecord::from_row(&row)
+    for (_, row) in rows.iter() {
+        let commit = CommitRecord::from_row(row)
             .map_err(|why| format!("{actor} on node {node}: a row of its log does not read: {why:?}"))?;
         log.push(commit);
     }
