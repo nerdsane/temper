@@ -318,14 +318,18 @@ impl DoorHolds {
         let heard = seen.heard();
         let from = asks.len();
         asks.extend(heard.get(from..).unwrap_or_default().iter().map(AskRead::of));
-        let going: Vec<AskRead> = seen.asking().iter().map(AskRead::of).collect();
-        let every_ask = || asks.iter().chain(&going);
         let mut judged = self.judged.try_borrow_mut().map_err(|_| in_use())?;
         let mut unread = self.unread.try_borrow_mut().map_err(|_| in_use())?;
         let mut walked = self.walked.try_borrow_mut().map_err(|_| in_use())?;
         let mut decoded = self.controls.try_borrow_mut().map_err(|_| in_use())?;
         let mut to_read: BTreeSet<(u64, String)> = unread.keys().cloned().collect();
         to_read.extend(self.changed.to_read(new, seen)?);
+        // A look with no log to read judges nothing, so it reads nothing more: what follows is for the logs it reads.
+        if to_read.is_empty() {
+            return Ok(());
+        }
+        let going: Vec<AskRead> = seen.asking().iter().map(AskRead::of).collect();
+        let every_ask = || asks.iter().chain(&going);
         // Each node, and each actor it has a place for, read once for the look, for where each app's control actor is.
         let held: Vec<(u64, Vec<String>)> = seen.nodes().into_iter().map(|node| (node, seen.held(node))).collect();
         let controls = controls_held(&held);
