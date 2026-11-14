@@ -182,6 +182,9 @@ enum Kind {
     /// A caller asks again, under its key, a move the client finished, with the same request or another body under that
     /// key (`Run::a_key_again`): S-COMMIT-03's repeat, and a write under another write's key.
     KeyAgain,
+    /// A person makes a new record: the counter's first move on an id none of the storm's records has had, under the
+    /// faults (`Run::a_make`), so a seed never runs out of live records and makes are part of the workload (S-COMMIT-04).
+    Make,
 }
 
 /// How often a storm draws each kind, out of 11,500, before its seed scales the mix: a storm draw.
@@ -265,8 +268,14 @@ const COMMITS_TENANTS: [usize; 1] = [1];
 /// How many records of the counter its callers ask of, each as likely: few, so races land on one record.
 const COMMITS_RECORDS: [usize; 2] = [2, 4];
 /// How often the commits storm draws each kind of step but a read, on `KINDS`' scale: its callers' moves, the seed's own
-/// schedule, and a move asked again under its key; its apps install before any fault, and its counter reads no grant.
-const COMMITS_KINDS: [(Kind, u32); 3] = [(Kind::Request, 2_000), (Kind::Schedule, 8_000), (Kind::KeyAgain, 1_000)];
+/// schedule, a move asked again under its key, and a new record's make; its apps install before any fault, and its
+/// counter reads no grant.
+const COMMITS_KINDS: [(Kind, u32); 4] = [
+    (Kind::Request, 2_000),
+    (Kind::Schedule, 8_000),
+    (Kind::KeyAgain, 1_000),
+    (Kind::Make, 1_000),
+];
 /// How often it draws a read, on the same scale: as often as a move and more, for the reads' judges.
 const COMMITS_READS: u32 = 4_000;
 /// The factor of each family of faults for the commits storm, by `Focus`'s places: crashes 2, torn writes and lost syncs
@@ -922,6 +931,10 @@ pub struct Run {
     reads_draw: Schedule,
     /// What each step that asks a move again under its key asks, on a stream of its own.
     again_draw: Schedule,
+    /// What each step that makes a new record asks, on a stream of its own, and how many such steps it has made, which
+    /// names each one's record.
+    make_draw: Schedule,
+    made_new: u64,
     asked: u64,
     /// Each actor a caller has written to, with its app's place, its record's type and its id.
     written: Vec<(String, (Place, String, String))>,
@@ -1138,6 +1151,8 @@ impl Run {
             grants_draw: Schedule::stream(seed, "suite storm grants"),
             reads_draw: Schedule::stream(seed, "suite storm reads"),
             again_draw: Schedule::stream(seed, "suite storm key again"),
+            make_draw: Schedule::stream(seed, "suite storm make"),
+            made_new: 0,
             asked: 0,
             written: vec![],
             committed_on: BTreeSet::new(),
@@ -1901,9 +1916,10 @@ impl Run {
             reach.reached = reach
                 .reached
                 .saturating_add(u64::from(self.judge.heard.iter().any(its_own)));
-            reach.committed = reach
-                .committed
-                .saturating_add(u64::from(answer.is_some_and(|answer| told && front::done(answer))));
+            let committed = answer.is_some_and(|answer| told && front::done(answer));
+            reach.committed = reach.committed.saturating_add(u64::from(committed));
+            let a_make = move_of(&request.body).is_some_and(|asked| reach.make_keys.contains(&asked.key));
+            reach.makes_committed = reach.makes_committed.saturating_add(u64::from(committed && a_make));
         }
         if let Some(answer) = answer.filter(|_| told) {
             let last = self.judge.heard.iter().rev().find(|heard| its_own(heard));
@@ -2361,6 +2377,7 @@ impl Run {
             Kind::Grant => self.a_grant()?,
             Kind::Read => self.a_read()?,
             Kind::KeyAgain => self.a_key_again()?,
+            Kind::Make => self.a_make()?,
         }
         Ok(())
     }
@@ -2441,6 +2458,46 @@ impl Run {
         let nodes = self.sim.world().nodes().iter().map(NodeView::id).collect::<Vec<_>>();
         let to = nodes
             .get(self.again_draw.choose(nodes.len().max(1)))
+            .map_or(To::Any, |node| To::Prefer(*node));
+        if self.swarm.flying == 1 {
+            drop(self.ask(to, &request)?);
+            return Ok(());
+        }
+        self.begin(to, &request)?;
+        while self.front.in_flight() >= self.swarm.flying {
+            if let Some(over) = self.drive()?.0.first() {
+                return Err(self.unawaited(over));
+            }
+        }
+        Ok(())
+    }
+
+    /// A person makes a new record, all its draws from a stream of its own (`make_draw`): its tenant's counter's first
+    /// move (`start`) on an id none of the storm's records has had (`n<made>`), under a key of its own, from a count it
+    /// draws, at a node it draws, left in flight as the storm's own requests are. With no counter, a step of the seed's
+    /// schedule.
+    fn a_make(&mut self) -> Result<(), Failure> {
+        let at = self.make_draw.choose(self.places.len().max(1));
+        let Some(place) = self.places.get(at).and_then(|tenant| tenant.counter) else {
+            return self.steps(1);
+        };
+        self.made_new = self.made_new.saturating_add(1);
+        let record = format!("n{}", self.made_new);
+        let key = self.a_key();
+        let person = self.make_draw.choose(self.swarm.people.max(1));
+        let principal = apps::caller_as(place.tenant, CallerKind::Person, person);
+        let from_count = i128::try_from(self.make_draw.choose(10)).unwrap_or(0);
+        let input = vec![("from_count".to_owned(), apps::int(from_count))];
+        let request = apps::a_move(place, (COUNTER_SET, &record), ("start", input), principal, &key)
+            .map_err(|why| self.failed(format!("a new record's make: {why}")))?;
+        self.wrote(&request.actor, (place, COUNTER_SET, &record));
+        if let Some(reach) = self.reach.as_mut() {
+            reach.makes = reach.makes.saturating_add(1);
+            reach.make_keys.insert(key);
+        }
+        let nodes = self.sim.world().nodes().iter().map(NodeView::id).collect::<Vec<_>>();
+        let to = nodes
+            .get(self.make_draw.choose(nodes.len().max(1)))
             .map_or(To::Any, |node| To::Prefer(*node));
         if self.swarm.flying == 1 {
             drop(self.ask(to, &request)?);
@@ -3040,12 +3097,16 @@ impl Run {
 /// keyed moves at the nodes' fronts, how many of them its shell asked of their record's actor, and how many were told
 /// committed; and its key-again steps by what they asked again (the same request, the same action with other input, or
 /// another action), each drawn and drawn on a key the client had heard commit.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct Reach {
     writes: u64,
     reached: u64,
     committed: u64,
     again: [(u64, u64); 3],
+    /// The new records' makes it asked (`Run::a_make`), by their keys, and how many were told committed.
+    makes: u64,
+    make_keys: BTreeSet<String>,
+    makes_committed: u64,
 }
 
 impl Reach {
@@ -3062,8 +3123,18 @@ impl Reach {
         let [same, input, action] = self.again;
         format!(
             "storm writes {}, reached their record {}, committed under faults {}; key again: the same request {} ({} on a \
-             committed key), other input {} ({}), another action {} ({})",
-            self.writes, self.reached, self.committed, same.0, same.1, input.0, input.1, action.0, action.1
+             committed key), other input {} ({}), another action {} ({}); new records made {} ({} committed)",
+            self.writes,
+            self.reached,
+            self.committed,
+            same.0,
+            same.1,
+            input.0,
+            input.1,
+            action.0,
+            action.1,
+            self.makes,
+            self.makes_committed
         )
     }
 }
