@@ -1,6 +1,7 @@
 #!/bin/bash
-# A user's run of temper-serve: one counter app, real HTTP, real bucket, real disk, kill -9 mid-burst, and a second life
-# of the node started while the first still runs. Run from a checkout with temper-serve and temper-admission built.
+# A user's run of temper-serve: one counter app, HTTP from another process, a bucket server, files on disk, kill -9
+# mid-burst, and a second life of the node started while the first still runs. Run from a checkout with temper-serve and
+# temper-admission built.
 # usage: use.sh <tally.qnt>
 set -u
 root=$(pwd)

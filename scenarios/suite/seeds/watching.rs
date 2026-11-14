@@ -1,6 +1,6 @@
 //! The checks a run of any loaded app holds, on every transition, inside each node. They read what they compare from
-//! the run itself: what was sent from each call, and what a commit is from a log. Each commit a node's log shows
-//! must be what the app's real door says first and then the one step and that door say of that move on the records
+//! the run itself: what was sent from each call, and what a commit is from a log. Each commit a node's log shows must
+//! be what the app's production door says first and then the one step and that door say of that move on the records
 //! before it, asked by the kernel's own `asked_first`, so nothing here reads a statement or a record's absence; the app's own rules,
 //! read off its table, must hold of what it leaves; every commit an answer named must be in every later restore; and
 //! a repeat must get its first receipt. A refusal is held to them too, on the records the reply says it was decided

@@ -1,5 +1,5 @@
 #!/bin/bash
-# What a handler sends, on a real node: tools/first-run/errands.sh <run directory> <bucket endpoint> <bucket name> <file of the bucket's keys>
+# What a handler sends, on a running node: tools/first-run/errands.sh <run directory> <bucket endpoint> <bucket name> <file of the bucket's keys>
 # From a checkout with temper-serve and temper-admission built, as tools/first-run/run.sh says. Bucket, admission and node are
 # separate processes. An errand's first move sends a desk a message, which only the node's Messaging can carry, and the message's
 # end comes back as the errand's next move. A desk's first move arms a timer, which comes due with its actor gone. All of it is

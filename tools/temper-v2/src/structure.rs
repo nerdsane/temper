@@ -749,7 +749,7 @@ fn link_rules(classes: &Classes, name: &str, linked: &Linked) -> Vec<String> {
             ));
         }
         if classes.is_kernel(name) && classes.in_group("gate-only", dep) {
-            broken.push(format!("{name} links {dep}, which only the gate may"));
+            broken.push(format!("{name} links {dep}, which only the checks may"));
         }
         if classes.is_kernel(name) && matches!(classes.class(dep), Some("harness" | "tool")) {
             broken.push(format!("{name} links {dep}, which ships in no node binary"));

@@ -1,5 +1,5 @@
 #!/bin/bash
-# A real run of outside effects: tools/first-run/outside.sh <run directory> <bucket endpoint> <bucket name> <file of the bucket's keys>
+# A run of outside effects on a production node: tools/first-run/outside.sh <run directory> <bucket endpoint> <bucket name> <file of the bucket's keys>
 # From a checkout with temper-serve and temper-admission built, as tools/first-run/run.sh says.
 # Bucket, admission and node are separate processes. A move asks an outside call, the node's own work carries it out through
 # the door, and how it ended is the next move on the record. It asks example.com, the name kept for such examples, for its
@@ -154,7 +154,7 @@ if [ -n "${OUTSIDE_ON_THIS_MACHINE:-}" ]; then
     exit $failed
 fi
 
-# A real answer from a real far side takes the record down its applied path.
+# An answer from a far side that is up takes the record down its applied path.
 far="/apps/$app/tdata/Note('far')"
 call ann POST "$far/App.write" "$(body '{"says":"goes outside"}')"
 call ann POST "$far/App.tell" "$(body '{}')"

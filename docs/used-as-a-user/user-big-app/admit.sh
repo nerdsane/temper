@@ -1,5 +1,5 @@
 #!/bin/bash
-# admit.sh <app name>: the generator, then the real admission, each timed. <app> is apps/<app>.qnt
+# admit.sh <app name>: the generator, then the production admission, each timed. <app> is apps/<app>.qnt
 cd ~/user-big-app; name=$1; root=$HOME/wt/user-big-app
 export PATH=$HOME/.cargo/bin:$PATH
 tools=$HOME/opt/solvers:$(cd $root && dirname $(rustup which rustc)):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$root/target/debug:$PATH

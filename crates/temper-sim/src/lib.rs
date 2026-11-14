@@ -1452,6 +1452,11 @@ impl World<'_> {
     pub fn outside_heard(&self) -> Vec<outside::Heard> {
         self.outside.map(outside::Outside::heard).unwrap_or_default()
     }
+    /// What [`Self::outside_heard`] holds past its first `from`, for a reader that kept those.
+    #[must_use]
+    pub fn outside_heard_since(&self, from: usize) -> Vec<outside::Heard> {
+        self.outside.map(|world| world.heard_since(from)).unwrap_or_default()
+    }
     /// What the operator's object stores in the world the run's vault is told of hold, by each object's target, as
     /// someone with access to a store reads it, taking no step. Nothing without a vault.
     #[must_use]
