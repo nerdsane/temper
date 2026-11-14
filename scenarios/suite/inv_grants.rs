@@ -676,9 +676,9 @@ fn record_log(seen: &dyn Sees, decided: &Decided, held_now: &HeldAt, last: u64, 
 }
 
 /// The states of the control log, as prefix lengths, a move decided off its holder may have been decided under: for each
-/// run of it that began on a node (`Sees::runs`, under its key, from its first ask's send to its end), each answer of
-/// the control log that node's life had heard no more than `GRANTS_ASK_AGAIN` before the run began, on that node's own
-/// monotonic clock, and the newest it had heard by then, while one such answer stands. That is decision 200's window
+/// run of it that began on a node (`Sees::runs`, under its key, from its first ask's send, that moment included, to its
+/// end), each answer of the control log that node's life had heard no more than `GRANTS_ASK_AGAIN` before the run began,
+/// on that node's own monotonic clock, and the newest it had heard by then, while one such answer stands. That is decision 200's window
 /// in its words, "on its monotonic clock", held as production holds it (`<=`), with no allowance: a pause counts as it
 /// does on the node. An answer heard in the run's own transition may have come before it or after, so both are taken.
 /// A run on a node that held the control actor as it began is under the holder's rule, every state from `on_the_holder`.
@@ -693,7 +693,7 @@ fn window_states(
     let under_its_key = |run: &&RunStarted| {
         run.actor == decided.actor
             && key_of(&run.body).as_deref() == Some(decided.request.key.as_str())
-            && run.after > decided.first.1
+            && run.after >= decided.first.1
             && run.after <= decided.ended_at
     };
     let runs: Vec<&RunStarted> = seen.runs().iter().filter(under_its_key).collect();
