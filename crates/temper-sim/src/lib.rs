@@ -5186,7 +5186,14 @@ impl<M: MakesMachine> Sim<M> {
                 grants.heard(&ask, reply.as_deref(), mono_ms);
                 let life = self.cluster.boots(node);
                 let (control, reply) = (ask.control, reply);
-                self.grants_heard.push(GrantsHeard { node, life, mono_ms, transition, control, reply });
+                self.grants_heard.push(GrantsHeard {
+                    node,
+                    life,
+                    mono_ms,
+                    transition,
+                    control,
+                    reply,
+                });
             }
         }
         let mut asks: Vec<(u64, GrantsAsk)> = vec![];

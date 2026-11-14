@@ -422,7 +422,16 @@ impl Scenario for Judge {
             let held_its_control = control.is_some_and(|control| invariant::holding_on(world, &view).contains(&control));
             let (life, transition) = (view.boots(), world.transition());
             let (actor, body, after) = (actor.clone(), body.clone(), self.moments);
-            let run = RunStarted { node: *node, life, mono_ms, transition, actor, body, after, held_its_control };
+            let run = RunStarted {
+                node: *node,
+                life,
+                mono_ms,
+                transition,
+                actor,
+                body,
+                after,
+                held_its_control,
+            };
             self.runs.push(run);
         }
         let (Event::Answered { call, .. } | Event::NotAnswered { call, .. }) = event else {
