@@ -5,7 +5,7 @@
 # carry a handle into the step or the machine that runs it, but the simulator's watch, which only hears, and
 # decision 99's two: the policy door in commit.rs and read.rs, and the pointer that loads an actor's bundle in
 # commit.rs; the transaction holds what SPEC's section 0 lists and nothing more; the step takes only plain data; and a workflow
-# of an approval, a charge, its compensation, a wait, a child and a message runs on the real step, each move one
+# of an approval, a charge, its compensation, a wait, a child and a message runs on the production step, each move one
 # step, all later work data.
 # covers = ["S-WORK-08"]
 # route = "structure"

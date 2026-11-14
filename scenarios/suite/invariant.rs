@@ -654,6 +654,34 @@ impl<'a> Observed<'a> {
         })
     }
 
+    /// Each actor this node serves at the epoch the bucket's owner record names (`holding`), with that epoch.
+    #[must_use]
+    pub fn serving(&self, node: u64) -> Vec<(String, u64)> {
+        let nodes = self.world.nodes();
+        let Some(view) = nodes.iter().find(|view| view.id() == node) else {
+            return vec![];
+        };
+        let owns = |actor: &str, epoch: u64| self.world.owner_epoch(actor) == Some(epoch);
+        let serves = view
+            .actor_reports()
+            .into_iter()
+            .filter_map(|report| match report.holding {
+                Holding::Serving { epoch } if owns(&report.actor, epoch) => Some((report.actor, epoch)),
+                Holding::Serving { .. } | Holding::NotHeld | Holding::InItsHook | Holding::OnItsWay => None,
+            });
+        serves.collect()
+    }
+
+    /// This node's life now, by how many processes it has had (`NodeView::boots`), or `None` while it is down.
+    #[must_use]
+    pub fn life(&self, node: u64) -> Option<u64> {
+        let nodes = self.world.nodes();
+        nodes
+            .iter()
+            .find(|view| view.id() == node)
+            .map(temper_sim::NodeView::boots)
+    }
+
     /// The change files the bucket holds for this actor.
     #[must_use]
     pub fn bucket_files(&self, actor: &str) -> Vec<StoredFile> {

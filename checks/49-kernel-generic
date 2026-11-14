@@ -4,8 +4,8 @@
 # is a capability v2 drops is linked at any depth. From the compiler's MIR of every kernel crate: nothing
 # compares a literal with a value at run time or makes a name from one, but where a crate reads the words of
 # a language or a wire, each named in the program with why. From every file of theirs as tokens: no name or
-# literal says a product model v1 special-cased or a capability v2 drops. Through the real loader: a TLA+,
-# TOML or CSDL file is refused, and the IR's kinds are the closed set. Through the real skin, loader, step
+# literal says a product model v1 special-cased or a capability v2 drops. Through the production loader: a TLA+,
+# TOML or CSDL file is refused, and the IR's kinds are the closed set. Through the production skin, loader, step
 # and machine: every declared name of a fixture app and of the whole-form fixture renamed, the trace of a
 # seeded walk of moves is the same apart from names, whatever order the new names sort in. The fixture app
 # declares what v1 special-cased, Repository, Ref, ToolDefinition, a status Deleted and a field Owner.

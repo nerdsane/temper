@@ -152,11 +152,37 @@ the logs show only `receipts: 0`, and no trace at 3108a7723 is taken, so whether
 is not shown. At fd400c4c6, the outside world's failures still on in the setup, 24 held none. The seeds' runs:
 run/logs/dstp-B/setup-first-tip-storm-0-63.log in the records.
 
+At main d200f3060 and ad6cde0d8, seeds 0-15 hold no receipt on 5, 9, 10 and 13 and pass on the other 12, traced with
+prints over d200f3060, never landed (run/unit-notes/storm-no-receipt.md and run/logs/storms/no-receipt-* in the
+records; seed 10 traced only to its 300 s bound). In 5, 9, 10 and 13 no storm move reached a decision: each try was
+dropped, its node's process ending with the request in it, or answered 503 at the door's asks before its record (the
+cluster log, the tenant's log, now and then the control actor's pointer read), but one 401 in seed 13 and two record
+asks in seed 5 that ended with no reply. Seed 5 was the front's: `Front::send` started an ask's time before `Sim::call`
+asked the node's grants and listed the actor's files, so storm-101's record ask, handed on at 592847 ms after passing
+every door ask, ended unheard that millisecond and its shell answered `503 {"code":"unknown"}`. From d4a0fd707 an ask's
+time runs from the hand-off, as serve's `Node::ask` counts it after `Shell::ask`'s grants ask and listing, and seed 5
+passes (trace cb1984ccd6370ef8, 6 receipts; run/logs/storms/front-ask-bound-red-green-d4a0fd707.log in the records,
+where of seeds 0-15 only 5 and 6 move, and 6 passes at both); the same ask is answered Applied at position 0
+(no-receipt-experiment-seed-5.log, a scratch commit with the same trace). Seeds 9 and 13, and 10 by its partial trace,
+are the seed's faults: each draws the crash family (CrashRestart, CrashInCommit, CrashBetweenWrites, NodeLost) at x4
+and asks few moves, about 2, 7 and 6 request steps, where seed 8, also at x4 with about 15, and seed 19, at x4 with
+about 21, pass; with that family off or at x1, seeds with 2 to 8 request steps pass. In seeds 0-15, passing ones too,
+nodes stopped on "S3 startup conditional-write probe failed" 4 to 967 times a seed. In 5, 9 and 13, 121 of 195, 121 of
+234 and 72 of 147 of those stops came while a partition cut the node from the bucket, and none of passing seed 11's 83.
+The pinned runtime stops a process whose probe gets any answer it does not expect (vendor/temperd ownership's
+`probe_result`, and runtime node.rs's exit on `Event::Stopped`), temperd's docs and its own DST restart it as a
+supervisor would, and SPEC asks no node to wait in its process, so the stop and the restart are as SPEC and temperd say.
+Two things there need a run: the simulator restarts a node with no time between lives, and 22, 14 and 30 of those
+stops in 5, 9 and 13 came as a probe write's 2 s ran out while another cut or a full disk held, when the scheduler
+advances the clock faster (C-09's scheduling).
+
 scenario=a_storm_holds_every_invariant seed=13 commit=3108a772397ea2225c9aa99cbf186a9d74b01503 assertion=transition 16755: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: AuditCounts { receipts: 0, refusals: 0, reads: 316, claim_nothing: 0, unjudged: 224 }
 scenario=a_storm_holds_every_invariant seed=22 commit=3108a772397ea2225c9aa99cbf186a9d74b01503 assertion=transition 49020: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: AuditCounts { receipts: 0, refusals: 0, reads: 536, claim_nothing: 0, unjudged: 348 }
 scenario=a_storm_holds_every_invariant seed=33 commit=3108a772397ea2225c9aa99cbf186a9d74b01503 assertion=transition 40206: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: AuditCounts { receipts: 0, refusals: 0, reads: 737, claim_nothing: 0, unjudged: 445 }
 scenario=a_storm_holds_every_invariant seed=34 commit=3108a772397ea2225c9aa99cbf186a9d74b01503 assertion=transition 23587: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: AuditCounts { receipts: 0, refusals: 0, reads: 507, claim_nothing: 0, unjudged: 330 }
 scenario=a_storm_holds_every_invariant seed=61 commit=3108a772397ea2225c9aa99cbf186a9d74b01503 assertion=transition 19035: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: AuditCounts { receipts: 0, refusals: 0, reads: 494, claim_nothing: 0, unjudged: 320 }
+scenario=a_storm_holds_every_invariant seed=9 commit=d4a0fd707948bc8b49ff670a7ddb343c3edef3b3 assertion=transition 23556: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: AuditCounts { receipts: 0, refusals: 0, reads: 338, claim_nothing: 0, unjudged: 243 }
+scenario=a_storm_holds_every_invariant seed=10 commit=d4a0fd707948bc8b49ff670a7ddb343c3edef3b3 assertion=transition 51899: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: AuditCounts { receipts: 0, refusals: 0, reads: 541, claim_nothing: 0, unjudged: 360 }
 
 ## A tell's resend past its destination's keys window (DST-FINDINGS 228)
 

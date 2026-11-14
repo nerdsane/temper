@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# The serving program itself, as a real process on a real bucket and real disk (C-15), by tools/first-run/run.sh: only
-# what a verdict lets it load is served, and an app with no verdict gets nothing. Moves commit and read back through the
-# policy door, what the door or the caller's tenant refuses is refused, a record outlives kill -9, and a node whose bucket
+# The serving program itself, as an OS process on a SeaweedFS bucket and the host's disk (C-15), by
+# tools/first-run/run.sh: only what a verdict lets it load is served, and an app with no verdict gets nothing. Moves
+# commit and read back through the policy door, what the door or the caller's tenant refuses is refused, a record
+# outlives kill -9, and a node whose bucket
 # has gone ends its own process. A role an owner gives by its route decides a move, in that life and the next, and goes
 # when it is taken (S-POLICY-03, S-POLICY-04).
 # The bucket is docker's SeaweedFS, pinned by its digest, so a machine this runs on needs docker and that image or a way
@@ -60,9 +61,10 @@ for _ in $(seq 1 60); do
 done
 [ "$(s3 -X DELETE "$endpoint/run/ready")" = 204 ] || { echo "serve-runs: the bucket did not come up"; exit 2; }
 
-# The same run, its later life started with no --app as well: the real path, where a node finds an app installed through
-# the front in its store after boot, on every restart. Its requests wait for what that app's control actor holds of its
-# grants and are answered as the run with --app answers them (S-CLUSTER-03, S-POLICY-04, S-COMMIT-02; DST finding 189).
+# The same run, its later life started with no --app as well: the production path, where a node finds an app installed
+# through the front in its store after boot, on every restart. Its requests wait for what that app's control actor holds
+# of its grants and are answered as the run with --app answers them (S-CLUSTER-03, S-POLICY-04, S-COMMIT-02; DST finding
+# 189).
 # It goes first, in a bucket of its own, since the run after it ends by stopping the bucket.
 s3 -X PUT "$endpoint/front" >/dev/null
 FIRST_RUN_NO_APP=1 FIRST_RUN_PORT=$listen tools/first-run/run.sh "$work/front" "$endpoint" front "$work/secrets/keys" \

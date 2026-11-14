@@ -288,9 +288,10 @@ impl<'p, 'a> Checker<'p, 'a> {
         Refusal::plain(self.text_of(module), span, Reason::Limit(reached))
     }
 
-    /// One level further down from `depth`, or the refusal for passing the limit at `span`.
-    fn below(&self, module: usize, span: Span, depth: DepthLeft) -> Types<Below> {
-        depth.deeper().map_err(|reached| self.limit_at(module, span, reached))
+    /// The level a caller's `depth.deeper()` went down to, or the refusal at `span` for passing the limit there, as
+    /// `Lowering::below` gives.
+    fn below(&self, module: usize, span: Span, deeper: Result<Below, LimitReached>) -> Types<Below> {
+        deeper.map_err(|reached| self.limit_at(module, span, reached))
     }
 
     fn limit_in(&self, module: usize, reached: LimitReached) -> Refusal {
@@ -340,7 +341,7 @@ impl<'p, 'a> Checker<'p, 'a> {
         span: Span,
         depth: DepthLeft,
     ) -> Types<Ty> {
-        let below = self.below(module, span, depth)?;
+        let below = self.below(module, span, depth.deeper())?;
         if arguments.is_empty()
             && let Some(known) = self.aliases.get(&(module, name))
         {
@@ -381,7 +382,7 @@ impl<'p, 'a> Checker<'p, 'a> {
         span: Span,
         depth: DepthLeft,
     ) -> Types<Ty> {
-        let below = self.below(module, span, depth)?;
+        let below = self.below(module, span, depth.deeper())?;
         match declared {
             TypeDeclared::Abstract => Ok(Ty::Constant(name.to_string())),
             TypeDeclared::Alias { head, aliased } => {
@@ -440,7 +441,7 @@ impl<'p, 'a> Checker<'p, 'a> {
         held: &mut BTreeMap<&'a str, Ty>,
         depth: DepthLeft,
     ) -> Types<Ty> {
-        let below = self.below(module, ty.span, depth)?;
+        let below = self.below(module, ty.span, depth.deeper())?;
         Ok(match &ty.kind {
             TypeKind::Int => Ty::Int,
             TypeKind::Str => Ty::Str,
@@ -505,7 +506,7 @@ impl<'p, 'a> Checker<'p, 'a> {
         span: Span,
         depth: DepthLeft,
     ) -> Types<Ty> {
-        let below = self.below(module, span, depth)?;
+        let below = self.below(module, span, depth.deeper())?;
         let Some((behind, _)) = self.program.find_type(module, name) else {
             return self.refuse_named(module, span, Reason::UnknownType, name.last().text);
         };
@@ -576,7 +577,7 @@ impl<'p, 'a> Checker<'p, 'a> {
     }
 
     fn signature_type(&mut self, module: usize, definition: &'a OperatorDefinition<'a>, depth: DepthLeft) -> Types<Ty> {
-        let below = self.below(module, definition.span, depth)?;
+        let below = self.below(module, definition.span, depth.deeper())?;
         let mut held = BTreeMap::new();
         match &definition.signature {
             Signature::Annotated { parameters, result } => {
@@ -611,7 +612,7 @@ impl<'p, 'a> Checker<'p, 'a> {
         env: Env<'a>,
         depth: DepthLeft,
     ) -> Types<Ty> {
-        let below = self.below(module, definition.span, depth)?;
+        let below = self.below(module, definition.span, depth.deeper())?;
         let mut held = BTreeMap::new();
         let top_level = env.is_empty();
         let mut env = env;
@@ -661,7 +662,7 @@ impl<'p, 'a> Checker<'p, 'a> {
 
     fn infer(&mut self, module: usize, expr: &'a Expr<'a>, env: &mut Env<'a>, depth: DepthLeft) -> Types<Ty> {
         let span = expr.span;
-        let below = self.below(module, span, depth)?;
+        let below = self.below(module, span, depth.deeper())?;
         match &expr.kind {
             ExprKind::Name(name) => self.name_type(module, name, env, span, &below),
             ExprKind::Integer(_) => Ok(Ty::Int),
@@ -1040,7 +1041,7 @@ impl<'p, 'a> Checker<'p, 'a> {
         env: &mut Env<'a>,
         depth: DepthLeft,
     ) -> Types<Ty> {
-        let below = self.below(module, span, depth)?;
+        let below = self.below(module, span, depth.deeper())?;
         let plain = operator.as_plain().map(|plain| plain.text);
         let is_local = plain.is_some_and(|plain| env.iter().any(|bound| bound.name == plain));
         if let (Some(plain), false) = (plain, is_local)
@@ -1087,7 +1088,7 @@ impl<'p, 'a> Checker<'p, 'a> {
         env: &mut Env<'a>,
         depth: DepthLeft,
     ) -> Types<Ty> {
-        let below = self.below(module, span, depth)?;
+        let below = self.below(module, span, depth.deeper())?;
         let given = self.infer_arguments(module, arguments, env, below.child())?;
         match form {
             "Set" | "List" => {
@@ -1223,7 +1224,7 @@ impl<'p, 'a> Checker<'p, 'a> {
         env: &mut Env<'a>,
         depth: DepthLeft,
     ) -> Types<Ty> {
-        let below = self.below(module, span, depth)?;
+        let below = self.below(module, span, depth.deeper())?;
         let of = self.infer(module, scrutinee, env, below.child())?;
         let result = self.unifier.fresh();
         let mut fields = BTreeMap::new();

@@ -2226,9 +2226,12 @@ fn children_named(
         }
         for (of_type, rows) in state.records.iter() {
             ids.extend(rows.keys().filter(|_| of_type == record).cloned());
+            let mut held = Vec::new();
             for field in rows.values().flat_map(|row| row.fields.values()) {
-                ids_held(field, record, DepthLeft::of(RECURSION), &mut ids);
+                ids_held(field, DepthLeft::of(RECURSION), &mut held);
             }
+            let of_its_type = held.into_iter().filter(|(of, _)| *of == record);
+            ids.extend(of_its_type.map(|(_, id)| id.clone()));
         }
         let ids: Vec<Value> = ids.into_iter().map(|id| id_value(record, id)).collect();
         let mut named = extended(all, key, &ids);
@@ -2239,17 +2242,15 @@ fn children_named(
     all.map(|all| all.into_iter().map(Arc::new).collect())
 }
 
-/// Each id of this record type a value holds, as deep as it goes. `Value::Id` is the one case that holds a record's
-/// id, as `Value`'s definition says, so a new case that holds one must be named here.
-fn ids_held(value: &Value, record: &Name, depth: DepthLeft, ids: &mut BTreeSet<OpaqueId>) {
+/// Each record's id a value holds, as deep as it goes, with its record's type, which its caller picks by. `Value::Id` is
+/// the one case that holds a record's id, as `Value`'s definition says, so a new case that holds one must be named here.
+fn ids_held<'v>(value: &'v Value, depth: DepthLeft, ids: &mut Vec<(&'v Name, &'v OpaqueId)>) {
     let Ok(below) = depth.deeper() else { return };
-    if let Value::Id { record: of, id } = value
-        && of == record
-    {
-        ids.insert(id.clone());
+    if let Value::Id { record, id } = value {
+        ids.push((record, id));
     }
     for part in value.parts() {
-        ids_held(part, record, below.child(), ids);
+        ids_held(part, below.child(), ids);
     }
 }
 

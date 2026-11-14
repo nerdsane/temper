@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # The IR's kinds and value types are the closed set SPEC lists, each kind with its stated proof method
-# and no catch-all in any code that reads them, and each action's input is a closed schema: the real
-# loader and the real request check refuse every fixture they must, each for its typed reason. The real
+# and no catch-all in any code that reads them, and each action's input is a closed schema: the production
+# loader and the production request check refuse every fixture they must, each for its typed reason. The production
 # step reads every effect on the records before the move, on the worked example's loss message too, and
 # changes a field only through a declared effect, on a child too; a fixture statechart runs as its written
 # rules say; every mark and each key's source comes through the skin as it was written, and so does each
 # destination, route, key handle, statement, grant, path, contract, converter, limit and import of the whole-form
-# fixture; a route's path and its verifier are closed; nothing but `check_request` builds a `CheckedInput`; the real
-# actor machine refuses an undeclared key and hands in what each key the kernel gives must hold; and an integer past
-# any machine word stays whole through the step, the store encoding and a commit row, a quotient and a remainder
-# keeping their signs.
+# fixture; a route's path and its verifier are closed; nothing but `check_request` builds a `CheckedInput`; the
+# production actor machine refuses an undeclared key and hands in what each key the kernel gives must hold; and an
+# integer past any machine word stays whole through the step, the store encoding and a commit row, a quotient and a
+# remainder keeping their signs.
 # covers = ["S-IR-04", "S-IR-06"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
