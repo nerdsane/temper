@@ -7,7 +7,7 @@ import Translation.Billing
 
 This shows the theorem is not empty. Each rule's questions are generated from the IR and proved
 valid here by `simp` and `grind`, standing in for a solver, and the main theorem then gives the rule
-on every run. `RealRuns` shows the runs of this app do real work.
+on every run. `RealRuns` shows the runs of this app do actual work.
 -/
 
 namespace Translation.Example
@@ -124,7 +124,7 @@ theorem answered_rule_questions_are_valid :
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> the_answer_is_valid [isAsked, isAnswered]
 
 /-- A charge that is asked gets answered on every run on which everything queued ends, on each of the call's
-four outcomes, whatever people do or do not do. A rule about real follow-ons the IR can write, and the kernel's
+four outcomes, whatever people do or do not do. A rule about follow-ons the IR can write, and the kernel's
 own ends are all it leans on. -/
 theorem every_charge_is_answered : answeredRule.HoldsOnEveryRun billing :=
   valid_questions_mean_the_rule_holds billing answeredRule _ rfl
@@ -139,7 +139,7 @@ def chargeSpends : Action := { chargeDone with
   effects := [⟨statusField, .literal "Done"⟩,
     ⟨left, .minusCount (.read .record left) (.literal (100 : Int))⟩] }
 
-/-- A move that arrives must not stop. A count holding less than 100 makes this one stop, so the real step
+/-- A move that arrives must not stop. A count holding less than 100 makes this one stop, so the Rust step
 refuses it, the record stays asked and the rule is false there. The question says so, and it gets no proof. -/
 theorem an_arriving_move_that_can_stop_has_an_invalid_question :
     ¬ (endingArrives isAnswered isAsked chargeSpends).Valid := by
@@ -201,7 +201,7 @@ theorem settles_rule_questions_are_valid :
   refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> the_answer_is_valid [isOpen, isSettled]
 
 /-- Every open invoice settles on every run on which everything queued ends and nothing gives up, whatever
-people do or do not do. A real timer, with no action of its own for a give-up, gets this far. -/
+people do or do not do. An actual timer, with no action of its own for a give-up, gets this far. -/
 theorem every_open_invoice_settles_while_nothing_gives_up :
     settlesRule.HoldsWhileNothingGivesUp billing :=
   delivery_questions_mean_the_rule_holds_while_nothing_gives_up billing settlesRule _ rfl

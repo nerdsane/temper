@@ -4,7 +4,7 @@ checker gave it, so that the Lean build holds Lean's checker to the same verdict
 that build, and a Rust verdict that changes makes what this writes differ from what is stored.
 
 What goes through both:
-- each proof cvc5 wrote, in stored/, of a question in proofs/checker/questions, as the gate translates it;
+- each proof cvc5 wrote, in stored/, of a question in proofs/checker/questions, as the proof check translates it;
 - each agent's proof in proofs/checker/agent;
 - each proof in proofs/checker/refused, all of which must be refused, the lemma-refused rows' lemmas too;
 - the lemma-not-held rows' proofs, which the Rust checker must refuse with the lemma handed in;

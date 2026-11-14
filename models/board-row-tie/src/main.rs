@@ -1,9 +1,9 @@
-//! `board-row-tie walk [rule ...]`: seeded walks of the board model, its node's steps asked of the real `Pointers::turn` in
-//! `temper_host::pointers`, its handlers' starts of the real start hook, and its control steps of the real control actor, with
-//! the node's board between them as rows in memory. No node is in memory: a turn is a function of the board and of what
-//! `NodeFacts` says, and what it says here is the model's own state. At each step the two must agree on what the row names,
-//! what is drained, what each handler serves under, and when a deploy is answered. `README.md` says what this reaches and
-//! what it doesn't.
+//! `board-row-tie walk [rule ...]`: seeded walks of the board model against production code: its node's steps asked of
+//! `Pointers::turn` in `temper_host::pointers`, its handlers' starts of the start hook, and its control steps of the control
+//! actor, with the node's board between them as rows in memory. No node is in memory: a turn is a function of the board and
+//! of what `NodeFacts` says, and what it says here is the model's own state. At each step the two must agree on what the row
+//! names, what is drained, what each handler serves under, and when a deploy is answered. `README.md` says what this reaches
+//! and what it doesn't.
 #[path = "../../kernel/stateright/board-held/src/model.rs"]
 mod model;
 #[path = "../../kernel/stateright/board-held/src/props.rs"]
@@ -294,8 +294,8 @@ fn kept(pointers: &Pointers) -> Result<Kept, String> {
     Ok(Kept { unread: flag("drain_unread")?, settled: flag("older_life_settled")?, drained })
 }
 
-/// The real code on one node: the control actor on its holder and what the model's commit steps have done with its rows, the
-/// node's board, one life's `Pointers`, and each actor's start hook.
+/// The production code on one node: the control actor on its holder and what the model's commit steps have done with its
+/// rows, the node's board, one life's `Pointers`, and each actor's start hook.
 struct Real {
     machine: ServedMachine,
     /// What the node holds, which a control request reads through.

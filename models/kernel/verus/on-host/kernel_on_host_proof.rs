@@ -88,10 +88,10 @@
 //   - A digest is taken to be what it digests: no two inputs share one.
 //
 // WHERE THIS DIFFERS FROM THE PROTOCOL, each because the host carries it or a handler sees no other memory:
-//   - Sends in the commit's own transaction. A call's request is the Begin's own send, so the gate lets it out once, durable, from
+//   - Sends in the commit's own transaction. A call's request is the Begin's own send, so the recheck lets it out once, durable, from
 //     the holder that journaled it: R-7 with no began or called. A claim's request is the send of a new Ask commit, whose count gives the
 //     attempt number: `asked` and `pend` become durable, at one more commit per attempt (B-03). A status query's end is a Queried commit, not memory.
-//   - No G-FRESH. A reply that writes nothing waits in the gate for the whole history it read, so it leaves only if that is durable and the
+//   - No G-FRESH. A reply that writes nothing waits at the recheck for the whole history it read, so it leaves only if that is durable and the
 //     holder still owns the actor. ClaimResend and a resend of a lost item need no step: the wire never shrinks, and one entry can be read often.
 //   - Claim ids carry the attempt, and no epoch or position. A GiveUp names its claim, where 3.2 names the record's actor.
 //   - G-CLAIM also asks that the claim was asked for here and not carried before, since a key can commit again after its window.
@@ -108,8 +108,8 @@
 //        refusal read from a tail that is lost at a takeover would otherwise answer a client about a history that no longer exists
 //        (host_lets_a_read_only_reply_out_at_once).
 //   F-H3 "One handler at a time" must include that a handler sees its holder's earlier writes before they are durable.
-//   F-H4 Ids from the actor and position are safe here only with the gate: a lost tail's position can hold another commit later, and its
-//        sends must never have left. On this host they cannot. Without the gate an id can name two commits.
+//   F-H4 Ids from the actor and position are safe here only with the recheck: a lost tail's position can hold another commit later, and its
+//        sends must never have left. On this host they cannot. Without the recheck an id can name two commits.
 //   F-H5 `now` can go back across a takeover, so the machine, not the host, must keep commit time from going back.
 //
 // CORRESPONDENCE. Request (4.1) request; StartFire (4.2) start_fire; Deliver, Receive, ReceiveReply, EndUnknown (4.3) deliver, receive,
@@ -172,7 +172,7 @@ pub enum Answer {
 
 pub enum ClaimResult { Granted { position: nat }, Taken { other: Scope }, Released }
 
-/// What a move can send (3.5). Every item leaves through the reply gate.
+/// What a move can send (3.5). Every item leaves through the recheck.
 pub enum Item {
     Answer(Answer),
     Message(Message),
@@ -929,7 +929,7 @@ pub open spec fn decide(c: Consts, a: Scope, s: ActorState, position: nat, input
 // =====================================================================================
 
 /// What one holder of one actor has done. Its handlers read and extend `history`. `history` up to `durable`
-/// is in every later restore. `waiting` holds what its handlers sent: the reply gate. The rest is 4.7, in this holder's
+/// is in every later restore. `waiting` is what its handlers sent, for the recheck. The rest is 4.7, in this holder's
 /// own area: `snapshot` is its cached state at `snapshot_at`, `copy` what the off-path copy holds, and `base` how far its
 /// log is compacted. `history` keeps every record, as 3.3's log does, so a property can name one. A handler
 /// reads no position below `snapshot_at`, and a position below `base` can be read only from `copy`.
@@ -1022,7 +1022,7 @@ pub open spec fn work_after_transaction(a: Scope, work: Work, commit: Option<Com
 }
 
 /// Seam, "only if the holder still owns the actor": the fence at the reply. Nothing a replaced holder's
-/// gate holds ever leaves, though what it stored can become visible through a restore (take_over).
+/// recheck holds ever leaves, though what it stored can become visible through a restore (take_over).
 pub open spec fn g_holder_still_owns(actor: ActorOnHost, generation: nat) -> bool {
     generation == actor.owner
 }
@@ -1102,7 +1102,7 @@ pub open spec fn make_durable(c: Consts, s: State, s2: State, a: Scope, generati
     }
 }
 
-/// The reply gate: one waiting item leaves, once, and a call request is counted (E-4).
+/// The recheck: one waiting item leaves, once, and a call request is counted (E-4).
 pub open spec fn release(c: Consts, s: State, s2: State, a: Scope, generation: nat, sent: Sent) -> bool {
     let actor = s.actors[a];
     let work = actor.work[generation];
@@ -1121,7 +1121,7 @@ pub open spec fn release(c: Consts, s: State, s2: State, a: Scope, generation: n
 /// A takeover: a new holder lists what its restore reads, `keep` commits of `from`'s history, and owns the
 /// actor unless a later holder has already listed. `from` may be a replaced holder: its late write can be
 /// restored, with no failure if it lands before this listing (section 0's restore window). The old holder's
-/// work stays, and whatever waits in its gate never leaves. kernel_on_host_restore.rs shows that areas, a
+/// work stays, and whatever waits at its recheck never leaves. kernel_on_host_restore.rs shows that areas, a
 /// conditional claim and a first snapshot give this step for any size.
 pub open spec fn take_over(c: Consts, s: State, s2: State, a: Scope, from: nat, keep: nat, new_generation: nat) -> bool {
     let actor = s.actors[a];
@@ -2148,7 +2148,7 @@ pub open spec fn commit_ok(c: Consts, s: State, r: Commit) -> bool {
     cause_is_in(s, r.cause) && op_matches_cause(r) && clock_facts(c, s, r)
 }
 
-/// A HeldBy answer read a real answer, sent to this very attempt.
+/// A HeldBy answer read an answer on the wire, sent to this very attempt.
 pub open spec fn read_a_real_answer(s: State, item: Item) -> bool {
     match item {
         Item::Answer(Answer::HeldBy { claim, fingerprint, other, time, taken_from, taken_after }) =>
@@ -2628,7 +2628,7 @@ pub proof fn lemma_make_durable(c: Consts, s: State, s2: State, a: Scope, durabl
     }
 }
 
-/// The reply gate: an item leaves once what it rests on is durable, and only from the owner.
+/// The recheck: an item leaves once what it rests on is durable, and only from the owner.
 pub proof fn lemma_release(c: Consts, s: State, s2: State, a: Scope, generation: nat, leaving: Sent)
     requires
         inv(c, s),
@@ -2658,7 +2658,7 @@ pub proof fn lemma_release(c: Consts, s: State, s2: State, a: Scope, generation:
     lemma_attempts_after_release(c, s, s2, a, leaving);
 }
 
-/// E-4's ledger across the reply gate: one Begin per attempt, so one waiting request per attempt.
+/// E-4's ledger across the recheck: one Begin per attempt, so one waiting request per attempt.
 pub proof fn lemma_attempts_after_release(c: Consts, s: State, s2: State, a: Scope, leaving: Sent)
     requires
         inv(c, s),
@@ -2754,7 +2754,7 @@ pub proof fn lemma_load_gives_the_fold(c: Consts, a: Scope, work: Work)
     assert(work.history.take(work.history.len() as int) =~= work.history);
 }
 
-/// A holder's snapshot, copy or base changes: its history, what is durable and its gate stay, and so does all else.
+/// A holder's snapshot, copy or base changes: its history, what is durable and what waits stay, and so does all else.
 pub proof fn lemma_files_change(c: Consts, s: State, s2: State, a: Scope, generation: nat, new_work: Work)
     requires
         inv(c, s),
@@ -3707,7 +3707,7 @@ pub proof fn theorem_a_move_reads_only_its_scope(c: Consts, s1: State, s2: State
 }
 
 /// A move at a scope writes only that scope: every other actor stays exactly as it was, and what it
-/// sends waits in its own gate. The wire, the destinations and the clock do not change.
+/// sends waits at its own recheck. The wire, the destinations and the clock do not change.
 pub proof fn theorem_a_move_writes_only_its_scope(c: Consts, s: State, s2: State, a: Scope, generation: nat, input: Input, moment: Moment)
     requires
         run_handler(c, s, s2, a, generation, input, moment),

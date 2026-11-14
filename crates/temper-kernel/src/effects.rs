@@ -3,8 +3,8 @@
 //! reads an effect any other way, so a reader needs no node's memory and no key is ever worked out again.
 //!
 //! A node-local task, off any handler, carries an effect out by asking its actor through the seam: [`EffectAsk`] is
-//! all it can ask, and the machine decides each answer here, from the log it folds in that transaction. The reply a
-//! gate let go to [`EffectAsk::Begin`] is the go-ahead, so only the node that journaled a start sends that attempt,
+//! all it can ask, and the machine decides each answer here, from the log it folds in that transaction. The rechecked
+//! reply to [`EffectAsk::Begin`] is the go-ahead, so only the node that journaled a start sends that attempt,
 //! once. One effect of a record is in flight at a time, and its next waits as what its own commit stored, in log
 //! order. Each record of an actor has a slot of its own, so a child's call goes while its parent's hangs (S-WORK-07).
 
@@ -81,8 +81,8 @@ pub enum EffectOutcome {
 /// What a commit journals of one effect, named by the key its asking commit stored.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EffectEntry {
-    /// An attempt starts, under this holder's epoch. The gated reply to this commit is its node's go-ahead, and only
-    /// that node sends it, once. Attempts count from 1.
+    /// An attempt starts, under this holder's epoch. The rechecked reply to this commit is its node's go-ahead, and
+    /// only that node sends it, once. Attempts count from 1.
     Started { key: String, attempt: u32, epoch: u64 },
     /// That attempt ended, as its own node said, or as `Unknown` from a new holder that found no end. `retry_at` is
     /// when the next attempt may begin, stored here with the jitter it was worked out with, if one may.
@@ -669,7 +669,7 @@ impl Working {
     }
 }
 
-/// The answer to [`EffectAsk::Begin`], which only a gate let go: this node may send this attempt, once, or it may not.
+/// The answer to [`EffectAsk::Begin`], which only the recheck let go: this node may send this attempt, once, or not.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GoAhead {
     Send {
@@ -680,7 +680,7 @@ pub enum GoAhead {
         refused_path: Option<Name>,
         deadline: Milliseconds,
         /// For a resend, how long the window of what its target keeps keys for and the effects' retry window has left at
-        /// its start's commit time. The reply gate may let the go-ahead go long after the start, and a resend is sent
+        /// its start's commit time. The recheck may let the go-ahead go long after the start, and a resend is sent
         /// only "inside the time the destination declares its target keeps keys (S-DOOR-12), after which the effect
         /// ends unknown" (S-WORK-07), so its node sends nothing once that much has passed on its clocks since it asked
         /// to begin. A first attempt has none, as the window bounds resends only.

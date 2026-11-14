@@ -82,7 +82,7 @@ pub enum FailedCall {
     OutOfInstructions,
     /// It reached its memory or table limit, whether growing or at instantiation.
     OverMemory,
-    /// It reached the real-time deadline, the one stop known to work on a loop of `memory.fill`.
+    /// It reached the elapsed-time deadline, the one stop known to work on a loop of `memory.fill`.
     PastDeadline,
     /// It answered, and the answer is not of its interface's type or the contract's, or holds more than may cross into
     /// the host, so it is never used.
@@ -205,8 +205,8 @@ pub enum DoorHeard {
 /// ordinal of its door call in the run (S-MODULE-11).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DoorEntry {
-    /// The call at this place starts under this holder's epoch, its request's digest journaled before it is sent. The gated
-    /// reply to this commit is its node's go-ahead, and only that node sends it, once.
+    /// The call at this place starts under this holder's epoch, its request's digest journaled before it is sent.
+    /// The rechecked reply to this commit is its node's go-ahead, and only that node sends it, once.
     Started {
         key: String,
         place: u32,
@@ -477,7 +477,7 @@ pub(crate) fn read_door_journal(reader: &mut Reader<'_>) -> Result<Vec<DoorEntry
 }
 
 /// The answer to a run's door call ask, [`crate::effects::EffectAsk::DoorCall`] or
-/// [`crate::effects::EffectAsk::DoorEnded`], which only a gate let go.
+/// [`crate::effects::EffectAsk::DoorEnded`], which only the recheck let go.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DoorGoAhead {
     /// Hand the module this, as the run's journal holds it.

@@ -180,8 +180,8 @@ pub trait NodeFacts {
 
 /// A node's facts for its turn, read through what it reads of itself (`temperd_execution::facts::NodeReads`): its clock,
 /// what its execution holds and its store. The rules over those reads are temperd's own (`temperd_execution::facts`), as
-/// a real node's `Node::open_work`, `held_under`, `stored_under` and `standing` run them, so serve and the simulator each
-/// hand over only their reads and neither keeps a rule of its own (A1-6).
+/// a production node's `Node::open_work`, `held_under`, `stored_under` and `standing` run them, so serve and the
+/// simulator each hand over only their reads and neither keeps a rule of its own (A1-6).
 pub struct FactsOf<'a, R: ?Sized>(pub &'a R);
 
 impl<R: NodeReads + ?Sized> NodeFacts for FactsOf<'_, R> {

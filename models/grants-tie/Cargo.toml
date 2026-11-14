@@ -2,7 +2,7 @@
 name = "grants-tie"
 version = "0.1.0"
 edition = "2024"
-description = "Walks the grants model and holds the real control actor and a node's following of its grants to it, both ways"
+description = "Walks the grants model and holds the production control actor and a node's following of its grants to it, both ways"
 
 [dependencies]
 small = { path = "../kernel/stateright/small" }
