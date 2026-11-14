@@ -1071,6 +1071,16 @@ impl<A: SimActor> Peeked<A> {
     }
 }
 
+/// As the cluster it holds shows itself: the names are a cache of `runtime_name`, which says nothing more.
+impl<A: SimActor> Debug for Peeked<A>
+where
+    Cluster<A>: Debug,
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        Debug::fmt(&self.cluster, f)
+    }
+}
+
 impl<A: SimActor> std::ops::Deref for Peeked<A> {
     type Target = Cluster<A>;
     fn deref(&self) -> &Cluster<A> {
