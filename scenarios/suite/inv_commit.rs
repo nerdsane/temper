@@ -1,5 +1,5 @@
-//! What one commit holds of its move, read from each node's log as each commit and restore there shows it, as it comes
-//! (decision 208), and from every log a node serves at the run's end. Three judges, each written
+//! What one commit holds of its move, read from each node's log once each commit or restore there changes it, as it
+//! comes (decision 208), and from every log a node serves at the run's end. Three judges, each written
 //! from its SPEC entry's words and naming that entry once another hand's plant of it is caught here (run/unit-notes/
 //! suite-coverage.md); until then each names none.
 //!
@@ -67,15 +67,15 @@
 //! (the kernel's own, which a judge would have to compute again), a repeat refused where it should have its receipt, a
 //! repeat past If-Match or a pin, and a caller's key that equals a follow-on's.
 //!
-//! While the run goes on, each judges, after each transition, the node's log of each actor that a commit or a restore
-//! of that transition showed, as that event read it (`Seen::logs`): a commit's, as its `Committing` read the rows it
-//! would leave and its node's report then said it committed, and a restore's, as the restore gave them. Each judges each
-//! such log from the first row no earlier look judged in it, when its rows begin with the rows judged before, with what
-//! judging those left; any other log is judged again from its first row. A log shown by a commit whose rows did not
-//! read, or on a node whose disk a fault changed where it lay, is kept and read from its node at every later look, never
-//! skipped (unread.rs). At the run's end, after the quiet phase, each judges every log a node serves, as a look after
-//! every step did before, and each still kept then breaks the judge that kept it. A row that does not decode breaks it.
-//! What changes a log with no commit or restore, if anything did, is seen at that log's next commit or at the end.
+//! While the run goes on, each judges, after each transition, the node's log of each actor that a commit (its node's
+//! report said it committed: `Event::Committed`) or a restore (`Event::Restored`) of that transition changed, read from
+//! that node as it serves it (`Seen::shown`, `Unread::look_at`), not every log after every step. Each judges each such
+//! log from the first row no earlier look judged in it, when its rows begin with the rows judged before, with what
+//! judging those left; any other log is judged again from its first row. A log a look can't read, and every log of a
+//! node whose disk a fault changed where it lay, is kept and read again at every later look, never skipped (unread.rs).
+//! At the run's end, after the quiet phase, each judges every log a node serves, as a look after every step did before,
+//! and each still kept then breaks the judge that kept it. A row that does not decode breaks it. What changes a log with
+//! no commit or restore, if anything did, is seen at that log's next commit or at the end.
 //!
 //! Each says how much it judged, for the seed's report (`judged`, and `counted` beside it), each commit once however
 //! many logs and looks showed it, by its actor and position.
@@ -137,10 +137,9 @@ struct InALog<'a> {
 
 impl LogWalk {
     /// One look: the logs it reads, their commits handed to `judge` in order from the first no earlier look judged in
-    /// each, each with what the commits before it left. While the run goes on, those are the logs this transition's
-    /// events showed (`Seen::logs`: each restore's, then each commit's, as the event read it), and each kept from an
-    /// earlier look, read now; a log an event showed with no rows that read, or on a disk a fault changed where it lay,
-    /// is kept (`Unread::keep`). At the run's end (`new` none), every log the snapshot holds, and each kept.
+    /// each, each with what the commits before it left. While the run goes on, those are the logs a commit or a restore
+    /// of this transition changed (`Seen::shown`), and each kept from an earlier look, read from their nodes now; at the
+    /// run's end (`new` none), every log the snapshot holds, and each kept.
     fn look(
         &self,
         new: Option<&Seen<'_>>,
@@ -151,18 +150,7 @@ impl LogWalk {
         let no_look = |node| seen.disk_damaged(node).then(|| damaged(node));
         let read = match new {
             None => self.unread.look(seen, no_look)?,
-            Some(new) => {
-                let mut read = vec![];
-                for (node, actor, rows) in new.logs() {
-                    match (rows, no_look(node)) {
-                        (Some(rows), None) => read.push((node, actor.to_owned(), rows)),
-                        (None, _) => self.unread.keep((node, actor), unread_commit(node, actor))?,
-                        (Some(_), Some(why)) => self.unread.keep((node, actor), why)?,
-                    }
-                }
-                read.extend(self.unread.look_kept(seen, no_look)?);
-                read
-            }
+            Some(new) => self.unread.look_at(seen, no_look, new.shown())?,
         };
         for (node, actor, rows) in read {
             let (start, mut so_far) = match logs.remove(&(node, actor.clone())) {
@@ -725,11 +713,6 @@ fn spawns(action: &Action, record: &Name) -> bool {
         .effects
         .iter()
         .any(|effect| matches!(effect, Effect::Spawn { record: spawned, .. } if spawned == record))
-}
-
-/// Why a node's log an event showed is kept for a later look: its commit's rows did not read.
-fn unread_commit(node: u64, actor: &str) -> String {
-    format!("{actor} on node {node}: a commit there was reported with its rows unread, so its log is read at a later look")
 }
 
 /// Why a node's log is no look now: a fault changed its disk where it lay.

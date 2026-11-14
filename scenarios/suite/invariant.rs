@@ -102,25 +102,15 @@ pub struct Seen<'a> {
 }
 
 impl Seen<'_> {
-    /// Each node's log of an actor as an event of this transition showed it: each restore's first, as a holder's
-    /// database is restored before anything commits there, then each commit's, in their order; its rows as the event
-    /// read them, `None` for a commit whose rows did not read.
-    pub fn logs(&self) -> impl Iterator<Item = (u64, &str, Option<Vec<temper_kernel::Row>>)> {
-        let restored = self
-            .restored
-            .iter()
-            .map(|one| (one.node, one.actor.as_str(), Some(log_of(&one.rows))));
-        let committed = self
-            .commits
-            .iter()
-            .map(|one| (one.node, one.actor.as_str(), one.rows.as_deref().map(log_of)));
-        restored.chain(committed)
+    /// Each node's log of an actor that an event of this transition changed, by the node and the actor: each a restore
+    /// made ready, and each a commit went into, once each. An invariant that judges logs reads these from their nodes,
+    /// as a look after every step read every log, and judges what is new in them (`Unread::look_at`).
+    #[must_use]
+    pub fn shown(&self) -> BTreeSet<(u64, String)> {
+        let restored = self.restored.iter().map(|one| (one.node, one.actor.clone()));
+        let committed = self.commits.iter().map(|one| (one.node, one.actor.clone()));
+        restored.chain(committed).collect()
     }
-}
-
-/// The rows of an actor's log among these rows of its database, in their order.
-fn log_of(rows: &[temper_kernel::Row]) -> Vec<temper_kernel::Row> {
-    rows.iter().filter(|(key, _)| key.starts_with(LOG_PREFIX)).cloned().collect()
 }
 
 /// One commit, as its node's report said it committed (`temper_sim::Event::Committed`), with the life of its node it
