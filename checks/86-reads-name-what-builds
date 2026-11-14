@@ -6,7 +6,10 @@
 # and the scripts it names run, takes from cargo's dep-info every file under this tree that a package of this tree
 # compiles from, and fails each file the check's inputs, as `temper-v2 inputs` gives them and its kept pass and the
 # background checks take them, leave out (checks/reads-cover/cover.py says how). A command that builds where it was
-# run, such as a model's under models/, is named as not judged.
+# run, such as a model's under models/, is named as not judged. Not judged either, and not named: a program a check
+# compiles with rustc itself, temper-v2's commands but dst and determinism (core-build, crate-graph, no-escapes and
+# one-unsafe-call build the workspace, and are taken as building temper-v2 alone), a helper run through a variable,
+# under timeout or env, or in Python, and a build after a cd on a line of its own.
 #
 # Exit 1 means a reads line misses a file its check's build compiles, and exit 2 that this could not tell.
 # covers = ["C-07"]

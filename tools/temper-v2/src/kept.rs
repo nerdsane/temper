@@ -94,21 +94,6 @@ pub enum Inputs {
     Paths(Vec<String>),
 }
 
-/// `temper-v2 inputs <check>...`: each check's name, a tab, and its inputs as `inputs` gives them from this tree's
-/// files at HEAD, space-separated, or `no reads line` or `unnamed` (checks/86-reads-name-what-builds reads them).
-pub fn inputs_cmd(names: &[String]) -> crate::Result<bool> {
-    let tree = crate::repo_root()?;
-    for name in names {
-        let said = match inputs(&tree, "HEAD", name, &tree.join("checks").join(name)) {
-            Inputs::Paths(paths) => paths.join(" "),
-            Inputs::NoLine => "no reads line".to_string(),
-            Inputs::Unnamed => "unnamed".to_string(),
-        };
-        println!("{name}\t{said}");
-    }
-    Ok(true)
-}
-
 pub fn inputs(tree: &Path, commit: &str, name: &str, script: &Path) -> Inputs {
     let Ok(text) = fs::read_to_string(script) else {
         return Inputs::Unnamed;

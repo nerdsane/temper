@@ -22,7 +22,7 @@ import subprocess
 import sys
 
 ROOT = os.path.realpath(os.getcwd())
-TARGET = os.path.abspath(sys.argv[1])
+TARGET = os.path.realpath(sys.argv[1])
 TOOL = sys.argv[2]
 
 # How a script runs cargo: by name, or through a variable holding its path (tools/seeds/pinned.sh's "$cargo").
@@ -31,7 +31,7 @@ CARGO = re.compile(r'(?:^|[\s(;&|`])(?:cargo|"\$cargo"|\$cargo|"\$\{cargo\}"|\$\
 ENDS = re.compile(r"\|\||&&|;|\||\)|`|\s[0-9]?[<>]")
 # What temper-v2's own commands build, as dst.rs's `build` and determinism.rs's check run them.
 TOOL_BUILDS = {
-    "dst": ("build", ("--workspace", "--bin", "temper-scenarios")),
+    "dst": ("build", ("--bin", "temper-scenarios", "--workspace")),
     "determinism": ("check", ("--workspace", "--all-targets", "--all-features")),
 }
 
@@ -125,7 +125,7 @@ def builds_of(name, tracked):
     """Every build a check runs, from its script and the scripts under checks/ and tools/ it names, and the commands
     that build where this can't tell."""
     seen, texts, builds, untold = {f"checks/{name}"}, [], [], []
-    with open(os.path.join(ROOT, "checks", name)) as script:
+    with open(os.path.join(ROOT, "checks", name), errors="replace") as script:
         texts.append(script.read())
     while texts:
         text = texts.pop()
@@ -176,10 +176,11 @@ def compiled(build):
         if dep_info is None:
             cannot(f"no dep-info beside {message.get('filenames')} for {message.get('target', {}).get('name')}")
         read += 1
-        with open(dep_info) as rules:
+        with open(dep_info, errors="replace") as rules:
             text = rules.read().replace("\\\n", " ")
         for rule in text.splitlines():
-            if ":" not in rule:
+            # rustc ends a unit's dep-info with `# env-dep:NAME=value` lines, which name no file.
+            if rule.startswith("#") or ":" not in rule:
                 continue
             for dep in rule.split(":", 1)[1].replace("\\ ", "\0").split():
                 path = os.path.realpath(dep.replace("\0", " "))
@@ -240,4 +241,7 @@ def main():
     sys.exit(1 if failing else 0)
 
 
-main()
+try:
+    main()
+except (OSError, ValueError, KeyError, IndexError) as error:
+    cannot(f"{type(error).__name__}: {error}")
