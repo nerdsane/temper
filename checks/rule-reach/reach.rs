@@ -1,6 +1,6 @@
 //! How far a rule reaches, under `checks/43-rule-reach`, each held to the reach it reads as. A verdict rests on
 //! it: a rule not proven is runtime-enforced on one actor's records, or refused as needing coordination where it may
-//! read another's (S-VERIFY-03, S-VERIFY-06). The script builds this against the real crates.
+//! read another's (S-VERIFY-03, S-VERIFY-06). The script builds this against v2's crates.
 //! Exit 1 means a promise is broken, and exit 2 means this could not run.
 use std::fs;
 use std::process::ExitCode;

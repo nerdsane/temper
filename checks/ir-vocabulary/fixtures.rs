@@ -1,16 +1,16 @@
-//! `checks/49-ir-vocabulary`, second half (S-IR-04, S-IR-06): the real loader checks and the real
-//! request check, run on fixture apps with no mock, and the one loader on a spec through the real skin.
+//! `checks/49-ir-vocabulary`, second half (S-IR-04, S-IR-06): the production loader checks and the production
+//! request check, run on fixture apps with no mock, and the one loader on a spec through the production skin.
 //!
 //! One whole app that uses every kind must load, and then each way of breaking it must be refused for
 //! its own typed reason, so that a check switched off shows up here even when another would have caught
-//! the same bundle. Requests go through the real schema check the same way. The app is written as IR, and
+//! the same bundle. Requests go through the production schema check the same way. The app is written as IR, and
 //! not as what the Quint skin lowers, because most of its breaks are IR the skin would never write: a
 //! check that holds only against a skin's mistake has nothing else to show it works. So `through_the_skin`
 //! holds the join: what the skin lowers reaches these same checks through the one loader, each refused as
 //! itself, and the forms this file reads as IR come out of the skin as that IR, each destination, route, key
 //! handle, statement, grant, path, contract, converter, limit and import compared with what the file writes.
 //!
-//! The script builds this file against the real crates and runs it.
+//! The script builds this file against v2's crates and runs it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -4383,7 +4383,7 @@ fn every_type_nesting(broken: &mut Vec<String>) {
 
 // ---- counting ----
 
-/// What a rule may not count with, each one short of a form in the way a real one would be.
+/// What a rule may not count with, each one short of a form in the way an author's would be.
 fn counts_outside_the_forms() -> Vec<(&'static str, Expr)> {
     let fold = |over: Expr, start: Expr, body: Expr| Expr::Fold {
         over: Box::new(over),
@@ -5459,7 +5459,7 @@ fn json_table(broken: &mut Vec<String>) {
 
 /// S-IR-06 on a request's values as a route hands them on, each JSON form as it came and read with no type, so a number
 /// is an `Int`, a string a `Text`, an array a `List` and an object a `Record`: each key's type reads it with the kernel's
-/// own `as_its_type` and `key_as_its_type`, and the real schema check takes or refuses what they give. An optional value
+/// own `as_its_type` and `key_as_its_type`, and v2's schema check takes or refuses what they give. An optional value
 /// has one form both ways (decision 191 (q)): where a key holds it, an input key or a record's field, what it holds, or
 /// the key left out for `None`, so the table's `{"Some": v}` and `"None"` are refused there unless what it holds reads
 /// them as itself, as text and an id read `"None"`. Where no key holds it, in a list or as an option's own value, it

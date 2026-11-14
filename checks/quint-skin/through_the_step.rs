@@ -1,10 +1,10 @@
-//! `checks/49-quint-skin`, last part (S-IR-02): what a spec's new forms do, from the real loader through the real step.
+//! `checks/49-quint-skin`, last part (S-IR-02): what a spec's new forms do, from the one loader through the one step.
 //!
 //! `visit_record` in the whole-form fixture holds an action declared opening, the digest and each UTC calendar
 //! part, and `cart_record` an opening action of a record that owns children. On an absent id an opening action runs
 //! from the record's `initial`, on a present id as a normal move, and every other action on an absent id stays not
 //! found. A digest and a calendar part give the known answers here, and a rule may not read what either built. The
-//! script builds this against the real crates.
+//! script builds this against v2's crates.
 
 use std::fs;
 use std::path::Path;

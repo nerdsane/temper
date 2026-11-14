@@ -1,17 +1,17 @@
-//! `checks/49-ir-vocabulary`, third part (S-IR-04, S-IR-06): what the real step and the real actor machine do
-//! with a move, on fixture apps the real loader admits.
+//! `checks/49-ir-vocabulary`, third part (S-IR-04, S-IR-06): what the one step and the kernel's actor machine do
+//! with a move, on fixture apps the one loader admits.
 //!
 //! Every effect reads the records as they were before the move, so its result stands whatever order the effects
 //! are written in, on the worked example's loss message too, whose values here are what Quint gives: `t` is the
 //! record before the move. A statechart runs as its written rules say, and most of all a self-transition that
 //! calls no helper enters nothing. A field changes only through an effect its action declares, whatever the
 //! keys of its input are called, on the move's own record and on a child it spawns or sets. A key its schema
-//! does not declare is refused through the real actor machine, which writes nothing for it, and a key the kernel
-//! gives holds what that machine hands in. An integer keeps every bit past any machine word, through the real
+//! does not declare is refused through the kernel's actor machine, which writes nothing for it, and a key the kernel
+//! gives holds what that machine hands in. An integer keeps every bit past any machine word, through the one
 //! step and through the machine's commit row.
 //!
 //! The rows behind the machine's transaction are the one thing this program stands in for. The script builds it
-//! against the real crates and runs it.
+//! against v2's crates and runs it.
 
 #[path = "../one-door/under_the_door.rs"]
 mod under_the_door;
@@ -247,7 +247,7 @@ fn type_declaring<'a>(table: &'a TransitionTable, action: &str) -> Option<&'a Na
     table.app().actions.iter().find(|one| one.name.as_str() == action).map(|one| &one.record)
 }
 
-/// One move through the real step, its keys through their real schema.
+/// One move through the one step, its keys through their own schema.
 fn run_move(
     table: &TransitionTable,
     actor: &ActorRecords,
@@ -438,7 +438,7 @@ fn pair_app() -> App {
     )
 }
 
-/// A pair holding 1 and 2, with one part of 5 that a real move spawned.
+/// A pair holding 1 and 2, with one part of 5 that its `SeedPart` move spawned.
 fn seeded_pair(table: &TransitionTable) -> Result<ActorRecords, String> {
     let fields = whole_record(
         &[
@@ -605,7 +605,7 @@ impl Lamp {
     }
 }
 
-/// The written rules, on a fixture statechart through the real skin, the one loader and the real step.
+/// The written rules, on a fixture statechart through the production skin, the one loader and the one step.
 fn the_statechart(specs: &Path, broken: &mut Vec<String>) -> Result<(), String> {
     let admitted = loaded(specs, "statechart.qnt")?;
     flattened_to_no_new_kind(&admitted.ir, broken);
@@ -952,7 +952,7 @@ fn child_fields_change_only_through_effects(broken: &mut Vec<String>) -> Result<
     Ok(())
 }
 
-// ---- an undeclared key, through the real actor machine ----
+// ---- an undeclared key, through the kernel's actor machine ----
 
 /// One actor's rows behind the transaction: all a machine sees of the world.
 #[derive(Clone, Default, PartialEq)]
@@ -1299,8 +1299,8 @@ fn big_app() -> App {
     )
 }
 
-/// Integers are unbounded (S-IR-04): each operator keeps every bit through the real step, the one store encoding
-/// holds them, and they come back from a real commit row.
+/// Integers are unbounded (S-IR-04): each operator keeps every bit through the one step, the one store encoding
+/// holds them, and they come back from a commit row the kernel wrote.
 fn integers_past_128_bits(broken: &mut Vec<String>) -> Result<(), String> {
     let table = table_of(big_app(), broken, "the number app");
     let id = OpaqueId::new("n".to_string());

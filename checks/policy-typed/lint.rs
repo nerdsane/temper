@@ -2,7 +2,7 @@
 //!
 //! The data's tokens are read first and on their own, so a statement that can name an action by a string is
 //! found whether or not anything renders it. Then the compiler's MIR of the door says, after name resolution and
-//! with nothing inlined, what it really calls.
+//! with nothing inlined, what it in fact calls.
 //!
 //! What this can't see: text the door builds and hands to Cedar through an entity id, which Cedar never reads as
 //! policy, and which the fixtures hold to by what the door decides.
