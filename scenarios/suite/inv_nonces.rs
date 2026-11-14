@@ -26,6 +26,14 @@
 //! covers = ["S-DOOR-03"] owner = "boot-draws"
 //! route = "dst"
 //!
+//! The commits storm runs it too, as every storm runs every invariant, and there it meets the life-draws plant on 18 of
+//! the 61 seeds that pass without it (plants/S-DOOR-03/a-nodes-vault-draws-alike-in-every-life.patch, at 26069ecda:
+//! run/logs/storms/waits-final-26069ecda-64.log in the records), where the schedule above passes clean on few seeds.
+//! check = "commits_and_logs_hold_through_a_storm"
+//! invariant = "a_nonce_seals_under_a_key_once"
+//! covers = ["S-DOOR-03"] owner = "boot-draws"
+//! route = "dst"
+//!
 //! It says how many sealings it read, for the seed's report (`judged`).
 
 use std::cell::{Cell, RefCell};
