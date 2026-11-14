@@ -1301,6 +1301,23 @@ impl NodeView<'_> {
         self.starts
             .map_or_else(Vec::new, |starts| starts.actor_reports(placed.collect()))
     }
+    /// Each actor [`Self::actor_reports`] says this node serves (`Holding::Serving`), by its runtime name, with the epoch
+    /// it serves it under, in that order: the same reports' holdings, read without the timers and starts a report adds,
+    /// which a holding does not depend on (`temper_host::status::placed`, `temper_kernel::start::actor_report`).
+    #[must_use]
+    pub fn serving(&self) -> Vec<(String, u64)> {
+        if self.starts.is_none() {
+            return Vec::new();
+        }
+        let serving = self.actors().into_iter().filter_map(|actor| {
+            let placed = self.placed(&actor, None)?;
+            match placed.holding {
+                Holding::Serving { epoch } => Some((placed.actor, epoch)),
+                Holding::NotHeld | Holding::InItsHook | Holding::OnItsWay => None,
+            }
+        });
+        serving.collect()
+    }
     /// What this node says of each actor it has a place for, as a production node's status says it: how its runtime
     /// holds each one, by production's rule (`temper_host::status::placed`), read against how its latest start here
     /// ended (`temper_kernel::start::actor_report`). Like a production node's runtime, it names no earliest timer, and
