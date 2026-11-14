@@ -22,6 +22,36 @@ nothing, 7 failed the audit's floor, and seed 44 had no ending within two hours.
 at bdfbd3d2b, seeds 0, 1 and 2 gave fed4b647c0850b41, a22feeaf6d0264e9 and 1b586bcdd94658a6 at opt-level 0 on ws-9 and
 the same three at opt-level 2 on ws-8 (run/logs/dstp-B/ in the records).
 
+## The commits storm and disk corruption (decision 209, DST-FINDINGS 6)
+
+The commits and logs storm (`commits_and_logs_hold_through_a_storm`, decision 208's storm 1; storm.rs
+`COMMITS_AND_LOGS`) draws disk corruption among its disk's faults, as decision 209 asks (`Focus::corrupts_disks`). With
+finding 6 open (a changed byte on a node's disk goes unnoticed: the pinned runtime keeps no check of its facts under
+it), a seed whose node takes `DiskCorrupted` ends red, and the red is finding 6's, which is the pinned temperd's to fix.
+Nothing in the storm, its judges or its bounds steps around it.
+
+Seeds 0-63 at a1db72c52 (7a's tip, main 422462e97 merged), each bounded at 300 s, run as `temper-v2 dst` runs a seed
+with `--coverage` (run/logs/storms/commits-storm-0-63-a1db72c52.log in the records, each seed's stderr kept on
+workspace-temper-v2-5): all 64 ended within the bound, the longest in 155 s. 19 passed (3, 4, 8, 11, 19, 21, 26, 28, 29,
+39, 40, 41, 42, 45, 47, 53, 54, 56 and 57). 42 failed `a_log_has_no_gap` at the run's end on a log no look read again,
+each on a node whose disk a `DiskCorrupted` fault changed where the log lay, so its rows show nothing of what a commit
+left and what it holds is not judged; 3 (38, 43 and 55) failed in the storm on a row of a changed disk that does not
+decode. No seed ended any other way.
+
+Its reach floors over those 64 seeds (checks/62-storm-reach's reader, when it lands, over the same files): CrashInCommit
+landed on 6 seeds (23, 39, 42, 51, 53 and 60; 8 times), under its floor of 25 of 64, which decision 213's per-kind
+factor did not reach either (withdrawn; the crash point drawn from the outstanding commit job's own writes is next,
+under decision 208). `a_read_holds_its_log_at_its_position`, one of this storm's home judges, judged no read on any of
+the 64, nor on any of the 38 calibration seeds at 961faf7f0: its floor of 1 seed is not met, and the storm's reads are
+not yet reaching it (not traced). The other floors hold: a write committed under faults on 44 seeds (300 in all),
+key-again's other input and another action each on a committed key on 41, key reuses judged on 46, new records made on
+61 (725, 148 told committed), and each other home judge judging on 51 to 61 seeds.
+
+scenario=commits_and_logs_hold_through_a_storm seed=0 commit=a1db72c52 assertion=transition 57342: a_log_has_no_gap () broke at the run's end: teaca29d548843eae4646f3be4859ff31-platform on node 1: its log never read again before the run's end, so what it holds was never judged: node 1's disk was changed by a fault where it lay, so its rows show nothing of what a commit left (21 log(s) unread in all)
+scenario=commits_and_logs_hold_through_a_storm seed=1 commit=a1db72c52 assertion=transition 55178: a_log_has_no_gap () broke at the run's end: cluster-platform on node 1: its log never read again before the run's end, so what it holds was never judged: node 1's disk was changed by a fault where it lay, so its rows show nothing of what a commit left (26 log(s) unread in all)
+scenario=commits_and_logs_hold_through_a_storm seed=2 commit=a1db72c52 assertion=transition 22664: a_log_has_no_gap () broke at the run's end: cluster-platform on node 1: its log never read again before the run's end, so what it holds was never judged: node 1's disk was changed by a fault where it lay, so its rows show nothing of what a commit left (23 log(s) unread in all)
+scenario=commits_and_logs_hold_through_a_storm seed=38 commit=a1db72c52 assertion=transition 7143: each_arming_ends_once () broke: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-control on node 2: row 2 does not decode: MachineError("Malformed { reading: \"a byte\" }")
+
 ## Nothing installed under the seed's faults
 
 The storm installs its apps through each node's HTTP front, as an operator does: a tenant, its issuer, an app and its
