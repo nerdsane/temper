@@ -1,9 +1,10 @@
 #!/bin/bash
-# A real node runs a module, under a STAND-IN verdict: tools/first-run/modules.sh <run directory> <bucket endpoint> <bucket name> <file of the bucket's keys> <the program that writes the verdict>
-# The gate refuses a bundle naming a module until it has a module step, so no real verdict can name an artefact yet, and this
-# is not a real run of an app: `checks/serve-modules/stand_in.rs` writes the verdict and says so in it. The node, its bucket
-# and what is compiled are real. A move asks a module, the node's own work runs it through the real host, and how it ended is
-# the next move on the record, over HTTP. Then its node dies with a call asked, and another app's artefact has a changed byte.
+# A production node runs a module, under a STAND-IN verdict: tools/first-run/modules.sh <run directory> <bucket endpoint> <bucket name> <file of the bucket's keys> <the program that writes the verdict>
+# Admission refuses a bundle naming a module until it has a module step, so no admission verdict can name an artefact yet,
+# and this is not a run of an app from end to end: `checks/serve-modules/stand_in.rs` writes the verdict and says so in it.
+# The node, its bucket and what is compiled are the production ones. A move asks a module, the node's own work runs it
+# through the production host, and how it ended is the next move on the record, over HTTP. Then its node dies with a call
+# asked, and another app's artefact has a changed byte.
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 built=${CARGO_TARGET_DIR:-$root/target}/debug
