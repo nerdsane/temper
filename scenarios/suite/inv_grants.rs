@@ -76,7 +76,8 @@
 //! - a read, a page of a record's history, or an ask about a move (`Asks::of` reads it as changing nothing): this file
 //!   judges moves, and a read's decision under the grants is the read door's; no invariant judges that yet, a gap;
 //! - a request a control actor was asked: a give or a take is decided under the grants at that log's own position
-//!   (S-POLICY-09), which the holder's rule here could judge, and doesn't yet, a gap; the storm asks none;
+//!   (S-POLICY-09), which the holder's rule here could judge, and doesn't yet, a gap; the storm's grant step asks
+//!   them (`Run::a_grant`), so this gap is drawn;
 //! - a move to a platform actor, outside any app (the cluster's own log): no app's control log holds grants over it;
 //! - a move refused for any other reason (an undeclared action, an invalid id, bad input, a record not there, a
 //!   dispatch's transient failure, an engine error, no key, a key in conflict, a record moved): each may come before
@@ -91,11 +92,13 @@
 //! reads a grant (`judged`), the one kind a state of a control log can decide otherwise than another, and beside them
 //! how many it judged in all.
 //!
-//! It names no SPEC promise in `covers` yet: the storm's apps read no grant and give or take none, so every state of a
+//! It names no SPEC promise in `covers` yet: the storm's grant step gives and takes grants (an approver, or a role no
+//! storm app declares, which is refused), but no policy of the storm's apps reads a grant, so every state of a
 //! control log answers alike and nothing here can fail on the window (run/unit-notes/dst-pathologies.md, rows FR-1 and
 //! FR-2 for the storm). Its plant, a grants change not followed (`AdoptedGrants::heard` adopting only a life's first
-//! answer, run/logs/feat-rework/a-grants-change-not-followed.patch), waits outside plants/ until the storm gives and
-//! takes grants. Once it does, expect reds from open cases of DST-FINDINGS 181 and 179 too, true ones against SPEC's
+//! answer, run/logs/feat-rework/a-grants-change-not-followed.patch), waits outside plants/ until a storm's app reads
+//! the grants that storm gives and takes. Once it does, expect reds from open cases of DST-FINDINGS 181 and 179
+//! too, true ones against SPEC's
 //! words: a move decided by its actor's holder, whose grants only requests that come in at its own door refresh; an ask
 //! with no answer, which leaves a node on its older grants for another `GRANTS_ASK_AGAIN`; on the control actor's
 //! holder, an ask before a request that finds no answer (179's case 2), and a node that took the control actor over and

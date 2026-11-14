@@ -78,14 +78,14 @@ have had no independent round of their own.
 keeps the `#print axioms` output of every main theorem. `checks/49-lean-translation` runs `check.sh` on
 every run of the checks.
 
-`checks/49-lean-meaning` is decision 51's comparison. Apps in this model's part of the IR, which the real
-loader admits, and steps on them go through the real Rust step and through `Meaning`, and after every step
+`checks/49-lean-meaning` is decision 51's comparison. Apps in this model's part of the IR, which the Rust
+loader admits, and steps on them go through the Rust step and through `Meaning`, and after every step
 the two must print the same records, the same queued follow-ons and the same moves that could not run. Twelve
 bugs planted in `Meaning` must each make them differ. It compares one move at a time. Of the follow-ons, only a
 timer's fire reaches a Rust move so far (`fire_of` in `temper-kernel`), so which move a row's end leads to is the
 sample program's reading of SPEC, written once more, and that half compares two readings. So does which row an
 arming replaces: `temper-kernel` is not linked, so the sample program writes what `follow_timers` does once more.
-What a row holds, a call's request among it, comes from the real step. The comparison says nothing of what this
+What a row holds, a call's request among it, comes from the Rust step. The comparison says nothing of what this
 model leaves out, and it samples: a difference no sample reaches stays unseen.
 
 ## What is assumed
@@ -121,7 +121,7 @@ model leaves out, and it samples: a difference no sample reaches stays unseen.
   With no held row the two predicates should agree, and nothing proves that.
 - For a liveness rule, the move a path names commits if its status and guard allow it and nothing it evaluates
   stops on a count below zero. A move is refused here only for those, so `ending_action_arrives` shows only
-  that it is not refused for them. The real kernel can also refuse it for a reached budget or chain bound
+  that it is not refused for them. The Rust kernel can also refuse it for a reached budget or chain bound
   (S-WORK-09), at the door at fire time (S-AUTH-06), by a run-time rule check or a rule it could not read
   (S-VERIFY-06, `RuleUnreadable`), or because evaluating it passed the step's own limits on an expression's
   depth and a move's work (`StepError::Limit`, which is `Refusal::CouldNotRun` or
@@ -139,14 +139,14 @@ model leaves out, and it samples: a difference no sample reaches stays unseen.
   a count from an integer, and an app written with `minus` on a count would not stop. Nothing lowers the IR to
   this model yet. The comparison's samples write each one by hand, in both forms.
 
-For a safety rule, runs here are wider than real runs in five ways, which only makes a proof harder: a
+For a safety rule, runs here are wider than the kernel's runs in five ways, which only makes a proof harder: a
 move may carry any `now`, time going back included; follow-ons end in any order; any action may be
 called by anyone, with any input, since policy is not modeled; a stored count or an input may hold a number below
 zero, which is a value a question allows and no run reaches; and nothing but its status, its guard or a count
 below zero refuses a move. So a rule that is true only because time moves forward, or because of who may call, is
 not provable here. The last of those five is not harmless for a liveness rule, as said above: a liveness
-proof here counts on a move going through that a real run could refuse. A rule's own expression reads here as its
-value, even where it would stop on a count below zero: the real rule check would refuse that move as
+proof here counts on a move going through that the kernel could refuse. A rule's own expression reads here as its
+value, even where it would stop on a count below zero: the Rust rule check would refuse that move as
 `RuleUnreadable`, and this is no claim about that check.
 
 ## What is not done
@@ -154,7 +154,7 @@ value, even where it would stop on a count below zero: the real rule check would
 - Verus. `temper-step` now has the one step over values (`one_move.rs`, `interpret.rs`), its run-time rule
   checks, solver terms (`terms.rs`) and `run_is_fair`. It has no value side over solver terms and
   `temper-check` has no obligation builder, so there is nothing yet for Verus to prove builds these questions.
-- The reachable-state comparison `core-proofs` asks for, of small instances with the explorer. No real step
+- The reachable-state comparison `core-proofs` asks for, of small instances with the explorer. No Rust step
   implements `ExploreStep` yet, so there is nothing to compare with.
 - The link from an accepted proof to `Question.Valid`, with statuses over a closed type: see above.
 - Held rows, and the refusal of a move a path names: see above. These are the next slice for liveness.
@@ -173,7 +173,7 @@ value, even where it would stop on a count below zero: the real rule check would
     one record type, and only the first gets questions.
   - An outcome's path is one move here, as in `OutcomePaths`, and SPEC's form is an ordered list: see "Findings".
   - A message's outcome here returns as a later move with a blank input, which means nothing was given. No Rust
-    delivers one yet, so that is a reading of S-WORK-05 and S-MODULE-06. The real input check has no lenient mode
+    delivers one yet, so that is a reading of S-WORK-05 and S-MODULE-06. The Rust input check has no lenient mode
     (S-IR-06): given nothing, it refuses an action that declares a key as `Missing`, so the blank row is right
     only for an action with no keys, and an app whose message path names any other never takes that path. The
     loader admits such an app, since `check_paths` in `loader_checks.rs` does not read a path action's schema,
@@ -233,7 +233,7 @@ there the proof covers what the search misses. A liveness rule false only on a g
 search, so it is refused as true but not yet proven and not as false with a run. That is the wrong one of
 S-VERIFY-03's three reasons and never a false proven. Giving it the right reason would take a second move on
 `PendingRow`, a place for it in the coverage report and more states for every timer. An end that takes a
-declared path is another matter: that is a move of the step, and when a real step implements `ExploreStep` it
+declared path is another matter: that is a move of the step, and when the Rust step implements `ExploreStep` it
 must offer one, as `Taken::refuse_send` already does for a refused send. The reachable-state comparison that
 `core-proofs` asks for has to compare the explorer with this model's runs with no timer or intent given up.
 

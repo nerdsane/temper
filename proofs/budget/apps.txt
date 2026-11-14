@@ -1,4 +1,4 @@
-# What stands in for B-04's corpus until the skin and the translation land: apps of real questions.
+# What stands in for B-04's corpus until the skin and the translation land: apps of actual questions.
 #   app <name>
 #   rule <name> <question in ../checker/questions> ..
 app counters

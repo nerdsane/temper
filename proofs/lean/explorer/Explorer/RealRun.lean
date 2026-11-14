@@ -1,7 +1,7 @@
 import Explorer.Symmetry
 
 /-!
-# The real run, and what admission runs
+# The actual run, and what admission runs
 
 S-VERIFY-04: "every path it reports is replayed through the step over values before it counts, so every
 bug it reports is a real run and a path that does not replay refuses the bundle as a checker defect".
@@ -9,14 +9,14 @@ bug it reports is a real run and a path that does not replay refuses the bundle 
 With renaming on, the trail the search stores replays only through `sys.canonically canon`: each of its
 steps may have renamed the records. `undoRenamings` works back to the moves that run with no renaming,
 as the Rust's `real_run` does, and `explore` is what admission runs: the search over canonical states,
-then for a violation that real run, replayed.
+then for a violation that actual run, replayed.
 
 Two theorems say what this gives, and they rest on different things:
 
 * `every_violation_explore_reports_is_a_real_run` assumes **nothing**. The replay is inside `explore`,
-  so a report is real whatever `canon` and the renamings do. If they are wrong, what suffers is the next
-  theorem, never this one.
-* `explore_report_is_true` assumes the renamings are right. Then the replay never fails: a real
+  so what it reports is an actual run whatever `canon` and the renamings do. If they are wrong, what
+  suffers is the next theorem, never this one.
+* `explore_report_is_true` assumes the renamings are right. Then the replay never fails: an actual
   violation comes out as a violation and never as a defect.
 -/
 
@@ -48,7 +48,7 @@ def RenamingKit.renamingTo (kit : RenamingKit State Move Renaming) (state target
   kit.all.find? fun names => decide (kit.rename names state = target)
 
 /-- The moves that run with no renaming, from a run through canonical states: the walk in the Rust's
-`real_run`. `toCanonical` takes the real state this far to `state`, the canonical one. Each move goes
+`real_run`. `toCanonical` takes the actual state this far to `state`, the canonical one. Each move goes
 through its inverse, and `toCanonical` picks up the renaming the step's result was stored under. -/
 def undoRenamings (sys : System State Move) (canon : State → State)
     (kit : RenamingKit State Move Renaming) :
@@ -65,7 +65,7 @@ def undoRenamings (sys : System State Move) (canon : State → State)
         | .error defect => .error defect
         | .ok moves => .ok (kit.renameMove (kit.undo toCanonical) move :: moves)
 
-/-- The real run to the end of a stored trail, once it has replayed and shown that it breaks the
+/-- The actual run to the end of a stored trail, once it has replayed and shown that it breaks the
 rule: the Rust's `broken_run`. Its start is the first initial state stored as the trail's start. -/
 def brokenRun (sys : System State Move) (canon : State → State)
     (kit : RenamingKit State Move Renaming) (bad : State → Bool) (stored : Trail State Move) :
@@ -85,7 +85,7 @@ def brokenRun (sys : System State Move) (canon : State → State)
           if bad last then .ok ⟨start, moves.reverse, last⟩ else .error .ruleNotBroken
 
 /-- **What admission runs for a safety rule**: the search over canonical states, and for a violation,
-the real run, replayed. The Rust's `search` with `Shortcut::Renaming`. Anything the replay refuses
+the actual run, replayed. The Rust's `search` with `Shortcut::Renaming`. Anything the replay refuses
 ends in a checker defect. -/
 def explore (sys : System State Move) (store : Store State Seen) (bad : State → Bool)
     (bounds : Bounds) (canon : State → State) (kit : RenamingKit State Move Renaming) :
@@ -100,7 +100,7 @@ def explore (sys : System State Move) (store : Store State Seen) (bad : State �
 
 /-! ## What holds with no assumption at all -/
 
-/-- A run `brokenRun` hands back has been replayed through the real step. -/
+/-- A run `brokenRun` hands back has been replayed through the actual step. -/
 theorem brokenRun_is_real {stored trail : Trail State Move}
     (done : brokenRun sys canon kit bad stored = .ok trail) :
     trail.start ∈ sys.initial ∧ replay sys trail.start trail.run = some trail.last ∧
@@ -123,8 +123,8 @@ theorem brokenRun_is_real {stored trail : Trail State Move}
             exact ⟨List.mem_of_find?_eq_some found, by simpa [Trail.run] using replayed, breaks⟩
           · cases done
 
-/-- **Every violation `explore` reports is a real run.** It starts at an initial state of the real
-system, replays through the real step, and ends in a state that breaks the rule. This assumes nothing
+/-- **Every violation `explore` reports is an actual run.** It starts at an initial state of the actual
+system, replays through the actual step, and ends in a state that breaks the rule. This assumes nothing
 about the app, `canon` or the renamings: a wrong one can only turn a violation into a defect. -/
 theorem every_violation_explore_reports_is_a_real_run {trail : Trail State Move}
     (found : (explore sys store bad bounds canon kit).ending = .foundViolation trail) :
@@ -160,7 +160,7 @@ theorem explore_keeps_what_the_search_stored :
   · split <;> exact ⟨rfl, rfl⟩
   · exact ⟨rfl, rfl⟩
 
-/-! ## What the renamings must do for a real violation to come out as one -/
+/-! ## What the renamings must do for an actual violation to come out as one -/
 
 /-- What undoing a run needs, beyond `RenamingsAreHarmless`. The first three are what a permutation of
 record slots does, and the Rust's `inverse` and `then` must be that. The last is true of the Rust by
@@ -182,8 +182,8 @@ theorem RenamingsUndo.renaming_fits (undoes : RenamingsUndo kit canon) (state : 
     simp [isRenaming] at this
   | some names => exact ⟨names, rfl, by simpa using List.find?_some found⟩
 
-/-- **Undoing the renamings gives a real run.** A run through canonical states, from the canonical form
-of `real`, comes back as moves that run from `real` through the real step, one for one, to a state
+/-- **Undoing the renamings gives an actual run.** A run through canonical states, from the canonical form
+of `real`, comes back as moves that run from `real` through the actual step, one for one, to a state
 that renames to where the canonical run ended. -/
 theorem undoRenamings_replays
     (harmless : RenamingsAreHarmless sys bad canon kit.rename kit.renameMove)
@@ -213,7 +213,7 @@ theorem undoRenamings_replays
       replay_cons.mpr ⟨_, renamed, realRun⟩, lastRenamed⟩
     simp [undoRenamings, realStep.2, fits, undone]
 
-/-- **A real violation stands.** A trail the canonical search stores, ending in a violation, gives a real
+/-- **An actual violation stands.** A trail the canonical search stores, ending in a violation, gives an actual
 run of the same length that replays and breaks the rule, with no defect on the way. -/
 theorem brokenRun_stands (harmless : RenamingsAreHarmless sys bad canon kit.rename kit.renameMove)
     (undoes : RenamingsUndo kit canon) {stored : Trail State Move} {count : Nat}
@@ -241,10 +241,10 @@ theorem brokenRun_stands (harmless : RenamingsAreHarmless sys bad canon kit.rena
     · exact ⟨startInitial, by simpa [Trail.run] using sameLength.trans length,
         by simpa [Trail.run] using realRun⟩
 
-/-! ## What `explore` reports, about the real system -/
+/-! ## What `explore` reports, about the actual system -/
 
-/-- What a report of `explore` means **about the real system**. Unlike `Report.IsTrueUpToRenaming`, a
-reported violation is a run through the real step, and there is a defect case, which never happens
+/-- What a report of `explore` means **about the actual system**. Unlike `Report.IsTrueUpToRenaming`, a
+reported violation is a run through the actual step, and there is a defect case, which never happens
 when the renamings are right. -/
 def Report.IsTrueOfTheRealSystem (report : Report State Move) (sys : System State Move)
     (store : Store State Seen) (bad : State → Bool) (canon : State → State) (bounds : Bounds) : Prop :=
@@ -261,9 +261,9 @@ def Report.IsTrueOfTheRealSystem (report : Report State Move) (sys : System Stat
       kind.IsOver (sys.canonically canon) store bounds report.depthReached
   | .checkerDefect _ => False
 
-/-- **The report of what admission runs is true of the real system.** Depth is exact, what it stored is
-exactly the canonical forms of the real states within that depth, a violation is a real run through
-the real step, a clean ending means clean in the real system, and a budget ending is right about the
+/-- **The report of what admission runs is true of the actual system.** Depth is exact, what it stored is
+exactly the canonical forms of the actual states within that depth, a violation is an actual run through
+the actual step, a clean ending means clean in the actual system, and a budget ending is right about the
 budget it names. There is no checker defect when the renamings are right. -/
 theorem explore_report_is_true (lawful : store.Lawful)
     (harmless : RenamingsAreHarmless sys bad canon kit.rename kit.renameMove)
@@ -295,7 +295,7 @@ theorem explore_report_is_true (lawful : store.Lawful)
     simp only [shape] at ending
 
 /-- **When the renamings are right, `explore` never ends in a defect.** So a bug in undoing them is the
-only way a real violation could be refused as one, and C-12's Verus half has to rule that out. -/
+only way an actual violation could be refused as one, and C-12's Verus half has to rule that out. -/
 theorem explore_has_no_defect (lawful : store.Lawful)
     (harmless : RenamingsAreHarmless sys bad canon kit.rename kit.renameMove)
     (undoes : RenamingsUndo kit canon) (bounds : Bounds) (defect : Defect) :
@@ -304,7 +304,7 @@ theorem explore_has_no_defect (lawful : store.Lawful)
   have := (explore_report_is_true lawful harmless undoes bounds).2
   simp [isDefect] at this
 
-/-- **What admission runs finds a violation if one exists within its bounds**, and prints a real run.
+/-- **What admission runs finds a violation if one exists within its bounds**, and prints an actual run.
 The depth bound must reach it, and both budgets must have room for the canonical states within it. -/
 theorem explore_finds_a_violation_within_its_bounds (lawful : store.Lawful)
     (harmless : RenamingsAreHarmless sys bad canon kit.rename kit.renameMove)
@@ -323,7 +323,7 @@ theorem explore_finds_a_violation_within_its_bounds (lawful : store.Lawful)
   obtain ⟨trail, done, _⟩ := brokenRun_stands harmless undoes ending.1 ending.2.1
   exact ⟨trail, by simp [explore, found, done]⟩
 
-/-- **The "never enabled" line of what admission runs is exactly true of the real system**, per action,
+/-- **The "never enabled" line of what admission runs is exactly true of the actual system**, per action,
 through `action_of`. See `never_enabled_is_exact_up_to_renaming`. -/
 theorem explore_never_enabled_is_exact (lawful : store.Lawful)
     (harmless : RenamingsAreHarmless sys bad canon kit.rename kit.renameMove) (bounds : Bounds)

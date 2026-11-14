@@ -16,9 +16,9 @@ use temper_kernel::outside::{Journaled, OutsideChange};
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, NonceBytes, open};
 
 use crate::client::{Addresses, Bounds, Client, ClientError, Method, ParseRefused, Request, Target};
-use crate::secret::Secret;
 use crate::secret::inbound::presented;
 use crate::secret::vault::{send_sealed, unsealed};
+use crate::{effects::DoorCall, secret::Secret};
 
 /// The store is an operator's endpoint, which may sit on the cluster's own network (S-DOOR-01).
 const STORE_BOUNDS: Bounds = Bounds {
@@ -152,6 +152,16 @@ impl<W: KeyWrapper, D: Draws> Vault<W, D> {
         let key_object = self.get(&self.table.object_of_sealing(key)).await?;
         let key_object = key_object.ok_or(VaultFailed::DoesNotOpen)?;
         opened(&self.table, key, version, &key_object, &sealed)
+    }
+
+    /// This call with the value of the key it asks for, as `read` reads it; as it is when the store holds no value that
+    /// opens for that key; or nothing when the store could not be read now, so the same call can go again.
+    pub async fn key(&self, key: &VaultKey, version: u64, call: DoorCall) -> Option<DoorCall> {
+        match self.read(key, version).await {
+            Ok(secret) => Some(call.with_key(secret)),
+            Err(VaultFailed::Store(_)) => None,
+            Err(VaultFailed::NoSuchValue | VaultFailed::DoesNotOpen | VaultFailed::NotWhatWasJournaled) => Some(call),
+        }
     }
 
     /// The data key this vault key's value is sealed under, its app's, as what the store holds of it opens under this
