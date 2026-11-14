@@ -243,7 +243,7 @@ Each entry's row is in audit G.
 
 - **Scenario:** `each_value_stays_with_one_record_under_faults` with its reads retried across nodes, as written in that unit's issue to its scenario writer, seeds 94 and 119 of 300.
 - **Found at:** bca5a991, on a scratch copy of the scenario.
-- **Found by:** (a) DST, with the fault it needed: a node lost for good; where it lies is not settled.
+- **Found by:** (a) DST, with the fault it needed: a node lost for good; where it sits is not settled.
 - **Wrong:** with one node lost for good, some actors answer every read with `NeverRan(BudgetUsed)` or `NeverRan(Refused(ShuttingDown))` for over 3,000 simulated seconds, through repeated `Sim::quiet`, with no new claim of the actor, while other actors on the same nodes answer. It may be a node stuck shutting down with work outstanding, which `Cluster::stopped` does not count, so nothing revives it. That is not confirmed.
 - **Where:** not settled: the pinned runtime or the simulator.
 - **Fixed:** open.
@@ -1223,7 +1223,7 @@ Each entry's row is in audit G.
 - **Found by:** (b) DST, with no fault needed. A record's effects go one at a time, so an effect queued behind others comes to the head of its queue after its destination's keeps-keys time has run out, counting from its asking commit.
 - **Wrong:** S-DOOR-12: "every outside effect a committed move asks for reaches the door at least once … unless every attempt it may make was journaled by a holder lost before its send". Its keeps-keys time "bounds resends", and S-WORK-07 bounds the retries ("is retried … up to a stated bound … inside the time the destination declares its target keeps keys"). `begin_attempt` asks `may_begin_at(now)` of a first attempt too. That counts `resend_window` from the asking commit: the shorter of the destination's keeps-keys-for and EFFECT_RETRY_WINDOW. On false, `finish_effect` journals the outcome Unknown with no attempt started. So the effect reaches no door, and no holder was lost.
 - **Where:** our code: `begin_attempt` in crates/temper-kernel/src/commit.rs, and `WaitingEffect::may_begin_at` and `resend_window` in crates/temper-kernel/src/effects.rs.
-- **Fixed:** in the push that adds this line, which merges work/inv-outside-starts under the fix. `begin_attempt` asks `may_begin_at` only of a resend (`attempt > 1`). The window never stops a first attempt, however long it waited behind its record's other effects. What the target keeps keys for and the effects' retry window, which lies inside the dedup window, bound resends only, counted from the asking commit as before (S-DOOR-12, decision 164 (j)). Whether keeps-keys should count from the first attempt's start instead is held for Sesh.
+- **Fixed:** in the push that adds this line, which merges work/inv-outside-starts under the fix. `begin_attempt` asks `may_begin_at` only of a resend (`attempt > 1`). The window never stops a first attempt, however long it waited behind its record's other effects. What the target keeps keys for and the effects' retry window, which sits inside the dedup window, bound resends only, counted from the asking commit as before (S-DOOR-12, decision 164 (j)). Whether keeps-keys should count from the first attempt's start instead is held for Sesh.
 
 ## 122. A move that changed a unique key's value committed a follow-on its step never made
 

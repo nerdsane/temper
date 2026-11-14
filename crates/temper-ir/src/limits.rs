@@ -250,7 +250,7 @@ pub const POLICY_WORK: Limit<Count> = Limit::new(
 );
 
 /// How many tokens the Quint parser may read again, past the file's one pass, while it looks for the reading
-/// Quint's own parser takes. A file of any size that people write takes far less, since a dead end lies near
+/// Quint's own parser takes. A file of any size that people write takes far less, since a dead end sits near
 /// the token that caused it. A file built so that each of its readings dies at its end takes the square of
 /// its length or worse, and this bounds that (S-TENANT-06).
 pub const QUINT_TOKENS_READ_AGAIN: Limit<Count> = Limit::new(

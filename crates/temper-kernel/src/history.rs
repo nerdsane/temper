@@ -106,7 +106,7 @@ pub struct HistoryReach {
     pub oldest: Option<u64>,
 }
 
-/// Moves of this record lie past the window's edge, between this page and where it began. No retry reads them.
+/// Moves of this record sit past the window's edge, between this page and where it began. No retry reads them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EndOfWindow;
 

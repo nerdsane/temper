@@ -629,7 +629,7 @@ fn the_one_fairness_predicate(log: &mut Log) {
 }
 
 /// The process's heap, at its highest, per explored state, on every search of an app's rules, a liveness walk's
-/// included. Reports can't understate this: the allocator counts it, and what the budget counts lies
+/// included. Reports can't understate this: the allocator counts it, and what the budget counts sits
 /// between what the store holds, with a liveness walk's edges, and that.
 pub fn a_state_costs_what_b04_allows<F: ExploreStep>(fixture: F, log: &mut Log) {
     let limit = BYTES_PER_EXPLORED_STATE.value().0;
