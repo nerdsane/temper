@@ -482,6 +482,9 @@ impl ProgramSeam for ProgramSeamHere {
     fn now_ms(&self) -> u64 {
         self.desk().wall_ms
     }
+    fn mono_ms(&self) -> u64 {
+        self.desk().mono_ms
+    }
 
     fn cluster_log(&self) -> Result<RunningScope, InputError> {
         mint_running(CLUSTER_LOG)

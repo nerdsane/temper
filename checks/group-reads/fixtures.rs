@@ -28,6 +28,7 @@ use temper_step::{Planned, TransitionTable};
 
 const SPACE: &str = include_str!("space.qnt");
 const PEG: &str = include_str!("peg.qnt");
+const SHELF: &str = include_str!("shelf.qnt");
 /// The timer the machine sets to run its pending work, an intent among it.
 const WAKE: &str = "kernel-wake";
 
@@ -694,6 +695,40 @@ fn pegs(broken: &mut Vec<String>) -> Result<(), Stopped> {
     Ok(())
 }
 
+/// A book's lend reads the other books of its shelf, its own type's records in its group: one book of a shelf is lent
+/// at a time, and once it is given back the next is lent.
+fn shelves(broken: &mut Vec<String>) -> Result<(), Stopped> {
+    let app = match loaded(SHELF) {
+        Ok(app) => app,
+        Err(why) => {
+            broken.push(format!("the one loader refused a book's move that reads its shelf's books: {why}"));
+            return Ok(());
+        }
+    };
+    let mut shelf = Group::of(&app);
+    let part = |of: &str| vec![("part".to_string(), Value::Text(of.to_string().into()))];
+    applied("the shelf's put_up", &shelf.ask("Shelf", "put_up", "s1", Vec::new())?, "put_up", broken);
+    for book in ["a", "b"] {
+        applied("the shelf's shelve", &shelf.ask("Shelf", "shelve", "s1", part(book))?, "shelve", broken);
+    }
+    applied("a book's lend", &shelf.ask("Book", "lend", "s1.a", Vec::new())?, "lend", broken);
+    // Another shelf is a group of its own, in an actor of its own, so its book is lent while s1's is.
+    let mut other = Group::of(&app);
+    applied("another shelf's put_up", &other.ask("Shelf", "put_up", "s2", Vec::new())?, "put_up", broken);
+    applied("another shelf's shelve", &other.ask("Shelf", "shelve", "s2", part("a"))?, "shelve", broken);
+    applied("a book of another shelf's lend", &other.ask("Book", "lend", "s2.a", Vec::new())?, "lend", broken);
+    let second = shelf.ask("Book", "lend", "s1.b", Vec::new())?;
+    refused_by(
+        "a second book's lend while the first is lent",
+        &second,
+        "One book of a shelf is lent at a time.",
+        broken,
+    );
+    applied("the first book's bring_back", &shelf.ask("Book", "bring_back", "s1.a", Vec::new())?, "bring_back", broken);
+    applied("the second book's lend, the first back", &shelf.ask("Book", "lend", "s1.b", Vec::new())?, "lend", broken);
+    Ok(())
+}
+
 fn check(broken: &mut Vec<String>) -> Result<(), Stopped> {
     let app = match loaded(SPACE) {
         Ok(app) => app,
@@ -709,7 +744,8 @@ fn check(broken: &mut Vec<String>) -> Result<(), Stopped> {
     refused_ir(&app, broken)?;
     served(&app, broken)?;
     served_with_a_sibling_intent(broken)?;
-    pegs(broken)
+    pegs(broken)?;
+    shelves(broken)
 }
 
 fn main() -> ExitCode {
