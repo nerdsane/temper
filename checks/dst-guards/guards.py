@@ -154,11 +154,13 @@ BEFORE_ALLOWED = {
     # The scheduler's own steps, what is in flight to its end, and the judges' looks.
     "steps", "drive", "until_over", "unawaited", "drain", "snapshot", "report", "at_the_end", "failed",
 }
-# The other suite modules' functions the reach may call by their path: the fixtures and the front's reading of answers,
-# the judges' list and its looks, and the callers' draws. A call by path into any other is refused.
+# The other suite modules' functions and items the reach may name by their path: the fixtures and the front's reading of
+# answers, the judges' list and its looks, the callers' draws, and the key handle the vault keeps; and, by a `use`, the
+# caller's hex. Any other is refused.
 BEFORE_PATHS = {
-    "apps::a_new_store", "apps::admit", "apps::counter", "apps::keyed", "apps::pager", "apps::relay", "apps::teller",
-    "apps::waits", "audit::after_the_quiet_phase", "callers_across::Draws::of", "front::cluster_root", "front::done",
+    "apps::a_new_store", "apps::admit", "apps::beside", "apps::counter", "apps::keyed", "apps::modules_named",
+    "apps::pager", "apps::relay", "apps::stored", "apps::teller", "apps::waits", "audit::after_the_quiet_phase",
+    "callers_across::Draws::of", "inv_keys::KEY_HANDLE", "hex", "front::cluster_root", "front::done",
     "front::moved_by", "front::number", "front::request", "front::said", "front::unavailable", "front::under_way",
     "invariant::DecodedLogs::default", "invariant::every", "invariant::said_of",
 }
@@ -935,7 +937,8 @@ def before_the_faults(tree, storm, toks, functions):
                         left.add((name, "::".join(path), by))
                     continue
                 # A bare or method call of a function only another suite file defines.
-                if t in elsewhere and toks[i + 1][1] == "(" and toks[i - 1][1] != "." and len(path) == 1:
+                if (t in elsewhere and t not in BEFORE_PATHS and toks[i + 1][1] == "(" and toks[i - 1][1] != "."
+                        and len(path) == 1):
                     left.add((name, t, by))
                 if t in elsewhere and toks[i + 1][1] == "(" and toks[i - 1][1] == "." and toks[i - 2][1] == "self":
                     left.add((name, f"self.{t}", by))
