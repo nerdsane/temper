@@ -1116,13 +1116,13 @@ fn a_rollback_and_a_library_run_are_judged(report: &mut Report) {
 fn the_library_decides_before_a_scenario(report: &mut Report) {
     // A rollback is one event for both, with nothing before it to judge. Each seed from 0 is run until one shows the
     // case, up to MOST_SEEDS. A seed shows nothing of it when its run reads no commit as a rollback, or when the first
-    // rollback the scenario speaks at is one the library heard nothing broken in, a rollback that left nothing: there
-    // was nothing for the library to decide first.
+    // rollback the scenario speaks at is one hyp's library heard nothing broken in, a rollback that left nothing:
+    // there was nothing for the library to decide first.
     let options = Options {
         plant: Some(Plant::RunsTakenAsFailed),
         ..Options::default()
     };
-    let mut decided = None;
+    let (mut decided, mut failed) = (None, false);
     for seed in 0..MOST_SEEDS {
         let mut guest = GuestListening {
             says_at_a_rollback: true,
@@ -1143,7 +1143,8 @@ fn the_library_decides_before_a_scenario(report: &mut Report) {
                     "the library did not decide before a scenario, and the run said, at seed {seed}: {}",
                     failure.message
                 ));
-                return;
+                failed = true;
+                break;
             }
             Ok(_) => continue,
         }
@@ -1154,6 +1155,7 @@ fn the_library_decides_before_a_scenario(report: &mut Report) {
         Some(seed) => report.lines.push(format!(
             "the library decides before a scenario: at a rollback, seed {seed}"
         )),
+        None if failed => {}
         None => report.broken.push(format!(
             "no run of commits read as rollbacks, in {MOST_SEEDS} seeds, came to a rollback the library judged"
         )),
@@ -1161,7 +1163,7 @@ fn the_library_decides_before_a_scenario(report: &mut Report) {
     // Told of owner records no run can reach, the library calls the first actual one it reads broken, and a
     // claim's record shows in a world before any holder's event shows it. The scenario speaks there too. A seed whose
     // run goes to its end shows nothing of it, and the next is run, up to MOST_SEEDS.
-    let mut decided = None;
+    let (mut decided, mut failed) = (None, false);
     for seed in 0..MOST_SEEDS {
         let mut guest = GuestListening {
             says_of_a_world: true,
@@ -1174,7 +1176,8 @@ fn the_library_decides_before_a_scenario(report: &mut Report) {
                     "the library did not decide before a scenario in a look at the world, and the run said, at seed {seed}: {}",
                     failure.message
                 ));
-                return;
+                failed = true;
+                break;
             }
             Ok(_) => continue,
         }
@@ -1185,6 +1188,7 @@ fn the_library_decides_before_a_scenario(report: &mut Report) {
         Some(seed) => report.lines.push(format!(
             "the library decides before a scenario: in a look at the world, seed {seed}"
         )),
+        None if failed => {}
         None => report.broken.push(format!(
             "no run told of owner records ahead of it, in {MOST_SEEDS} seeds, came to one the library judged"
         )),
