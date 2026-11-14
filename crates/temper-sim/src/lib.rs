@@ -847,7 +847,8 @@ pub enum Event {
     /// A run's transaction committed on this node, as the run's report to its node says: what the `Committing` before
     /// it read, `rows` every row it left, if they could be read, and `made` the keys of those it wrote. Once for each
     /// commit, as it commits, for an observer that hears each commit once (decision 208). A commit whose node went
-    /// down before its report has none.
+    /// down before its report has none, and neither has one a plant takes as failed (`Plant::RunsTakenAsFailed`,
+    /// `Plant::TimerRunsTakenAsFailed`), which has its `RolledBack`.
     Committed {
         node: u64,
         actor: String,
