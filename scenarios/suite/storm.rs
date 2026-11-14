@@ -288,12 +288,16 @@ const COMMITS_TENANTS: [usize; 1] = [1];
 const COMMITS_RECORDS: [usize; 2] = [2, 4];
 /// How often the commits storm draws each kind of step but a read, on `KINDS`' scale: its callers' moves, the seed's own
 /// schedule, a move asked again under its key, and a new record's make; its apps install before any fault, and
-/// neither reads a grant.
+/// neither reads a grant. The make is at 1,500, chosen by reach once the waits were beside the counter: with them, more
+/// of a make's asks were answered 503 before they reached the kernel (630 of 933, 67.5%, against 569 of 985, 57.8%,
+/// counter-only, finding 6's fix in; why, not traced), so at 1,000 makes were told committed
+/// under the faults on 30 of 64 seeds, below their floor of 31, and at 1,500 on 39 (run/logs/storms/trace2-*.log and
+/// two-actions-make1500-64.log in the records).
 const COMMITS_KINDS: [(Kind, u32); 4] = [
     (Kind::Request, 2_000),
     (Kind::Schedule, 8_000),
     (Kind::KeyAgain, 1_000),
-    (Kind::Make, 1_000),
+    (Kind::Make, 1_500),
 ];
 /// How often it draws a read, on the same scale: as often as a move and more, for the reads' judges.
 const COMMITS_READS: u32 = 4_000;
