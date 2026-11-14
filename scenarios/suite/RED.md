@@ -56,19 +56,22 @@ reads are not yet reaching it (not traced). The other floors hold: a write commi
 all), key-again's other input and another action each on a committed key on 41, key reuses judged on 46, new records
 made on 61 (725, 148 told committed), and each other home judge judging on 51 to 61 seeds.
 
-At 1e2cdbb41 (7a with the review's two tightenings and main 337f6f0e2 merged;
-run/logs/storms/commits-storm-0-63-tip.log) the same 64 seeds end each with the exit and trace they had at a1db72c52.
+At 3e0a4eda3 (7a with its reviews' tightenings, main ad6cde0d8 merged; run/logs/storms/plant7a-clean-3e0a4eda3.log in
+the records, seeds 0-63 at opt-level 1, 300 s each, none past it) the same 64 seeds end each with the exit and trace
+they had at a1db72c52: 19 pass, 42 fail `a_log_has_no_gap` on a log of a changed disk, 3 fail `each_arming_ends_once` on
+a changed disk's row.
 
-Its plants, on the 19 seeds the clean tree passes, at 513ddea68 and again at 313d856c0 with the same endings
-(run/logs/storms/plant7a-*.log in the records): plants/S-COMMIT-02/a-key-conflict-that-commits-anyway.patch is caught on
-15 (`a_repeat_gets_its_first_receipt`: a log holds one key at two positions) and missed on 21, 28, 39 and 47; an
-independent writer's S-COMMIT-03 plant that takes a key naming another write as no repeat is caught on 14 the same way,
-cut short on 21, 39 and 56 by the audit (the bucket holds applied a move the client heard refused as RecordExists or
-WrongStatus) and missed on 28 and 47; and the same writer's plant that compares a repeat without its action is missed on
-all 19. The storm never asks the case that plant breaks: the key-again step's other action always carries other input (a
-bump asked again as a stop, a start or a stop as a bump), and the counter has no two actions that take one input, so the
-params' digest tells the writes apart with the action or without it. S-COMMIT-03's own defect needs an app with two such
-actions in this storm.
+Its plants on those 19 clean seeds at 3e0a4eda3 (run/logs/storms/plant7a-*-3e0a4eda3.log), each ending as it did at
+313d856c0: plants/S-COMMIT-02/a-key-conflict-that-commits-anyway.patch (and its copy under plants/S-COMMIT-03/, the same
+diff) is caught on 15, 3, 4, 8, 11, 19, 26, 29, 40, 41, 42, 45, 53, 54, 56 and 57, by `a_repeat_gets_its_first_receipt`
+(a log holds one key at two positions), and missed on 21, 28, 39 and 47;
+plants/S-COMMIT-03/a-key-reused-with-other-params-is-a-new-write.patch (plantwriter-2's) is caught on 14, the same less
+56, cut short on 21, 39 and 56 by the audit (the bucket holds applied a move the client heard refused as RecordExists or
+WrongStatus), and missed on 28 and 47. The same writer's plant that compares a repeat without its action is missed on
+all 19: the storm never asks that plant's case, another action with the same input under one key, since the key-again
+step sends input its own action takes and no two of the counter's actions take one input (with the input carried over
+unchanged, the kernel refused it as bad input before the key's dedup: DST-FINDINGS 232). S-COMMIT-03's own defect needs
+an app with two such actions in this storm, which is the next landing's.
 
 scenario=commits_and_logs_hold_through_a_storm seed=0 commit=a1db72c52 assertion=transition 57342: a_log_has_no_gap () broke at the run's end: teaca29d548843eae4646f3be4859ff31-platform on node 1: its log never read again before the run's end, so what it holds was never judged: node 1's disk was changed by a fault where it lay, so its rows show nothing of what a commit left (21 log(s) unread in all)
 scenario=commits_and_logs_hold_through_a_storm seed=1 commit=a1db72c52 assertion=transition 55178: a_log_has_no_gap () broke at the run's end: cluster-platform on node 1: its log never read again before the run's end, so what it holds was never judged: node 1's disk was changed by a fault where it lay, so its rows show nothing of what a commit left (26 log(s) unread in all)
