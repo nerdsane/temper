@@ -74,10 +74,13 @@
 //! S-AUTH-01's planted defect, an `X-Acting-For` header or a record field named `acting_for` copied into the move's
 //! acting_for, is reached by callers_across.rs's header; no storm app has a field named `acting_for`.
 //!
-//! It names S-AUTH-08 in `covers()`: plantwriter-2's plant of that entry's defect, a credential whose subject starts
-//! `service:` read as the kernel's own principal (plants/S-AUTH-08/a-service-subject-acts-as-the-platform.patch),
-//! broke it on storm seeds 16 and 35 at 61de4d1e2 (main f78996eb0). S-AUTH-01 waits for a plant of its own defect
-//! caught against it.
+//! It names S-AUTH-08 in `covers()`, of which it holds (a) and (b''), and not the kind carried in every policy request,
+//! a node's certificate, a tenant's credential acting as the platform in a control actor or a platform log, or the
+//! "signs people in" mark (above). plantwriter-2's plant of that entry's defect, a credential whose subject starts
+//! `service:` read as the kernel's own principal (plants/S-AUTH-08/a-service-subject-acts-as-the-platform.patch), broke
+//! it first on storm seeds 16, 35 and 54 at e60b278ae (main 7c73ca3e3); seeds 1 and 56 passed, and 0, 2 and 6 ended as
+//! the clean tree's do there (0 installing nothing, 2 and 6 failing the audit's floor). S-AUTH-01 waits for a plant of
+//! its own defect caught against it.
 //! check = "a_storm_holds_every_invariant"
 //! invariant = "a_move_records_its_caller"
 //! covers = ["S-AUTH-08"] owner = "suite-tenant-auth"
