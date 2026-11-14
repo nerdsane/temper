@@ -19,8 +19,11 @@
 use core::net::{IpAddr, Ipv4Addr};
 use std::collections::{BTreeMap, BTreeSet};
 
+use temper_check::loader_checks::sheet_reads::{StatusAfter, starting_status, status_writes};
 use temper_ir::kinds::App;
-use temper_kernel::commit::MoveReply;
+use temper_ir::kinds::action::Sources;
+use temper_ir::values::Name;
+use temper_kernel::commit::{MoveReply, RefusedFor};
 use temper_kernel::control::{ControlReply, ControlRequest};
 use temper_kernel::platform::PlatformMachine;
 use temper_sim::outside::{Answer, Outside, Turn};
@@ -52,6 +55,29 @@ const STEPS: [usize; 3] = [40, 80, 160];
 /// more tries raise this bound, which is held for Sesh (run/held-for-sesh.md in the records, with the measure that would
 /// set it).
 const SETUP_TRIES: usize = 1;
+/// One move but a make in this many, on a record whose status the client heard, is drawn among the storm's moves its
+/// app's IR lets that status take, so an app's later statuses, its timed ones among them, are reached; the rest are
+/// drawn as before, and a move its record's status refuses is still asked on purpose: a storm draw.
+const BY_STATUS_ONE_IN: usize = 2;
+/// The storm's moves, each at the number its draw gives it: the record type and the action each asks, which
+/// `Run::a_request` builds each move of. What a status lets a move take is the app's IR's (`Action::sources`).
+const STORM_MOVES: [(&str, &str); 15] = [
+    (COUNTER_SET, "start"),
+    (COUNTER_SET, "bump"),
+    (COUNTER_SET, "stop"),
+    (DESK_SET, "open_desk"),
+    (RUNNER_SET, "send_run"),
+    (PAGE_SET, "ask"),
+    (PAGE_SET, "ask_again"),
+    (WAIT_SET, "open"),
+    (WAIT_SET, "poke"),
+    (WAIT_SET, "settle"),
+    (WAIT_SET, "reopen"),
+    (WAIT_SET, "close"),
+    (JOB_SET, "ask"),
+    (TELL_SET, "tell"),
+    (TELL_SET, "tell_again"),
+];
 /// How many records of each app a storm's callers ask of, each as likely: a storm draw.
 const RECORDS: [usize; 3] = [2, 4, 8];
 /// How many tenants the platform makes in a seed's cluster, each with one counter and one relay: a storm draw.
@@ -83,9 +109,6 @@ const PAGE_SET: &str = "Page";
 const KEEPER: (&str, [u8; 4]) = ("keeper.declared.example", [93, 184, 216, 60]);
 /// The waits' record type.
 const WAIT_SET: &str = "Wait";
-/// The waits' moves a caller asks, each as likely: the first, and each later one a person may make (its fire is its
-/// timer's alone).
-const WAIT_MOVES: [&str; 5] = ["open", "poke", "settle", "reopen", "close"];
 /// The keyed app's record type.
 const JOB_SET: &str = "Job";
 
@@ -303,6 +326,9 @@ pub struct Judge {
     /// moment it was taken at (front.rs).
     pub tried: Vec<invariant::FrontTry>,
     pub taken: Vec<(u64, u64)>,
+    /// What the invariants' looks while the run goes on have decoded of each node's log of each actor, so a look decodes
+    /// again only the rows that are not as they were (`invariant::commits_of`).
+    decoded: invariant::DecodedLogs,
 }
 
 impl Judge {
@@ -444,7 +470,8 @@ impl Scenario for Judge {
             &self.actors,
             (&self.apps, &self.served),
         )
-        .trying(&self.tried, &self.taken);
+        .trying(&self.tried, &self.taken)
+        .decoding(&self.decoded);
         for invariant in &self.invariants {
             let covers = invariant.covers().join(", ");
             invariant
@@ -709,6 +736,13 @@ pub struct Run {
     /// Each actor the client heard one of its moves commit on, so a record that is there: what a move but a make is drawn
     /// on, beside one slot for a record asked of and not heard made, or a fresh one.
     committed_on: BTreeSet<String>,
+    /// Each record's status as the client last heard it: the one its last committed move left, by that move's action's
+    /// status writes in its app's IR, until a move on it is refused for its status or as of no such record, or one may
+    /// leave more than one status. What the client never hears can have moved it on since: a timer's fire, a follow-on,
+    /// another caller's move, or a move in flight beside this one, which is kept in the order its answer came.
+    heard_status: BTreeMap<String, Name>,
+    /// How many moves were drawn among those their record's heard status takes, by record type, for the seed's note.
+    by_status: BTreeMap<String, u64>,
     /// Each tenant's installed apps, which the storm's callers ask of.
     pub places: Vec<Tenant>,
     /// Where each app a written schedule installs beyond the storm's own was installed, in the first tenant made, by
@@ -851,6 +885,7 @@ impl Run {
             moves: vec![],
             tried: vec![],
             taken: vec![],
+            decoded: invariant::DecodedLogs::default(),
         };
         let mut sim = Sim::<PlatformMachine>::start(seed, options, &mut judge)
             .map_err(|failure| Ending::failed(failure.trace, failure.message))?;
@@ -872,6 +907,8 @@ impl Run {
             asked: 0,
             written: vec![],
             committed_on: BTreeSet::new(),
+            heard_status: BTreeMap::new(),
+            by_status: BTreeMap::new(),
             places: vec![],
             more: vec![None; more.len()],
             more_names,
@@ -1644,6 +1681,20 @@ impl Run {
             }
             if committed_at.is_some() {
                 self.committed_on.insert(request.actor.clone());
+                match self.status_after(request) {
+                    Some(Some(status)) => drop(self.heard_status.insert(request.actor.clone(), status)),
+                    Some(None) => {}
+                    None => drop(self.heard_status.remove(&request.actor)),
+                }
+            } else if matches!(
+                outcome,
+                Some(WriteOutcome::Refused {
+                    reason: RefusedFor::WrongStatus | RefusedFor::NoSuchRecord,
+                    ..
+                })
+            ) {
+                // A refusal for its status, or for no such record, says the status kept is not the record's now.
+                self.heard_status.remove(&request.actor);
             }
         }
         let mut ended = None;
@@ -1859,6 +1910,12 @@ impl Run {
             self.a_step()?;
         }
         eprintln!("note: seed {} callers across: {}", self.swarm.seed, self.across.said());
+        // How many of its moves, its setup's among them, the storm drew by a record's heard status, by record type:
+        // one line on stderr, which `temper-v2 dst` reads past as a note, and which the trace holds nothing of.
+        eprintln!(
+            "note: seed {} storm: moves drawn among those their record's heard status takes, by type: {:?}",
+            self.swarm.seed, self.by_status
+        );
         // What is still in flight goes on to its end, under the faults, before anything looks at the run as the storm
         // left it.
         self.drain()
@@ -2075,11 +2132,26 @@ impl Run {
                     } else {
                         record
                     };
-                    let id = match made.get(at) {
-                        Some(id) => id.clone(),
-                        None => self.one_not_heard_made(place, set).unwrap_or(fresh),
-                    };
-                    (drawn, id)
+                    match made.get(at) {
+                        Some(id) => {
+                            // Now and then, among the moves the record's status, as the client heard it, takes.
+                            let status = self.heard_status.get(&place.record(set, id)).cloned();
+                            let drawn_by = status.filter(|_| self.draw.choose(BY_STATUS_ONE_IN) == 0);
+                            let takes = drawn_by.map(|status| self.moves_its_status_takes(place, set, &status));
+                            match takes.as_deref() {
+                                Some(takes) if !takes.is_empty() => {
+                                    let count = self.by_status.entry(set.to_owned()).or_default();
+                                    *count = count.saturating_add(1);
+                                    (
+                                        takes.get(self.draw.choose(takes.len())).copied().unwrap_or(drawn),
+                                        id.clone(),
+                                    )
+                                }
+                                _ => (drawn, id.clone()),
+                            }
+                        }
+                        None => (drawn, self.one_not_heard_made(place, set).unwrap_or(fresh)),
+                    }
                 }
             }
             None => (drawn, record),
@@ -2109,31 +2181,27 @@ impl Run {
             }
             None => record,
         };
+        let &(set, action) = STORM_MOVES.get(drawn)?;
         let (place, set, action, input) = match drawn {
             0 => (
                 tenant.counter?,
-                COUNTER_SET,
-                "start",
+                set,
+                action,
                 vec![("from_count".to_owned(), apps::int(0))],
             ),
-            1 => (
-                tenant.counter?,
-                COUNTER_SET,
-                "bump",
-                vec![("amount".to_owned(), apps::int(1))],
-            ),
-            2 => (tenant.counter?, COUNTER_SET, "stop", vec![]),
-            3 => (tenant.relay?, DESK_SET, "open_desk", vec![]),
+            1 => (tenant.counter?, set, action, vec![("amount".to_owned(), apps::int(1))]),
+            2 => (tenant.counter?, set, action, vec![]),
+            3 => (tenant.relay?, set, action, vec![]),
             // A page asks the pager's calling module's run, and asks it again once that has ended.
             5 => (
                 tenant.pager?,
-                PAGE_SET,
-                "ask",
+                set,
+                action,
                 vec![("path".to_owned(), apps::text(&format!("page-{record}")))],
             ),
-            6 => (tenant.pager?, PAGE_SET, "ask_again", vec![]),
+            6 => (tenant.pager?, set, action, vec![]),
             // A wait: opened, poked, settled, reopened or closed, each by its caller; its timer's fire is the step's.
-            at @ 7..=11 => (tenant.waits?, WAIT_SET, *WAIT_MOVES.get(at.saturating_sub(7))?, vec![]),
+            7..=11 => (tenant.waits?, set, action, vec![]),
             // A job asks the keyed app's calling module's run, which calls its destination once naming the key its bundle
             // binds there and once naming none: each job its own record, so each ask is a first move.
             12 => {
@@ -2147,8 +2215,8 @@ impl Run {
                     Answer::plain(200, super::inv_keys::KEY_CANARY),
                 );
                 let place = tenant.keyed?;
-                let request = apps::a_move(place, (JOB_SET, &job), ("ask", job_ask(&job)), principal, &key).ok()?;
-                self.wrote(&request.actor, (place, JOB_SET, &job));
+                let request = apps::a_move(place, (set, &job), (action, job_ask(&job)), principal, &key).ok()?;
+                self.wrote(&request.actor, (place, set, &job));
                 return Some(request);
             }
             // A tell asks one effect of each of the teller's destinations, each tell its own record, so each is a first
@@ -2162,8 +2230,8 @@ impl Run {
                     self.outside.turns(address, &format!("/v1/{path}"), tell_turns(at));
                 }
                 let asked = ("path".to_owned(), apps::text(&path));
-                let request = apps::a_move(place, (TELL_SET, &tell), ("tell", vec![asked]), principal, &key).ok()?;
-                self.wrote(&request.actor, (place, TELL_SET, &tell));
+                let request = apps::a_move(place, (set, &tell), (action, vec![asked]), principal, &key).ok()?;
+                self.wrote(&request.actor, (place, set, &tell));
                 return Some(request);
             }
             // An again asks a second effect of a tell its tenant's callers made, which waits behind any of its record's
@@ -2185,8 +2253,8 @@ impl Run {
                         self.outside.turns(address, &format!("/v1/{path}"), tell_turns(at));
                     }
                 }
-                let request = apps::a_move(place, (TELL_SET, &tell), ("tell_again", vec![]), principal, &key).ok()?;
-                self.wrote(&request.actor, (place, TELL_SET, &tell));
+                let request = apps::a_move(place, (set, &tell), (action, vec![]), principal, &key).ok()?;
+                self.wrote(&request.actor, (place, set, &tell));
                 return Some(request);
             }
             _ => {
@@ -2208,7 +2276,11 @@ impl Run {
                     )
                 };
                 match desk {
-                    None => (relay, DESK_SET, "open_desk", vec![]),
+                    // A desk's open, its type's first move in the table.
+                    None => {
+                        let &(set, action) = STORM_MOVES.iter().find(|(of, _)| *of == DESK_SET)?;
+                        (relay, set, action, vec![])
+                    }
                     Some(desk) => {
                         let other = if self.draw.choose(ONE_IN) == 0 {
                             self.a_tenant().and_then(|other| other.relay)
@@ -2218,8 +2290,8 @@ impl Run {
                         let desk = other.map_or_else(|| desk.clone(), |other| other.record(DESK_SET, &desk));
                         (
                             relay,
-                            RUNNER_SET,
-                            "send_run",
+                            set,
+                            action,
                             vec![("desk".to_owned(), apps::id(DESK_SET, &desk)?)],
                         )
                     }
@@ -2443,6 +2515,75 @@ impl Run {
         }
         let at = self.draw.choose(ids.len().max(1));
         ids.get(at).cloned()
+    }
+
+    /// The app installed at this place, as the storm loaded it.
+    fn app_at(&self, place: Place) -> Option<&App> {
+        let (id, made) = self.front_of(place)?;
+        let (index, _) = made.apps.iter().find(|(_, made)| *made == id)?;
+        self.fixtures.get(*index).map(|loaded| &loaded.app)
+    }
+
+    /// The status this committed move leaves its record in, by its action's status writes in its app's IR, read as
+    /// the loader's checks read them (`sheet_reads::status_writes`, which takes a status by its constructor, as the
+    /// Quint generator writes it, or by a literal): one status, a first move that writes none starting in its
+    /// record's first status, unchanged (`Some(None)`) when no write sets it, and not known (`None`) when one may
+    /// leave more than one status or computes it, or the move's app or action can't be found.
+    fn status_after(&self, request: &Request) -> Option<Option<Name>> {
+        let asked = move_of(&request.body)?;
+        let place = self
+            .places
+            .iter()
+            .flat_map(|tenant| {
+                [
+                    tenant.counter,
+                    tenant.relay,
+                    tenant.pager,
+                    tenant.waits,
+                    tenant.keyed,
+                    tenant.teller,
+                ]
+            })
+            .flatten()
+            .find(|place| request.actor.starts_with(&place.actor("")))?;
+        let app = self.app_at(place)?;
+        let record = app.record(&asked.set)?;
+        let action = app.action(&asked.set, &asked.action)?;
+        let one = |after: StatusAfter| match after {
+            StatusAfter::OneOf(statuses) if statuses.len() == 1 => statuses.into_iter().next(),
+            StatusAfter::OneOf(_) | StatusAfter::Computed => None,
+        };
+        let mut left = None;
+        for write in status_writes(app, action).into_iter().filter(|write| write.own_record) {
+            left = Some(one(write.after)?);
+        }
+        if left.is_none() && matches!(action.sources, Sources::Absent) {
+            left = Some(one(starting_status(record))?);
+        }
+        Some(left)
+    }
+
+    /// The storm's moves of this record's type in this app that its app's IR lets a record in this status take.
+    fn moves_its_status_takes(&self, place: Place, set: &str, status: &Name) -> Vec<usize> {
+        let Some(app) = self.app_at(place) else {
+            return vec![];
+        };
+        let takes = |sources: &Sources| match sources {
+            Sources::Statuses(from) | Sources::Opening(from) => from.contains(status),
+            Sources::Absent => false,
+        };
+        STORM_MOVES
+            .iter()
+            .enumerate()
+            .filter(|(_, (of, _))| *of == set)
+            .filter(|(_, (of, action))| {
+                let (Ok(of), Ok(action)) = (Name::parse(of), Name::parse(action)) else {
+                    return false;
+                };
+                app.action(&of, &action).is_some_and(|action| takes(&action.sources))
+            })
+            .map(|(drawn, _)| drawn)
+            .collect()
     }
 
     /// The records of this type in this app that a move of the client's was heard to commit on, each once, by id.

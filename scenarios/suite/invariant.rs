@@ -5,10 +5,13 @@
     dead_code,
     reason = "what an observer sees, for the suite's invariants that come next (run/unit-notes/new-dst-design.md)"
 )]
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use crate::client::{Asks, To};
 use temper_ir::kinds::App;
+use temper_kernel::MachineError;
 use temper_kernel::commit::{AskedOfASet, CommitRecord, Conditional, MoveRequest};
 use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::log::{LOG_PREFIX, log_key};
@@ -132,6 +135,11 @@ pub trait Sees {
     /// This node's rows of this actor's log as it serves them, undecoded: `None` if the node holds no such log, and how
     /// the read failed if it failed (`Observed::log_rows`).
     fn log_rows(&self, node: u64, actor: &str) -> Result<Option<Vec<temper_kernel::Row>>, LogUnread>;
+    /// The commits these rows of this node's log of this actor hold, as [`commits_of`] decodes them: a look that keeps
+    /// what the run's looks decoded before (`Observed::decoding`) decodes again only the rows that are not as they were.
+    fn commits_of(&self, node: u64, actor: &str, rows: &[temper_kernel::Row]) -> CommitsOf {
+        commits_of(None, node, actor, rows)
+    }
     /// Each actor a client has asked of, by its runtime name.
     fn actors(&self) -> &[String];
     /// Each ask the one client has finished.
@@ -384,6 +392,7 @@ pub struct Observed<'a> {
     served: &'a ServedAt,
     tried: &'a [FrontTry],
     taken: &'a [(u64, u64)],
+    decoded: Option<&'a DecodedLogs>,
 }
 
 impl<'a> Observed<'a> {
@@ -403,6 +412,7 @@ impl<'a> Observed<'a> {
             served,
             tried: &[],
             taken: &[],
+            decoded: None,
         }
     }
 
@@ -410,6 +420,15 @@ impl<'a> Observed<'a> {
     #[must_use]
     pub const fn trying(self, tried: &'a [FrontTry], taken: &'a [(u64, u64)]) -> Self {
         Self { tried, taken, ..self }
+    }
+
+    /// The same, decoding a log's rows through what the run's looks decoded of each log before (`Sees::commits_of`).
+    #[must_use]
+    pub const fn decoding(self, decoded: &'a DecodedLogs) -> Self {
+        Self {
+            decoded: Some(decoded),
+            ..self
+        }
     }
 
     /// The run's clock.
@@ -673,6 +692,9 @@ impl Sees for Observed<'_> {
             .vault_configured()
             .map(|(cluster, root)| (cluster.to_owned(), root))
     }
+    fn commits_of(&self, node: u64, actor: &str, rows: &[temper_kernel::Row]) -> CommitsOf {
+        commits_of(self.decoded, node, actor, rows)
+    }
 }
 
 /// What an observer saw of one node, as plain data.
@@ -707,6 +729,51 @@ pub fn decoded(node: u64, actor: &str, rows: Vec<temper_kernel::Row>) -> Result<
         log.push((key, decoded_row(node, actor, &row)?));
     }
     Ok(log)
+}
+
+/// What the looks of one run decoded of each node's log of each actor, as they last decoded it: its rows, spelled out as
+/// `LogRows` spells them, and the commit each holds. A row's commit is what `CommitRecord::from_row` makes of its bytes
+/// alone, so a row the same as the one at its place when the log was kept holds the same commit, and [`commits_of`]
+/// decodes again only the rows past those. A log with a row that does not decode is not kept. The storm's judge keeps
+/// one for its looks while the run goes on (storm.rs); the look at the end decodes every row, as before.
+#[derive(Debug, Default)]
+pub struct DecodedLogs(RefCell<BTreeMap<u64, BTreeMap<String, KeptLog>>>);
+
+/// One log as the looks last decoded it: its rows, and the commits they hold, in order.
+type KeptLog = (Vec<(Vec<u8>, Vec<u8>)>, Rc<Vec<CommitRecord>>);
+
+/// The commits a log's rows hold, in order, up to the first row that does not decode, and that row's place and why.
+pub type CommitsOf = (Rc<Vec<CommitRecord>>, Option<(usize, MachineError)>);
+
+/// The commits these rows of this node's log of this actor hold, each as `CommitRecord::from_row` reads it, in order, up
+/// to the first row that does not decode, with that row's place among them and why. Every row is decoded or, with what
+/// the looks kept (`kept`), its commit taken from the log as kept when it is the same row, at the same place, as each
+/// row before it there: so a row added since, or changed, or a log that lost rows from its start, is decoded now.
+pub fn commits_of(kept: Option<&DecodedLogs>, node: u64, actor: &str, rows: &[temper_kernel::Row]) -> CommitsOf {
+    let mut logs = kept.and_then(|kept| kept.0.try_borrow_mut().ok());
+    let before = logs.as_ref().and_then(|logs| logs.get(&node)?.get(actor));
+    if let Some((was, commits)) = before
+        && was.as_slice() == rows
+    {
+        return (Rc::clone(commits), None);
+    }
+    let (same, mut commits) = before.map_or((0, vec![]), |(was, commits)| {
+        let same = was.iter().zip(rows).take_while(|(then, now)| then == now).count();
+        (same, commits.get(..same).unwrap_or_default().to_vec())
+    });
+    for (at, (_, row)) in rows.iter().enumerate().skip(same) {
+        match CommitRecord::from_row(row) {
+            Ok(commit) => commits.push(commit),
+            Err(why) => return (Rc::new(commits), Some((at, why))),
+        }
+    }
+    let commits = Rc::new(commits);
+    if let Some(logs) = logs.as_mut() {
+        logs.entry(node)
+            .or_default()
+            .insert(actor.to_owned(), (rows.to_vec(), Rc::clone(&commits)));
+    }
+    (commits, None)
 }
 
 /// The commit one row of this node's log of this actor holds, or what `served_log` says of a row that does not decode.

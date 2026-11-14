@@ -10,7 +10,6 @@
 //! gap: a commit compaction takes from a log before any look reads it is never seen.
 use super::invariant::{Broken, Invariant, Observed, Sees, Snapshot, SpecId};
 use super::unread::{Read, Unread};
-use temper_kernel::commit::CommitRecord;
 
 #[derive(Debug, Default)]
 pub struct NoGap {
@@ -45,15 +44,16 @@ impl NoGap {
     fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
         let no_look = |node| seen.disk_damaged(node).then(|| damaged(node));
         let read = self.unread.look(seen, no_look).map_err(|what| self.broken(what))?;
-        self.judge(&read)
+        self.judge(seen, &read)
     }
 
-    /// Each log read now has its commits at 0, 1, 2 and on; a row that does not decode is broken.
-    fn judge(&self, read: &[Read]) -> Result<(), Broken> {
+    /// Each log read now has its commits at 0, 1, 2 and on; a row that does not decode is broken. Every row read is
+    /// decoded, through what the run's looks decoded before (`Sees::commits_of`), and judged in order: each row before
+    /// the first that does not decode at its place, then that one.
+    fn judge(&self, seen: &dyn Sees, read: &[Read]) -> Result<(), Broken> {
         for (node, actor, rows) in read {
-            for (at, (_, row)) in rows.iter().enumerate() {
-                let commit = CommitRecord::from_row(row)
-                    .map_err(|why| self.broken(format!("{actor} on node {node}: row {at} does not decode: {why:?}")))?;
+            let (commits, failed) = seen.commits_of(*node, actor, rows);
+            for (at, commit) in commits.iter().enumerate() {
                 let at = u64::try_from(at).unwrap_or(u64::MAX);
                 if commit.position != at {
                     return Err(self.broken(format!(
@@ -61,6 +61,9 @@ impl NoGap {
                         at, commit.position
                     )));
                 }
+            }
+            if let Some((at, why)) = failed {
+                return Err(self.broken(format!("{actor} on node {node}: row {at} does not decode: {why:?}")));
             }
         }
         Ok(())

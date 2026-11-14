@@ -32,7 +32,7 @@ Sesh, decision 204 (b): the models and proofs must state the design correctly, c
 | `72-trace-check-against-the-model` | `models/trace-tie`: the simulator's trace check against `stateright/log` |
 | `49-a-fire-applies-once` (S-WORK-02) | `verus/on-host` with its theorems, `on-host/timers-held` at two-armings and its races, one scenario |
 | `49-log-checked-at-its-position` (S-LOG-01) | `verus/on-host` with its theorems, three scenarios |
-| `49-messages-between-actors` (S-WORK-05) | `verus/on-host` with its theorems, `on-host/messages-held` at reply-slice and three second values, scenarios |
+| `49-messages-between-actors` (S-WORK-05) | `verus/on-host` with its theorems, `on-host/messages-held` at reply-slice and three second values, scenarios, and a chain of intents on the production machine (`messages-between-actors/chain.rs`), since neither the proof nor the model reaches the kernel's wake bookkeeping (`set_wake` in commit.rs, as delivery.rs's `run_work` calls it; finding 225) |
 | `49-core-proofs`, `47-ir-encoding-proof`, `49-module-proofs`, `49-lean-*`, `48-explorer-*`, `43-small-checker`, `82-proof-budget` | the proofs of the core crates and the Lean developments (below) |
 
 Runs no check: `stateright/timers` (since 13 November; `quint/timers_port.qnt` ports it), `stateright/module-run-moves-held`, the fair-cycle searches the core models have (`--check=fair`, in `timers-held`, `claims`, `claims-held`, `messages`, `messages-held`, `calls`, `calls-held`), `stateright/run.sh`, `BASELINE.md` and the plant rounds.
