@@ -339,7 +339,11 @@ impl Bench {
             }
         }
         Ok(Clean {
-            known: passed.iter().chain(&failed).filter(|seed| known.contains_key(*seed)).count(),
+            known: passed
+                .iter()
+                .chain(&failed)
+                .filter(|seed| known.contains_key(*seed))
+                .count(),
             said: said.join("\n"),
             passed,
             failed,
@@ -440,7 +444,9 @@ impl Bench {
                 return Ok(Some(Seed {
                     seed,
                     code: NO_ENDING,
-                    text: format!("{check} seed {seed} had no ending within {minutes} minutes ({SEED_MINUTES}), so it was stopped"),
+                    text: format!(
+                        "{check} seed {seed} had no ending within {minutes} minutes ({SEED_MINUTES}), so it was stopped"
+                    ),
                 }));
             }
             thread::sleep(Duration::from_secs(1));
@@ -656,12 +662,18 @@ impl Bench {
         self.reset()?;
         let clean = self.run_seeds(&plant.check, &[seed], |_| false)?;
         match clean.first() {
-            Some(run) if run.code == 0 => Ok((verdict.0, format!("{} | seed {seed} passed on the clean tree once more", verdict.1))),
+            Some(run) if run.code == 0 => Ok((
+                verdict.0,
+                format!("{} | seed {seed} passed on the clean tree once more", verdict.1),
+            )),
             run => {
                 let said = run.map(|run| seed_line(&run.text, &plant.check, seed));
                 Ok((
                     "error",
-                    format!("seed {seed} caught it, and on the clean tree once more it did not pass: {said:?}; {}", verdict.1),
+                    format!(
+                        "seed {seed} caught it, and on the clean tree once more it did not pass: {said:?}; {}",
+                        verdict.1
+                    ),
                 ))
             }
         }
@@ -753,7 +765,12 @@ pub fn before_the_plant(plant: &Plant, scenario: bool, base_code: i32, base_said
 /// other than 0 and 1, and then once more there (`again`). That exit says only where the clean run stopped, so the two
 /// runs must stop the same way, at the same last line, or neither stands as the clean run: a timeout or a stop under
 /// load is never what the plant is held to. The plant's line must be one neither run says, as `unfit_line` holds it.
-pub fn unfit_after_no_answer(plant: &Plant, first: &(i32, String), again: &(i32, String), patch: &str) -> Option<String> {
+pub fn unfit_after_no_answer(
+    plant: &Plant,
+    first: &(i32, String),
+    again: &(i32, String),
+    patch: &str,
+) -> Option<String> {
     let check = &plant.check;
     if plant.line.is_none() {
         return Some(format!(
@@ -774,8 +791,8 @@ pub fn unfit_after_no_answer(plant: &Plant, first: &(i32, String), again: &(i32,
 
 /// The last line a run said that is not empty and not `: ok`.
 fn last_said(text: &str) -> &str {
-    let said = text.lines().filter(|l| !l.trim().is_empty() && !l.ends_with(": ok"));
-    said.last().unwrap_or_default()
+    let mut said = text.lines().filter(|l| !l.trim().is_empty() && !l.ends_with(": ok"));
+    said.next_back().unwrap_or_default()
 }
 
 /// A line as two runs of a check are compared: a step's `, kept: ...` tail, which says only that its cache answered
@@ -790,7 +807,10 @@ fn compared(line: &str) -> &str {
 /// clean run stopped at itself ends.
 pub fn kept_before_the_stop(check: &str, again: &str, text: &str) -> Option<String> {
     let with_it: BTreeSet<&str> = text.lines().map(compared).collect();
-    let said: Vec<&str> = again.lines().filter(|l| !l.trim().is_empty() && !l.ends_with(": ok")).collect();
+    let said: Vec<&str> = again
+        .lines()
+        .filter(|l| !l.trim().is_empty() && !l.ends_with(": ok"))
+        .collect();
     let (_, before) = said.split_last()?;
     let gone = before.iter().find(|l| !with_it.contains(compared(l)))?;
     Some(format!(
@@ -820,7 +840,10 @@ pub fn beside_no_answer(
     }
     (
         NO_ANSWER,
-        format!("{none} | no answer with the plant either: exit {code}: {}", last_said(text)),
+        format!(
+            "{none} | no answer with the plant either: exit {code}: {}",
+            last_said(text)
+        ),
     )
 }
 
@@ -1177,8 +1200,18 @@ fn no_answer_cases() -> (usize, Vec<String>) {
     let mut broken = vec![];
     let beside_cases: [BesideCase<'_>; 3] = [
         ("its run exits 1 on its line", 1, ("caught", String::new()), "caught"),
-        ("its run exits 1 not on its line", 1, ("missed", String::new()), "missed"),
-        ("its run ends with no answer too", 2, ("error", String::new()), NO_ANSWER),
+        (
+            "its run exits 1 not on its line",
+            1,
+            ("missed", String::new()),
+            "missed",
+        ),
+        (
+            "its run ends with no answer too",
+            2,
+            ("error", String::new()),
+            NO_ANSWER,
+        ),
     ];
     let beside_count = beside_cases.len();
     for (what, code, judged, want) in beside_cases {
@@ -1193,7 +1226,12 @@ fn no_answer_cases() -> (usize, Vec<String>) {
     let patch =
         "diff --git a/x.rs b/x.rs\n--- a/x.rs\n+++ b/x.rs\n@@ -1 +1,2 @@\n fn f() {}\n+static CATALOG: u8 = 0;\n";
     let unfit_cases: [UnfitCase<'_>; 5] = [
-        ("it names a line, and the clean tree stops at the same line twice", Some(line), (2, clean), false),
+        (
+            "it names a line, and the clean tree stops at the same line twice",
+            Some(line),
+            (2, clean),
+            false,
+        ),
         ("it names no line", None, (2, clean), true),
         (
             "the clean tree stops at another line the second time",
@@ -1202,7 +1240,12 @@ fn no_answer_cases() -> (usize, Vec<String>) {
             true,
         ),
         ("the clean tree passes the second time", Some(line), (0, clean), true),
-        ("its line is the clean run's own", Some("the model: holds"), (2, clean), true),
+        (
+            "its line is the clean run's own",
+            Some("the model: holds"),
+            (2, clean),
+            true,
+        ),
     ];
     for (what, line, (code, again), refused) in unfit_cases {
         let plant = Plant {
@@ -1216,7 +1259,11 @@ fn no_answer_cases() -> (usize, Vec<String>) {
         };
         let got = unfit_after_no_answer(&plant, &base, &(code, again.to_string()), patch).is_some();
         if got != refused {
-            let (want, was) = if refused { ("refused", "run") } else { ("run", "refused") };
+            let (want, was) = if refused {
+                ("refused", "run")
+            } else {
+                ("run", "refused")
+            };
             broken.push(format!(
                 "the plant runner's rules: when its check ends with no answer without it and {what}, a plant must be \
                  {want}, and was {was}"
@@ -1259,7 +1306,11 @@ fn no_answer_cases() -> (usize, Vec<String>) {
     for (what, again, text, refused) in stop_cases {
         let got = kept_before_the_stop("49-messages-between-actors", again, text).is_some();
         if got != refused {
-            let (want, was) = if refused { ("error", "judged") } else { ("judged", "error") };
+            let (want, was) = if refused {
+                ("error", "judged")
+            } else {
+                ("judged", "error")
+            };
             broken.push(format!(
                 "the plant runner's rules: when its check ends with no answer without it and {what}, a plant must be \
                  {want}, and was {was}"
