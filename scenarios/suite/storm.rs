@@ -1309,7 +1309,8 @@ impl Run {
                 // The first tenant made installs a written schedule's own apps too.
                 let more = if tenant == 0 { self.more_names.len() } else { 0 };
                 let storm = self.storm;
-                let apps = (0..APP_NAMES.len().saturating_add(more)).filter(|app| *app != PAGER && storm.installs(*app));
+                let apps =
+                    (0..APP_NAMES.len().saturating_add(more)).filter(|app| *app != PAGER && storm.installs(*app));
                 for app in apps {
                     self.pending_install(Install::App(tenant, app));
                 }
