@@ -214,10 +214,12 @@ struct HandlerTxn<'a> {
     now: Now,
 }
 
-/// The nonce a node's shell seals one request's answer under: a digest of the root key's seed, this node, this boot of
-/// it (its wall clock as it started) and how many nonces this boot made before this one. Every node of a cluster seals
-/// under the same root key, so a nonce that left out which node made it would repeat on two nodes that booted in the
-/// same millisecond. temper-serve's shell takes each of its nonces from here, and so does the simulator's front.
+/// The nonce a node's shell seals one request's answer under: a digest of the root key's seed, this node, this life of
+/// it (a number its shell drew as it booted) and how many nonces this life made before this one. Every node of a
+/// cluster seals under the same root key, so a nonce that left out which node made it would repeat on two nodes whose
+/// lives drew one number, and one keyed on a boot's wall clock would repeat on a life that began at an earlier life's
+/// millisecond (DST-FINDINGS 233). temper-serve's shell takes each of its nonces from here, and so does the simulator's
+/// front.
 #[must_use]
 pub fn request_nonce(seed: &KeyBytes, node: u64, boot: u64, count: u64) -> Nonce {
     let mut framed = [b"nonce".as_slice(), seed.as_slice()].concat();
@@ -229,13 +231,14 @@ pub fn request_nonce(seed: &KeyBytes, node: u64, boot: u64, count: u64) -> Nonce
 }
 
 /// The randomness a node's shell gives its vault, which draws its keys and nonces from it: a digest of the root key's
-/// seed, this node, this boot of it and how many draws came before, since a program of ours reads no other source, and
-/// only who holds the root can work it out. temper-serve's shell gives its vault one for each boot, and so does the
-/// simulator for each life of a node.
+/// seed, this node, this life of it (a number its shell drew as it booted) and how many draws came before, so only who
+/// holds the root can work it out, and no two lives draw alike, even one that began at an earlier life's millisecond on
+/// a clock put back (DST-FINDINGS 233). temper-serve's shell gives its vault one for each life, and so does the
+/// simulator.
 pub struct VaultDraws(KeyBytes, u64, u64, AtomicU64);
 
 impl VaultDraws {
-    /// The draws under this root key's seed, of this node, at this boot of it, none drawn yet.
+    /// The draws under this root key's seed, of this node, in this life of it, none drawn yet.
     pub const fn new(seed: KeyBytes, node: u64, boot: u64) -> Self {
         Self(seed, node, boot, AtomicU64::new(0))
     }
@@ -251,15 +254,16 @@ impl Draws for VaultDraws {
 }
 
 /// What a node's outside work draws each backoff's jitter from (C-02): a digest of a seed and how many draws came
-/// before. The first seed is a digest of the root key's seed and this boot, and a copy draws its own seed from what it
-/// is copied from, so only who holds the root can work one out. temper-serve's outside work draws from one for each
-/// app's seam and each copy of a seam, and so does the simulator's.
+/// before. The first seed is a digest of the root key's seed, this node and this life of it (a number its shell drew as
+/// it booted), so two nodes of one root never back off alike, and a copy draws its own seed from what it is copied
+/// from, so only who holds the root can work one out. temper-serve's outside work draws from one for each app's seam
+/// and each copy of a seam, and so does the simulator's.
 pub struct Jitter(KeyBytes, AtomicU64);
 
 impl Jitter {
-    /// What this boot's draws begin from, under the root key's seed.
-    pub fn of_a_boot(root: &KeyBytes, boot: u64) -> KeyBytes {
-        sha256(&[root.as_slice(), boot.to_be_bytes().as_slice()].concat()).0
+    /// What this life's draws on this node begin from, under the root key's seed.
+    pub fn of_a_life(root: &KeyBytes, node: u64, life: u64) -> KeyBytes {
+        sha256(&[root.as_slice(), &node.to_be_bytes(), &life.to_be_bytes()].concat()).0
     }
     /// The draws from this seed, none drawn yet.
     pub const fn from_seed(seed: KeyBytes) -> Self {
