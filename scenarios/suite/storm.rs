@@ -410,11 +410,11 @@ impl Judge {
                 reply,
             } => {
                 let door = world.doors_answered().iter().find(|one| one.call_id == *call);
-                if let Some(door) = door.filter(|_| self.actors.contains(actor)) {
-                    if let Some(mut run) = started(self, (*node, actor, body, None), door.mono_ms) {
-                        run.ended = Some((door.mono_ms, door.transition));
-                        self.runs.push(run);
-                    }
+                if let Some(door) = door.filter(|_| self.actors.contains(actor))
+                    && let Some(mut run) = started(self, (*node, actor, body, None), door.mono_ms)
+                {
+                    run.ended = Some((door.mono_ms, door.transition));
+                    self.runs.push(run);
                 }
                 if let Ok(ControlReply::Committed { position }) = ControlReply::from_bytes(reply) {
                     self.control_commits.push((actor.clone(), world.transition(), position));
