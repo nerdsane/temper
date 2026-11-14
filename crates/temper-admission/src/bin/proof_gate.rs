@@ -1,10 +1,10 @@
-//! `proof-gate`: the checks' run of the small checker on real solver proofs (S-VERIFY-03).
+//! `proof-gate`: the checks' run of the small checker on cvc5's proofs (S-VERIFY-03).
 //!
 //! `checks/43-small-checker` runs it with the pinned tools. For every question in the manifest it asks
 //! cvc5, translates the proof it wrote, has the checker judge it, has Ethos and Logos judge what the
 //! solver wrote, puts each question the checker accepted to Z3, and runs the checker on the mutation
 //! corpus made from each proof, every mutant of which it must refuse. A question's verdict comes from the
-//! verdict code, on what these real tools really answered, and its basis is read against what this run
+//! verdict code, on what these tools in fact answered, and its basis is read against what this run
 //! read and passed in. It also holds the checker to each case Lean's checker is held to, with no Lean.
 //!
 //! Its last line is `gate: pass`, `gate: fail` or `gate: could-not-run`, and the script turns each into
@@ -288,7 +288,7 @@ struct Settings {
 /// How a run is going.
 struct Report {
     failures: Vec<String>,
-    /// The rows of the table real proofs reached.
+    /// The rows of the table cvc5's proofs reached.
     used: BTreeSet<&'static str>,
     mutants: BTreeMap<Kind, usize>,
     reasons: BTreeMap<String, usize>,
@@ -368,7 +368,7 @@ fn run_mutants(
 }
 
 /// Asks Z3 whether every step of an accepted proof follows from its premises. A rule's soundness is the
-/// Lean proof's to show (C-12), and this is the solver's word on each step a real proof took meanwhile.
+/// Lean proof's to show (C-12), and this is the solver's word on each step a cvc5 proof took meanwhile.
 /// `skolemize` and `lemma` are left out, since what they conclude rests on a witness's meaning and on
 /// another proof, which no single step shows. A claim that concludes `true` is one Z3 can't find wrong, so a
 /// trace must end on the `false` its proof ended on, or it is not that proof's steps Z3 is judging.
@@ -412,7 +412,7 @@ fn judge_steps(
 }
 
 /// Asks Z3 about every schema row of the table, on fresh variables, through the code a proof's step goes
-/// through, whether or not a real proof reaches it. A row whose conclusion does not follow is wrong.
+/// through, whether or not a cvc5 proof reaches it. A row whose conclusion does not follow is wrong.
 fn judge_schema_rows(report: &mut Report, settings: &Settings) -> Result<(), CouldNotRun> {
     let mut terms = Terms::new();
     let mut claims = Vec::new();
@@ -561,7 +561,7 @@ fn run_question(
                 Ok(acceptance) => {
                     checker_word = "accepts";
                     report.a_real_proof.get_or_insert_with(|| proof.clone());
-                    // A stored proof the checker accepted, and Ethos or Logos not, fails the gate.
+                    // A stored proof the checker accepted, and Ethos or Logos not, fails the proof check.
                     if !ethos || !logos {
                         report.fail(format!("{name}: the checker accepted what Ethos or Logos refused"));
                     }
@@ -833,7 +833,7 @@ fn run_agent_proofs(
     Ok(held)
 }
 
-/// Proofs of false that cite a lemma whose acceptance is real, and which must count for nothing: the
+/// Proofs of false that cite a lemma the checker in fact accepted, and which must count for nothing: the
 /// question handed in is not the one the acceptance is for, or its declarations can't be shared with the
 /// question being proved, and so it would be read as being about something else.
 fn run_lemmas_not_held(
@@ -1028,7 +1028,7 @@ fn run_found_a_run(report: &mut Report, settings: &Settings, rows: &[FoundARunRo
     say(&format!("verdicts from a run the explorer found: {}", rows.len()));
 }
 
-/// A real acceptance, of a question that states `false` outright, for the verdict code to read.
+/// An acceptance the checker gave, of a question that states `false` outright, for the verdict code to read.
 fn an_acceptance() -> ProofOutcome {
     let question = "(assert false)\n";
     let hash = obligation_of(question).unwrap_or_default();
@@ -1106,7 +1106,7 @@ fn run_every_verdict_with_no_run(report: &mut Report) {
 }
 
 /// A rejection carries its evidence: the checker's refusal goes with facts that say it refused, and with
-/// no others, and what comes out is what went in. This one is a real refusal, of a proof of no question.
+/// no others, and what comes out is what went in. This one is a refusal the checker gave, of a proof of no question.
 fn run_refusal_evidence(report: &mut Report, settings: &Settings) {
     let Err(refusal) = check("(assert false)\n", "(proves another)\n", &[]) else {
         report.fail("the checker accepted a proof that names another question".to_string());
@@ -1134,7 +1134,7 @@ fn run_refusal_evidence(report: &mut Report, settings: &Settings) {
     }
 }
 
-/// A real proof with one thing wrong, that a judge must refuse: one step edited, as the corpus edits it, and
+/// A cvc5 proof with one thing wrong, that a judge must refuse: one step edited, as the corpus edits it, and
 /// the first fact it assumes negated. Ethos answers `correct` to an empty file and to a proof cut short, so
 /// what shows it read the proof at all is that it refuses these.
 fn broken_for_the_judges(proof: &str) -> Vec<(&'static str, String)> {
@@ -1158,13 +1158,13 @@ fn broken_for_the_judges(proof: &str) -> Vec<(&'static str, String)> {
 /// refute a known-false claim, by its place among the claims, find a true one follows, read a claim's
 /// premises, tell a question that can't hold from one that can, and not pass off a question it can't read as
 /// an answer. Ethos and Logos
-/// must each refuse a real proof with one thing wrong, of a question they accept the whole proof of (the
+/// must each refuse a cvc5 proof with one thing wrong, of a question they accept the whole proof of (the
 /// questions above show that), and Logos must refuse an empty one.
 fn run_judges_say_no(report: &mut Report, settings: &Settings) -> Result<(), CouldNotRun> {
     let proof = report.a_real_proof.clone().unwrap_or_default();
     let broken = broken_for_the_judges(&proof);
     if broken.is_empty() {
-        report.fail("the judges were handed no real proof with one thing wrong".to_string());
+        report.fail("the judges were handed no cvc5 proof with one thing wrong".to_string());
     }
     for (what, wrong) in &broken {
         if ethos_accepts(&settings.tools, wrong, "broken-for-ethos")? {
@@ -1381,7 +1381,7 @@ fn run(args: &[String]) -> Result<bool, CouldNotRun> {
         calculus: options.get("calculus")?,
         scratch: options.get("scratch")?,
     };
-    // What the gate was told to run is what the lock pins (S-VERIFY-07).
+    // What the proof check was told to run is what the lock pins (S-VERIFY-07).
     let named = [
         ("cvc5", &tools.cvc5),
         ("z3", &tools.z3),
@@ -1485,7 +1485,7 @@ fn run(args: &[String]) -> Result<bool, CouldNotRun> {
         report.steps.follows, report.steps.no_answer
     ));
     say(&format!(
-        "rows of the table real proofs reached: {reached} of {}",
+        "rows of the table cvc5's proofs reached: {reached} of {}",
         RULES.len()
     ));
     say(&format!("rows no proof here reaches: {}", unreached.join(" ")));

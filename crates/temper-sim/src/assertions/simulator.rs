@@ -1,4 +1,4 @@
-//! v2's simulator as a backend: the only one whose outcomes can fail a run, and so gate a change.
+//! v2's simulator as a backend: the only one whose outcomes can fail a run, and so stop a change.
 //!
 //! What a simulated run shows comes from what the harness already reads of it: what a run wrote and sent
 //! from its commit, and what a restore gave from the restore, each read as it happens. A machine shows what its

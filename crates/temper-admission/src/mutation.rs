@@ -1,10 +1,10 @@
-//! The mutation corpus (S-VERIFY-03): real solver proofs with one thing wrong, every one of which the
+//! The mutation corpus (S-VERIFY-03): cvc5's proofs with one thing wrong, every one of which the
 //! checker must refuse. Mutants are made by position, with no random choice, so that a run's corpus is
 //! that proof's corpus, and from the proof as the solver wrote it, so the translation is in the way too.
 //!
 //! A mutant must really be wrong, not just different, or refusing it shows nothing, and the corpus is not
 //! filtered by asking the checker, which would make it pass by construction. So each kind below only
-//! makes what its shape says can't still be a proof. One that still can be is a fault here, and the gate
+//! makes what its shape says can't still be a proof. One that still can be is a fault here, and the proof check
 //! failing on it is how it gets found. The audit run shows how Ethos judges the same mutants.
 
 use temper_check::checker::Why;
