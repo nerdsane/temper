@@ -205,6 +205,44 @@ const READS: u32 = 2_000;
 /// `reports`, which answers none today), so that a status read is answered by the node and not by the front.
 const READ_ROUTES: usize = 4;
 
+/// One storm of the suite, as data (decision 208: a few storms, each over a couple of the suite's apps and its own
+/// invariants, as temperd's own storms are each their own, vendor/temperd/crates/dst/src/scenarios/swarm.rs): the apps
+/// each of its tenants installs, how often it draws each kind of step before its seed scales the mix, and the
+/// invariants it holds every step of its run to. Every storm runs on the same `Run`, through the same front, setup and
+/// quiet phase.
+pub struct Storm {
+    /// The apps each of its tenants installs, by their readable names in `APP_NAMES`.
+    apps: &'static [&'static str],
+    /// How often it draws each kind of step but a read, and a read, on one scale, before its seed scales them.
+    kinds: &'static [(Kind, u32)],
+    reads: u32,
+    /// The invariants it holds every step of its run to, and the end look.
+    judges: fn() -> Vec<Box<dyn Invariant>>,
+}
+
+/// The storm of every app of the suite and every invariant (`a_storm_holds_every_invariant`), and the storm the written
+/// schedules start as.
+pub const EVERY_INVARIANT: Storm = Storm {
+    apps: &APP_NAMES,
+    kinds: &KINDS,
+    reads: READS,
+    judges: invariant::every,
+};
+
+impl Storm {
+    /// Whether its tenants install this app, by its place among `APP_NAMES` (a written schedule's own app, past them, is
+    /// the schedule's to install).
+    fn installs(&self, app: usize) -> bool {
+        APP_NAMES.get(app).is_none_or(|name| self.apps.contains(name))
+    }
+
+    /// How many of the suite's apps its tenants install, as the install path counts them (`installs`): a name it lists
+    /// that is none of `APP_NAMES`, or one it lists twice, adds none.
+    fn installed(&self) -> usize {
+        (0..APP_NAMES.len()).filter(|app| self.installs(*app)).count()
+    }
+}
+
 /// What one seed's storm turns on, from a stream of its own, so the same seed always gets the same run.
 #[derive(Clone, Debug)]
 pub struct Swarm {
@@ -238,15 +276,16 @@ pub struct Tenant {
 }
 
 impl Swarm {
-    /// This seed's storm.
+    /// This seed's run of this storm.
     #[must_use]
-    pub fn of(seed: u64) -> Self {
+    pub fn of(seed: u64, shape: &Storm) -> Self {
         let mut draw = Schedule::stream(seed, "suite storm");
         let count = NODES[draw.choose(NODES.len())];
         let steps = STEPS[draw.choose(STEPS.len())];
         let records = RECORDS[draw.choose(RECORDS.len())];
         let tenants = TENANTS[draw.choose(TENANTS.len())];
-        let mut kinds: Vec<(Kind, u32)> = KINDS
+        let mut kinds: Vec<(Kind, u32)> = shape
+            .kinds
             .iter()
             .map(|(kind, weight)| (*kind, weight.saturating_mul(SCALES[draw.choose(SCALES.len())])))
             .collect();
@@ -257,7 +296,7 @@ impl Swarm {
         let flying = FLYING[Schedule::stream(seed, "suite storm flying").choose(FLYING.len())];
         // The reads' scale from a stream of its own as well.
         let scale = SCALES[Schedule::stream(seed, "suite storm reads mix").choose(SCALES.len())];
-        kinds.push((Kind::Read, READS.saturating_mul(scale)));
+        kinds.push((Kind::Read, shape.reads.saturating_mul(scale)));
         Self {
             seed,
             nodes: (1..=count).collect(),
@@ -342,6 +381,21 @@ pub struct Judge {
     /// What the invariants' looks while the run goes on have decoded of each node's log of each actor, so a look decodes
     /// again only the rows that are not as they were (`invariant::commits_of`).
     decoded: invariant::DecodedLogs,
+    /// Each commit a node's report said committed since the last look, for the invariants to hear once (`Seen`).
+    committed: Vec<invariant::Committed>,
+    /// Each node's log of an actor an event since the last look changed or may have (`Seen::changed`).
+    changed: BTreeSet<(u64, String)>,
+    /// Each node's log of an actor whose restore began there (`Event::RestoreBegan`) and has not been heard to make its
+    /// database ready (`Event::Restored`), while that node has a place for the actor: read at every look, as a restore
+    /// puts its rows in the node's place for them at the step that installs them, which no event names, and the report
+    /// that names it may never come (its node crashes, is lost or is fenced first).
+    restoring: BTreeSet<(u64, String)>,
+    /// The commit each node's database of each actor it has a place for stood at, as its writer counts them, at the
+    /// last look: a log whose number moved since is changed, whatever moved it (a run of the kernel's own as much as a
+    /// caller's), and is read again (`Seen::changed`).
+    commits_at: BTreeMap<(u64, String), u64>,
+    /// How many of `heard`, `tried` and `taken` the last look had.
+    looked: (usize, usize, usize),
 }
 
 impl Judge {
@@ -512,6 +566,45 @@ impl Scenario for Judge {
             watch.heard(event, world.transition());
         }
         self.ran(event, world);
+        // Each log an event changes or may change, for the next look's invariants to read from its node.
+        if let Event::Committing { node, actor, .. }
+        | Event::RolledBack { node, actor, .. }
+        | Event::Committed { node, actor, .. }
+        | Event::Restored { node, actor, .. } = event
+        {
+            self.changed.insert((*node, actor.clone()));
+        }
+        // A restore, from its start until its database is ready: its log is read at every look in between.
+        match event {
+            Event::RestoreBegan { node, actor, .. } => {
+                self.restoring.insert((*node, actor.clone()));
+            }
+            Event::Restored { node, actor, .. } => {
+                self.restoring.remove(&(*node, actor.clone()));
+            }
+            _ => {}
+        }
+        // A commit, kept with the life of its node it came in, for the next look's invariants to hear once.
+        if let Event::Committed { node, actor, made } = event {
+            let nodes = world.nodes();
+            let Some(life) = nodes
+                .iter()
+                .find(|view| view.id() == *node)
+                .map(temper_sim::NodeView::boots)
+            else {
+                return Err(format!(
+                    "a commit of {actor} on node {node} was reported while no node up is node {node}, so it is of no \
+                     life an observer can name"
+                ));
+            };
+            self.committed.push(invariant::Committed {
+                node: *node,
+                life,
+                actor: actor.clone(),
+                made: made.clone(),
+            });
+            return Ok(());
+        }
         let (Event::Answered { call, .. } | Event::NotAnswered { call, .. }) = event else {
             return Ok(());
         };
@@ -542,12 +635,49 @@ impl Scenario for Judge {
         )
         .trying(&self.tried, &self.taken)
         .decoding(&self.decoded);
+        let commits = std::mem::take(&mut self.committed);
+        let mut changed = std::mem::take(&mut self.changed);
+        // Each log whose database's commit number moved since the last look, or that a node newly has a place for; each
+        // log whose restore is going on there; and each log of a node a fault changed the disk of where it lay
+        // (`World::disk_damaged`), which no event names: every log such a node has a place for, at every look.
+        let mut now = BTreeMap::new();
+        let mut places = BTreeSet::new();
+        for view in world.nodes() {
+            let damaged = world.disk_damaged(view.id());
+            for actor in view.actors() {
+                if let Some(at) = view.commit_now(&actor) {
+                    now.insert((view.id(), actor.clone()), at);
+                }
+                if damaged {
+                    changed.insert((view.id(), actor.clone()));
+                }
+                places.insert((view.id(), actor));
+            }
+        }
+        self.restoring.retain(|log| places.contains(log));
+        changed.extend(self.restoring.iter().cloned());
+        for (log, at) in &now {
+            if self.commits_at.get(log) != Some(at) {
+                changed.insert(log.clone());
+            }
+        }
+        self.commits_at = now;
+        let (heard_before, tried_before, taken_before) = self.looked;
+        let new = invariant::Seen {
+            commits: &commits,
+            changed: &changed,
+            heard_before,
+            tried_before,
+            taken_before,
+        };
         for invariant in &self.invariants {
             let covers = invariant.covers().join(", ");
             invariant
-                .check(&seen)
+                .saw(&new, &seen)
+                .and_then(|()| invariant.check(&seen))
                 .map_err(|broken| format!("{} ({covers}) broke: {}", broken.invariant, broken.what))?;
         }
+        self.looked = (self.heard.len(), self.tried.len(), self.taken.len());
         Ok(())
     }
 }
@@ -786,6 +916,8 @@ impl Judge {
 pub struct Run {
     pub sim: Sim<PlatformMachine>,
     pub judge: Judge,
+    /// The storm it is a run of: its apps, its mix of steps and its invariants.
+    shape: &'static Storm,
     pub swarm: Swarm,
     /// The run's one outside world, the same the nodes reach, where the keyed app's destination is told how to answer.
     outside: Outside,
@@ -863,7 +995,7 @@ impl Run {
     /// The seed's cluster up for the storm, holding the storm's apps, with the seed's faults held until its setup has
     /// installed them (`Run::storm`, decision 207), as temperd's own storm starts from ready actors.
     pub fn start_for_the_storm(seed: u64) -> Result<Self, Ending> {
-        Self::starting(seed, vec![], |seed, options, judge| {
+        Self::starting(seed, &EVERY_INVARIANT, vec![], |seed, options, judge| {
             Sim::<PlatformMachine>::start_with_faults_held(seed, options, judge)
         })
     }
@@ -871,7 +1003,7 @@ impl Run {
     /// The seed's cluster up, holding the storm's apps, under the seed's faults from its first step: a written
     /// schedule's, whose setup asks the install path under them.
     pub fn start(seed: u64) -> Result<Self, Ending> {
-        Self::starting(seed, vec![], |seed, options, judge| {
+        Self::starting(seed, &EVERY_INVARIANT, vec![], |seed, options, judge| {
             Sim::<PlatformMachine>::start(seed, options, judge)
         })
     }
@@ -880,7 +1012,7 @@ impl Run {
     /// install path as the storm's own, under the seed's faults: a written schedule's own apps, which the storm's mix
     /// never asks of.
     pub fn start_holding(seed: u64, more: Vec<(&'static str, Loaded)>) -> Result<Self, Ending> {
-        Self::starting(seed, more, |seed, options, judge| {
+        Self::starting(seed, &EVERY_INVARIANT, more, |seed, options, judge| {
             Sim::<PlatformMachine>::start(seed, options, judge)
         })
     }
@@ -890,7 +1022,7 @@ impl Run {
     /// installing, as temperd's scripted scenarios set up their actors first (decision 207). It hands back a run only
     /// once its faults are on, so no step of the schedule's own comes before them; a setup that fails ends the run.
     pub fn start_set_up_before_the_faults(seed: u64, more: Vec<(&'static str, Loaded)>) -> Result<Self, Ending> {
-        let mut run = Self::starting(seed, more, |seed, options, judge| {
+        let mut run = Self::starting(seed, &EVERY_INVARIANT, more, |seed, options, judge| {
             Sim::<PlatformMachine>::start_with_faults_held(seed, options, judge)
         })?;
         let begun = run.set_up_before_the_faults().map(|()| run.sim.begin_faults());
@@ -901,11 +1033,16 @@ impl Run {
         }
     }
 
-    /// The seed's cluster up, holding the storm's apps and these, its simulator started by `start`: under the seed's
-    /// faults from its first step, or with them held, for the storm (`start_for_the_storm`) and a written schedule set
-    /// up before its faults (`start_set_up_before_the_faults`).
-    fn starting(seed: u64, more: Vec<(&'static str, Loaded)>, start: SimStart) -> Result<Self, Ending> {
-        let swarm = Swarm::of(seed);
+    /// The seed's cluster up for a run of this storm, holding its apps and these, its simulator started by `start`:
+    /// under the seed's faults from its first step, or with them held, for the storm (`start_for_the_storm`) and a
+    /// written schedule set up before its faults (`start_set_up_before_the_faults`).
+    fn starting(
+        seed: u64,
+        shape: &'static Storm,
+        more: Vec<(&'static str, Loaded)>,
+        start: SimStart,
+    ) -> Result<Self, Ending> {
+        let swarm = Swarm::of(seed, shape);
         let refused = |why: String| Ending::failed(String::new(), why);
         let (counter, relay) = (apps::counter().map_err(refused)?, apps::relay().map_err(refused)?);
         let pager = apps::pager().map_err(refused)?;
@@ -972,7 +1109,7 @@ impl Run {
             ..Options::weighted_for_a_storm(seed)
         };
         let mut judge = Judge {
-            invariants: invariant::every(),
+            invariants: (shape.judges)(),
             heard: HeardLog::default(),
             asking: vec![],
             ends: vec![],
@@ -999,6 +1136,11 @@ impl Run {
             tried: vec![],
             taken: vec![],
             decoded: invariant::DecodedLogs::default(),
+            committed: vec![],
+            changed: BTreeSet::new(),
+            restoring: BTreeSet::new(),
+            commits_at: BTreeMap::new(),
+            looked: (0, 0, 0),
         };
         let mut sim =
             start(seed, options, &mut judge).map_err(|failure| Ending::failed(failure.trace, failure.message))?;
@@ -1010,6 +1152,7 @@ impl Run {
         let mut run = Self {
             sim,
             judge,
+            shape,
             front: Front::of(seed, root, &at),
             platform,
             made: vec![],
@@ -1341,13 +1484,18 @@ impl Run {
             Install::Issuer(tenant) => {
                 // The first tenant made installs a written schedule's own apps too.
                 let more = if tenant == 0 { self.more_names.len() } else { 0 };
-                for app in (0..APP_NAMES.len().saturating_add(more)).filter(|app| *app != PAGER) {
+                let shape = self.shape;
+                let apps =
+                    (0..APP_NAMES.len().saturating_add(more)).filter(|app| *app != PAGER && shape.installs(*app));
+                for app in apps {
                     self.pending_install(Install::App(tenant, app));
                 }
-                if self.first_pass_over {
-                    self.pending_install(Install::App(tenant, PAGER));
-                } else {
-                    self.pagers_after_the_first_pass.push(tenant);
+                if shape.installs(PAGER) {
+                    if self.first_pass_over {
+                        self.pending_install(Install::App(tenant, PAGER));
+                    } else {
+                        self.pagers_after_the_first_pass.push(tenant);
+                    }
                 }
             }
             Install::App(tenant, app) => {
@@ -1989,7 +2137,7 @@ impl Run {
     pub fn install_tree_holds(&self) -> usize {
         let (of_apps, of_its_own): (Vec<Install>, Vec<Install>) =
             Install::every_kind().into_iter().partition(|kind| kind.of_an_app());
-        let apps = APP_NAMES.len().saturating_add(self.more_names.len());
+        let apps = self.shape.installed().saturating_add(self.more_names.len());
         let of_a_tenant = of_its_own.len().saturating_add(apps.saturating_mul(of_apps.len()));
         self.swarm.tenants.saturating_mul(of_a_tenant)
     }

@@ -20,7 +20,7 @@ index 519ae06b6..d9b43a17c 100644
 @@ -808,7 +808,7 @@ impl Run {
      /// schedule's, whose setup asks the install path under them.
      pub fn start(seed: u64) -> Result<Self, Ending> {
-         Self::starting(seed, vec![], |seed, options, judge| {
+         Self::starting(seed, &EVERY_INVARIANT, vec![], |seed, options, judge| {
 -            Sim::<PlatformMachine>::start(seed, options, judge)
 +            Sim::<PlatformMachine>::start_with_faults_held(seed, options, judge)
          })

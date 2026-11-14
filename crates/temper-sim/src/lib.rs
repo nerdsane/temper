@@ -844,12 +844,24 @@ pub enum Event {
         made: Vec<Vec<u8>>,
         sends: Vec<(String, Vec<u8>)>,
     },
+    /// A run's transaction committed on this node, as the run's report to its node says, with `made`, the keys the
+    /// `Committing` before it read that it wrote: which log changed, for an observer that reads each commit once, from
+    /// its node, as it commits (decision 208). Once for each commit. A commit whose node went
+    /// down before its report has none, and neither has one a plant takes as failed (`Plant::RunsTakenAsFailed`,
+    /// `Plant::TimerRunsTakenAsFailed`), which has its `RolledBack`.
+    Committed {
+        node: u64,
+        actor: String,
+        made: Vec<Vec<u8>>,
+    },
     /// A failed run's transaction rolled back on this node, and these keys show now that did not, or held
-    /// something else, when it began.
+    /// something else, when it began. Once for each rollback its report says: `left` is `None` when the database
+    /// could not be read at the run's start or at its report, so what the rollback left can't be told, and the log is
+    /// still named, for an observer that reads each change to a log from its node (decision 208).
     RolledBack {
         node: u64,
         actor: String,
-        left: Vec<String>,
+        left: Option<Vec<String>>,
     },
     /// A run's transaction ended on this holder, and its outcome waits behind the ownership check.
     /// A message's run has its body.
@@ -1007,6 +1019,7 @@ trait Peek {
     fn can_serve(&self, node: u64) -> bool;
     fn engine(&self, node: u64) -> Option<&Engine>;
     fn rows(&self, node: u64, actor: &str, prefix: &[u8]) -> Rows;
+    fn commit_now(&self, node: u64, actor: &str) -> Option<u64>;
     fn rows_or_failure(&self, node: u64, actor: &str, prefix: &[u8]) -> RowsOrFailure;
     fn timers(&self, node: u64, actor: &str) -> Result<Option<Vec<String>>, String>;
     fn owner_epoch(&self, actor: &str) -> Option<u64>;
@@ -1050,6 +1063,9 @@ impl<A: SimActor> Peek for Cluster<A> {
     }
     fn rows(&self, node: u64, actor: &str, prefix: &[u8]) -> Rows {
         self.committed_rows(node, &runtime_name(actor), prefix)
+    }
+    fn commit_now(&self, node: u64, actor: &str) -> Option<u64> {
+        Self::commit_now(self, node, &runtime_name(actor))
     }
     fn rows_or_failure(&self, node: u64, actor: &str, prefix: &[u8]) -> RowsOrFailure {
         self.committed_rows_or_failure(node, &runtime_name(actor), prefix)
@@ -1203,6 +1219,13 @@ impl NodeView<'_> {
     }
     pub fn rows(&self, actor: &str, prefix: &[u8]) -> Rows {
         self.cluster.rows(self.id, actor, prefix)
+    }
+    /// The commit this node's database of this actor stands at, as its writer counts them, read with no read of its
+    /// rows: an observer that reads a log once it changes (decision 208) tells by it that the log moved, whatever moved
+    /// it. `None` while the database is not here.
+    #[must_use]
+    pub fn commit_now(&self, actor: &str) -> Option<u64> {
+        self.cluster.commit_now(self.id, actor)
     }
     /// As [`Self::rows`], with the storage's own failure if the read fails: an observer can tell from its kind whether
     /// the node's disk refused the read.
