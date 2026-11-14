@@ -6,7 +6,7 @@
 //! It holds, on a step of its own, the known answers SPEC names for ids: a first move onto an id held by a
 //! record past its first status (a sowing, whose delivery is a first move), a message to an id from a field
 //! that can name another record than the one assumed (a ring to the seat that isn't open), a first move
-//! refused by its own guard on a fresh id (a wish, never applied), and a real refusal beside an unresolved
+//! refused by its own guard on a fresh id (a wish, never applied), and an actual refusal beside an unresolved
 //! target (a sowing refused, beside a ring to the absent id).
 
 use super::{Known, Reader, Twin, sequence};
