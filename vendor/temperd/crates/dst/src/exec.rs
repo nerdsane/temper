@@ -1174,16 +1174,18 @@ impl<A: SimActor> Cluster<A> {
                         None => self.audit.commit_with_no_call(&activation, saved.seq),
                     }
                     if self.audit.opaque && !slot.is_closed() {
-                        // A read that finds the disk changed what the owner wrote leaves this commit's rows unread:
-                        // the owner's capturer then refuses every pass, so no file holds this commit for the
-                        // audit to hold to them.
-                        match slot.call(true, |txn| txn.list(b"")) {
+                        // An observer's read that meets what the owner never wrote, on a disk a fault changed, leaves
+                        // this commit's rows unread, which the audit then holds to nothing: it marks nothing, so
+                        // what the owner finds is its own reads' alone.
+                        let (read, seen) = slot.observe_seen(|txn| txn.list(b""));
+                        match read {
                             Ok(rows) => {
                                 let rows = replay::hash_rows(rows.iter());
                                 self.audit.owner_rows(&activation, saved.seq, rows);
                             }
-                            Err(_) if slot.damaged() => {
+                            Err(_) if seen && self.disk_changed(node) => {
                                 self.coverage.insert("a commit's rows read back changed on its disk");
+                                self.audit.owner_rows_unread(&activation, saved.seq);
                             }
                             Err(failure) => return Err(failure.into()),
                         }
@@ -1963,7 +1965,7 @@ impl<A: SimActor> Cluster<A> {
         let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
         // What the audit needs before the handler can change anything.
         let saved = if A::WRITES_PROGRAMS {
-            slot.call(true, replay::read_log)?
+            slot.observe(replay::read_log)?
         } else {
             vec![]
         };
@@ -2052,7 +2054,7 @@ impl<A: SimActor> Cluster<A> {
         let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
         let slot = h.local.slot(&actor)?;
         // What the audit needs before the run can change anything.
-        let saved = slot.call(true, |txn| txn.timers())?;
+        let saved = slot.observe(|txn| txn.timers())?;
         // A delivery the host chose to make, of a row that need not be due or still be there.
         let delivered = match &wanted {
             // A lost branch can have handed its generation to another setting since, and a repeat of one

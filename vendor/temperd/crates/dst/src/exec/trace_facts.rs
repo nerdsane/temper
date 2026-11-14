@@ -61,7 +61,7 @@ impl<A: SimActor> Cluster<A> {
             return None;
         }
         let slot = h.local.slot(actor).ok()?;
-        slot.call(true, |txn| txn.timers()).ok()
+        slot.observe(|txn| txn.timers()).ok()
     }
     /// The rows under a prefix that this node's database shows now, through its own connection, so an
     /// open run's writes count. `None` when the database is not here or has been closed.
@@ -77,7 +77,7 @@ impl<A: SimActor> Cluster<A> {
             return None;
         }
         let slot = h.local.slot(actor).ok()?;
-        slot.call(true, |txn| txn.list(prefix)).ok()
+        slot.observe(|txn| txn.list(prefix)).ok()
     }
     /// Every row a commit that has not run yet will leave, read through its own slot, which is where it
     /// lands even after a fence has closed that slot to anything else.
@@ -88,7 +88,7 @@ impl<A: SimActor> Cluster<A> {
         work: u64,
     ) -> Option<Vec<(Vec<u8>, Vec<u8>)>> {
         match self.nodes.get(&node)?.exec.jobs.get(&work)? {
-            Job::Commit { slot, .. } => slot.writer().ok()?.reader().list(b"").ok(),
+            Job::Commit { slot, .. } => slot.writer().ok()?.observer().list(b"").ok(),
             _ => None,
         }
     }
@@ -101,7 +101,7 @@ impl<A: SimActor> Cluster<A> {
             return None;
         }
         let slot = h.local.slot(actor).ok()?;
-        slot.call(true, |txn| {
+        slot.observe(|txn| {
             let mut digest = ShownDigest(0xcbf2_9ce4_8422_2325);
             digest.rows(&txn.list(b"")?);
             digest.text(b" ");

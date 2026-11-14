@@ -117,6 +117,24 @@ impl Slot {
             f(&mut writer.txn()?)
         }
     }
+    /// One read by an observer of the node, the harness's: as a read-only call, but one that meets what this process
+    /// never wrote fails without marking the database damaged, so the node finds damage by its own reads alone.
+    pub fn observe<T>(&self, f: impl FnOnce(&mut Txn<'_>) -> Result<T>) -> Result<T> {
+        self.observe_seen(f).0
+    }
+    /// As [`Self::observe`], with whether the read met what this process never wrote.
+    pub fn observe_seen<T>(&self, f: impl FnOnce(&mut Txn<'_>) -> Result<T>) -> (Result<T>, bool) {
+        if self.is_closed() {
+            return (Err("this actor has left the node".into()), false);
+        }
+        let mut writer = match self.writer() {
+            Ok(writer) => writer,
+            Err(failure) => return (Err(failure), false),
+        };
+        writer.take_seen();
+        let read = f(&mut writer.observer());
+        (read, writer.take_seen())
+    }
     /// What this database's connection has cached goes, so that its next read is of the disk.
     pub fn forget_cached_pages(&self) -> Result {
         if self.is_closed() {

@@ -1202,7 +1202,7 @@ impl<A: SimActor> Cluster<A> {
         let Some(slot) = self.slot_to_read(node, actor)? else {
             return Ok(None);
         };
-        Ok(Some(slot.call(true, |txn| txn.list(prefix))?))
+        Ok(Some(slot.observe(|txn| txn.list(prefix))?))
     }
     /// As [`Self::committed_rows`], with how the read failed as the storage has it: a lock a handler's panic poisoned,
     /// which fails every call on this database until a rollback, or else the storage's own failure, whose kind says
@@ -1226,15 +1226,29 @@ impl<A: SimActor> Cluster<A> {
         if let Err(failure) = slot.writer() {
             return Err(ReadFailed::Poisoned(failure));
         }
-        slot.call(true, |txn| txn.list(prefix))
-            .map(Some)
-            .map_err(|failure| {
-                if slot.damaged() {
-                    ReadFailed::Damaged(failure)
-                } else {
-                    ReadFailed::Storage(failure)
-                }
-            })
+        // A read that met what the node never wrote is the disk's change, which this run's record says a fault
+        // made there: no other cause is read as one.
+        let (read, seen) = slot.observe_seen(|txn| txn.list(prefix));
+        read.map(Some).map_err(|failure| {
+            if seen && self.disk_changed(node) {
+                ReadFailed::Damaged(failure)
+            } else {
+                ReadFailed::Storage(failure)
+            }
+        })
+    }
+    /// A fault has changed this node's disk where it lay since the disk was last lost, by the records of what landed.
+    #[must_use]
+    pub fn disk_changed(&self, node: u64) -> bool {
+        let mut changed = false;
+        for record in self.landed.iter().filter(|record| record.node == node) {
+            match record.harm {
+                Harm::DiskCorrupted => changed = true,
+                Harm::LostWithDisk => changed = false,
+                _ => {}
+            }
+        }
+        changed
     }
     /// The database of this actor on this node, if it is here and no handler has it open.
     fn slot_to_read(
@@ -1259,7 +1273,7 @@ impl<A: SimActor> Cluster<A> {
         if !h.local.has(actor) || h.local.in_handler(actor) {
             return Ok(None);
         }
-        let rows = h.local.slot(actor)?.call(true, |txn| txn.timers())?;
+        let rows = h.local.slot(actor)?.observe(|txn| txn.timers())?;
         Ok(Some(rows.into_iter().map(|row| row.name).collect()))
     }
     /// This, run under this node's own clock, as what runs on that node reads time. A node that never booted has no clock,
@@ -2588,7 +2602,7 @@ impl<A: SimActor> Cluster<A> {
         let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
         let local = h.local.inspect(actor, replay::read_state)?;
         if self.router_log.is_some() {
-            let rows = h.local.slot(actor)?.call(true, |txn| txn.list(b""))?;
+            let rows = h.local.slot(actor)?.observe(|txn| txn.list(b""))?;
             self.restored_rows.push((activation.clone(), rows));
         }
         let seq = h.node.status(actor).committed_seq;

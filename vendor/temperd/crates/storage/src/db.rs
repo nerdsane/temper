@@ -177,6 +177,8 @@ pub struct Writer {
     /// What this process wrote of the tables this crate owns, which each read is held to (`crate::written`).
     written: Written,
     damage: Damage,
+    /// An observer's read met what this process never wrote, since `Self::take_seen` last asked.
+    seen: Cell<bool>,
 }
 
 /// The connections the capturer uses, and what it has copied so far.
@@ -197,6 +199,8 @@ pub struct Capturer {
     /// `None`, until this connection's first snapshot.
     sums: Option<PageSums>,
     damage: Damage,
+    /// The log `note_log` last read is the one the read before it saw: no reset between them.
+    same_log: bool,
 }
 
 /// One actor's database, for code on one thread.
@@ -332,6 +336,7 @@ impl ActorDb {
                 salts: None,
                 sums: None,
                 damage: damage.clone(),
+                same_log: false,
             },
             writer: Writer {
                 connection: writer,
@@ -342,6 +347,7 @@ impl ActorDb {
                 log_frames,
                 written,
                 damage,
+                seen: Cell::new(false),
             },
         })
     }
@@ -454,6 +460,10 @@ impl Writer {
     pub fn damaged(&self) -> bool {
         self.damage.is_found()
     }
+    /// Whether an observer's read met what this process never wrote since this was last asked, which marks nothing.
+    pub fn take_seen(&self) -> bool {
+        self.seen.replace(false)
+    }
     pub fn txn(&mut self) -> Result<Txn<'_>> {
         if !self.open {
             return Err("no handler is running".into());
@@ -462,6 +472,7 @@ impl Writer {
         Ok(Txn {
             db: self,
             read_only: false,
+            observing: false,
         })
     }
     /// What this connection has cached goes, so that its next read is of the disk. Nothing but what a read would
@@ -478,6 +489,16 @@ impl Writer {
         Txn {
             db: self,
             read_only: true,
+            observing: false,
+        }
+    }
+    /// Reads as [`Self::reader`]'s, for an observer of the node rather than the node itself: one that meets what this
+    /// process never wrote fails, and marks nothing (`crate::written`).
+    pub const fn observer(&mut self) -> Txn<'_> {
+        Txn {
+            db: self,
+            read_only: true,
+            observing: true,
         }
     }
     /// Save the handler's changes together and return the sequence number its reply
@@ -581,7 +602,10 @@ impl Capturer {
                 self.mark_seq
             )));
         }
-        if !in_handler && self.mark as u64 != log_frames {
+        // A handler's transaction can spill frames past the last commit, which no count of committed frames sees, and
+        // SQLite may reset the log for them: so with one open the count is held only while the log is the one the last
+        // read saw (same salts), where committed frames only ever grow.
+        if (!in_handler || self.same_log) && self.mark as u64 != log_frames {
             return Err(self.damage.found(format!(
                 "the log reads as {} committed frames, and SQLite wrote {log_frames}",
                 self.mark
@@ -592,6 +616,7 @@ impl Capturer {
     /// Note what the read transaction can see, from the log `begin_read` returned.
     pub fn note_log(&mut self, log: &[u8]) {
         let wal = Wal::parse(log);
+        self.same_log = wal.salts.is_some() && wal.salts == self.salts;
         if wal.salts != self.salts {
             self.captured = 0;
         }
@@ -643,7 +668,7 @@ impl Capturer {
             let (db_pages, whole) = image_pages(&image);
             let mut sums = PageSums::default();
             sums.apply(db_pages, &whole);
-            // A snapshot is the one place the files so far meet the real database. A page that differs was changed
+            // A snapshot is the one place the files so far meet the database itself. A page that differs was changed
             // where it lay: page by page, so two changes can't cancel in the rolling checksum.
             if let Some(chain) = &mut self.sums {
                 chain.apply(db_pages, &pages);
@@ -1001,9 +1026,30 @@ fn permitted(action: AuthAction<'_>) -> Authorization {
 pub struct Txn<'a> {
     db: &'a mut Writer,
     read_only: bool,
+    /// An observer's read, the harness's: it fails on what this process never wrote, as any read does, but leaves the
+    /// database as it was, so what finds damage is production's own reads alone.
+    observing: bool,
 }
 
 impl Txn<'_> {
+    /// A read held to what this process wrote (`Writer::held`), an observer's marking nothing.
+    fn held(&self, read: impl FnOnce(&Written) -> std::result::Result<(), String>) -> Result {
+        if !self.observing {
+            return self.db.held(read);
+        }
+        self.db.damage.refused()?;
+        read(&self.db.written).map_err(|what| {
+            self.db.seen.set(true);
+            self.db.damage.seen(&what)
+        })
+    }
+    /// What a call to SQLite failed with (`Writer::failed`), an observer's marking nothing.
+    fn failed(&self, error: rusqlite::Error) -> Failure {
+        if self.observing {
+            return error.into();
+        }
+        self.db.failed(error)
+    }
     fn usable(&self) -> Result {
         self.db.damage.refused()?;
         if self.read_only {
@@ -1028,8 +1074,8 @@ impl Txn<'_> {
                 r.get(0)
             })
             .optional()
-            .map_err(|e| self.db.failed(e))?;
-        self.db.held(|written| written.check_get(key, found.as_deref()))?;
+            .map_err(|e| self.failed(e))?;
+        self.held(|written| written.check_get(key, found.as_deref()))?;
         Ok(found)
     }
     pub fn put(&mut self, key: &[u8], value: &[u8]) -> Result {
@@ -1042,7 +1088,7 @@ impl Txn<'_> {
                  ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 params![key, value],
             )
-            .map_err(|e| self.db.failed(e))?;
+            .map_err(|e| self.failed(e))?;
         self.db.written.put(key, value);
         Ok(())
     }
@@ -1052,14 +1098,14 @@ impl Txn<'_> {
         self.db
             .connection
             .execute("DELETE FROM _temperd_kv WHERE key = ?1", [key])
-            .map_err(|e| self.db.failed(e))?;
+            .map_err(|e| self.failed(e))?;
         self.db.written.delete(key);
         Ok(())
     }
     pub fn list(&mut self, prefix: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
         self.usable()?;
-        let rows = kv_rows(&self.db.connection, prefix).map_err(|e| self.db.failed(e))?;
-        self.db.held(|written| written.check_list(prefix, b"", None, &rows))?;
+        let rows = kv_rows(&self.db.connection, prefix).map_err(|e| self.failed(e))?;
+        self.held(|written| written.check_list(prefix, b"", None, &rows))?;
         Ok(rows)
     }
 
@@ -1075,23 +1121,23 @@ impl Txn<'_> {
             .db
             .connection
             .prepare_cached("SELECT key, value FROM _temperd_kv WHERE key >= ?1 ORDER BY key")
-            .map_err(|e| self.db.failed(e))?;
+            .map_err(|e| self.failed(e))?;
         let from = start.max(prefix);
-        let mut rows = query.query([from]).map_err(|e| self.db.failed(e))?;
-        while let Some(row) = rows.next().map_err(|e| self.db.failed(e))? {
+        let mut rows = query.query([from]).map_err(|e| self.failed(e))?;
+        while let Some(row) = rows.next().map_err(|e| self.failed(e))? {
             page.rows_read += 1;
-            let key: Vec<u8> = row.get(0).map_err(|e| self.db.failed(e))?;
+            let key: Vec<u8> = row.get(0).map_err(|e| self.failed(e))?;
             if !key.starts_with(prefix) {
                 break;
             }
-            page.rows.push((key, row.get(1).map_err(|e| self.db.failed(e))?));
+            page.rows.push((key, row.get(1).map_err(|e| self.failed(e))?));
             if page.rows.len() == limit {
                 break;
             }
         }
         drop(rows);
         drop(query);
-        self.db.held(|written| written.check_list(prefix, start, Some(limit), &page.rows))?;
+        self.held(|written| written.check_list(prefix, start, Some(limit), &page.rows))?;
         Ok(page)
     }
 
@@ -1114,7 +1160,7 @@ impl Txn<'_> {
             .query_row("SELECT next_generation FROM _temperd_wake", [], |r| {
                 r.get(0)
             })
-            .map_err(|e| self.db.failed(e))?;
+            .map_err(|e| self.failed(e))?;
         self.db.damage.refused()?;
         if let Err(what) = self.db.written.take_generation(generation) {
             return Err(self.db.damage.found(what));
@@ -1124,7 +1170,7 @@ impl Txn<'_> {
             "UPDATE _temperd_wake SET next_generation = next_generation + 1",
             [],
         )
-        .map_err(|e| self.db.failed(e))?;
+        .map_err(|e| self.failed(e))?;
         c.execute(
             "INSERT INTO _temperd_timers(name, deadline_ms, payload, retries_left, attempt, generation)
              VALUES (?1, ?2, ?3, ?4, 0, ?5)
@@ -1133,7 +1179,7 @@ impl Txn<'_> {
                generation = excluded.generation, gave_up = 0",
             params![name, deadline_ms as i64, payload, i64::from(retries), generation],
         )
-        .map_err(|e| self.db.failed(e))?;
+        .map_err(|e| self.failed(e))?;
         self.db.written.set_timer(TimerRow {
             name: name.to_owned(),
             deadline_ms: deadline_ms as i64 as u64,
@@ -1152,7 +1198,7 @@ impl Txn<'_> {
         self.db
             .connection
             .execute("DELETE FROM _temperd_timers WHERE name = ?1", [name])
-            .map_err(|e| self.db.failed(e))?;
+            .map_err(|e| self.failed(e))?;
         self.db.written.remove_timer(name);
         self.forget_give_up(name)
     }
@@ -1178,7 +1224,7 @@ impl Txn<'_> {
                 params![name, generation as i64, deadline_ms as i64],
             )
             .map(|changed| changed > 0)
-            .map_err(|e| self.db.failed(e))?;
+            .map_err(|e| self.failed(e))?;
         let written = self.db.written.timer_of(name, generation);
         if changed != written.is_some() {
             return Err(self.db.damage.found(format!(
@@ -1216,8 +1262,8 @@ impl Txn<'_> {
                 timer_row,
             )
             .optional()
-            .map_err(|e| self.db.failed(e))?;
-        self.db.held(|written| written.check_next_due(now_ms, found.as_ref()))?;
+            .map_err(|e| self.failed(e))?;
+        self.held(|written| written.check_next_due(now_ms, found.as_ref()))?;
         Ok(found)
     }
     /// One row, whichever setting it is.
@@ -1232,15 +1278,15 @@ impl Txn<'_> {
                 timer_row,
             )
             .optional()
-            .map_err(|e| self.db.failed(e))?;
-        self.db.held(|written| written.check_timer(name, found.as_ref()))?;
+            .map_err(|e| self.failed(e))?;
+        self.held(|written| written.check_timer(name, found.as_ref()))?;
         Ok(found)
     }
     /// Every timer, in firing order.
     pub fn timers(&mut self) -> Result<Vec<TimerRow>> {
         self.usable()?;
         let found = timer_rows(&self.db.connection).map_err(|e| self.db.damage.of(e, false))?;
-        self.db.held(|written| written.check_timers(&found))?;
+        self.held(|written| written.check_timers(&found))?;
         Ok(found)
     }
     /// A timer's handler succeeded. Its row goes, unless the handler set the name again.
@@ -1254,7 +1300,7 @@ impl Txn<'_> {
                 "DELETE FROM _temperd_timers WHERE name = ?1 AND generation = ?2",
                 params![name, generation as i64],
             )
-            .map_err(|e| self.db.failed(e))?;
+            .map_err(|e| self.failed(e))?;
         let written = self.db.written.timer_of(name, generation);
         if (changed > 0) != written.is_some() {
             return Err(self.db.damage.found(format!(
@@ -1280,7 +1326,7 @@ impl Txn<'_> {
                 params![name, generation as i64, deadline_ms as i64],
             )
             .map(|changed| changed > 0)
-            .map_err(|e| self.db.failed(e))?;
+            .map_err(|e| self.failed(e))?;
         let written = self.db.written.timer_of(name, generation);
         if changed != written.is_some() {
             return Err(self.db.damage.found(format!(
@@ -1306,12 +1352,12 @@ impl Txn<'_> {
             .query_row("SELECT MIN(deadline_ms) FROM _temperd_timers", [], |r| {
                 r.get(0)
             })
-            .map_err(|e| self.db.failed(e))?;
+            .map_err(|e| self.failed(e))?;
         let current: Option<String> = c
             .query_row("SELECT current FROM _temperd_wake", [], |r| r.get(0))
-            .map_err(|e| self.db.failed(e))?;
+            .map_err(|e| self.failed(e))?;
         let earliest = earliest.map(|e| e as u64);
-        self.db.held(|written| written.check_summary(earliest, current.as_deref()))?;
+        self.held(|written| written.check_summary(earliest, current.as_deref()))?;
         Ok((earliest, current))
     }
     /// Name the entry this state relies on. The commit makes it take effect.
@@ -1321,7 +1367,7 @@ impl Txn<'_> {
         self.db
             .connection
             .execute("UPDATE _temperd_wake SET current = ?1", [current])
-            .map_err(|e| self.db.failed(e))?;
+            .map_err(|e| self.failed(e))?;
         self.db.written.set_current(current);
         Ok(())
     }

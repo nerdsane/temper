@@ -130,6 +130,9 @@ pub struct Audit {
     opaque_replies: BTreeMap<(Process, u64), OpaqueReply>,
     /// The hash of every row such an actor's owner held, at each commit.
     rows_at: BTreeMap<Slot, BTreeMap<u64, u64>>,
+    /// The commits whose owner's rows an observer could not read, its disk changed where it lay: their files are held
+    /// to their log and commit number, not to rows no read saw.
+    rows_unread: BTreeSet<(Slot, u64)>,
 }
 
 /// A reply or an error of an actor this audit cannot read.
@@ -472,6 +475,11 @@ impl Audit {
         };
         self.opaque_replies.insert((a.holder, id), reply);
     }
+    /// This commit's owner's rows did not read, its disk changed where it lay.
+    pub(super) fn owner_rows_unread(&mut self, a: &Activation, seq: u64) {
+        let slot = (actor_prefix(&a.actor), a.epoch);
+        self.rows_unread.insert((slot, seq));
+    }
     /// What every row of an actor this audit cannot read hashed to at this commit.
     pub(super) fn owner_rows(&mut self, a: &Activation, seq: u64, rows: u64) {
         let slot = (actor_prefix(&a.actor), a.epoch);
@@ -671,7 +679,9 @@ impl Audit {
                 state.log
             ))?;
         }
-        if self.opaque {
+        let newest = self.locals.get(&slot).and_then(|l| l.keys().next_back()).copied();
+        let unread = newest.is_some_and(|seq| self.rows_unread.contains(&(slot.clone(), seq)));
+        if self.opaque && !unread {
             let rows = self.rows_at.get(&slot).and_then(|r| r.values().next_back());
             if rows != Some(&state.rows) {
                 self.reject(format!(
@@ -862,7 +872,7 @@ impl Audit {
                 state.log
             ))?;
         }
-        if self.opaque {
+        if self.opaque && !self.rows_unread.contains(&(slot.clone(), seq)) {
             let rows = self.rows_at.get(slot).and_then(|r| r.get(&seq));
             if rows != Some(&state.rows) {
                 self.reject(format!(

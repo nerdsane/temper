@@ -54,6 +54,11 @@ impl Damage {
         self.0.store(true, Ordering::Relaxed);
         damaged(&what)
     }
+    /// What a read that met what this process never wrote fails with, marking nothing: an observer's.
+    #[must_use]
+    pub fn seen(&self, what: &str) -> Failure {
+        damaged(what)
+    }
     /// Whether it has.
     #[must_use]
     pub fn is_found(&self) -> bool {
