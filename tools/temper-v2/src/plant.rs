@@ -1,4 +1,5 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::env;
 use std::ffi::OsStr;
 use std::fs;
@@ -6,10 +7,10 @@ use std::io::Write;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::dst::{BINARY, DstLine, RAISED_TARGET, seeds_in, twice_first_in};
 use crate::ledger::{Tree, suite_scenarios};
@@ -447,6 +448,22 @@ impl Bench {
         Ok(())
     }
 
+    /// A check's answer on the clean tree, which its plants are judged against: a storm's seeds, or the check's whole
+    /// run. A script with no answer on the clean tree runs there once more for a line plant, so that a timeout or a stop
+    /// under load is never what the plant is held to.
+    fn clean_answer(&self, check: &str, results: &[DstLine], storm: bool, by_line: bool) -> Result<Base> {
+        if storm {
+            return self.clean_seeds(check).map(Base::Seeds);
+        }
+        let first = self.base(check, results)?;
+        if first.0 == 0 || first.0 == 1 || !by_line || !self.is_script(check) {
+            return Ok(Base::Whole(first.0, first.1));
+        }
+        self.reset()?;
+        let again = self.run_check(check, false)?;
+        Ok(Base::NoAnswer { first, again })
+    }
+
     fn base(&self, check: &str, results: &[DstLine]) -> Result<(i32, String)> {
         let seeds_needed = self.seeds.parse().unwrap_or(u64::MAX);
         let repeated = |l: &DstLine| l.repeated_enough(self.twice_first);
@@ -793,14 +810,14 @@ impl Bench {
         Ok(None)
     }
 
-    fn try_plant(&self, plant: &Plant, bases: &HashMap<String, Base>) -> Result<(&'static str, String)> {
+    fn try_plant(&self, plant: &Plant, base: Option<&Base>) -> Result<(&'static str, String)> {
         if !is_plain_name(&plant.check) {
             return Ok((
                 "error",
                 format!("its header names no check it can run: {:?}", plant.check),
             ));
         }
-        let Some(base) = bases.get(&plant.check) else {
+        let Some(base) = base else {
             return Ok(("error", format!("{} has no answer without the plant", plant.check)));
         };
         let Ok(patch) = git(&self.worktree, &["show", &format!("HEAD:{}", plant.file)]) else {
@@ -2015,84 +2032,91 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
     let storms = suite_scenarios(&root, &tree);
     let is_storm = |check: &str| storms.iter().any(|name| name == check) && !benches[0].is_script(check);
     let by_line = |check: &str| chosen.iter().any(|p| p.check == check && p.line.is_some());
-    let mut bases = HashMap::new();
     let checks: BTreeSet<&str> = chosen
         .iter()
         .map(|plant| plant.check.as_str())
         .filter(|check| is_plain_name(check))
         .collect();
+    // Each check's answer on the clean tree, set once: here for a check that passed at this commit, which no plant on
+    // it needs again, and by the bench that runs it for every other.
+    let bases: HashMap<&str, OnceLock<Base>> = checks.iter().map(|check| (*check, OnceLock::new())).collect();
     let to_run: Vec<&str> = checks
         .into_iter()
         .filter(|check| {
             let known = !by_line(check) && !is_storm(check) && passed.iter().any(|name| name == check);
-            if known {
-                bases.insert(check.to_string(), Base::Whole(0, String::new()));
+            if known && let Some(base) = bases.get(check) {
+                base.set(Base::Whole(0, String::new())).ok();
             }
             !known
         })
         .collect();
-    let next_check = AtomicUsize::new(0);
-    let answers = Mutex::new(Vec::new());
-    let working = AtomicUsize::new(benches.len());
-    thread::scope(|scope| {
-        for (slot, bench) in benches.iter().enumerate() {
-            let (to_run, next_check, answers, results, is_storm, by_line, working) =
-                (&to_run, &next_check, &answers, &results, &is_storm, &by_line, &working);
-            scope.spawn(move || {
-                while bench.room(slot, working)
-                    && let Some(check) = to_run.get(next_check.fetch_add(1, Ordering::Relaxed))
-                {
-                    let answer = if is_storm(check) {
-                        bench.clean_seeds(check).map(Base::Seeds)
-                    } else {
-                        bench.base(check, results).and_then(|first| {
-                            // A script with no answer on the clean tree runs there once more for a line plant, so
-                            // that a timeout or a stop under load is never what the plant is held to.
-                            if first.0 == 0 || first.0 == 1 || !by_line(check) || !bench.is_script(check) {
-                                return Ok(Base::Whole(first.0, first.1));
-                            }
-                            bench.reset()?;
-                            let again = bench.run_check(check, false)?;
-                            Ok(Base::NoAnswer { first, again })
-                        })
-                    };
-                    if let Ok(mut answers) = answers.lock() {
-                        answers.push((check.to_string(), answer));
-                    }
-                }
-            });
-        }
+    // The longest first, by each plant's seconds in the newest record of it here, and one with none before all of
+    // those; the clean runs before any plant, each ordered by the seconds of the plants that wait on it.
+    let secs = last_secs(&state);
+    let took = |plant: &Plant| secs.get(&format!("{}/{}", plant.id, plant.name)).copied().unwrap_or(u64::MAX);
+    let mut plants = chosen.clone();
+    plants.sort_by_key(|plant| Reverse(took(plant)));
+    let waits_on = |check: &str| chosen.iter().filter(|p| p.check == check).fold(0, |n, p| n.saturating_add(took(p)));
+    let mut clean = to_run.clone();
+    clean.sort_by_key(|check| Reverse(waits_on(check)));
+    let left = Mutex::new(Left {
+        clean: clean.into(),
+        plants,
+        waiting: to_run.iter().copied().collect(),
+        failed: None,
     });
-    for (check, answer) in answers.into_inner().unwrap_or_default() {
-        let answer = answer?;
-        if let Base::Seeds(clean) = &answer {
-            println!("{}", clean.shown(&check, &head));
-        }
-        bases.insert(check, answer);
-    }
-
-    let next = AtomicUsize::new(0);
+    let answered = Condvar::new();
     let done = Mutex::new(Vec::new());
     let working = AtomicUsize::new(benches.len());
     thread::scope(|scope| {
         for (slot, bench) in benches.iter().enumerate() {
-            let (chosen, next, done, bases, working) = (&chosen, &next, &done, &bases, &working);
+            let (left, answered, done, bases, working) = (&left, &answered, &done, &bases, &working);
+            let (results, is_storm, by_line, head) = (&results, &is_storm, &by_line, &head);
             scope.spawn(move || {
-                while bench.room(slot, working)
-                    && let Some(plant) = chosen.get(next.fetch_add(1, Ordering::Relaxed))
-                {
-                    let started = Instant::now();
-                    let tried = bench.try_plant(plant, bases);
-                    if let Ok((verdict, why)) = &tried {
-                        println!("{}/{}: {verdict} by {}: {why}", plant.id, plant.name, plant.check);
-                    }
-                    if let Ok(mut done) = done.lock() {
-                        done.push((plant.file.clone(), tried, started.elapsed().as_secs()));
+                while bench.room(slot, working) {
+                    let mut now = left.lock().unwrap_or_else(PoisonError::into_inner);
+                    match now.next() {
+                        Job::Done => return,
+                        Job::Wait => drop(answered.wait(now).unwrap_or_else(PoisonError::into_inner)),
+                        Job::Clean(check) => {
+                            drop(now);
+                            let running = Running { left, answered, check };
+                            match bench.clean_answer(check, results, is_storm(check), by_line(check)) {
+                                Ok(base) => {
+                                    if let Base::Seeds(clean) = &base {
+                                        println!("{}", clean.shown(check, head));
+                                    }
+                                    if let Some(answer) = bases.get(check) {
+                                        answer.set(base).ok();
+                                    }
+                                }
+                                Err(error) => {
+                                    let mut now = left.lock().unwrap_or_else(PoisonError::into_inner);
+                                    now.failed.get_or_insert(error);
+                                }
+                            }
+                            drop(running);
+                        }
+                        Job::Plant(plant) => {
+                            drop(now);
+                            let started = Instant::now();
+                            let base = bases.get(plant.check.as_str()).and_then(OnceLock::get);
+                            let tried = bench.try_plant(plant, base);
+                            if let Ok((verdict, why)) = &tried {
+                                println!("{}/{}: {verdict} by {}: {why}", plant.id, plant.name, plant.check);
+                            }
+                            if let Ok(mut done) = done.lock() {
+                                done.push((plant.file.clone(), tried, started.elapsed().as_secs()));
+                            }
+                        }
                     }
                 }
             });
         }
     });
+    if let Some(error) = left.into_inner().unwrap_or_else(PoisonError::into_inner).failed {
+        return Err(error);
+    }
     let mut verdicts: HashMap<String, (&str, u64)> = HashMap::new();
     for (file, tried, secs) in done.into_inner().unwrap_or_default() {
         verdicts.insert(file, (tried?.0, secs));
@@ -2115,6 +2139,83 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
     }
     record(&state, &head, &lines)?;
     Ok(ok)
+}
+
+/// What is left of a plant run, which its benches share: the checks still to run on the clean tree, the plants not yet
+/// started, the checks whose clean answer is not in yet, and the first error a clean run ended with.
+struct Left<'a> {
+    clean: VecDeque<&'a str>,
+    plants: Vec<&'a Plant>,
+    waiting: BTreeSet<&'a str>,
+    failed: Option<String>,
+}
+
+enum Job<'a> {
+    Clean(&'a str),
+    Plant(&'a Plant),
+    Wait,
+    Done,
+}
+
+impl<'a> Left<'a> {
+    /// A bench's next job: a check's clean run while one is left to start, else the first plant left whose check's
+    /// answer is in, so that no plant waits on another check's clean run. A bench waits while every plant left waits on
+    /// a clean run still going, and is done once nothing is left or a clean run failed, which ends the plant run with
+    /// that error and no verdict, as it ended before any plant ran. Which bench runs what, and when, changes no verdict:
+    /// a plant is judged against its own check's clean answer, on a bench of its own.
+    fn next(&mut self) -> Job<'a> {
+        if self.failed.is_some() {
+            return Job::Done;
+        }
+        if let Some(check) = self.clean.pop_front() {
+            return Job::Clean(check);
+        }
+        match self.plants.iter().position(|plant| !self.waiting.contains(plant.check.as_str())) {
+            Some(at) => Job::Plant(self.plants.remove(at)),
+            None if self.plants.is_empty() => Job::Done,
+            None => Job::Wait,
+        }
+    }
+}
+
+/// A check's clean run going on a bench. However it ends, with an answer, an error or a panic, the check then holds
+/// back none of its plants and each bench waiting looks again; a panic ends the plant run as an error does.
+struct Running<'s, 'a> {
+    left: &'s Mutex<Left<'a>>,
+    answered: &'s Condvar,
+    check: &'a str,
+}
+
+impl Drop for Running<'_, '_> {
+    fn drop(&mut self) {
+        let mut left = self.left.lock().unwrap_or_else(PoisonError::into_inner);
+        left.waiting.remove(self.check);
+        if thread::panicking() {
+            left.failed.get_or_insert(format!("{}'s run on the clean tree panicked", self.check));
+        }
+        self.answered.notify_all();
+    }
+}
+
+/// Each plant's seconds as the newest record of it here gives them (`record`), by its ID and name. Only the order the
+/// work starts in reads them, never a verdict.
+fn last_secs(state: &Path) -> HashMap<String, u64> {
+    let entries = fs::read_dir(state.join("plants")).into_iter().flatten().flatten();
+    let mut records: Vec<(SystemTime, PathBuf)> = entries
+        .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
+        .collect();
+    records.sort();
+    let mut secs = HashMap::new();
+    for (_, record) in records {
+        for line in fs::read_to_string(record).unwrap_or_default().lines() {
+            if let [key, _, _, _, took] = line.split(' ').collect::<Vec<_>>()[..]
+                && let Ok(took) = took.parse()
+            {
+                secs.insert(key.to_string(), took);
+            }
+        }
+    }
+    secs
 }
 
 fn record(state: &Path, commit: &str, lines: &str) -> Result<()> {
