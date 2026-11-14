@@ -613,6 +613,25 @@ impl Default for Options {
     }
 }
 
+/// What one of the suite's focused storms leans on (decision 208, `Options::weighted_for_a_storm`): a factor
+/// for each family of faults, by the family's place (crashes and a node lost, torn writes and lost syncs, stalls, a
+/// takeover, the network, the store's losses, a corrupted upload, the disk, clock skew, a store's conflict, slowness, a
+/// roll), which multiplies its kinds' weights, 1 leaving it as the storm of every invariant has it and none turning it
+/// off; and whether disk corruption is drawn with the disk's other faults (decision 209).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Focus {
+    pub families: [u32; 12],
+    pub corrupts_disks: bool,
+}
+
+impl Focus {
+    /// No family leaned on, and no disk corrupted: the storm of every invariant's mix.
+    pub const NONE: Self = Self {
+        families: [1; 12],
+        corrupts_disks: false,
+    };
+}
+
 impl Options {
     /// A seed's run of the suite's storm (decision 191 (a)): the defaults, with the faults this seed draws, as
     /// temperd's own storm draws its mix (vendor/temperd/crates/dst/src/scenarios/swarm.rs, `Swarm::draw`). Each
@@ -620,11 +639,17 @@ impl Options {
     /// kinds' usual weights times 1, 2 or 4. A seed that drew no fault family on gets one (a roll is none), so no seed
     /// runs without faults.
     /// The kinds are `default`'s, and a family that is off has its kinds off and weighed nothing. Only the suite's
-    /// storm and its written schedules run this. temper-sim's own seeds (admission's, the assertion library's report)
+    /// storms and their written schedules run this. temper-sim's own seeds (admission's, the assertion library's report)
     /// keep `default`'s faults at their usual weights and the seed's rate, and the suite's model replay draws none (its
     /// row in checks/dst-guards/fault-free.txt).
+    /// A focused storm (decision 208) leans on its own families (`Focus`): the seed draws each family on or off, and its
+    /// factor, as for any storm, and then each family's weights are multiplied by the storm's own factor for it
+    /// (`Focus::families`), so a storm leans on the faults its promises turn on and turns none off; and with
+    /// `Focus::corrupts_disks` disk corruption is drawn among the disk's faults (decision 209: the commits storm draws it,
+    /// though the pinned runtime does not keep its facts under it, DST-FINDINGS 6). `Focus::NONE` is the storm of every
+    /// invariant's mix, as this was before focused storms.
     #[must_use]
-    pub fn weighted_for_a_storm(seed: u64) -> Self {
+    pub fn weighted_for_a_storm(seed: u64, focus: Focus) -> Self {
         // Each kind's family, as temperd's storm groups its own kinds of step (crashes, power loss, pauses, handoffs,
         // the network, the store's losses, damage, the disk, skew): a match, so every kind has one.
         let family = |kind: FaultKind| -> usize {
@@ -663,13 +688,23 @@ impl Options {
         if !on[..fault_families].contains(&true) {
             on[draw.choose(fault_families)] = true;
         }
-        let kinds = Self::default().faults;
+        let mut kinds = Self::default().faults;
+        if focus.corrupts_disks {
+            kinds.push(FaultKind::DiskCorrupted);
+        }
         let faults: Vec<FaultKind> = kinds.iter().copied().filter(|kind| on[family(*kind)]).collect();
         let rates = kinds
             .iter()
             .map(|kind| {
                 let at = family(*kind);
-                (*kind, if on[at] { kind.weight() * times[at] } else { 0 })
+                (
+                    *kind,
+                    if on[at] {
+                        kind.weight() * times[at] * focus.families[at]
+                    } else {
+                        0
+                    },
+                )
             })
             .collect();
         Self {
@@ -1046,67 +1081,120 @@ trait Peek {
     fn rebuilt_rows(&self, actor: &str) -> Rows;
     fn board_rows(&self, node: u64) -> Vec<Row>;
 }
-impl<A: SimActor> Peek for Cluster<A> {
+/// The cluster a run drives, with the runtime form of each name it has been asked of (`runtime_name`), each worked out
+/// once in the run (storm-speed, 14 November): a name's runtime form is a function of the name alone, and parsing a name
+/// the kernel wrote (`mint_running`) at every ask of a node's view was a tenth of a storm seed's run. It is the run's own,
+/// beside its `Sim`, and the vendored cluster is reached through it as it was.
+pub struct Peeked<A: SimActor> {
+    cluster: Cluster<A>,
+    names: std::cell::RefCell<BTreeMap<String, String>>,
+}
+
+impl<A: SimActor> Peeked<A> {
+    fn new(cluster: Cluster<A>) -> Self {
+        Self {
+            cluster,
+            names: std::cell::RefCell::default(),
+        }
+    }
+
+    /// This name's runtime form, as [`runtime_name`] gives it, worked out once in the run.
+    fn runtime(&self, actor: &str) -> String {
+        if let Some(name) = self.names.try_borrow().ok().and_then(|names| names.get(actor).cloned()) {
+            return name;
+        }
+        let name = runtime_name(actor);
+        if let Ok(mut names) = self.names.try_borrow_mut() {
+            names.insert(actor.to_owned(), name.clone());
+        }
+        name
+    }
+}
+
+/// As the cluster it holds shows itself: the names are a cache of `runtime_name`, which says nothing more.
+impl<A: SimActor> Debug for Peeked<A>
+where
+    Cluster<A>: Debug,
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        Debug::fmt(&self.cluster, f)
+    }
+}
+
+impl<A: SimActor> std::ops::Deref for Peeked<A> {
+    type Target = Cluster<A>;
+    fn deref(&self) -> &Cluster<A> {
+        &self.cluster
+    }
+}
+
+impl<A: SimActor> std::ops::DerefMut for Peeked<A> {
+    fn deref_mut(&mut self) -> &mut Cluster<A> {
+        &mut self.cluster
+    }
+}
+
+impl<A: SimActor> Peek for Peeked<A> {
     fn board_rows(&self, node: u64) -> Vec<Row> {
-        Self::board_rows(self, node)
+        Cluster::board_rows(&self.cluster, node)
     }
     fn booted(&self, node: u64) -> bool {
-        Self::booted(self, node)
+        Cluster::booted(&self.cluster, node)
     }
     fn boots(&self, node: u64) -> u64 {
-        Self::boots(self, node)
+        Cluster::boots(&self.cluster, node)
     }
     /// A process that has stopped serving, and waits only to be replaced, is not up.
     fn up(&self, node: u64) -> bool {
-        Self::up(self, node)
+        Cluster::up(&self.cluster, node)
     }
     fn can_serve(&self, node: u64) -> bool {
-        Self::can_serve(self, node)
+        Cluster::can_serve(&self.cluster, node)
     }
     fn paused(&self, node: u64) -> bool {
-        Self::paused(self, node)
+        Cluster::paused(&self.cluster, node)
     }
     fn engine(&self, node: u64) -> Option<&Engine> {
-        Self::engine(self, node)
+        Cluster::engine(&self.cluster, node)
     }
     /// An observer's read of the node's committed rows (decision 217): from its disk's files, outside every connection
     /// the node has, so a judge's read changes nothing of the run (`Cluster::observed_rows`).
     fn rows(&self, node: u64, actor: &str, prefix: &[u8]) -> Rows {
-        self.observed_rows(node, &runtime_name(actor), prefix)
+        self.observed_rows(node, &self.runtime(actor), prefix)
     }
     fn commit_now(&self, node: u64, actor: &str) -> Option<u64> {
-        Self::commit_now(self, node, &runtime_name(actor))
+        Cluster::commit_now(&self.cluster, node, &self.runtime(actor))
     }
     /// The same, saying how a read the disk fails now fails (`Cluster::observed_rows_or_failure`).
     fn rows_or_failure(&self, node: u64, actor: &str, prefix: &[u8]) -> RowsOrFailure {
-        self.observed_rows_or_failure(node, &runtime_name(actor), prefix)
+        self.observed_rows_or_failure(node, &self.runtime(actor), prefix)
     }
     fn timers(&self, node: u64, actor: &str) -> Result<Option<Vec<String>>, String> {
-        self.committed_timers(node, &runtime_name(actor))
+        self.committed_timers(node, &self.runtime(actor))
     }
     fn owner_epoch(&self, actor: &str) -> Option<u64> {
-        self.owner_of(&runtime_name(actor)).map(|owner| owner.epoch)
+        self.owner_of(&self.runtime(actor)).map(|owner| owner.epoch)
     }
     fn owner_node(&self, actor: &str) -> Option<u64> {
-        self.owner_of(&runtime_name(actor))?.holder.map(|process| process.node)
+        self.owner_of(&self.runtime(actor))?.holder.map(|process| process.node)
     }
     fn elapsed_ms(&self) -> u64 {
-        Self::elapsed_ms(self)
+        Cluster::elapsed_ms(&self.cluster)
     }
     fn entries_contended(&self) -> u64 {
-        Self::entries_contended(self)
+        Cluster::entries_contended(&self.cluster)
     }
     fn wall_ms(&self) -> u64 {
         self.wall_now()
     }
     fn bitten(&self) -> Bitten {
-        Self::bitten(self)
+        Cluster::bitten(&self.cluster)
     }
     fn disk_reads(&self, node: u64) -> u64 {
-        Self::disk_reads(self, node)
+        Cluster::disk_reads(&self.cluster, node)
     }
     fn now_on(&self, node: u64) -> Option<Now> {
-        Self::now_on(self, node)
+        Cluster::now_on(&self.cluster, node)
     }
     fn transitions(&self) -> usize {
         self.trace.len()
@@ -1116,10 +1204,10 @@ impl<A: SimActor> Peek for Cluster<A> {
         jobs.into_iter().find(|work| self.job_kind(node, *work) == Some(kind))
     }
     fn ready(&self, node: u64, actor: &str) -> bool {
-        self.booted(node) && self.status(node, &runtime_name(actor)).active
+        self.booted(node) && self.status(node, &self.runtime(actor)).active
     }
     fn stored_keys(&self, actor: &str) -> Vec<String> {
-        Self::stored_keys(self, &runtime_name(actor))
+        Cluster::stored_keys(&self.cluster, &self.runtime(actor))
     }
     fn rebuilt_rows(&self, actor: &str) -> Rows {
         let prefix = bucket_prefix(actor);
@@ -1799,7 +1887,7 @@ struct HeldRequest {
 /// One run of one seed.
 #[derive(Debug)]
 pub struct Sim<M: MakesMachine> {
-    cluster: Cluster<Opaque<Hosted<M>>>,
+    cluster: Peeked<Opaque<Hosted<M>>>,
     seed: u64,
     options: Options,
     /// Each kind of choice has a stream of its own, so more of one moves no draw of another.
@@ -2200,7 +2288,7 @@ impl<M: MakesMachine> Sim<M> {
         // Nothing the simulator runs may read the machine's clock: what reads time does it on a node, under its clock.
         temperd_dst::forbid_clocks_outside_a_node();
         let mut sim = Self {
-            cluster: Cluster::of_actor(),
+            cluster: Peeked::new(Cluster::of_actor()),
             seed,
             class: Schedule::stream(seed, "class"),
             pick: Schedule::stream(seed, "pick"),
@@ -3570,7 +3658,7 @@ impl<M: MakesMachine> Sim<M> {
     /// The lease this seed drew.
     #[must_use]
     pub const fn lease_ms(&self) -> u64 {
-        self.cluster.timing().lease_ms
+        self.cluster.cluster.timing().lease_ms
     }
     /// How often each kind did harm, and how often a roll began.
     #[must_use]

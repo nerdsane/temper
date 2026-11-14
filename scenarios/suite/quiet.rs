@@ -113,18 +113,36 @@ pub fn settle(run: &mut Run) -> Result<(), Failure> {
             ));
         }
     }
-    for heard in run.open() {
-        let request = heard.request();
+    for (to, request, is, unasked) in run.open() {
         let said = format!(
             "the keyed ask of {} the storm left with no answer was not answered",
-            heard.actor
+            request.actor
         );
         let mut first = None;
+        let mut at_the_door = None;
         within(run, bound, &said, |run| {
-            first = decided(heard.is, run.ask(heard.to, &request)?.ended.as_ref());
-            Ok(first.is_some())
+            let asked = run.ask(to, &request)?;
+            first = decided(is, asked.ended.as_ref());
+            // A front's refusal ends only a move whose shell never asked its record (`Run::open`'s last field): one
+            // whose shell did may have committed, and a refusal answers only the attempt it ran for (S-COMMIT-03).
+            at_the_door = if unasked { refused_at_the_door(&asked) } else { None };
+            Ok(first.is_some() || at_the_door.is_some())
         })?;
-        let again = decided(heard.is, run.ask(heard.to, &request)?.ended.as_ref());
+        // A move its node's front refused before its shell asked its record was told its move committed nothing
+        // (S-COMMIT-02: a refusal), and no end of it comes from the kernel: its repeat is refused so again.
+        if let Some(status) = at_the_door {
+            let again = run.ask(to, &request)?;
+            if refused_at_the_door(&again) != Some(status) {
+                let says = format!(
+                    "a repeat of {}'s keyed ask was told {:?} with {:?}, where its front first refused it {status} before \
+                     its shell asked its record",
+                    request.actor, again.told, again.ended
+                );
+                return Err(broke(run, says));
+            }
+            continue;
+        }
+        let again = decided(is, run.ask(to, &request)?.ended.as_ref());
         // A commit's repeat returns its receipt. A key another write's commit holds, or no key, refuses every repeat
         // for that same reason, or for the policy's, which may be heard first (S-COMMIT-03: a typed conflict; a key
         // commits at most once in its window; decision 99). Any other refusal stored nothing and keeps no key, so its
@@ -144,7 +162,7 @@ pub fn settle(run: &mut Run) -> Result<(), Failure> {
         if !held {
             let says = format!(
                 "a repeat of {}'s keyed ask was answered {again:?}, and its first {first:?}",
-                heard.actor
+                request.actor
             );
             return Err(broke(run, says));
         }
@@ -206,6 +224,14 @@ pub fn settle(run: &mut Run) -> Result<(), Failure> {
 /// What a write's actor decided, if it did: its log committed it, or its app's rules refused it. The kernel's own
 /// answers that refused nothing (refusal.rs: an engine error, claims it needs, a dispatch to try again) and a move that
 /// could not run are no decision of the app's.
+/// The refusal a node's front told an ask's caller before its shell asked its record, if that is how it ended: a status
+/// below 500 and no end the kernel gave.
+fn refused_at_the_door(asked: &crate::client::Asked) -> Option<u16> {
+    asked
+        .told
+        .filter(|status| (400..500).contains(status) && asked.ended.is_none())
+}
+
 fn decided(asks: Asks, ended: Option<&Event>) -> Option<WriteOutcome> {
     let (actor, ended) = ended?.call_ended()?;
     match write_outcome(actor, asks, ended) {
