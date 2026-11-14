@@ -6,6 +6,10 @@
 # guard-canaries/runtime/ goes into a worktree of HEAD, and storm seed 0 runs there, the scenarios binary as dst runs it
 # (env -i, an empty directory): it must exit 1 with the words its `# expect:` line names. The clean tree's seed 0 must
 # pass. Exit 1 when a canary is not refused so, and 2 when this could not show it (the clean seed failing among that).
+# No canary reaches the row-move entry (`Sim::when_a_row_moves`): it hands a held request on only when a pointer turn
+# moves a row, and at storm seed 0 none does, on any node, while a setup holds the faults, so the request goes after
+# they begin, under them (run/logs/dstp-B/held-entries-runtime-canaries-35025690c.log in the records). Its refusal is
+# held by the guard's order rule alone.
 set -uo pipefail
 common=$(git rev-parse --path-format=absolute --git-common-dir) || exit 2
 # A fixed worktree and target for each, so a run after this one builds only what changed.

@@ -5,7 +5,7 @@
 `checks/72-trace-check-against-the-model` builds `src/main.rs`, which compiles three things together: the log model's own `model.rs` and `props.rs` under `models/kernel/stateright/log/`, and the trace check's `protocol.rs`. Nothing is copied. It takes seeded walks of the model, and at each state it asks both for every step:
 
 - **What the model allows, the copy must allow.** Each model step becomes the protocol steps it stands for, and the copy must take them all.
-- **What the model forbids, the copy must refuse, on the steps they share.** A `StoreReceive` that does not fill its area's next spot, whether it is past that spot or has been filled, a `Recheck` of a write that is not stored or under an epoch that has moved on, a reply through the gate on a replaced holder, and a load or a request on a node the model has as a follower.
+- **What the model forbids, the copy must refuse, on the steps they share.** A `StoreReceive` that does not fill its area's next spot, whether it is past that spot or has been filled, a `Recheck` of a write that is not stored or under an epoch that has moved on, a reply through the recheck on a replaced holder, and a load or a request on a node the model has as a follower.
 
 A change to the model's guards that the copy does not make fails the check, and so does a change to the copy. If the model's types or step names change, the walk stops compiling, and a check that cannot run has failed.
 
