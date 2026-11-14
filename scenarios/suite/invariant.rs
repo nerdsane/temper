@@ -16,7 +16,6 @@ use temper_kernel::commit::{AskedOfASet, CommitRecord, Conditional, MoveRequest}
 use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::log::{LOG_PREFIX, log_key};
 use temper_kernel::scope::{RunningScope, mint_running};
-use temper_kernel::start::Holding;
 use temper_sim::{
     Event, GrantsHeard, HandlerPanic, NodeView, ReadFailure, Request, StoreFailure, StoreFailureKind, StoredFile, World,
 };
@@ -514,6 +513,7 @@ struct Look<'a> {
     nodes: OnceCell<Vec<u64>>,
     held: RefCell<BTreeMap<u64, Vec<String>>>,
     holding: RefCell<BTreeMap<u64, Vec<String>>>,
+    serving: RefCell<BTreeMap<u64, Vec<(String, u64)>>>,
     outside: OnceCell<Vec<temper_sim::outside::Heard>>,
     /// The app each actor asked about is one of (`app_served`), by its runtime name.
     served_apps: RefCell<BTreeMap<String, Option<&'a App>>>,
@@ -688,30 +688,28 @@ impl<'a> Observed<'a> {
     }
 
     /// Each actor this node holds now, by its runtime name: each its status reports it serves (S-CLUSTER-07) at the epoch
-    /// the bucket's owner record names, so the one node the runtime says owns it.
+    /// the bucket's owner record names, so the one node the runtime says owns it: `serving`'s actors, in its order, as
+    /// `holding_on` reads them.
     #[must_use]
     pub fn holding(&self, node: u64) -> Vec<String> {
         once(&self.look.holding, node, || {
-            self.view(node)
-                .map_or_else(Vec::new, |view| holding_on(self.world, view))
+            self.serving(node).into_iter().map(|(actor, _)| actor).collect()
         })
     }
 
-    /// Each actor this node serves at the epoch the bucket's owner record names (`holding`), with that epoch.
+    /// Each actor this node serves at the epoch the bucket's owner record names (`holding`), with that epoch, made once a
+    /// look: each actor `NodeView::serving` names, which are those its status reports (`NodeView::actor_reports`) say it
+    /// serves, in their order, read without the timers and the starts a report adds, which a holding does not read.
     #[must_use]
     pub fn serving(&self, node: u64) -> Vec<(String, u64)> {
-        let Some(view) = self.view(node) else {
-            return vec![];
-        };
-        let owns = |actor: &str, epoch: u64| self.world.owner_epoch(actor) == Some(epoch);
-        let serves = view
-            .actor_reports()
-            .into_iter()
-            .filter_map(|report| match report.holding {
-                Holding::Serving { epoch } if owns(&report.actor, epoch) => Some((report.actor, epoch)),
-                Holding::Serving { .. } | Holding::NotHeld | Holding::InItsHook | Holding::OnItsWay => None,
-            });
-        serves.collect()
+        once(&self.look.serving, node, || {
+            let Some(view) = self.view(node) else {
+                return vec![];
+            };
+            let owns = |actor: &str, epoch: u64| self.world.owner_epoch(actor) == Some(epoch);
+            let serves = view.serving().into_iter();
+            serves.filter(|(actor, epoch)| owns(actor, *epoch)).collect()
+        })
     }
 
     /// This node's life now, by how many processes it has had (`NodeView::boots`), or `None` while it is down.
