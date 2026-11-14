@@ -1,4 +1,4 @@
-//! The install gate's second step: a verdict for every rule (S-VERIFY-03, S-VERIFY-04), in SPEC's order. The
+//! The install checks' second step: a verdict for every rule (S-VERIFY-03, S-VERIFY-04), in SPEC's order. The
 //! explorer goes first over the one step, for a concrete run if a rule is false. Then a solver writes a proof and
 //! the one small checker judges it. A rule's verdict is `verdict_of`'s, on what those really gave, and it says
 //! proven, runtime-enforced or rejected and never more. A rule that runs out of a budget says which, and a proof
@@ -147,7 +147,7 @@ pub fn questions_of(app: &App, asking: Asking) -> Vec<(RuleQuestions, Option<NoQ
 }
 
 /// One verdict for every rule of an app the loader took, from nothing but the app, the pinned tools and what the
-/// store holds, which only ever saves work. Budgets are what the gate holds every app to.
+/// store holds, which only ever saves work. Budgets are what the install checks hold every app to.
 pub fn judge_rules(app: &App, tools: &Tools, store: &mut ProofStore) -> Result<RulesJudged, StepFailed> {
     judge_rules_under(app, tools, store, &Budget::CALIBRATED, &ProofBudget::CALIBRATED)
 }
