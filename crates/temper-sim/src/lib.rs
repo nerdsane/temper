@@ -5267,8 +5267,9 @@ impl<M: MakesMachine> Sim<M> {
             }
             self.next_call += 1;
             let step = self.node_ask(node, self.next_call, (ask.control.clone(), ask.body.clone()));
+            let sent = (self.cluster.mono_ms(node), self.cluster.transitions());
             self.grant_calls
-                .insert(self.next_call, (node, self.cluster.boots(node), ask));
+                .insert(self.next_call, (node, self.cluster.boots(node), ask, sent));
             self.take(step, scenario)?;
         }
         Ok(())
