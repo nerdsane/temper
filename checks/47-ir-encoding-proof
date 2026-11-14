@@ -27,14 +27,14 @@ exit 0
 //! `checks/47-ir-encoding-proof` (S-IR-03).
 //!
 //! In `crates/temper-ir/src` a `//@ ` line is a comment to rustc and a line of proof to Verus. This takes
-//! the crate's real files, makes those comments text, names the result of a signature a ghost clause
+//! the crate's actual files, makes those comments text, names the result of a signature a ghost clause
 //! follows and changes nothing else, adds the theorems at the end of this file, which no plant can touch,
 //! and runs Verus with no trust escape allowed. So what is proved is what ships, as long as a ghost line
 //! can't be code. Before running the verifier this holds ghost lines to that:
 //!
 //! - A ghost line starts a spec or proof item, a clause, an `assert`, a `proof` block, a `reveal`, a `let
 //!   ghost` or a `broadcast use`, which Verus's own mode checker keeps from calling or changing anything
-//!   real, or it continues one.
+//!   in exec mode, or it continues one.
 //! - Nothing in a ghost line lowers the proof: no `assume`, `admit`, axiom or external item, and nothing
 //!   that hides the plain lines after it from the verifier alone, such as an open comment, an open string
 //!   or an attribute. The one external thing is a type's shape, `external_type_specification`, which
@@ -346,7 +346,7 @@ fn has_pair(tokens: &[String], first: &str, second: &str) -> bool {
     tokens.windows(2).any(|pair| pair[0] == first && pair[1] == second)
 }
 
-/// The ghost text made real, and nothing else changed but the result's name.
+/// The ghost lines made plain code, and nothing else changed but the result's name.
 fn make_ghost_real(text: &str) -> String {
     let lines: Vec<&str> = text.lines().collect();
     let mut out = String::new();
