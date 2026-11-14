@@ -27,6 +27,10 @@ pub type Read = (u64, String, Vec<Row>);
 #[derive(Debug, Default)]
 pub struct Unread {
     kept: RefCell<BTreeMap<(u64, String), String>>,
+    /// Each log a commit or a restore changed whose node showed none of it at the look after (a handler had its
+    /// database open), read again at every later look while its node has a place for its actor, as a look after every
+    /// step read every log a node had a place for (`look_at`).
+    showing: RefCell<BTreeSet<(u64, String)>>,
 }
 
 impl Unread {
@@ -38,9 +42,10 @@ impl Unread {
         self.read(seen, no_look, None)
     }
 
-    /// A look at these logs, each a node's log of an actor an event of this transition changed (`Seen::shown`), and each
-    /// one an earlier look could not read, read now as `look` reads them: for an invariant that reads a log once each
-    /// commit or restore changes it (decision 208), not every log after every step.
+    /// A look at these logs, each a node's log of an actor an event of this transition changed (`Seen::shown`), each one
+    /// an earlier look could not read, and each an earlier event changed whose node showed none of it since and still has
+    /// a place for its actor, read now as `look` reads them: for an invariant that reads a log once each commit or
+    /// restore changes it (decision 208), not every log after every step.
     pub fn look_at(
         &self,
         seen: &dyn Sees,
@@ -58,9 +63,14 @@ impl Unread {
         these: Option<BTreeSet<(u64, String)>>,
     ) -> Result<Vec<Read>, String> {
         let mut kept = self.kept.try_borrow_mut().map_err(|_| in_use())?;
+        let mut showing = self.showing.try_borrow_mut().map_err(|_| in_use())?;
         let mut to_read: BTreeSet<(u64, String)> = kept.keys().cloned().collect();
+        let named = these.is_some();
         match these {
-            Some(these) => to_read.extend(these),
+            Some(these) => {
+                to_read.extend(these);
+                to_read.extend(showing.iter().cloned());
+            }
             None => {
                 for node in seen.nodes() {
                     to_read.extend(seen.held(node).into_iter().map(|actor| (node, actor)));
@@ -76,10 +86,17 @@ impl Unread {
             match seen.log_rows(node, &actor) {
                 Ok(Some(rows)) => {
                     kept.remove(&(node, actor.clone()));
+                    showing.remove(&(node, actor.clone()));
                     read.push((node, actor, rows));
                 }
-                // A node showing no log of it now has shown none of what it held: a kept log stays kept.
-                Ok(None) => {}
+                // A node showing no log of it now has shown none of what it held: a kept log stays kept. One an event
+                // changed is read again at a later look, while its node has a place for its actor.
+                Ok(None) if named && seen.held(node).contains(&actor) => {
+                    showing.insert((node, actor));
+                }
+                Ok(None) => {
+                    showing.remove(&(node, actor));
+                }
                 Err(LogUnread::Poisoned(why)) => return Err(why),
                 Err(LogUnread::Failed(why)) => {
                     kept.insert((node, actor), why);
