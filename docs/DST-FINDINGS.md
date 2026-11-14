@@ -1718,6 +1718,15 @@ Each entry's row is in audit G.
 
 # Not sorted
 
+## 232. Not sure: a key's other write with input its action does not declare is refused as bad input, not as the key's conflict
+
+- **Scenario:** `commits_and_logs_hold_through_a_storm` at 514cd8ea1 (a 7a scratch, never landed), whose key-again step asked another action under a key the client had heard commit, carrying the first move's input unchanged: a start's `from_count` on a bump, a bump's `amount` on a stop. Seen by the recovery stream on seeds 2, 14 and 48 of 0-63 at 514cd8ea1 with main merged, and on 12 seeds with finding 6's fix in (5df2668e3), as its report to the lead of 14 November gives them; no log of those runs is kept in the records, and the one kept at 514cd8ea1 (run/logs/storms/plant7a-clean-514cd8ea1.log) cuts each line before its reason and mixes in another marking's reds. 7a lands with that change taken back.
+- **What it showed:** the kernel refused such a write `BadInput { why: "InputRefusal { key: \"from_count\", reason: Undeclared }" }`, so it checked the input against the action before it looked the key up in the log's dedup index; the suite's audit then held that refusal to the first move's commit under the same key ("the client heard storm-26 refused or failed, and the bucket holds its move applied at 0"), which is the audit reading one key as one write, not a commit the refused write made.
+- **The open question:** S-COMMIT-03 says "a repeat that matches all three returns the first receipt ... before any check of a pinned bundle hash or If-Match ... the same key with a different action, params or principal is a typed conflict; duplicates are decided from the dedup index of the log of the actor the write reaches". It names the checks a repeat comes before (a pin, If-Match), and not the input's own check. Should a write under a key that committed, whose input its action does not declare, be answered the key's typed conflict (the key first), or refused as bad input (the input first), as the kernel does?
+- **What it means for the suite:** nothing it judges rests on the answer today: the key-again step asks another write only with input its own action takes, so the kernel reaches the dedup and answers the conflict, and the audit's exception for another write's commit under a key is for a refusal as the key's conflict alone (scenarios/suite/audit.rs). A write refused as bad input under a committed key is held to the bucket as any refusal is.
+- **Where it would sit:** Part 1 if S-COMMIT-03 means the key first; Part 2 if the input may be checked first, and then the audit's doc says so.
+- **Fixed:** open.
+
 ## 230. Not sure: an app's held status read came back short while the app was asleep, in the storm's setup with the simulator's faults held
 
 - **Scenario:** the storm's setup before its faults (decision 207), storm seed 9 at fd400c4c6, traced on a scratch print of each install answer that did not go through (43577f318, never to land), trace e08357744cc26f59, on ws-2 (kept in the records as run/logs/dstp-B/setup-trace-seed9-43577f318.log).

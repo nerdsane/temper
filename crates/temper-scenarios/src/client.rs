@@ -56,6 +56,10 @@ pub struct Ask<'a> {
 pub struct Asked {
     /// How its last try ended, if anything was heard of it.
     pub ended: Option<Event>,
+    /// For an ask at a node's front, the status its caller was told, if it was told anything but that the node could
+    /// not answer (a 503): a refusal before its shell asked its record (a 401 for a caller with no credential, say) has
+    /// this and no `ended`.
+    pub told: Option<u16>,
 }
 
 /// A caller's tries of one request under its key at a node's front, by this module's rule for a write under a key: its

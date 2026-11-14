@@ -613,6 +613,25 @@ impl Default for Options {
     }
 }
 
+/// What one of the suite's focused storms leans on (decision 208, `Options::weighted_for_a_storm`): a factor
+/// for each family of faults, by the family's place (crashes and a node lost, torn writes and lost syncs, stalls, a
+/// takeover, the network, the store's losses, a corrupted upload, the disk, clock skew, a store's conflict, slowness, a
+/// roll), which multiplies its kinds' weights, 1 leaving it as the storm of every invariant has it and none turning it
+/// off; and whether disk corruption is drawn with the disk's other faults (decision 209).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Focus {
+    pub families: [u32; 12],
+    pub corrupts_disks: bool,
+}
+
+impl Focus {
+    /// No family leaned on, and no disk corrupted: the storm of every invariant's mix.
+    pub const NONE: Self = Self {
+        families: [1; 12],
+        corrupts_disks: false,
+    };
+}
+
 impl Options {
     /// A seed's run of the suite's storm (decision 191 (a)): the defaults, with the faults this seed draws, as
     /// temperd's own storm draws its mix (vendor/temperd/crates/dst/src/scenarios/swarm.rs, `Swarm::draw`). Each
@@ -620,11 +639,17 @@ impl Options {
     /// kinds' usual weights times 1, 2 or 4. A seed that drew no fault family on gets one (a roll is none), so no seed
     /// runs without faults.
     /// The kinds are `default`'s, and a family that is off has its kinds off and weighed nothing. Only the suite's
-    /// storm and its written schedules run this. temper-sim's own seeds (admission's, the assertion library's report)
+    /// storms and their written schedules run this. temper-sim's own seeds (admission's, the assertion library's report)
     /// keep `default`'s faults at their usual weights and the seed's rate, and the suite's model replay draws none (its
     /// row in checks/dst-guards/fault-free.txt).
+    /// A focused storm (decision 208) leans on its own families (`Focus`): the seed draws each family on or off, and its
+    /// factor, as for any storm, and then each family's weights are multiplied by the storm's own factor for it
+    /// (`Focus::families`), so a storm leans on the faults its promises turn on and turns none off; and with
+    /// `Focus::corrupts_disks` disk corruption is drawn among the disk's faults (decision 209: the commits storm draws it,
+    /// though the pinned runtime does not keep its facts under it, DST-FINDINGS 6). `Focus::NONE` is the storm of every
+    /// invariant's mix, as this was before focused storms.
     #[must_use]
-    pub fn weighted_for_a_storm(seed: u64) -> Self {
+    pub fn weighted_for_a_storm(seed: u64, focus: Focus) -> Self {
         // Each kind's family, as temperd's storm groups its own kinds of step (crashes, power loss, pauses, handoffs,
         // the network, the store's losses, damage, the disk, skew): a match, so every kind has one.
         let family = |kind: FaultKind| -> usize {
@@ -663,13 +688,23 @@ impl Options {
         if !on[..fault_families].contains(&true) {
             on[draw.choose(fault_families)] = true;
         }
-        let kinds = Self::default().faults;
+        let mut kinds = Self::default().faults;
+        if focus.corrupts_disks {
+            kinds.push(FaultKind::DiskCorrupted);
+        }
         let faults: Vec<FaultKind> = kinds.iter().copied().filter(|kind| on[family(*kind)]).collect();
         let rates = kinds
             .iter()
             .map(|kind| {
                 let at = family(*kind);
-                (*kind, if on[at] { kind.weight() * times[at] } else { 0 })
+                (
+                    *kind,
+                    if on[at] {
+                        kind.weight() * times[at] * focus.families[at]
+                    } else {
+                        0
+                    },
+                )
             })
             .collect();
         Self {
