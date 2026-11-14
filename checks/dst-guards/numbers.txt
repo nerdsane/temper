@@ -8,7 +8,6 @@ crates/temper-sim/src/admission_seeds.rs run_seed.steps STEPS_PER_SEED | base
 crates/temper-sim/src/assertions/properties.rs PROPERTIES sha256:9a2bb05078579627 | base
 crates/temper-sim/src/assertions/report.rs KERNEL_SEEDS 16 | base
 crates/temper-sim/src/assertions/report.rs FULL_NAME_SEEDS 8 | new: seeds of the plain machine whose caller names each actor in full, as the storm names its apps' actors, held to keep every property (DST-FINDINGS 178)
-crates/temper-sim/src/assertions/report.rs MOST_SEEDS 1_024 | new: under decision 208, the most seeds, from seed 0, that a rule of check 45 held over the seed set runs before it says no seed showed its case (each fault kind landing, an actual rollback and a library run judged, the library deciding before a scenario), the plain seeds running SEEDS first; measured over 1,024 plain seeds (DST-FINDINGS 235): AskAnswerLost, the slowest kind, landed 18 times and first at seed 53 at main a21de73f2, 14 and 154 with dst-revive-odds, 7 and 288 with dst-time-pace-only, 9 and 149 with both, so at the slowest of these 7 landings come in 1,024 seeds, and every other kind landed by seed 74
 crates/temper-sim/src/assertions/report.rs SEEDS 64 | base
 crates/temper-sim/src/assertions/report.rs TIMER_DUE_IN_MS 1_000 | base
 crates/temper-sim/src/conformance/mod.rs CRASH_IN_COMMIT_ODDS 600 | base
