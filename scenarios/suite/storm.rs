@@ -807,14 +807,18 @@ impl Run {
     /// The seed's cluster up, holding the storm's apps, under the seed's faults from its first step: a written
     /// schedule's, whose setup asks the install path under them.
     pub fn start(seed: u64) -> Result<Self, Ending> {
-        Self::starting(seed, vec![], |seed, options, judge| Sim::<PlatformMachine>::start(seed, options, judge))
+        Self::starting(seed, vec![], |seed, options, judge| {
+            Sim::<PlatformMachine>::start(seed, options, judge)
+        })
     }
 
     /// The same, and its first tenant made installs these apps too, each under its readable name, through the same
     /// install path as the storm's own, under the seed's faults: a written schedule's own apps, which the storm's mix
     /// never asks of.
     pub fn start_holding(seed: u64, more: Vec<(&'static str, Loaded)>) -> Result<Self, Ending> {
-        Self::starting(seed, more, |seed, options, judge| Sim::<PlatformMachine>::start(seed, options, judge))
+        Self::starting(seed, more, |seed, options, judge| {
+            Sim::<PlatformMachine>::start(seed, options, judge)
+        })
     }
 
     /// The seed's cluster up, holding the storm's apps and these, its simulator started by `start`: under the seed's
@@ -914,7 +918,8 @@ impl Run {
             taken: vec![],
             decoded: invariant::DecodedLogs::default(),
         };
-        let mut sim = start(seed, options, &mut judge).map_err(|failure| Ending::failed(failure.trace, failure.message))?;
+        let mut sim =
+            start(seed, options, &mut judge).map_err(|failure| Ending::failed(failure.trace, failure.message))?;
         // A node's outside work reads a found app's modules from the storm's store, as serve's reads its `--stores`.
         sim.reading_modules_in(ModulesStore {
             read_modules: apps::modules_named,
