@@ -200,7 +200,9 @@ fn first_passes(of: u64, want: usize, known: &BTreeMap<u64, bool>, ran: &[Seed])
 /// stops nothing.
 fn start_no_more(seed: u64, want: usize, known: &BTreeMap<u64, bool>, ran: &[Seed]) -> bool {
     let known_passes = known.iter().filter(|(at, passed)| **at < seed && **passed);
-    let passes_here = ran.iter().filter(|run| run.seed < seed && run.code == 0 && !known.contains_key(&run.seed));
+    let passes_here = ran
+        .iter()
+        .filter(|run| run.seed < seed && run.code == 0 && !known.contains_key(&run.seed));
     known_passes.count().saturating_add(passes_here.count()) >= want
 }
 
@@ -389,7 +391,10 @@ impl Bench {
     /// The hash of the scenarios binary as it is built now.
     fn binary_hash(&self) -> Result<String> {
         let built = self.raised().join("debug").join(BINARY);
-        git(&self.worktree, &["hash-object", "--no-filters", &built.to_string_lossy()])
+        git(
+            &self.worktree,
+            &["hash-object", "--no-filters", &built.to_string_lossy()],
+        )
     }
 
     fn answers(&self, check: &str, binary: &str) -> Answers {
@@ -1326,7 +1331,13 @@ fn seed_cases() -> (usize, Vec<String>) {
     let above = BTreeMap::from([(60, true), (70, true), (80, true), (90, true)]);
     let below = BTreeMap::from([(4, true), (42, true), (50, false)]);
     let start_cases: [StartCase<'_>; 4] = [
-        ("four passes known above it, and none below", 16, &above, ran(&[]), false),
+        (
+            "four passes known above it, and none below",
+            16,
+            &above,
+            ran(&[]),
+            false,
+        ),
         (
             "four passes below it, two known and two here",
             59,
@@ -1346,7 +1357,11 @@ fn seed_cases() -> (usize, Vec<String>) {
     for (what, seed, known, ran, want) in &start_cases {
         let got = start_no_more(*seed, 4, known, ran);
         if got != *want {
-            let (want, was) = if *want { ("start no seed", "started it") } else { ("start it", "started none") };
+            let (want, was) = if *want {
+                ("start no seed", "started it")
+            } else {
+                ("start it", "started none")
+            };
             broken.push(format!(
                 "the plant runner's rules: when {what}, a storm plant's clean seeds must {want} at seed {seed}, and {was}"
             ));
@@ -1354,7 +1369,10 @@ fn seed_cases() -> (usize, Vec<String>) {
     }
     let (no_answer_cases, broken_no_answer) = no_answer_cases();
     broken.extend(broken_no_answer);
-    (cases.len() + first_cases.len() + start_cases.len() + no_answer_cases, broken)
+    (
+        cases.len() + first_cases.len() + start_cases.len() + no_answer_cases,
+        broken,
+    )
 }
 
 type StartCase<'a> = (&'a str, u64, &'a BTreeMap<u64, bool>, Vec<Seed>, bool);
