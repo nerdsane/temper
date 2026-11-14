@@ -463,7 +463,7 @@ pub fn after_the_storm(run: &Run) -> Result<(), Failure> {
         .map_err(fails)?;
     // A storm that asks again in its quiet phase holds the floor after its quiet phase
     // (`the_floor_after_the_quiet_phase`).
-    if judged.receipts == 0 && !run.asks_again_in_the_quiet() {
+    if judged.receipts == 0 && !run.floor_after_the_quiet() {
         return Err(fails(format!(
             "its look after the storm held no receipt to the bucket: {judged:?}"
         )));
@@ -474,7 +474,7 @@ pub fn after_the_storm(run: &Run) -> Result<(), Failure> {
 /// The audit's floor for a storm that asks again in its quiet phase (`Storm::asks_again_in_the_quiet`), at the run's
 /// end: its look after the quiet phase, which has asked again every storm move whose caller was told nothing, holds a
 /// receipt to the bucket, so a run that committed nothing even once its faults stopped is no pass.
-pub fn the_floor_after_the_quiet_phase(judged: AuditCounts) -> Result<(), String> {
+fn the_floor_after_the_quiet_phase(judged: AuditCounts) -> Result<(), String> {
     if judged.receipts == 0 {
         return Err(format!(
             "the audit after the quiet phase ({}; S-LOG-02 in part: a confirmed commit is in storage): its look after \
@@ -490,10 +490,15 @@ pub fn the_floor_after_the_quiet_phase(judged: AuditCounts) -> Result<(), String
 /// repeat, and each actor's write it decided), held to the bucket as the end look's snapshot rebuilt it. So a receipt
 /// the quiet phase hears is held to the bucket too, and a storm's receipt is held again after the quiet phase. As at
 /// the look after the storm, only the commit a later ask under a refused or failed write's key was told `Applied` at is
-/// not held against that write (the module's doc says why). It asks no floor of its own: the look after the storm
+/// not held against that write (the module's doc says why). It asks a floor of its own only of a storm that asks again
+/// in its quiet phase (`holds_its_floor`, `the_floor_after_the_quiet_phase`); of any other, the look after the storm
 /// holds that. What it gives is how much it judged, by rule.
-pub fn after_the_quiet_phase(seen: &Snapshot) -> Result<AuditCounts, String> {
-    Audit::default()
+pub fn after_the_quiet_phase(seen: &Snapshot, holds_its_floor: bool) -> Result<AuditCounts, String> {
+    let judged = Audit::default()
         .look(Sees::heard(seen), |actor| seen.rebuilt(actor))
-        .map_err(|message| format!("the audit after the quiet phase ({}): {message}", COVERS.join(", ")))
+        .map_err(|message| format!("the audit after the quiet phase ({}): {message}", COVERS.join(", ")))?;
+    if holds_its_floor {
+        the_floor_after_the_quiet_phase(judged)?;
+    }
+    Ok(judged)
 }

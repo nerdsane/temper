@@ -28,8 +28,8 @@ use temper_kernel::control::{ControlReply, ControlRequest};
 use temper_kernel::platform::PlatformMachine;
 use temper_sim::outside::{Answer, Outside, Turn};
 use temper_sim::{
-    BundleStore, Event, Failure, Focus, HeldPass, ModulesStore, Options, OutsideWork, Request, Scenario,
-    Schedule, Sim, Step, VaultAt, World,
+    BundleStore, Event, Failure, Focus, HeldPass, ModulesStore, Options, OutsideWork, Request, Scenario, Schedule, Sim,
+    Step, VaultAt, World,
 };
 
 use super::apps::{self, Loaded, Place};
@@ -954,11 +954,8 @@ impl Judge {
             message,
             trace: seen.trace.clone(),
         };
-        let judged = super::audit::after_the_quiet_phase(&seen).map_err(fails)?;
+        let judged = super::audit::after_the_quiet_phase(&seen, self.floor_at_the_end).map_err(fails)?;
         eprintln!("note: seed {} audit judged: {judged:?}", seen.seed);
-        if self.floor_at_the_end {
-            super::audit::the_floor_after_the_quiet_phase(judged).map_err(fails)?;
-        }
         Ok(())
     }
 
@@ -2045,8 +2042,8 @@ impl Run {
                 .saturating_add(u64::from(self.judge.heard.iter().any(its_own)));
             let committed = answer.is_some_and(|answer| told && front::done(answer));
             reach.committed = reach.committed.saturating_add(u64::from(committed));
-            let a_make = move_of(&request.body).is_some_and(|asked| reach.make_keys.contains(&asked.key));
-            reach.makes_committed = reach.makes_committed.saturating_add(u64::from(committed && a_make));
+            let made = move_of(&request.body).is_some_and(|asked| reach.make_keys.contains(&asked.key));
+            reach.makes_committed = reach.makes_committed.saturating_add(u64::from(committed && made));
         }
         if let Some(answer) = answer.filter(|_| told) {
             let last = self.judge.heard.iter().rev().find(|heard| its_own(heard));
@@ -2227,7 +2224,7 @@ impl Run {
     /// Whether this run's storm asks again in its quiet phase (`Storm::asks_again_in_the_quiet`): the audit's floor is
     /// held after its quiet phase.
     #[must_use]
-    pub const fn asks_again_in_the_quiet(&self) -> bool {
+    pub const fn floor_after_the_quiet(&self) -> bool {
         self.shape.asks_again_in_the_quiet
     }
 
@@ -2347,7 +2344,7 @@ impl Run {
         // How far a storm that asks again in its quiet phase reached under its faults: one line on stderr, which
         // `temper-v2 dst` reads past as a note, and which the trace holds nothing of (the reach floors read it).
         if let Some(reach) = self.reach.take() {
-            eprintln!("note: seed {} reach: {}", self.swarm.seed, reach.said());
+            eprintln!("note: seed {} reach: {}", self.swarm.seed, reach.summary());
         }
         Ok(())
     }
@@ -3264,7 +3261,7 @@ impl Reach {
         }
     }
 
-    fn said(&self) -> String {
+    fn summary(&self) -> String {
         let [same, input, action] = self.again;
         format!(
             "storm writes {}, reached their record {}, committed under faults {}; key again: the same request {} ({} on a \
