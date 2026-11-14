@@ -697,8 +697,9 @@ pub fn read_rows(image: Vec<u8>) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
 }
 /// As [`read_rows`], with a page cache that holds the whole image, so that reading it pushes no page of any other
 /// connection out of the page cache SQLite shares among the process's connections, and leaves none of them changed: an
-/// observer's read (v2's own patch, decision 217). The cache is the database's from its first statement on, and only
-/// the schema's own pages are read before it is set.
+/// observer's read (v2's own patch, decision 217). The cache's size is given in pages, every page of the image and 16
+/// more, which SQLite takes as given (a size in KiB it divides by a page and its header, so that would hold fewer). The
+/// cache is the database's from its first statement on, and only the schema's own pages are read before it is set.
 pub fn read_rows_apart(image: Vec<u8>) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
     rows_of_image(image, true)
 }
@@ -715,11 +716,11 @@ fn rows_of_image(mut image: Vec<u8>, apart: bool) -> Result<Vec<(Vec<u8>, Vec<u8
     c.deserialize_read_exact(MAIN_DB, image.as_slice(), size, true)
         .map_err(text)?;
     if apart {
-        // In KiB, as a negative cache_size reads: past the whole image, by a margin for SQLite's own pages.
-        let kib = i64::try_from(size / 1024)
+        // In pages, as a positive cache_size reads: every page of the image, and a margin.
+        let pages = i64::try_from(size.div_ceil(temperd_storage::ltx::PAGE_SIZE))
             .unwrap_or(i64::MAX)
-            .saturating_add(1024);
-        c.pragma_update(None, "cache_size", -kib).map_err(text)?;
+            .saturating_add(16);
+        c.pragma_update(None, "cache_size", pages).map_err(text)?;
     }
     let table: Option<String> = c
         .query_row(
