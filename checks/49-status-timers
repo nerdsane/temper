@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # A timer declared on a status is armed and cancelled by the step, in the commit that moves its record into the status and
 # the one that moves it out, and by nothing else (S-WORK-01, decision 191 (p) item 4: "a timer may be declared on a
-# status, armed and cancelled by the step"). On a real Quint app, through the real generator, the one loader, the real step
-# and the real machine through the seam: a move into the status holds one arming, due its wait from the commit's time,
-# with nothing for the fire to take, and the seam hears that setting, whose fire is the declared move on that record as who
-# made the move; a move that keeps its record in the status holds nothing of the timer; a delivery after the wait in the
-# status applies the fire, and a second delivery of that arming applies nothing; a move out of the status holds the
-# cancel, and a late delivery of the old setting applies nothing; a move back into the status arms anew, and its fire
-# applies. The loader refuses a follow-on that arms or cancels a timer on a status, and a timer on a status whose move
-# can't start there. The storm's copy of the waits, scenarios/suite/apps/waits.qnt, is this fixture's authored text byte
-# for byte.
+# status, armed and cancelled by the step"). On an authored Quint app, through the production generator, the one loader,
+# the production step and the production machine through the seam: a move into the status holds one arming, due its wait
+# from the commit's time, with nothing for the fire to take, and the seam hears that setting, whose fire is the declared
+# move on that record as who made the move; a move that keeps its record in the status holds nothing of the timer; a
+# delivery after the wait in the status applies the fire, and a second delivery of that arming applies nothing; a move
+# out of the status holds the cancel, and a late delivery of the old setting applies nothing; a move back into the
+# status arms anew, and its fire applies. The loader refuses a follow-on that arms or cancels a timer on a status, and a
+# timer on a status whose move can't start there. The storm's copy of the waits, scenarios/suite/apps/waits.qnt, is this
+# fixture's authored text byte for byte.
 #
 # Exit 1 means a rule is broken, and anything else that stops this is no finding, and exits 2.
 # covers = ["S-WORK-01"]

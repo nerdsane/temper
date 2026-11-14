@@ -14,7 +14,7 @@ Next == \E r \in Records : Start(r) \/ Finish(r) \/ Fire(r)
 Spec == Init /\ [][Next]_vars /\ \A r \in Records : WF_vars(Fire(r))
 started_gets_done == \A r \in Records : (phase[r] # 0) ~> done[r]
 second_arming_passes == (phase[1] = 2) ~> (phase[1] # 2)
-\* What the same app's rules say as a rule of the real step reads: of the state, not of one record.
+\* What the same app's rules say as a rule of the production step reads: of the state, not of one record.
 any_started_gets_done == (\E r \in Records : phase[r] # 0) ~> (\E r \in Records : done[r])
 some_second_arming_leaves == (\E r \in Records : phase[r] = 2)
                              ~> (\E r \in Records : phase[r] \in {1, 3} \/ done[r])

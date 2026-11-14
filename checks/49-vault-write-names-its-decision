@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # A tenant's platform log refuses the platform's two asks that would put a vault key's version in it naming no position
 # of the app's control actor's log (`decided_at`): WriteVaultKey with no decided_at, and RecordVaultEntry, which takes
-# none (S-DOOR-03, S-LOG-11). This runs the real platform machine on a tenant's log with an app in it, made by the logs'
-# own moves, and asks it each, as the platform, for a key of the app and for a key of one user of it. Each must be
+# none (S-DOOR-03, S-LOG-11). This runs the production platform machine on a tenant's log with an app in it, made by the
+# logs' own moves, and asks it each, as the platform, for a key of the app and for a key of one user of it. Each must be
 # refused and leave the log's rows as they were. WriteVaultKey with a decided_at, on the log as it stood before, must
 # commit one row, so the app, handle and user these asks name are ones the log takes a write of. It holds that a
 # position is named, not that the control actor's log holds a decision there, which a tenant's log can't read

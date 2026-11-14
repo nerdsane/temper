@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# A real WASM module from its Rust source to an answer over HTTP, by tools/first-run/wasm.sh: the real admission program
-# proves it with Verus, builds it with the pinned rustc, has the stand-in reviewer pass it (decision 115: only temper-v2's own
-# samples, and it says so in the verdict), compiles it with the pinned module compiler (decision 118) and names that artefact
-# by hash in its verdict, and a real node on a real bucket loads exactly that and runs it on a move: its answer is the
-# record's next move, read over HTTP.
+# A WASM module from its Rust source to an answer over HTTP, by tools/first-run/wasm.sh: the production admission
+# program proves it with Verus, builds it with the pinned rustc, has the stand-in reviewer pass it (decision 115: only
+# temper-v2's own samples, and it says so in the verdict), compiles it with the pinned module compiler (decision 118)
+# and names that artefact by hash in its verdict, and a temper-serve node on a SeaweedFS bucket loads exactly that and
+# runs it on a move: its answer is the record's next move, read over HTTP.
 # The bucket is docker's SeaweedFS, pinned by its digest, so a machine this runs on needs docker and that image or a way
 # to pull it. Exit 1 means a promise is broken, and exit 2 means this could not run.
 # covers = ["S-MODULE-03"]
