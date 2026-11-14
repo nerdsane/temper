@@ -2522,11 +2522,14 @@ impl Run {
 
     /// A caller asks again, at a node's front, a move of the storm's the client finished, under its own key (decision 208,
     /// S-COMMIT-03), each as likely: the same request, which may only get its first receipt; the same action with another
-    /// input, which may not commit as a second write; or another action, which may not either, since a key is compared
-    /// with its action. Each is of the same record and caller. For a counter, the same action with another input is a
-    /// bump by one more than the move bumped, or a start from one more than it started from, and a stop, which takes
-    /// none, is asked as another action instead; another action is a stop for a bump, and a bump by one for a start or a
-    /// stop. A move of another app is asked again the same. With no move finished, a step of the seed's own schedule.
+    /// input, which may not commit as a second write; or another action with the same input, which may not either, since a
+    /// key is compared with its action, its params' digest and its principal, each on its own (S-COMMIT-03: "the same
+    /// key with a different action, params or principal is a typed conflict"). Each is of the same record and caller.
+    /// For a counter, the same action with another input is a bump by one more than the move bumped, or a start from one
+    /// more than it started from, and a stop, which takes none, is asked as another action instead; another action is a
+    /// stop for a bump and a bump for a start or a stop, each with the input the first move carried as it was sent, so
+    /// that only its action tells the two apart. A move of another app is asked again the same. With no move finished, a
+    /// step of the seed's own schedule.
     fn a_key_again(&mut self) -> Result<(), Failure> {
         // Each storm move the client finished under its key, and whether it heard it committed. A key the client heard
         // commit is asked again whenever there is one, so another body meets the commit under its key, where S-COMMIT-03's
@@ -2570,8 +2573,8 @@ impl Run {
                 let (action, input) = match (how, action) {
                     (1, "bump") => ("bump", one_more("amount")),
                     (1, "start") => ("start", one_more("from_count")),
-                    (_, "bump") => ("stop", vec![]),
-                    _ => ("bump", vec![("amount".to_owned(), apps::int(1))]),
+                    (_, "bump") => ("stop", asked.input.clone()),
+                    _ => ("bump", asked.input.clone()),
                 };
                 let made = apps::a_move(
                     place,
