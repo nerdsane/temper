@@ -1308,6 +1308,13 @@ fn kind_of_key(
     }
 }
 
+/// The type an id input names, where it is a child's: its ids are made of a parent's, so no slot names one, and a search
+/// tries each a state holds (S-IR-05).
+fn child_type<'a>(app: &App, ty: &'a Type) -> Option<&'a Name> {
+    let Type::Id(record) = ty else { return None };
+    app.records.iter().any(|one| one.name == *record && one.parent.is_some()).then_some(record)
+}
+
 fn caller_keys(input: &InputSchema) -> impl Iterator<Item = (&Name, &Type)> {
     let from_caller = input
         .keys
@@ -1345,9 +1352,10 @@ fn facts_of(
     for (index, action) in app.actions.iter().enumerate() {
         for (key, ty) in caller_keys(&action.input) {
             action_inputs.push((index, inputs.len()));
+            let stored = child_type(app, ty).map_or(String::new(), |child| format!(" (and each stored {child})"));
             inputs.push(InputFacts {
                 // Words for a report's reader: no code reads this back, so it is no identifier.
-                name: format!("{} of {}", key.as_str(), action_label(app, action)),
+                name: format!("{} of {}{stored}", key.as_str(), action_label(app, action)),
                 kind: match kind_of_key(app, &compared, action, key, ty, principal, widened) {
                     // An id picks a record, so it keeps every value an id may take.
                     kind @ InputKind::Id { .. } => kind,
@@ -2200,6 +2208,20 @@ impl AppOnTheStep {
     }
 }
 
+/// An action's assignments with each key that names a child also at each record of its type this state holds, or `None`
+/// where that adds none.
+fn widened(app: &App, action: &Action, assignments: &[Input], state: &AppState) -> Option<Vec<Input>> {
+    let mut all: Option<Vec<BTreeMap<Name, Value>>> = None;
+    for (key, record) in caller_keys(&action.input).filter_map(|(key, ty)| Some((key, child_type(app, ty)?))) {
+        let stored = state.records.get(record).into_iter().flat_map(BTreeMap::keys);
+        let ids: Vec<Value> = stored.map(|id| Value::Id { record: record.clone(), id: id.clone() }).collect();
+        let all = all.get_or_insert_with(|| assignments.iter().map(|input| (**input).clone()).collect());
+        let more = extended(all, key, &ids);
+        all.extend(more);
+    }
+    all.filter(|all| all.len() > assignments.len()).map(|all| all.into_iter().map(Arc::new).collect())
+}
+
 /// These assignments with this key at each of these values.
 fn extended(assignments: &[BTreeMap<Name, Value>], key: &Name, values: &[Value]) -> Vec<BTreeMap<Name, Value>> {
     let mut longer = Vec::new();
@@ -2287,11 +2309,16 @@ impl ExploreStep for AppOnTheStep {
     fn app_moves(&self, instance: &Instance<Pick>, state: &AppState, moves: &mut Vec<AppMove>) {
         let offered = self.offered_on(instance);
         for (action, one) in self.app().actions.iter().zip(&offered.actions) {
-            moves.extend(one.moves.iter().cloned());
-            // A child's id is made of its parent's, so its records are those its parent's moves made.
+            // A child's id is made of its parent's, so its records are those its parent's moves made, and an input that
+            // names one tries each this state holds.
             let stored = state.records.get(&action.record).into_iter().flat_map(BTreeMap::keys);
-            for record in stored.filter(|id| !one.records.contains(id)) {
-                for input in &one.assignments {
+            let mut records: Vec<&OpaqueId> = stored.filter(|id| !one.records.contains(id)).collect();
+            let widened = widened(self.app(), action, &one.assignments, state);
+            // Widened, its slots' moves are offered again with the rest; if not, as the instance gave them.
+            records.extend(widened.iter().flat_map(|_| &one.records));
+            moves.extend(one.moves.iter().filter(|_| widened.is_none()).cloned());
+            for record in records {
+                for input in widened.as_ref().unwrap_or(&one.assignments) {
                     moves.push(AppMove::Request {
                         set: action.record.clone(),
                         action: action.name.clone(),
