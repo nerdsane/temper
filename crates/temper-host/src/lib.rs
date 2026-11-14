@@ -8,8 +8,11 @@ pub mod scope;
 
 use core::future::Future;
 use core::pin::Pin;
+use core::sync::atomic::{AtomicU64, Ordering};
 use core::task::{Context, Poll, Waker};
 
+use temper_egress::vault::Draws;
+use temper_ir::hash::sha256;
 use temper_ir::limits::{OVERDUE_FROM, OVERDUE_RATE_SPAN};
 use temper_kernel::seal::{KeyBytes, Nonce};
 use temper_kernel::{ActorMachine, DueTimer, MachineError, NodeRow, OnNode, Row, Txn};
@@ -223,6 +226,60 @@ pub fn request_nonce(seed: &KeyBytes, node: u64, boot: u64, count: u64) -> Nonce
     }
     let digest = temper_ir::hash::sha256(&framed).0;
     Nonce(digest.first_chunk().copied().unwrap_or_default())
+}
+
+/// The randomness a node's shell gives its vault, which draws its keys and nonces from it: a digest of the root key's
+/// seed, this node, this boot of it and how many draws came before, since a program of ours reads no other source, and
+/// only who holds the root can work it out. temper-serve's shell gives its vault one for each boot, and so does the
+/// simulator for each life of a node.
+pub struct VaultDraws(KeyBytes, u64, u64, AtomicU64);
+
+impl VaultDraws {
+    /// The draws under this root key's seed, of this node, at this boot of it, none drawn yet.
+    pub const fn new(seed: KeyBytes, node: u64, boot: u64) -> Self {
+        Self(seed, node, boot, AtomicU64::new(0))
+    }
+}
+
+impl Draws for VaultDraws {
+    fn draw(&self) -> u64 {
+        let count = self.3.fetch_add(1, Ordering::Relaxed).saturating_add(1);
+        let parts = [self.1, self.2, count].map(u64::to_be_bytes).concat();
+        let framed = [b"vault".as_slice(), self.0.as_slice(), parts.as_slice()].concat();
+        u64::from_be_bytes(sha256(&framed).0.first_chunk().copied().unwrap_or_default())
+    }
+}
+
+/// What a node's outside work draws each backoff's jitter from (C-02): a digest of a seed and how many draws came
+/// before. The first seed is a digest of the root key's seed and this boot, and a copy draws its own seed from what it
+/// is copied from, so only who holds the root can work one out. temper-serve's outside work draws from one for each
+/// app's seam and each copy of a seam, and so does the simulator's.
+pub struct Jitter(KeyBytes, AtomicU64);
+
+impl Jitter {
+    /// What this boot's draws begin from, under the root key's seed.
+    pub fn of_a_boot(root: &KeyBytes, boot: u64) -> KeyBytes {
+        sha256(&[root.as_slice(), boot.to_be_bytes().as_slice()].concat()).0
+    }
+    /// The draws from this seed, none drawn yet.
+    pub const fn from_seed(seed: KeyBytes) -> Self {
+        Self(seed, AtomicU64::new(0))
+    }
+    fn drawn(&self) -> KeyBytes {
+        let count = self.1.fetch_add(1, Ordering::Relaxed).to_be_bytes();
+        sha256(&[self.0.as_slice(), count.as_slice()].concat()).0
+    }
+    /// The next draw, as a number.
+    pub fn random(&self) -> u64 {
+        u64::from_be_bytes(self.drawn().first_chunk().copied().unwrap_or_default())
+    }
+}
+
+impl Clone for Jitter {
+    /// A copy draws from a seed of its own: the next draw of this one.
+    fn clone(&self) -> Self {
+        Self::from_seed(self.drawn())
+    }
 }
 
 impl<'a> HandlerTxn<'a> {

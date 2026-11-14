@@ -297,12 +297,6 @@ impl Front {
                 judge.actors.push(ask.actor.clone());
             }
             let is = Asks::of(&ask.body);
-            let until_ms = sim
-                .world()
-                .elapsed_ms()
-                .saturating_add(ASK_WITHIN_MS)
-                .saturating_add(ASK_HEAR_ITS_END_MS);
-            self.book.borrow_mut().until.insert(ask.id, until_ms);
             judge.sending(
                 Heard {
                     actor: ask.actor.clone(),
@@ -331,6 +325,15 @@ impl Front {
                 None => client::send_now(sim, judge, ask.node, sent)?,
             };
             judge.sent_as(call);
+            // Its time runs from here, once the door has handed it to its actor: `Sim::call` first asks the node's grants
+            // and lists the actor's files, with the schedule going on, as serve's `Shell::ask` does before `Node::ask`,
+            // whose own time begins only then.
+            let until_ms = sim
+                .world()
+                .elapsed_ms()
+                .saturating_add(ASK_WITHIN_MS)
+                .saturating_add(ASK_HEAR_ITS_END_MS);
+            self.book.borrow_mut().until.insert(ask.id, until_ms);
         }
     }
 
@@ -560,7 +563,8 @@ pub struct Book {
     queued: Vec<Queued>,
     /// What each ask sent came to, by its id, until its shell takes it.
     ended: BTreeMap<u64, AskEnded>,
-    /// When each ask sent stops being awaited, by its id: the time a node promises an ask, and its end's.
+    /// When each ask sent stops being awaited, by its id: the time a node promises an ask, and its end's, from when the
+    /// door handed it to its actor.
     until: BTreeMap<u64, u64>,
     /// The clock of each node, and the run's, as the front last read them.
     clocks: Vec<(u64, u64)>,
