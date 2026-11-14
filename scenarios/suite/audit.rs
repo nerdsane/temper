@@ -207,8 +207,10 @@ fn another_writes(
     };
     // This ask is one the key-again step sent, or a repeat of it, by its write (its record type, action, record, input
     // and principal) and its key. Each try and repeat of one write keeps its action, so a commit of another action is
-    // not this write's move. Its principal is not so held: each try is signed again and resolved by the door it
-    // reaches.
+    // not this write's move: the rebuilt bucket itself shows that commit is another write's, and the conflict is right
+    // with no receipt needed. It holds only for the storm's marked key-again writes and their repeats, whose write the
+    // storm knows; any other refusal needs a receipt below. Its principal is not so held: each try is signed again and
+    // resolved by the door it reaches.
     let marked = other_writes
         .iter()
         .filter_map(|body| request_of(body))
