@@ -243,16 +243,6 @@ impl FaultKind {
         Self::SlowNetwork,
     ];
     /// How likely this is against the scheduler's ordinary moves, which weigh 10,000.
-    /// Whether this kind lands only on work pending at the moment it is drawn, so its weight adds no fault where no
-    /// such work is: a crash in a commit's disk work, a crash between an install's, a checkpoint's or a compaction's
-    /// writes, a handler stalled or its node's disk reads failing while a handler is at work.
-    #[must_use]
-    pub const fn lands_on_pending_work(self) -> bool {
-        matches!(
-            self,
-            Self::CrashInCommit | Self::CrashBetweenWrites | Self::HandlerStalled | Self::DiskReadsFail
-        )
-    }
     const fn weight(self) -> u32 {
         match self {
             Self::NodeLost | Self::Partition => 3,
@@ -621,31 +611,19 @@ impl Default for Options {
 /// for each family of faults, by the family's place (crashes and a node lost, torn writes and lost syncs, stalls, a
 /// takeover, the network, the store's losses, a corrupted upload, the disk, clock skew, a store's conflict, slowness, a
 /// roll), which multiplies its kinds' weights, 1 leaving it as the storm of every invariant has it and none turning it
-/// off; whether disk corruption is drawn with the disk's other faults (decision 209); and a factor for a kind that lands
-/// only on work pending at the moment it is drawn (`FaultKind::lands_on_pending_work`, decision 213), on top of its
-/// family's, so a storm can lean on a crash in a commit's work without crashing its nodes more where no commit is (a
-/// factor for any other kind is not taken).
+/// off; and whether disk corruption is drawn with the disk's other faults (decision 209).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Focus {
     pub families: [u32; 12],
     pub corrupts_disks: bool,
-    pub on_pending_work: &'static [(FaultKind, u32)],
 }
 
 impl Focus {
-    /// No family leaned on, no disk corrupted and no kind on pending work leaned on: the storm of every invariant's mix.
+    /// No family leaned on, and no disk corrupted: the storm of every invariant's mix.
     pub const NONE: Self = Self {
         families: [1; 12],
         corrupts_disks: false,
-        on_pending_work: &[],
     };
-
-    /// The factor this focus gives a kind on top of its family's: its own, for a kind that lands on pending work, else 1.
-    fn of_kind(&self, kind: FaultKind) -> u32 {
-        let own = self.on_pending_work.iter().find(|(of, _)| *of == kind);
-        own.filter(|_| kind.lands_on_pending_work())
-            .map_or(1, |(_, factor)| *factor)
-    }
 }
 
 impl Options {
@@ -714,7 +692,7 @@ impl Options {
                 (
                     *kind,
                     if on[at] {
-                        kind.weight() * times[at] * focus.families[at] * focus.of_kind(*kind)
+                        kind.weight() * times[at] * focus.families[at]
                     } else {
                         0
                     },

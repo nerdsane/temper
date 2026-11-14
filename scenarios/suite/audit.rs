@@ -49,9 +49,10 @@
 //! second look over a stretch of faults, and a plant it catches. What it can't judge it counts as unjudged: a write
 //! whose request names no key the kernel's forms read, a write whose end is unknown, an answer the read rule can't
 //! read, and an ask that ended with nothing heard. The look after the storm must hold a receipt, so a storm that heard
-//! nothing is no pass, and that failure says the counts; of a storm that recovers (`Storm::recovers`, decision 208), it
-//! is the look after the quiet phase that must, once the quiet phase has asked again every storm move whose caller was
-//! told nothing. A pass says nothing more than the storm's trace.
+//! nothing is no pass, and that failure says the counts; of a storm that asks again in its quiet phase
+//! (`Storm::asks_again_in_the_quiet`, decision 208), it is the look after the quiet phase that must, once the quiet
+//! phase has asked again every storm move whose caller was told nothing. A pass says nothing more than the storm's
+//! trace.
 //!
 //! The read rule's plant, an independent hand's (plants/S-LOG-02/a-platform-read-names-the-next-position.patch, the
 //! plant writer's): a platform decision names the position after its log's last commit as what it read. At storm seed
@@ -460,8 +461,9 @@ pub fn after_the_storm(run: &Run) -> Result<(), Failure> {
     let judged = Audit::default()
         .look(&run.judge.heard, |actor| sim.rebuilt_rows(actor))
         .map_err(fails)?;
-    // A storm that recovers holds the floor after its quiet phase (`the_floor_after_the_quiet_phase`).
-    if judged.receipts == 0 && !run.recovers() {
+    // A storm that asks again in its quiet phase holds the floor after its quiet phase
+    // (`the_floor_after_the_quiet_phase`).
+    if judged.receipts == 0 && !run.asks_again_in_the_quiet() {
         return Err(fails(format!(
             "its look after the storm held no receipt to the bucket: {judged:?}"
         )));
@@ -469,9 +471,9 @@ pub fn after_the_storm(run: &Run) -> Result<(), Failure> {
     Ok(())
 }
 
-/// The audit's floor for a storm that recovers (`Storm::recovers`), at the run's end: its look after the quiet phase,
-/// which has asked again every storm move whose caller was told nothing, holds a receipt to the bucket, so a run that
-/// committed nothing even once its faults stopped is no pass.
+/// The audit's floor for a storm that asks again in its quiet phase (`Storm::asks_again_in_the_quiet`), at the run's
+/// end: its look after the quiet phase, which has asked again every storm move whose caller was told nothing, holds a
+/// receipt to the bucket, so a run that committed nothing even once its faults stopped is no pass.
 pub fn the_floor_after_the_quiet_phase(judged: AuditCounts) -> Result<(), String> {
     if judged.receipts == 0 {
         return Err(format!(

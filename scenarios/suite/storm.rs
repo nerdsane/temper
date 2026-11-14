@@ -28,7 +28,7 @@ use temper_kernel::control::{ControlReply, ControlRequest};
 use temper_kernel::platform::PlatformMachine;
 use temper_sim::outside::{Answer, Outside, Turn};
 use temper_sim::{
-    BundleStore, Event, Failure, FaultKind, Focus, HeldPass, ModulesStore, Options, OutsideWork, Request, Scenario,
+    BundleStore, Event, Failure, Focus, HeldPass, ModulesStore, Options, OutsideWork, Request, Scenario,
     Schedule, Sim, Step, VaultAt, World,
 };
 
@@ -232,12 +232,12 @@ pub struct Storm {
     judges: fn() -> Vec<Box<dyn Invariant>>,
     /// How many steps it draws, each as likely: its seed draws one.
     steps: &'static [usize],
-    /// Whether it recovers as temperd's storms do (decision 208: storm, quiet, recover): its quiet phase asks again, by
+    /// Whether its quiet phase asks again, as temperd's storms' quiet phase has each actor take a write (decision 208), by
     /// its request and under its key, every storm move whose caller the front told nothing (a 503, or no answer), its
     /// shell's asks of its record or not (`Run::open`), and the audit's floor, that its look holds a receipt, is held
     /// after the quiet phase rather than after the storm. The storm of every invariant and the written schedules keep
     /// the floor after the storm, until that storm goes (the design's landing 9).
-    recovers: bool,
+    asks_again_in_the_quiet: bool,
 }
 
 /// The storm of every app of the suite and every invariant (`a_storm_holds_every_invariant`), and the storm the written
@@ -251,7 +251,7 @@ pub const EVERY_INVARIANT: Storm = Storm {
     focus: Focus::NONE,
     judges: invariant::every,
     steps: &STEPS,
-    recovers: false,
+    asks_again_in_the_quiet: false,
 };
 
 /// The commits and logs storm (decision 208, the design's storm 1: run/audit-13-nov/H-temperd-way-design.md in the
@@ -268,18 +268,14 @@ pub const COMMITS_AND_LOGS: Storm = Storm {
     focus: Focus {
         families: COMMITS_FAMILIES,
         corrupts_disks: true,
-        on_pending_work: &COMMITS_ON_PENDING_WORK,
     },
     judges: invariant::every,
     steps: &COMMITS_STEPS,
-    recovers: true,
+    asks_again_in_the_quiet: true,
 };
 /// How many steps the commits storm draws: 160, the shortest that met its reach targets, the make step drawing new
 /// records under its faults (run/logs/storm-reshape/ in the records, decision 213).
 const COMMITS_STEPS: [usize; 1] = [160];
-/// What the commits storm leans on of the kinds that land on pending work (decision 213): a crash in a commit's disk
-/// work, by this factor on top of its family's.
-const COMMITS_ON_PENDING_WORK: [(FaultKind, u32); 1] = [(FaultKind::CrashInCommit, 8)];
 /// How many tenants the commits storm's platform makes: one, so its callers' moves land on few actors.
 const COMMITS_TENANTS: [usize; 1] = [1];
 /// How many records of the counter its callers ask of, each as likely: few, so races land on one record.
@@ -470,8 +466,8 @@ pub struct Judge {
     commits_at: BTreeMap<(u64, String), u64>,
     /// How many of `heard`, `tried` and `taken` the last look had.
     looked: (usize, usize, usize),
-    /// Whether the audit's floor is held at the run's end, after the quiet phase, as a storm that recovers holds it
-    /// (`Storm::recovers`), and not after the storm.
+    /// Whether the audit's floor is held at the run's end, after the quiet phase, as a storm that asks again in its
+    /// quiet phase holds it (`Storm::asks_again_in_the_quiet`), and not after the storm.
     floor_at_the_end: bool,
 }
 
@@ -1065,11 +1061,11 @@ pub struct Run {
     /// first try went.
     flying: Vec<(u64, Request, To)>,
     /// Each keyed move at a node's front whose caller the front told nothing (a 503, or no answer), by its request and
-    /// where it was sent, in the order its caller's tries ended: what a storm that recovers asks again in its quiet
-    /// phase (`Storm::recovers`), its shell's asks of its record or not.
+    /// where it was sent, in the order its caller's tries ended: what such a storm asks again in its quiet phase
+    /// (`Storm::asks_again_in_the_quiet`), its shell's asks of its record or not.
     told_nothing: Vec<(To, Request)>,
-    /// How far a storm that recovers reached under its faults (`Reach`), from the faults' start to the storm's end: `None`
-    /// before and after, and for a storm that doesn't recover.
+    /// How far a storm that asks again in its quiet phase reached under its faults (`Reach`), from the faults' start to
+    /// the storm's end: `None` before and after, and for a storm whose quiet phase does not ask again.
     reach: Option<Reach>,
     /// Which of its tenant's people first asked each move under its key, as the front signs it in.
     asked_as: BTreeMap<String, usize>,
@@ -1242,7 +1238,7 @@ impl Run {
             restoring: BTreeSet::new(),
             commits_at: BTreeMap::new(),
             looked: (0, 0, 0),
-            floor_at_the_end: shape.recovers,
+            floor_at_the_end: shape.asks_again_in_the_quiet,
         };
         let mut sim =
             start(seed, options, &mut judge).map_err(|failure| Ending::failed(failure.trace, failure.message))?;
@@ -2198,13 +2194,13 @@ impl Run {
         self.sim.run_for(steps.saturating_sub(taken), &mut self.judge)
     }
 
-    /// Each keyed ask a caller made at a node's door whose last try ended with no answer, or with one that stopped before
-    /// its key was looked up: it may have run, or nothing was heard of it (DST findings 185); and each storm move's ask
-    /// whose caller the front told nothing (`told_nothing`). A node's shell's ask for a request at its front is its
-    /// caller's request's, which that caller sends again under its key (`install_the_first`). Of a storm that recovers
-    /// (`Storm::recovers`), also each keyed move at a node's front whose caller the front told nothing and that none of
-    /// these asks under its key on its actor already: one whose shell never reached its record left no ask of its own.
-    /// Each by where it was sent, its request and what it asks.
+    /// Each keyed ask a caller made at a node's door whose last try ended with no answer, or with one that stopped
+    /// before its key was looked up: it may have run, or nothing was heard of it (DST findings 185); and each storm
+    /// move's ask whose caller the front told nothing (`told_nothing`). A node's shell's ask for a request at its front
+    /// is its caller's request's, which that caller sends again under its key (`install_the_first`). Of a storm that
+    /// asks again in its quiet phase (`Storm::asks_again_in_the_quiet`), also each keyed move at a node's front whose
+    /// caller the front told nothing and that none of these asks under its key on its actor already: one whose shell
+    /// never reached its record left no ask of its own. Each by where it was sent, its request and what it asks.
     #[must_use]
     pub fn open(&self) -> Vec<(To, Request, Asks)> {
         let (by_a_shell, told_nothing) = (&self.judge.by_a_shell, &self.judge.told_nothing);
@@ -2214,7 +2210,7 @@ impl Run {
                 && !by_a_shell.contains(at)
         });
         let mut open: Vec<(To, Request, Asks)> = open.map(|(_, heard)| (heard.to, heard.request(), heard.is)).collect();
-        if self.shape.recovers {
+        if self.shape.asks_again_in_the_quiet {
             for (to, request) in &self.told_nothing {
                 let key = move_of(&request.body).map(|asked| asked.key);
                 let asked_already = open.iter().any(|(_, other, _)| {
@@ -2228,10 +2224,11 @@ impl Run {
         open
     }
 
-    /// Whether this run's storm recovers (`Storm::recovers`): the audit's floor is held after its quiet phase.
+    /// Whether this run's storm asks again in its quiet phase (`Storm::asks_again_in_the_quiet`): the audit's floor is
+    /// held after its quiet phase.
     #[must_use]
-    pub const fn recovers(&self) -> bool {
-        self.shape.recovers
+    pub const fn asks_again_in_the_quiet(&self) -> bool {
+        self.shape.asks_again_in_the_quiet
     }
 
     /// The first request of the install path not yet gone through, sent again under its key, once: whether it went
@@ -2330,7 +2327,7 @@ impl Run {
     pub fn storm(&mut self) -> Result<(), Failure> {
         self.set_up_before_the_faults()?;
         self.sim.begin_faults().map_err(|why| self.failed(why))?;
-        if self.shape.recovers {
+        if self.shape.asks_again_in_the_quiet {
             self.reach = Some(Reach::default());
         }
         self.across.begin();
@@ -2347,8 +2344,8 @@ impl Run {
         // What is still in flight goes on to its end, under the faults, before anything looks at the run as the storm
         // left it.
         self.drain()?;
-        // How far a storm that recovers reached under its faults: one line on stderr, which `temper-v2 dst` reads past as
-        // a note, and which the trace holds nothing of (the reach floors read it).
+        // How far a storm that asks again in its quiet phase reached under its faults: one line on stderr, which
+        // `temper-v2 dst` reads past as a note, and which the trace holds nothing of (the reach floors read it).
         if let Some(reach) = self.reach.take() {
             eprintln!("note: seed {} reach: {}", self.swarm.seed, reach.said());
         }
@@ -3240,10 +3237,11 @@ impl Run {
 
 /// The caller's move an ask carries, in whichever of the kernel's forms the shell asked it: as it came, under a
 /// condition, with the claims it was granted, or of its record's set. The quiet phase asks again by the caller's move.
-/// How far a storm that recovers reached under its faults (`Storm::recovers`), for the reach floors (decision 208): its
-/// keyed moves at the nodes' fronts, how many of them its shell asked of their record's actor, and how many were told
-/// committed; and its key-again steps by what they asked again (the same request, the same action with other input, or
-/// another action), each drawn and drawn on a key the client had heard commit.
+/// How far a storm that asks again in its quiet phase reached under its faults (`Storm::asks_again_in_the_quiet`), for
+/// the reach floors (decision 208): its keyed moves at the nodes' fronts, how many of them its shell asked of their
+/// record's actor, and how many were told committed; and its key-again steps by what they asked again (the same
+/// request, the same action with other input, or another action), each drawn and drawn on a key the client had heard
+/// commit.
 #[derive(Clone, Debug, Default)]
 struct Reach {
     writes: u64,
