@@ -1,0 +1,19 @@
+# A canary: the storm begins its faults after its steps, so its whole workload runs with them held. The guard must
+# fail it: the call after the storm's setup must be begin_faults.
+diff --git a/scenarios/suite/storm.rs b/scenarios/suite/storm.rs
+index 519ae06b6..2ae8dfb8d 100644
+--- a/scenarios/suite/storm.rs
++++ b/scenarios/suite/storm.rs
+@@ -1937,11 +1937,11 @@ impl Run {
+     /// (`Run::start`, `Run::start_holding`).
+     pub fn storm(&mut self) -> Result<(), Failure> {
+         self.set_up_before_the_faults()?;
+-        self.sim.begin_faults().map_err(|why| self.failed(why))?;
+         self.across.begin();
+         for _ in 0..self.swarm.steps {
+             self.a_step()?;
+         }
++        self.sim.begin_faults().map_err(|why| self.failed(why))?;
+         eprintln!("note: seed {} callers across: {}", self.swarm.seed, self.across.said());
+         // How many of its moves, its setup's among them, the storm drew by a record's heard status, by record type:
+         // one line on stderr, which `temper-v2 dst` reads past as a note, and which the trace holds nothing of.

@@ -9,6 +9,27 @@
 # covers = ["C-07", "C-09"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["scenarios", "crates/temper-scenarios", "promises/ids.txt", "checks/dst-guards", "version:python3"]
+# reads = ["scenarios", "crates/temper-scenarios", "promises/ids.txt", "checks/dst-guards", "guard-canaries/fault-free", "version:python3"]
 set -uo pipefail
-python3 -I checks/dst-guards/guards.py fault-free .
+python3 -I checks/dst-guards/guards.py fault-free . || exit $?
+# The guard's own canaries (decision 207's rules, after the 209 stream found its suite rules loosened unseen): each patch
+# in guard-canaries/fault-free/ goes into a worktree of HEAD, and the guard must fail it, exit 1, or this fails.
+missed=0
+for patch in guard-canaries/fault-free/*.patch; do
+  [ -e "$patch" ] || continue
+  tree=$(mktemp -d)
+  git worktree add -q --detach "$tree" HEAD || exit 2
+  if ! git -C "$tree" apply "$PWD/$patch"; then
+    echo "canary $(basename "$patch"): does not apply to HEAD" >&2
+    git worktree remove -f "$tree"; exit 2
+  fi
+  python3 -I checks/dst-guards/guards.py fault-free "$tree" > "$tree.out" 2>&1
+  rc=$?
+  if [ "$rc" = 1 ]; then
+    echo "canary $(basename "$patch"): caught: $(grep -m1 -E 'decision 207|only .* may' "$tree.out" | cut -c1-200)"
+  else
+    echo "canary $(basename "$patch"): MISSED, the guard exited $rc"; missed=1
+  fi
+  git worktree remove -f "$tree"; rm -f "$tree.out"
+done
+exit $missed
