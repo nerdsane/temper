@@ -18,7 +18,7 @@ use temper_kernel::log::{LOG_PREFIX, log_key};
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_kernel::start::Holding;
 use temper_sim::{
-    Event, GrantsHeard, HandlerPanic, NodeView, ReadFailed, Request, StoreFailure, StoreFailureKind, StoredFile, World,
+    Event, GrantsHeard, HandlerPanic, NodeView, ReadFailure, Request, StoreFailure, StoreFailureKind, StoredFile, World,
 };
 
 /// A SPEC promise, by its id.
@@ -30,10 +30,10 @@ pub type ServedLog = Vec<(Vec<u8>, CommitRecord)>;
 /// How a node's read of a log failed, as the storage has it, each with what it said.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LogUnread {
-    /// A lock a handler's panic poisoned (`ReadFailed::Poisoned`): a handler's panic is a bug, whoever sees it.
+    /// A lock a handler's panic poisoned (`ReadFailure::Poisoned`): a handler's panic is a bug, whoever sees it.
     Poisoned(String),
-    /// Any other failure, the storage's own (`ReadFailed::Storage`), and a read that met what the node's process never
-    /// wrote to its copy (`ReadFailed::Damaged`): kept, as any failed read is, until a read of that copy succeeds.
+    /// Any other failure, the storage's own (`ReadFailure::Storage`), and a read that met what the node's process never
+    /// wrote to its copy (`ReadFailure::Damaged`): kept, as any failed read is, until a read of that copy succeeds.
     Failed(String),
 }
 
@@ -715,7 +715,7 @@ impl<'a> Observed<'a> {
     pub fn served_rows(&self, node: u64, actor: &str) -> temper_sim::Rows {
         // As `NodeView::rows` says a failed read: what the storage's failure says, whichever way it failed.
         self.log_read(node, actor).map_err(|failed| match failed {
-            ReadFailed::Poisoned(failure) | ReadFailed::Storage(failure) | ReadFailed::Damaged(failure) => {
+            ReadFailure::Poisoned(failure) | ReadFailure::Storage(failure) | ReadFailure::Damaged(failure) => {
                 failure.to_string()
             }
         })
@@ -750,13 +750,13 @@ impl<'a> Observed<'a> {
     /// and the run's end (scenarios/suite/unread.rs).
     pub fn log_rows(&self, node: u64, actor: &str) -> Result<Option<Vec<temper_kernel::Row>>, LogUnread> {
         self.log_read(node, actor).map_err(|failed| match failed {
-            ReadFailed::Poisoned(failure) => LogUnread::Poisoned(format!(
+            ReadFailure::Poisoned(failure) => LogUnread::Poisoned(format!(
                 "{actor} on node {node}: its log does not read, its lock poisoned by a panic: {failure}"
             )),
-            ReadFailed::Storage(failure) => {
+            ReadFailure::Storage(failure) => {
                 LogUnread::Failed(format!("{actor} on node {node}: its log does not read: {failure}"))
             }
-            ReadFailed::Damaged(failure) => LogUnread::Failed(format!(
+            ReadFailure::Damaged(failure) => LogUnread::Failed(format!(
                 "{actor} on node {node}: its log read back what that node never wrote: {failure}"
             )),
         })
@@ -789,16 +789,16 @@ impl<'a> Observed<'a> {
         let unread = |failure: &StoreFailure| format!("{actor} on node {node}: its log does not read: {failure}");
         match self.log_read(node, actor) {
             Ok(rows) => Ok(rows),
-            Err(ReadFailed::Poisoned(failure)) => Err(unread(&failure)),
-            Err(ReadFailed::Storage(failure))
+            Err(ReadFailure::Poisoned(failure)) => Err(unread(&failure)),
+            Err(ReadFailure::Storage(failure))
                 if failure.kind == StoreFailureKind::DiskRefused && self.world.reads_failing(node) =>
             {
                 Ok(None)
             }
             // The node's copy read back what its process never wrote, on a disk a fault changed where it lay, by the
             // simulator's record of it (`World::disk_damaged`, as main read it): it shows nothing.
-            Err(ReadFailed::Damaged(_)) if self.world.disk_damaged(node) => Ok(None),
-            Err(ReadFailed::Storage(failure) | ReadFailed::Damaged(failure)) => Err(unread(&failure)),
+            Err(ReadFailure::Damaged(_)) if self.world.disk_damaged(node) => Ok(None),
+            Err(ReadFailure::Storage(failure) | ReadFailure::Damaged(failure)) => Err(unread(&failure)),
         }
     }
 
