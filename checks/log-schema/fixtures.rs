@@ -1,8 +1,8 @@
-//! `checks/49-one-log-schema` (S-LOG-04): the real step, the real machine and the real key table, on an app the
-//! real loader admits, with no mock. What this program stands in for is what a shell does: the rows behind a
+//! `checks/49-one-log-schema` (S-LOG-04): the one step, the kernel machine and its key table, on an app the
+//! one loader admits, with no mock. What this program stands in for is what a shell does: the rows behind a
 //! transaction, the store's objects, and for one test a KMS plugin.
 //!
-//! - After real moves, a request's, a refused fire's and a kernel move's, each of an actor's rows is a commit in
+//! - After actual moves, a request's, a refused fire's and a kernel move's, each of an actor's rows is a commit in
 //!   the one schema, at its own position, in its one form, or is what folding the log says it is. So a journal
 //!   written beside the commit, in any format and by any path these moves take, is found here.
 //! - A row of another schema version, or of none, is refused, every version up to this one and just past it among
@@ -18,7 +18,7 @@
 //!   id and then deletes its object, so a crash between them is finished by running the steps again.
 //! - Sealing keeps to RFC 8439's own vectors.
 //!
-//! The script builds this file against the real crates and runs it. Exit 1 is a broken rule.
+//! The script builds this file against v2's crates and runs it. Exit 1 is a broken rule.
 
 #[path = "../one-door/under_the_door.rs"]
 mod under_the_door;

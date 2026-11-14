@@ -1,5 +1,5 @@
 //! An app in the IR that uses every operation the one step asks of its value trait, and each way a move can stop, with
-//! one move for each. The moves go through the real step over values and the real step over solver terms.
+//! one move for each. The moves go through v2's step over values and v2's step over solver terms.
 
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -1,4 +1,4 @@
-//! What a search costs, as B-04 counts it: bytes per explored state, read from the real heap, and
+//! What a search costs, as B-04 counts it: bytes per explored state, read from the process's heap, and
 //! executed instructions per generated state, beside Stateright's on the same protocol.
 
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -554,7 +554,7 @@ pub fn compare_instructions(log: &mut Log) -> Result<(), String> {
     );
     let ((written_generated, written_states), written) = instructions_during(hand_written_registry)?;
     println!(
-        "shown, and it gates nothing: Stateright on the registry written by hand for it, with no step function: {} \
+        "shown, and it judges nothing: Stateright on the registry written by hand for it, with no step function: {} \
          instructions per generated state, {written_states} states",
         per_generated(written, written_generated as u64),
     );

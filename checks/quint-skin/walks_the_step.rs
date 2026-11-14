@@ -1,9 +1,9 @@
 //! `checks/49-quint-walks-the-step` (S-VERIFY-05): what the pinned Quint does with a sample app is what the one step does.
 //!
 //! `quint run --mbt` writes, for each step of a walk, the state after it, the action it took and what it picked. Each
-//! such move goes through the real loader's IR and the real step on the state before it, and what the step leaves must
+//! such move goes through the one loader's IR and the one step on the state before it, and what the step leaves must
 //! be what Quint's next state holds, record by record, with the follow-ons it asks for. The script builds this against
-//! the real crates. Each argument past the first two is a spec to walk in place of the samples, so that the private
+//! v2's crates. Each argument past the first two is a spec to walk in place of the samples, so that the private
 //! corpus can be walked where it lives.
 
 use std::collections::{BTreeMap, BTreeSet};

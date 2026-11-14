@@ -1,6 +1,6 @@
 //! `checks/49-kernel-generic` (C-05) and `checks/49-no-evolution-in-kernel` (S-EVOLVE-14): what the kernel
 //! crates hold, read from the MIR the compiler emits for each of them, after name resolution and macro
-//! expansion, and from every file of theirs as tokens, so a comment fakes nothing and a macro hides nothing.
+//! expansion, and from every file of theirs as tokens, so a comment counts for nothing and a macro hides nothing.
 //!
 //! `generic`:
 //! - No kernel code compares a literal or a constant's text with anything at run time, or makes a `Name` from
@@ -139,7 +139,7 @@ const NO_EVOLUTION: [Said; 18] = [
     said(&["old", "location"], "a v1 reader"),
 ];
 
-/// The admission gate's step that judges a proposed change against the records stored under the version it replaces
+/// The install checks' step that judges a proposed change against the records stored under the version it replaces
 /// (S-EVOLVE-02). S-EVOLVE-14 leaves admitting or refusing a change to the kernel, and forbids only logic that chooses
 /// what to change, which this step has none of. So its module may be called evolution: its own file by that name, and the
 /// word alone where its crate names the module, as `mod evolution` or a path `evolution ::`, and as nothing else there.
@@ -284,7 +284,7 @@ const CONVERSIONS: [&str; 18] = [
 
 /// The runtime's crates a kernel crate may depend on: what runs a handler, and the name of what it holds.
 const RUNTIME_CRATES: [&str; 2] = ["temperd-execution", "temperd-ownership"];
-/// The serving program, which starts a real node on a real bucket, and the two crates of the runtime that takes beside
+/// The serving program, which starts a node on an S3 bucket, and the two crates of the runtime that takes beside
 /// those (Sesh, decision 109: "all yes"). Every other kernel crate stays with those two.
 const RUNS_A_NODE: (&str, [&str; 2]) = ("temper-serve", ["temperd-runtime", "temperd-s3"]);
 /// What of the runtime's handler context reads, and is `Txn`'s to call with the key it was handed.
@@ -836,7 +836,7 @@ fn says_any<'a>(words: &[String], of: &[&'a Said]) -> Option<&'a Said> {
     })
 }
 
-/// What a file's path, names and literals say of these. Only the admission gate's own step may say evolution, and only
+/// What a file's path, names and literals say of these. Only the install checks' own step may say evolution, and only
 /// as `JUDGES_A_CHANGE` says.
 fn said_in(shown: &str, text: &str, list: &[Said]) -> Vec<String> {
     let (word, file, naming) = JUDGES_A_CHANGE;

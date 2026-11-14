@@ -1,23 +1,23 @@
 //! `checks/49-lean-meaning` (decision 51, C-12): sampled moves through Lean's meaning and the Rust step.
 //!
 //! From a seed this makes small apps in the part of the IR Lean models, and steps to run on them. It builds
-//! each app in two forms from one description, as the IR, which the real loader must admit, and as Lean
-//! source. It runs the steps through the real `temper_step::step` and prints what happens, and writes a Lean
+//! each app in two forms from one description, as the IR, which the one loader must admit, and as Lean
+//! source. It runs the steps through `temper_step::step` itself and prints what happens, and writes a Lean
 //! file that prints the same through `Meaning`. The script compares the two.
 //!
 //! The Rust step runs one move. Of the follow-ons, only a timer's fire reaches a Rust move so far, so `deliver`
 //! and `give_up` here stand in for the kernel: which move a row's end leads to is this file's reading of
 //! S-WORK-05, S-WORK-07 and S-WORK-09, written once more to match `Meaning`, and the comparison says nothing
-//! about whether the kernel will do that. What a row holds comes from the real step, and so does each move it
+//! about whether the kernel will do that. What a row holds comes from the one step, and so does each move it
 //! leads to.
 //!
 //! The commit's rows are the step's too, and two things about them are read from the kernel and written once more
 //! here, since `temper-kernel` is not linked: a record holds one arming per timer, so a timer armed again replaces
 //! its row (`follow_timers`, S-WORK-02), and a call's row holds the request the step evaluated.
 //!
-//! A message's outcome carries no values, and the real input check has no lenient mode (S-IR-06). So what a
+//! A message's outcome carries no values, and the production input check has no lenient mode (S-IR-06). So what a
 //! message's paths name is an action with no input keys, the `heard` moves. A path whose action needs keys is
-//! outside this sample: the loader admits one, the real check refuses its move as `Missing`, and Lean's model
+//! outside this sample: the loader admits one, the production check refuses its move as `Missing`, and Lean's model
 //! has no input schema to say so with. `Translation.lean` lists that.
 
 use std::collections::BTreeMap;
@@ -1070,7 +1070,7 @@ fn type_declaring<'a>(table: &'a TransitionTable, action: &Name) -> Option<&'a N
     table.app().actions.iter().find(|one| one.name == *action).map(|one| &one.record)
 }
 
-/// One move through the real step, on one actor's records.
+/// One move through the one step, on one actor's records.
 fn run_move(
     table: &TransitionTable,
     world: &mut World,

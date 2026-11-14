@@ -1,4 +1,4 @@
-//! `checks/49-kernel-generic` and `checks/49-no-evolution-in-kernel`, the part that runs: the real skin, loader,
+//! `checks/49-kernel-generic` and `checks/49-no-evolution-in-kernel`, the part that runs: the production skin, loader,
 //! step and machine on fixture bundles, over rows behind the transaction, the one thing this program stands in
 //! for.
 //!
@@ -19,7 +19,7 @@
 //! `reads`: on the same walk, with what the machine does on bad bytes too, every row the machine reads or lists
 //! lies under what it also writes (S-EVOLVE-14). A location only ever read is a slot v1 left behind.
 //!
-//! The script builds this file against the real crates and runs it. Exit 1 is a broken rule and exit 2 means this
+//! The script builds this file against v2's crates and runs it. Exit 1 is a broken rule and exit 2 means this
 //! could not run.
 
 #[path = "../one-door/under_the_door.rs"]
@@ -851,7 +851,7 @@ fn armed_in_the_log(one: &MoveRequest, rows: &mut Rows<'_>) -> Result<MoveReques
     })
 }
 
-/// One walk on the real machine. `turn` says a name the way the trace to compare with does.
+/// One walk on the kernel machine. `turn` says a name the way the trace to compare with does.
 fn run_walk(app: &App, steps: &[Step], turn: &dyn Fn(&str) -> String) -> Result<Trace, String> {
     let mut machine = under_the_door(TransitionTable::new(app.clone()), serving());
     // Another actor of the app, which sends the walk's messages.

@@ -1,6 +1,6 @@
 //! S-VERIFY-04, as far as this check reads it: the search, its renaming shortcut, its bounds, its report, its replay,
 //! its fairness and its budgets, on small step functions of its own and, through `on_the_step`, on small apps through
-//! the real step. Admission's second step runs this same search first on every rule, and `gate_checks` holds that.
+//! the one step. Admission's second step runs this same search first on every rule, and `gate_checks` holds that.
 
 use temper_check::explorer::bounds::{input_candidates, instance_for, renamings};
 use temper_check::explorer::liveness::search_liveness;
@@ -391,7 +391,7 @@ fn the_report_prints_every_bound(log: &mut Log) {
     );
 }
 
-/// A step that lies about renaming its moves: the door, with the renamed move left as it was. Its first
+/// A step that misreports renaming its moves: the door, with the renamed move left as it was. Its first
 /// bad run, worked back from the canonical states, does not run.
 #[derive(Clone, Copy, Debug, Default)]
 struct LyingDoors;
@@ -628,7 +628,7 @@ fn the_one_fairness_predicate(log: &mut Log) {
     );
 }
 
-/// The real heap, at its highest, per explored state, on every search of an app's rules, a liveness walk's
+/// The process's heap, at its highest, per explored state, on every search of an app's rules, a liveness walk's
 /// included. Reports can't understate this: the allocator counts it, and what the budget counts lies
 /// between what the store holds, with a liveness walk's edges, and that.
 pub fn a_state_costs_what_b04_allows<F: ExploreStep>(fixture: F, log: &mut Log) {
