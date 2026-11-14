@@ -126,7 +126,7 @@ pub fn cuts_text(config: &Config) -> String {
     if config.witness_ghost_in_identity {
         cuts.push("witness ghost kept in state identity".into());
     } else if config.real_epochs_in_identity {
-        cuts.push("real epoch counts kept in state identity".into());
+        cuts.push("actual epoch counts kept in state identity".into());
     }
     if config.check != CheckKind::Safety {
         cuts.push("from now > MAX_TIME, Snapshot and Compact are off".into());

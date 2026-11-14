@@ -2,7 +2,7 @@
 
 Recorded on 9 November 2026, at the commits named below. "Today" and "now" here mean then, and main has moved since: see `README.md` in this folder.
 
-One agent, as an author and an owner would, after wiring two rows of `docs/NOT-WIRED.md`: what a refused bundle says to do instead (S-VERIFY-03), and the chain head in what a platform log and a control actor answer (S-LOG-07). Everything below is real HTTP from `curl`, a separate process, to a real `target/debug/temper-serve`, with `target/debug/temper-admission` as its own process, on a real SeaweedFS bucket in docker (`chrislusf/seaweedfs@sha256:ccad23e1...`, as `checks/44-serve-runs` pins it) and real disk. Keys were made for the run, in files, and none was printed.
+One agent, as an author and an owner would, after wiring two rows of `docs/NOT-WIRED.md`: what a refused bundle says to do instead (S-VERIFY-03), and the chain head in what a platform log and a control actor answer (S-LOG-07). Everything below is HTTP over TCP from `curl`, a separate process, to a running `target/debug/temper-serve`, with `target/debug/temper-admission` as its own process, on a SeaweedFS bucket in docker (`chrislusf/seaweedfs@sha256:ccad23e1...`, as `checks/44-serve-runs` pins it) and the host's disk. Keys were made for the run, in files, and none was printed.
 
 | | |
 |---|---|
@@ -62,8 +62,8 @@ Under `afc1f0d7` the same requests gave the same shapes, other heads, since a co
 ## What this did not show
 
 - **That a head holds against the log.** An owner can keep these heads, but no route gives an owner a range of a log to walk them against: `CommitRange` and `chain::verify` have no route yet (the routes-and-webhooks row in `docs/NOT-WIRED.md`). Only the simulator walked them here: `each_log_names_its_head_on_a_receipt` holds every head anyone heard against each node's copy of the log, under the seed's faults.
-- **A move's head on a real node.** The first write of a note answered `200 {"actor":"...-Note-first","position":0,"chain_head":"","bundle":"a377468a...","mark":"recorded"}`, an empty head, at both commits. `docs/used-as-a-user/user-big-app/runs/` shows the same on other records. Not looked into: `docs/DST-FINDINGS.md`, finding 74.
-- Nothing here ran under a fault, and it is one node. `checks/44-serve-runs`, `checks/82-proof-budget`, which holds the rejected rule's fix in `checks/explorer/src/gate_checks.rs`, and the whole gate were not run.
+- **A move's head on a running node.** The first write of a note answered `200 {"actor":"...-Note-first","position":0,"chain_head":"","bundle":"a377468a...","mark":"recorded"}`, an empty head, at both commits. `docs/used-as-a-user/user-big-app/runs/` shows the same on other records. Not looked into: `docs/DST-FINDINGS.md`, finding 74.
+- Nothing here ran under a fault, and it is one node. `checks/44-serve-runs`, `checks/82-proof-budget`, which holds the rejected rule's fix in `checks/explorer/src/gate_checks.rs`, and the rest of the checks were not run.
 
 ## In the simulator, at `bc358546`
 

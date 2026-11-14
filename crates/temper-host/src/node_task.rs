@@ -3,7 +3,7 @@
 //! doing what the answer says.
 //!
 //! Nothing is kept here that matters: what comes next is in the actor's log, and the machine reads it in the
-//! transaction each ask runs in. The gated reply to a start is the go-ahead, so a step sends only what its own node
+//! transaction each ask runs in. The rechecked reply to a start is the go-ahead, so a step sends only what its own node
 //! journaled, once. Work that loses its way, since its actor moved or an ask found no holder, ends, and the actor's
 //! wake-up behind pending work starts another look on whichever node holds it by then (S-WORK-01).
 //!
@@ -16,7 +16,6 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 
 use temper_egress::effects::{DoorCall, DoorCalling, attempt_heard, status_heard};
-use temper_egress::vault::VaultFailed;
 use temper_ir::kinds::door::Door;
 use temper_ir::limits::{Count, EFFECT_JOURNAL_ASKS, Milliseconds};
 use temper_ir::values::{Name, Value};
@@ -45,16 +44,22 @@ pub type RunsDoor = Box<
     dyn FnMut(u32, DoorRequest, Count) -> Pin<Box<dyn Future<Output = Result<DoorReply, RunStopped>> + Send>> + Send,
 >;
 
-/// A key's value still being read from a node's vault.
-pub type Keying<'a> = Pin<Box<dyn Future<Output = Result<temper_egress::secret::Secret, VaultFailed>> + Send + 'a>>;
+/// A call still being handed the value of its key from a node's vault: the call keyed, the call as it was, or nothing yet.
+pub type Keying<'a> = Pin<Box<dyn Future<Output = Option<DoorCall>> + Send + 'a>>;
 
 /// What a node's outside work needs of the node it runs on. Each is at the I/O boundary.
 pub trait NodeSeam: Send + Sync {
-    /// Asks any actor, held here or not, through the transaction, and gets its reply past the gate (section 0's way
+    /// Asks any actor, held here or not, through the transaction, and gets its reply past the recheck (section 0's way
     /// for a node-local task to ask).
     fn ask<'a>(&'a self, actor: &'a str, body: Vec<u8>) -> Asking<'a>;
     /// Ends this long from now, on this node's clock.
     fn after(&self, wait: Milliseconds) -> Waiting<'_>;
+    /// This node's monotonic clock, in milliseconds, which a span counts on, since a wall clock can step back (DST-FINDINGS
+    /// 207, 209).
+    fn mono_ms(&self) -> u64;
+    /// This node's wall clock, in milliseconds, as the transactions it runs read `now`, which keeps moving while the
+    /// node is paused.
+    fn now_ms(&self) -> u64;
     /// Randomness for a backoff's jitter, which the core takes as input (C-02).
     fn random(&self) -> u64;
     /// This node keeps this actor loaded, or stops doing so, however long it is idle. It unloads an actor only when nothing
@@ -77,9 +82,10 @@ pub trait NodeSeam: Send + Sync {
     /// The app this actor is of, as the node's one door reads the name the runtime holds it under (`mint_running`, which
     /// only the door's callers make), or `None` for a name of no app's actor.
     fn app_of(&self, actor: &str) -> Option<ScopeHandle<AppScope>>;
-    /// The value sealed under exactly this vault key at this version, as this node's vault reads it off the store, with no
-    /// fallback to any other key (S-DOOR-03), under its handle. A node that keeps no vault holds no value.
-    fn read_key<'a>(&'a self, key: &'a VaultKey, version: u64) -> Keying<'a>;
+    /// This call with the value sealed under exactly this vault key at this version, as this node's vault reads it off the
+    /// store, with no fallback to any other key (S-DOOR-03) (`temper_egress::vault::Vault::key`). A node that keeps no
+    /// vault holds no value, so the call goes as it is.
+    fn read_key<'a>(&'a self, key: &'a VaultKey, version: u64, call: DoorCall) -> Keying<'a>;
     /// The bundle of this app this life of the node found in its store, if it found one: what its own reads kept
     /// (`crate::modules::FoundBundles`), which nothing else writes.
     fn found_bundle(&self, app: &ScopeHandle<AppScope>) -> Option<String>;
@@ -383,7 +389,7 @@ fn runs_door<S: NodeSeam + Clone + 'static>(seam: S, actor: String, key: String,
     })
 }
 
-/// One door call of a run: it asks its actor through the seam, and the gated reply is what the module is handed, a
+/// One door call of a run: it asks its actor through the seam, and the rechecked reply is what the module is handed, a
 /// journaled reply, the go-ahead for a start journaled now, or a stop. On a go-ahead it sends that call, once, through the
 /// node's one door, held to its destination's deadline, and journals how it ended, which is what the module gets. A
 /// start's ask is asked once: one whose answer is lost leaves a start this life can't tell from a later one's, so the run
@@ -444,11 +450,15 @@ async fn keyed(seam: &dyn NodeSeam, actor: &str, call: DoorCall) -> Option<DoorC
     let (Some(version), Some(key)) = (version, VaultKey::of_app(&KeyId::of_app(&app), handle)) else {
         return Some(call);
     };
-    match seam.read_key(&key, version).await {
-        Ok(secret) => Some(call.with_key(secret)),
-        Err(VaultFailed::Store(_)) => None,
-        Err(VaultFailed::NoSuchValue | VaultFailed::DoesNotOpen | VaultFailed::NotWhatWasJournaled) => Some(call),
-    }
+    seam.read_key(&key, version, call).await
+}
+
+/// How long since these readings of this node's monotonic and wall clocks, by whichever counts more: the monotonic one,
+/// which no step of the wall clock moves, or the wall clock, which keeps moving while the node is paused (DST-FINDINGS
+/// 228). A monotonic clock that reads earlier than its reading counts as no time left at all.
+fn since(seam: &dyn NodeSeam, (mono_ms, wall_ms): (u64, u64)) -> u64 {
+    let on_mono = seam.mono_ms().checked_sub(mono_ms).unwrap_or(u64::MAX);
+    on_mono.max(seam.now_ms().saturating_sub(wall_ms))
 }
 
 /// A start no task here is running, which ends unknown.
@@ -467,7 +477,10 @@ async fn close(
     ask_again(seam, actor, &asked).await
 }
 
-/// Journals a start, and on its go-ahead sends that attempt, once, and journals how it ended.
+/// Journals a start, and on its go-ahead sends that attempt, once, and journals how it ended. A resend goes only "inside
+/// the time the destination declares its target keeps keys (S-DOOR-12), after which the effect ends unknown"
+/// (S-WORK-07): one whose window has run out by the send, counted on this node's clocks from before it asked to begin,
+/// so from no later than its start, is not sent, and ends as nothing sent does.
 async fn attempt_once(
     seam: &dyn NodeSeam,
     actor: &str,
@@ -480,18 +493,22 @@ async fn attempt_once(
         epoch,
     };
     let body = asked.to_bytes().map_err(|_| AskFailed)?;
+    let asked_at = (seam.mono_ms(), seam.now_ms());
     let said = seam.ask(actor, body).await?;
     let GoAhead::Send {
         destination,
         request,
         refused_path,
         deadline,
+        window_left,
     } = GoAhead::from_bytes(&said).map_err(|_| AskFailed)?
     else {
         return Ok(Vec::new());
     };
     let heard = match DoorCall::of_attempt((&destination, &request), &key) {
         Some(call) => match keyed(seam, actor, call).await {
+            // A resend whose window has run out: nothing is sent, as if no connection could be made.
+            Some(_) if window_left.is_some_and(|left| since(seam, asked_at) > left.0) => AttemptHeard::Transient,
             Some(call) => attempt_heard(seam.send(call), refused_path.as_ref(), seam.after(deadline)).await,
             // Nothing was sent, and the same attempt can go again.
             None => AttemptHeard::Transient,

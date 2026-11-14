@@ -1,21 +1,22 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::env;
 use std::ffi::OsStr;
 use std::fs;
 use std::io::Write;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use crate::dst::{DstLine, seeds_in, twice_first_in};
-use crate::ledger::Tree;
+use crate::dst::{BINARY, DstLine, RAISED_TARGET, seeds_in, twice_first_in};
+use crate::ledger::{Tree, suite_scenarios};
 use crate::source::is_plain_name;
 use crate::{
     IN_BOX, IN_PLANT, Result, STOP_AT_RED, clean_env, git, git_paths, is_build_setting, now, passed_at, repo_root,
-    run_in_box, state_dir, structure, toml, tree_hash,
+    run_in_box, state_dir, structure, toml, tree_hash, tree_is_commit,
 };
 
 const NOT_A_PLANT: [&str; 6] = ["checks/", "tools/", "plants/", "promises/", ".claude/", "AGENTS.md"];
@@ -24,9 +25,214 @@ const HEADER_KEYS: [&str; 5] = ["check:", "why:", "invariant:", "by:", "line:"];
 /// The verdict of a plant that names no line and no invariant when its check exits 1: red, but nothing shows the plant's
 /// bug is what failed it, so it is never caught and no row counts it.
 pub const UNCONFIRMED: &str = "red-reason-unconfirmed";
+/// How many seeds a plant against one of the suite's storm scenarios runs on: the first this many of `checks/dst-seeds`'
+/// seeds that its scenario passes on the clean tree at this commit. The lead's queue (run/board.md, 7:29 pm, 13
+/// November) asked that a storm plant be judged on the seeds where the clean tree passes at that commit, since the storm
+/// fails without any plant on many seeds (scenarios/suite/RED.md) and the plant tool needed it green on all 200 first,
+/// which it never was. The count is this change's own: 4, one seed per core of a 4-core slot, so the plant's runs on
+/// them take about one storm seed's time (at 4de3ee4bd on such a slot, seeds 0 to 11 took 20 to 179 s each, at the
+/// opt-level a plant's run builds, and 2 of the 12 passed). It is pinned in this file beside `checks/dst-seeds`, as
+/// that count is, since checks/dst-guards/numbers.txt pins only what its guard reads: the simulator's and the
+/// scenarios' sources, not tools/. A change to it is a change under checks/.
+const CLEAN_SEEDS: &str = "checks/plant-clean-seeds";
+/// How long one storm seed of a plant's runs may take, in minutes, clean or planted, before it is stopped and counted
+/// as no pass and no catch: a seed with no ending would hold the clean seeds below it, or a plant's verdict, forever
+/// (scenarios/suite/RED.md has one with no ending in two hours). 30 is this change's own number, ten times the longest
+/// seed of the 12 above, pinned beside `checks/dst-seeds` as `CLEAN_SEEDS` is.
+const SEED_MINUTES: &str = "checks/plant-seed-minutes";
+/// What a storm seed stopped at `SEED_MINUTES` exits with, as `timeout` would: not 0, so no pass, and not 1, so no
+/// catch.
+const NO_ENDING: i32 = 124;
+/// The verdict of a storm plant whose scenario passed on none of the seeds tried on the clean tree: nothing could judge
+/// the plant, so it is never caught and no row counts it.
+pub const NO_CLEAN_SEED: &str = "no-clean-seed";
+/// The verdict of a plant whose check script ended with no answer, an exit other than 0 and 1, both on the clean tree
+/// and with the plant in: nothing judged it, so it is never caught and no row counts it.
+pub const NO_ANSWER: &str = "no-answer";
 
 pub fn slots() -> usize {
     thread::available_parallelism().map_or(1, |n| (n.get() / 4).max(1))
+}
+
+/// How many storm seeds one bench runs at once: its share of the cores, as `dst` gives a plant's run.
+fn seeds_at_once() -> usize {
+    thread::available_parallelism().map_or(4, |n| n.get() / slots()).max(1)
+}
+
+/// A check's answer on the clean tree, which a plant is judged against.
+enum Base {
+    /// Its whole run: its exit code and what it said.
+    Whole(i32, String),
+    /// A check script that ended with no answer on the clean tree, an exit other than 0 and 1, run there once more for a
+    /// plant that names a line: each run's exit and what it said.
+    NoAnswer { first: (i32, String), again: (i32, String) },
+    /// One of the suite's storm scenarios: the seeds it passes on.
+    Seeds(Clean),
+}
+
+/// A storm scenario's seeds on the clean tree at this commit: the first `CLEAN_SEEDS` of `checks/dst-seeds`' seeds it
+/// passes on, in order, and the ones it failed on below them.
+struct Clean {
+    passed: Vec<u64>,
+    failed: Vec<u64>,
+    /// Those of them a plant run before this one answered, at this commit with this scenarios binary (`Answers`), so
+    /// they did not run again.
+    known: usize,
+    /// The seeds that ran here, below the passes and past them.
+    ran: Vec<u64>,
+    /// How many seeds `checks/dst-seeds` names.
+    of: u64,
+    /// What the scenario said on each seed it failed on below the ones it passed. Only a failed seed's line can hold a
+    /// storm plant's line, and these seeds and what each said are the same whatever ran before and however fast each
+    /// ran, so the same plant at the same commit reads the same.
+    said: String,
+    /// The answers' keeping, by this scenarios binary, for the seed that catches a plant to run on the clean tree again.
+    answers: Answers,
+    secs: u64,
+}
+
+impl Clean {
+    fn shown(&self, check: &str, head: &str) -> String {
+        let tried = self.passed.len() + self.failed.len();
+        let passed = match self.passed.len() {
+            0 => "on none".to_string(),
+            n => format!("on seeds {}, {n}", listed(&self.passed)),
+        };
+        let failed = if self.failed.is_empty() {
+            String::new()
+        } else {
+            format!("; it failed on {}", listed(&self.failed))
+        };
+        let known = match self.known {
+            0 => String::new(),
+            n => format!("; {n} of them answered by an earlier plant run at this commit and scenarios binary"),
+        };
+        let ran = match self.ran.len() {
+            0 => "; it ran no seed here".to_string(),
+            _ => format!("; it ran seeds {} here", listed(&self.ran)),
+        };
+        let ran = if self.answers.on {
+            ran
+        } else {
+            format!("{ran}, and keeps no answer, since the tree it runs from is not its commit")
+        };
+        format!(
+            "plant: {check} passes on the clean tree at {} {passed} of the {tried} seeds tried, of the {} in \
+             checks/dst-seeds{failed}{known}{ran}; {} s",
+            &head[..head.len().min(12)],
+            self.of,
+            self.secs
+        )
+    }
+}
+
+/// One seed's run, as `dst <scenario> --seed <n>` ended it: its exit code and everything it printed.
+struct Seed {
+    seed: u64,
+    code: i32,
+    text: String,
+}
+
+/// The clean tree's answers on a storm scenario's seeds, as the plant tool's runs left them, kept in the state directory
+/// under the commit, the scenarios binary's hash and the scenario: one file a seed, its exit code on the first line and
+/// what it said below, a seed stopped at `SEED_MINUTES` too, and `<seed>.again` for the run once more after a catch. An
+/// answer counts only at the commit and with the binary byte for byte that gave it, so nothing stale is taken, and only
+/// while the tree the plant tool runs from is its commit (`on`), so the tool that keeps and reads them is that
+/// commit's, as `dst` keeps its records. Only a seed's own answers are kept: a pass (0), a failed assertion (1) and a
+/// stop at the bound (`NO_ENDING`), never a crash or `dst`'s own failure (2) nor a run ended by a signal (-1).
+struct Answers {
+    dir: PathBuf,
+    binary: String,
+    on: bool,
+}
+
+/// Each kept answer's part file is named by the process and this count, so no two writers share one.
+static PARTS: AtomicUsize = AtomicUsize::new(0);
+
+fn is_an_answer(code: i32) -> bool {
+    code == 0 || code == 1 || code == NO_ENDING
+}
+
+impl Answers {
+    fn read(&self, name: &str) -> Option<(i32, String)> {
+        if !self.on {
+            return None;
+        }
+        let text = fs::read_to_string(self.dir.join(name)).ok()?;
+        let (code, said) = text.split_once('\n')?;
+        let code = code.trim().parse().ok().filter(|code| is_an_answer(*code))?;
+        Some((code, said.to_string()))
+    }
+
+    /// Every seed answered, by its number.
+    fn seeds(&self) -> BTreeMap<u64, Seed> {
+        let mut found = BTreeMap::new();
+        for entry in fs::read_dir(&self.dir).into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            let Ok(seed) = name.parse::<u64>() else { continue };
+            if let Some((code, text)) = self.read(&name) {
+                found.insert(seed, Seed { seed, code, text });
+            }
+        }
+        found
+    }
+
+    /// Keeps a run's answer, written whole to disk before it takes its name, so a crash never leaves part of one.
+    fn keep(&self, name: &str, run: &Seed) -> Result<()> {
+        if !self.on || !is_an_answer(run.code) {
+            return Ok(());
+        }
+        fs::create_dir_all(&self.dir).map_err(|e| format!("{}: {e}", self.dir.display()))?;
+        let count = PARTS.fetch_add(1, Ordering::Relaxed);
+        let part = self.dir.join(format!("{name}.part-{}-{count}", std::process::id()));
+        let wrote = fs::File::create(&part).and_then(|mut file| {
+            file.write_all(format!("{}\n{}", run.code, run.text).as_bytes())?;
+            file.sync_all()
+        });
+        wrote.map_err(|e| format!("{}: {e}", part.display()))?;
+        fs::rename(&part, self.dir.join(name)).map_err(|e| e.to_string())
+    }
+}
+
+fn listed(seeds: &[u64]) -> String {
+    let words: Vec<String> = seeds.iter().map(u64::to_string).collect();
+    match words.split_last() {
+        None => String::new(),
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// The first `want` seeds below `of` that passed, in order, and the ones that failed below them: each seed as an
+/// earlier run at this commit answered it (`known`) or as it ran here. It stops at the first seed with no answer yet, so
+/// a seed that ends sooner never stands in for a lower one still running, and the seeds are the same however fast each
+/// ran.
+fn first_passes(of: u64, want: usize, known: &BTreeMap<u64, bool>, ran: &[Seed]) -> (Vec<u64>, Vec<u64>) {
+    let (mut passed, mut failed) = (Vec::new(), Vec::new());
+    for seed in 0..of {
+        if passed.len() >= want {
+            break;
+        }
+        let here = ran.iter().find(|run| run.seed == seed).map(|run| run.code == 0);
+        match known.get(&seed).copied().or(here) {
+            Some(true) => passed.push(seed),
+            Some(false) => failed.push(seed),
+            None => break,
+        }
+    }
+    (passed, failed)
+}
+
+/// Whether a seed, and every one above it, need not run: `want` seeds below it have passed already, here or in an
+/// earlier plant run (`known`). Seeds start in order, so each seed below it has started, and once those still going
+/// end, `first_passes` has its seeds below this one whatever they say. A pass answered above a seed with no answer yet
+/// stops nothing.
+fn start_no_more(seed: u64, want: usize, known: &BTreeMap<u64, bool>, ran: &[Seed]) -> bool {
+    let known_passes = known.iter().filter(|(at, passed)| **at < seed && **passed);
+    let passes_here = ran
+        .iter()
+        .filter(|run| run.seed < seed && run.code == 0 && !known.contains_key(&run.seed));
+    known_passes.count().saturating_add(passes_here.count()) >= want
 }
 
 pub struct Plant {
@@ -97,10 +303,14 @@ struct Bench {
     target: PathBuf,
     seeds: String,
     twice_first: Option<u64>,
+    state: PathBuf,
+    head: String,
+    /// Whether the tree the plant tool runs from is its commit, so that it keeps and reads clean answers (`Answers`).
+    answers_on: bool,
 }
 
 impl Bench {
-    fn new(root: &Path, slot: usize, head: &str) -> Result<Bench> {
+    fn new(root: &Path, slot: usize, head: &str, answers_on: bool) -> Result<Bench> {
         let (_, build_output) = structure::members(root)?;
         let git_dir = git(root, &["rev-parse", "--absolute-git-dir"])?;
         let worktree = Path::new(&git_dir).join(format!("plant-worktree-{slot}"));
@@ -119,6 +329,9 @@ impl Bench {
             target: build_output.join("plants").join(slot.to_string()),
             seeds: seeds.trim().to_string(),
             twice_first: twice_first_in(&script).or_else(|| seeds_in(&script)),
+            state: state_dir(root)?,
+            head: head.to_string(),
+            answers_on,
         })
     }
 
@@ -177,6 +390,264 @@ impl Bench {
         }
         self.reset()?;
         self.run_check(check, false)
+    }
+
+    /// A count kept in a file under `checks/` at this commit, as `checks/dst-seeds` keeps the seeds'.
+    fn count(&self, file: &str) -> Result<u64> {
+        let text = fs::read_to_string(self.worktree.join(file)).map_err(|e| format!("{file}: {e}"))?;
+        text.trim()
+            .parse()
+            .map_err(|_| format!("{file}: {:?} is not a count", text.trim()))
+    }
+
+    /// Where a plant's run has `dst` build the scenarios binary.
+    fn raised(&self) -> PathBuf {
+        self.target.join(RAISED_TARGET)
+    }
+
+    /// Builds what a seed's run builds, the plant tool and the scenarios binary, each as `run_seed`'s `cargo run` and
+    /// `dst` build them, so that no seed's time bound counts a build.
+    fn build_for_seeds(&self) -> Result<()> {
+        let built = self
+            .command("cargo")
+            .args(["build", "-q", "--locked", "-p", "temper-v2"])
+            .env("CARGO_PROFILE_DEV_OPT_LEVEL", "0")
+            .output()
+            .map_err(|e| format!("cargo build: {e}"))?;
+        if !built.status.success() {
+            return Err(failure("the plant tool did not build", &built.stderr));
+        }
+        crate::dst::build(&self.worktree, &self.raised(), true)
+    }
+
+    /// The hash of the scenarios binary as it is built now.
+    fn binary_hash(&self) -> Result<String> {
+        let built = self.raised().join("debug").join(BINARY);
+        git(
+            &self.worktree,
+            &["hash-object", "--no-filters", &built.to_string_lossy()],
+        )
+    }
+
+    fn answers(&self, check: &str, binary: &str) -> Answers {
+        Answers {
+            dir: self.state.join("plant-seeds").join(&self.head).join(binary).join(check),
+            binary: binary.to_string(),
+            on: self.answers_on,
+        }
+    }
+
+    /// A storm scenario on the clean tree: its seeds in order until `CLEAN_SEEDS` have passed. The scenarios binary is
+    /// built first, as `dst` builds it for a plant's run, so that no seed's time bound counts the build, and a seed a
+    /// plant run before this one answered at this commit with that binary byte for byte (`Answers`) is taken as it
+    /// left it, with what it said; every seed that ends here is kept so too.
+    fn clean_seeds(&self, check: &str) -> Result<Clean> {
+        let started = Instant::now();
+        let of = self.count("checks/dst-seeds")?;
+        let want = usize::try_from(self.count(CLEAN_SEEDS)?).unwrap_or(usize::MAX);
+        self.reset()?;
+        self.build_for_seeds()?;
+        let answers = self.answers(check, &self.binary_hash()?);
+        let earlier = answers.seeds();
+        let known: BTreeMap<u64, bool> = earlier.iter().map(|(seed, run)| (*seed, run.code == 0)).collect();
+        let to_run: Vec<u64> = (0..of).filter(|seed| !known.contains_key(seed)).collect();
+        let skip = |seed: u64, ran: &[Seed]| start_no_more(seed, want, &known, ran);
+        let enough = |ran: &[Seed]| first_passes(of, want, &known, ran).0.len() >= want;
+        let ran = self.run_seeds(check, &to_run, skip, enough, Some(&answers))?;
+        let (passed, failed) = first_passes(of, want, &known, &ran);
+        let text_of = |seed: &u64| {
+            let here = ran.iter().find(|run| run.seed == *seed);
+            here.or_else(|| earlier.get(seed)).map(|run| run.text.as_str())
+        };
+        let said: Vec<&str> = failed.iter().filter_map(text_of).collect();
+        Ok(Clean {
+            known: passed
+                .iter()
+                .chain(&failed)
+                .filter(|seed| known.contains_key(*seed))
+                .count(),
+            ran: ran.iter().map(|run| run.seed).collect(),
+            said: said.join("\n"),
+            passed,
+            failed,
+            of,
+            answers,
+            secs: started.elapsed().as_secs(),
+        })
+    }
+
+    /// Runs `dst <check> --seed <n>` for each of `seeds`, in order, as many at once as `seeds_at_once`, until `enough`
+    /// holds of the runs that have ended: then it starts no more and stops the ones still going, which it leaves out. It
+    /// starts no seed for which `skip` holds, nor any after it. With `keep`, each run that ends is kept there as it
+    /// ends, once the scenarios binary is still the one those answers are kept under.
+    fn run_seeds(
+        &self,
+        check: &str,
+        seeds: &[u64],
+        skip: impl Fn(u64, &[Seed]) -> bool + Sync,
+        enough: impl Fn(&[Seed]) -> bool + Sync,
+        keep: Option<&Answers>,
+    ) -> Result<Vec<Seed>> {
+        let bound = Duration::from_secs(self.count(SEED_MINUTES)?.saturating_mul(60));
+        let next = AtomicUsize::new(0);
+        let stop = AtomicBool::new(enough(&[]));
+        let ended: Mutex<Vec<Seed>> = Mutex::new(Vec::new());
+        let errors: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        thread::scope(|scope| {
+            for _ in 0..seeds_at_once().min(seeds.len()) {
+                let (next, stop, ended, errors, enough, skip) = (&next, &stop, &ended, &errors, &enough, &skip);
+                scope.spawn(move || {
+                    let failed = |error: String| {
+                        if let Ok(mut errors) = errors.lock() {
+                            errors.push(error);
+                        }
+                        stop.store(true, Ordering::Relaxed);
+                    };
+                    while !stop.load(Ordering::Relaxed) {
+                        let Some(&seed) = seeds.get(next.fetch_add(1, Ordering::Relaxed)) else {
+                            return;
+                        };
+                        if ended.lock().is_ok_and(|ended| skip(seed, &ended)) {
+                            return;
+                        }
+                        let run = match self.run_seed(check, seed, stop, bound) {
+                            Ok(Some(run)) => run,
+                            Ok(None) => return,
+                            Err(error) => return failed(error),
+                        };
+                        if let Some(answers) = keep
+                            && let Err(error) = self.keep(answers, &seed.to_string(), &run)
+                        {
+                            return failed(error);
+                        }
+                        if let Ok(mut ended) = ended.lock() {
+                            ended.push(run);
+                            if enough(&ended) {
+                                stop.store(true, Ordering::Relaxed);
+                            }
+                        }
+                    }
+                });
+            }
+        });
+        if let Some(error) = errors.into_inner().unwrap_or_default().into_iter().next() {
+            return Err(error);
+        }
+        let mut ended = ended.into_inner().unwrap_or_default();
+        ended.sort_by_key(|run| run.seed);
+        Ok(ended)
+    }
+
+    /// Keeps a clean run's answer, under the scenarios binary it is kept for, only while the binary built is still that
+    /// one byte for byte.
+    fn keep(&self, answers: &Answers, name: &str, run: &Seed) -> Result<()> {
+        let now = self.binary_hash()?;
+        if now != answers.binary {
+            return Err(format!(
+                "the scenarios binary changed while the clean seeds ran, from {} to {now}, so their answers are not kept",
+                answers.binary
+            ));
+        }
+        answers.keep(name, run)
+    }
+
+    /// One seed of a storm scenario, as the plant's own run builds it, in its own process group so that `stop` ends
+    /// all of it: `None` when it was stopped. One still going after `bound` is stopped too, and ends `NO_ENDING`.
+    fn run_seed(&self, check: &str, seed: u64, stop: &AtomicBool, bound: Duration) -> Result<Option<Seed>> {
+        fs::create_dir_all(&self.target).map_err(|e| e.to_string())?;
+        let out = self.target.join(format!("seed-{seed}.out"));
+        let file = fs::File::create(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+        let err = file.try_clone().map_err(|e| e.to_string())?;
+        let mut command = self.command("cargo");
+        command
+            .args([
+                "run",
+                "-q",
+                "--locked",
+                "-p",
+                "temper-v2",
+                "--",
+                "dst",
+                check,
+                "--seed",
+                &seed.to_string(),
+            ])
+            .env("CARGO_PROFILE_DEV_OPT_LEVEL", "0")
+            .stdout(file)
+            .stderr(err)
+            .process_group(0);
+        let started = Instant::now();
+        let mut child = command.spawn().map_err(|e| format!("{check} seed {seed}: {e}"))?;
+        let end = |child: &mut std::process::Child| {
+            let group = format!("-{}", child.id());
+            Command::new("kill").args(["-KILL", "--", &group]).status().ok();
+            child.wait().ok();
+            fs::remove_file(&out).ok();
+        };
+        let status = loop {
+            if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+                break status;
+            }
+            if stop.load(Ordering::Relaxed) {
+                end(&mut child);
+                return Ok(None);
+            }
+            if started.elapsed() > bound {
+                end(&mut child);
+                let minutes = bound.as_secs() / 60;
+                return Ok(Some(Seed {
+                    seed,
+                    code: NO_ENDING,
+                    text: format!(
+                        "{check} seed {seed} had no ending within {minutes} minutes ({SEED_MINUTES}), so it was stopped"
+                    ),
+                }));
+            }
+            thread::sleep(Duration::from_secs(1));
+        };
+        let text = fs::read_to_string(&out).unwrap_or_default();
+        fs::remove_file(&out).ok();
+        Ok(Some(Seed {
+            seed,
+            code: status.code().unwrap_or(-1),
+            text,
+        }))
+    }
+
+    /// A storm plant's runs: its scenario with the patch in, on each of the clean tree's seeds in order, until the
+    /// lowest seed that catches it has caught it with every seed below it ended, so that the seed is the same however
+    /// fast each ran. That seed then runs once more, and counts only when it ends the same way at the same trace, as
+    /// `--twice` holds a seed; and once more on the clean tree, in `try_plant`. The seed is returned with the verdict.
+    fn on_seeds(&self, plant: &Plant, seeds: &[u64]) -> Result<(&'static str, String, Option<u64>)> {
+        let (check, invariant, line) = (plant.check.as_str(), plant.invariant.as_deref(), plant.line.as_deref());
+        let catches = |run: &Seed| judged(check, true, invariant, line, run.code, &run.text).0 == "caught";
+        let first_catch = |ended: &[Seed]| -> Option<u64> {
+            for seed in seeds {
+                match ended.iter().find(|run| run.seed == *seed) {
+                    None => return None,
+                    Some(run) if catches(run) => return Some(*seed),
+                    Some(_) => {}
+                }
+            }
+            None
+        };
+        if let Err(error) = self.build_for_seeds() {
+            return Ok(("error", format!("with the plant in, {error}"), None));
+        }
+        let runs = self.run_seeds(check, seeds, |_, _| false, |ended| first_catch(ended).is_some(), None)?;
+        let (verdict, why) = judged_on_seeds(check, invariant, line, seeds, &runs);
+        let Some(seed) = first_catch(&runs) else {
+            return Ok((verdict, why, None));
+        };
+        let said = |run: &Seed| (run.code, seed_line(&run.text, check, run.seed));
+        let first = runs.iter().find(|run| run.seed == seed).map(said);
+        let again = self.run_seeds(check, &[seed], |_, _| false, |_| false, None)?;
+        let second = again.first().map(said);
+        if first == second {
+            return Ok((verdict, why, Some(seed)));
+        }
+        let why = format!("seed {seed} caught it, and ran again another way: {first:?} then {second:?}; {why}");
+        Ok(("error", why, None))
     }
 
     fn changed(&self) -> Result<Vec<String>> {
@@ -255,14 +726,14 @@ impl Bench {
         Ok(None)
     }
 
-    fn try_plant(&self, plant: &Plant, bases: &HashMap<String, (i32, String)>) -> Result<(&'static str, String)> {
+    fn try_plant(&self, plant: &Plant, bases: &HashMap<String, Base>) -> Result<(&'static str, String)> {
         if !is_plain_name(&plant.check) {
             return Ok((
                 "error",
                 format!("its header names no check it can run: {:?}", plant.check),
             ));
         }
-        let Some((base_code, base_said)) = bases.get(&plant.check) else {
+        let Some(base) = bases.get(&plant.check) else {
             return Ok(("error", format!("{} has no answer without the plant", plant.check)));
         };
         let Ok(patch) = git(&self.worktree, &["show", &format!("HEAD:{}", plant.file)]) else {
@@ -270,8 +741,25 @@ impl Bench {
         };
         self.reset()?;
         let scenario = !self.is_script(&plant.check);
-        if let Some(why) = before_the_plant(plant, scenario, *base_code, base_said, &patch) {
+        let unfit = match base {
+            Base::Whole(base_code, base_said) => before_the_plant(plant, scenario, *base_code, base_said, &patch),
+            Base::NoAnswer { first, again } => unfit_after_no_answer(plant, first, again, &patch),
+            Base::Seeds(clean) => unfit_line(plant, &clean.said, &patch),
+        };
+        if let Some(why) = unfit {
             return Ok(("error", why));
+        }
+        if let Base::Seeds(clean) = base
+            && clean.passed.is_empty()
+        {
+            return Ok((
+                NO_CLEAN_SEED,
+                format!(
+                    "{} passes on none of the {} seeds tried on the clean tree, so no seed can judge the plant",
+                    plant.check,
+                    clean.failed.len()
+                ),
+            ));
         }
         let applied = git(&self.worktree, &["apply", "--whitespace=nowarn", &plant.file]);
         if let Err(error) = applied {
@@ -295,16 +783,136 @@ impl Bench {
         if let Some(why) = self.compiles(&changed)? {
             return Ok(("error", why));
         }
-        let (code, text) = self.run_check(&plant.check, true)?;
+        let (invariant, line) = (plant.invariant.as_deref(), plant.line.as_deref());
+        let (verdict, caught_on) = match base {
+            Base::Whole(base_code, base_said) => {
+                let (code, text) = self.run_check(&plant.check, true)?;
+                let verdict = match kept_the_base(&plant.check, *base_code, base_said, &text) {
+                    Some(why) => ("error", why),
+                    None => judged(&plant.check, scenario, invariant, line, code, &text),
+                };
+                (verdict, None)
+            }
+            Base::NoAnswer { again, .. } => {
+                // Run as the clean runs were, not stopping a scenario inside it at its first red seed, so that what
+                // it says before the clean run's stop can be held to theirs.
+                let (code, text) = self.run_check(&plant.check, false)?;
+                let verdict = match kept_before_the_stop(&plant.check, &again.1, &text) {
+                    Some(why) => ("error", format!("{} | {why}", no_answer_said(again))),
+                    None => {
+                        let verdict = judged(&plant.check, scenario, invariant, line, code, &text);
+                        beside_no_answer(again, code, &text, verdict)
+                    }
+                };
+                (verdict, None)
+            }
+            Base::Seeds(clean) => {
+                let (verdict, why, seed) = self.on_seeds(plant, &clean.passed)?;
+                ((verdict, why), seed)
+            }
+        };
         if tree_hash(&self.worktree)? != tree {
             return Ok(("error", "the tree changed while the plant built or ran".to_string()));
         }
-        if let Some(why) = kept_the_base(&plant.check, *base_code, base_said, &text) {
-            return Ok(("error", why));
+        let Some(seed) = caught_on else {
+            return Ok(verdict);
+        };
+        // The seed that caught it, on the clean tree once more, so that its pass there rests on two runs: this run, or one
+        // a plant run before this one made at this commit with this scenarios binary.
+        let Base::Seeds(clean) = base else {
+            return Ok(verdict);
+        };
+        let again = format!("{seed}.again");
+        let (clean, how) = match clean.answers.read(&again) {
+            Some((code, text)) => (
+                vec![Seed { seed, code, text }],
+                "as a plant run before this one ran it at this commit and scenarios binary",
+            ),
+            None => {
+                self.reset()?;
+                self.build_for_seeds()?;
+                let ran = self.run_seeds(&plant.check, &[seed], |_, _| false, |_| false, None)?;
+                if let Some(run) = ran.first()
+                    && self.binary_hash()? == clean.answers.binary
+                {
+                    clean.answers.keep(&again, run)?;
+                }
+                (ran, "run here")
+            }
+        };
+        match clean.first() {
+            Some(run) if run.code == 0 => Ok((
+                verdict.0,
+                format!("{} | seed {seed} passed on the clean tree once more, {how}", verdict.1),
+            )),
+            run => {
+                let said = run.map(|run| seed_line(&run.text, &plant.check, seed));
+                Ok((
+                    "error",
+                    format!(
+                        "seed {seed} caught it, and on the clean tree once more it did not pass: {said:?}; {}",
+                        verdict.1
+                    ),
+                ))
+            }
         }
-        let (invariant, line) = (plant.invariant.as_deref(), plant.line.as_deref());
-        Ok(judged(&plant.check, scenario, invariant, line, code, &text))
     }
+}
+
+/// A storm plant's verdict from its runs on the clean tree's seeds (`seeds`; `runs`, the ones that ended): caught when
+/// its invariant broke, or its line was said, on one of them, as `judged` reads one seed's run; missed when no seed broke
+/// it. A seed where something else failed first is cut short by that, which is no catch. A crash is an error, as it is
+/// for a whole run.
+fn judged_on_seeds(
+    check: &str,
+    invariant: Option<&str>,
+    line: Option<&str>,
+    seeds: &[u64],
+    runs: &[Seed],
+) -> (&'static str, String) {
+    let mut verdicts = Vec::new();
+    let mut said = Vec::new();
+    for &seed in seeds {
+        let Some(run) = runs.iter().find(|run| run.seed == seed) else {
+            said.push(format!("seed {seed}: stopped, as another seed caught it"));
+            continue;
+        };
+        let (verdict, _) = judged(check, true, invariant, line, run.code, &run.text);
+        let shown = seed_line(&run.text, check, seed);
+        said.push(match (verdict, run.code) {
+            ("missed", 0) => format!("seed {seed}: passed with the plant in"),
+            ("missed", _) => format!("seed {seed}: cut short by {}: {shown}", what_broke(&shown, check)),
+            (verdict, _) => format!("seed {seed}: {verdict}: {shown}"),
+        });
+        verdicts.push(verdict);
+    }
+    let order = ["caught", UNCONFIRMED, "error"];
+    let verdict = order.into_iter().find(|v| verdicts.contains(v)).unwrap_or("missed");
+    (
+        verdict,
+        format!("on the clean tree's seeds {}: {}", listed(seeds), said.join(" | ")),
+    )
+}
+
+/// The line `dst` printed of this seed, or, with none, the last line it printed.
+fn seed_line(text: &str, check: &str, seed: u64) -> String {
+    let of_it = format!("{check} seed {seed} ");
+    let mut lines = text.lines().filter(|l| !l.trim().is_empty());
+    let found = text.lines().find(|l| l.starts_with(&of_it));
+    found.or_else(|| lines.next_back()).unwrap_or_default().to_string()
+}
+
+/// What failed a seed first, from its failed seed's line: the invariant that broke, by its name, or else what the
+/// scenario said.
+fn what_broke(line: &str, check: &str) -> String {
+    let Some(said) = failed_seed(line, check) else {
+        return line.to_string();
+    };
+    let said = after_transition(said);
+    let named = said
+        .split_once(" (")
+        .filter(|(name, rest)| is_plain_name(name) && rest.contains(") broke: "));
+    named.map_or_else(|| said.to_string(), |(name, _)| name.to_string())
 }
 
 pub fn before_the_plant(plant: &Plant, scenario: bool, base_code: i32, base_said: &str, patch: &str) -> Option<String> {
@@ -330,6 +938,92 @@ pub fn before_the_plant(plant: &Plant, scenario: bool, base_code: i32, base_said
         }
     }
     unfit_line(plant, base_said, patch)
+}
+
+/// Whether a line plant can be judged on a check script that ended with no answer on the clean tree (`first`), an exit
+/// other than 0 and 1, and then once more there (`again`). That exit says only where the clean run stopped, so the two
+/// runs must stop the same way, at the same last line, or neither stands as the clean run: a timeout or a stop under
+/// load is never what the plant is held to. The plant's line must be one neither run says, as `unfit_line` holds it.
+pub fn unfit_after_no_answer(
+    plant: &Plant,
+    first: &(i32, String),
+    again: &(i32, String),
+    patch: &str,
+) -> Option<String> {
+    let check = &plant.check;
+    if plant.line.is_none() {
+        return Some(format!(
+            "{check} fails without the plant, and not on an assertion: exit {}",
+            first.0
+        ));
+    }
+    let (one, two) = (last_said(&first.1), last_said(&again.1));
+    if first.0 != again.0 || one != two {
+        return Some(format!(
+            "{check} ended with no answer on the clean tree, and once more there it ended another way: exit {} at \
+             {one:?}, then exit {} at {two:?}, so neither run stands as the clean one",
+            first.0, again.0
+        ));
+    }
+    unfit_line(plant, &format!("{}\n{}", first.1, again.1), patch)
+}
+
+/// The last line a run said that is not empty and not `: ok`.
+fn last_said(text: &str) -> &str {
+    let mut said = text.lines().filter(|l| !l.trim().is_empty() && !l.ends_with(": ok"));
+    said.next_back().unwrap_or_default()
+}
+
+/// A line as two runs of a check are compared: a step's `, kept: ...` tail, which says only that its cache answered
+/// (checks/49-messages-between-actors' proof, for one), set aside, so that what the cache held decides nothing.
+fn compared(line: &str) -> &str {
+    line.split_once(", kept: ").map_or(line, |(said, _)| said)
+}
+
+/// A check script that ended with no answer on the clean tree is held as one that failed on an assertion is: each line
+/// its clean run said before the one it stopped at, but one ending `: ok`, must be said with the plant in too, so the
+/// plant's run went through every step the clean run finished. What this leaves: a plant that changes how the step the
+/// clean run stopped at itself ends.
+pub fn kept_before_the_stop(check: &str, again: &str, text: &str) -> Option<String> {
+    let with_it: BTreeSet<&str> = text.lines().map(compared).collect();
+    let said: Vec<&str> = again
+        .lines()
+        .filter(|l| !l.trim().is_empty() && !l.ends_with(": ok"))
+        .collect();
+    let (_, before) = said.split_last()?;
+    let gone = before.iter().find(|l| !with_it.contains(compared(l)))?;
+    Some(format!(
+        "{check} ended with no answer on the clean tree, and its line {gone:?}, before the one it stopped at, is gone \
+         with the plant in, so the plant's run did not go through each step the clean run finished"
+    ))
+}
+
+/// What a plant's verdict says beside a check script that ended with no answer on the clean tree: so, and why, the
+/// clean run's last line.
+fn no_answer_said(base: &(i32, String)) -> String {
+    format!("clean check has no answer: exit {}: {}", base.0, last_said(&base.1))
+}
+
+/// A plant's verdict beside a check script that ended with no answer on the clean tree, once the plant's run went
+/// through each step the clean run finished: caught only on exit 1 with its line, as `judged` reads it, and with no
+/// answer with the plant in either, `NO_ANSWER`, never caught.
+pub fn beside_no_answer(
+    base: &(i32, String),
+    code: i32,
+    text: &str,
+    judged: (&'static str, String),
+) -> (&'static str, String) {
+    let none = no_answer_said(base);
+    if code == 0 || code == 1 {
+        return (judged.0, format!("{none} | {}", judged.1));
+    }
+    (
+        NO_ANSWER,
+        format!(
+            "{none} | no answer with the plant either: exit {code}: {}",
+            last_said(text)
+        ),
+    )
 }
 
 pub fn kept_the_base(check: &str, base_code: i32, base_said: &str, text: &str) -> Option<String> {
@@ -411,15 +1105,20 @@ fn failed_seed<'a>(line: &'a str, check: &str) -> Option<&'a str> {
     (digits && !hash.is_empty() && !hash.contains(' ')).then_some(said)
 }
 
+/// A failed seed's words past the transition it failed at, `transition <n>: `.
+fn after_transition(said: &str) -> &str {
+    let tail = said.strip_prefix("transition ").and_then(|t| {
+        let (number, tail) = t.split_once(": ")?;
+        (!number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())).then_some(tail)
+    });
+    tail.unwrap_or(said)
+}
+
 fn broke(line: &str, check: &str, invariant: &str) -> bool {
     let Some(said) = failed_seed(line, check) else {
         return false;
     };
-    let after_transition = said.strip_prefix("transition ").and_then(|t| {
-        let (number, tail) = t.split_once(": ")?;
-        (!number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())).then_some(tail)
-    });
-    let said = after_transition.unwrap_or(said);
+    let said = after_transition(said);
     let Some(covers) = said.strip_prefix(&format!("{invariant} (")) else {
         return false;
     };
@@ -543,7 +1242,304 @@ pub fn judged_cases() -> (usize, Vec<String>) {
     broken.extend(broken_lines);
     let (base_cases, broken_bases) = base_cases();
     broken.extend(broken_bases);
-    (cases.len() + line_cases + base_cases, broken)
+    let (seed_cases, broken_seeds) = seed_cases();
+    broken.extend(broken_seeds);
+    (cases.len() + line_cases + base_cases + seed_cases, broken)
+}
+
+type SeedCase<'a> = (&'a str, &'a [(u64, i32, &'a str)], &'a str);
+type FirstCase<'a> = (&'a str, &'a BTreeMap<u64, bool>, Vec<Seed>, Vec<u64>);
+
+/// A storm plant's rules on the clean tree's seeds 1, 4 and 6: which of them it is judged on, and its verdict from
+/// their runs.
+fn seed_cases() -> (usize, Vec<String>) {
+    let storm = "a_storm_holds_every_invariant";
+    let its_own = "a_storm_holds_every_invariant seed 4 trace h FAILED: transition 9: one_holder_at_a_position (S-LOG-01) broke: two";
+    let another =
+        "a_storm_holds_every_invariant seed 1 trace h FAILED: transition 7: a_log_has_no_gap (S-LOG-01) broke: a gap";
+    let audit = "a_storm_holds_every_invariant seed 6 trace h FAILED: transition 5: the audit (S-LOG-02): no receipt";
+    let crashed = "a_storm_holds_every_invariant seed 6 CRASHED, which is not red: exit 101";
+    let no_ending = "a_storm_holds_every_invariant seed 6 had no ending within 30 minutes, so it was stopped";
+    let cases: [SeedCase<'_>; 8] = [
+        (
+            "its invariant broke on one seed",
+            &[(1, 0, ""), (4, 1, its_own), (6, 0, "")],
+            "caught",
+        ),
+        (
+            "it passed on every seed",
+            &[(1, 0, ""), (4, 0, ""), (6, 0, "")],
+            "missed",
+        ),
+        (
+            "another invariant cut short one seed, and the rest passed",
+            &[(1, 1, another), (4, 0, ""), (6, 0, "")],
+            "missed",
+        ),
+        (
+            "the storm's audit cut short one seed, and the rest passed",
+            &[(1, 0, ""), (4, 0, ""), (6, 1, audit)],
+            "missed",
+        ),
+        (
+            "another invariant cut short one seed, and its own broke on another",
+            &[(1, 1, another), (4, 1, its_own), (6, 0, "")],
+            "caught",
+        ),
+        (
+            "its own broke, and the seeds after it were stopped",
+            &[(1, 0, ""), (4, 1, its_own)],
+            "caught",
+        ),
+        (
+            "one seed crashed, and none broke it",
+            &[(1, 0, ""), (4, 0, ""), (6, 2, crashed)],
+            "error",
+        ),
+        (
+            "one seed had no ending in its bound, and none broke it",
+            &[(1, 0, ""), (4, 0, ""), (6, NO_ENDING, no_ending)],
+            "error",
+        ),
+    ];
+    let mut broken = vec![];
+    for (what, runs, want) in cases {
+        let runs: Vec<Seed> = runs
+            .iter()
+            .map(|&(seed, code, text)| Seed {
+                seed,
+                code,
+                text: text.to_string(),
+            })
+            .collect();
+        let (got, _) = judged_on_seeds(storm, Some("one_holder_at_a_position"), None, &[1, 4, 6], &runs);
+        if got != want {
+            broken.push(format!(
+                "the plant runner's rules: when {what}, a storm plant must be {want}, and was {got}"
+            ));
+        }
+    }
+    let ran = |seeds: &[(u64, i32)]| -> Vec<Seed> {
+        let to_seed = |&(seed, code): &(u64, i32)| Seed {
+            seed,
+            code,
+            text: String::new(),
+        };
+        seeds.iter().map(to_seed).collect()
+    };
+    let known = BTreeMap::from([(0, false), (2, true)]);
+    let first_cases: [FirstCase<'_>; 4] = [
+        (
+            "the first passes in order, past the ones that failed",
+            &BTreeMap::new(),
+            ran(&[(0, 1), (1, 0), (2, 0), (3, 1), (4, 0), (5, 0), (6, 0), (7, 0)]),
+            vec![1, 2, 4, 5],
+        ),
+        (
+            "a higher seed that ended sooner than a lower one still going",
+            &BTreeMap::new(),
+            ran(&[(0, 0), (2, 0), (3, 0), (4, 0)]),
+            vec![0],
+        ),
+        (
+            "an earlier run's answers at this commit, as if they ran here",
+            &known,
+            ran(&[(1, 1), (3, 0), (4, 0), (5, 0), (6, 0)]),
+            vec![2, 3, 4, 5],
+        ),
+        (
+            "no seed passed",
+            &BTreeMap::new(),
+            ran(&[(0, 1), (1, 1), (2, 1)]),
+            vec![],
+        ),
+    ];
+    for (what, known, ran, want) in &first_cases {
+        let (got, _) = first_passes(8, 4, known, ran);
+        if got != *want {
+            broken.push(format!(
+                "the plant runner's rules: when {what}, a storm plant's clean seeds must be {want:?}, and were {got:?}"
+            ));
+        }
+    }
+    let above = BTreeMap::from([(60, true), (70, true), (80, true), (90, true)]);
+    let below = BTreeMap::from([(4, true), (42, true), (50, false)]);
+    let start_cases: [StartCase<'_>; 4] = [
+        (
+            "four passes known above it, and none below",
+            16,
+            &above,
+            ran(&[]),
+            false,
+        ),
+        (
+            "four passes below it, two known and two here",
+            59,
+            &below,
+            ran(&[(56, 0), (57, 1), (58, 0)]),
+            true,
+        ),
+        ("three passes below it", 57, &below, ran(&[(56, 0), (58, 0)]), false),
+        (
+            "a pass known and run here too, counted once",
+            43,
+            &below,
+            ran(&[(4, 0), (42, 0), (40, 0)]),
+            false,
+        ),
+    ];
+    for (what, seed, known, ran, want) in &start_cases {
+        let got = start_no_more(*seed, 4, known, ran);
+        if got != *want {
+            let (want, was) = if *want {
+                ("start no seed", "started it")
+            } else {
+                ("start it", "started none")
+            };
+            broken.push(format!(
+                "the plant runner's rules: when {what}, a storm plant's clean seeds must {want} at seed {seed}, and {was}"
+            ));
+        }
+    }
+    let (no_answer_cases, broken_no_answer) = no_answer_cases();
+    broken.extend(broken_no_answer);
+    (
+        cases.len() + first_cases.len() + start_cases.len() + no_answer_cases,
+        broken,
+    )
+}
+
+type StartCase<'a> = (&'a str, u64, &'a BTreeMap<u64, bool>, Vec<Seed>, bool);
+type BesideCase<'a> = (&'a str, i32, (&'static str, String), &'a str);
+type UnfitCase<'a> = (&'a str, Option<&'a str>, (i32, &'a str), bool);
+type StopCase<'a> = (&'a str, &'a str, &'a str, bool);
+
+/// The rules for a line plant on a check script that ended with no answer on the clean tree.
+fn no_answer_cases() -> (usize, Vec<String>) {
+    let line = "intent-chain: the finish stays pending";
+    let clean = "the proof: 40 verified\nthe model: holds\nthe program: a seed failed another way, so it is not judged";
+    let base = (2, clean.to_string());
+    let mut broken = vec![];
+    let beside_cases: [BesideCase<'_>; 3] = [
+        ("its run exits 1 on its line", 1, ("caught", String::new()), "caught"),
+        (
+            "its run exits 1 not on its line",
+            1,
+            ("missed", String::new()),
+            "missed",
+        ),
+        (
+            "its run ends with no answer too",
+            2,
+            ("error", String::new()),
+            NO_ANSWER,
+        ),
+    ];
+    let beside_count = beside_cases.len();
+    for (what, code, judged, want) in beside_cases {
+        let (got, _) = beside_no_answer(&base, code, line, judged);
+        if got != want {
+            broken.push(format!(
+                "the plant runner's rules: when its check ends with no answer without it and {what}, a plant must be \
+                 {want}, and was {got}"
+            ));
+        }
+    }
+    let patch =
+        "diff --git a/x.rs b/x.rs\n--- a/x.rs\n+++ b/x.rs\n@@ -1 +1,2 @@\n fn f() {}\n+static CATALOG: u8 = 0;\n";
+    let unfit_cases: [UnfitCase<'_>; 5] = [
+        (
+            "it names a line, and the clean tree stops at the same line twice",
+            Some(line),
+            (2, clean),
+            false,
+        ),
+        ("it names no line", None, (2, clean), true),
+        (
+            "the clean tree stops at another line the second time",
+            Some(line),
+            (2, "the proof: 40 verified\nthe proof: timed out"),
+            true,
+        ),
+        ("the clean tree passes the second time", Some(line), (0, clean), true),
+        (
+            "its line is the clean run's own",
+            Some("the model: holds"),
+            (2, clean),
+            true,
+        ),
+    ];
+    for (what, line, (code, again), refused) in unfit_cases {
+        let plant = Plant {
+            id: "S-WORK-05".to_string(),
+            name: "a-plant".to_string(),
+            file: "plants/S-WORK-05/a-plant.patch".to_string(),
+            check: "49-messages-between-actors".to_string(),
+            invariant: None,
+            line: line.map(str::to_string),
+            by: None,
+        };
+        let got = unfit_after_no_answer(&plant, &base, &(code, again.to_string()), patch).is_some();
+        if got != refused {
+            let (want, was) = if refused {
+                ("refused", "run")
+            } else {
+                ("run", "refused")
+            };
+            broken.push(format!(
+                "the plant runner's rules: when its check ends with no answer without it and {what}, a plant must be \
+                 {want}, and was {was}"
+            ));
+        }
+    }
+    let with_ok = "the proof: 40 verified\nlisten.rs: ok\nthe model: holds\nthe program: a seed failed another way";
+    let stop_cases: [StopCase<'_>; 5] = [
+        (
+            "its run says every line the clean run said before the one it stopped at",
+            clean,
+            "the proof: 40 verified\nthe model: holds\nintent-chain: the finish stays pending",
+            false,
+        ),
+        (
+            "a line before the stop is gone with it",
+            clean,
+            "the proof: 40 verified\nintent-chain: the finish stays pending",
+            true,
+        ),
+        (
+            "only the line it stopped at is gone with it",
+            clean,
+            "the proof: 40 verified\nthe model: holds",
+            false,
+        ),
+        (
+            "a step's cache answered on one side only",
+            clean,
+            "the proof: 40 verified, kept: these files passed unchanged\nthe model: holds",
+            false,
+        ),
+        (
+            "a line ending `: ok` is gone with it",
+            with_ok,
+            "the proof: 40 verified\nthe model: holds",
+            false,
+        ),
+    ];
+    for (what, again, text, refused) in stop_cases {
+        let got = kept_before_the_stop("49-messages-between-actors", again, text).is_some();
+        if got != refused {
+            let (want, was) = if refused {
+                ("error", "judged")
+            } else {
+                ("judged", "error")
+            };
+            broken.push(format!(
+                "the plant runner's rules: when its check ends with no answer without it and {what}, a plant must be \
+                 {want}, and was {was}"
+            ));
+        }
+    }
+    (beside_count + unfit_cases.len() + stop_cases.len(), broken)
 }
 
 type BaseCase<'a> = (&'a str, Option<&'a str>, bool, i32, &'a str, bool);
@@ -554,7 +1550,7 @@ fn base_cases() -> (usize, Vec<String>) {
         "scope: crates/temper-io/src/listen.rs: Arc shares a trait object, and nothing can read what one holds";
     let patch =
         "diff --git a/x.rs b/x.rs\n--- a/x.rs\n+++ b/x.rs\n@@ -1 +1,2 @@\n fn f() {}\n+static CATALOG: u8 = 0;\n";
-    let cases: [BaseCase<'_>; 8] = [
+    let cases: [BaseCase<'_>; 11] = [
         (
             "its check passes without it and it names no line",
             None,
@@ -603,6 +1599,23 @@ fn base_cases() -> (usize, Vec<String>) {
             base_red,
             true,
         ),
+        (
+            "its check ends without it with no answer, and it names no line",
+            None,
+            false,
+            2,
+            base_red,
+            true,
+        ),
+        (
+            "its check ends without it with no answer, and it names a line the clean run says",
+            Some("Arc shares a trait object"),
+            false,
+            2,
+            base_red,
+            true,
+        ),
+        ("its scenario crashes without it", Some(line), true, 2, "", true),
         ("its scenario fails without it", Some(line), true, 1, "", true),
         (
             "its scenario passes without it and it names a line",
@@ -922,8 +1935,9 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
     lock.lock().map_err(|e| e.to_string())?;
 
     let slots = slots().min(chosen.len());
+    let answers_on = tree_is_commit(&root)?;
     let benches: Vec<Bench> = (0..slots)
-        .map(|slot| Bench::new(&root, slot, &head))
+        .map(|slot| Bench::new(&root, slot, &head, answers_on))
         .collect::<Result<_>>()?;
     let results: Vec<DstLine> = fs::read_to_string(state.join("dst").join(&head))
         .unwrap_or_default()
@@ -931,6 +1945,9 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
         .filter_map(DstLine::parse)
         .collect();
     let passed = passed_at(&state, &head);
+    let storms = suite_scenarios(&root, &tree);
+    let is_storm = |check: &str| storms.iter().any(|name| name == check) && !benches[0].is_script(check);
+    let by_line = |check: &str| chosen.iter().any(|p| p.check == check && p.line.is_some());
     let mut bases = HashMap::new();
     let checks: BTreeSet<&str> = chosen
         .iter()
@@ -940,10 +1957,9 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
     let to_run: Vec<&str> = checks
         .into_iter()
         .filter(|check| {
-            let by_line = chosen.iter().any(|p| p.check == *check && p.line.is_some());
-            let known = !by_line && passed.iter().any(|name| name == check);
+            let known = !by_line(check) && !is_storm(check) && passed.iter().any(|name| name == check);
             if known {
-                bases.insert(check.to_string(), (0, String::new()));
+                bases.insert(check.to_string(), Base::Whole(0, String::new()));
             }
             !known
         })
@@ -952,10 +1968,24 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
     let answers = Mutex::new(Vec::new());
     thread::scope(|scope| {
         for bench in &benches {
-            let (to_run, next_check, answers, results) = (&to_run, &next_check, &answers, &results);
+            let (to_run, next_check, answers, results, is_storm, by_line) =
+                (&to_run, &next_check, &answers, &results, &is_storm, &by_line);
             scope.spawn(move || {
                 while let Some(check) = to_run.get(next_check.fetch_add(1, Ordering::Relaxed)) {
-                    let answer = bench.base(check, results);
+                    let answer = if is_storm(check) {
+                        bench.clean_seeds(check).map(Base::Seeds)
+                    } else {
+                        bench.base(check, results).and_then(|first| {
+                            // A script with no answer on the clean tree runs there once more for a line plant, so
+                            // that a timeout or a stop under load is never what the plant is held to.
+                            if first.0 == 0 || first.0 == 1 || !by_line(check) || !bench.is_script(check) {
+                                return Ok(Base::Whole(first.0, first.1));
+                            }
+                            bench.reset()?;
+                            let again = bench.run_check(check, false)?;
+                            Ok(Base::NoAnswer { first, again })
+                        })
+                    };
                     if let Ok(mut answers) = answers.lock() {
                         answers.push((check.to_string(), answer));
                     }
@@ -964,7 +1994,11 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
         }
     });
     for (check, answer) in answers.into_inner().unwrap_or_default() {
-        bases.insert(check, answer?);
+        let answer = answer?;
+        if let Base::Seeds(clean) = &answer {
+            println!("{}", clean.shown(&check, &head));
+        }
+        bases.insert(check, answer);
     }
 
     let next = AtomicUsize::new(0);

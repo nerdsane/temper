@@ -10,7 +10,7 @@
 //! Its faults come from the seed: a step waits some turns of the scheduler, a reply comes in pieces, and
 //! now and then a name, a connection or a read fails.
 //!
-//! A peer whose first bytes open a TLS handshake answers as a real TLS server: rustls's own, with a certificate
+//! A peer whose first bytes open a TLS handshake answers as a production TLS server: rustls's own, with a certificate
 //! made from the seed, signed by this world's one authority, which the client is told to trust, unless a
 //! scenario says it shows another ([`Shown`]) or cuts the handshake ([`Cut`]). The client runs rustls's own client
 //! over this network, as a node does over its sockets (decision 143, item 12), so what verifies a certificate
@@ -273,6 +273,11 @@ impl Outside {
     /// Steps stop failing by the seed, so what a far side does is only what a scenario scripted.
     pub fn end_seeded_faults(&self) {
         self.state().seeded_faults = false;
+    }
+
+    /// Steps fail by the seed again, after a run that held its faults begins them (`Sim::begin_faults`).
+    pub fn resume_seeded_faults(&self) {
+        self.state().seeded_faults = true;
     }
 
     /// The run's clock has reached this. Only a run calls this, on every transition.

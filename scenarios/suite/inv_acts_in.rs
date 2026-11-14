@@ -34,14 +34,21 @@
 //!   since under faults an answer may be a 503 that tells its caller nothing;
 //! - that a binding claims its pair in the cluster's log before it commits, and commits only while it holds that claim:
 //!   (c) holds what the logs hold after, and two tenants binding one pair at once is not drawn yet;
-//! - that no module receives a caller's raw credential.
+//! - that no module receives a caller's raw credential;
+//! - a binding's two marks: that without "signs people in" a credential verified against it yields only an agent, and
+//!   that only with "manages apps" may an agent verified against it act for a person in the moves that make, change and
+//!   delete an app. It reads no binding's marks, and every storm binding signs people in.
 //!
 //! A platform log a look can't read, and every platform log of a node whose disk a fault changed where it lay, is read
 //! again at every later look, and one that never read again by the run's end breaks this. It reads the issuer and
 //! audience a credential presents from its claims, as the caller wrote them (scenarios/suite/caller.rs); whether its
 //! signature verifies is the door's.
 //!
-//! It names no SPEC promise in `covers()` until another hand's plant of S-AUTH-02's own defect is caught against it.
+//! It names no SPEC promise in `covers()` until another hand's plant of S-AUTH-02's own defect is caught against it at
+//! main's tip. plantwriter-2's plant of that defect, the request's tenant taken from its `X-Tenant-Id` header instead of
+//! the verified issuer's binding (held on work/suite-plants-2-auth), broke it first on storm seed 6 at 61de4d1e2, and on
+//! none of seeds 0, 1, 2, 6, 16, 35, 54 and 56 at e60b278ae, where seed 6's one try naming another tenant was answered
+//! 503 under the seed's faults.
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 

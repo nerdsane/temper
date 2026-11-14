@@ -25,6 +25,23 @@
 //! own actor's records, and that no fact of it is written after the append; the stamps of the records a kernel-run
 //! actor writes, which no bundle declares, and of a commit under a bundle the storm did not load, which it counts.
 //!
+//! It names S-COMMIT-01, in part, on plant writer 2's `a-commit-is-stamped-with-its-holders-clock-alone`
+//! (plants/S-COMMIT-01), which stamps every commit of an app actor's log with its holder's clock alone. The written
+//! schedule `a_commit_after_its_new_holders_clock_steps_back` (schedules.rs) places a commit on a new holder whose clock
+//! stepped back behind its actor's last commit time, and with the plant in this judge broke at that commit on each seed
+//! that placed it: seeds 2, 6, 16 and 19 at c1d3c8b0c, and 2 and 6 at main's tree 26951de46 (records:
+//! run/logs/clock-back/). Those runs were the scenarios binary's, by hand: `temper-v2 plant` answers "error" for this
+//! plant today, since the schedule fails clean on most of its seeds (nothing installed or none placed, and seed 2 on
+//! `made_keys_in_the_table`, DST-FINDINGS 227). What the schedule doesn't reach of what it names: the "across a
+//! takeover" half, a new holder's first commit behind its old holder's last, which a claim after a handoff could give
+//! and the schedule doesn't draw; and a registry actor's commits, on this same machine, since no suite app declares a
+//! unique key. Nor does it judge the `now` of reads, who-holds, history and asked moves on these logs, which commit
+//! nothing.
+//! check = "a_commit_after_its_new_holders_clock_steps_back"
+//! invariant = "commit_time_moves_only_forward"
+//! covers = ["S-COMMIT-01"] owner = "suite-commit-log"
+//! route = "dst"
+//!
 //! [`RecordsBeginWithTheirFirstMove`], written for S-COMMIT-04: "No action creates a record implicitly: a record exists
 //! only once a move of one of its type's declared initial actions commits ... any other action on an absent id is
 //! refused as not found ... a move that would give a record an id ... that another record already holds (a create or
@@ -84,13 +101,14 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use temper_ir::kinds::App;
-use temper_ir::kinds::action::{Action, Effect, Sources};
+use temper_ir::kinds::action::{Action, Sources};
 use temper_ir::kinds::principal::Principal;
 use temper_ir::kinds::record::STAMP_NAMES;
 use temper_ir::values::{Name, OpaqueId, Time, Value};
 use temper_kernel::claims::GrantedMove;
 use temper_kernel::commit::{AskedOfASet, CommitKey, CommitRecord, Conditional, MoveReply, MoveRequest, WrittenRecord};
 use temper_sim::Event;
+use temper_step::interpret::reads_and_writes::ActionParts;
 
 use super::invariant::{Broken, Heard, Invariant, Observed, Seen, Sees, Snapshot, SpecId};
 use super::unread::Unread;
@@ -214,7 +232,7 @@ impl Invariant for CommitTimeMovesOnlyForward {
         "commit_time_moves_only_forward"
     }
     fn covers(&self) -> &'static [SpecId] {
-        &[]
+        &["S-COMMIT-01"]
     }
     fn saw(&self, new: &Seen<'_>, now: &Observed<'_>) -> Result<(), Broken> {
         self.look(Some(new), now)
@@ -226,27 +244,28 @@ impl Invariant for CommitTimeMovesOnlyForward {
         self.look(None, seen)?;
         self.walked.none_left().map_err(|what| self.broken(what))
     }
-    fn judged(&self) -> Vec<(&'static str, u64)> {
-        let Ok(judged) = self.judged.try_borrow() else {
-            return vec![];
-        };
-        vec![
-            (
-                "commits held to the time of the one before",
-                u64::try_from(judged.after_another.len()).unwrap_or(u64::MAX),
-            ),
-            (
-                "records' stamps held to their commit's time",
-                u64::try_from(judged.stamped.len()).unwrap_or(u64::MAX),
-            ),
-        ]
-    }
     fn counted(&self) -> Option<String> {
         let judged = self.judged.try_borrow().ok()?;
         Some(format!(
             "{} commits that wrote records under a bundle not loaded",
             judged.unknown_bundle.len()
         ))
+    }
+    fn judged(&self) -> Vec<(&'static str, u64)> {
+        let Ok(judged) = self.judged.try_borrow() else {
+            return vec![];
+        };
+        let count = |len: usize| u64::try_from(len).unwrap_or(u64::MAX);
+        vec![
+            (
+                "commits held to the time of the one before",
+                count(judged.after_another.len()),
+            ),
+            (
+                "records' stamps held to their commit's time",
+                count(judged.stamped.len()),
+            ),
+        ]
     }
 }
 
@@ -708,12 +727,12 @@ fn declares(app: &App, record: &Name) -> bool {
     app.records.iter().any(|declared| declared.name == *record)
 }
 
-/// This action spawns a record of this type in its move's entity group.
+/// This action spawns a record of this type in its move's entity group, by what the one step reads of it.
 fn spawns(action: &Action, record: &Name) -> bool {
-    action
-        .effects
+    ActionParts::of(action)
+        .spawns
         .iter()
-        .any(|effect| matches!(effect, Effect::Spawn { record: spawned, .. } if spawned == record))
+        .any(|(spawned, _)| spawned == record)
 }
 
 /// Why a node's log is no look now: a fault changed its disk where it lay.

@@ -1,4 +1,4 @@
-//! `temper-serve`: one real node on a real bucket and real disk, answering the routes over plain HTTP.
+//! `temper-serve`: one production node on an S3 bucket and a local disk, answering the routes over plain HTTP.
 //!
 //! It starts as `temper-serve --node <number> --listen <address> --bucket-endpoint <url> --bucket <name>
 //! --bucket-keys <file> --data <directory> --root-key <file> --platform-issuer <file> --messaging <address>
@@ -346,9 +346,11 @@ impl FindsBundles for AdmissionStores {
     }
 }
 
-/// Asks a control actor what its log holds of its app's grants, and adopts the answer.
+/// Asks a control actor what its log holds of its app's grants, and adopts the answer, its window counted from the ask.
 fn adopt_grants(node: &Node<Hosted<PlatformMachine>>, grants: &NodeGrants, ask: &GrantsAsk) {
-    grants.heard(ask, ended_of(&node.ask(&ask.control, &ask.body)).reply());
+    let asked_ms = temper_host::mono_ms();
+    let ended = node.ask(&ask.control, &ask.body);
+    grants.heard(ask, ended_of(&ended).reply(), asked_ms);
 }
 
 /// What a machine left wanting of its app's grants, asked something with none adopted (DST-FINDINGS 161), looked at a
@@ -371,7 +373,7 @@ fn keep_asking_what_is_wanted(node: &Node<Hosted<PlatformMachine>>, grants: &Nod
                 .filter_map(|name| mint_running(name).ok())
                 .collect()
         };
-        for ask in grants.wanted(held, waiting) {
+        for ask in grants.wanted(temper_host::mono_ms(), held, waiting) {
             let (asking, following) = (node.clone(), grants.clone());
             // Its first look starts its thread, and what is dropped then runs on to its end (`on_a_thread`).
             let mut on_its_own = Box::pin(on_a_thread(move || adopt_grants(&asking, &following, &ask)));
@@ -514,7 +516,7 @@ impl Shell {
             mint_running(actor),
             (listed, |key: &[u8]| self.node.board_get(key)),
             body,
-            now_ms,
+            (now_ms, temper_host::mono_ms()),
         ) {
             AtTheDoor::ToTheActor => self.node.ask(actor, body),
             AtTheDoor::Answered(reply) => Asked::Replied(reply),
@@ -686,10 +688,13 @@ impl ShellsNode for Shell {
         let fresh = |heard_ms| heard_within_the_window(heard_ms, temper_host::mono_ms());
         claims.reply_to(actor, body, claim, fresh)
     }
-    fn heard_reply(&self, actor: &str, body: &[u8], reply: &[u8], claim: bool) {
+    fn heard_reply(&self, actor: &str, body: &[u8], reply: &[u8], (claim, asked_ms): (bool, u64)) {
         if let Ok(mut claims) = self.claims.lock() {
-            claims.heard(actor, body, reply, claim, temper_host::mono_ms());
+            claims.heard(actor, body, reply, claim, asked_ms);
         }
+    }
+    fn mono_ms(&self) -> u64 {
+        temper_host::mono_ms()
     }
 }
 
@@ -816,6 +821,9 @@ impl ProgramSeam for ServeSeam {
     type Starting<'a> = Done<Vec<StartReport>>;
     fn now_ms(&self) -> u64 {
         Node::<Hosted<PlatformMachine>>::now_ms()
+    }
+    fn mono_ms(&self) -> u64 {
+        temper_host::mono_ms()
     }
     fn cluster_log(&self) -> Result<RunningScope, InputError> {
         mint_running(CLUSTER_LOG)
@@ -1072,8 +1080,8 @@ fn main() -> ExitCode {
     }
 }
 
-/// A node's outside work on this host (S-WORK-07): the real [`temper_host::node_task::NodeWork`] over the real door and
-/// the real module host, each app's own. A wait of any kind gets a thread of its own, since this host's network and a
+/// A node's outside work on this host (S-WORK-07): the production [`temper_host::node_task::NodeWork`] over the door
+/// and the module host, each app's own. A wait of any kind gets a thread of its own, since this host's network and a
 /// node's ask both hold theirs, so one slow destination delays only its own effect, a destination's deadline can end a
 /// wait for it, and a module call runs beside what handlers do, under its limits (S-MODULE-09).
 ///
@@ -1090,7 +1098,6 @@ mod outside {
     use temper_egress::client::Client;
     use temper_egress::door::{EgressDoor, Outcome};
     use temper_egress::effects::{DoorCall, DoorCalling};
-    use temper_egress::vault::VaultFailed;
     use temper_host::Hosted;
     use temper_host::modules::{FoundApp, FoundBundles, FoundIn};
     use temper_host::node_task::{AskFailed, Asking, Keying, NodeSeam, OutsideWork, Running, Waiting, asks_outside};
@@ -1188,6 +1195,14 @@ mod outside {
             Box::pin(on_a_thread(move || ThisNode::wait_ms(wait.0)))
         }
 
+        fn mono_ms(&self) -> u64 {
+            temper_host::mono_ms()
+        }
+
+        fn now_ms(&self) -> u64 {
+            ThisNode::now_ms()
+        }
+
         fn random(&self) -> u64 {
             let mut bytes = 0_u64.to_be_bytes();
             for (to, from) in bytes.iter_mut().zip(self.drawn()) {
@@ -1279,12 +1294,12 @@ mod outside {
         /// A vault of the node's own store reads the value off it, on a thread of its own, as each of this host's calls
         /// holds its thread until done; a read draws nothing, so node and boot name no draw. A node started with no
         /// `--vault-store` keeps no vault, and holds no value.
-        fn read_key<'a>(&'a self, key: &'a VaultKey, version: u64) -> Keying<'a> {
+        fn read_key<'a>(&'a self, key: &'a VaultKey, version: u64, call: DoorCall) -> Keying<'a> {
             let (held, key) = (self.held.clone(), key.clone());
             Box::pin(on_a_thread(move || {
                 let vault = vault_of(held.vault.as_ref(), (0, 0), &held.trusted).ok().flatten();
-                let vault = vault.ok_or(VaultFailed::NoSuchValue)?;
-                run_here(Box::pin(async move { vault.read(&key, version).await }))
+                let Some(vault) = vault else { return Some(call) };
+                run_here(Box::pin(async move { vault.key(&key, version, call).await }))
             }))
         }
     }
@@ -1382,7 +1397,7 @@ mod outside {
 
 /// Everything `--app` does, here alone, so that removing it is deleting this module and its flag (decision 193 (c)): a
 /// boot-time load of the bundle a verdict names, which writes nothing to the log, and no app source, since what it names
-/// is a verdict, not a bundle's bytes for the gate (decision 190).
+/// is a verdict, not a bundle's bytes for the install checks (decision 190).
 mod startup {
     use temper_api::Api;
     use temper_host::grants::NodeGrants;

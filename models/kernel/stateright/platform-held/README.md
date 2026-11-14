@@ -40,7 +40,7 @@ What `../platform` leaves out: the fence, leases, what a credential verifies, wh
 
 ## How the code is tied
 
-Not tied. `models/platform-tie` walks `../platform`'s own source against the real platform logs, not this model's, and `checks/79-models-of-the-rest` runs it there.
+Not tied. `models/platform-tie` walks `../platform`'s own source against the kernel's platform logs, not this model's, and `checks/79-models-of-the-rest` runs it there.
 
 ## Runs
 

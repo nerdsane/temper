@@ -4,8 +4,8 @@ import Replay.CounterStaysInBound
 # Broken proofs the checker refuses
 
 SPEC S-VERIFY-03 wants edited steps, removed facts, cut-off proofs, wrong rule names and swapped
-arguments all refused. These are a few of each, made from the real cvc5 proof of
-`counter_stays_in_bound` and run by Lean's kernel. The gate's own corpus is the Rust checker's, and its
+arguments all refused. These are a few of each, made from cvc5's own proof of
+`counter_stays_in_bound` and run by Lean's kernel. The proof check's own corpus is the Rust checker's, and its
 hand-written refused proofs go through both, in `RefusedCorpus`.
 -/
 

@@ -773,9 +773,9 @@ pub const CVC5_WORK: Limit<Count> = Limit::new(
     Reason::Attack("a question built to keep a solver working forever, which would hold the install gate"),
 );
 
-/// What the second step of a real app may take, on the laptop, loaded, where those apps are. Only `explorer-check
+/// What the second step of a user's app may take, on the laptop, loaded, where those apps are. Only `explorer-check
 /// gate-times` reads it off the clock, to say how many went past it, and nothing decides by it, as a budget is never a time.
-/// A budget's rates are a fixture's: this is what they come to on real apps.
+/// A budget's rates are a fixture's: this is what they come to on users' apps.
 pub const REAL_APP_SECOND_STEP_WITHIN: Limit<Milliseconds> = Limit::new(
     "a real app's second step, on the laptop",
     Milliseconds(5_000),
@@ -866,8 +866,8 @@ pub const EXPLORED_STATES_PER_RULE: Limit<Count> = Limit::new(
     Reason::Spec("B-04: explored states, per rule"),
 );
 
-/// How many states all of an app's searches may explore: a whole rule's budget for each of 48 rules, as the largest
-/// real app holds 47, so that no rule of one loses its search to the rules before it.
+/// How many states all of an app's searches may explore: a whole rule's budget for each of 48 rules, as the largest of
+/// users' apps holds 47, so that no rule of one loses its search to the rules before it.
 pub const EXPLORED_STATES_WHOLE_APP: Limit<Count> = Limit::new(
     "explored states over a whole app",
     Count(720_000),
@@ -916,7 +916,7 @@ pub const PROOF_CHECKER_ROWS: Limit<Count> = Limit::new(
 /// number past 1. It moves with what the encoding writes and with what that library says.
 pub const IR_ENCODING_VERSION: Limit<Count> = Limit::new(
     "version of the IR encoding",
-    Count(15),
+    Count(17),
     Reason::Spec("S-IR-03: a bundle's hash holds the encoding's version, which also versions the Temper library"),
 );
 

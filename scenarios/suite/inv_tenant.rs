@@ -56,6 +56,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use temper_ir::kinds::principal::Cause;
+use temper_kernel::claims::{ClaimFact, give_ups_in};
 use temper_kernel::commit::{CommitKey, CommitRecord};
 use temper_kernel::platform::CLUSTER_LOG;
 use temper_kernel::scope::{RunningScope, ScopeHandle, TenantId, TenantScope, mint_running};
@@ -411,15 +412,19 @@ impl NoTenantCrossed {
     }
 
     /// Every commit a message caused, in these logs (`logs`), was sent from its own tenant: its key is a follow-on key
-    /// of a sender's commit, as that sender's log holds it, among the logs kept of actors a node has a place for
-    /// (`senders`), and one such sender is in its tenant.
+    /// of a sender's commit, or the key of a give-up its claim facts hold (`claims::give_ups_in`), as that sender's log
+    /// holds it, among the logs kept of actors a node has a place for (`senders`), and one such sender is in its tenant.
     fn messages(&self, (logs, senders_in): (&[ReadNow], &[ReadNow]), kept: &mut Carried) -> Result<(), Broken> {
         let sending: Vec<Option<Tenant>> = senders_in.iter().map(|(_, actor)| kept.tenant_of(actor)).collect();
         let owns: Vec<Option<Tenant>> = logs.iter().map(|(_, actor)| kept.tenant_of(actor)).collect();
         let mut senders: BTreeMap<&CommitKey, BTreeSet<Option<Tenant>>> = BTreeMap::new();
         for ((node, actor), own) in senders_in.iter().zip(&sending) {
             for row in kept.log((*node, actor)) {
-                for key in &row.commit.follow_on_keys {
+                let given_up = give_ups_in(&row.commit).filter_map(|(_, fact)| match fact {
+                    ClaimFact::GivesUp { key, .. } => Some(key),
+                    _ => None,
+                });
+                for key in row.commit.follow_on_keys.iter().chain(given_up) {
                     senders.entry(key).or_default().insert(*own);
                 }
             }

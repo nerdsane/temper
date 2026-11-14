@@ -1,4 +1,4 @@
-pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 15 of it, the IR encoding's version (S-IR-03).
+pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 17 of it, the IR encoding's version (S-IR-03).
 //
 // An app is one file, importing this with `import temper.* from "./temper"` and nothing else but the modules of that file
 // (S-IR-01). It holds one module per record type, each declaring `record`, and last one module for the app's declarations and
@@ -21,7 +21,12 @@ pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 1
 //                                                        it as it is, or else a `val` the move's `next` gives its status
 //                                                        A first move takes (i: In, c: Ctx). A record that owns children takes
 //                                                        the generated `v: View` in place of `t`, with `v.id`, `v.self` and
-//                                                        one `v.<child module>_rows` per child type.
+//                                                        one `v.<child module>_rows` per child type it imports; a child
+//                                                        may take one too, of its parent and siblings it imports and of
+//                                                        its own type's records in its group, itself among them, as
+//                                                        `v.<own module>_rows`, whose keys `v.id` is never compared with
+//                                                        (decision 164 (s)), and read its parent as
+//                                                        `v.<parent>_rows.get(parent_of(v.id))`.
 //   pure val marks: List[Mark]                           what its fields and moves carry beyond their types
 //   pure val initial: { ... }                            literal values for a record that has none yet
 //   pure val timers: List[TimerDecl]                     the one timer kind; `WaitFromRecord` reads <timer>_wait(t: Row): Millis
@@ -62,7 +67,7 @@ module temper {
     "List", "nth", "append", "concat", "head", "tail", "length", "select", "foldl",
     "Map", "keys", "get", "put", "set", "setBy", "mapBy", "field", "with",
     "after", "between", "milliseconds", "seconds", "minutes", "hours", "whole_days",
-    "format", "as_text", "child_id", "person_of", "acting_for", "own_id", "sender", "created_at", "updated_at", "cron_next", "minted_id",
+    "format", "as_text", "child_id", "parent_of", "person_of", "acting_for", "own_id", "sender", "created_at", "updated_at", "cron_next", "minted_id",
     "digest", "utc_year", "utc_month", "utc_day", "utc_hour", "utc_minute", "utc_second", "utc_weekday",
     "is_person", "is_agent", "is_app", "is_platform", "is_anonymous", "agent_kind_is",
     "by_request", "by_timer", "by_intent", "by_message", "by_module_answer", "by_effect_answer",
@@ -122,6 +127,10 @@ module temper {
   /// A child's id, from its parent's and a part. The id type's one constructor.
   pure def child_id(parent: Id, part: str): Id = match parent {
     | IdOf(path) => IdOf(path.append(part))
+  }
+  /// A child's parent's id, only a key of its parent's table or an `IntentOnChild`'s `child` (decision 204 (c)).
+  pure def parent_of(id: Id): Id = match id {
+    | IdOf(path) => IdOf(path.slice(0, path.length() - 1))
   }
   pure def child_of(key: Id, parent: Id): bool = match key {
     | IdOf(path) => match parent {
@@ -262,7 +271,8 @@ module temper {
   /// A make names a root record type by its wire name, the new record's id, typed: the maker's own id, `own_id(c)`, or one
   /// the kernel mints, `minted_id(c)`, and nothing else (decision 191 (p)), and that type's initial action as `msg`. Made if missing, a record that is there already is left as it is,
   /// and the sender goes on by its applied path. One id may name a record of each type. A message if any goes only
-  /// while `to` holds an id, read on the records before the move, to the record it names; with none it goes nowhere.
+  /// while `to` holds an id, read on the records before the move, to the record it names; with none it goes nowhere. An
+  /// `IntentOnChild` is a later move on another record of the move's entity group, its parent's by `parent_of(v.id)`.
   type Follow[a, m, q] =
     | Intent(a)
     | IntentOnChild({ child: Id, msg: m })
@@ -415,6 +425,13 @@ module temper {
   /// The children of one parent, out of a child type's table.
   pure def children_of(table: Id -> r, parent: Id): Id -> r =
     table.keys().filter(key => child_of(key, parent)).mapBy(key => table.get(key))
+  /// A record type's table, of the records in the entity group of the record this id names.
+  pure def in_group(table: Id -> r, id: Id): Id -> r = match id {
+    | IdOf(path) => table.keys().filter(key => match key { | IdOf(at) => at.head() == path.head() }).mapBy(key => table.get(key))
+  }
+  /// Whether an id names as many parents as its record type has, which a record of a child type is made only under, as
+  /// the step makes it.
+  pure def names_its_parents(id: Id, parents: int): bool = match id { | IdOf(path) => path.length() > parents }
   /// A child type's table, with what a move left of one parent's children written over it.
   pure def written_over(table: Id -> r, later: Id -> r): Id -> r =
     later.keys().fold(table, (so_far, key) => so_far.put(key, later.get(key)))

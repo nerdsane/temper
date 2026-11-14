@@ -88,7 +88,7 @@ const PROTECTED_IF_CHANGED: &[&str] = &[
     "crates/temper-sim/",
     "docs/first-run/",
 ];
-const CHECK_DATA: [&str; 2] = ["crates.txt", "dst-seeds"];
+const CHECK_DATA: [&str; 4] = ["crates.txt", "dst-seeds", "plant-clean-seeds", "plant-seed-minutes"];
 const BEFORE_ANY_BUILD: &str = "before-any-build";
 const TREE_UNCHANGED: &str = "tree-unchanged";
 pub const IN_BOX: &str = "TEMPER_V2_IN_BOX";

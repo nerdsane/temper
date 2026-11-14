@@ -3,8 +3,8 @@
 //! reads an effect any other way, so a reader needs no node's memory and no key is ever worked out again.
 //!
 //! A node-local task, off any handler, carries an effect out by asking its actor through the seam: [`EffectAsk`] is
-//! all it can ask, and the machine decides each answer here, from the log it folds in that transaction. The reply a
-//! gate let go to [`EffectAsk::Begin`] is the go-ahead, so only the node that journaled a start sends that attempt,
+//! all it can ask, and the machine decides each answer here, from the log it folds in that transaction. The rechecked
+//! reply to [`EffectAsk::Begin`] is the go-ahead, so only the node that journaled a start sends that attempt,
 //! once. One effect of a record is in flight at a time, and its next waits as what its own commit stored, in log
 //! order. Each record of an actor has a slot of its own, so a child's call goes while its parent's hangs (S-WORK-07).
 
@@ -81,8 +81,8 @@ pub enum EffectOutcome {
 /// What a commit journals of one effect, named by the key its asking commit stored.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EffectEntry {
-    /// An attempt starts, under this holder's epoch. The gated reply to this commit is its node's go-ahead, and only
-    /// that node sends it, once. Attempts count from 1.
+    /// An attempt starts, under this holder's epoch. The rechecked reply to this commit is its node's go-ahead, and
+    /// only that node sends it, once. Attempts count from 1.
     Started { key: String, attempt: u32, epoch: u64 },
     /// That attempt ended, as its own node said, or as `Unknown` from a new holder that found no end. `retry_at` is
     /// when the next attempt may begin, stored here with the jitter it was worked out with, if one may.
@@ -669,7 +669,7 @@ impl Working {
     }
 }
 
-/// The answer to [`EffectAsk::Begin`], which only a gate let go: this node may send this attempt, once, or it may not.
+/// The answer to [`EffectAsk::Begin`], which only the recheck let go: this node may send this attempt, once, or not.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GoAhead {
     Send {
@@ -679,6 +679,12 @@ pub enum GoAhead {
         /// The move a refusal goes on to, if the effect declares one.
         refused_path: Option<Name>,
         deadline: Milliseconds,
+        /// For a resend, how long the window of what its target keeps keys for and the effects' retry window has left at
+        /// its start's commit time. The recheck may let the go-ahead go long after the start, and a resend is sent
+        /// only "inside the time the destination declares its target keeps keys (S-DOOR-12), after which the effect
+        /// ends unknown" (S-WORK-07), so its node sends nothing once that much has passed on its clocks since it asked
+        /// to begin. A first attempt has none, as the window bounds resends only.
+        window_left: Option<Milliseconds>,
     },
     No,
 }
@@ -692,6 +698,7 @@ impl GoAhead {
                 request,
                 refused_path,
                 deadline,
+                window_left,
             } => {
                 out.push(b's');
                 put_text(destination.as_str(), &mut out)?;
@@ -704,6 +711,13 @@ impl GoAhead {
                     None => out.push(0),
                 }
                 put_number(deadline.0, &mut out);
+                match window_left {
+                    Some(left) => {
+                        out.push(1);
+                        put_number(left.0, &mut out);
+                    }
+                    None => out.push(0),
+                }
             }
             Self::No => out.push(b'n'),
         }
@@ -718,6 +732,11 @@ impl GoAhead {
                 request: read_value(&mut reader)?,
                 refused_path: if reader.present()? { Some(reader.name()?) } else { None },
                 deadline: Milliseconds(reader.number()?),
+                window_left: if reader.present()? {
+                    Some(Milliseconds(reader.number()?))
+                } else {
+                    None
+                },
             },
             b'n' => Self::No,
             _ => {
@@ -802,6 +821,13 @@ impl WaitingEffect {
     /// An attempt begun at this time is inside what the destination's target keeps keys for and the dedup window.
     pub(crate) fn may_begin_at(&self, at: u64, destination: Option<&Destination>) -> bool {
         at.saturating_sub(self.asked_at) <= resend_window(destination)
+    }
+
+    /// How long after this time an attempt may still begin inside that window: none once it has ended.
+    pub(crate) fn window_left(&self, at: u64, destination: Option<&Destination>) -> u64 {
+        self.asked_at
+            .saturating_add(resend_window(destination))
+            .saturating_sub(at)
     }
 
     /// This attempt ended unknown and its destination's query has yet to end.
