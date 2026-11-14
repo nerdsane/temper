@@ -49,7 +49,7 @@ module space_record {
   }
   pure def pick_guard(v: View, i: PickIn, c: Ctx): bool = true
   pure def pick_apply(v: View, i: PickIn, c: Ctx): Move[View, Do, Msg, Ask] = {
-    next: v,
+    next: { ...v, self: { ...v.self, status: Open } },
     follow: [IntentOnChild({ child: i.seat, msg: DoTake(Nothing) })],
   }
 
