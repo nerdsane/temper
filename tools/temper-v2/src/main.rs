@@ -48,6 +48,8 @@ usage: temper-v2 <command>
   ledger-check               the ID list, covers lines, plants and RED.md files agree
   ids [--routes] [SPEC.md]   print SPEC's IDs, or each ID and its route, to regenerate
                              promises/ids.txt and promises/routes.txt
+  inputs <check>...          print each check's name, a tab, and the paths its reads line holds it to,
+                             as its kept pass and the background checks take them from this tree
 
 SPEC.md is read from the path in TEMPER_V2_SPEC, unless one is given here.
 
@@ -145,6 +147,7 @@ fn main() -> ExitCode {
         Some("determinism") => determinism::determinism_cmd(),
         Some("ledger-check") => ledger::check_cmd(),
         Some("ids") => ledger::ids_cmd(rest),
+        Some("inputs") => inputs_cmd(rest),
         _ => {
             print!("{USAGE}");
             return ExitCode::from(2);
@@ -191,6 +194,22 @@ fn git_raw(dir: &Path, args: &[&str]) -> Result<String> {
 
 fn git_opt(dir: &Path, args: &[&str]) -> Option<String> {
     git(dir, args).ok().filter(|s| !s.is_empty())
+}
+
+/// `temper-v2 inputs <check>...`: each check's name, a tab, and its inputs as `kept::inputs` gives them from this
+/// tree's files at HEAD, space-separated, or `no reads line` or `unnamed` (checks/86-reads-name-what-builds reads them).
+/// It lives here, not in kept.rs, since a change to kept.rs starts every kept pass again (`starts_otherwise`).
+fn inputs_cmd(names: &[String]) -> Result<bool> {
+    let tree = repo_root()?;
+    for name in names {
+        let said = match kept::inputs(&tree, "HEAD", name, &tree.join("checks").join(name)) {
+            kept::Inputs::Paths(paths) => paths.join(" "),
+            kept::Inputs::NoLine => "no reads line".to_string(),
+            kept::Inputs::Unnamed => "unnamed".to_string(),
+        };
+        println!("{name}\t{said}");
+    }
+    Ok(true)
 }
 
 fn repo_root() -> Result<PathBuf> {
