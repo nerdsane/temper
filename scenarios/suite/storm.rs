@@ -2272,10 +2272,12 @@ impl Run {
     }
 
     /// A caller asks again, at a node's front, a move of the storm's the client finished, under its own key (decision 208,
-    /// S-COMMIT-03): as likely the same request, which may only get its first receipt, as another body under that key,
-    /// which may not commit as a second write. Another body is of the same record and caller: a counter's bump by one
-    /// more than the move bumped, or by one where it was no bump; a move of another app is asked again the same. With no
-    /// move finished, a step of the seed's own schedule.
+    /// S-COMMIT-03), each as likely: the same request, which may only get its first receipt; the same action with another
+    /// input, which may not commit as a second write; or another action, which may not either, since a key is compared
+    /// with its action. Each is of the same record and caller. For a counter, the same action with another input is a
+    /// bump by one more than the move bumped, or a start from one more than it started from, and a stop, which takes
+    /// none, is asked as another action instead; another action is a stop for a bump, and a bump by one for a start or a
+    /// stop. A move of another app is asked again the same. With no move finished, a step of the seed's own schedule.
     fn a_key_again(&mut self) -> Result<(), Failure> {
         let earlier: Vec<(Request, MoveRequest)> = self
             .judge
@@ -2288,19 +2290,40 @@ impl Run {
         let Some((same, asked)) = earlier.get(self.again_draw.choose(earlier.len().max(1))).cloned() else {
             return self.steps(1);
         };
-        let another = self.again_draw.choose(2) == 0;
-        let at = self.written.iter().find(|(actor, _)| *actor == same.actor).map(|(_, at)| at.clone());
+        let how = self.again_draw.choose(3);
+        let at = self
+            .written
+            .iter()
+            .find(|(actor, _)| *actor == same.actor)
+            .map(|(_, at)| at.clone());
         let request = match at {
-            Some((place, set, record)) if another && set == COUNTER_SET => {
-                let bumped = asked.input.iter().find_map(|(field, value)| match value {
-                    temper_ir::values::Value::Int(amount) if field == "amount" && asked.action.as_str() == "bump" => {
-                        amount.to_decimal().parse::<i128>().ok()
-                    }
-                    _ => None,
-                });
-                let amount = bumped.map_or(1, |amount| amount.saturating_add(1));
-                let input = vec![("amount".to_owned(), apps::int(amount))];
-                let made = apps::a_move(place, (set.as_str(), record.as_str()), ("bump", input), asked.principal, &asked.key);
+            Some((place, set, record)) if how > 0 && set == COUNTER_SET => {
+                let action = asked.action.as_str();
+                let number = |name: &str| {
+                    asked.input.iter().find_map(|(field, value)| match value {
+                        temper_ir::values::Value::Int(number) if field == name => {
+                            number.to_decimal().parse::<i128>().ok()
+                        }
+                        _ => None,
+                    })
+                };
+                let one_more = |name: &str| {
+                    let more = number(name).unwrap_or(0).saturating_add(1);
+                    vec![(name.to_owned(), apps::int(more))]
+                };
+                let (action, input) = match (how, action) {
+                    (1, "bump") => ("bump", one_more("amount")),
+                    (1, "start") => ("start", one_more("from_count")),
+                    (_, "bump") => ("stop", vec![]),
+                    _ => ("bump", vec![("amount".to_owned(), apps::int(1))]),
+                };
+                let made = apps::a_move(
+                    place,
+                    (set.as_str(), record.as_str()),
+                    (action, input),
+                    asked.principal,
+                    &asked.key,
+                );
                 made.map_err(|why| self.failed(format!("another body under {}'s key: {why}", asked.key)))?
             }
             _ => same,
