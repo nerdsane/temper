@@ -174,7 +174,7 @@ fn placed(run: &mut Run, (place, at): (Place, usize), clock: Clock) -> Result<Re
         Via::Tries(To::Any),
     )?;
     if !given.as_ref().is_some_and(front::done) {
-        return Ok(Err(format!("the give was told {}", said(given.as_ref()))));
+        return Ok(Err(format!("the give was told {}", told(given.as_ref()))));
     }
     let control = place.control();
     let Some(held_on) = holder(run, &control) else {
@@ -250,7 +250,7 @@ fn placed(run: &mut Run, (place, at): (Place, usize), clock: Clock) -> Result<Re
     if !taken.as_ref().is_some_and(front::done) {
         return Ok(Err(format!(
             "the take, at node {held_on}'s front, was told {}",
-            said(taken.as_ref())
+            told(taken.as_ref())
         )));
     }
     let taken_at = run.sim.world().elapsed_ms();
@@ -297,7 +297,7 @@ fn placed(run: &mut Run, (place, at): (Place, usize), clock: Clock) -> Result<Re
         })
         .or_else(|| {
             (!came.runs.iter().all(|(_, _, on)| *on == node))
-                .then(|| format!("the second stop ran off node {node}: {}", came.said()))
+                .then(|| format!("the second stop ran off node {node}: {}", came.described()))
         })
         .or_else(|| {
             let paused = run.sim.took(|step| matches!(step, Step::Pause(on) if *on == node)) != pauses;
@@ -310,7 +310,7 @@ fn placed(run: &mut Run, (place, at): (Place, usize), clock: Clock) -> Result<Re
             (clock == Clock::SteppedBack && early).then(|| {
                 format!(
                     "a run of the second stop began no more than {window} ms after the cut at {cut_at} ms: {}",
-                    came.said()
+                    came.described()
                 )
             })
         });
@@ -333,7 +333,7 @@ fn placed(run: &mut Run, (place, at): (Place, usize), clock: Clock) -> Result<Re
                      stop more than 10 s of its own elapsed time after the last answer it heard. S-POLICY-04: a node \
                      that doesn't hold the app's control actor \"may decide a caller's request under the grants it \
                      last heard for a named window of at most 10 s\" (DST-FINDINGS 209, its wall clock stepped back)",
-                    came.said()
+                    came.described()
                 ),
             ));
         }
@@ -349,7 +349,7 @@ fn placed(run: &mut Run, (place, at): (Place, usize), clock: Clock) -> Result<Re
                  and on any clock within the widest skew, after the last answer it heard. S-POLICY-04: a node that \
                  doesn't hold the app's control actor \"may decide a caller's request under the grants it last heard \
                  for a named window of at most 10 s\" (DST-FINDINGS 209)",
-                came.said()
+                came.described()
             ),
         ));
     }
@@ -359,7 +359,7 @@ fn placed(run: &mut Run, (place, at): (Place, usize), clock: Clock) -> Result<Re
     if !came.reached {
         return Ok(Err(format!(
             "the second stop's shell never asked its record: {}",
-            came.said()
+            came.described()
         )));
     }
     if !came.unread.is_empty() {
@@ -440,7 +440,7 @@ fn heard_the_give(
         if !(came.refused_by_the_policy() && on_it) {
             return Ok(Err(format!(
                 "the first stop, through node {node}'s front, came to {}",
-                came.said()
+                came.described()
             )));
         }
     }
@@ -592,7 +592,7 @@ impl Came {
             })
     }
 
-    fn said(&self) -> String {
+    fn described(&self) -> String {
         format!(
             "runs {:?} (transition, ms, node), replies {:?}, commits {:?} (node, position), {} log(s) unread, its \
              record {}asked",
@@ -683,7 +683,7 @@ fn subject_of(person: usize, tenant: &str) -> String {
 }
 
 /// An answer, in words.
-fn said(answer: Option<&ApiAnswer>) -> String {
+fn told(answer: Option<&ApiAnswer>) -> String {
     answer.map_or_else(
         || "nothing".to_owned(),
         |answer| format!("{} {}", answer.status, String::from_utf8_lossy(&answer.body)),
