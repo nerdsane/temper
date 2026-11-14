@@ -19,7 +19,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use temper_api::refusal::failed;
 use temper_api::shell::{self, AskEnded, ShellsNode};
 use temper_api::{
     Admitting, Api, ApiAnswer, ApiRequest, NodeHeard, Route, StatusHeard, StatusMoved, newly_served, route_of,
@@ -240,15 +239,9 @@ impl Front {
     /// listener's hold, and the node's asks of its grants before a request); then each ask the shells made, sent once, in
     /// the order they made them.
     fn send(&self, (sim, judge): (&mut Sim<PlatformMachine>, &mut Judge)) -> Result<(), Failure> {
-        loop {
-            let Some((try_of, node)) = ({
-                let mut book = self.book.borrow_mut();
-                (!book.beginning.is_empty()).then(|| book.beginning.remove(0))
-            }) else {
-                break;
-            };
-            let held = sim.before_a_request(node, judge)?;
-            self.book.borrow_mut().begun.insert(try_of, held);
+        while let Some((try_of, node)) = self.next_beginning() {
+            let begun = sim.before_a_request(node, judge)?;
+            self.book.borrow_mut().begun.insert(try_of, begun);
         }
         loop {
             let Some(ask) = ({
@@ -290,6 +283,12 @@ impl Front {
             let call = client::send_now(sim, judge, ask.node, sent)?;
             judge.sent_as(call);
         }
+    }
+
+    /// The first request whose shell is to begin, taken off the queue: its try's number and its node.
+    fn next_beginning(&self) -> Option<(u64, u64)> {
+        let mut book = self.book.borrow_mut();
+        (!book.beginning.is_empty()).then(|| book.beginning.remove(0))
     }
 
     /// The clocks each shell reads, and the vault each node's life keeps, as the run has them now. Once each
@@ -424,7 +423,7 @@ impl Front {
                 if on.begun().await {
                     shell::answer(&api, &on, &request).await
                 } else {
-                    failed(FailureCode::Runtime)
+                    temper_api::refusal::failed(FailureCode::Runtime)
                 }
             }));
             moved = true;
