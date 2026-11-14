@@ -1734,6 +1734,7 @@ This record starts from what was written down by 9 November, so some details are
 
 ## Not sure
 
+- **227. `made_keys_in_the_table`**, `a_commit_after_its_new_holders_clock_steps_back` seed 2 at c1d3c8b0c (run as 1fd15f4e6, the same tree; records: run/logs/clock-back/clock-back-clean-and-planted-1fd15f4e6.log). At the run's end the app answered as made at position 4 of its tenant's platform log has no data key on the store ("nothing holds /suite-cluster/keys/...-/app"). Cause not yet known: the key's write may have been in flight or lost with its node, or the make may have been answered before its key was stored, which would be production's ordering. Not yet replayed. scenarios/suite/RED.md has its line.
 - **`one_handler_at_a_time`**, every seed from 0 to 199, first listed at fd857a42. A stalled node and its replacement each ran the same actor. No code changed: 3d5a9abc changed the promise to one handler per node. So the code or the promise may have been wrong, and the record doesn't say which.
 - **`replaced_holder_work_stays_invisible`**, every seed from 0 to 199, first listed at fd857a42. A replaced holder's write was visible after a restore. No code changed here either: 3d5a9abc changed the promise to allow it until the next owner's first snapshot. Same doubt.
 - **`answered_writes_are_in_every_later_restore`**, seeds 119, 163 and 170 at 257e97c6, "node not booted". Fixed in the simulator at c6ceb303. That commit calls it the simulator's mistake, and the report from the same work says the wrong assumption is in the scenario.

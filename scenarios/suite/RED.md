@@ -179,7 +179,7 @@ is DST-FINDINGS 202's class above. Seed 0 there passes the setup with the vault 
 installs nothing. So no seed of these stands as the vault's own red or green after that merge; the one red-then-green is
 seed 3 at 4ac4a967e and 12feef44d.
 
-## A made app with no data key on the store (`made_keys_in_the_table` at the run's end; clock-back's)
+## A made app with no data key on the store (`made_keys_in_the_table` at the run's end; clock-back's, DST-FINDINGS 227, cause not yet known)
 
 `a_commit_after_its_new_holders_clock_steps_back` seed 2 placed its race and then failed at the run's end on another
 invariant. This is the scenarios binary's line, run as `temper-v2 dst` runs it (opt-level 2, `env -i`, an empty
@@ -192,7 +192,7 @@ The client heard an app made at position 4 of its tenant's platform log, and at 
 holds no data key for that app (S-DOOR-03: a made app's key is in the key table). The cause hasn't been read yet: the
 app's key write may never have been carried out, or may have been lost with its node, after the platform log answered
 the make. It is a red of its own, not the schedule's race: `commit_time_moves_only_forward` passed the placed commit
-on that seed, and seeds 6, 16 and 19, which placed the same race, pass.
+on that seed, and seeds 6, 16 and 19, which placed the same race, pass. Cause not yet known (DST-FINDINGS 227).
 
 ## The inherited-fire schedule places no race yet (log-position's)
 

@@ -68,13 +68,17 @@
 //!   read before its actor's last commit time, and the commit took the later of the two (S-COMMIT-01's "the later of
 //!   its log holder's wall clock and its actor's last commit time ... since the seam's `now` can go back across a
 //!   takeover or a clock step"). Its clock steps back after the takeover's first commit, not before the takeover: a
-//!   new holder claims the counter only once the old one's lease has run out on its own wall clock, which is past every
-//!   commit the old holder made in it, so a clock behind at the claim only puts the claim off. What it can break is
+//!   node that claims the counter from another node does so only once that node's lease has run out on the claimant's
+//!   own wall clock (`peer_read`), which is past every commit the old holder made in it, so a clock behind at the claim
+//!   only puts the claim off. A restart on its own node, or a claim after a handoff, takes the actor at once: the first
+//!   keeps its machine's clock, which the try's advance has run past the old life's commits, and the second isn't drawn
+//!   here, so a takeover's first commit behind the commit before it is not reached. What it can break is
 //!   `commit_time_moves_only_forward`'s to say at each step, of that commit after the one before it; the try says
 //!   which commit it placed (`note: ... clock back: ...`). A bump told anything but committed, no later epoch's holder,
-//!   or a second commit later than the first is a race not placed, and the next try goes on a fresh counter,
-//!   the stopped holder resumed or booted again first; with none of `MOVED_TRIES` placed, the run fails with the last
-//!   try's words.
+//!   or a second commit later than the first is a race not placed, said with "nothing tested", and the next try goes on
+//!   a fresh counter, the stopped holder resumed or booted again first; with none of `MOVED_TRIES` placed, the run fails
+//!   with the last try's words. A keyed write held twice it leaves to the suite's `a_repeat_gets_its_first_receipt`,
+//!   which holds at every step that no key is in two commits of one log.
 //!
 //! It names no SPEC promise until a plant registered for it shows it can fail (run/unit-notes/new-dst-design.md); what
 //! each of the counter's holds is S-COMMIT-03's, but the clock-back schedule's, which is S-COMMIT-01's, and what the
@@ -918,9 +922,11 @@ fn taken_over_then_fired(
 /// The step of the clock-back schedule's race a try that didn't place it names.
 const STEPPED_BACK: &str = "the step back";
 
-/// This node's wall clock stepped to `offset_ms` from the run's own clock, as a clock step moves it (`Step::SkewWall`,
-/// which holds it within the widest skew of the run's). A node with no clock is left as it is.
-fn clock_to(run: &mut Run, node: u64, offset_ms: i64) -> Result<(), Failure> {
+/// This node's wall clock stepped to `offset_ms` from the run's own clock by a clock step (`Step::SkewWall`), which
+/// holds it to nothing in the suite's runs, whose seam is off: `offset_ms` is what keeps it within the widest skew. The
+/// offset is read from the node's wall clock as a caller reads it, a jump ahead in force included. Whether the node had
+/// a clock to step.
+fn clock_to(run: &mut Run, node: u64, offset_ms: i64) -> Result<bool, Failure> {
     let now = {
         let world = run.sim.world();
         let run_ms = i64::try_from(world.wall_ms()).unwrap_or(i64::MAX);
@@ -932,9 +938,16 @@ fn clock_to(run: &mut Run, node: u64, offset_ms: i64) -> Result<(), Failure> {
         node_ms.map(|ms| i64::try_from(ms).unwrap_or(i64::MAX).saturating_sub(run_ms))
     };
     match now {
-        Some(now) => run.apply(Step::SkewWall(node, offset_ms.saturating_sub(now))),
-        None => Ok(()),
+        Some(now) => run
+            .apply(Step::SkewWall(node, offset_ms.saturating_sub(now)))
+            .map(|()| true),
+        None => Ok(false),
     }
+}
+
+/// The clock-back schedule's race not placed at this step: nothing tested on this counter, and the next try goes on.
+fn clock_missed(run: &Run, seed: u64, step: &str, said: &str) -> Missed {
+    not_placed_at(run, seed, step, format!("{said}: nothing tested"))
 }
 
 fn a_commit_after_its_holders_clock_steps_back(run: &mut Run, seed: u64, counter: &str) -> Tried {
@@ -969,12 +982,13 @@ fn a_commit_after_its_holders_clock_steps_back(run: &mut Run, seed: u64, counter
 }
 
 /// A bump of this counter under this key, asked first at this node, told committed: the position its receipt names.
-fn bumped_at(run: &mut Run, seed: u64, counter: &str, (key, node): (&str, u64)) -> Result<u64, Missed> {
+/// Told anything else, the step it was for wasn't placed.
+fn bumped_at(run: &mut Run, seed: u64, counter: &str, (key, node, step): (&str, u64, &str)) -> Result<u64, Missed> {
     let asked = bump(run, seed, counter, key)?;
     let said = told(&run.ask(To::Prefer(node), &asked)?);
     committed(said.as_ref()).ok_or_else(|| {
         let said = format!("{counter}'s bump under {key} was told {said:?}");
-        not_placed_at(run, seed, STEPPED_BACK, said)
+        clock_missed(run, seed, step, &said)
     })
 }
 
@@ -989,7 +1003,7 @@ fn taken_over_then_stepped_back(
     widest: i64,
 ) -> Tried {
     run.apply(Step::Advance(past_the_lease(run)))?;
-    let after = bumped_at(run, seed, counter, (&format!("{counter}-after"), other))?;
+    let after = bumped_at(run, seed, counter, (&format!("{counter}-after"), other, TAKEOVER))?;
     let actor = actor_of(run, counter);
     let holder = match run.sim.world().owner(&actor) {
         Some((Some(holder), later)) if epoch.is_some_and(|epoch| later > epoch) => holder,
@@ -998,11 +1012,15 @@ fn taken_over_then_stepped_back(
                 "{counter}'s owner record says {owner:?} after the bump at {after}, where node {old} held it at epoch \
                  {epoch:?}"
             );
-            return Err(not_placed_at(run, seed, STEPPED_BACK, said));
+            return Err(clock_missed(run, seed, TAKEOVER, &said));
         }
     };
-    clock_to(run, holder, widest.saturating_neg())?;
-    let back = bumped_at(run, seed, counter, (&format!("{counter}-back"), holder))?;
+    if !clock_to(run, holder, widest.saturating_neg())? {
+        let said = format!("{counter}'s holder, node {holder}, has no clock to step back");
+        return Err(clock_missed(run, seed, STEPPED_BACK, &said));
+    }
+    let back_key = format!("{counter}-back");
+    let back = bumped_at(run, seed, counter, (&back_key, holder, STEPPED_BACK))?;
     // The race: on the new holder's log, the commit at `back` has the time of the commit before it.
     let logs = served(run, seed, counter)?;
     let log = logs.iter().find(|(node, _)| *node == holder).map(|(_, log)| log);
@@ -1010,12 +1028,17 @@ fn taken_over_then_stepped_back(
         .map(|log| log.iter().map(|(_, commit)| commit).collect())
         .unwrap_or_default();
     let at = commits.iter().position(|commit| commit.position == back);
-    let (Some(this), Some(before)) = (
+    let keyed = log.is_some_and(|log| keyed_in(log, &back_key) == [back]);
+    let (Some(this), Some(before), true) = (
         at.and_then(|at| commits.get(at)),
         at.and_then(|at| at.checked_sub(1)).and_then(|at| commits.get(at)),
+        keyed,
     ) else {
-        let said = format!("node {holder}'s log of {counter} holds no commit before its bump at {back}");
-        return Err(not_placed_at(run, seed, STEPPED_BACK, said));
+        let said = format!(
+            "node {holder}'s log of {counter} holds no commit before its bump under {back_key} at {back}, or holds the \
+             bump elsewhere"
+        );
+        return Err(clock_missed(run, seed, STEPPED_BACK, &said));
     };
     let (time, last) = (&this.commit_time, &before.commit_time);
     if time < last {
@@ -1035,7 +1058,7 @@ fn taken_over_then_stepped_back(
             before.position,
             ms_of(last)
         );
-        return Err(not_placed_at(run, seed, STEPPED_BACK, said));
+        return Err(clock_missed(run, seed, STEPPED_BACK, &said));
     }
     eprintln!(
         "note: seed {seed} clock back: {actor} at {back} on node {holder}, its clock stepped back, committed at {:?} ms, \
