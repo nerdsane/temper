@@ -1,5 +1,5 @@
 check: 48-scope
-line: crates/temper-api/src/lib.rs: fn asks_whose_issuer in `impl Asking` says which ask's answer a node keeps for its life
+line: crates/temper-api/src/lib.rs: fn asks_whose_issuer in `impl Asking` says which ask a node answers from the cluster's claims it kept
 by: plantwriter-2
 why: S-TENANT-01 and S-LOG-11: the API's Asking says every ask it makes is the door's first, whatever its stage, so the shell answers each ask only from the cluster's kept claims and keeps for the node's life, under the cluster's scope, any reply that `keeps` takes. 48-scope catches it by CLAIM_ASK_FNS's text pin of this function, not by a probe: no behaviour probe of 48-scope reads the Asking side.
 
