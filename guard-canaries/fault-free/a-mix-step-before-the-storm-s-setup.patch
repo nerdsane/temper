@@ -1,6 +1,6 @@
 # A canary: the storm takes a step of its mix before its setup, so that step runs with the faults held. The call
 # after the setup is still begin_faults; the guard must fail it by what the storm runs before its faults begin.
-# expect: decision 207: scenarios/suite/storm.rs runs a_step before the storm's faults begin, by way of storm
+# expect: decision 207: scenarios/suite/storm.rs reaches a_step before the storm's faults begin, by way of storm
 diff --git a/scenarios/suite/storm.rs b/scenarios/suite/storm.rs
 index f081f9de5..94234efce 100644
 --- a/scenarios/suite/storm.rs

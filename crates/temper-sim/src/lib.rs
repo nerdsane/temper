@@ -1602,6 +1602,21 @@ pub trait Scenario {
     }
 }
 
+/// What lets an ask enter a node while the run's faults are held (decision 207): the mark of a request of the install
+/// path, which a run's setup makes for each request of that path and nothing else may (the fault-free guard holds its
+/// making to the storm's `install`). It is neither cloned nor copied, so one is the one request's; `Sim::call` and
+/// `Sim::send` refuse any ask while the faults are held but inside `Sim::with_held_pass`.
+#[derive(Debug)]
+pub struct HeldPass(());
+
+impl HeldPass {
+    /// The mark of one request of the install path.
+    #[must_use]
+    pub const fn of_the_install_path() -> Self {
+        Self(())
+    }
+}
+
 /// A run that broke a rule, with what replays it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Failure {
@@ -1997,6 +2012,10 @@ pub struct Sim<M: MakesMachine> {
     kinds_on: Vec<FaultKind>,
     /// The seed's faults while a run started with them held has not begun them ([`Self::start_with_faults_held`]).
     held_faults: Option<Vec<FaultKind>>,
+    /// How many asks under the install path's mark are entering a node now (`with_held_pass`).
+    passes_open: usize,
+    /// A request of the workload's own the scheduler drew while the faults were held, refused at its step.
+    held_refused: Option<(String, usize)>,
 }
 
 /// Whether each run keeps its fault coverage when it ends. Only the scenarios binary's `--coverage` sets it, so no trace
@@ -2106,6 +2125,34 @@ impl<M: MakesMachine> Sim<M> {
         self.options.faults = held;
         if let Some(outside) = &self.options.outside {
             outside.world.resume_seeded_faults();
+        }
+        Ok(())
+    }
+
+    /// Whether this run's faults are held: started by [`Self::start_with_faults_held`] and not yet begun by
+    /// [`Self::begin_faults`]. What a run may do before its faults begin is read from this, the one place they are held.
+    #[must_use]
+    pub const fn faults_held(&self) -> bool {
+        self.held_faults.is_some()
+    }
+
+    /// An ask of the install path, under its mark: while the faults are held, `call` and `send` take an ask only in here.
+    pub fn with_held_pass<R>(&mut self, _pass: &HeldPass, ask: impl FnOnce(&mut Self) -> R) -> R {
+        self.passes_open = self.passes_open.saturating_add(1);
+        let asked = ask(self);
+        self.passes_open = self.passes_open.saturating_sub(1);
+        asked
+    }
+
+    /// Decision 207: while the run's faults are held, an ask enters a node only under the install path's mark, whatever
+    /// way the code sent it; any other fails the run, naming it.
+    fn refuse_while_held(&self, actor: &str, body: &[u8]) -> Result<(), Failure> {
+        if self.faults_held() && self.passes_open == 0 {
+            return Err(self.failure(format!(
+                "an ask entered a node before the faults began: {actor}, {} bytes, not under the install path's mark \
+                 (decision 207)",
+                body.len()
+            )));
         }
         Ok(())
     }
@@ -2236,6 +2283,8 @@ impl<M: MakesMachine> Sim<M> {
             modules_store: None,
             kinds_on: vec![],
             held_faults: None,
+            passes_open: 0,
+            held_refused: None,
         };
         sim.kinds_on.clone_from(&sim.options.faults);
         sim.cluster.record_outputs();
@@ -2456,6 +2505,12 @@ impl<M: MakesMachine> Sim<M> {
             Some(step) => step,
             None => self.ordinary_step(scenario),
         };
+        if let Some((actor, bytes)) = self.held_refused.take() {
+            return Err(self.failure(format!(
+                "an ask entered a node before the faults began: {actor}, {bytes} bytes, the workload's own, not under the \
+                 install path's mark (decision 207)"
+            )));
+        }
         self.take(step, scenario)?;
         if let Some((node, holder)) = self.creep_wanted.take() {
             self.creep(node, holder, scenario)?;
@@ -2620,6 +2675,7 @@ impl<M: MakesMachine> Sim<M> {
     /// from the first node up. Says the call's id, which its end carries (`Event::Answered`'s `call`), so its caller
     /// knows its own end from another caller's of the same bytes.
     pub fn send(&mut self, from: u64, actor: &str, body: &[u8], scenario: &mut impl Scenario) -> Result<u64, Failure> {
+        self.refuse_while_held(actor, body)?;
         let up = self.up().first().copied();
         let from = up.filter(|_| self.gone.contains(&from)).unwrap_or(from);
         self.until_it_runs(from, scenario)?;
@@ -2839,6 +2895,7 @@ impl<M: MakesMachine> Sim<M> {
     /// caller's of the same bytes. For the suite's front, whose requests began at the node (`before_a_request`), the hold
     /// here is a second look that passes at once within that life of the node.
     pub fn call(&mut self, from: u64, actor: &str, body: &[u8], scenario: &mut impl Scenario) -> Result<u64, Failure> {
+        self.refuse_while_held(actor, body)?;
         let up = self.up().first().copied();
         let lost = self.gone.contains(&from) || self.options.stay_dead.contains(&from);
         let from = up.filter(|_| lost).unwrap_or(from);
@@ -4117,6 +4174,11 @@ impl<M: MakesMachine> Sim<M> {
         let Some(request) = scenario.next_request(&mut self.work) else {
             return vec![];
         };
+        // Decision 207: while the faults are held, a request of the workload's own is refused, at the step that drew it.
+        if self.faults_held() && self.passes_open == 0 {
+            self.held_refused = Some((request.actor, request.body.len()));
+            return vec![];
+        }
         // A node whose clock creeps ahead is the one that can take an actor from a live holder.
         let creeping = self.later.iter().find_map(|(_, step)| match step {
             Step::ClockAhead(node, _) if from.contains(node) => Some(*node),
@@ -4730,6 +4792,7 @@ impl<M: MakesMachine> Sim<M> {
         // What a script held for this moment comes to the node's listener, which holds it as any caller's until the node is
         // ready, and the turn goes on meanwhile.
         for (_, actor, body) in held {
+            self.refuse_while_held(&actor, &body)?;
             if let Some(step) = self.handed_on_or_held(node, Request { actor, body }) {
                 self.take(step, scenario)?;
             }
@@ -4901,9 +4964,14 @@ impl<M: MakesMachine> Sim<M> {
             for node in self.options.nodes.clone() {
                 // A node's outside work begins once its program runs it off its handlers (`temper_host::program`).
                 if self.cluster.booted(node) && !self.cluster.paused(node) && self.runs_off_handlers(node) {
-                    // What the node's work reads of time itself is its node's clock, as anything a node runs reads.
+                    // What the node's work reads of time itself is its node's clock, as anything a node runs reads. A
+                    // node with no clock now has no process, so its work takes no turn, as its program takes none.
+                    let Some(wall_ms) = self.wall_on(node) else {
+                        continue;
+                    };
+                    let mono_ms = self.cluster.mono_ms(node);
                     let (cluster, work) = (&self.cluster, &mut self.outside_work);
-                    let asks = cluster.on_its_clock(node, || work.turn(node, cluster.elapsed_ms()));
+                    let asks = cluster.on_its_clock(node, || work.turn(node, (cluster.elapsed_ms(), mono_ms, wall_ms)));
                     asked.extend(asks.into_iter().map(|ask| (node, ask)));
                     // What the work said to keep loaded reaches the node's engine as `Node::keep_loaded` sends it there.
                     for (actor, keep) in self.outside_work.kept(node) {
