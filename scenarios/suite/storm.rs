@@ -439,8 +439,9 @@ pub struct Judge {
     /// is open to its caller whatever the shell heard of it, so the quiet phase asks it again under its key.
     pub told_nothing: Vec<usize>,
     /// Each write the key-again step sent as another write under a move's key (`Run::a_key_again`), as the kernel's form
-    /// of it: the only writes, however often asked (its quiet phase's repeats among them), the audit
-    /// holds to that other write's commit under their key rather than to one of their own (audit.rs `another_writes`).
+    /// of it: the only writes, however often asked (its quiet phase's repeats among them), whose refusal as their key's
+    /// conflict the audit holds to a commit of another action under their key by the bucket alone (audit.rs
+    /// `another_writes`).
     pub other_writes: Vec<Vec<u8>>,
     /// Every event since a written schedule began to listen, in order, each with the transition it came at and the
     /// run's clock then: what an observer of the nodes' network and reports heard, for that schedule's own judging.
