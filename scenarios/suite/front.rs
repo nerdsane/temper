@@ -14,7 +14,7 @@
 //! another request's end: two callers' moves of one record can be at their actor at once, from two nodes.
 //!
 //! While the run's faults are held (decision 207), the fronts send no try of a caller not marked as the install path's
-//! (`storm::OfTheInstallPath`, which only `install` makes): `Front::drive` fails the run, naming the request, so no
+//! (`temper_sim::HeldPass`, which only the storm's `install` makes): `Front::drive` fails the run, naming the request, so no
 //! request of the storm's own runs under no fault, whatever way the code began it. Its canary, the dodge of the guard's
 //! walk the reach review found (guard-canaries/runtime/a-move-sent-through-a-caller-before-the-faults.patch): the
 //! storm's setup sends a move through `a_caller`, which the walk allows, and the run fails at its setup.
@@ -42,11 +42,11 @@ use temper_kernel::outside::Journaled;
 use temper_kernel::platform::PlatformMachine;
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce};
 use temper_kernel::status::{ActorReport, AppServed, KernelCommit, NodeReport};
-use temper_sim::{ASK_HEAR_ITS_END_MS, ASK_WITHIN_MS, Begun, Event, Failure, NodeVault, Schedule, Sim};
+use temper_sim::{ASK_HEAR_ITS_END_MS, ASK_WITHIN_MS, Begun, Event, Failure, HeldPass, NodeVault, Schedule, Sim};
 
 use super::apps;
 use super::invariant::{FrontTry, Heard};
-use super::storm::{Judge, OfTheInstallPath};
+use super::storm::Judge;
 use crate::client::{self, Ask, Asks, To, Tries, Turn, Way};
 
 /// The routes, as one cluster's program runs them, with the cluster's root key the seed draws, and where admission
@@ -72,8 +72,6 @@ pub struct Front {
     tries_begun: u64,
     /// The run's seed, which a failure of the fronts names.
     seed: u64,
-    /// The install path's mark for the next caller begun (`storm::Run::install`), which that caller carries.
-    next_install: Option<OfTheInstallPath>,
 }
 
 /// The cluster's root key the seed draws, which every node of its run is configured with, as each of serve's reads its
@@ -102,7 +100,6 @@ impl Front {
             next_caller: 0,
             tries_begun: 0,
             seed,
-            next_install: None,
         }
     }
 
@@ -116,7 +113,7 @@ impl Front {
         to: To,
         moves: Option<&str>,
         request: Box<dyn Fn(u64) -> ApiRequest>,
-        now_ms: u64,
+        (now_ms, pass): (u64, Option<HeldPass>),
     ) -> u64 {
         self.begin(Calling {
             id: 0,
@@ -127,7 +124,7 @@ impl Front {
             shell: None,
             reads_a_status_at: None,
             tried: None,
-            install: None,
+            install: pass,
         })
     }
 
@@ -150,15 +147,8 @@ impl Front {
     fn begin(&mut self, mut calling: Calling) -> u64 {
         self.next_caller = self.next_caller.saturating_add(1);
         calling.id = self.next_caller;
-        calling.install = self.next_install.take();
         self.callers.push(calling);
         self.next_caller
-    }
-
-    /// The next caller begun is a request of the install path, by its mark, which only the install path makes
-    /// (decision 207).
-    pub fn of_the_install_path(&mut self, mark: OfTheInstallPath) {
-        self.next_install = Some(mark);
     }
 
     /// How many callers have a request in flight.
@@ -331,7 +321,12 @@ impl Front {
                 actor: &ask.actor,
                 body: &ask.body,
             };
-            let call = client::send_now(sim, judge, ask.node, sent)?;
+            // An ask of the install path's caller enters its node under that caller's mark (decision 207).
+            let pass = self.callers.iter().find(|calling| calling.id == ask.caller).and_then(|calling| calling.install.as_ref());
+            let call = match pass {
+                Some(pass) => sim.with_held_pass(pass, |sim| client::send_now(sim, judge, ask.node, sent))?,
+                None => client::send_now(sim, judge, ask.node, sent)?,
+            };
             judge.sent_as(call);
         }
     }
@@ -539,9 +534,10 @@ struct Calling {
     shell: Option<Pin<Box<dyn Future<Output = ApiAnswer>>>>,
     /// The node its try's shell reads a status at, while it goes on.
     reads_a_status_at: Option<u64>,
-    /// The install path's mark, if it is that path's request (`storm::OfTheInstallPath`): while the run's faults are
-    /// held, a caller without it fails the run before any try of it is sent (`Front::drive`).
-    install: Option<OfTheInstallPath>,
+    /// The install path's mark, if it is that path's request (`temper_sim::HeldPass`), handed with the request: while
+    /// the run's faults are held, a caller without it fails the run before any try of it is sent (`Front::drive`), and
+    /// each ask of one with it enters its node under it (`Sim::with_held_pass`).
+    install: Option<HeldPass>,
     /// Where its try going on is in the judge's record of the tries (`Judge::tried`).
     tried: Option<usize>,
 }
