@@ -40,8 +40,11 @@ pub struct Runs {
     left_by_failed_runs: BTreeSet<(String, String, u64)>,
     /// Each commit on its way, by node and work: its actor, and the keys its `Committing` read that it writes, until its
     /// report says whether it committed.
-    on_its_way: BTreeMap<(u64, u64), (String, Vec<Vec<u8>>)>,
+    on_its_way: BTreeMap<(u64, u64), OnItsWay>,
 }
+
+/// A commit on its way, as its `Committing` read it: its actor, and the keys of the rows it writes.
+type OnItsWay = (String, Vec<Vec<u8>>);
 
 fn timers_now<A: SimActor>(cluster: &Cluster<A>, node: u64, actor: &str) -> Option<BTreeSet<(String, u64)>> {
     let rows = cluster.timers_now(node, actor)?;
