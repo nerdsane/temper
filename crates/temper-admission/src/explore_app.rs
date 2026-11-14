@@ -1294,7 +1294,9 @@ fn kind_of_key(
             // A child's id is made of its parent's: such an input takes the parent's slots, and the search names
             // children under them (`children_named`).
             Some(record_type) => InputKind::Id {
-                record_type: child_type(app, ty).and_then(|(_, parent)| type_index(app, parent)).unwrap_or(record_type),
+                record_type: child_type(app, ty)
+                    .and_then(|(_, parent)| type_index(app, parent))
+                    .unwrap_or(record_type),
                 first_move: names_a_first_move(app, action, key),
             },
             None => InputKind::Wide { small_set: Vec::new() },
