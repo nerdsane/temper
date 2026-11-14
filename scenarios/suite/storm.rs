@@ -30,8 +30,8 @@ use temper_kernel::control::{ControlReply, ControlRequest};
 use temper_kernel::platform::PlatformMachine;
 use temper_sim::outside::{Answer, Outside, Turn};
 use temper_sim::{
-    BundleStore, Event, Failure, HeldPass, ModulesStore, Options, OutsideWork, Request, Scenario, Schedule, Sim, Step,
-    VaultAt, World,
+    BundleStore, Event, Failure, Focus, HeldPass, ModulesStore, Options, OutsideWork, Request, Scenario, Schedule, Sim,
+    Step, VaultAt, World,
 };
 
 use super::apps::{self, Loaded, Place};
@@ -189,6 +189,12 @@ enum Kind {
     /// A person reads one of its tenant's installed apps through a node's front, by production's GET routes
     /// (`Run::a_read`).
     Read,
+    /// A caller asks again, under its key, a move the client finished, with the same request or another body under that
+    /// key (`Run::a_key_again`): S-COMMIT-03's repeat, and a write under another write's key.
+    KeyAgain,
+    /// A person makes a new record: the counter's first move on an id none of the storm's records has had, under the
+    /// faults (`Run::a_make`), so a seed never runs out of live records and makes are part of the workload (S-COMMIT-04).
+    Make,
 }
 
 /// How often a storm draws each kind, out of 11,500, before its seed scales the mix: a storm draw.
@@ -217,21 +223,85 @@ const READ_ROUTES: usize = 4;
 pub struct Storm {
     /// The apps each of its tenants installs, by their readable names in `APP_NAMES`.
     apps: &'static [&'static str],
+    /// How many tenants its platform makes, and how many records of each app its callers ask of, each as likely: its
+    /// seed draws one of each.
+    tenants: &'static [usize],
+    records: &'static [usize],
     /// How often it draws each kind of step but a read, and a read, on one scale, before its seed scales them.
     kinds: &'static [(Kind, u32)],
     reads: u32,
+    /// What faults it leans on (`Options::weighted_for_a_storm`).
+    focus: Focus,
     /// The invariants it holds every step of its run to, and the end look.
     judges: fn() -> Vec<Box<dyn Invariant>>,
+    /// How many steps it draws, each as likely: its seed draws one.
+    steps: &'static [usize],
+    /// Whether its quiet phase asks again, as temperd's storms' quiet phase has each actor take a write (decision 208), by
+    /// its request and under its key, every storm move whose caller the front told nothing (a 503, or no answer), its
+    /// shell's asks of its record or not (`Run::open`), and the audit's floor, that its look holds a receipt, is held
+    /// after the quiet phase rather than after the storm. The storm of every invariant and the written schedules keep
+    /// the floor after the storm, until that storm goes (the design's landing 9).
+    asks_again_in_the_quiet: bool,
 }
 
 /// The storm of every app of the suite and every invariant (`a_storm_holds_every_invariant`), and the storm the written
 /// schedules start as.
 pub const EVERY_INVARIANT: Storm = Storm {
     apps: &APP_NAMES,
+    tenants: &TENANTS,
+    records: &RECORDS,
     kinds: &KINDS,
     reads: READS,
+    focus: Focus::NONE,
     judges: invariant::every,
+    steps: &STEPS,
+    asks_again_in_the_quiet: false,
 };
+
+/// The commits and logs storm (decision 208, the design's storm 1: run/audit-13-nov/H-temperd-way-design.md in the
+/// records): one tenant's counter, a few records of it, its callers' moves and reads at the nodes' fronts and the seed's
+/// own schedule, leaning on what moves an actor and its log (crashes, torn writes and lost syncs, stalls, takeovers, the
+/// store's losses, the disk, clock skew and a slow store), and drawing disk corruption with the disk's faults (decision
+/// 209). Every invariant judges it; it is the home of those of one commit and one log.
+pub const COMMITS_AND_LOGS: Storm = Storm {
+    apps: &["counter"],
+    tenants: &COMMITS_TENANTS,
+    records: &COMMITS_RECORDS,
+    kinds: &COMMITS_KINDS,
+    reads: COMMITS_READS,
+    focus: Focus {
+        families: COMMITS_FAMILIES,
+        corrupts_disks: true,
+    },
+    judges: invariant::every,
+    steps: &COMMITS_STEPS,
+    asks_again_in_the_quiet: true,
+};
+/// How many steps the commits storm draws: 160, the shortest that met its reach targets, the make step drawing new
+/// records under its faults (run/logs/storm-reshape/ in the records, decision 208).
+const COMMITS_STEPS: [usize; 1] = [160];
+/// How many tenants the commits storm's platform makes: one, so its callers' moves land on few actors.
+const COMMITS_TENANTS: [usize; 1] = [1];
+/// How many records of the counter its callers ask of, each as likely: few, so races land on one record.
+const COMMITS_RECORDS: [usize; 2] = [2, 4];
+/// How often the commits storm draws each kind of step but a read, on `KINDS`' scale: its callers' moves, the seed's own
+/// schedule, a move asked again under its key, and a new record's make; its apps install before any fault, and its
+/// counter reads no grant.
+const COMMITS_KINDS: [(Kind, u32); 4] = [
+    (Kind::Request, 2_000),
+    (Kind::Schedule, 8_000),
+    (Kind::KeyAgain, 1_000),
+    (Kind::Make, 1_000),
+];
+/// How often it draws a read, on the same scale: as often as a move and more, for the reads' judges.
+const COMMITS_READS: u32 = 4_000;
+/// The factor of each family of faults for the commits storm, by `Focus`'s places: a takeover and clock skew 2, every
+/// other family 1. Chosen by reach (decision 208): over seeds 0-38 of 0-63 at 40 to 160 steps, the factors that
+/// had crashes, torn writes, stalls, the store's losses, the disk and slowness at 2 and a takeover and clock skew at 4
+/// let 63 of 620 storm writes reach their record and 19 commit under the faults (a node reached its 228th process in
+/// one run), where these let 244 of 730 reach it and 77 commit, the same as every family at 1 (273 of 771, 77), with
+/// more takeovers (258 against 175) for the commit-path races (run/logs/storm-reshape/ in the records).
+const COMMITS_FAMILIES: [u32; 12] = [1, 1, 1, 2, 1, 1, 1, 1, 2, 1, 1, 1];
 
 impl Storm {
     /// Whether its tenants install this app, by its place among `APP_NAMES` (a written schedule's own app, past them, is
@@ -285,9 +355,9 @@ impl Swarm {
     pub fn of(seed: u64, shape: &Storm) -> Self {
         let mut draw = Schedule::stream(seed, "suite storm");
         let count = NODES[draw.choose(NODES.len())];
-        let steps = STEPS[draw.choose(STEPS.len())];
-        let records = RECORDS[draw.choose(RECORDS.len())];
-        let tenants = TENANTS[draw.choose(TENANTS.len())];
+        let steps = shape.steps[draw.choose(shape.steps.len())];
+        let records = shape.records[draw.choose(shape.records.len())];
+        let tenants = shape.tenants[draw.choose(shape.tenants.len())];
         let mut kinds: Vec<(Kind, u32)> = shape
             .kinds
             .iter()
@@ -368,6 +438,11 @@ pub struct Judge {
     /// Which of `heard` are a storm move's own asks whose caller the front told nothing (a 503, or no answer): the move
     /// is open to its caller whatever the shell heard of it, so the quiet phase asks it again under its key.
     pub told_nothing: Vec<usize>,
+    /// Each write the key-again step sent as another write under a move's key (`Run::a_key_again`), as the kernel's form
+    /// of it: the only writes, however often asked (its quiet phase's repeats among them), whose refusal as their key's
+    /// conflict the audit holds to a commit of another action under their key by the bucket alone (audit.rs
+    /// `another_writes`).
+    pub other_writes: Vec<Vec<u8>>,
     /// Every event since a written schedule began to listen, in order, each with the transition it came at and the
     /// run's clock then: what an observer of the nodes' network and reports heard, for that schedule's own judging.
     /// `None` while none listens.
@@ -403,6 +478,9 @@ pub struct Judge {
     commits_at: BTreeMap<(u64, String), u64>,
     /// How many of `heard`, `tried` and `taken` the last look had.
     looked: (usize, usize, usize),
+    /// Whether the audit's floor is held at the run's end, after the quiet phase, as a storm that asks again in its
+    /// quiet phase holds it (`Storm::asks_again_in_the_quiet`), and not after the storm.
+    floor_at_the_end: bool,
 }
 
 impl Judge {
@@ -885,12 +963,14 @@ impl Judge {
         // The audit looks again, by its same rules, at every answer the client heard, the quiet phase's among them, and
         // says how much it judged by each rule, as the invariants that count do: a line on stderr the trace holds
         // nothing of.
-        let judged = super::audit::after_the_quiet_phase(&seen).map_err(|message| Failure {
+        let fails = |message| Failure {
             seed: seen.seed,
             transition: seen.transition,
             message,
             trace: seen.trace.clone(),
-        })?;
+        };
+        let judged =
+            super::audit::after_the_quiet_phase(&seen, self.floor_at_the_end, &self.other_writes).map_err(fails)?;
         eprintln!("note: seed {} audit judged: {judged:?}", seen.seed);
         Ok(())
     }
@@ -944,6 +1024,12 @@ pub struct Run {
     grants_draw: Schedule,
     /// What each read step asks, on a stream of its own.
     reads_draw: Schedule,
+    /// What each step that asks a move again under its key asks, on a stream of its own.
+    again_draw: Schedule,
+    /// What each step that makes a new record asks, on a stream of its own, and how many such steps it has made, which
+    /// names each one's record.
+    make_draw: Schedule,
+    made_new: u64,
     asked: u64,
     /// Each actor a caller has written to, with its app's place, its record's type and its id.
     written: Vec<(String, (Place, String, String))>,
@@ -987,6 +1073,13 @@ pub struct Run {
     /// Each of the storm's moves begun and left in flight at the fronts (`begin`), by its caller's number, with where its
     /// first try went.
     flying: Vec<(u64, Request, To)>,
+    /// Each keyed move at a node's front whose caller the front told nothing (a 503, or no answer), by its request and
+    /// where it was sent, in the order its caller's tries ended: what such a storm asks again in its quiet phase
+    /// (`Storm::asks_again_in_the_quiet`), its shell's asks of its record or not.
+    told_nothing: Vec<(To, Request)>,
+    /// How far a storm that asks again in its quiet phase reached under its faults (`Reach`), from the faults' start to
+    /// the storm's end: `None` before and after, and for a storm whose quiet phase does not ask again.
+    reach: Option<Reach>,
     /// Which of its tenant's people first asked each move under its key, as the front signs it in.
     asked_as: BTreeMap<String, usize>,
     /// Each made tenant whose pager is to be made once the start's first pass at the install path is over.
@@ -1002,10 +1095,11 @@ pub struct Run {
 type SimStart = fn(u64, Options, &mut Judge) -> Result<Sim<PlatformMachine>, Failure>;
 
 impl Run {
-    /// The seed's cluster up for the storm, holding the storm's apps, with the seed's faults held until its setup has
-    /// installed them (`Run::storm`, decision 207), as temperd's own storm starts from ready actors.
-    pub fn start_for_the_storm(seed: u64) -> Result<Self, Ending> {
-        Self::starting(seed, &EVERY_INVARIANT, vec![], |seed, options, judge| {
+    /// The seed's cluster up for a storm (`EVERY_INVARIANT`, or a focused storm of decision 208), holding its apps,
+    /// with the seed's faults held until its setup has installed them (`Run::storm`, decision 207), as temperd's own
+    /// storm starts from ready actors.
+    pub fn start_for_the_storm(seed: u64, shape: &'static Storm) -> Result<Self, Ending> {
+        Self::starting(seed, shape, vec![], |seed, options, judge| {
             Sim::<PlatformMachine>::start_with_faults_held(seed, options, judge)
         })
     }
@@ -1116,7 +1210,7 @@ impl Run {
                 cluster: CLUSTER.to_owned(),
                 world,
             }),
-            ..Options::weighted_for_a_storm(seed)
+            ..Options::weighted_for_a_storm(seed, shape.focus)
         };
         let mut judge = Judge {
             invariants: (shape.judges)(),
@@ -1140,6 +1234,7 @@ impl Run {
             served: vec![],
             by_a_shell: vec![],
             told_nothing: vec![],
+            other_writes: vec![],
             listened: None,
             watch: None,
             moves: vec![],
@@ -1152,6 +1247,7 @@ impl Run {
             restoring: BTreeSet::new(),
             commits_at: BTreeMap::new(),
             looked: (0, 0, 0),
+            floor_at_the_end: shape.asks_again_in_the_quiet,
         };
         let mut sim =
             start(seed, options, &mut judge).map_err(|failure| Ending::failed(failure.trace, failure.message))?;
@@ -1171,6 +1267,9 @@ impl Run {
             people_draw: Schedule::stream(seed, "suite storm people"),
             grants_draw: Schedule::stream(seed, "suite storm grants"),
             reads_draw: Schedule::stream(seed, "suite storm reads"),
+            again_draw: Schedule::stream(seed, "suite storm key again"),
+            make_draw: Schedule::stream(seed, "suite storm make"),
+            made_new: 0,
             asked: 0,
             written: vec![],
             committed_on: BTreeSet::new(),
@@ -1192,6 +1291,8 @@ impl Run {
             installs_through: 0,
             last_install_heard: None,
             flying: vec![],
+            told_nothing: vec![],
+            reach: None,
             asked_as: BTreeMap::new(),
             pagers_after_the_first_pass: vec![],
             first_pass_over: false,
@@ -1945,11 +2046,25 @@ impl Run {
     fn the_callers(
         &mut self,
         request: &Request,
-        (caller, _to): (u64, To),
+        (caller, to): (u64, To),
         answer: Option<&temper_api::ApiAnswer>,
     ) -> Result<Asked, Failure> {
         let told = answer.is_some_and(|answer| !front::unavailable(answer));
+        let keyed = Asks::of(&request.body) == Asks::UnderItsKey;
+        if !told && keyed {
+            self.told_nothing.push((to, request.clone()));
+        }
         let its_own = |heard: &Heard| heard.front_request == Some(caller) && heard.actor == request.actor;
+        if let Some(reach) = self.reach.as_mut().filter(|_| keyed) {
+            reach.writes = reach.writes.saturating_add(1);
+            reach.reached = reach
+                .reached
+                .saturating_add(u64::from(self.judge.heard.iter().any(its_own)));
+            let committed = answer.is_some_and(|answer| told && front::done(answer));
+            reach.committed = reach.committed.saturating_add(u64::from(committed));
+            let made = move_of(&request.body).is_some_and(|asked| reach.make_keys.contains(&asked.key));
+            reach.makes_committed = reach.makes_committed.saturating_add(u64::from(committed && made));
+        }
         if let Some(answer) = answer.filter(|_| told) {
             let last = self.judge.heard.iter().rev().find(|heard| its_own(heard));
             let outcome = last.and_then(|heard| {
@@ -2009,6 +2124,7 @@ impl Run {
         }
         Ok(Asked {
             ended: if told { ended } else { None },
+            told: answer.filter(|_| told).map(|answer| answer.status),
         })
     }
 
@@ -2106,19 +2222,45 @@ impl Run {
         self.sim.run_for(steps.saturating_sub(taken), &mut self.judge)
     }
 
-    /// Each keyed ask a caller made at a node's door whose last try ended with no answer, or with one that stopped before
-    /// its key was looked up: it may have run, or nothing was heard of it (DST findings 185); and each storm move's ask
-    /// whose caller the front told nothing (`told_nothing`). A node's shell's ask for a request at its front is its
-    /// caller's request's, which that caller sends again under its key (`install_the_first`).
+    /// Each keyed ask a caller made at a node's door whose last try ended with no answer, or with one that stopped
+    /// before its key was looked up: it may have run, or nothing was heard of it (DST findings 185); and each storm
+    /// move's ask whose caller the front told nothing (`told_nothing`). A node's shell's ask for a request at its front
+    /// is its caller's request's, which that caller sends again under its key (`install_the_first`). Of a storm that
+    /// asks again in its quiet phase (`Storm::asks_again_in_the_quiet`), also each keyed move at a node's front whose
+    /// caller the front told nothing and that none of these asks under its key on its actor already: one whose shell
+    /// never reached its record left no ask of its own. Each by where it was sent, its request, what it asks, and
+    /// whether its shell never asked its record (true only for those last moves), which is when a front's refusal of its
+    /// repeat ends it (quiet.rs).
     #[must_use]
-    pub fn open(&self) -> Vec<Heard> {
+    pub fn open(&self) -> Vec<(To, Request, Asks, bool)> {
         let (by_a_shell, told_nothing) = (&self.judge.by_a_shell, &self.judge.told_nothing);
         let open = self.judge.heard.iter().enumerate().filter(|(at, heard)| {
             heard.is == Asks::UnderItsKey
                 && (!heard.answered() || stopped_before_its_key(heard) || told_nothing.contains(at))
                 && !by_a_shell.contains(at)
         });
-        open.map(|(_, heard)| heard.clone()).collect()
+        let mut open: Vec<(To, Request, Asks, bool)> = open
+            .map(|(_, heard)| (heard.to, heard.request(), heard.is, false))
+            .collect();
+        if self.shape.asks_again_in_the_quiet {
+            for (to, request) in &self.told_nothing {
+                let key = move_of(&request.body).map(|asked| asked.key);
+                let asked_already = open.iter().any(|(_, other, _, _)| {
+                    other.actor == request.actor && move_of(&other.body).map(|asked| asked.key) == key
+                });
+                if !asked_already {
+                    open.push((*to, request.clone(), Asks::of(&request.body), true));
+                }
+            }
+        }
+        open
+    }
+
+    /// Whether this run's storm asks again in its quiet phase (`Storm::asks_again_in_the_quiet`): the audit's floor is
+    /// held after its quiet phase.
+    #[must_use]
+    pub const fn floor_after_the_quiet(&self) -> bool {
+        self.shape.asks_again_in_the_quiet
     }
 
     /// The first request of the install path not yet gone through, sent again under its key, once: whether it went
@@ -2218,6 +2360,9 @@ impl Run {
         self.set_up_before_the_faults()?;
         self.sim.begin_faults().map_err(|why| self.failed(why))?;
         self.across.begin();
+        if self.shape.asks_again_in_the_quiet {
+            self.reach = Some(Reach::default());
+        }
         for _ in 0..self.swarm.steps {
             self.a_step()?;
         }
@@ -2230,7 +2375,13 @@ impl Run {
         );
         // What is still in flight goes on to its end, under the faults, before anything looks at the run as the storm
         // left it.
-        self.drain()
+        self.drain()?;
+        // How far a storm that asks again in its quiet phase reached under its faults: one line on stderr, which
+        // `temper-v2 dst` reads past as a note, and which the trace holds nothing of (the reach floors read it).
+        if let Some(reach) = self.reach.take() {
+            eprintln!("note: seed {} reach: {}", self.swarm.seed, reach.summary());
+        }
+        Ok(())
     }
 
     /// The storm's setup, before any fault (decision 207): the install path alone, with the seed's faults held, asked
@@ -2388,6 +2539,160 @@ impl Run {
             Kind::Deploy => self.install_next(|is| matches!(is, Install::Deploy(..) | Install::Adopted(..)))?,
             Kind::Grant => self.a_grant()?,
             Kind::Read => self.a_read()?,
+            Kind::KeyAgain => self.a_key_again()?,
+            Kind::Make => self.a_make()?,
+        }
+        Ok(())
+    }
+
+    /// A caller asks again, at a node's front, a move of the storm's the client finished, under its own key (decision 208,
+    /// S-COMMIT-03), each as likely: the same request, which may only get its first receipt; the same action with another
+    /// input, which may not commit as a second write; or another action, which may not either, since a key is compared
+    /// with its action (S-COMMIT-03: "the same key with a different action, params or principal is a typed conflict").
+    /// Each is of the same record and caller, with input its action takes, so the kernel reaches the key's dedup and does
+    /// not refuse the input first. For a counter, the same action with another input is a bump by one more than the move
+    /// bumped, or a start from one more than it started from, and a stop, which takes none, is asked as another action
+    /// instead; another action is a stop for a bump, and a bump by one for a start or a stop. No two of the counter's
+    /// actions take one input, so another action always carries other params too. A move of another app is asked again
+    /// the same. With no move finished, a step of the seed's own schedule.
+    fn a_key_again(&mut self) -> Result<(), Failure> {
+        // Each storm move the client finished under its key, and whether it heard it committed. A key the client heard
+        // commit is asked again whenever there is one, so another body meets the commit under its key, where S-COMMIT-03's
+        // typed conflict is: a key with no commit behind it says nothing of a repeat.
+        let earlier: Vec<(Request, MoveRequest, bool)> = self
+            .judge
+            .heard
+            .iter()
+            .filter(|heard| heard.is == Asks::UnderItsKey)
+            .filter_map(|heard| Some((heard.request(), move_of(&heard.body)?, receipt_heard(heard))))
+            .filter(|(_, asked, _)| asked.key.starts_with("storm-"))
+            .collect();
+        let committed: Vec<(Request, MoveRequest, bool)> =
+            earlier.iter().filter(|(_, _, committed)| *committed).cloned().collect();
+        let earlier = if committed.is_empty() { earlier } else { committed };
+        let Some((same, asked, on_a_commit)) = earlier.get(self.again_draw.choose(earlier.len().max(1))).cloned()
+        else {
+            return self.steps(1);
+        };
+        let how = self.again_draw.choose(3);
+        let at = self
+            .written
+            .iter()
+            .find(|(actor, _)| *actor == same.actor)
+            .map(|(_, at)| at.clone());
+        // Whether this is another write under the key: then the write is kept for the audit (`Judge::other_writes`).
+        let mut another = false;
+        let request = match at {
+            Some((place, set, record)) if how > 0 && set == COUNTER_SET => {
+                another = true;
+                let action = asked.action.as_str();
+                let number = |name: &str| {
+                    asked.input.iter().find_map(|(field, value)| match value {
+                        temper_ir::values::Value::Int(number) if field == name => {
+                            number.to_decimal().parse::<i128>().ok()
+                        }
+                        _ => None,
+                    })
+                };
+                let one_more = |name: &str| {
+                    let more = number(name).unwrap_or(0).saturating_add(1);
+                    vec![(name.to_owned(), apps::int(more))]
+                };
+                let (action, input) = match (how, action) {
+                    (1, "bump") => ("bump", one_more("amount")),
+                    (1, "start") => ("start", one_more("from_count")),
+                    (_, "bump") => ("stop", vec![]),
+                    _ => ("bump", vec![("amount".to_owned(), apps::int(1))]),
+                };
+                let made = apps::a_move(
+                    place,
+                    (set.as_str(), record.as_str()),
+                    (action, input),
+                    asked.principal,
+                    &asked.key,
+                );
+                // What it asked again: the same action with other input, or another action.
+                let variant = if action == asked.action.as_str() { 1 } else { 2 };
+                if let Some(reach) = self.reach.as_mut() {
+                    reach.again(variant, on_a_commit);
+                }
+                made.map_err(|why| self.failed(format!("another body under {}'s key: {why}", asked.key)))?
+            }
+            _ => {
+                if let Some(reach) = self.reach.as_mut() {
+                    reach.again(0, on_a_commit);
+                }
+                same
+            }
+        };
+        let nodes = self
+            .sim
+            .world()
+            .nodes()
+            .iter()
+            .map(temper_sim::NodeView::id)
+            .collect::<Vec<_>>();
+        let to = nodes
+            .get(self.again_draw.choose(nodes.len().max(1)))
+            .map_or(To::Any, |node| To::Prefer(*node));
+        if another {
+            self.judge.other_writes.push(request.body.clone());
+        }
+        if self.swarm.flying == 1 {
+            drop(self.ask(to, &request)?);
+            return Ok(());
+        }
+        self.begin(to, &request)?;
+        while self.front.in_flight() >= self.swarm.flying {
+            if let Some(over) = self.drive()?.0.first() {
+                return Err(self.unawaited(over));
+            }
+        }
+        Ok(())
+    }
+
+    /// A person makes a new record, all its draws from a stream of its own (`make_draw`): its tenant's counter's first
+    /// move (`start`) on an id none of the storm's records has had (`n<made>`), under a key of its own, from a count it
+    /// draws, at a node it draws, left in flight as the storm's own requests are. With no counter, a step of the seed's
+    /// schedule.
+    fn a_make(&mut self) -> Result<(), Failure> {
+        let at = self.make_draw.choose(self.places.len().max(1));
+        let Some(place) = self.places.get(at).and_then(|tenant| tenant.counter) else {
+            return self.steps(1);
+        };
+        self.made_new = self.made_new.saturating_add(1);
+        let record = format!("n{}", self.made_new);
+        let key = self.a_key();
+        let person = self.make_draw.choose(self.swarm.people.max(1));
+        let principal = apps::caller_as(place.tenant, CallerKind::Person, person);
+        let from_count = i128::try_from(self.make_draw.choose(10)).unwrap_or(0);
+        let input = vec![("from_count".to_owned(), apps::int(from_count))];
+        let request = apps::a_move(place, (COUNTER_SET, &record), ("start", input), principal, &key)
+            .map_err(|why| self.failed(format!("a new record's make: {why}")))?;
+        self.wrote(&request.actor, (place, COUNTER_SET, &record));
+        if let Some(reach) = self.reach.as_mut() {
+            reach.makes = reach.makes.saturating_add(1);
+            reach.make_keys.insert(key);
+        }
+        let nodes = self
+            .sim
+            .world()
+            .nodes()
+            .iter()
+            .map(temper_sim::NodeView::id)
+            .collect::<Vec<_>>();
+        let to = nodes
+            .get(self.make_draw.choose(nodes.len().max(1)))
+            .map_or(To::Any, |node| To::Prefer(*node));
+        if self.swarm.flying == 1 {
+            drop(self.ask(to, &request)?);
+            return Ok(());
+        }
+        self.begin(to, &request)?;
+        while self.front.in_flight() >= self.swarm.flying {
+            if let Some(over) = self.drive()?.0.first() {
+                return Err(self.unawaited(over));
+            }
         }
         Ok(())
     }
@@ -2973,6 +3278,64 @@ impl Run {
 
 /// The caller's move an ask carries, in whichever of the kernel's forms the shell asked it: as it came, under a
 /// condition, with the claims it was granted, or of its record's set. The quiet phase asks again by the caller's move.
+/// How far a storm that asks again in its quiet phase reached under its faults (`Storm::asks_again_in_the_quiet`), for
+/// the reach floors (decision 208): its keyed moves at the nodes' fronts, how many of them its shell asked of their
+/// record's actor, and how many were told committed; and its key-again steps by what they asked again (the same
+/// request, the same action with other input, or another action), each drawn and drawn on a key the client had heard
+/// commit.
+#[derive(Clone, Debug, Default)]
+struct Reach {
+    writes: u64,
+    reached: u64,
+    committed: u64,
+    again: [(u64, u64); 3],
+    /// The new records' makes it asked (`Run::a_make`), by their keys, and how many were told committed.
+    makes: u64,
+    make_keys: BTreeSet<String>,
+    makes_committed: u64,
+}
+
+impl Reach {
+    /// One key-again step, by what it asked again (`how`: 0 the same request, 1 other input, 2 another action), and
+    /// whether the key it asked under had a commit the client heard.
+    fn again(&mut self, how: usize, on_a_commit: bool) {
+        if let Some((drawn, committed)) = self.again.get_mut(how) {
+            *drawn = drawn.saturating_add(1);
+            *committed = committed.saturating_add(u64::from(on_a_commit));
+        }
+    }
+
+    fn summary(&self) -> String {
+        let [same, input, action] = self.again;
+        format!(
+            "storm writes {}, reached their record {}, committed under faults {}; key again: the same request {} ({} on a \
+             committed key), other input {} ({}), another action {} ({}); new records made {} ({} committed)",
+            self.writes,
+            self.reached,
+            self.committed,
+            same.0,
+            same.1,
+            input.0,
+            input.1,
+            action.0,
+            action.1,
+            self.makes,
+            self.makes_committed
+        )
+    }
+}
+
+/// Whether the client heard this ask told a receipt: committed, the first time or as a repeat.
+fn receipt_heard(heard: &Heard) -> bool {
+    let Some(Event::Answered { reply, .. }) = heard.ended.as_ref() else {
+        return false;
+    };
+    matches!(
+        MoveReply::from_bytes(reply),
+        Ok(MoveReply::Applied { .. } | MoveReply::Replayed { .. })
+    )
+}
+
 pub fn move_of(body: &[u8]) -> Option<MoveRequest> {
     if let Ok(asked) = MoveRequest::from_bytes(body) {
         return Some(asked);

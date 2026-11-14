@@ -234,19 +234,11 @@ impl Written {
             Some(limit) => &written[..written.len().min(limit)],
             None => &written[..],
         };
-        let same = written.len() == read.len()
-            && written
-                .iter()
-                .zip(read)
-                .all(|((key, sum_of), (got, value))| key == got && *sum_of == sum(value));
-        if same {
-            return Ok(());
-        }
-        Err(format!(
-            "a list under {prefix:?} read {} rows, and {} were written there",
-            read.len(),
-            written.len()
-        ))
+        let written: Vec<(&[u8], u64)> = written
+            .iter()
+            .map(|(key, sum)| (key.as_slice(), *sum))
+            .collect();
+        differs(&format!("a list under {prefix:?}"), &written, read).map_or(Ok(()), Err)
     }
 
     /// Rows an observer read from the database's committed files, outside every connection, under `prefix`, are
@@ -257,25 +249,18 @@ impl Written {
         prefix: &[u8],
         read: &[(Vec<u8>, Vec<u8>)],
     ) -> std::result::Result<(), String> {
-        let written: Vec<(&Vec<u8>, &u64)> = self
+        let written: Vec<(&[u8], u64)> = self
             .kv
             .range(prefix.to_vec()..)
             .take_while(|(key, _)| key.starts_with(prefix))
+            .map(|(key, sum)| (key.as_slice(), *sum))
             .collect();
-        let same = written.len() == read.len()
-            && written
-                .iter()
-                .zip(read)
-                .all(|((key, sum_of), (got, value))| *key == got && **sum_of == sum(value));
-        if same {
-            return Ok(());
-        }
-        Err(format!(
-            "the committed files under {prefix:?} hold {} rows, and {} were committed there, or a row this process \
-             never wrote",
-            read.len(),
-            written.len()
-        ))
+        differs(
+            &format!("the committed files under {prefix:?}"),
+            &written,
+            read,
+        )
+        .map_or(Ok(()), Err)
     }
 
     // ---- Timers and the wake row ----
@@ -393,5 +378,30 @@ impl Written {
         }
         self.staged.next_generation = Some(written.saturating_add(1));
         Ok(())
+    }
+}
+
+/// Where rows read differ from rows written, each written row its key and its value's sum, both in key order: the
+/// first row that differs, by its place and its key, or the two counts where one list only holds more rows.
+fn differs(what: &str, written: &[(&[u8], u64)], read: &[(Vec<u8>, Vec<u8>)]) -> Option<String> {
+    let at = written
+        .iter()
+        .zip(read)
+        .position(|((key, sum_of), (got, value))| *key != got.as_slice() || *sum_of != sum(value));
+    match at {
+        None if written.len() == read.len() => None,
+        None => Some(format!(
+            "{what} read {} rows, and {} were written there",
+            read.len(),
+            written.len()
+        )),
+        Some(at) if written[at].0 == read[at].0.as_slice() => Some(format!(
+            "{what} read its row {at} under key {:?} with a value this process never wrote there",
+            read[at].0
+        )),
+        Some(at) => Some(format!(
+            "{what} read its row {at} under key {:?}, where this process wrote key {:?}",
+            read[at].0, written[at].0
+        )),
     }
 }

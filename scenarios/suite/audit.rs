@@ -18,7 +18,22 @@
 //!   within the storm by the one client's tries (a handler that failed on a node's disk, its request asked again and
 //!   committed on another node: DST-FINDINGS 201) and in the quiet phase for every keyed write the storm left with no
 //!   answer, which may then commit. A later ask told `Replayed` onto that commit is no such ask: the commit was there
-//!   before it, so the refused or failed answer is held to it.
+//!   before it, so the refused or failed answer is held to it. Nor is the commit of another write under the same key
+//!   (the commits storm's key-again step sends one under a move's key: decision 208) held against a write refused as
+//!   that key's conflict (S-COMMIT-03: "the same key with a different action, params or principal is a typed
+//!   conflict"), and only where the bucket and the order the client heard show the commit is not the refused write's:
+//!   it is the one applied commit under the key, and another write under that key, of the commit's action and of the
+//!   principal the commit and the refused write both hold, was told a receipt at the commit's position, heard before
+//!   the refused write was sent, so the commit was there before it, whichever of the two writes the key-again step sent
+//!   (its write may take the key while the move's own is still open, and the move's own, asked again, is then the key's
+//!   conflict: seed 1 at 7a); or the refused write is the one the key-again step sent, or a repeat of it
+//!   (`Judge::other_writes`), and the commit holds another action than its own. Two applied commits under one key never
+//!   pass so (a key commits at most once, S-COMMIT-03), and no other refusal does: a conflict with neither proof, or a
+//!   write refused as bad input under a committed key (the kernel checks input before the key, an open question:
+//!   DST-FINDINGS 232), is held to the bucket as any refusal is.
+//!   plants/S-COMMIT-02/a-key-conflict-that-commits-anyway.patch puts a conflict's own commit in production, and
+//!   `a_repeat_gets_its_first_receipt` meets it first, as the key's second commit shows (run/logs/storms/plant7a-1*.log
+//!   in the records). Such a conflict, held, counts among the refusals.
 //! - **A read reflects only what is confirmed (S-LOG-02).** A read's or a page's answer that reflects a position
 //!   reflects one the rebuilt log holds. The storm's read step (`Run::a_read`) asks reads through the nodes' fronts;
 //!   this counts what it judges, and the run's end says the counts. A platform log's read is held by its own reply's
@@ -37,7 +52,10 @@
 //! second look over a stretch of faults, and a plant it catches. What it can't judge it counts as unjudged: a write
 //! whose request names no key the kernel's forms read, a write whose end is unknown, an answer the read rule can't
 //! read, and an ask that ended with nothing heard. The look after the storm must hold a receipt, so a storm that heard
-//! nothing is no pass, and that failure says the counts. A pass says nothing more than the storm's trace.
+//! nothing is no pass, and that failure says the counts; of a storm that asks again in its quiet phase
+//! (`Storm::asks_again_in_the_quiet`, decision 208), it is the look after the quiet phase that must, once the quiet
+//! phase has asked again every storm move whose caller was told nothing. A pass says nothing more than the storm's
+//! trace.
 //!
 //! The read rule's plant, an independent hand's (plants/S-LOG-02/a-platform-read-names-the-next-position.patch, the
 //! plant writer's): a platform decision names the position after its log's last commit as what it read. At storm seed
@@ -50,7 +68,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use temper_kernel::Row;
 use temper_kernel::claims::GrantedMove;
-use temper_kernel::commit::{AskedOfASet, CommitKey, CommitRecord, Conditional, MoveReply, MoveRequest};
+use temper_kernel::commit::{AskedOfASet, CommitKey, CommitRecord, Conditional, MoveReply, MoveRequest, RefusedFor};
 use temper_kernel::log::{LOG_PREFIX, log_key};
 use temper_kernel::outcome::{ReadOutcome, WriteOutcome};
 use temper_kernel::platform::{PlatformReply, PlatformRequest};
@@ -87,6 +105,20 @@ pub struct AuditCounts {
 #[derive(Debug, Default)]
 pub struct Audit {
     judged: BTreeSet<usize>,
+    /// The writes the key-again step sent as another write under a move's key, in the kernel's form
+    /// (`another_writes`).
+    other_writes: Vec<Vec<u8>>,
+}
+
+impl Audit {
+    /// An audit that knows which writes the storm sent as another write under a move's key (`Judge::other_writes`).
+    #[must_use]
+    pub const fn with_other_writes(other_writes: Vec<Vec<u8>>) -> Self {
+        Self {
+            judged: BTreeSet::new(),
+            other_writes,
+        }
+    }
 }
 
 /// The key a write was sent under, by the kernel's own forms, if it is a write under one.
@@ -104,6 +136,105 @@ fn key_of(body: &[u8]) -> Option<String> {
         return key_of(&asked.asked);
     }
     None
+}
+
+/// The caller's move a body asks, by the kernel's own forms for one: as it came, under a condition, with the grants of
+/// its claims, or asked of its record's set.
+fn request_of(body: &[u8]) -> Option<MoveRequest> {
+    if let Ok(asked) = MoveRequest::from_bytes(body) {
+        return Some(asked);
+    }
+    if let Ok(asked) = Conditional::from_bytes(body) {
+        return Some(asked.request);
+    }
+    if let Ok(asked) = GrantedMove::from_bytes(body) {
+        return Some(asked.request);
+    }
+    request_of(&AskedOfASet::from_bytes(body).ok()?.asked)
+}
+
+/// Whether two moves are one write as S-COMMIT-03 tells writes apart under one key: by the action (its record's type and
+/// its name), the record, the params as sent, and the principal.
+fn one_write(one: &MoveRequest, other: &MoveRequest) -> bool {
+    one.set == other.set
+        && one.action == other.action
+        && one.record == other.record
+        && one.input == other.input
+        && one.principal == other.principal
+}
+
+/// The position the client heard this ask told a receipt at, the first (`Applied`) or a repeat's (`Replayed`).
+fn receipt_at(heard: &Heard) -> Option<u64> {
+    let Some(Event::Answered { reply, .. }) = heard.ended.as_ref() else {
+        return None;
+    };
+    match MoveReply::from_bytes(reply) {
+        Ok(MoveReply::Applied { position } | MoveReply::Replayed { position }) => Some(position),
+        _ => None,
+    }
+}
+
+/// Whether the bucket shows the commit under this key is another write's than this ask's (S-COMMIT-03 keeps each
+/// commit's key with its action, a digest of its params and its principal): it is the one applied commit under the key
+/// in this log, and either some other ask the client sent under that key on that actor, of another write than this one
+/// and of the commit's principal, which is this ask's own too, was told a receipt (`Applied` or `Replayed`) at that
+/// commit's position, heard before this ask was sent, so the commit was in the log before this ask was, whichever of
+/// the two writes the key-again step sent (`Run::a_key_again`: its write may take the key while the move's own is still
+/// open); or this ask is of the write the key-again step sent as another write under the key, by that key and by its
+/// record type, action, record, input and principal, however often it was asked (the quiet phase's repeats of it among
+/// them; `other_writes`, `Judge::other_writes`), and the commit holds another action than this write's (every try and
+/// repeat of one write keeps its action, so the bucket itself shows the commit is not this write's move). A commit of
+/// another principal alone shows nothing, and a receipt for one of another principal than this ask's proves nothing:
+/// each try is signed again and resolved by the door it reaches, so an earlier send of this same write may have
+/// committed under another principal. The params' digest is the kernel's own, which no judge here computes again
+/// (inv_commit.rs). Any other refusal as the key's conflict is held to the bucket as any refusal is.
+fn another_writes(
+    log: &BTreeMap<u64, Vec<u8>>,
+    key: &str,
+    (one, heard): (&Heard, &[Heard]),
+    other_writes: &[Vec<u8>],
+) -> bool {
+    let Some(own) = request_of(&one.body) else {
+        return false;
+    };
+    let applied: Vec<CommitRecord> = log
+        .values()
+        .filter_map(|row| CommitRecord::from_row(row).ok())
+        .filter(|commit| matches!(&commit.key, CommitKey::Caller(sent) if sent == key) && commit.refused.is_none())
+        .collect();
+    let [commit] = applied.as_slice() else {
+        return false;
+    };
+    // This ask is one the key-again step sent, or a repeat of it, by its write (its record type, action, record, input
+    // and principal) and its key. Each try and repeat of one write keeps its action, so a commit of another action is
+    // not this write's move: the rebuilt bucket itself shows that commit is another write's, and the conflict is right
+    // with no receipt needed. It holds only for the storm's marked key-again writes and their repeats, whose write the
+    // storm knows; any other refusal needs a receipt below. Its principal is not so held: each try is signed again and
+    // resolved by the door it reaches.
+    let marked = other_writes
+        .iter()
+        .filter_map(|body| request_of(body))
+        .any(|marked| marked.key == own.key && one_write(&marked, &own));
+    if marked && commit.action != own.action {
+        return true;
+    }
+    // Of either write under the key: another write's receipt at the commit's position, heard before this ask was sent,
+    // the commit's principal this ask's own as well as that write's, so a send of this same write that a door resolved
+    // to another principal is never taken for another write.
+    heard.iter().any(|other| {
+        let Some(asked) = request_of(&other.body) else {
+            return false;
+        };
+        other.id != one.id
+            && other.actor == one.actor
+            && asked.key == key
+            && !one_write(&asked, &own)
+            && receipt_at(other) == Some(commit.position)
+            && one.sent_after_the_end_of(other)
+            && commit.action == asked.action
+            && commit.principal == asked.principal
+            && commit.principal == own.principal
+    })
 }
 
 /// An actor's log as these rows hold it, by position, each commit as its row's bytes.
@@ -234,9 +365,24 @@ impl Audit {
                                     && applied_by(later) == Some(applied)
                             })
                         };
+                        // Or another write's: refused as its key's conflict (S-COMMIT-03), where the bucket shows the one
+                        // applied commit under the key is another write's and not this one's (`another_writes`). Then
+                        // this write's own move committed nothing, which is what S-COMMIT-02 holds it to. A conflict
+                        // whose commit under the key the bucket can't tell from this write's own is held to it as any
+                        // other refusal.
+                        let a_conflict = matches!(
+                            outcome,
+                            WriteOutcome::Refused {
+                                reason: RefusedFor::KeyConflict,
+                                ..
+                            }
+                        );
                         match applied_under(held, &key) {
                             Some(applied) if made_later(applied) => {
                                 judged.unjudged = judged.unjudged.saturating_add(1);
+                            }
+                            Some(_) if a_conflict && another_writes(held, &key, (one, heard), &self.other_writes) => {
+                                judged.refusals = judged.refusals.saturating_add(1);
                             }
                             Some(applied) => {
                                 return Err(format!(
@@ -355,13 +501,29 @@ pub fn after_the_storm(run: &Run) -> Result<(), Failure> {
         trace: run.sim.trace_hash(),
     };
     let sim = &run.sim;
-    let judged = Audit::default()
+    let judged = Audit::with_other_writes(run.judge.other_writes.clone())
         .look(&run.judge.heard, |actor| sim.rebuilt_rows(actor))
         .map_err(fails)?;
-    if judged.receipts == 0 {
+    // A storm that asks again in its quiet phase holds the floor after its quiet phase
+    // (`the_floor_after_the_quiet_phase`).
+    if judged.receipts == 0 && !run.floor_after_the_quiet() {
         return Err(fails(format!(
             "its look after the storm held no receipt to the bucket: {judged:?}"
         )));
+    }
+    Ok(())
+}
+
+/// The audit's floor for a storm that asks again in its quiet phase (`Storm::asks_again_in_the_quiet`), at the run's
+/// end: its look after the quiet phase, which has asked again every storm move whose caller was told nothing, holds a
+/// receipt to the bucket, so a run that committed nothing even once its faults stopped is no pass.
+fn the_floor_after_the_quiet_phase(judged: AuditCounts) -> Result<(), String> {
+    if judged.receipts == 0 {
+        return Err(format!(
+            "the audit after the quiet phase ({}; S-LOG-02 in part: a confirmed commit is in storage): its look after \
+             the quiet phase held no receipt to the bucket: {judged:?}",
+            COVERS.join(", ")
+        ));
     }
     Ok(())
 }
@@ -371,10 +533,19 @@ pub fn after_the_storm(run: &Run) -> Result<(), Failure> {
 /// repeat, and each actor's write it decided), held to the bucket as the end look's snapshot rebuilt it. So a receipt
 /// the quiet phase hears is held to the bucket too, and a storm's receipt is held again after the quiet phase. As at
 /// the look after the storm, only the commit a later ask under a refused or failed write's key was told `Applied` at is
-/// not held against that write (the module's doc says why). It asks no floor of its own: the look after the storm
+/// not held against that write (the module's doc says why). It asks a floor of its own only of a storm that asks again
+/// in its quiet phase (`holds_its_floor`, `the_floor_after_the_quiet_phase`); of any other, the look after the storm
 /// holds that. What it gives is how much it judged, by rule.
-pub fn after_the_quiet_phase(seen: &Snapshot) -> Result<AuditCounts, String> {
-    Audit::default()
+pub fn after_the_quiet_phase(
+    seen: &Snapshot,
+    holds_its_floor: bool,
+    other_writes: &[Vec<u8>],
+) -> Result<AuditCounts, String> {
+    let judged = Audit::with_other_writes(other_writes.to_vec())
         .look(Sees::heard(seen), |actor| seen.rebuilt(actor))
-        .map_err(|message| format!("the audit after the quiet phase ({}): {message}", COVERS.join(", ")))
+        .map_err(|message| format!("the audit after the quiet phase ({}): {message}", COVERS.join(", ")))?;
+    if holds_its_floor {
+        the_floor_after_the_quiet_phase(judged)?;
+    }
+    Ok(judged)
 }

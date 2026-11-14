@@ -78,11 +78,24 @@
 //! once its 30-day window has passed; no storm runs a day of its clock, so a key twice is broken here with no exception,
 //! which would have to trust the times production stored.
 //!
-//! The storm asks a key again only for the same write (a front's tries, the quiet phase's repeat), so a write asked under
-//! another write's key, which must be a typed conflict, is not drawn yet (B's key-reuse draw, queued); until then this
-//! holds repeats of one write, and the keys of every commit. What it doesn't judge: the params' digest a commit keeps
+//! The storm of every invariant asks a key again only for the same write (a front's tries, the quiet phase's repeat);
+//! the commits storm's key-again step (decision 208) also asks another write under a key the client heard commit, which
+//! must be a typed conflict: each such ask answered is counted as a key's reuse held to no receipt of its own, and one
+//! told a receipt breaks this. What it doesn't judge: the params' digest a commit keeps
 //! (the kernel's own, which a judge would have to compute again), a repeat refused where it should have its receipt, a
 //! repeat past If-Match or a pin, and a caller's key that equals a follow-on's.
+//!
+//! It names S-COMMIT-02 and S-COMMIT-03 in `covers` on the commits storm, each on a plant another hand wrote that breaks
+//! it there, by a key in two commits of one log (the seeds each is caught on are in run/logs/storms/plant7a-*.log in the
+//! records, rerun at the landing's tip): plants/S-COMMIT-02/a-key-conflict-that-commits-anyway.patch, a write answered
+//! as its key's typed conflict whose move commits under that key anyway (S-COMMIT-02: "a write is refused or failed only
+//! when nothing of its move was committed"), and plants/S-COMMIT-03/a-key-reused-with-other-params-is-a-new-write.patch,
+//! a key whose dedup entry names another write taken as no repeat, so a write under it with other params commits as a
+//! new one (S-COMMIT-03: "the same key with a different action, params or principal is a typed conflict").
+//! check = "commits_and_logs_hold_through_a_storm"
+//! invariant = "a_repeat_gets_its_first_receipt"
+//! covers = ["S-COMMIT-02", "S-COMMIT-03"] owner = "suite-commit-log"
+//! route = "dst"
 //!
 //! While the run goes on, each judges, after each transition, the node's log of each actor that a commit or a restore
 //! of that transition changed or may have (a run's transaction about to commit there, rolled back, its node's report
@@ -546,6 +559,9 @@ struct RepeatsJudged {
     first: BTreeMap<(String, String), (u64, KeyedWrite)>,
     /// Each receipt after the first under its key on its actor, held to that first one.
     repeats: usize,
+    /// Each ask of another write under a key whose first receipt it holds, answered with no receipt of its own: a key's
+    /// reuse, which S-COMMIT-03 answers with a typed conflict, held to no second receipt.
+    reuses: usize,
     /// Each commit a log a look read holds under a caller's key, by its actor, key and position: what it was the write
     /// of, its own record (the one it writes first) by its type and id.
     commits: BTreeMap<ReceiptAt, (Name, Principal, Option<RecordAt>)>,
@@ -560,7 +576,7 @@ impl Invariant for ARepeatGetsItsFirstReceipt {
         "a_repeat_gets_its_first_receipt"
     }
     fn covers(&self) -> &'static [SpecId] {
-        &[]
+        &["S-COMMIT-02", "S-COMMIT-03"]
     }
     fn saw(&self, new: &Seen<'_>, now: &Observed<'_>) -> Result<(), Broken> {
         self.look(Some(new), now)
@@ -584,6 +600,10 @@ impl Invariant for ARepeatGetsItsFirstReceipt {
             (
                 "repeats held to their key's first receipt",
                 u64::try_from(judged.repeats).unwrap_or(u64::MAX),
+            ),
+            (
+                "key reuses by another write held to no receipt of their own",
+                u64::try_from(judged.reuses).unwrap_or(u64::MAX),
             ),
             (
                 "receipts held to the commit they name",
@@ -632,6 +652,11 @@ impl ARepeatGetsItsFirstReceipt {
         let heard = seen.heard();
         for one in heard.get(judged.heard..).unwrap_or_default() {
             let Some((position, write, key)) = receipt_of(one) else {
+                // Another write under a key whose first receipt this holds, answered: told no receipt, as S-COMMIT-03's
+                // typed conflict tells none.
+                if a_reuse_of(one, &judged.first) {
+                    judged.reuses = judged.reuses.saturating_add(1);
+                }
                 continue;
             };
             let under = (one.actor.clone(), key.clone());
@@ -703,6 +728,26 @@ fn receipt_of(heard: &Heard) -> Option<(u64, KeyedWrite, String)> {
         input: asked.input,
     };
     Some((position, write, asked.key))
+}
+
+/// Whether this ask was answered, and is another write than the first receipt under its key on its actor was for.
+fn a_reuse_of(one: &Heard, first: &BTreeMap<(String, String), (u64, KeyedWrite)>) -> bool {
+    if !matches!(one.ended, Some(Event::Answered { .. })) {
+        return false;
+    }
+    let Some(asked) = request_of(&one.body) else {
+        return false;
+    };
+    let write = KeyedWrite {
+        set: asked.set,
+        action: asked.action,
+        record: asked.record,
+        principal: asked.principal,
+        input: asked.input,
+    };
+    first
+        .get(&(one.actor.clone(), asked.key))
+        .is_some_and(|(_, written)| *written != write)
 }
 
 /// The caller's move this body asks, in each of the kernel's forms for one: as it came, under a condition, with the
