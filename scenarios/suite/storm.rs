@@ -301,6 +301,45 @@ pub const FOLLOW_ONS: Storm = Storm {
     steps: &FOLLOW_ONS_STEPS,
     asks_again_in_the_quiet: true,
 };
+/// The outside-work storm (decision 208, the design's storm 3: run/audit-13-nov/H-temperd-way-design.md in the
+/// records): one tenant's teller, whose moves each ask plain outside effects of four declared destinations, each
+/// scripted by `tell_turns`, its pager, whose move asks a calling module's run of a destination that honours no keys,
+/// and its keyed app, whose module calls its destination once with the key its bundle binds there and once with none;
+/// a few records of each, its callers' moves and reads at the nodes' fronts, and the seed's own schedule, leaning on
+/// what an outside call meets: crashes in and between a commit's writes, a takeover, the network, the store's losses
+/// and a slow store. Every invariant judges it; it is the home of those of effects, module calls and keys.
+pub const OUTSIDE_WORK: Storm = Storm {
+    apps: &["pager", "keyed", "teller"],
+    tenants: &OUTSIDE_TENANTS,
+    records: &OUTSIDE_RECORDS,
+    kinds: &OUTSIDE_KINDS,
+    reads: OUTSIDE_READS,
+    focus: Focus {
+        families: OUTSIDE_FAMILIES,
+        corrupts_disks: false,
+    },
+    judges: invariant::every,
+    steps: &OUTSIDE_STEPS,
+    asks_again_in_the_quiet: true,
+};
+/// How many steps the outside-work storm draws: the commits storm's 160 (its reach floors are held over the seed set,
+/// checks/62-storm-reach).
+const OUTSIDE_STEPS: [usize; 1] = [160];
+/// How many tenants the outside-work storm's platform makes: one, so its callers' moves land on few actors.
+const OUTSIDE_TENANTS: [usize; 1] = [1];
+/// How many records of each app its callers ask of, each as likely: few, so a page is asked again and a tell told
+/// again while its effects are out.
+const OUTSIDE_RECORDS: [usize; 2] = [2, 4];
+/// How often the outside-work storm draws each kind of step but a read, on `KINDS`' scale: its callers' moves and the
+/// seed's own schedule as the storm of every invariant draws them; its apps install before any fault, and none reads
+/// a grant.
+const OUTSIDE_KINDS: [(Kind, u32); 2] = [(Kind::Request, 2_000), (Kind::Schedule, 8_000)];
+/// How often it draws a read, on the same scale: the storm of every invariant's.
+const OUTSIDE_READS: u32 = 2_000;
+/// The factor of each family of faults for the outside-work storm, by `Focus`'s places: crashes, a takeover, the
+/// network, the store's losses and slowness 2 (what an outside call's journaled start, its attempt and its outcome
+/// meet between them), every other family 1, none 0.
+const OUTSIDE_FAMILIES: [u32; 12] = [2, 1, 1, 2, 2, 2, 1, 1, 1, 1, 2, 1];
 /// How many steps the follow-ons storm draws, each as likely: the commits storm's 160 (its reach floors are held over
 /// the seed set, checks/62-storm-reach).
 const FOLLOW_ONS_STEPS: [usize; 1] = [160];
