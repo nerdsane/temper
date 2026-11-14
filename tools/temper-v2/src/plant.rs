@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::dst::{DstLine, failed_on, seeds_in, twice_first_in};
+use crate::dst::{BINARY, DstLine, RAISED_TARGET, seeds_in, twice_first_in};
 use crate::ledger::{Tree, suite_scenarios};
 use crate::source::is_plain_name;
 use crate::{
@@ -75,14 +75,19 @@ enum Base {
 struct Clean {
     passed: Vec<u64>,
     failed: Vec<u64>,
-    /// How many of those an earlier run at this commit had answered, so they did not run again.
+    /// Those of them a plant run before this one answered, at this commit with this scenarios binary (`Answers`), so
+    /// they did not run again.
     known: usize,
+    /// The seeds that ran here, below the passes and past them.
+    ran: Vec<u64>,
     /// How many seeds `checks/dst-seeds` names.
     of: u64,
-    /// For a plant that names a line: what the scenario said on each seed it failed on below the ones it passed, every
-    /// one of them run here. Only a failed seed's line can hold a storm plant's line, and these seeds are the same
-    /// whatever ran before and however fast each ran, so the same plant at the same commit reads the same.
+    /// What the scenario said on each seed it failed on below the ones it passed. Only a failed seed's line can hold a
+    /// storm plant's line, and these seeds and what each said are the same whatever ran before and however fast each
+    /// ran, so the same plant at the same commit reads the same.
     said: String,
+    /// The answers' keeping, by this scenarios binary, for the seed that catches a plant to run on the clean tree again.
+    answers: Answers,
     secs: u64,
 }
 
@@ -100,11 +105,15 @@ impl Clean {
         };
         let known = match self.known {
             0 => String::new(),
-            n => format!("; {n} of them answered by an earlier run at this commit"),
+            n => format!("; {n} of them answered by an earlier plant run at this commit and scenarios binary"),
+        };
+        let ran = match self.ran.len() {
+            0 => "; it ran no seed here".to_string(),
+            _ => format!("; it ran seeds {} here", listed(&self.ran)),
         };
         format!(
             "plant: {check} passes on the clean tree at {} {passed} of the {tried} seeds tried, of the {} in \
-             checks/dst-seeds{failed}{known}; {} s",
+             checks/dst-seeds{failed}{known}{ran}; {} s",
             &head[..head.len().min(12)],
             self.of,
             self.secs
@@ -117,6 +126,43 @@ struct Seed {
     seed: u64,
     code: i32,
     text: String,
+}
+
+/// The clean tree's answers on a storm scenario's seeds, as the plant tool's runs left them, kept in the state directory
+/// under the commit, the scenarios binary's hash and the scenario: one file a seed, its exit code on the first line and
+/// what it said below, a seed stopped at `SEED_MINUTES` too, and `<seed>.again` for the run once more after a catch. An
+/// answer counts only at the commit and with the binary byte for byte that gave it, so nothing stale is taken.
+struct Answers {
+    dir: PathBuf,
+    binary: String,
+}
+
+impl Answers {
+    fn read(&self, name: &str) -> Option<(i32, String)> {
+        let text = fs::read_to_string(self.dir.join(name)).ok()?;
+        let (code, said) = text.split_once('\n')?;
+        Some((code.trim().parse().ok()?, said.to_string()))
+    }
+
+    /// Every seed answered, by its number.
+    fn seeds(&self) -> BTreeMap<u64, Seed> {
+        let mut found = BTreeMap::new();
+        for entry in fs::read_dir(&self.dir).into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            let Ok(seed) = name.parse::<u64>() else { continue };
+            if let Some((code, text)) = self.read(&name) {
+                found.insert(seed, Seed { seed, code, text });
+            }
+        }
+        found
+    }
+
+    fn keep(&self, name: &str, run: &Seed) -> Result<()> {
+        fs::create_dir_all(&self.dir).map_err(|e| format!("{}: {e}", self.dir.display()))?;
+        let part = self.dir.join(format!("{name}.part-{}", std::process::id()));
+        fs::write(&part, format!("{}\n{}", run.code, run.text)).map_err(|e| format!("{}: {e}", part.display()))?;
+        fs::rename(&part, self.dir.join(name)).map_err(|e| e.to_string())
+    }
 }
 
 fn listed(seeds: &[u64]) -> String {
@@ -146,6 +192,16 @@ fn first_passes(of: u64, want: usize, known: &BTreeMap<u64, bool>, ran: &[Seed])
         }
     }
     (passed, failed)
+}
+
+/// Whether a seed, and every one above it, need not run: `want` seeds below it have passed already, here or in an
+/// earlier plant run (`known`). Seeds start in order, so each seed below it has started, and once those still going
+/// end, `first_passes` has its seeds below this one whatever they say. A pass answered above a seed with no answer yet
+/// stops nothing.
+fn start_no_more(seed: u64, want: usize, known: &BTreeMap<u64, bool>, ran: &[Seed]) -> bool {
+    let known_passes = known.iter().filter(|(at, passed)| **at < seed && **passed);
+    let passes_here = ran.iter().filter(|run| run.seed < seed && run.code == 0 && !known.contains_key(&run.seed));
+    known_passes.count().saturating_add(passes_here.count()) >= want
 }
 
 pub struct Plant {
@@ -216,6 +272,8 @@ struct Bench {
     target: PathBuf,
     seeds: String,
     twice_first: Option<u64>,
+    state: PathBuf,
+    head: String,
 }
 
 impl Bench {
@@ -238,6 +296,8 @@ impl Bench {
             target: build_output.join("plants").join(slot.to_string()),
             seeds: seeds.trim().to_string(),
             twice_first: twice_first_in(&script).or_else(|| seeds_in(&script)),
+            state: state_dir(root)?,
+            head: head.to_string(),
         })
     }
 
@@ -306,55 +366,75 @@ impl Bench {
             .map_err(|_| format!("{file}: {:?} is not a count", text.trim()))
     }
 
-    /// A storm scenario on the clean tree: its seeds in order until `CLEAN_SEEDS` have passed, each seed an earlier run
-    /// at this commit answered (a line of `dst`'s results for this scenario) taken as that run left it. With `text`,
-    /// for a plant that names a line, each failed seed below the passes runs here too, so that what they said is read.
-    fn clean_seeds(&self, check: &str, results: &[DstLine], text: bool) -> Result<Clean> {
+    /// Where a plant's run has `dst` build the scenarios binary.
+    fn raised(&self) -> PathBuf {
+        self.target.join(RAISED_TARGET)
+    }
+
+    /// The hash of the scenarios binary as it is built now.
+    fn binary_hash(&self) -> Result<String> {
+        let built = self.raised().join("debug").join(BINARY);
+        git(&self.worktree, &["hash-object", "--no-filters", &built.to_string_lossy()])
+    }
+
+    fn answers(&self, check: &str, binary: &str) -> Answers {
+        Answers {
+            dir: self.state.join("plant-seeds").join(&self.head).join(binary).join(check),
+            binary: binary.to_string(),
+        }
+    }
+
+    /// A storm scenario on the clean tree: its seeds in order until `CLEAN_SEEDS` have passed. The scenarios binary is
+    /// built first, as `dst` builds it for a plant's run, so that no seed's time bound counts the build, and a seed a
+    /// plant run before this one answered at this commit with that binary byte for byte (`Answers`) is taken as it
+    /// left it, with what it said; every seed that ends here is kept so too.
+    fn clean_seeds(&self, check: &str) -> Result<Clean> {
         let started = Instant::now();
         let of = self.count("checks/dst-seeds")?;
         let want = usize::try_from(self.count(CLEAN_SEEDS)?).unwrap_or(usize::MAX);
-        let lines: Vec<&DstLine> = results.iter().filter(|l| l.scenario == check).collect();
-        let mut known = BTreeMap::new();
-        for seed in 0..of {
-            let ran: Vec<&&DstLine> = lines.iter().filter(|l| l.ran(seed)).collect();
-            if !ran.is_empty() {
-                known.insert(seed, ran.iter().all(|l| !failed_on(l, seed)));
-            }
-        }
-        let to_run: Vec<u64> = (0..of).filter(|seed| !known.contains_key(seed)).collect();
         self.reset()?;
+        crate::dst::build(&self.worktree, &self.raised(), true)?;
+        let answers = self.answers(check, &self.binary_hash()?);
+        let earlier = answers.seeds();
+        let known: BTreeMap<u64, bool> = earlier.iter().map(|(seed, run)| (*seed, run.code == 0)).collect();
+        let to_run: Vec<u64> = (0..of).filter(|seed| !known.contains_key(seed)).collect();
+        let skip = |seed: u64, ran: &[Seed]| start_no_more(seed, want, &known, ran);
         let enough = |ran: &[Seed]| first_passes(of, want, &known, ran).0.len() >= want;
-        let mut ran = self.run_seeds(check, &to_run, enough)?;
+        let ran = self.run_seeds(check, &to_run, skip, enough, Some(&answers))?;
         let (passed, failed) = first_passes(of, want, &known, &ran);
-        let mut said = Vec::new();
-        if text {
-            let unread: Vec<u64> = failed
-                .iter()
-                .copied()
-                .filter(|seed| !ran.iter().any(|run| run.seed == *seed))
-                .collect();
-            ran.extend(self.run_seeds(check, &unread, |_| false)?);
-            for seed in &failed {
-                said.extend(ran.iter().filter(|run| run.seed == *seed).map(|run| run.text.as_str()));
-            }
-        }
+        let text_of = |seed: &u64| {
+            let here = ran.iter().find(|run| run.seed == *seed);
+            here.or_else(|| earlier.get(seed)).map(|run| run.text.as_str())
+        };
+        let said: Vec<&str> = failed.iter().filter_map(text_of).collect();
         Ok(Clean {
             known: passed
                 .iter()
                 .chain(&failed)
                 .filter(|seed| known.contains_key(*seed))
                 .count(),
+            ran: ran.iter().map(|run| run.seed).collect(),
             said: said.join("\n"),
             passed,
             failed,
             of,
+            answers,
             secs: started.elapsed().as_secs(),
         })
     }
 
     /// Runs `dst <check> --seed <n>` for each of `seeds`, in order, as many at once as `seeds_at_once`, until `enough`
-    /// holds of the runs that have ended: then it starts no more and stops the ones still going, which it leaves out.
-    fn run_seeds(&self, check: &str, seeds: &[u64], enough: impl Fn(&[Seed]) -> bool + Sync) -> Result<Vec<Seed>> {
+    /// holds of the runs that have ended: then it starts no more and stops the ones still going, which it leaves out. It
+    /// starts no seed for which `skip` holds, nor any after it. With `keep`, each run that ends is kept there as it
+    /// ends, once the scenarios binary is still the one those answers are kept under.
+    fn run_seeds(
+        &self,
+        check: &str,
+        seeds: &[u64],
+        skip: impl Fn(u64, &[Seed]) -> bool + Sync,
+        enough: impl Fn(&[Seed]) -> bool + Sync,
+        keep: Option<&Answers>,
+    ) -> Result<Vec<Seed>> {
         let bound = Duration::from_secs(self.count(SEED_MINUTES)?.saturating_mul(60));
         let next = AtomicUsize::new(0);
         let stop = AtomicBool::new(enough(&[]));
@@ -362,26 +442,34 @@ impl Bench {
         let errors: Mutex<Vec<String>> = Mutex::new(Vec::new());
         thread::scope(|scope| {
             for _ in 0..seeds_at_once().min(seeds.len()) {
-                let (next, stop, ended, errors, enough) = (&next, &stop, &ended, &errors, &enough);
+                let (next, stop, ended, errors, enough, skip) = (&next, &stop, &ended, &errors, &enough, &skip);
                 scope.spawn(move || {
+                    let failed = |error: String| {
+                        if let Ok(mut errors) = errors.lock() {
+                            errors.push(error);
+                        }
+                        stop.store(true, Ordering::Relaxed);
+                    };
                     while !stop.load(Ordering::Relaxed) {
                         let Some(&seed) = seeds.get(next.fetch_add(1, Ordering::Relaxed)) else {
                             return;
                         };
-                        match self.run_seed(check, seed, stop, bound) {
-                            Ok(Some(run)) => {
-                                if let Ok(mut ended) = ended.lock() {
-                                    ended.push(run);
-                                    if enough(&ended) {
-                                        stop.store(true, Ordering::Relaxed);
-                                    }
-                                }
-                            }
+                        if ended.lock().is_ok_and(|ended| skip(seed, &ended)) {
+                            return;
+                        }
+                        let run = match self.run_seed(check, seed, stop, bound) {
+                            Ok(Some(run)) => run,
                             Ok(None) => return,
-                            Err(error) => {
-                                if let Ok(mut errors) = errors.lock() {
-                                    errors.push(error);
-                                }
+                            Err(error) => return failed(error),
+                        };
+                        if let Some(answers) = keep
+                            && let Err(error) = self.keep(answers, &seed.to_string(), &run)
+                        {
+                            return failed(error);
+                        }
+                        if let Ok(mut ended) = ended.lock() {
+                            ended.push(run);
+                            if enough(&ended) {
                                 stop.store(true, Ordering::Relaxed);
                             }
                         }
@@ -395,6 +483,19 @@ impl Bench {
         let mut ended = ended.into_inner().unwrap_or_default();
         ended.sort_by_key(|run| run.seed);
         Ok(ended)
+    }
+
+    /// Keeps a clean run's answer, under the scenarios binary it is kept for, only while the binary built is still that
+    /// one byte for byte.
+    fn keep(&self, answers: &Answers, name: &str, run: &Seed) -> Result<()> {
+        let now = self.binary_hash()?;
+        if now != answers.binary {
+            return Err(format!(
+                "the scenarios binary changed while the clean seeds ran, from {} to {now}, so their answers are not kept",
+                answers.binary
+            ));
+        }
+        answers.keep(name, run)
     }
 
     /// One seed of a storm scenario, as the plant's own run builds it, in its own process group so that `stop` ends
@@ -477,14 +578,14 @@ impl Bench {
             }
             None
         };
-        let runs = self.run_seeds(check, seeds, |ended| first_catch(ended).is_some())?;
+        let runs = self.run_seeds(check, seeds, |_, _| false, |ended| first_catch(ended).is_some(), None)?;
         let (verdict, why) = judged_on_seeds(check, invariant, line, seeds, &runs);
         let Some(seed) = first_catch(&runs) else {
             return Ok((verdict, why, None));
         };
         let said = |run: &Seed| (run.code, seed_line(&run.text, check, run.seed));
         let first = runs.iter().find(|run| run.seed == seed).map(said);
-        let again = self.run_seeds(check, &[seed], |_| false)?;
+        let again = self.run_seeds(check, &[seed], |_, _| false, |_| false, None)?;
         let second = again.first().map(said);
         if first == second {
             return Ok((verdict, why, Some(seed)));
@@ -660,9 +761,25 @@ impl Bench {
         let Some(seed) = caught_on else {
             return Ok(verdict);
         };
-        // The seed that caught it, on the clean tree once more: its pass there rests on one run, or on a record.
-        self.reset()?;
-        let clean = self.run_seeds(&plant.check, &[seed], |_| false)?;
+        // The seed that caught it, on the clean tree once more, so that its pass there rests on two runs: this run, or one
+        // a plant run before this one made at this commit with this scenarios binary.
+        let Base::Seeds(clean) = base else {
+            return Ok(verdict);
+        };
+        let again = format!("{seed}.again");
+        let clean = match clean.answers.read(&again) {
+            Some((code, text)) => vec![Seed { seed, code, text }],
+            None => {
+                self.reset()?;
+                let ran = self.run_seeds(&plant.check, &[seed], |_, _| false, |_| false, None)?;
+                if let Some(run) = ran.first()
+                    && self.binary_hash()? == clean.answers.binary
+                {
+                    clean.answers.keep(&again, run)?;
+                }
+                ran
+            }
+        };
         match clean.first() {
             Some(run) if run.code == 0 => Ok((
                 verdict.0,
@@ -1185,11 +1302,41 @@ fn seed_cases() -> (usize, Vec<String>) {
             ));
         }
     }
+    let above = BTreeMap::from([(60, true), (70, true), (80, true), (90, true)]);
+    let below = BTreeMap::from([(4, true), (42, true), (50, false)]);
+    let start_cases: [StartCase<'_>; 4] = [
+        ("four passes known above it, and none below", 16, &above, ran(&[]), false),
+        (
+            "four passes below it, two known and two here",
+            59,
+            &below,
+            ran(&[(56, 0), (57, 1), (58, 0)]),
+            true,
+        ),
+        ("three passes below it", 57, &below, ran(&[(56, 0), (58, 0)]), false),
+        (
+            "a pass known and run here too, counted once",
+            43,
+            &below,
+            ran(&[(4, 0), (42, 0), (40, 0)]),
+            false,
+        ),
+    ];
+    for (what, seed, known, ran, want) in &start_cases {
+        let got = start_no_more(*seed, 4, known, ran);
+        if got != *want {
+            let (want, was) = if *want { ("start no seed", "started it") } else { ("start it", "started none") };
+            broken.push(format!(
+                "the plant runner's rules: when {what}, a storm plant's clean seeds must {want} at seed {seed}, and {was}"
+            ));
+        }
+    }
     let (no_answer_cases, broken_no_answer) = no_answer_cases();
     broken.extend(broken_no_answer);
-    (cases.len() + first_cases.len() + no_answer_cases, broken)
+    (cases.len() + first_cases.len() + start_cases.len() + no_answer_cases, broken)
 }
 
+type StartCase<'a> = (&'a str, u64, &'a BTreeMap<u64, bool>, Vec<Seed>, bool);
 type BesideCase<'a> = (&'a str, i32, (&'static str, String), &'a str);
 type UnfitCase<'a> = (&'a str, Option<&'a str>, (i32, &'a str), bool);
 type StopCase<'a> = (&'a str, &'a str, &'a str, bool);
@@ -1752,7 +1899,7 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
             scope.spawn(move || {
                 while let Some(check) = to_run.get(next_check.fetch_add(1, Ordering::Relaxed)) {
                     let answer = if is_storm(check) {
-                        bench.clean_seeds(check, results, by_line(check)).map(Base::Seeds)
+                        bench.clean_seeds(check).map(Base::Seeds)
                     } else {
                         bench.base(check, results).and_then(|first| {
                             // A script with no answer on the clean tree runs there once more for a line plant, so
