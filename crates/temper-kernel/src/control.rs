@@ -1686,10 +1686,7 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
         if !self.follows || self.head.bundle == self.holds.first.bundle {
             return (self.holds.groups.clone(), self.holds.roles.clone());
         }
-        let table = self
-            .app
-            .as_ref()
-            .and_then(|app| self.table_of(app, &self.head.bundle));
+        let table = self.app.as_ref().and_then(|app| self.table_of(app, &self.head.bundle));
         match table {
             Some(Ok(table)) => (table.app().policy.groups.clone(), table.app().policy.roles.clone()),
             Some(Err(_)) | None => (Vec::new(), Vec::new()),
@@ -1897,10 +1894,7 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
     /// What the pointer names. If that bundle has converters, a background pass follows it on this node.
     fn pointer(&self, txn: &mut impl OnNode) -> ControlReply {
         let position = self.head.control_position;
-        let table = self
-            .app
-            .as_ref()
-            .and_then(|app| self.table_of(app, &self.head.bundle));
+        let table = self.app.as_ref().and_then(|app| self.table_of(app, &self.head.bundle));
         let converts = matches!(table, Some(Ok(table)) if !table.app().converters.is_empty());
         if converts {
             txn.tell_node(NodeRow::Pass, &position.to_be_bytes());
