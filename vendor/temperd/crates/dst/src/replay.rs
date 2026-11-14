@@ -692,7 +692,17 @@ fn read_new_image(mut image: Vec<u8>) -> Result<(ActorState, u64)> {
 /// [`read_image`] reads them: what an independent reader of the bucket finds an actor holds. Nothing when it has no
 /// `_temperd_kv` (v2's own patch, decision 188). Each read is through a new database, as `read_new_image`'s is, so a
 /// judge that reads mid-run may move SQLite's one random generator, as the audit's and the trace check's reads do.
-pub fn read_rows(mut image: Vec<u8>) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+pub fn read_rows(image: Vec<u8>) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+    rows_of_image(image, false)
+}
+/// As [`read_rows`], with a page cache that holds the whole image, so that reading it pushes no page of any other
+/// connection out of the page cache SQLite shares among the process's connections, and leaves none of them changed: an
+/// observer's read (v2's own patch, decision 217). The cache is the database's from its first statement on, and only
+/// the schema's own pages are read before it is set.
+pub fn read_rows_apart(image: Vec<u8>) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+    rows_of_image(image, true)
+}
+fn rows_of_image(mut image: Vec<u8>, apart: bool) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
     let text = |e: rusqlite::Error| e.to_string();
     if image.len() < 100 {
         return Err("a database image is too short".into());
@@ -704,6 +714,13 @@ pub fn read_rows(mut image: Vec<u8>) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
     let size = image.len();
     c.deserialize_read_exact(MAIN_DB, image.as_slice(), size, true)
         .map_err(text)?;
+    if apart {
+        // In KiB, as a negative cache_size reads: past the whole image, by a margin for SQLite's own pages.
+        let kib = i64::try_from(size / 1024)
+            .unwrap_or(i64::MAX)
+            .saturating_add(1024);
+        c.pragma_update(None, "cache_size", -kib).map_err(text)?;
+    }
     let table: Option<String> = c
         .query_row(
             "SELECT name FROM sqlite_master WHERE name = '_temperd_kv'",

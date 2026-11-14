@@ -450,7 +450,8 @@ impl SimDisk {
     /// How many changes have reached this disk's files: every write, truncate, sync, file made or deleted through a
     /// handle ([`Self::writes`]), and every change made to the files whole. While it stays the same, no file has changed,
     /// so an observer that read a file when it was this needs no new look at that file (v2's own patch, decision 217).
-    /// A handle's file deleted on its close is a temporary one of SQLite's, which it does not count.
+    /// A file a handle deletes on its close is not counted: SQLite opens only its temporary files so (a statement's
+    /// journal, a sort's spill), never a database or its log.
     #[must_use]
     pub fn changes(&self) -> u64 {
         let state = self.inner.lock();
