@@ -38,7 +38,9 @@ usage: temper-v2 <command>
                              --twice-first N runs each seed once and repeats only the first N and
                              each seed RED.md names, and its result says twice=false; with all,
                              --shard i/n runs every nth scenario, each on all its seeds
-  plant <ID|ID/name|all>     apply each planted bug in a worktree kept for plants; its check must fail
+  plant <ID|ID/name|all> [--share i/n]
+                             apply each planted bug in a worktree kept for plants; its check must fail;
+                             --share takes share i of n, by whole checks, of a run split over machines
   core-build                 the core is no_std, with no features or outside dependencies
   crate-graph                the crate-graph rules, from cargo metadata and the sources
   no-escapes                 kernel crates hold no lint suppressions or trust escapes
