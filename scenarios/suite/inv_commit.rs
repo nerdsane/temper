@@ -91,7 +91,7 @@ use temper_kernel::claims::GrantedMove;
 use temper_kernel::commit::{AskedOfASet, CommitKey, CommitRecord, Conditional, MoveReply, MoveRequest, WrittenRecord};
 use temper_sim::Event;
 
-use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Seen, Snapshot, SpecId};
+use super::invariant::{Broken, Heard, Invariant, Observed, Seen, Sees, Snapshot, SpecId};
 use super::unread::Unread;
 
 /// One commit, by its actor and position.

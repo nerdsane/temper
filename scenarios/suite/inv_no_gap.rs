@@ -17,7 +17,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
-use super::invariant::{Broken, Invariant, Observed, Sees, Seen, Snapshot, SpecId};
+use super::invariant::{Broken, Invariant, Observed, Seen, Sees, Snapshot, SpecId};
 use super::unread::{Read, Unread};
 
 #[derive(Debug, Default)]
