@@ -1,7 +1,7 @@
 //! `checks/49-vault-write-names-its-decision` (S-DOOR-03, S-LOG-11): a tenant's platform log refuses the platform's two
 //! asks that would put a vault key's version in it naming no position of the app's control actor's log (`decided_at`).
 //!
-//! - On the real platform machine, the cluster's log makes a tenant and claims a pair for it, the tenant's log binds that
+//! - On v2's platform machine, the cluster's log makes a tenant and claims a pair for it, the tenant's log binds that
 //!   pair to sign people in, and a person signed in under it makes an app. Each is a move its log commits.
 //! - The platform then asks the tenant's log, once for a key of the app and once for a key of one user of it, each ask on
 //!   the log as that setup left it:
@@ -122,7 +122,7 @@ fn person(id: &str, under: &IssuerAudience) -> Caller {
     }
 }
 
-/// One delivery of one ask to the real machine of the log it names, on that log's rows.
+/// One delivery of one ask to the kernel machine of the log it names, on that log's rows.
 fn ask(
     rows: &mut Rows,
     log: &str,
@@ -184,7 +184,7 @@ fn keys() -> Result<Value, String> {
     Ok(Value::List(vec![Value::Record(key.into())]))
 }
 
-/// A tenant's log with one live app in it, made by the real logs' own moves: the tenant's log's name, its rows, and the
+/// A tenant's log with one live app in it, made by the logs' own moves: the tenant's log's name, its rows, and the
 /// app's id as an input names it.
 fn a_tenant_with_an_app() -> Result<(String, Rows, Value), String> {
     let platform = the_platform();
@@ -329,7 +329,7 @@ fn main() -> ExitCode {
     };
     let (log, rows, app) = match a_tenant_with_an_app() {
         Ok(made) => made,
-        Err(why) => return could_not(format!("the real logs could not make a tenant with an app: {why}")),
+        Err(why) => return could_not(format!("the production logs could not make a tenant with an app: {why}")),
     };
     let mut broken = Vec::new();
     for (user, key) in [(None, 10), (Some(USER), 20)] {

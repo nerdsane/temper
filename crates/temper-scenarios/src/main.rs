@@ -79,7 +79,7 @@ fn main() -> ExitCode {
             }
         },
         // As --run, and each run the scenario made also says on stderr which fault kinds did harm, which it had on and
-        // never landed, and every path the real code and the harness recorded taking (`Sim::fault_coverage`).
+        // never landed, and every path the production code and the harness recorded taking (`Sim::fault_coverage`).
         ["--coverage", name, "--seed", seed] => match seed.parse() {
             Ok(seed) => {
                 temper_sim::keep_fault_coverage();

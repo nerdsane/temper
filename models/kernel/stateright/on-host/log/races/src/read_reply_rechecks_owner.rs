@@ -1,5 +1,5 @@
 //! G-RECHECK on reads (4.9, "an answer, reply or send is released only after..."): a read's
-//! reply passes the same gate as a write's. Removed: a replaced holder answers from its view.
+//! reply passes the same recheck as a write's. Removed: a replaced holder answers from its view.
 
 use stateright::{Model, Property};
 

@@ -1,6 +1,6 @@
 check: 46-ask-limits-are-the-nodes
 line: crates/temper-sim/src/lib.rs must define ASK_WITHIN_MS once
-why: C-04: the simulator states its own budget for an ask (30 s) in place of naming the runtime's ASK_WITHIN_MS (60 s), which a real node's Node::ask holds, so every simulated ask would run out sooner than a real one.
+why: C-04: the simulator states its own budget for an ask (30 s) in place of naming the runtime's ASK_WITHIN_MS (60 s), which a production node's Node::ask holds, so every simulated ask would run out sooner than a production one.
 
 diff --git a/crates/temper-sim/src/lib.rs b/crates/temper-sim/src/lib.rs
 index e3eeac075..cbaa949fb 100644

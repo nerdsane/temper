@@ -1,5 +1,5 @@
 export PATH=$HOME/.cargo/bin:$HOME/opt/bin:$PATH
-# A user's own shell helpers, from what tools/first-run/run.sh shows. Real curl from another process. Keys never print.
+# A user's own shell helpers, from what tools/first-run/run.sh shows. The curl program, from another process. Keys never print.
 root=$HOME/wt/user-first-time
 run=${RUN:-$HOME/ufu/run2}
 built=$root/target/debug

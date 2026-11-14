@@ -8,7 +8,7 @@
 //! bound, or it runs one intent, as one commit, or with neither to do it sends each receiver its next message and comes
 //! back later, so a message goes at least once. `may_go_next` says which go next, so a receiver gets its next message
 //! only once the earlier one's outcome is in this log. All of it reads the log in its own transaction and nothing of
-//! the request that made the commit, and a send leaves only behind the reply gate, so only from a confirmed commit.
+//! the request that made the commit, and a send leaves only behind the recheck, so only from a confirmed commit.
 //!
 //! The receiver decides a copy against its own log at the position it fills, under the key its sender's commit stored:
 //! a key it holds is answered from its dedup entry, and a refusal is a commit holding that key and why. What comes back

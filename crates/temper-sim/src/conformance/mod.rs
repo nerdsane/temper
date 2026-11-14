@@ -3,7 +3,7 @@
 //! under. Whatever the pinned runtime already does, a scenario drives directly and does not go through here.
 //!
 //! The behaviour lives in `vendor/temperd` and in `temper_host::node`, and this folder only reaches it:
-//! each step below goes through the real engine, and each condition lands at the I/O boundary, from the
+//! each step below goes through the production engine, and each condition lands at the I/O boundary, from the
 //! seed, while the seed's schedule runs. What a scenario needs to hold one request of a node back while
 //! the rest go on, and to read which files the bucket holds, is the simulator's own.
 use crate::{

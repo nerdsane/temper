@@ -1,4 +1,4 @@
-//! G-RECHECK on Begin (4.9), E-1, D29-1. SendCall's go-ahead is the gated reply to the start: the
+//! G-RECHECK on Begin (4.9), E-1, D29-1. SendCall's go-ahead is the rechecked reply to the start: the
 //! holder reads the epoch record after its Begin is stored and finds its own epoch. The next
 //! owner lists after it won the epoch, so its list then holds the Begin, and so does every later
 //! restore. Here the new owner's listing and its Snap are separate store calls, as on the host.

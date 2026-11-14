@@ -69,7 +69,7 @@ pub struct Area {
     pub deleted: bool,
 }
 
-/// The actor on the host. `epoch` and `areas` are real. The rest is ghost: `newest` is the newest area with a
+/// The actor on the host. `epoch` and `areas` are concrete. The rest is ghost: `newest` is the newest area with a
 /// stored first snapshot, which a restore finds by listing; `top` is the newest holder to have listed, the
 /// proof's owner; `checked` is the last holder whose reply check passed; `durable` is how much of its history
 /// those checks covered; `late` holds each write that landed behind a later holder's stored first snapshot.
@@ -760,7 +760,7 @@ pub proof fn theorem_what_is_durable_stays(h: Host, step: Step)
 }
 
 // =====================================================================================
-// The link to kernel_on_host_proof.rs: `take_over`'s and the gate's guards, as that file states them
+// The link to kernel_on_host_proof.rs: `take_over`'s and the recheck's guards, as that file states them
 // =====================================================================================
 
 /// The proof's history of holder g: its entries read as commits, through any function.

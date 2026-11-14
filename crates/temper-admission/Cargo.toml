@@ -1,7 +1,7 @@
 [package]
 name = "temper-admission"
 version = "0.1.0"
-description = "The install gate: pipes SMT-LIB text to solvers, runs Verus and rustc"
+description = "The install checks: pipe SMT-LIB text to solvers, run Verus and rustc"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true

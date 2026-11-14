@@ -1,9 +1,9 @@
 #!/bin/bash
-# A real WASM module through admission to a real node: tools/first-run/wasm.sh <run directory> <bucket endpoint> <bucket name> <file of the bucket's keys> <the bundle writer> <the pinned module compiler's directory>
+# A WASM module built from Rust, through admission to a running node: tools/first-run/wasm.sh <run directory> <bucket endpoint> <bucket name> <file of the bucket's keys> <the bundle writer> <the pinned module compiler's directory>
 # The sample app docs/first-run/modules/doubles.qnt names one module, docs/first-run/modules/doubles.rs. Admission, its own
 # process, proves it with Verus, builds it with the pinned rustc, has the stand-in reviewer pass it (decision 115: it passes
 # only temper-v2's own samples, and says so in the verdict), compiles it with the pinned module compiler and journals a
-# verdict naming that artefact's hash. A real node loads exactly that, and a move's module answers over HTTP.
+# verdict naming that artefact's hash. A running node loads exactly that, and a move's module answers over HTTP.
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 built=${CARGO_TARGET_DIR:-$root/target}/debug

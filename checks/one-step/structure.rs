@@ -1,6 +1,6 @@
 //! `checks/49-one-owner` (C-01) and `checks/49-no-waits-in-a-step` (S-WORK-08): what the compiler says of
 //! the tree, read from its own dump of each crate after name resolution and macro expansion. So an alias,
-//! a glob import or a macro hides nothing from it, and a comment or a string fakes nothing. The pinned
+//! a glob import or a macro hides nothing from it, and a comment or a string counts for nothing. The pinned
 //! toolchain fixes the dump's form, and a run that finds no function is an error, not a pass.
 //!
 //! `one-owner`, over every target of every crate, each program included:
@@ -514,7 +514,7 @@ impl Seen {
     }
 }
 
-/// Each program under `must-not-compile/` against the real crate: refused for privacy is a pass, and it
+/// Each program under `must-not-compile/` against the crate itself: refused for privacy is a pass, and it
 /// builds is a broken rule. Any other refusal means the program is out of date, so the check can't run.
 fn what_compiled(ws: &Workspace, built: &Path) -> Result<Vec<String>> {
     let target = built.join("programs");

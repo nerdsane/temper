@@ -1,6 +1,6 @@
-//! `checks/49-module-imports` (S-MODULE-01): what a component may import, as the real engine reads it.
+//! `checks/49-module-imports` (S-MODULE-01): what a component may import, as the node's engine reads it.
 //!
-//! Each fixture is a real component, in WebAssembly's text form. The script builds this file against the real crates
+//! Each fixture is an actual component, in WebAssembly's text form. The script builds this file against v2's crates
 //! and runs it. Exit 1 is a broken promise, and exit 2 means this fixture could not get as far as asking.
 
 use std::path::{Path, PathBuf};

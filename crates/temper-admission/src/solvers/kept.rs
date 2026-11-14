@@ -3,7 +3,7 @@
 //! what its `and` or `or` holds, and `not_or_elim`, `not_and` and `cnf_or_pos` through the two rows that are data,
 //! `cnf_and_neg`, `split`, `aci_norm` and `resolution`. A chain of resolutions, `process_scope`, `and_elim`,
 //! `and_intro` and `nary_cong` stay rows: written out, they made the proofs checked slower than decision 170's speed
-//! gate allows.
+//! bar allows.
 //!
 //! Writing them out needs what each step said, and cvc5 prints that when asked (`--proof-print-conclusion`). What is
 //! worked out here only shapes what is written: the checker works out every step again, so a clause worked out wrong

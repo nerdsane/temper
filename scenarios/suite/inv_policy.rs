@@ -1,7 +1,7 @@
 //! The policy holds by its text: what each fixture bundle's policy says of a caller's move, written out by hand as a
 //! table read off that bundle's own text, and every outcome an observer sees held to it.
 //!
-//! `inv_door` asks the real door again, so it can't see a door that is itself wrong, nor a kernel that asks the door
+//! `inv_door` asks the one door again, so it can't see a door that is itself wrong, nor a kernel that asks the door
 //! about something other than the move itself (plants/S-AUTH-04). This file evaluates no policy: no Cedar, no
 //! statement, no condition. Each fixture bundle the storm loads has a table here. A row reads `(kind of caller, the
 //! roles it holds, actions, record type, the state the record is in) -> permit or refuse`, and cites the statement of

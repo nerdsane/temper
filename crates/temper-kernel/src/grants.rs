@@ -31,7 +31,7 @@ impl AdoptedGrants {
     }
 
     /// What a node asks its app's control actor of the grants: one way to ask, which a node's program and each walk of
-    /// the real code send alike.
+    /// the production code send alike.
     #[must_use]
     pub fn ask() -> Option<Vec<u8>> {
         ControlRequest::Grants.to_bytes().ok()

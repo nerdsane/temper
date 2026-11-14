@@ -1,6 +1,6 @@
 //! `checks/49-one-door` (S-AUTH-04), what the compiler says of the tree: its dump of every body of every target of
 //! every crate, once names and types resolve. So an alias, a glob import or a macro hides nothing, and a comment or
-//! a string fakes nothing. Exit 1 is a broken rule and exit 2 means the check could not run, as in `reading.rs`.
+//! a string counts for nothing. Exit 1 is a broken rule and exit 2 means the check could not run, as in `reading.rs`.
 //!
 //! - `Authorized`'s mint is called only by the policy crate, from its door's `authorize`, or taken as a value nowhere
 //!   else, and that door does call it, so a run that reads nothing fails.

@@ -16,7 +16,7 @@ Safety rests on the same three things as in D64: the store's two checks (current
 
 ### 2.1 Protocol constants and check bounds
 
-Protocol constants are part of the protocol. A proof for any size covers every value of them. Check bounds limit only the bounded checks, and each "checked to" label names them. In the real model the constants come from the code's limit definitions (C-04).
+Protocol constants are part of the protocol. A proof for any size covers every value of them. Check bounds limit only the bounded checks, and each "checked to" label names them. In the full model the constants come from the code's limit definitions (C-04).
 
 | Name | Meaning | Proof covers | Size S1 | Size S2 |
 |---|---|---|---|---|
@@ -240,7 +240,7 @@ A refused client move commits nothing (S-COMMIT-02). A refused message does comm
 For each actor a:
 
 - `store.log[a]`: a sequence of records. Positions start at 0. The model keeps every record, even after compaction, so the properties can name it. Compaction only moves `store.base[a]`.
-- `store.epoch[a]`: the current epoch, starting at 0. `store.owner[a]`: the node the current epoch was granted to, or none after a seal (4.9). Both are real state: the epoch record names its holder.
+- `store.epoch[a]`: the current epoch, starting at 0. `store.owner[a]`: the node the current epoch was granted to, or none after a seal (4.9). Both are stored state, not ghost: the epoch record names its holder.
 - `store.base[a]`: the length of the compacted prefix. No step reads a position below it from the log. Sync's test of its own part at such a position reads the off-path copy instead, which holds it (G-SNAPCOVER).
 - `store.snapPos[a]` and `store.snapState[a]`: the latest durable snapshot, a state and the position it reflects.
 - `store.copy[a]`: the prefix of the log held by the off-path copy: the regional store's batches and the columnar copy, which the model treats as one copy.
@@ -811,7 +811,7 @@ C-11's size-dependent plant (its example is a quorum of (n + 1) / 2) has a natur
 
 **Slices.** Exhaustive and bounded checks run one slice at a time, each with every fault and the steps of 4.1, and name the slice in the label: LOG (one actor b, 4.1, 4.2, 4.7: the D64 trial plus compaction and unloading), MSG (b, g, and c with CHANGES = 1; 4.3, `Change` and 4.7's Snapshot), CLAIM (g, b and reg, and c for a grant use, 4.4), BARRIER (c and b, 4.5 and 4.7's Snapshot), CALL (b and DESTS, 4.6). A slice result covers only the properties its steps can break.
 
-A slice's own size is 2 nodes, the slice's actors, a fixed workload of at most 2 client requests named with the result (for example MSG: k1 and k2, both `Send(C, Arm(C, 1))` on b), SKEW 0 except in BARRIER's read-half check and MSG's window check, MAX_TIME 2, and one crash, one steal and one drop. An S2 slice keeps the S2 constants its actors use. Two cuts are sound, and each is named in the label. A slice that is not about failover may start with n1 already Holder of every actor, loaded and with a lease, since the real initial state reaches that state. From such a start, Receive's G-CP holds back a receiver only once g is taken over, before the change commits, by a node that does not hold b, since a node adopts a change for every actor it holds. Under Raft one leader holds every actor of S1 and S2, so a plant of that G-CP is caught only under the other two designs. And under MAX_BATCH = 1 stage may send its Append itself, with no Flush. No part then waits in an outbox, so this cut hides every run in which Adopt drops an unsent part, at MAX_BATCH 1 too, since Flush can leave an older part of an actor waiting. A check of Adopt, G-DRAIN or BR-1 does not use this cut. A case whose shortest run is longer than the D64 trial reached at that size (about 8 steps for Quint, about 40 for Stateright) goes to the inductive check or to Stateright only, and the model writer counts those lengths.
+A slice's own size is 2 nodes, the slice's actors, a fixed workload of at most 2 client requests named with the result (for example MSG: k1 and k2, both `Send(C, Arm(C, 1))` on b), SKEW 0 except in BARRIER's read-half check and MSG's window check, MAX_TIME 2, and one crash, one steal and one drop. An S2 slice keeps the S2 constants its actors use. Two cuts are sound, and each is named in the label. A slice that is not about failover may start with n1 already Holder of every actor, loaded and with a lease, since the protocol's own initial state reaches that state. From such a start, Receive's G-CP holds back a receiver only once g is taken over, before the change commits, by a node that does not hold b, since a node adopts a change for every actor it holds. Under Raft one leader holds every actor of S1 and S2, so a plant of that G-CP is caught only under the other two designs. And under MAX_BATCH = 1 stage may send its Append itself, with no Flush. No part then waits in an outbox, so this cut hides every run in which Adopt drops an unsent part, at MAX_BATCH 1 too, since Flush can leave an older part of an actor waiting. A check of Adopt, G-DRAIN or BR-1 does not use this cut. A case whose shortest run is longer than the D64 trial reached at that size (about 8 steps for Quint, about 40 for Stateright) goes to the inductive check or to Stateright only, and the model writer counts those lengths.
 
 ## 5. Properties
 

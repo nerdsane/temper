@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# The node's --data on a small disk that fills. A real tmpfs of a fixed size, in docker, with the real binary.
+# The node's --data on a small disk that fills. A tmpfs of a fixed size, in docker, with the production binary.
 import collections, os, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ub import *

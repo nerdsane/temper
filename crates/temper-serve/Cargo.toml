@@ -1,7 +1,7 @@
 [package]
 name = "temper-serve"
 version = "0.1.0"
-description = "The serving binary: a real node, its way in and what admission's verdict lets it load"
+description = "The serving binary: a production node, its way in and what admission's verdict lets it load"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
