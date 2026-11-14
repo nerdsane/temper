@@ -501,7 +501,7 @@ impl Scenario for Judge {
             return Ok(());
         }
         // A restore that made a holder's database ready, kept the same way.
-        if let Event::Restored { node, actor, rows, .. } = event {
+        if let Event::Restored { node, actor, .. } = event {
             let nodes = world.nodes();
             let Some(life) = nodes.iter().find(|view| view.id() == *node).map(NodeView::boots) else {
                 return Err(format!(
@@ -513,7 +513,6 @@ impl Scenario for Judge {
                 node: *node,
                 life,
                 actor: actor.clone(),
-                rows: rows.clone(),
             });
             return Ok(());
         }

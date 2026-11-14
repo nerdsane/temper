@@ -124,14 +124,13 @@ pub struct Committed {
     pub made: Vec<Vec<u8>>,
 }
 
-/// One restore that made a holder's database ready (`temper_sim::Event::Restored`), with the life of its node it came in:
-/// every row the restore gave it, each a key and a value, spelled out as `Committed::rows` is.
+/// One restore that made a holder's database ready (`temper_sim::Event::Restored`), with the life of its node it came
+/// in: which log it changed.
 #[derive(Clone, Debug)]
 pub struct Restored {
     pub node: u64,
     pub life: u64,
     pub actor: String,
-    pub rows: Vec<(Vec<u8>, Vec<u8>)>,
 }
 
 /// One invariant's line of the run's report: how many events of each kind it judged, and what else it counts, or, if
