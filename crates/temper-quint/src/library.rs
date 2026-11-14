@@ -426,6 +426,9 @@ module temper {
   pure def in_group(table: Id -> r, id: Id): Id -> r = match id {
     | IdOf(path) => table.keys().filter(key => match key { | IdOf(at) => at.head() == path.head() }).mapBy(key => table.get(key))
   }
+  /// Whether an id names as many parents as its record type has, which a record of a child type is made only under, as
+  /// the step makes it.
+  pure def names_its_parents(id: Id, parents: int): bool = match id { | IdOf(path) => path.length() > parents }
   /// A child type's table, with what a move left of one parent's children written over it.
   pure def written_over(table: Id -> r, later: Id -> r): Id -> r =
     later.keys().fold(table, (so_far, key) => so_far.put(key, later.get(key)))

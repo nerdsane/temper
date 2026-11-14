@@ -102,9 +102,10 @@ pub const FORMS: [&str; 12] = [
     "policy_rule",
 ];
 
-pub const WRAPPER_ONLY: [&str; 10] = [
+pub const WRAPPER_ONLY: [&str; 11] = [
     "children_of",
     "in_group",
+    "names_its_parents",
     "written_over",
     "child_of",
     "wrapper_ids",

@@ -284,6 +284,10 @@ fn write_record_part(program: &Program<'_>, module: &Indexed<'_>, out: &mut Stri
             input: no_input(program, index, module, timer.fires),
         })
         .collect();
+    let parents = std::iter::successors(parent_of(module), |parent| {
+        let above = program.modules.iter().find(|other| record_of(other).is_some_and(|(wire, _)| wire == *parent));
+        above.and_then(|above| parent_of(above))
+    });
     let part = RecordPart {
         module,
         id_type: &id_type,
@@ -291,6 +295,7 @@ fn write_record_part(program: &Program<'_>, module: &Indexed<'_>, out: &mut Stri
         children: &children,
         on_status: &on_status,
         view: (takes_view, has_children),
+        parents: parents.take(program.modules.len()).count(),
     };
     for (one, (_, input)) in moves.iter().zip(&inputs) {
         let start = one.from.map_or(Start::Absent, Start::Present);
@@ -327,6 +332,8 @@ struct RecordPart<'p, 'a> {
     on_status: &'p [OnStatus<'a>],
     /// Whether its moves take a View, and whether their next state is one: a parent's is, and a child's is its own row.
     view: (bool, bool),
+    /// How many parents its type has, which the id of a record it makes names.
+    parents: usize,
 }
 
 struct OnStatus<'a> {
@@ -416,6 +423,7 @@ fn write_template(
         children,
         on_status: _,
         view: (takes_view, has_children),
+        parents,
     } = *part;
     let table = module.name;
     let name = one.name;
@@ -498,6 +506,9 @@ fn write_template(
             out.push_str(", i, c),\n");
         }
         Start::Absent | Start::Blank => {
+            if parents > 0 {
+                out.extend(["      names_its_parents(id, ", parents.to_string().as_str(), "),\n"]);
+            }
             out.push_str("      not(");
             out.push_str(table);
             out.push_str("_rows.keys().contains(id)),\n      ");

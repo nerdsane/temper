@@ -503,11 +503,26 @@ fn step_within(
 /*@ } @*/
 
 pub fn step(table: &TransitionTable, actor: &ActorRecords, one: &Move) -> StepOutcome {
-    step_within(table, actor, one, None, &DepthLeft::whole(RECURSION))
+    step_named(table, actor, one, None)
 }
 
 pub fn step_on_message(table: &TransitionTable, actor: &ActorRecords, one: &Move, sender: &Value) -> StepOutcome {
-    step_within(table, actor, one, Some(sender), &DepthLeft::whole(RECURSION))
+    step_named(table, actor, one, Some(sender))
+}
+
+/// A record of a child type is named by its parent's id and its own part, as the kernel reads its group's actor from
+/// it (S-IR-04), so a move on an id that names fewer parents than its type declares names no record: none runs, and no
+/// such record is made, so a child's parent is always in its actor.
+fn step_named(table: &TransitionTable, actor: &ActorRecords, one: &Move, sender: Option<&Value>) -> StepOutcome {
+    let app = table.app();
+    let (mut parent, mut id) = (app.record(&one.set).and_then(|declared| declared.parent.as_ref()), one.record.clone());
+    while let Some(above) = parent {
+        let Some(up) = id.parent_of_child() else {
+            return refused(one, Refusal::CouldNotRun(StepError::NotAChildId));
+        };
+        (parent, id) = (app.record(above).and_then(|declared| declared.parent.as_ref()), up);
+    }
+    step_within(table, actor, one, sender, &DepthLeft::whole(RECURSION))
 }
 
 pub fn rule_reads_true(
