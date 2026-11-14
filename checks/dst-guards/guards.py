@@ -182,12 +182,13 @@ BEFORE_ALLOWED = {
 # `module::f` or `super::module::f`, is refused, as is a bare or `self.` call of a function only another suite file
 # defines and storm.rs binds by no `let`.
 BEFORE_PATHS = {
-    "apps::a_new_store", "apps::admit", "apps::beside", "apps::counter", "apps::keyed", "apps::modules_named",
-    "apps::pager", "apps::relay", "apps::stored", "apps::teller", "apps::waits", "audit::after_the_quiet_phase",
-    "callers_across::Draws::of", "inv_keys::KEY_HANDLE", "inv_keys::KEYED_HOST", "inv_grants::control_of",
+    "apps::a_new_store", "apps::admit", "apps::beside", "apps::counter", "apps::keyed", "apps::ledger",
+    "apps::modules_named", "apps::pager", "apps::relay", "apps::stored", "apps::teller", "apps::waits",
+    "audit::after_the_quiet_phase",
+    "callers_across::Draws::of", "inv_keys::KEY_HANDLE", "inv_keys::KEYED_HOST", "invariant::control_of",
     "invariant::holding_on", "front::cluster_root", "front::done",
     "front::moved_by", "front::number", "front::request", "front::said", "front::unavailable", "front::under_way",
-    "invariant::DecodedLogs::default", "invariant::every", "invariant::said_of",
+    "invariant::DecodedLogs::default", "invariant::Controls::default", "invariant::every", "invariant::said_of",
 }
 WAIT_CALLS = {"drive": "drive", "pass": "pass", "pass_where": "pass-where", "pass_at_the_stores_pace": "pass-at-pace"}
 # In the suite the kit's drive is a wait too (the old folders' calls of it are not counted, as on main).

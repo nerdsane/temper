@@ -1,0 +1,26 @@
+check: 86-reads-name-what-builds
+line: reads-cover: 44-key-places: its reads line misses scenarios/suite/seeds/beside.rs
+why: C-07: the seed program takes a new file into its build by #[path], and the reads lines that name the seed program's files one by one (44-key-places') don't hold it, so a change to that file alone keeps those checks' last passes.
+
+diff --git a/crates/temper-sim/src/bin/temper-seeds.rs b/crates/temper-sim/src/bin/temper-seeds.rs
+index 62f180e20..e70662d22 100644
+--- a/crates/temper-sim/src/bin/temper-seeds.rs
++++ b/crates/temper-sim/src/bin/temper-seeds.rs
+@@ -23,6 +23,9 @@ mod table_workload;
+ #[allow(dead_code)]
+ #[path = "../../../../scenarios/suite/seeds/watching.rs"]
+ mod watching;
++#[allow(dead_code)]
++#[path = "../../../../scenarios/suite/seeds/beside.rs"]
++mod beside;
+ 
+ use temper_io::{ExitCode, arguments, read_text, say};
+ use temper_ir::built_from;
+diff --git a/scenarios/suite/seeds/beside.rs b/scenarios/suite/seeds/beside.rs
+new file mode 100644
+index 000000000..8bf84bd78
+--- /dev/null
++++ b/scenarios/suite/seeds/beside.rs
+@@ -0,0 +1,2 @@
++//! A check the seed program holds, in a file of its own.
++pub fn beside() {}

@@ -92,17 +92,26 @@
 //! reads a grant (`judged`), the one kind a state of a control log can decide otherwise than another, and beside them
 //! how many it judged in all.
 //!
-//! It names no SPEC promise in `covers` yet: the storm's grant step gives and takes grants (an approver, or a role no
-//! storm app declares, which is refused), but no policy of the storm's apps reads a grant, so every state of a
-//! control log answers alike and nothing here can fail on the window (the simulator inventory in the records, FR-1 and
-//! FR-2 for the storm). Its plant, a grants change not followed (`AdoptedGrants::heard` adopting only a life's first
-//! answer, run/logs/feat-rework/a-grants-change-not-followed.patch), waits outside plants/ until a storm's app reads
-//! the grants that storm gives and takes. Once it does, expect reds from open cases of DST-FINDINGS 181 and 179
-//! too, true ones against SPEC's
-//! words: a move decided by its actor's holder, whose grants only requests that come in at its own door refresh; an ask
-//! with no answer, which leaves a node on its older grants for another `GRANTS_ASK_AGAIN`; on the control actor's
+//! It names S-POLICY-04 in `covers`, on the plant plants/S-POLICY-04/a-grants-window-four-times-as-long.patch
+//! (plantwriter-7d's: a node decides under the grants it last adopted for up to 40 s from that answer's ask), which it
+//! catches on the tenants and sign-in storm (`tenants_and_sign_in_hold_through_a_storm`, decision 208's storm 4), each
+//! time as a move decided past its window (scenarios/suite/RED.md). That storm is the one whose app reads a grant: its
+//! ledger's policy decides every move of an entry by a grant, its post by the clerk role, which that storm's grant step
+//! gives and takes, so a state of a control log can decide a post otherwise than another. The other storms' grant
+//! steps give and take grants no policy of theirs reads (an approver, or a role no app declares, which is refused), so
+//! there every state answers alike. A grants change not followed (`AdoptedGrants::heard` keeping a life's first
+//! answer while the later ones keep its window open) is caught on no seed there yet, since its nodes rarely hear a
+//! changed grant within one life: that plant is kept in the records, run/logs/storms/plants-7d/, until a storm reaches
+//! it. Reds from open cases of DST-FINDINGS 181 and 179 are to be expected there, true ones against SPEC's words: a
+//! move decided by its actor's holder, whose grants only requests that come in at its own door refresh; an ask with no
+//! answer, which leaves a node on its older grants for another `GRANTS_ASK_AGAIN`; on the control actor's
 //! holder, an ask before a request that finds no answer (179's case 2), and a node that took the control actor over and
 //! has confirmed no commit of it in this life, which asks only on 181's 10 s (179's case 6).
+//!
+//! check = "tenants_and_sign_in_hold_through_a_storm"
+//! invariant = "grants_reach_in_time"
+//! covers = ["S-POLICY-04"] owner = "storm-tenants"
+//! route = "dst"
 //!
 //! Known gaps, beside inv_door's own (its fold of a log, `now` taken at the look): a change whose ask was never
 //! answered, committed and adopted by the deciding node, and not yet in the log its holder serves when the move is
@@ -116,20 +125,22 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::inv_door::{Asked, heard_committed};
-use super::invariant::{Broken, Heard, Invariant, LogUnread, Observed, RunStarted, Sees, Snapshot, SpecId, plain_move};
+use super::invariant::{
+    Broken, Heard, Invariant, LogUnread, Observed, RunStarted, Sees, Snapshot, SpecId, control_of, plain_move,
+};
 
 use temper_kernel::asks::Asks;
 use temper_kernel::commit::{CommitKey, CommitRecord, MoveReply, MoveRequest, RefusedFor};
-use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest, grants_in};
+use temper_kernel::control::{ControlReply, ControlRequest, grants_in};
 use temper_kernel::grants::{AdoptedGrants, reads_grants};
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::platform::CLUSTER_LOG;
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_sim::{Event, GrantsHeard};
 
-/// The SPEC IDs this invariant covers: none until its plant is caught within the checks' seeds (the doc above).
+/// The SPEC IDs this invariant covers, each on a plant it catches within the checks' seeds (the doc above).
 pub const fn covers() -> &'static [SpecId] {
-    &[]
+    &["S-POLICY-04"]
 }
 
 /// The actors each node held at one look, by their runtime names.
@@ -196,14 +207,6 @@ impl Steady {
 fn holders(held: &HeldAt, actor: &str) -> BTreeSet<u64> {
     let holding = held.iter().filter(|(_, actors)| actors.contains(actor));
     holding.map(|(node, _)| *node).collect()
-}
-
-/// The runtime name of this actor's app's control actor, if the actor is of an app.
-pub(super) fn control_of(actor: &str) -> Option<String> {
-    let Ok(RunningScope::Actor(actor)) = mint_running(actor) else {
-        return None;
-    };
-    Some(format!("{}{CONTROL_ACTOR}", actor.app().app_key_prefix()))
 }
 
 /// Each change of an app's grants reaches every move of it in its window, and none before it (the doc above).
