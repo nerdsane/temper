@@ -323,7 +323,7 @@ fn no_way_to_a_socket(file: &str, tokens: &[String]) -> Vec<String> {
         }
         if file != CLIENT {
             if tokens.iter().any(|token| token == REAL_NETWORK) {
-                found.insert(format!("{REAL_NETWORK} is the real network; only {CLIENT} may use it"));
+                found.insert(format!("{REAL_NETWORK} is the OS network; only {CLIENT} may use it"));
             }
             found.extend(net_paths(tokens, is_way_in));
         }

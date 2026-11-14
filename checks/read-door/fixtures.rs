@@ -1,17 +1,17 @@
-//! `checks/49-read-door`, second half (S-READ-01): what must not compile doesn't, and the real machine under its real
+//! `checks/49-read-door`, second half (S-READ-01): what must not compile doesn't, and the kernel machine under its one
 //! door does what the entry says, on a fixture app, with no mock.
 //!
-//! Compiled as a crate of its own would be, against the real kernel: an `AuthorizedRead` and a `StoredRecord` can't be
+//! Compiled as a crate of its own would be, against v2's kernel: an `AuthorizedRead` and a `StoredRecord` can't be
 //! made from outside by any spelling here, each for the error that says why, and what a surface may do with one does
 //! compile.
 //!
-//! Run through the real `machine_for`, with only the seam's rows in memory: each caller reads exactly what the policy's
+//! Run through `machine_for` itself, with only the seam's rows in memory: each caller reads exactly what the policy's
 //! read statements let through; a read statement's condition is read against the record's stored value at that
 //! position, each read, so what a move changes changes what comes next and no decision is kept; a statement that errors
 //! says so; a guard that reads another record of its own actor is decided for the move's caller, before it runs, and
 //! a refusal there holds nothing of that record.
 //!
-//! The script builds this file against the real crates and runs it.
+//! The script builds this file against v2's crates and runs it.
 
 use std::collections::BTreeMap;
 use std::process::{Command, ExitCode};

@@ -1,5 +1,5 @@
 //! What the module checks ask of the program that compiles (`tools/module-compile`): a node's engine has no compiler, so what
-//! it loads comes from there, as it does on a real node. A check that can't get as far as asking exits 2.
+//! it loads comes from there, as it does on a production node. A check that can't get as far as asking exits 2.
 
 use std::fs;
 use std::path::{Path, PathBuf};

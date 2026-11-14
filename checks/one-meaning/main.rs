@@ -1,15 +1,15 @@
 //! `checks/49-one-meaning` (S-VERIFY-05), what can't run inside a scenario, whose binary takes nothing from the OS but its
 //! arguments and exit code:
 //!
-//! - An app in the IR with every operation of the value trait, and each way a move stops, runs through the real step
-//!   over values and the real step over solver terms: the invariant's comparison must hold on each, and must fail on the
+//! - An app in the IR with every operation of the value trait, and each way a move stops, runs through v2's step
+//!   over values and v2's step over solver terms: the invariant's comparison must hold on each, and must fail on the
 //!   same moves when the program serves a table that means something else.
-//! - The evaluator against a real solver, on the terms of those moves (`solver.rs`).
+//! - The evaluator against an actual solver, on the terms of those moves (`solver.rs`).
 //! - The official Quint simulator against the step, and against the fixture's key (`quint.rs`).
 //! - Each path admission's search reports on those apps, as a Quint test (`paths.rs`).
-//! - Ethos and Logos on the proofs the gate's rule step stores for them (`proofs.rs`).
+//! - Ethos and Logos on the proofs the install checks' rule step stores for them (`proofs.rs`).
 //!
-//! The script builds this against the real crates. Exit 1 is a broken promise, and exit 2 a run that could not tell.
+//! The script builds this against v2's crates. Exit 1 is a broken promise, and exit 2 a run that could not tell.
 
 mod app;
 mod itf;
@@ -518,7 +518,7 @@ fn paths_and_proofs_were_read(tallies: (PathTally, ProofTally), broken: &mut Vec
         paths.read_their_rule
     );
     println!(
-        "one-meaning: Ethos and Logos each judged {} of the {} proofs the gate's rule step stored",
+        "one-meaning: Ethos and Logos each judged {} of the {} proofs the install checks' rule step stored",
         proofs.judged, proofs.stored
     );
     broken.extend(paths.broken);
@@ -571,7 +571,7 @@ fn fields_in_the_key(next: &[String; 4]) -> Result<BTreeMap<Name, Value>, String
     ]))
 }
 
-/// The explorer's replay of the fixture's list, on the real step the explorer drives, against the key: the third reading
+/// The explorer's replay of the fixture's list, on the one step the explorer drives, against the key: the third reading
 /// beside the machine's, which the scenario holds, and Quint's.
 fn explorer_against_the_key(app: App, lines: &[quint::Line], broken: &mut Vec<String>) -> Result<(), String> {
     let stepper = AppOnTheStep::new(app.clone());

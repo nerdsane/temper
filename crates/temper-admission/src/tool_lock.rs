@@ -28,7 +28,7 @@ const SAME_SOURCE_VERSION: &str = "this-release";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UsedBy {
     Admission,
-    /// The gate's own re-check of what admission's solver wrote.
+    /// The proof check's own re-check of what admission's solver wrote.
     Gate,
     /// Admission, as the file of this name beside the locked Verus: its driver and its solver, which it runs itself
     /// (Sesh, decision 120), so each is compared where it is, and not where a search path finds something of its name.
@@ -133,7 +133,7 @@ pub const LOCK: &[LockedTool] = &[
         "7ec49730cb513ceb72ddc907c42d1b71e50d3e6db92e1be0fe0a65f8b441a0f9",
     ),
     // What else builds a binary that ships (C-13): the toolchain's cargo and linker, and the C compiler that drives the
-    // link, under its real name and not `cc`, which is a link to it.
+    // link, under its own name and not `cc`, which is a link to it.
     gate(
         "cargo",
         "1.99.1",
@@ -210,7 +210,7 @@ impl fmt::Display for ToolRefusal {
 pub struct Resolved {
     pub row: LockedTool,
     pub path: String,
-    /// The directory the search path found it in, or none for a tool the gate was told the path of.
+    /// The directory the search path found it in, or none for a tool a check was told the path of.
     pub directory: String,
     /// For a tool built with admission, what it was read to be: its version word and its sha256.
     pub read: Option<(String, String)>,
@@ -310,7 +310,7 @@ pub fn compare_with_path() -> Result<Vec<Resolved>, ToolRefusal> {
     Ok(resolved)
 }
 
-/// Compares one tool the gate was told the path of.
+/// Compares one tool a check was told the path of.
 pub fn compare_at(tool: &str, path: &str) -> Result<Resolved, ToolRefusal> {
     let row = LOCK.iter().find(|row| row.name == tool);
     let row = row.ok_or_else(|| ToolRefusal::NotLocked { tool: tool.to_string() })?;

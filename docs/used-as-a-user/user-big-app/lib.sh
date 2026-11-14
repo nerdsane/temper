@@ -1,5 +1,5 @@
 #!/bin/bash
-# What user-big-app drives a real node with, written from docs/FIRST-RUN.md and tools/first-run/run.sh. Source it on a workspace from
+# What user-big-app drives a running node with, written from docs/FIRST-RUN.md and tools/first-run/run.sh. Source it on a workspace from
 # the checkout that built temper-serve and temper-admission: `base` is this run's directory. Keys are made here and never printed.
 set -u
 root=${root:-$HOME/wt/user-big-app}

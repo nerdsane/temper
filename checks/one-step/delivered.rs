@@ -1,4 +1,4 @@
-//! A kernel move as its cause brings it to the real machine, for a check's fixture rows. The commit that left it
+//! A kernel move as its cause brings it to the kernel machine, for a check's fixture rows. The commit that left it
 //! is stored in the actor's log beside the machine, as a holder restoring that log would find it, and then the
 //! machine's own path for that cause runs: an intent from the actor's wake-up, a message as the copy a sending
 //! actor's wake-up sends, received, and a module's or an outside effect's answer as the node-local task that ran

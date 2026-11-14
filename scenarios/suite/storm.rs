@@ -59,14 +59,16 @@ const STEPS: [usize; 3] = [40, 80, 160];
 /// in the records, with the measure that would set it). The storm's own setup is before its faults (decision 207).
 const SETUP_TRIES: usize = 1;
 /// How many times, at most, the storm's setup before its faults (decision 207) lets any one request of the install path
-/// be asked in all, counted on the request (`Pending::asks`): its first ask, the start's own pass (`found`) or the
-/// setup's for one queued after that pass, and one more. With the simulator's faults held, a read of an app's adoption
-/// came back short once while the app was asleep: production's status said `"state":"asleep"` with `adopted_through`
-/// null, and the next read said it was adopted (storm seed 9 at fd400c4c6: its relay's and its waits' reads, of 98
-/// requests, each asked twice by the setup then; the other 63 seeds' setups asked each request once; DST-FINDINGS 230).
-/// Then the outside world's seeded failures were still on; from the setup that holds them too, a request the setup's
-/// held faults let through in no two asks is a defect, not a draw.
-const SETUP_ASKS_EACH: usize = 2;
+/// be asked in all, counted on the request (`Pending::asks`): once, the start's own pass (`found`) or the setup's for one
+/// queued after that pass. With the simulator's faults held, the outside world's seeded failures among them, a request
+/// of the install path that does not go through on its first ask is a defect, not a draw, and the setup fails the seed,
+/// naming it. An adoption's read is a plain read of the status as it is and then, if no node has adopted the deploy
+/// yet, a wait on the status's change (`?after=`, S-WORK-04): the plain read, answered, is no ask that failed, and the
+/// wait is its one ask (`Run::install`). From decision 207's landing this was 2, which let any request a second ask:
+/// at main 422462e97, of storm seeds 0-63, only seed 33 asked any request twice, four adoption reads whose plain read
+/// came before any node adopted the app and whose wait said adopted (traced: RED.md, "A plain status read before the
+/// adoption"); at fd400c4c6 seed 9's two were the same (DST-FINDINGS 230).
+const SETUP_ASKS_EACH: usize = 1;
 /// One move but a make in this many, on a record whose status the client heard, is drawn among the storm's moves its
 /// app's IR lets that status take, so an app's later statuses, its timed ones among them, are reached; the rest are
 /// drawn as before, and a move its record's status refuses is still asked on purpose: a storm draw.
@@ -789,7 +791,7 @@ impl Signer {
 }
 
 /// A request of the install path the storm has not yet heard go through, under the key it was first sent with, which
-/// each later try of it carries, as a real operator's does; for a status read, the version its last read answered,
+/// each later try of it carries, as an operator's does; for a status read, the version its last read answered,
 /// which its next read waits to see change (`?after=`); and how many times it has been asked, the start's own pass
 /// (`found`) among them, which the storm's setup before its faults holds to `SETUP_ASKS_EACH`.
 #[derive(Clone, Debug)]
@@ -1069,7 +1071,7 @@ impl Run {
             read: apps::stored,
         };
         // The run's one outside world, under the seed's faults: the pager's destination answers there, an app a node
-        // finds in its store reaches its own declared doors in it, as a real node's outside work does, and the operator's
+        // finds in its store reaches its own declared doors in it, as outside work does in production, and the operator's
         // store is in it, which each node's vault reaches. The root key every node is configured with is what its routes,
         // its key table and its vault read.
         let world = Outside::new(seed);
@@ -1446,8 +1448,16 @@ impl Run {
         if let Install::Adopted(_, _, position) = is
             && front::number(&answer, "adopted_through").is_none_or(|through| through < position)
         {
+            let version = front::said(&answer, "version");
             if let Some(pending) = self.pending.get_mut(at) {
-                pending.after = front::said(&answer, "version");
+                // An adoption's first read is a plain read of the status as it is, which may come before any node has
+                // adopted the deploy (its deploy answered with its nodes not yet confirmed). Answered, it is no ask that
+                // failed: its next read is the wait on the status's change (`?after=`, S-WORK-04), and that one is
+                // the read's one ask (`SETUP_ASKS_EACH`).
+                if pending.after.is_none() && version.is_some() {
+                    pending.asks = pending.asks.saturating_sub(1);
+                }
+                pending.after = version;
             }
             return Ok(false);
         }
@@ -2030,7 +2040,7 @@ impl Run {
 
     /// A written schedule's request at exactly this node's front, once: production's shell asks its record's actor
     /// through that node's door and answers when its own bound runs out, and the schedule's race happens in that
-    /// window, as a real client sees it (the lead, 12 November: no request skips the shell, a schedule's included). A
+    /// window, as a user's client sees it (the lead, 12 November: no request skips the shell, a schedule's included). A
     /// schedule that means to hear its end asks it again under its key.
     pub fn send_now(&mut self, node: u64, request: &Request) -> Result<(), Failure> {
         let (path, key, signer, body) = self.at_its_front(request)?;
@@ -2094,7 +2104,7 @@ impl Run {
     }
 
     /// The first request of the install path not yet gone through, sent again under its key, once: whether it went
-    /// through, or none is left. Its caller asks again by its request, as a real operator does.
+    /// through, or none is left. Its caller asks again by its request, as an operator does.
     pub fn install_the_first(&mut self) -> Result<bool, Failure> {
         if self.pending.is_empty() {
             return Ok(true);

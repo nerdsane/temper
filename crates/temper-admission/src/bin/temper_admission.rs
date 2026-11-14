@@ -1,9 +1,9 @@
-//! `temper-admission --bundle <file> --store <directory> [--stand-in-passes <file>]`: the install gate as its own program
+//! `temper-admission --bundle <file> --store <directory> [--stand-in-passes <file>]`: the install checks as one program
 //! (C-15).
 //!
 //! It has these two inputs and no modes (S-VERIFY-07), but for one an operator's own machine may add: a file outside every
 //! repo listing the sources the stand-in reviewer passes besides temper-v2's own samples, by their hashes, so that modules
-//! ported from real apps can be admitted there, each verdict naming its reviewer "stand-in reviewer, not a review" (Sesh,
+//! ported from v1's apps can be admitted there, each verdict naming its reviewer "stand-in reviewer, not a review" (Sesh,
 //! decision 143, item 10). It has no default, and with none named the stand-in passes only the samples. Before anything
 //! else it compares its tools with the
 //! lock and its proof checker with this release's key, and a difference stops it, naming what differs.

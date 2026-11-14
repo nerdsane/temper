@@ -1,7 +1,7 @@
-//! `checks/49-module-inputs` (S-MODULE-04): what a module call starts from, through the real kernel. Reads go through
-//! the real machine under the real policy door, with only the seam's rows in memory.
+//! `checks/49-module-inputs` (S-MODULE-04): what a module call starts from, through the kernel itself. Reads go through
+//! the kernel machine under the one policy door, with only the seam's rows in memory.
 //!
-//! The script builds this file against the real crates and runs it. Exit 1 is a broken promise, and exit 2 means this
+//! The script builds this file against v2's crates and runs it. Exit 1 is a broken promise, and exit 2 means this
 //! fixture could not get as far as asking.
 
 use std::collections::BTreeMap;

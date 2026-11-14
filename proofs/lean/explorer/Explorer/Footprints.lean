@@ -23,7 +23,7 @@ structure Footprint (Record Move : Type) where
   writes : Move → Record → Prop
 
 /-- The step keeps to its declared records. This is assumed: nothing here looks inside `step`, so it
-is what the real step must be shown to do. -/
+is what the Rust step must be shown to do. -/
 structure KeepsToFootprint (sys : System (Record → Value) Move) (footprint : Footprint Record Move) :
     Prop where
   /-- A move changes only the records it writes. -/

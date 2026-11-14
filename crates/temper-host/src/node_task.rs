@@ -3,7 +3,7 @@
 //! doing what the answer says.
 //!
 //! Nothing is kept here that matters: what comes next is in the actor's log, and the machine reads it in the
-//! transaction each ask runs in. The gated reply to a start is the go-ahead, so a step sends only what its own node
+//! transaction each ask runs in. The rechecked reply to a start is the go-ahead, so a step sends only what its own node
 //! journaled, once. Work that loses its way, since its actor moved or an ask found no holder, ends, and the actor's
 //! wake-up behind pending work starts another look on whichever node holds it by then (S-WORK-01).
 //!
@@ -49,7 +49,7 @@ pub type Keying<'a> = Pin<Box<dyn Future<Output = Option<DoorCall>> + Send + 'a>
 
 /// What a node's outside work needs of the node it runs on. Each is at the I/O boundary.
 pub trait NodeSeam: Send + Sync {
-    /// Asks any actor, held here or not, through the transaction, and gets its reply past the gate (section 0's way
+    /// Asks any actor, held here or not, through the transaction, and gets its reply past the recheck (section 0's way
     /// for a node-local task to ask).
     fn ask<'a>(&'a self, actor: &'a str, body: Vec<u8>) -> Asking<'a>;
     /// Ends this long from now, on this node's clock.
@@ -389,7 +389,7 @@ fn runs_door<S: NodeSeam + Clone + 'static>(seam: S, actor: String, key: String,
     })
 }
 
-/// One door call of a run: it asks its actor through the seam, and the gated reply is what the module is handed, a
+/// One door call of a run: it asks its actor through the seam, and the rechecked reply is what the module is handed, a
 /// journaled reply, the go-ahead for a start journaled now, or a stop. On a go-ahead it sends that call, once, through the
 /// node's one door, held to its destination's deadline, and journals how it ended, which is what the module gets. A
 /// start's ask is asked once: one whose answer is lost leaves a start this life can't tell from a later one's, so the run
