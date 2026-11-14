@@ -36,6 +36,7 @@ use temper_kernel::policy::{
     RequestPrincipal, RequestResource,
 };
 use temper_policy::CedarDoor;
+use temper_step::interpret::actions_it_sends_to;
 use temper_step::interpret::printed_form::printed;
 
 const CONTACTS: &str = "checks/policy-sheet/contacts";
@@ -44,6 +45,8 @@ const ALL_PROVEN: &str = "checks/explorer/gate_apps/all_proven.qnt";
 const LAMPS: &str = "checks/explorer/gate_apps/lamps.qnt";
 /// An app with no rule whose moves send.
 const SENDER: &str = "checks/quint-skin/forms/sender.qnt";
+/// An app with no rule and no send whose lines are children of its orders.
+const CHILD_OF: &str = "checks/policy-sheet/child-of.qnt";
 /// Every sample bundle: what uses every form the library lists, and what stays small.
 const SAMPLES: [&str; 9] = [
     CONTACTS,
@@ -899,9 +902,10 @@ fn the_sheet_says_the_last_refusal(found: &mut Findings) -> Result<(), String> {
 const HEARS_ANY: &str = "{ name: \"noted\", from: Statuses([Current, Restated]) }";
 const HEARS_WHILE_CURRENT: &str = "{ name: \"noted\", from: Statuses([Current]) }";
 
-/// An app with no rules still has its sends to search, a search the rules' step runs beside the rules' own. Admission
-/// with its tools runs it, says what it found, and refuses a send its receiver refuses where it claims none will come;
-/// with no tools named, the verdict names that search as not run. Every step not run is named (S-VERIFY-03).
+/// An app with no rules still has its sends to search, a search the rules' step runs beside the rules' own, and a child
+/// record with its parent is among them. Admission with its tools runs it, says what it found and to what bounds, and
+/// refuses a send its receiver refuses where it claims none will come; with no tools named, the verdict names that
+/// search as not run, and why. Every step not run is named (S-VERIFY-03).
 fn the_search_over_sends_runs_without_rules(found: &mut Findings) -> Result<(), String> {
     let solvers = env::var("TEMPER_V2_SOLVERS").map_err(|_| "TEMPER_V2_SOLVERS names no solvers".to_owned())?;
     let tools = Tools {
@@ -929,10 +933,19 @@ fn the_search_over_sends_runs_without_rules(found: &mut Findings) -> Result<(), 
             record.refused_at, record.basis.bounds, record.basis.steps_not_run
         ),
     );
-    let unsearched = verdict_on(spec.as_bytes(), Vec::new());
+    // Each says how far its search went and the bounds it searched to, as the vacuity step's line of a search does.
     found.check(
-        not_run(&unsearched),
-        format!("with no tools named, {SENDER}'s verdict should name its search of sends as not run: {:?}", unsearched.basis.steps_not_run),
+        searched.iter().all(|bound| bound.contains("; explored to depth ") && bound.contains("; bounds: ")),
+        format!("each search of {SENDER}'s sends should name its depth, states and bounds, and they say {searched:?}"),
+    );
+    let unsearched = verdict_on(spec.as_bytes(), Vec::new());
+    let why = |record: &VerdictRecord| {
+        let steps = &record.basis.steps_not_run;
+        steps.iter().any(|step| step.contains("search over sends") && step.ends_with("no explorer was named to run it"))
+    };
+    found.check(
+        why(&unsearched),
+        format!("with no tools named, {SENDER}'s verdict should name its search of sends as not run, and why: {:?}", unsearched.basis.steps_not_run),
     );
     let text = fs::read_to_string(SENDER).map_err(|e| format!("{SENDER}: {e}"))?;
     if !text.contains(HEARS_ANY) {
@@ -950,6 +963,33 @@ fn the_search_over_sends_runs_without_rules(found: &mut Findings) -> Result<(), 
             "an app with no rule whose note refuses its entry's message once restated, where that message names no path for a refusal, should be refused at its search of sends, and it says {:?}",
             refused.refused_at
         ),
+    );
+    // A child with its parent is searched as what a record sends is, though the app sends nothing: a child comes only of
+    // its parent's moves.
+    let app = loaded(CHILD_OF)?.ir;
+    let due = explore_rules(&app, &Budget::CALIBRATED).sends.len();
+    let sends = app.actions.iter().any(|one| !actions_it_sends_to(one).is_empty());
+    found.check(
+        app.rules.is_empty() && !sends && app.records.iter().any(|one| one.parent.is_some()) && due > 0,
+        format!(
+            "{CHILD_OF} should have no rule, no send, a child record and a search of sends to run, and it has {} rules, sends {sends}, {due} searches",
+            app.rules.len()
+        ),
+    );
+    let spec = spec_of(CHILD_OF)?;
+    let record = verdict_with(spec.as_bytes(), Vec::new(), &tools);
+    let searched = record.basis.bounds.iter().filter(|bound| bound.starts_with("the sends of")).count();
+    found.check(
+        record.is_admitting() && !not_run(&record) && searched == due,
+        format!(
+            "admission should search {CHILD_OF}'s child with its parent and admit it, and it says {:?}, bounds {:?}",
+            record.refused_at, record.basis.bounds
+        ),
+    );
+    let unsearched = verdict_on(spec.as_bytes(), Vec::new());
+    found.check(
+        why(&unsearched),
+        format!("with no tools named, {CHILD_OF}'s verdict should name its search of sends as not run, and why: {:?}", unsearched.basis.steps_not_run),
     );
     Ok(())
 }
