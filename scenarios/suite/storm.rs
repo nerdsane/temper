@@ -307,8 +307,8 @@ const FOLLOW_ONS_STEPS: [usize; 1] = [160];
 /// How many tenants the follow-ons storm's platform makes: one, so its runners' messages and its waits' fires land on
 /// few actors.
 const FOLLOW_ONS_TENANTS: [usize; 1] = [1];
-/// How many records of each app its callers ask of, each as likely: few, so a desk hears many runners and a wait is
-/// moved and fired on more than once.
+/// How many records of each app its callers ask of, each as likely: few, so a desk's runners and a wait's moves land on
+/// few records, and a wait is moved and fired on more than once.
 const FOLLOW_ONS_RECORDS: [usize; 2] = [2, 4];
 /// How often the follow-ons storm draws each kind of step but a read, on `KINDS`' scale: its callers' moves, the seed's
 /// own schedule, and time passing (`Kind::Time`); its apps install before any fault, and neither reads a grant.
@@ -2600,7 +2600,8 @@ impl Run {
         Ok(())
     }
 
-    /// Time passes for one of `TIME_MS`, drawn from a stream of its own (`time_draw`), with every node's timers running,
+    /// Time passes for one of `TIME_MS`, drawn from a stream of its own (`time_draw`), with the timers of the nodes up as it
+    /// begins running,
     /// its work done and the seed's faults drawn meanwhile (`Sim::pass`), so that a timer the storm's apps arm comes due
     /// under them.
     fn time_passes(&mut self) -> Result<(), Failure> {
