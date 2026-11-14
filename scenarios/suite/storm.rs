@@ -52,6 +52,10 @@ const STEPS: [usize; 3] = [40, 80, 160];
 /// more tries raise this bound, which is held for Sesh (run/held-for-sesh.md in the records, with the measure that would
 /// set it).
 const SETUP_TRIES: usize = 1;
+/// How many times, at most, the storm's setup before its faults (decision 207) asks each request of the install path in
+/// all: its first ask and one more, as a read of a deploy's adoption is held until the pointer moves and may come back
+/// short once; a request no faults let through in that is a defect, not a draw.
+const SETUP_ASKS_EACH: usize = 2;
 /// How many records of each app a storm's callers ask of, each as likely: a storm draw.
 const RECORDS: [usize; 3] = [2, 4, 8];
 /// How many tenants the platform makes in a seed's cluster, each with one counter and one relay: a storm draw.
@@ -754,15 +758,28 @@ pub struct Run {
 }
 
 impl Run {
-    /// The seed's cluster up, holding the storm's apps.
+    /// The seed's cluster up for the storm, holding the storm's apps, with the seed's faults held until its setup has
+    /// installed them (`Run::storm`, decision 207), as temperd's own storm starts from ready actors.
+    pub fn start_for_the_storm(seed: u64) -> Result<Self, Ending> {
+        Self::starting(seed, vec![], true)
+    }
+
+    /// The seed's cluster up, holding the storm's apps, under the seed's faults from its first step: a written
+    /// schedule's, whose setup installs under them.
     pub fn start(seed: u64) -> Result<Self, Ending> {
-        Self::start_holding(seed, vec![])
+        Self::starting(seed, vec![], false)
     }
 
     /// The same, and its first tenant made installs these apps too, each under its readable name, through the same
     /// install path as the storm's own, under the seed's faults: a written schedule's own apps, which the storm's mix
     /// never asks of.
     pub fn start_holding(seed: u64, more: Vec<(&'static str, Loaded)>) -> Result<Self, Ending> {
+        Self::starting(seed, more, false)
+    }
+
+    /// The seed's cluster up, holding the storm's apps and these, under the seed's faults from its first step or, for
+    /// the storm, with them held (`start_for_the_storm`).
+    fn starting(seed: u64, more: Vec<(&'static str, Loaded)>, faults_held: bool) -> Result<Self, Ending> {
         let swarm = Swarm::of(seed);
         let refused = |why: String| Ending::failed(String::new(), why);
         let (counter, relay) = (apps::counter().map_err(refused)?, apps::relay().map_err(refused)?);
@@ -857,8 +874,12 @@ impl Run {
             taken: vec![],
             decoded: invariant::DecodedLogs::default(),
         };
-        let mut sim = Sim::<PlatformMachine>::start(seed, options, &mut judge)
-            .map_err(|failure| Ending::failed(failure.trace, failure.message))?;
+        let started = if faults_held {
+            Sim::<PlatformMachine>::start_with_faults_held(seed, options, &mut judge)
+        } else {
+            Sim::<PlatformMachine>::start(seed, options, &mut judge)
+        };
+        let mut sim = started.map_err(|failure| Ending::failed(failure.trace, failure.message))?;
         // A node's outside work reads a found app's modules from the storm's store, as serve's reads its `--stores`.
         sim.reading_modules_in(ModulesStore {
             read_modules: apps::modules_named,
@@ -1853,12 +1874,14 @@ impl Run {
         &self.callers
     }
 
-    /// The storm itself: its setup, the storm's own mix of steps until an app is installed through the front, and then
-    /// each of the seed's steps, one draw at a time, under the seed's faults throughout. A setup whose tries at the
-    /// install path all made their requests with no app installed fails the seed, never passes it: nothing was installed
-    /// under its faults, so nothing was tested.
+    /// The storm itself (decision 207, as temperd's own storm): its setup, the storm's own mix of steps under no fault
+    /// until the whole install path has gone through, and then, the seed's faults begun, each of the seed's steps, one
+    /// draw at a time, under them. The storm's draws are the same either side of the faults' start; only the setup comes
+    /// before it. Installs under faults are the written schedules' setups', which start under the seed's faults
+    /// (`Run::start`, `Run::start_holding`).
     pub fn storm(&mut self) -> Result<(), Failure> {
-        self.set_up()?;
+        self.set_up_before_the_faults()?;
+        self.sim.begin_faults().map_err(|why| self.failed(why))?;
         self.across.begin();
         for _ in 0..self.swarm.steps {
             self.a_step()?;
@@ -1869,9 +1892,30 @@ impl Run {
         self.drain()
     }
 
-    /// The storm's setup: its own mix of steps, under its faults, until an app is installed through the front.
-    pub fn set_up(&mut self) -> Result<(), Failure> {
-        self.set_up_until(Self::installed, "app")
+    /// The storm's setup, before any fault (decision 207): its own mix of steps until the whole install path has gone
+    /// through the front, each request asked at most `SETUP_ASKS_EACH` times in all, a held read of a deploy's adoption
+    /// among them. Under no faults an install that does not go through is a defect, so a setup that has not installed
+    /// everything by then fails the seed as a setup that failed, saying what was still to go.
+    fn set_up_before_the_faults(&mut self) -> Result<(), Failure> {
+        let asks = self.install_tree_holds().saturating_mul(SETUP_ASKS_EACH);
+        while !self.pending.is_empty() && self.install_requests < asks {
+            self.a_step()?;
+        }
+        if !self.pending.is_empty() {
+            return Err(self.failed(format!(
+                "the setup failed, with no faults: seed {}'s setup made {} requests of the install path, at most {} \
+                 each of its {}, and {} are still to go (next {}), the last answered {}",
+                self.swarm.seed,
+                self.install_requests,
+                SETUP_ASKS_EACH,
+                self.install_tree_holds(),
+                self.pending.len(),
+                self.the_first_pending(),
+                self.last_install_heard
+                    .map_or_else(|| "nothing".to_owned(), |status| status.to_string()),
+            )));
+        }
+        self.drain()
     }
 
     /// The setup a written schedule takes, which places its race on a counter: the same, until a counter is installed
@@ -1934,22 +1978,6 @@ impl Run {
         // A written schedule goes on from its setup with nothing of the setup's in flight, so each of its steps is its
         // own.
         self.drain()
-    }
-
-    /// Whether an app is installed through the front for a caller to ask of.
-    fn installed(&self) -> bool {
-        self.places.iter().any(|tenant| {
-            [
-                tenant.counter,
-                tenant.relay,
-                tenant.pager,
-                tenant.waits,
-                tenant.keyed,
-                tenant.teller,
-            ]
-            .iter()
-            .any(Option::is_some)
-        })
     }
 
     /// Whether a counter is installed through the front.

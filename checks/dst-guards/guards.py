@@ -123,6 +123,11 @@ WAIT_BODIES = {
 SUITE_FIELDS = DST_FIELDS | {"nodes", "stay_dead", "idle_ms", "log_limit_frames", "peer_waiting_limit", "cut_shapes",
                              "scan_every", "bucket_ceiling", "work_between_faults"}
 QUIET_CALLS = {"quiet": "quiet", "faults_end": "faults-end", "end_seeded_faults": "end-seeded-faults"}
+# A start whose seed's faults are held until the run begins them (`Sim::start_with_faults_held`): under the suite only
+# the storm's start may name it, for its setup before any fault (decision 207: the storm installs its apps before any
+# fault, as temperd's own storm starts from ready actors), and its row in fault-free.txt names why.
+HELD_CALLS = {"start_with_faults_held": "faults-held"}
+HELD_AT = {(f"{SUITE}/storm.rs", "starting")}
 WAIT_CALLS = {"drive": "drive", "pass": "pass", "pass_where": "pass-where", "pass_at_the_stores_pace": "pass-at-pace"}
 # In the suite the kit's drive is a wait too (the old folders' calls of it are not counted, as on main).
 SUITE_WAIT_CALLS = {**WAIT_CALLS, "drive_holding": "drive-holding"}
@@ -622,6 +627,9 @@ def fault_free(tree):
                 # A fault-ending call written by its path (`Sim::quiet(&mut sim, ..)`), or named as a value.
                 if kind == "id" and t in QUIET_CALLS and toks[i - 1][1] == "::":
                     note(QUIET_CALLS[t], i)
+                # A start that holds the seed's faults, written by its path or named as a value.
+                if kind == "id" and t in HELD_CALLS and toks[i - 1][1] == "::":
+                    note(HELD_CALLS[t], i)
                 # A fault option touched in any way: as a field (`faults:`, `{ rates, ..}`), through a path (`.plant`),
                 # or named inside a call. Only `..Options::default()` keeps the simulator's own faults untouched.
                 if kind == "id" and t in FAULT_FIELDS and (
@@ -837,6 +845,8 @@ def suite_rules(tree, counts):
     of it, no function value."""
     broken = []
     for path, function, kind in sorted(counts):
+        if kind in HELD_CALLS.values() and (path, function) not in HELD_AT:
+            broken.append(f"only {', '.join(' '.join(at) for at in sorted(HELD_AT))} may hold a suite run's faults until it begins them (decision 207): {path} {function} {kind}")
         if path.startswith(SUITE + "/") and path not in SUITE_PHASE_FILES and kind in PHASE_KINDS:
             broken.append(f"only {', '.join(sorted(SUITE_PHASE_FILES))} may leave a suite run's faults off: {path} {function} {kind}")
         allowed = PHASE_FILE_KINDS.get(path)
