@@ -1219,42 +1219,6 @@ impl<A: SimActor> Cluster<A> {
         };
         Ok(Some(slot.observe(|txn| txn.list(prefix))?))
     }
-    /// As [`Self::committed_rows`], with how the read failed as the storage has it: a lock a handler's panic poisoned,
-    /// which fails every call on this database until a rollback, or else the storage's own failure, whose kind says
-    /// whether the disk refused the read. An actor that has left the node, whose files what still runs there may not
-    /// touch, holds no log here now.
-    pub fn committed_rows_or_failure(
-        &self,
-        node: u64,
-        actor: &str,
-        prefix: &[u8],
-    ) -> Result<Option<Vec<Row>>, ReadFailed> {
-        let Some(slot) = self
-            .slot_to_read(node, actor)
-            .map_err(ReadFailed::Storage)?
-        else {
-            return Ok(None);
-        };
-        if slot.is_closed() {
-            return Ok(None);
-        }
-        if let Err(failure) = slot.writer() {
-            return Err(ReadFailed::Poisoned(failure));
-        }
-        // A read that met what the node's process never wrote, on a disk this run's record says a fault changed, is
-        // `Damaged`. On any other disk such a read is the program's own doing, and the rows are what the files hold, as
-        // main read them, for the judges to judge.
-        let (read, seen) = slot.observe_seen(|txn| txn.list(prefix));
-        match read {
-            Ok(rows) => Ok(Some(rows)),
-            Err(failure) if seen && self.disk_changed(node) => Err(ReadFailed::Damaged(failure)),
-            Err(_) if seen => slot
-                .observe_unheld(|txn| txn.list(prefix))
-                .map(Some)
-                .map_err(ReadFailed::Storage),
-            Err(failure) => Err(ReadFailed::Storage(failure)),
-        }
-    }
     /// A fault has changed this node's disk where it lay since the disk was last lost, by the records of what landed.
     #[must_use]
     pub fn disk_changed(&self, node: u64) -> bool {
@@ -1268,7 +1232,10 @@ impl<A: SimActor> Cluster<A> {
         }
         changed
     }
-    /// As [`Self::committed_rows_or_failure`], read as an observer of the node reads it (v2's own patch, decision 217):
+    /// As [`Self::committed_rows`], with how the read failed as the storage has it (a lock a handler's panic poisoned,
+    /// which fails every call on this database until a rollback; the storage's own failure, whose kind says whether
+    /// the disk refused the read; or `ReadFailed::Damaged`, below), read as an observer of the node reads it (v2's own
+    /// patch, decision 217):
     /// from the node's disk, outside every connection the node has, so that no read is counted against the disk, no
     /// fault is taken, and no page of any connection is read, warmed or pushed out of SQLite's cache, which every
     /// connection in the process shares. What it reads is the database file and the committed part of its write-ahead
@@ -1314,13 +1281,14 @@ impl<A: SimActor> Cluster<A> {
             }
             None => {}
         }
-        let db = temperd_storage::db::ActorDb::path(&h.local.dir(actor));
-        let log = h.local.log_path(actor);
         let mut observed = self.observed.borrow_mut();
         let seen = observed.entry((node, actor.to_owned())).or_default();
-        // The files are as they were when the disk has seen no change since; else they are looked at whole.
+        // The files are as they were when the disk has seen no change since; else they are looked at whole, by their
+        // paths, which only then are worked out.
         let changes = disk.changes();
         if seen.changes != Some(changes) {
+            let db = temperd_storage::db::ActorDb::path(&h.local.dir(actor));
+            let log = h.local.log_path(actor);
             let same = seen.changes.is_some()
                 && disk.image_is(&db, &seen.db)
                 && disk.image_is(&log, &seen.log);
