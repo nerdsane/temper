@@ -117,6 +117,10 @@ fn no_question_text(why: NoQuestion) -> &'static str {
     }
 }
 
+/// What fixes a rule whose search found a send its receiver refuses, where the send names no path for a refusal.
+const SEND_FIX: &str = "its search found a send its receiver refuses, where the send names no path for a refusal: guard \
+    the move, give the send a path, or mark it journal-only";
+
 /// A search's first line, with no line's end in it.
 fn said_by(report: &Report<AppMove>) -> String {
     report.ending_line()
@@ -266,7 +270,10 @@ pub fn judge_rules_under(
             spent,
             not_asked,
             refused,
-            fix: issued.suggested_fix(),
+            // A run that ends on a send its receiver refuses shows the send's claim false, so the fix is the send's.
+            fix: matches!(searched.ending, Ending::SendRefused(_))
+                .then_some(SEND_FIX)
+                .or(issued.suggested_fix()),
             follows: match &rule.form {
                 RuleForm::RecordLiveness { record, .. } => Some(record.as_str().to_string()),
                 RuleForm::SingleRecord { .. }
