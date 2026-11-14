@@ -85,6 +85,18 @@
 //! (the kernel's own, which a judge would have to compute again), a repeat refused where it should have its receipt, a
 //! repeat past If-Match or a pin, and a caller's key that equals a follow-on's.
 //!
+//! It names S-COMMIT-02 and S-COMMIT-03 in `covers` on the commits storm, each on a plant another hand wrote that breaks
+//! it there, by a key in two commits of one log (the seeds each is caught on are in run/logs/storms/plant7a-*.log in the
+//! records, rerun at the landing's tip): plants/S-COMMIT-02/a-key-conflict-that-commits-anyway.patch, a write answered
+//! as its key's typed conflict whose move commits under that key anyway (S-COMMIT-02: "a write is refused or failed only
+//! when nothing of its move was committed"), and plants/S-COMMIT-03/a-key-reused-with-other-params-is-a-new-write.patch,
+//! a key whose dedup entry names another write taken as no repeat, so a write under it with other params commits as a
+//! new one (S-COMMIT-03: "the same key with a different action, params or principal is a typed conflict").
+//! check = "commits_and_logs_hold_through_a_storm"
+//! invariant = "a_repeat_gets_its_first_receipt"
+//! covers = ["S-COMMIT-02", "S-COMMIT-03"] owner = "suite-commit-log"
+//! route = "dst"
+//!
 //! While the run goes on, each judges, after each transition, the node's log of each actor that a commit or a restore
 //! of that transition changed or may have (a run's transaction about to commit there, rolled back, its node's report
 //! that it committed, or a restore: `Seen::changed`), read from that node as it serves it (`Seen::shown`,
@@ -102,13 +114,14 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use temper_ir::kinds::App;
-use temper_ir::kinds::action::{Action, Effect, Sources};
+use temper_ir::kinds::action::{Action, Sources};
 use temper_ir::kinds::principal::Principal;
 use temper_ir::kinds::record::STAMP_NAMES;
 use temper_ir::values::{Name, OpaqueId, Time, Value};
 use temper_kernel::claims::GrantedMove;
 use temper_kernel::commit::{AskedOfASet, CommitKey, CommitRecord, Conditional, MoveReply, MoveRequest, WrittenRecord};
 use temper_sim::Event;
+use temper_step::interpret::reads_and_writes::ActionParts;
 
 use super::invariant::{Broken, Heard, Invariant, Observed, Seen, Sees, Snapshot, SpecId};
 use super::unread::Unread;
@@ -563,7 +576,7 @@ impl Invariant for ARepeatGetsItsFirstReceipt {
         "a_repeat_gets_its_first_receipt"
     }
     fn covers(&self) -> &'static [SpecId] {
-        &[]
+        &["S-COMMIT-02", "S-COMMIT-03"]
     }
     fn saw(&self, new: &Seen<'_>, now: &Observed<'_>) -> Result<(), Broken> {
         self.look(Some(new), now)
@@ -759,12 +772,12 @@ fn declares(app: &App, record: &Name) -> bool {
     app.records.iter().any(|declared| declared.name == *record)
 }
 
-/// This action spawns a record of this type in its move's entity group.
+/// This action spawns a record of this type in its move's entity group, by what the one step reads of it.
 fn spawns(action: &Action, record: &Name) -> bool {
-    action
-        .effects
+    ActionParts::of(action)
+        .spawns
         .iter()
-        .any(|effect| matches!(effect, Effect::Spawn { record: spawned, .. } if spawned == record))
+        .any(|(spawned, _)| spawned == record)
 }
 
 /// Why a node's log is no look now: a fault changed its disk where it lay.

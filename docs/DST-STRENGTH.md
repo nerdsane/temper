@@ -1,6 +1,6 @@
 # How strong the DST scenarios are
 
-Sesh, 9 November: fix the weakness in the DST scenarios, where wrong code passes them. So this table holds what happens when the code is wrong on purpose. Each row is one wrong change, made in a scratch copy of the code at origin/main, with the scenarios that claim that code run against it. A wrong change that passes is a gap in the scenarios and not a bug. A gap is closed by a new scenario or a stronger check inside the nodes, with its own real red in its `RED.md`.
+Sesh, 9 November: fix the weakness in the DST scenarios, where wrong code passes them. So this table holds what happens when the code is wrong on purpose. Each row is one wrong change, made in a scratch copy of the code at origin/main, with the scenarios that claim that code run against it. A wrong change that passes is a gap in the scenarios and not a bug. A gap is closed by a new scenario or a stronger check inside the nodes, with a red of its own, from an actual failed run, in its `RED.md`.
 
 Wrong changes tried: 271. Passed every scenario before: 105. Still passing now: 3, not counting 5 that change nothing a caller or a log can see and 6 on code nothing runs yet, each said in its row.
 
@@ -60,7 +60,7 @@ This table is kept by hand from the runs. No check reads it. That holds of every
 | platform positions not kept | `temper-kernel/commit.rs` | caught by `commit_holds_the_whole_move` 6/6 |  |
 | first read key wrong type | `temper-kernel/commit.rs` | **passed**, 20 seeds | closed, caught by `a_read_finds_only_the_record_it_names` 6/6 |
 | row read loses the refusal reason | `temper-kernel/commit.rs` | caught by `replay_folds_what_was_stored_under_a_newer_bundle` 6/6 |  |
-| journal outside wrong position | `temper-kernel/commit.rs` | **passed**, 20 seeds | `journal_outside` has no caller on a real path, as `promises/held.txt` says of S-LOG-04. Caught by `checks/49-one-log-schema`. **still passes**, 6 seeds |
+| journal outside wrong position | `temper-kernel/commit.rs` | **passed**, 20 seeds | `journal_outside` has no caller on a production path, as `promises/held.txt` says of S-LOG-04. Caught by `checks/49-one-log-schema`. **still passes**, 6 seeds |
 | run move ignores its cause for key | `temper-kernel/commit.rs` | caught by `commit_holds_the_whole_move` 6/6, `every_move_is_checked_at_the_position_it_fills` 6/6 |  |
 | fire key a callers | `temper-kernel/commit.rs` | caught by `a_fire_is_one_append_of_the_whole_move` 6/6 |  |
 | on timer fires a timer never armed as new | `temper-kernel/commit.rs` | **passed**, 20 seeds | Needs a delivery with nothing of the actor's armed, and a host only delivers on the run of a timer that is. No path reaches it. **still passes**, 6 seeds |
@@ -281,12 +281,12 @@ This table is kept by hand from the runs. No check reads it. That holds of every
 | a death heard across a cut | `temper-sim` | caught by `a_deleted_app_is_gone_for_good` 6/6, `a_deleted_tenant_is_gone_for_good` 6/6 |  |
 | a node gone for good comes back | `temper-sim` | caught by `a_decision_names_the_positions_it_read` 6/6, `a_deleted_app_is_gone_for_good` 6/6 |  |
 | bucket requests cross a cut | `temper-sim` | caught by `a_decision_names_the_positions_it_read` 6/6, `a_deleted_app_is_gone_for_good` 6/6 |  |
-| a full disk refuses nothing of plain files after boot | `temper-sim` | **passed**, 6 seeds | Only the count a scenario reads goes up, on a disk that really refused. Nothing the code does changes. |
+| a full disk refuses nothing of plain files after boot | `temper-sim` | **passed**, 6 seeds | Only the count a scenario reads goes up, on a disk that did refuse. Nothing the code does changes. |
 | plain files ignore a full disk | `temper-sim` | not tried before | closed, caught by `full_disk_stays_full_through_a_restart` 6/6, `platform_names_stay_out_of_tenant_reach` 6/6 |
 
 ## Load
 
-Sesh, 9 November: an audit saw only 1 to 29 answered requests per run under faults in commit-core, with logs of 1 to 18 rows, and FoundationDB's simulator runs real workloads through faults.
+Sesh, 9 November: an audit saw only 1 to 29 answered requests per run under faults in commit-core, with logs of 1 to 18 rows, and FoundationDB's simulator runs workloads of production size through faults.
 
 ### Before
 
@@ -353,7 +353,7 @@ So the limit was none of too few steps, callers dying with their node, no retrie
 
 ### What changed
 
-- **A workload driver**, `temper_sim::clients`: many clients over many records, each asking one thing at a time through the real path, on whichever node the seed picks, and asking again under the same key when an attempt fails, when its node dies, or when it has waited too long. It is generic over an app's moves (`Asks`).
+- **A workload driver**, `temper_sim::clients`: many clients over many records, each asking one thing at a time through the production path, on whichever node the seed picks, and asking again under the same key when an attempt fails, when its node dies, or when it has waited too long. It is generic over an app's moves (`Asks`).
 - **`Options::work_between_faults`**: how many ordinary moves come between two draws for a fault. Every fault kind and weight stays, recovery's draw included, with both draws spaced alike. It is 0 by default. All 99 scenarios on 3 seeds gave the same trace with it and without (297 of 297), so the default schedule did not change.
 - **`Sim::faults_end` and `Sim::clocks_agree`**: the draws stop, the clocks come back, and the schedule goes on, so a last look goes through the same path with nothing hurried.
 
@@ -370,12 +370,12 @@ The two heavy scenarios, `answers_hold_under_heavy_load` over commit-core's orde
 | Harm from any fault | 144 (most 240) | 369 (173 to 658) | 21.5 (most 64) | 361 (164 to 562) |
 | Harm to a node in its own recovery |  | 271 (128 to 477) |  | 226 (109 to 448) |
 | Commits | 55 (most 122) | 755 (481 to 1,230) | 36 (most 181) | 1,268 (783 to 1,684) |
-| Rows in real logs |  | 304 (176 to 630) |  | 360 (216 to 674) |
-| Longest real log | 7 (most 20), of any view | 26 (8 to 55) | 9.5 (most 24), of any view | 19 (5 to 61) |
+| Rows in actors' own logs |  | 304 (176 to 630) |  | 360 (216 to 674) |
+| Longest actor's own log | 7 (most 20), of any view | 26 (8 to 55) | 9.5 (most 24), of any view | 19 (5 to 61) |
 | Timers run | 0 (most 13) | 0 | 5 (most 25) | 130 (75 to 189) |
-| Armings fired, in real logs |  | 0 |  | 70 (47 to 110) |
-| Armings given up on, in real logs |  | 0 |  | 5 (1 to 10) |
-| Armings ended with nothing asking, in real logs |  | 0 |  | 14 (5 to 38) |
+| Armings fired, in actors' own logs |  | 0 |  | 70 (47 to 110) |
+| Armings given up on, in actors' own logs |  | 0 |  | 5 (1 to 10) |
+| Armings ended with nothing asking, in actors' own logs |  | 0 |  | 14 (5 to 38) |
 | Restores holding a receipt |  | 175 (117 to 224) |  | 284 (227 to 384) |
 | Repeats told their first receipt |  | 210 (148 to 302) |  | 136 (92 to 210) |
 | Simulated seconds | 247 | 720 | 2,050 | 1,846 |
@@ -405,7 +405,7 @@ The timers' costs more than 5 CPU-seconds, because a seed under a floor takes an
 
 A view is a node's database as it stands, and it can hold a tail no one was told of, which is then lost with its node. So in both scenarios a view only ever breaks a rule that holds of any log: a key in it twice, a fire before its time or twice, a row out of place, a commit not naming its next due time, or a receipt its epoch owes that isn't there. A view never says that something happened.
 
-What a run did, and what must hold at its end, comes from each actor's real log: when the clients have stopped, each actor is asked by a move no app declares. It is refused and writes nothing, and its reply passes the same check as any other. What that move read, once a check that found its holder still the owner has let it go, is that actor's real log, and every receipt must be in it. The counts of fires and give-ups the floors stand on are read from those logs.
+What a run did, and what must hold at its end, comes from each actor's own log: when the clients have stopped, each actor is asked by a move no app declares. It is refused and writes nothing, and its reply passes the same check as any other. What that move read, once a check that found its holder still the owner has let it go, is that actor's own log, and every receipt must be in it. The counts of fires and give-ups the floors stand on are read from those logs.
 
 When the faults end the clocks come back to agreeing. A skew is the machine's and no fault's end ends it, so a skew wider than a lease of 3 seconds went on stopping nodes through the last look.
 
@@ -420,21 +420,21 @@ Each heavy scenario's `enough` runs seeds until they have shown what it looks fo
 | Killed in recovery | 11 | 11 |
 | Repeats told their first receipt | 145 | |
 | Restores holding a receipt | 115 | |
-| Armings fired, in the real logs | | 47 |
-| Armings given up on, in the real logs | | 1 |
-| Armings ended with nothing asking, in the real logs | | 4 |
+| Armings fired, in the actors' own logs | | 47 |
+| Armings given up on, in the actors' own logs | | 1 |
+| Armings ended with nothing asking, in the actors' own logs | | 4 |
 | Runs in which a host's chosen delivery ran | | 1 |
 
 ### Wrong changes these scenarios must fail on
 
-`timers_fire_once_under_heavy_load` passed 12 seeds with a fire's checks, the give-up record and the wake's way out together, since it asked and read in ways that hid all three. A client's ask woke what the wake's way should have, no delivery was ever early or spent, and no ticket ever ran out of retries. So it now has doomed tickets whose every delivery fails, a host that chooses deliveries between rounds as `a_delivery_fires_only_a_live_due_arming` does, 20 minutes with nothing asking, and real logs in which nothing may be newer than the asking.
+`timers_fire_once_under_heavy_load` passed 12 seeds with a fire's checks, the give-up record and the wake's way out together, since it asked and read in ways that hid all three. A client's ask woke what the wake's way should have, no delivery was ever early or spent, and no ticket ever ran out of retries. So it now has doomed tickets whose every delivery fails, a host that chooses deliveries between rounds as `a_delivery_fires_only_a_live_due_arming` does, 20 minutes with nothing asking, and actors' own logs in which nothing may be newer than the asking.
 
 Each row is one wrong change in a scratch tree. "Before" is the scenario as it first landed. "Now" is the scenario as it stands, on 12 seeds, for the first five rows. The rest ran on 8 seeds, against the scenarios as they first landed, whose checks of them have not changed. A number under 12 means the rest of those seeds passed. `checks/60-dst` runs each scenario on 3 seeds a commit, the first run twice (decision 138), so a wrong change caught on few seeds can pass it. Only the background checks' continuous machine runs 200 seeds and more, and it is red on any one that fails.
 
 | Wrong change | Code | Before | Now |
 |---|---|---|---|
 | A fire's checks out: a delivery fires what it is given, live or not, due or not | `temper-kernel/commit.rs` | **passed**, 12 seeds | caught, 10/12: a fire before its arming's due time, or one naming no arming |
-| The give-up record out: a timer out of retries is dropped with nothing written | `vendor/temperd/crates/execution/src/run.rs` | **passed**, 12 seeds | caught, 12/12: its real log leaves the arming live |
+| The give-up record out: a timer out of retries is dropped with nothing written | `vendor/temperd/crates/execution/src/run.rs` | **passed**, 12 seeds | caught, 12/12: its actor's own log leaves the arming live |
 | The wake's way out: a wake for an actor another node owns goes nowhere | `vendor/temperd/crates/messaging/src/router.rs` | **passed**, 12 seeds | caught, 12/12: a fire that came only once a look asked |
 | Only the due check out | `temper-kernel/commit.rs` | **passed**, 8 seeds | caught, 7/12 |
 | Only the live check out | `temper-kernel/commit.rs` | **passed**, 8 seeds | caught, 10/12 |
@@ -829,15 +829,15 @@ This table is kept by hand from the runs. No check reads it.
 
 ### What came of it
 
-Three real bugs, each fixed and in Part 1 of `docs/DST-FINDINGS.md`:
+Three bugs in the code, each fixed and in Part 1 of `docs/DST-FINDINGS.md`:
 
-- 28: a statement read a real person as no person, so a forbid naming them stopped no one. An audit of the policy engine found this one too.
+- 28: a statement read an actual person as no person, so a forbid naming them stopped no one. An audit of the policy engine found this one too.
 - 33: a time between two times read below zero in a condition, so a forbid on how long ago something was never fired. The audit found this one too.
 - 35: a deploy under another move's key on the control actor was told it committed, though no pointer moved.
 
 Found, and more than a small change to fix here:
 
-- Finding 46: a real caller's path can make a second record of one id. `POST /apps/<id>/tdata/Elsewhere('n1')/App.write`, with `Note('n1')` already made, answers `recorded` at `...-Elsewhere-n1`. S-COMMIT-04 says a record commits in the actor its id names. The route doesn't read its set against the action's record, and the machine doesn't read a move's record against its actor. Both halves were fixed after this round, as finding 46 says, and `a_path_names_the_record_it_moves` and `a_move_names_a_record_of_its_actor` now hold them.
+- Finding 46: an outside caller's path can make a second record of one id. `POST /apps/<id>/tdata/Elsewhere('n1')/App.write`, with `Note('n1')` already made, answers `recorded` at `...-Elsewhere-n1`. S-COMMIT-04 says a record commits in the actor its id names. The route doesn't read its set against the action's record, and the machine doesn't read a move's record against its actor. Both halves were fixed after this round, as finding 46 says, and `a_path_names_the_record_it_moves` and `a_move_names_a_record_of_its_actor` now hold them.
 - `ServedMachine` runs its moves under no policy door. `work/authorized-door` wires one, and these wrong changes owe it a run when it lands.
 
 The new scenarios: `acting_for_is_the_person_behind_the_move`, `a_condition_decides_what_it_says`, `a_grant_gives_only_what_it_names`, `a_request_is_weighed_before_it_is_read`, `a_fire_is_decided_under_every_fault_but_a_bad_disk`, `a_read_is_decided_for_who_asks`, `a_guard_means_what_it_says`, `a_credential_is_read_one_way`, `a_binding_keeps_what_it_was_bound_with`, `a_node_with_no_bundle_serves_only_the_control_actor`, `a_key_on_the_control_actor_answers_only_its_move`, `an_admission_ends_once_by_its_verdict` and `a_quint_app_does_what_its_text_says`. `checks/policy-typed` also asks each form of a condition on the side it must not hold.
@@ -852,7 +852,7 @@ Plants that wait on a check going green, and read as errors or stay off main unt
 
 **A Quint app reaching the step.** 19 passed all 11 scenarios of `scenarios/kernel/quint-apps/`, and every other scenario too: a move that keeps its first status, an opening that is no opening, a timer that waits a tenth as long, the one loader taking what its checks refuse, and the operators `and`, `or`, `iadd`, `isub`, `imul`, `eq`, `ilt`, `ilte`, `igt`, `igte`, `<`, `>`, `*`, `==` and infix `and` each reading as another. `a_quint_app_does_what_its_text_says` now catches all 19, from answers worked out by hand from a Quint text of its own. Ten more passed all 11 and failed elsewhere, each named in its row. One still passes and can't fail as the code stands: a machine's start error being ignored.
 
-**A move carrying a record id that isn't its actor's.** It wasn't refused, and a real caller could reach it. Now it is refused, as finding 46 says.
+**A move carrying a record id that isn't its actor's.** It wasn't refused, and an outside caller could reach it. Now it is refused, as finding 46 says.
 
 ### What this round did not cover
 
@@ -986,7 +986,7 @@ Policy first (fb8c055f1, finding 56) landed while this ran, so the round ran aga
 | a second hold of an app's bundle changes nothing | `temper-kernel/served.rs` | **passed**, the near set on 2 seeds | A node's program holds one bundle per app and no path holds two. **still passes**, argued, not run |
 | a node's door hands its machine no door (finding 118, main's code before policy first) | `temper-host/door.rs` | caught by `a_nodes_door_asks_policy_first` 2/2 |  |
 
-Policy first's code is what fixed findings 117 and 118 on main, so this round's own code for them came out at the merge, and the twelve were made red again on that code, with policy first's ask taken out as its own red took it out. `a_door_that_answers_for_another_write_moves_nothing` and `a_commit_writes_what_the_door_let_through_there` wrap the real engine, so each now hands on policy first's `of_nothing`.
+Policy first's code is what fixed findings 117 and 118 on main, so this round's own code for them came out at the merge, and the twelve were made red again on that code, with policy first's ask taken out as its own red took it out. `a_door_that_answers_for_another_write_moves_nothing` and `a_commit_writes_what_the_door_let_through_there` wrap the production engine, so each now hands on policy first's `of_nothing`.
 
 ### What came of it
 
@@ -1002,21 +1002,21 @@ What has no door, and why each is deliberate:
 | A registry actor | a claim's own rules. No move of an app reaches one (`names_a_registry`) | S-COMMIT-04, `claims.rs` |
 | A bookkeeping commit in any actor: a kernel move, a claim's fact, an effect's journal, a give-up, a message's end with no path | writes no record of the app, so needs none | S-AUTH-04, S-AUTH-07 |
 | What a node's door asks | was none, and that was finding 118. It now asks the door that actor would be handed | this round |
-| `journal_outside` | nothing: no caller on a real path | `promises/held.txt`, S-LOG-04 |
+| `journal_outside` | nothing: no caller on a production path | `promises/held.txt`, S-LOG-04 |
 
 An index actor doesn't exist yet. `Route::ProposalOf` and the app's description are reached by any caller of the tenant with no statement asked, which `kernel_routes.rs` says by route and `docs/NOT-WIRED.md` says of the description. Neither holds a record.
 
-**2. The `if` the door's builder asked about.** Taking the `if` out of `commit_journaling` passes everything, and it would on any scenario: every caller passes `log.next_position` as `position`, so it can't fire. What it guards can. Asking the door about the next position, with that `if` out, passed everything too, and now fails `a_commit_writes_what_the_door_let_through_there`, which holds every commit on every view to a value the real engine gave for that record at that position. Taking the `if` out of `through_the_door` passed every scenario, and `checks/49-one-door`'s fixture is what read it. It now fails `a_door_that_answers_for_another_write_moves_nothing`, where the real engine answers for another position or another id.
+**2. The `if` the door's builder asked about.** Taking the `if` out of `commit_journaling` passes everything, and it would on any scenario: every caller passes `log.next_position` as `position`, so it can't fire. What it guards can. Asking the door about the next position, with that `if` out, passed everything too, and now fails `a_commit_writes_what_the_door_let_through_there`, which holds every commit on every view to a value the production engine gave for that record at that position. Taking the `if` out of `through_the_door` passed every scenario, and `checks/49-one-door`'s fixture is what read it. It now fails `a_door_that_answers_for_another_write_moves_nothing`, where the production engine answers for another position or another id.
 
 A clone can carry an authorization to another record, and the check doesn't see it. `WrittenRecord`'s fields are public, so `let mut copy = first.clone(); copy.id = other;` beside a commit's records builds no such value by name. With that in and the `if` in `commit_journaling` out, `checks/49-one-door` said `one-door: ok`. The scenarios catch it now: `every_move_is_checked_at_the_position_it_fills` and `a_fire_is_checked_at_the_position_it_fills` did already, `a_commit_writes_what_the_door_let_through_there` does too. Any `clone` in `commit` may also build a `WrittenRecord` by hand, which no code does today. Private fields would close both, which is the check's owner's to say.
 
 **3. S-POLICY-01.** A repeat that weighs nothing was caught, and a repeat counted once among the statements weighed was not: it now fails `a_repeated_statement_still_weighs`. Another app's statements were caught by `another_apps_statements_decide_nothing`. A statement named in no scope wasn't: `a_forbid_names_its_statement` compares names on `CedarDoor::new` alone, so the door a node hands over was never read. `the_same_words_in_two_apps_are_two_statements` reads it. The name `a_forbid_names_what_it_says` that `scenarios/policy/authorized-door/RED.md` asks for is what that scenario holds. A door over what a machine was made knowing, and not what its actor loaded, passed, and now fails `a_door_is_over_the_bundle_its_actor_loads`. The stale forbid across a deploy still waits on a node taking up the pointer, as that `RED.md` says, so it wasn't tried.
 
-**4. A real caller through `temper_api`.** Every route that reaches a record goes through the door, and that held under the wrong changes tried. `POST /api/authorize` was the one way round, in what it said: finding 117. A read or an ask as a person whoever asks passed, since no scenario sent the API a caller of a kind no statement names. `a_caller_no_statement_permits_reaches_nothing` does, through the production API on real nodes.
+**4. An outside caller through `temper_api`.** Every route that reaches a record goes through the door, and that held under the wrong changes tried. `POST /api/authorize` was the one way round, in what it said: finding 117. A read or an ask as a person whoever asks passed, since no scenario sent the API a caller of a kind no statement names. `a_caller_no_statement_permits_reaches_nothing` does, through the production API on production nodes.
 
 The shells in `scenarios/read/first-path/world.rs` and `scenarios/read/api-and-install/world.rs` call `sim.send`, which goes straight to the actor, so no API scenario reaches a node's door, and only `scenarios/kernel/start-path/` calls `sim.call`. That is how finding 118 lived. Run through `sim.call` instead, on two seeds of those two groups and `real-app-inputs`, only `two_tenants_race_for_one_pair` failed, on its own helper that looks for a holder of a log it just asked. Changing those shells needs a new red for each of their scenarios, so it is the lead's to say.
 
-**5. Scenario permits.** Each of these gives every action, and is what its scenarios' callers need or more, counted by the real door's answers on three seeds of each group. `unique-key-claims/accounts.rs`'s `everyone` gives a person alone, and only a person asks, so it isn't listed.
+**5. Scenario permits.** Each of these gives every action, and is what its scenarios' callers need or more, counted by the production door's answers on three seeds of each group. `unique-key-claims/accounts.rs`'s `everyone` gives a person alone, and only a person asks, so it isn't listed.
 
 | File | Permits, to every action | Used | What the rest hides |
 |---|---|---|---|

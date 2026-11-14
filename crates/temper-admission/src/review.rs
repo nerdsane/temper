@@ -1,7 +1,7 @@
 //! The stand-in reviewer (S-VERIFY-08's default, Sesh's decision 115): for temper-v2's own sample modules only, and named
 //! as a stand-in in every verdict that holds its answer. It passes a module whose source is one of those samples, word for
 //! word, and gives no answer on anything else, so every other module is refused with the reviewer's silence, which is never
-//! stored, and a real reviewer slots in at the same seam later and is asked afresh.
+//! stored, and an actual reviewer slots in at the same seam later and is asked afresh.
 //!
 //! On an operator's own machine it may also be handed a list of sources by their hashes, from a file outside every repo
 //! that admission's command line names, and it passes those too, each verdict naming it "stand-in reviewer, not a review"
@@ -21,8 +21,8 @@ const OUR_OWN_SAMPLES: [&str; 1] = ["71138b697d3b367b54f550643ccedac359554c0e6e2
 /// What a verdict says of a stand-in handed a list, before the list's digest.
 pub const NOT_A_REVIEW: &str = "stand-in reviewer, not a review";
 
-/// The one reviewer admission is configured with until a real one is: temper-v2's own samples, and the sources of a list
-/// its operator named, if one did.
+/// The one reviewer admission is configured with until an actual one is: temper-v2's own samples, and the sources of a
+/// list its operator named, if one did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StandInReviewer {
     listed: Vec<String>,

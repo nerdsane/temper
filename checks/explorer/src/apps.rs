@@ -1,4 +1,4 @@
-//! Small apps as the IR holds them, for the explorer to run through the real step: what `on_the_step` holds it
+//! Small apps as the IR holds them, for the explorer to run through the one step: what `on_the_step` holds it
 //! to. Each is the one form an app has once it is loaded, built here with no skin in the way.
 
 use std::collections::BTreeMap;

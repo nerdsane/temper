@@ -1,5 +1,5 @@
 #!/bin/bash
-# The real run: tools/first-run/run.sh <run directory> <bucket endpoint> <bucket name> <file of the bucket's keys> [what ends the last life]
+# The first run of the production binaries: tools/first-run/run.sh <run directory> <bucket endpoint> <bucket name> <file of the bucket's keys> [what ends the last life]
 # From a checkout with temper-serve, temper-admission and temper-seeds built. Bucket, admission and node are separate processes. Every
 # key is made here, for this run, and nothing prints one. The last life ends by kill -9, or by the command named, after
 # which it waits for the node to end by itself.

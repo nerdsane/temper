@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# An app reaches the outside only by a name its bundle declares: compiled against the real crates, no
+# An app reaches the outside only by a name its bundle declares: compiled against the production crates, no
 # address can stand where a destination does, an effect's descriptor and a destination hold exactly what the
-# entry lets them hold, and what can be called on the door is listed. Run against the real door and the real
-# deploy refusal, over a network at the I/O boundary: a name can't hold an address, what a module supplies
+# entry lets them hold, and what can be called on the door is listed. Run against the production door and the
+# production deploy refusal, over a network at the I/O boundary: a name can't hold an address, what a module supplies
 # never changes where a call goes, and this cluster's own API is refused at the deploy and on every hop.
 # covers = ["S-DOOR-07"]
 # route = "structure"
@@ -39,14 +39,14 @@ exit 0
 # ---- the program ----
 //! `checks/44-declared-destinations` (S-DOOR-07).
 //!
-//! By compiling against the real crates, as a crate of their own would: what must not compile doesn't, each
+//! By compiling against the production crates, as a crate of their own would: what must not compile doesn't, each
 //! for the error that says why, and what must compile names every field with no `..`, so a new field on a
 //! descriptor, a call or a destination's address fails here whatever it is called (L2-134).
 //!
 //! By reading the door's file as tokens, for what the compiler can't refuse: the door's public functions are
 //! listed, and no field of it is public, so nothing on it takes an address under another name.
 //!
-//! By running the real door over a network at the I/O boundary, and the real deploy refusal:
+//! By running the production door over a network at the I/O boundary, and the production deploy refusal:
 //! - no address in any form parses as a name;
 //! - a name that is no destination reaches nothing, and neither does a connection service's, whose endpoint
 //!   only the operator gives;
@@ -75,7 +75,7 @@ const DOOR_FILE: &str = "crates/temper-egress/src/door.rs";
 /// hops as `call` with a key bound to its destination (S-DOOR-10; Sesh, decision 143, item 4).
 const DOOR_FUNCTIONS: [&str; 5] = ["call", "call_with_key", "new", "next_move", "word"];
 
-/// Every probe has these in hand, as a crate of its own that links the real ones.
+/// Every probe has these in hand, as a crate of its own that links the production ones.
 const PROBE_HEAD: &str = r#"#![allow(unused)]
 use temper_egress::client::{Client, Method, Target};
 use temper_egress::door::{EffectDescriptor, EgressDoor};
@@ -180,7 +180,7 @@ const MUST_NOT_COMPILE: [(&str, &str, &str); 25] = [
     ("the door's client is reached", "let _ = &door.client;", "E0616"),
 ];
 
-/// A program over the real door and the deploy refusal. It prints what is broken and exits 1.
+/// A program over the production door and the deploy refusal. It prints what is broken and exits 1.
 const RUNS: &str = r##"#![allow(unused)]
 use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -204,7 +204,7 @@ const OWN_API: &str = "api.cluster.example";
 
 /// The I/O boundary: names one public address, and every peer answers this, over TLS: the simulator's own seeded
 /// server, with a certificate for the declared host from the simulator's authority, which the client is told to
-/// trust, so a call takes its real path (decision 143, item 12).
+/// trust, so a call takes its production path (decision 143, item 12).
 #[derive(Clone)]
 struct Boundary {
     resolved: Arc<Mutex<Vec<String>>>,
@@ -494,7 +494,7 @@ fn run() -> Result<Vec<String>> {
     Ok(broken)
 }
 
-// ---- against the real crates ----
+// ---- against the production crates ----
 
 fn rustc(root: &Path, args: &[&str]) -> Result<Output> {
     Command::new("rustc")
@@ -506,7 +506,7 @@ fn rustc(root: &Path, args: &[&str]) -> Result<Output> {
         .map_err(|e| format!("rustc: {e}"))
 }
 
-/// What links the real crates, as a crate of their own does.
+/// What links the production crates, as a crate of their own does.
 fn linking_args(built: &Path) -> Vec<String> {
     let debug = built.join("target/debug");
     // Its crates compiled in the tree's shared build directory when the runner named one.
@@ -619,7 +619,7 @@ fn what_can_be_called(root: &Path) -> Result<Vec<String>> {
     Ok(broken)
 }
 
-// ---- the real door ----
+// ---- the production door ----
 
 fn run_the_real_door(root: &Path, built: &Path) -> Result<Vec<String>> {
     let source = built.join("door_runs.rs");

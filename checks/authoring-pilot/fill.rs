@@ -1,4 +1,4 @@
-//! What an author's tool does before it proposes a bundle: writes the spec's marked part with the real generator. It stands
+//! What an author's tool does before it proposes a bundle: writes the spec's marked part with the one generator. It stands
 //! where `temper-bundle` will, which isn't on main. Exit 1 is the generator refusing the file, in the words admission
 //! would use, and exit 2 means this could not run.
 

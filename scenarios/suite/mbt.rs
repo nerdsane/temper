@@ -7,7 +7,7 @@
 //! epoch it holds, a serving holder's log, and every answer a client heard. Past a trace's last state, each replaced
 //! holder whose commit the store took hears it stored, and its fence at the reply must hold the answer back.
 //!
-//! The cluster is production's: two nodes, the one real machine for a transition table (`MachineFrom`) on one record
+//! The cluster is production's: two nodes, its one machine for a transition table (`MachineFrom`) on one record
 //! type whose moves are the model's `a` and `b`, and keyed moves sent to a node's door as a client sends them. Each
 //! model step stands for these cluster steps, the faults among them the model's own:
 //!
@@ -389,7 +389,7 @@ const ID: &str = "t";
 const STATUS: &str = "Here";
 /// The moves the traces ask for: the log model's `MOVES` as the traces were made with it (traces/README.md).
 const MOVES: [&str; 2] = ["a", "b"];
-/// The bundle the one real machine says it serves: any hash, since it serves the table and no bundle.
+/// The bundle the one production machine says it serves: any hash, since it serves the table and no bundle.
 const BUNDLE: &str = "6d6274206d6f64656c2d74726163652072657065617420666978747572652031";
 
 fn name(text: &str) -> Name {
@@ -466,7 +466,7 @@ fn app() -> App {
     }
 }
 
-/// Which app the one real machine serves: production's own machine for a transition table (`MachineFrom`).
+/// Which app the one machine serves: production's own machine for a transition table (`MachineFrom`).
 #[derive(Debug)]
 pub struct Things;
 impl MoveTable for Things {

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # The small checker is the only judge of a proof, and a verdict claims no more than its checks gave.
-# The Verus proof of the verdict code; then real cvc5 proofs through the translation and the checker, with
+# The Verus proof of the verdict code; then cvc5's own proofs through the translation and the checker, with
 # Ethos and Logos judging what the solver wrote and Z3 giving its opinion of every question accepted, each
 # step of each accepted proof and each schema row; the mutation corpus, all of which the checker must
 # refuse; hand-written proofs, each refused for its own reason, one for each rule's side condition; each
 # case proofs/lean/checker holds both checkers to, on the Rust checker here, with no Lean, and the commands
-# that comparison reads the checker through; Ethos and Logos each refusing a real proof with one thing wrong;
-# a verdict from what those tools really answered; and its basis, read against what the run read and passed
+# that comparison reads the checker through; Ethos and Logos each refusing a cvc5 proof with one thing wrong;
+# a verdict from what those tools actually answered; and its basis, read against what the run read and passed
 # in, C-12's trusted base and what this file says is not yet proven. What needs questions from an app's rules
 # says "not yet".
 # Exit 1 means a promise is broken, and exit 2 means this could not run.
@@ -104,9 +104,9 @@ case "$proof" in
         ;;
 esac
 
-# ---- real proofs, and what is made of them ----
+# ---- cvc5's proofs, and what is made of them ----
 if ! cargo build -q --locked -p temper-admission --bin proof-gate; then
-    echo "small-checker: the gate's program did not build" >&2
+    echo "small-checker: the proof check's program did not build" >&2
     exit 2
 fi
 gate="${CARGO_TARGET_DIR:-target}/debug/proof-gate"
@@ -138,7 +138,7 @@ at_least() {
 number_after() {
     sed -n "s/^$1: \([0-9]*\)\$/\1/p" "$output"
 }
-at_least "real proofs were accepted" "$(grep -c 'checker=accepts' "$output")" 30
+at_least "cvc5 proofs were accepted" "$(grep -c 'checker=accepts' "$output")" 30
 at_least "questions got a verdict" "$(grep -c 'verdict-once-explored=' "$output")" 38
 at_least "agent proofs were accepted" "$(grep -c "an agent's proof, accepted" "$output")" 5
 at_least "hand-written proofs were refused" "$(number_after 'hand-written proofs refused, each for its own reason')" 146
@@ -147,7 +147,7 @@ at_least "lemmas' facts were refused as the question's" "$(number_after "lemmas 
 at_least "step cases held" "$(number_after 'step cases held')" 526
 at_least "whole proofs held" "$(number_after 'whole proofs held')" 8
 at_least "signatures held" "$(number_after 'signatures held')" 293
-at_least "ways of breaking a real proof were handed to Ethos and Logos" \
+at_least "ways of breaking a cvc5 proof were handed to Ethos and Logos" \
     "$(number_after 'ways of breaking a real proof that Ethos and Logos were each handed')" 2
 at_least "lemmas whose question it can't read were refused" "$(number_after 'lemmas it must refuse the question of')" 3
 at_least "verdicts came from a run" "$(number_after 'verdicts from a run the explorer found')" 2
@@ -167,7 +167,7 @@ at_least "instances of schema rows were found to follow" \
     "$(sed -n 's/^schema rows, on fresh variables: Z3 finds \([0-9]*\) of .*$/\1/p' "$output")" 123
 
 # ---- what Lean's side of the comparison reads ----
-# proofs/lean/checker/check.sh reads the checker through these commands of the gate's program, and holds Lean to
+# proofs/lean/checker/check.sh reads the checker through these commands of the proof check's program, and holds Lean to
 # the proofs in stored/. So each stored proof must be what cvc5 and the translation write today, as the commands
 # print it, and each command must say here what the run above said of the same proof.
 first_line() {
@@ -182,7 +182,7 @@ for proof in proofs/lean/checker/stored/*.proof; do
         exit 1
     fi
     if [ "$(first_line judge "$question" "$proof")" != "accepted" ]; then
-        echo "small-checker: the gate's judge does not accept $proof" >&2
+        echo "small-checker: the proof check's judge does not accept $proof" >&2
         exit 1
     fi
     stored_proofs=$((stored_proofs + 1))
@@ -199,7 +199,7 @@ esac
 agent=proofs/checker/agent
 if [ "$(first_line judge "$agent/cites_a_lemma.smt2" "$agent/cites_a_lemma.proof" \
     "$agent/no_number_is_both.smt2" "$agent/no_number_is_both.proof")" != "accepted" ]; then
-    echo "small-checker: the gate's judge does not accept a proof citing a lemma it holds" >&2
+    echo "small-checker: the proof check's judge does not accept a proof citing a lemma it holds" >&2
     exit 1
 fi
 said="$(first_line judge-as-another-checker "$agent/cites_a_lemma.smt2" "$agent/cites_a_lemma.proof" \
@@ -207,7 +207,7 @@ said="$(first_line judge-as-another-checker "$agent/cites_a_lemma.smt2" "$agent/
 case "$said" in
     "refused "*" LemmaNotHeld") ;;
     *)
-        echo "small-checker: the gate's judge says '$said' of a lemma held as another checker's" >&2
+        echo "small-checker: the proof check's judge says '$said' of a lemma held as another checker's" >&2
         exit 1
         ;;
 esac

@@ -73,6 +73,14 @@ const FRESH_TEXT: &str = "fresh";
 
 // ---- ids ----
 
+/// The id of a record of this type, as a value.
+fn id_value(record: &Name, id: OpaqueId) -> Value {
+    Value::Id {
+        record: record.clone(),
+        id,
+    }
+}
+
 /// The id of the record in one slot of an instance.
 pub fn slot_id(slot: usize) -> OpaqueId {
     OpaqueId::new(format!("s{slot}"))
@@ -123,10 +131,7 @@ fn renamed_id(id: &OpaqueId, renaming: &Renaming) -> OpaqueId {
 fn renamed_value(value: &Value, renaming: &Renaming, depth: DepthLeft) -> Result<Value, LimitReached> {
     let below = depth.deeper()?;
     Ok(match value {
-        Value::Id { record, id } => Value::Id {
-            record: record.clone(),
-            id: renamed_id(id, renaming),
-        },
+        Value::Id { record, id } => id_value(record, renamed_id(id, renaming)),
         Value::Record(fields) => {
             let mut renamed = BTreeMap::new();
             for (name, field) in fields {
@@ -232,10 +237,7 @@ impl Pick {
         match self {
             Pick::Value(value) => Some(value.clone()),
             Pick::Slot(slot) => match ty {
-                Type::Id(record) => Some(Value::Id {
-                    record: record.clone(),
-                    id: slot_id(*slot),
-                }),
+                Type::Id(record) => Some(id_value(record, slot_id(*slot))),
                 Type::Bool
                 | Type::Int
                 | Type::Text
@@ -355,11 +357,7 @@ pub struct AnswerRow {
 
 /// A record's row and its id as values, for what reads it as `Expr::This` and what reads its table.
 fn this_and_id(record: &Name, id: &OpaqueId, row: &Row) -> (Value, Value) {
-    let id = Value::Id {
-        record: record.clone(),
-        id: id.clone(),
-    };
-    (Value::Record(row.fields.clone().into()), id)
+    (Value::Record(row.fields.clone().into()), id_value(record, id.clone()))
 }
 
 /// What a state says of a liveness rule: answered where its target holds, waiting where only its condition does, and
@@ -400,32 +398,18 @@ impl Row {
 }
 
 /// Whether this holds an id a renaming would send elsewhere. A value too deep to read is treated as if it did, so that
-/// it takes the way that looks at it.
+/// it takes the way that looks at it. `Value::Id` is the one case that holds a record's id, as `Value`'s definition
+/// says, so a new case that holds one must be named here.
 fn names_a_record(value: &Value, depth: DepthLeft) -> bool {
     let Ok(below) = depth.deeper() else {
         return true;
     };
-    match value {
-        Value::Id { .. } => true,
-        Value::Record(fields) => fields.values().any(|field| names_a_record(field, below.child())),
-        Value::List(items) => items.iter().any(|item| names_a_record(item, below.child())),
-        Value::Set(items) => items.items().iter().any(|item| names_a_record(item, below.child())),
-        Value::Map(entries) => entries
-            .iter()
-            .any(|(key, item)| names_a_record(key, below.child()) || names_a_record(item, below.child())),
-        Value::Sum { payload, .. } => payload
-            .as_ref()
-            .is_some_and(|payload| names_a_record(payload, below.child())),
-        Value::Bool(_)
-        | Value::Int(_)
-        | Value::Text(_)
-        | Value::Time(_)
-        | Value::Milliseconds(_)
-        | Value::Blob(_)
-        | Value::ForeignId { .. }
-        | Value::User(_)
-        | Value::Principal(_) => false,
-    }
+    let is_an_id = matches!(value, Value::Id { .. });
+    is_an_id
+        || value
+            .parts()
+            .into_iter()
+            .any(|part| names_a_record(part, below.child()))
 }
 
 /// One type's records, each row shared with every other state that holds it.
@@ -1168,10 +1152,7 @@ fn some_value(ty: &Type, principal: &Principal, depth: DepthLeft) -> Result<Opti
             };
             return variant_value(variant, payload.as_ref(), principal, below.child());
         }
-        Type::Id(record) => Value::Id {
-            record: record.clone(),
-            id: slot_id(0),
-        },
+        Type::Id(record) => id_value(record, slot_id(0)),
         Type::ForeignId(alias) => Value::ForeignId {
             alias: alias.clone(),
             id: OpaqueId::new(FRESH_TEXT.to_string()),
@@ -1291,8 +1272,12 @@ fn kind_of_key(
             }
         }
         Type::Id(record) => match type_index(app, record) {
+            // A child's id is made of its parent's: such an input takes the parent's slots, and the search names
+            // children under them (`children_named`).
             Some(record_type) => InputKind::Id {
-                record_type,
+                record_type: child_type(app, ty)
+                    .and_then(|(_, parent)| type_index(app, parent))
+                    .unwrap_or(record_type),
                 first_move: names_a_first_move(app, action, key),
             },
             None => InputKind::Wide { small_set: Vec::new() },
@@ -1306,6 +1291,15 @@ fn kind_of_key(
         | Type::User
         | Type::Principal => InputKind::Wide { small_set: one_of(ty) },
     }
+}
+
+/// The type an id input names, where it is a child's, with its parent's: a child's id is made of its parent's, so no
+/// slot names one (S-IR-05).
+fn child_type<'a>(app: &'a App, ty: &Type) -> Option<(&'a Name, &'a Name)> {
+    // Only an id type names a record, so the input's type is compared with each record type's id type: a new kind of
+    // type that names a record must be added here, as `kind_of_key` names each case.
+    let child = app.records.iter().find(|one| *ty == Type::Id(one.name.clone()))?;
+    child.parent.as_ref().map(|parent| (&child.name, parent))
 }
 
 fn caller_keys(input: &InputSchema) -> impl Iterator<Item = (&Name, &Type)> {
@@ -1345,9 +1339,16 @@ fn facts_of(
     for (index, action) in app.actions.iter().enumerate() {
         for (key, ty) in caller_keys(&action.input) {
             action_inputs.push((index, inputs.len()));
+            let stored = child_type(app, ty).map(|(child, parent)| {
+                let (child, parent) = (child.as_str(), parent.as_str());
+                format!(
+                    " (each {child} under these {parent} slots at each text the search tries, and each a state names)"
+                )
+            });
+            let stored = stored.unwrap_or_default();
             inputs.push(InputFacts {
                 // Words for a report's reader: no code reads this back, so it is no identifier.
-                name: format!("{} of {}", key.as_str(), action_label(app, action)),
+                name: format!("{} of {}{stored}", key.as_str(), action_label(app, action)),
                 kind: match kind_of_key(app, &compared, action, key, ty, principal, widened) {
                     // An id picks a record, so it keeps every value an id may take.
                     kind @ InputKind::Id { .. } => kind,
@@ -1503,6 +1504,8 @@ fn put_move(one_move: &AppMove, out: &mut Vec<u8>) {
 struct Offered {
     instance: Instance<Pick>,
     actions: Vec<OfferedOfAction>,
+    /// Each text the instance gives an input, under which a search names a child (`children_named`).
+    texts: BTreeSet<String>,
 }
 
 /// What one action is offered on: its type's slots, and each assignment of its inputs on each of them.
@@ -1751,10 +1754,7 @@ impl AppOnTheStep {
         let records = self.records_of(state, &actor);
         let outcome = match sent_by {
             Some((of_type, id)) => {
-                let sender = Value::Id {
-                    record: of_type.clone(),
-                    id: id.clone(),
-                };
+                let sender = id_value(of_type, id.clone());
                 step_on_message(&self.table, &records, &one, &sender)
             }
             None => step(&self.table, &records, &one),
@@ -2177,9 +2177,16 @@ impl AppOnTheStep {
                 moves,
             });
         }
+        let picks = instance.inputs.iter().flat_map(|input| input.values.iter());
+        let texts = picks.filter_map(|pick| match pick {
+            Pick::Value(Value::Text(text)) => Some(text.as_str().to_string()),
+            Pick::Value(_) | Pick::Slot(_) => None,
+        });
         let offered = Arc::new(Offered {
             instance: instance.clone(),
             actions,
+            // One fresh part beside them, so an absent child is tried where the instance gives no text.
+            texts: texts.chain([FRESH_TEXT.to_string()]).collect(),
         });
         self.offered.with(|kept| *kept = Some(Arc::clone(&offered)));
         offered
@@ -2197,6 +2204,53 @@ impl AppOnTheStep {
             return vec![BTreeMap::new()];
         }
         assignments
+    }
+}
+
+/// An action's assignments in this state, where a key names a child, or `None` where none does. Such a key holds its
+/// parent's slot; it takes instead each id a caller could give it: a child under that parent at each text the search
+/// tries, absent or not, and each child of its type a record or a field of this state holds (S-IR-05, S-WORK-12).
+fn children_named(
+    app: &App,
+    action: &Action,
+    (assignments, texts): (&[Input], &BTreeSet<String>),
+    state: &AppState,
+) -> Option<Vec<Input>> {
+    let mut all: Option<Vec<BTreeMap<Name, Value>>> = None;
+    for (key, (record, _)) in caller_keys(&action.input).filter_map(|(key, ty)| Some((key, child_type(app, ty)?))) {
+        let all = all.get_or_insert_with(|| assignments.iter().map(|input| (**input).clone()).collect());
+        let mut ids: BTreeSet<OpaqueId> = BTreeSet::new();
+        let parents = all.iter().filter_map(|one| one.get(key));
+        for parent in parents.filter_map(|one| if let Value::Id { id, .. } = one { Some(id) } else { None }) {
+            ids.extend(texts.iter().map(|text| OpaqueId::of_child(parent, text)));
+        }
+        for (of_type, rows) in state.records.iter() {
+            ids.extend(rows.keys().filter(|_| of_type == record).cloned());
+            let mut held = Vec::new();
+            for field in rows.values().flat_map(|row| row.fields.values()) {
+                ids_held(field, DepthLeft::of(RECURSION), &mut held);
+            }
+            let of_its_type = held.into_iter().filter(|(of, _)| *of == record);
+            ids.extend(of_its_type.map(|(_, id)| id.clone()));
+        }
+        let ids: Vec<Value> = ids.into_iter().map(|id| id_value(record, id)).collect();
+        let mut named = extended(all, key, &ids);
+        named.sort();
+        named.dedup();
+        *all = named;
+    }
+    all.map(|all| all.into_iter().map(Arc::new).collect())
+}
+
+/// Each record's id a value holds, as deep as it goes, with its record's type, which its caller picks by. `Value::Id` is
+/// the one case that holds a record's id, as `Value`'s definition says, so a new case that holds one must be named here.
+fn ids_held<'v>(value: &'v Value, depth: DepthLeft, ids: &mut Vec<(&'v Name, &'v OpaqueId)>) {
+    let Ok(below) = depth.deeper() else { return };
+    if let Value::Id { record, id } = value {
+        ids.push((record, id));
+    }
+    for part in value.parts() {
+        ids_held(part, below.child(), ids);
     }
 }
 
@@ -2287,11 +2341,17 @@ impl ExploreStep for AppOnTheStep {
     fn app_moves(&self, instance: &Instance<Pick>, state: &AppState, moves: &mut Vec<AppMove>) {
         let offered = self.offered_on(instance);
         for (action, one) in self.app().actions.iter().zip(&offered.actions) {
-            moves.extend(one.moves.iter().cloned());
-            // A child's id is made of its parent's, so its records are those its parent's moves made.
+            // A child's id is made of its parent's, so its records are those its parent's moves made, and an input that
+            // names one takes what this state gives it.
             let stored = state.records.get(&action.record).into_iter().flat_map(BTreeMap::keys);
-            for record in stored.filter(|id| !one.records.contains(id)) {
-                for input in &one.assignments {
+            let mut records: Vec<&OpaqueId> = stored.filter(|id| !one.records.contains(id)).collect();
+            let widened = children_named(self.app(), action, (&one.assignments, &offered.texts), state);
+            // Where a key names a child, its slots' moves are offered with what this state gives it; if not, as the
+            // instance gave them.
+            records.extend(widened.iter().flat_map(|_| &one.records));
+            moves.extend(one.moves.iter().filter(|_| widened.is_none()).cloned());
+            for record in records {
+                for input in widened.as_ref().unwrap_or(&one.assignments) {
                     moves.push(AppMove::Request {
                         set: action.record.clone(),
                         action: action.name.clone(),
@@ -2387,10 +2447,11 @@ impl ExploreStep for AppOnTheStep {
                     return None;
                 }
                 let place = self.place_of((&row.set, &row.action));
-                (
-                    Some(place),
-                    Some(self.run(state, place, &row.record, &row.input, (row.cause, row.sent_by()))),
-                )
+                // An intent runs as a move of its sender's actor, so one that names another group's record is refused,
+                // as the kernel refuses it (S-IR-02, S-READ-01).
+                let elsewhere = row.cause == Cause::IntentDelivery && group_id(&row.record) != lane.to.id;
+                let ran = || self.run(state, place, &row.record, &row.input, (row.cause, row.sent_by()));
+                (Some(place), Some(if elsewhere { Ran::Refused } else { ran() }))
             }
             AppMove::Fire { actor, row } => {
                 if state.timers.get(&(actor.clone(), row.timer.clone())) != Some(row) {

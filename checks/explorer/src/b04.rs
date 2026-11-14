@@ -1,5 +1,5 @@
 //! B-04, on what stands in for the corpus until the skin and the translation land: `proofs/budget/apps.txt`
-//! for proofs, real questions through the real cvc5, Z3 and small checker, and the fixtures here for
+//! for proofs, actual questions through cvc5, Z3 and the small checker themselves, and the fixtures here for
 //! exploring. Budgets are `ProofBudget::CALIBRATED` and `Budget::CALIBRATED`, as admission reads them, and
 //! what turns this red is only ever those deterministic counts. The clock's numbers are shown beside them.
 
@@ -275,14 +275,14 @@ fn the_numbers_stand_for_under_six_seconds(log: &mut Log) -> Result<(), String> 
     }
     // Under a second until decision 100: "if budget is BOUT HOW LONG CHECKER CAN RUN - YOU CAN relax it but checker
     // still needs to be fast", and under three until decision 109, "all yes", which put proof's rows at 5 times. This is
-    // arithmetic on the calibration's rates, which are a fixture's. What a real app's
+    // arithmetic on the calibration's rates, which are a fixture's. What a corpus app's
     // second step takes can only be measured, which `explorer-check gate-times` does on the laptop, where those apps are,
     // and B-04's limit in seconds is set from that (decision 109).
     log.check(
         second < 6000,
         format!(
-            "the shares of each unit come to {second} ms at the calibration's rates, which are a fixture's. A real app is \
-             not held to that here: it is measured on the laptop, where every one has stayed under B-04's {} s",
+            "the shares of each unit come to {second} ms at the calibration's rates, which are a fixture's. A corpus \
+             app is not held to that here: it is measured on the laptop, where every one has stayed under B-04's {} s",
             REAL_APP_SECOND_STEP_WITHIN.value().0 / 1000
         ),
     );
@@ -337,7 +337,7 @@ fn the_apps_fit(tools: &Tools, log: &mut Log) -> Result<(), String> {
 }
 
 /// A second run asks no solver at all, and it can't: the solvers named here don't exist. So what is
-/// reused really is reused, and the small checker, which judged each proof again, runs in this process.
+/// reused is in fact reused, and the small checker, which judged each proof again, runs in this process.
 /// One changed obligation goes to a solver and the rest do not.
 fn a_change_reproves_only_what_it_changed(tools: &Tools, log: &mut Log) -> Result<(), String> {
     let apps = read_apps()?;
@@ -929,9 +929,9 @@ pub fn run(solvers: &str, scratch: &str, log: &mut Log) -> Result<(), String> {
         );
     }
     println!(
-        "not yet, so B-04 is not met in full: real corpus apps here, since those are private and run on the laptop only \
-         (`explorer-check gate-times`), and they are written against the proposed library, which the loader refuses. \
-         What is here is apps the loader takes, through the gate's own second step"
+        "not yet, so B-04 is not met in full: the corpus apps aren't here, since those are private and run on the \
+         laptop only (`explorer-check gate-times`), and they are written against the proposed library, which the \
+         loader refuses. What is here is apps the loader takes, through the install checks' own second step"
     );
     Ok(())
 }

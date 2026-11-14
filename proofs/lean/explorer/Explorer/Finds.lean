@@ -4,7 +4,7 @@ import Explorer.Coverage
 # The search finds a violation if one exists within its bounds
 
 `Report.IsTrue` says what a report claims. Here are the answers a person asks of it, each from that
-one theorem: is what it reports real, does it miss anything within its bounds, does it decide a
+one theorem: does what it reports happen, does it miss anything within its bounds, does it decide a
 finite system, does it keep to its budget, and is the "never enabled" line right.
 
 Bounds here means all of them: the depth, the states and the bytes per state.
@@ -64,7 +64,7 @@ theorem no_room_needed_past_the_bounds {bounds : Bounds} {kind : BudgetKind} {re
     dsimp only at over
     omega
 
-/-- **A reported violation is real.** The trail starts at an initial state, replays through the step
+/-- **A reported violation is an actual run.** The trail starts at an initial state, replays through the step
 to its last state, and that state breaks the rule. It is also a shortest one: no run with fewer moves
 ends in a state that breaks the rule. -/
 theorem every_reported_violation_is_a_real_run (lawful : store.Lawful) (bounds : Bounds)
@@ -77,7 +77,7 @@ theorem every_reported_violation_is_a_real_run (lawful : store.Lawful) (bounds :
   obtain ⟨⟨start, length, replayed⟩, breaks, clean⟩ := ending
   exact ⟨start, replayed, breaks, by rw [length]; exact clean⟩
 
-/-- **Every stored state has a real run to it.** Each trail the report holds starts at an initial
+/-- **Every stored state has an actual run to it.** Each trail the report holds starts at an initial
 state and replays through the step, in no more moves than the depth reached. -/
 theorem every_stored_state_has_a_real_run (lawful : store.Lawful) (bounds : Bounds)
     {trail : Trail State Move} (stored : trail ∈ (search sys store bad bounds).visited) :

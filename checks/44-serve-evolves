@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# A new version of a deployed app, on a real node over real HTTP, by tools/first-run/evolve.sh, a real process with a
-# real bucket and real disk, with admission a program of its own. The first version is deployed and a note is stored
-# under it. Each later version names the version it replaces in its `parent` file, and admission is given the files of
-# that version beside it. An additive version, which admission compares with the version it replaces (S-EVOLVE-02), is
-# admitted, deployed and taken up: the app's status names it, and the stored note takes the move only it has. A version
-# whose stored note would strand is refused through the one install gate (S-VERIFY-01), and the refusal names the
-# record type, which clause of the strand definition it fails and the converter or initial value that would fix it
-# (S-EVOLVE-13), while the app keeps serving the version before it. So are a version with a move off a status the one
-# it replaces left final, a version whose evidence is another version's files and one given no evidence: none is ever
-# admitted; one with two concerns is refused with "split it" (S-EVOLVE-07). A version admitted over the first, proposed
-# while the second is served, and one admitted as a first version,
+# A new version of a deployed app, on a temper-serve node over HTTP on a socket, by tools/first-run/evolve.sh, an OS
+# process with a SeaweedFS bucket and the host's disk, with admission a program of its own. The first version is
+# deployed and a note is stored under it. Each later version names the version it replaces in its `parent` file, and
+# admission is given the files of that version beside it. An additive version, which admission compares with the version
+# it replaces (S-EVOLVE-02), is admitted, deployed and taken up: the app's status names it, and the stored note takes
+# the move only it has. A version whose stored note would strand is refused through the one set of install checks
+# (S-VERIFY-01), and the refusal names the record type, which clause of the strand definition it fails and the converter
+# or initial value that would fix it (S-EVOLVE-13), while the app keeps serving the version before it. So are a version
+# with a move off a status the one it replaces left final, a version whose evidence is another version's files and one
+# given no evidence:
+# none is ever admitted; one with two concerns is refused with "split it" (S-EVOLVE-07). A version admitted over the
+# first, proposed while the second is served, and one admitted as a first version,
 # naming no parent, are refused at their route, `new_version_not_checked_yet`, since each verdict is over another version.
 # The bucket is docker's SeaweedFS, pinned by its digest, so a machine this runs on needs docker and that image or a way
 # to pull it. Exit 1 means a promise is broken, and exit 2 means this could not run.
@@ -100,7 +101,8 @@ case "$(answer_to "App.sign  # as ann" 2)" in 200\ *) ;; *) wrong "the stored no
 grep -A1 -F "Note('kept')  # as ann" "$printed" | grep -q '"says":"signed under the second version"' ||
     wrong "the stored note did not read back as the additive version's move left it"
 
-# The stranding version: refused through the gate, naming the type, the clause and the fix; the version before it stays.
+# The stranding version: refused through the install checks, naming the type, the clause and the fix; the version before
+# it stays.
 told=$(admission_of notes-tagged.input)
 case "$told" in
 "admission: refused "*) ;;

@@ -1,4 +1,4 @@
-//! The install gate's second step: a verdict for every rule (S-VERIFY-03, S-VERIFY-04), in SPEC's order. The
+//! The install checks' second step: a verdict for every rule (S-VERIFY-03, S-VERIFY-04), in SPEC's order. The
 //! explorer goes first over the one step, for a concrete run if a rule is false. Then a solver writes a proof and
 //! the one small checker judges it. A rule's verdict is `verdict_of`'s, on what those really gave, and it says
 //! proven, runtime-enforced or rejected and never more. A rule that runs out of a budget says which, and a proof
@@ -15,6 +15,7 @@ use temper_check::explorer::report::{Ending, Report};
 use temper_check::explorer::{AppReport, Budget, explore_app};
 use temper_check::obligation::{Asking, NoQuestion, kind_of, obligations_of, reach_of};
 use temper_ir::kinds::App;
+use temper_ir::kinds::principal::Cause;
 use temper_ir::kinds::rule::{Rule, RuleForm};
 use temper_ir::verdict_record::{RuleOutcome, RuleVerdict};
 
@@ -117,6 +118,22 @@ fn no_question_text(why: NoQuestion) -> &'static str {
     }
 }
 
+/// What fixes a rule whose search found a send its receiver refuses, where the send names no path for a refusal. A
+/// message or a make may be given one; an intent has none, so only a guard is open to it. A refused send's run always
+/// ends on its delivery (`refuse_send` is the `Deliver` arm's).
+const MESSAGE_FIX: &str = "its search found a message or a make its receiver refuses, where it names no path for a \
+    refusal: guard the move that sends it, or give it a path for a refusal";
+const GUARD_FIX: &str = "its search found an intent its receiver refuses, and an intent has no path for a refusal: \
+    guard the move that asks for it";
+
+/// The fix for a run that ends on this refused send, by what the send is.
+fn send_fix(run: &[AppMove]) -> &'static str {
+    match run.last() {
+        Some(AppMove::Deliver { row, .. }) if row.cause == Cause::Message => MESSAGE_FIX,
+        Some(_) | None => GUARD_FIX,
+    }
+}
+
 /// A search's first line, with no line's end in it.
 fn said_by(report: &Report<AppMove>) -> String {
     report.ending_line()
@@ -147,7 +164,7 @@ pub fn questions_of(app: &App, asking: Asking) -> Vec<(RuleQuestions, Option<NoQ
 }
 
 /// One verdict for every rule of an app the loader took, from nothing but the app, the pinned tools and what the
-/// store holds, which only ever saves work. Budgets are what the gate holds every app to.
+/// store holds, which only ever saves work. Budgets are what the install checks hold every app to.
 pub fn judge_rules(app: &App, tools: &Tools, store: &mut ProofStore) -> Result<RulesJudged, StepFailed> {
     judge_rules_under(app, tools, store, &Budget::CALIBRATED, &ProofBudget::CALIBRATED)
 }
@@ -266,7 +283,12 @@ pub fn judge_rules_under(
             spent,
             not_asked,
             refused,
-            fix: issued.suggested_fix(),
+            // A run that ends on a send its receiver refuses shows the send's claim false, so the fix is the send's.
+            fix: if let Ending::SendRefused(run) = &searched.ending {
+                Some(send_fix(&run.moves))
+            } else {
+                issued.suggested_fix()
+            },
             follows: match &rule.form {
                 RuleForm::RecordLiveness { record, .. } => Some(record.as_str().to_string()),
                 RuleForm::SingleRecord { .. }

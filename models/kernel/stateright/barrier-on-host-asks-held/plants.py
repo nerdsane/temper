@@ -36,7 +36,7 @@ PLANTS = [
     Plant("control-base", T4.format("base"), [], "no plant: base, with a crash"),
     Plant("control-race-join-nomove-notask", "check --size=race-join-nomove-notask", [], "no plant: a node may join"),
     Plant("control-race-slow-nomove", "check --size=race-slow-nomove", [], "no plant: the reply in its own step"),
-    Plant("control-default", T4.format("default"), [], "no plant: the gate's size"),
+    Plant("control-default", T4.format("default"), [], "no plant: the size the checks run"),
     Plant("control-two-joins", T4.format("race-join-join-nomove-notask"), [], "lift a bound: two lives may join"),
     Plant("control-join-two-changes", T4.format("race-join-two-nomove-notask"), [], "lift a bound: a join and two changes"),
     Plant("control-two-changes-a-move", T4.format("race-two-nohandoff-notask-noread"), [], "lift a bound: two changes and a move, no hand-off"),

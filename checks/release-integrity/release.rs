@@ -881,7 +881,7 @@ fn landed(root: &Path, results: &Path, main: &str, commit: &str) -> std::result:
     Ok(())
 }
 
-/// `landed` on what a real history gives: a commit on main where every check passed, and each way of not being one.
+/// `landed` on what an actual history gives: a commit on main where every check passed, and each way of not being one.
 fn landed_refuses(root: &Path) -> Result<Vec<String>> {
     let mut broken = Vec::new();
     let head = git(root, &["rev-parse", "HEAD"])?;
@@ -1205,7 +1205,7 @@ fn tools_for_admission(work: &Path) -> Result<PathBuf> {
     Ok(dir)
 }
 
-/// A bundle the loader takes: an app with its marked part from the real generator, built from what this build built.
+/// A bundle the loader takes: an app with its marked part from the one generator, built from what this build built.
 fn a_bundle_the_loader_takes(root: &Path, target: &Path, work: &Path) -> Result<PathBuf> {
     let deps = target.join("release/deps");
     let newest = fs::read_dir(&deps)
@@ -1279,8 +1279,8 @@ fn try_admission(
             "the release's admission stopped at its first step, so this tried only that: {last}"
         )),
         Some(last) if last.starts_with("admission: admitted") => {}
-        // checks/admission-binary/app.qnt is an app the gate admits: a release whose admission refuses it can't admit
-        // what it has to, whatever step it refused it at.
+        // checks/admission-binary/app.qnt is an app the install checks admit: a release whose admission refuses it
+        // can't admit what it has to, whatever step it refused it at.
         Some(last) if last.starts_with("admission: refused") => broken.push(format!(
             "the release's admission refused checks/admission-binary/app.qnt, which it has to admit: {last}"
         )),

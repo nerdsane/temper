@@ -1,4 +1,4 @@
-//! The seed set of the install gate's last step (S-VERIFY-10), and what the seed program answers of a bundle, which
+//! The seed set of the install checks' last step (S-VERIFY-10), and what the seed program answers of a bundle, which
 //! admission reads back. It is here, in the IR crate, so that the seed program, which runs the simulator, links no
 //! loader: admission hands it the app the one loader made, as the IR's canonical bytes (`SeedInput`), and nothing of a
 //! skin crosses (`checks/49-one-loader`). Its answer comes back the same way, through the IR's one encoder, so no word of
@@ -235,7 +235,7 @@ impl SeedAnswer {
 }
 
 /// What admission hands the seed program: the bundle's hash, then the app the one loader made, as the IR's canonical
-/// bytes in hex, a line each, then a line `module <name> <hash> <hex>` for each module admission compiled of it.
+/// bytes in hex, a line each, then a line `<name> <hash> <hex>` for each module admission compiled of it.
 pub struct SeedInput;
 
 /// One module of the app as admission compiled it for a node: its name, the hash its verdict names, and the bytes held
@@ -258,7 +258,7 @@ impl SeedInput {
     /// The line one module of the app adds after it.
     pub fn module(one: &SeedModule) -> String {
         let (module, named) = (one.module.as_str(), one.named.hex());
-        format!("module {module} {named} {}\n", hex_of(&one.bytes))
+        format!("{module} {named} {}\n", hex_of(&one.bytes))
     }
 
     /// The bundle's hash, its app and its modules, read back, or why they do not read.
@@ -277,9 +277,10 @@ impl SeedInput {
     }
 }
 
-/// A module line of the seed program's input, or nothing if the line is not one.
+/// A module line of the seed program's input, or nothing if the line is not one. Every line past the app is one, so
+/// what each holds is told by where it stands in the line, and no word of it is read.
 fn module_of(line: &str) -> Option<SeedModule> {
-    let (module, rest) = line.strip_prefix("module ")?.split_once(' ')?;
+    let (module, rest) = line.split_once(' ')?;
     let (named, hex) = rest.split_once(' ')?;
     Some(SeedModule {
         module: Name::parse(module).ok()?,

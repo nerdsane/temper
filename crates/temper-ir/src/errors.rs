@@ -47,11 +47,11 @@ impl From<LimitReached> for InputError {
     }
 }
 
-/// Why the install gate's last step, the vacuity and seed checks (S-VERIFY-10), refuses a bundle, or why what admission
-/// and the seed program hand each other does not read. Unlike [`InputError`] it holds what it names: a rule's or an
-/// action's name, a search's lines and what the seed program said, each told only as the verdict's reason to the author
-/// whose bundle it is, and read back by no code. Its `Display` is those words, each the whole sentence, so a caller adds
-/// nothing to it.
+/// Why the install checks' last step, the vacuity and seed checks (S-VERIFY-10), refuses a bundle, or why what
+/// admission and the seed program hand each other does not read. Unlike [`InputError`] it holds what it names: a rule's
+/// or an action's name, a search's lines and what the seed program said, each told only as the verdict's reason to the
+/// author whose bundle it is, and read back by no code. Its `Display` is those words, each the whole sentence, so a
+/// caller adds nothing to it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SeedStepError {
     /// A rule no action can affect, with what it reads, none of which a move changes.
@@ -109,7 +109,7 @@ pub enum SeedStepError {
     InputNoHash,
     /// The seed program's input has no app after the hash.
     InputNoApp,
-    /// A line of the seed program's input past the hash and the app is no `module <name> <hash> <hex>` line.
+    /// A line of the seed program's input past the hash and the app is no `<name> <hash> <hex>` line.
     InputPastTheApp,
     /// The app in the seed program's input is not hex.
     InputAppNotHex,

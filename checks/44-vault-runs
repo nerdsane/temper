@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# A person writes a vault key over real HTTP: the real temper-serve, on a real bucket, keeping the key table and the
-# vault's sealed values on a store of its own over the kernel's one client. Bucket, store and node are separate
+# A person writes a vault key over HTTP on a socket: temper-serve itself, on a SeaweedFS bucket, keeping the key table
+# and the vault's sealed values on a store of its own over the kernel's one client. Bucket, store and node are separate
 # processes. Until the app serves a bundle it has no policy, so a person's write is refused. Once its maker deploys one
 # whose policy permits a person and an agent to write its keys (S-POLICY-09), a write takes its version by
 # compare-and-set; an agent is kept out by the kernel's rule alone, which no policy changes (S-DOOR-03); the platform's

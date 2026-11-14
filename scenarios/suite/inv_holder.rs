@@ -3,7 +3,7 @@
 //! plant shows it failing within the checks' seeds (run/unit-notes/new-dst-design.md): a reply fence that passes any owner
 //! record (vendor/temperd/crates/ownership/src/actor.rs, `check_result`) was caught by it at seed 2 of seeds 0 to 9 on
 //! the log-chain folder's world and workload, in a run never landed with the simulator's own checks set aside, but not
-//! yet by the storm, whose one app, short runs and asks of moves alone give it no takeover to race a reply.
+//! yet by the storm: no plant of the storm's has shown it failing, so it names nothing in `covers`.
 //!
 //! A receipt, a repeat's receipt and a read each name the chain head of the position they say they reflect (S-LOG-07).
 //! So two answers that name two heads at one position are two holders' work made visible at it: a holder that lost the

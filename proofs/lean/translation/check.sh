@@ -137,12 +137,12 @@ run_plant() {
       ;;
     real-runs)
       if lake build Translation.RealRuns >"$log" 2>&1; then
-        fail "$name: the real runs still build, so nothing notices this bug"
+        fail "$name: RealRuns still builds, so nothing notices this bug"
       fi
       broke=$(first_error "$log")
       case "$broke" in
         Translation/RealRuns.lean* | Translation/Concrete.lean*) ;;
-        *) fail "$name: the real runs did not break where expected (first error: ${broke:-none})" ;;
+        *) fail "$name: RealRuns did not break where expected (first error: ${broke:-none})" ;;
       esac
       printf '%-38s the real runs break at %s\n' "$name" "$broke" >"$results/$name"
       ;;

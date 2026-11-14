@@ -591,7 +591,7 @@ def thirdRelation : Head → Head → Option Head
 
 /-- This is cvc5's `arith_trichotomy` on integers: two literals denying two of `=`, `<` and `>` of the same
 terms, in that order, give the third. cvc5 writes them in either order, and the other is refused: taking both
-would take a proof with the two swapped, which the gate's mutants say is broken. -/
+would take a proof with the two swapped, which the proof check's mutants say is broken. -/
 def arithTrichotomy : RuleFn
   | _, [f, g], _ =>
       match relationDenied f, relationDenied g with

@@ -1,11 +1,11 @@
-//! `checks/49-policy-typed`, second half (S-POLICY-02): the real loader and the real door, on fixture apps, with
+//! `checks/49-policy-typed`, second half (S-POLICY-02): the one loader and the one door, on fixture apps, with
 //! no mock.
 //!
 //! One app with statements of every kind loads, and each way of naming what it does not declare is refused for its
 //! own reason, so a check switched off shows up here even when another would have caught the same bundle. The door
 //! is the one a host makes, handed requests of the form the kernel builds.
 //!
-//! The script builds this file against the real crates and runs it.
+//! The script builds this file against v2's crates and runs it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -400,7 +400,7 @@ fn the_loader(broken: &mut Vec<String>) {
     }
 }
 
-/// The library names what a statement may name, and a spec that names each comes through the one real loader.
+/// The library names what a statement may name, and a spec that names each comes through the one loader.
 fn the_library(broken: &mut Vec<String>) {
     let read = |called: &str| fs::read_to_string(format!("checks/quint-skin/shop/{called}"));
     let file = |path: &str, text: &str| BundleFile {

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The kernel's core crates are proved with Verus on every change, against specifications that state the SPEC
 # promises each function serves. The proofs are in the crates' own source, in comments rustc does not read
-# (core-proofs/open_marks.py). This hands Verus each core crate as it stands, with its real dependencies, so
+# (core-proofs/open_marks.py). This hands Verus each core crate as it stands, with its actual dependencies, so
 # every function in a `verus!` mark is proved as the release build compiles it, and a planted bug in one fails
 # here. What a function promises is pinned in core-proofs/promises.txt, so that no proof passes by promising
 # less: a slice that promises more pins it again, and promising less needs Sesh's words. A trust escape in a mark,
@@ -9,7 +9,8 @@
 #
 # It prints what is proved, and each crate's proof lands in slices: what C-12 names that has no proof yet, it
 # prints as not yet, and promises/held.txt holds the row until none is left.
-# Exit 1 means a proof fails or a promise changed, and exit 2 means this could not run.
+# Exit 1 means a proof fails or a promise changed, and exit 2 means this could not run, as when the hang guard stops a
+# crate's Verus run at 900 s before it gives a verdict.
 # covers = ["C-12"]
 # route = "proven"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
@@ -133,6 +134,12 @@ while [ "${#left[@]}" -gt 0 ]; do
             --export "built/$name.vir" "${args[@]}" "crates/$crate/src/lib.rs" 2>&1)"
         code=$?
         result="$(printf '%s\n' "$said" | grep -E '^verification results:: ' | tail -1)"
+        # 124 is timeout's own exit: the hang guard stopped Verus, which gave no verdict, so no proof failed or passed.
+        if [ "$code" -eq 124 ]; then
+            printf '%s\n' "$said" | grep -vE 'autoderive|^ *= help: to suppress' >&2
+            echo "core-proofs: Verus on $crate was stopped by the hang guard at 900 s, with no verdict" >&2
+            exit 2
+        fi
         if [ "$code" -ne 0 ]; then
             printf '%s\n' "$said" | grep -vE 'autoderive|^ *= help: to suppress' >&2
             echo "core-proofs: the Verus proof of $crate fails: ${result:-it did not get as far as a result}" >&2

@@ -22,6 +22,62 @@ nothing, 7 failed the audit's floor, and seed 44 had no ending within two hours.
 at bdfbd3d2b, seeds 0, 1 and 2 gave fed4b647c0850b41, a22feeaf6d0264e9 and 1b586bcdd94658a6 at opt-level 0 on ws-9 and
 the same three at opt-level 2 on ws-8 (run/logs/dstp-B/ in the records).
 
+## The commits storm and disk corruption (decision 209, DST-FINDINGS 6)
+
+The commits and logs storm (`commits_and_logs_hold_through_a_storm`, decision 208's storm 1; storm.rs
+`COMMITS_AND_LOGS`) draws disk corruption among its disk's faults, as decision 209 asks (`Focus::corrupts_disks`). With
+finding 6 open (a changed byte on a node's disk goes unnoticed: the pinned runtime keeps no check of its facts under
+it), a seed whose node takes `DiskCorrupted` ends red, and the red is finding 6's, which is the pinned temperd's to fix.
+Nothing in the storm, its judges or its bounds steps around it.
+
+Seeds 0-63 at a1db72c52 (7a's tip, main 422462e97 merged), each bounded at 300 s, run as `temper-v2 dst` runs a seed
+with `--coverage` (run/logs/storms/commits-storm-0-63-a1db72c52.log in the records, each seed's stderr kept on
+workspace-temper-v2-5): all 64 ended within the bound, the longest in 155 s. 19 passed (3, 4, 8, 11, 19, 21, 26, 28, 29,
+39, 40, 41, 42, 45, 47, 53, 54, 56 and 57). 42 failed `a_log_has_no_gap` at the run's end on a log no look read again,
+each on a node whose disk a `DiskCorrupted` fault changed where the log lay, so its rows show nothing of what a commit
+left and what it holds is not judged; 3 (38, 43 and 55) failed in the storm on a row of a changed disk that does not
+decode. No seed ended any other way.
+
+Its reach floors over those 64 seeds (checks/62-storm-reach's reader, when it lands, over the same files): CrashInCommit
+landed on 6 seeds (23, 39, 42, 51, 53 and 60; 8 times). Its floor of 25 of 64, measured when the install path's first
+commits ran under faults, is not this storm's to hold, by the lead's ruling under decision 213 (14 November), a ruling
+and no change of code: over seeds 0-7 on a scratch print (329cbb740, never to land), each of the 359 crashes run inside
+a commit job found the job landing no write on the simulated disk and the disk not run out, so it came after the commit
+and not inside it (run/logs/storms/cic-diag-tally.txt in the records; the 33 run inside install jobs landed writes, and
+16 ran out between two). Neither decision 213's per-kind factor (withdrawn) nor a crash armed for the next commit job,
+its write drawn below that node's last commit's, raised it (1 of 40 finished seeds, work/crash-in-commit, not landed).
+The floor goes with the installs storm (the design's 7e), where the install path's commits run under faults again, and
+7e does not land without it; until it is on main, CrashInCommit's 25 of 64 is met nowhere. This storm's floor is on new
+records under its faults instead: made on 61 of 64 seeds and told committed on 31 of 64 (148 in all), and
+CrashBetweenWrites on 41 (run/logs/storms/reach-commits-storm-a1db72c52-64.txt and -1e2cdbb41-64.txt in the records,
+checks/62-storm-reach's reader). `a_read_holds_its_log_at_its_position`, one of this storm's home judges, judged no read
+on any of the 64, nor on any of the 38 calibration seeds at 961faf7f0: its floor of 1 seed is not met, and the storm's
+reads are not yet reaching it (not traced). The other floors hold: a write committed under faults on 44 seeds (300 in
+all), key-again's other input and another action each on a committed key on 41, key reuses judged on 46, new records
+made on 61 (725, 148 told committed), and each other home judge judging on 51 to 61 seeds.
+
+At 3e0a4eda3 (7a with its reviews' tightenings, main ad6cde0d8 merged; run/logs/storms/plant7a-clean-3e0a4eda3.log in
+the records, seeds 0-63 at opt-level 1, 300 s each, none past it) the same 64 seeds end each with the exit and trace
+they had at a1db72c52: 19 pass, 42 fail `a_log_has_no_gap` on a log of a changed disk, 3 fail `each_arming_ends_once` on
+a changed disk's row.
+
+Its plants on those 19 clean seeds at 3e0a4eda3 (run/logs/storms/plant7a-*-3e0a4eda3.log), each ending as it did at
+313d856c0: plants/S-COMMIT-02/a-key-conflict-that-commits-anyway.patch (and its copy under plants/S-COMMIT-03/, the same
+diff) is caught on 15, 3, 4, 8, 11, 19, 26, 29, 40, 41, 42, 45, 53, 54, 56 and 57, by `a_repeat_gets_its_first_receipt`
+(a log holds one key at two positions), and missed on 21, 28, 39 and 47;
+plants/S-COMMIT-03/a-key-reused-with-other-params-is-a-new-write.patch (plantwriter-2's) is caught on 14, the same less
+56, cut short on 21, 39 and 56 by the audit (the bucket holds applied a move the client heard refused as RecordExists or
+WrongStatus), and missed on 28 and 47. The same writer's plant that compares a repeat without its action is missed on
+all 19: the storm never asks that plant's case, another action with the same input under one key, since the key-again
+step sends input its own action takes and no two of the counter's actions take one input (with the input carried over
+unchanged, the kernel refused it as bad input before the key's dedup: DST-FINDINGS 232). S-COMMIT-03's own defect needs
+an app with two such actions in this storm, which is the next landing's.
+
+scenario=commits_and_logs_hold_through_a_storm seed=0 commit=a1db72c52 assertion=transition 57342: a_log_has_no_gap () broke at the run's end: teaca29d548843eae4646f3be4859ff31-platform on node 1: its log never read again before the run's end, so what it holds was never judged: node 1's disk was changed by a fault where it lay, so its rows show nothing of what a commit left (21 log(s) unread in all)
+scenario=commits_and_logs_hold_through_a_storm seed=1 commit=a1db72c52 assertion=transition 55178: a_log_has_no_gap () broke at the run's end: cluster-platform on node 1: its log never read again before the run's end, so what it holds was never judged: node 1's disk was changed by a fault where it lay, so its rows show nothing of what a commit left (26 log(s) unread in all)
+scenario=commits_and_logs_hold_through_a_storm seed=2 commit=a1db72c52 assertion=transition 22664: a_log_has_no_gap () broke at the run's end: cluster-platform on node 1: its log never read again before the run's end, so what it holds was never judged: node 1's disk was changed by a fault where it lay, so its rows show nothing of what a commit left (23 log(s) unread in all)
+scenario=commits_and_logs_hold_through_a_storm seed=38 commit=a1db72c52 assertion=transition 7143: each_arming_ends_once () broke: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-control on node 2: row 2 does not decode: MachineError("Malformed { reading: \"a byte\" }")
+
 ## Nothing installed under the seed's faults
 
 The storm installs its apps through each node's HTTP front, as an operator does: a tenant, its issuer, an app and its
@@ -48,19 +104,20 @@ Sesh); made-ids draws only once the setup is over, and at a94723abc the 37 seeds
 12d937200's traces. Of the seeds named here, 8, 25 and 61 install nothing at 9a6830b89, where at ebffd6aee they failed
 the audit's floor (below), and 14 passes.
 
-From decision 207 (`work/dstp-B-setup-first`), the storm asks its install path before any fault, as temperd's own
-storm starts from ready actors, so no storm seed installs nothing. At 3108a7723 every seed's setup of 0-63 went through
-with the seed's faults held, the outside world's seeded failures among them: each request was asked once, but at seed
-33, where 4 of its 147 were asked twice (`SETUP_ASKS_EACH`: two asks of a request in all, the start's own pass among
-them). At fd400c4c6, with the outside world's failures still on in the setup, seed 9 asked two adoption reads twice
-(DST-FINDINGS 230). The class stays the written schedules': their setups ask the install path under the seed's faults
-(`Run::start`, `Run::start_holding`), and their lines here and in 60-dst say so. No schedule's subject is installing
-under faults: that is the installs-under-faults storm's, which the reshape design holds and which is not built yet. It
-must exist before every written schedule's setup is before its faults, or nothing would ask the install path under
-faults. The cut-off schedules (grants_cut_off.rs, DST-FINDINGS 209), whose subject is a grant's window, set up before
-their faults (`Run::start_set_up_before_the_faults`, decision 207, Sesh's confirmation of 13 November); the schedules
-C-09's row names still ask the install path under them. The storm's lines this section held, at 1be88eb66, are gone with
-the class.
+From decision 207 (`work/dstp-B-setup-first`), the storm asks its install path before any fault, as temperd's own storm
+starts from ready actors, so no storm seed installs nothing. At 3108a7723 every seed's setup of 0-63 went through with
+the seed's faults held, the outside world's seeded failures among them: each request was asked once, but at seed 33,
+where 4 of its 147 were asked twice (`SETUP_ASKS_EACH`: two asks of a request in all, the start's own pass among them).
+At fd400c4c6, with the outside world's failures still on in the setup, seed 9 asked two adoption reads twice
+(DST-FINDINGS 230). The setup now asks each request once (`SETUP_ASKS_EACH` 1): with every fault held, a request not
+through on its first ask fails the seed, an adoption's plain read of the status answered not counted (the section
+below). The class stays the written schedules': their setups ask the install path under the seed's faults (`Run::start`,
+`Run::start_holding`), and their lines here and in 60-dst say so. No schedule's subject is installing under faults: that
+is the installs-under-faults storm's, which the reshape design holds and which is not built yet. It must exist before
+every written schedule's setup is before its faults, or nothing would ask the install path under faults. The cut-off
+schedules (grants_cut_off.rs, DST-FINDINGS 209), whose subject is a grant's window, set up before their faults
+(`Run::start_set_up_before_the_faults`, decision 207, Sesh's confirmation of 13 November); the schedules C-09's row
+names still ask the install path under them. The storm's lines this section held, at 1be88eb66, are gone with the class.
 
 What the storm's faults reach falls with it (run/logs/dstp-B/setup-first-coverage-3108a7723-vs-e58e930bb.log in the
 records): the install path, 98 or 147 requests a seed, now runs with the faults held, so the storm's faulted stretch is
@@ -69,6 +126,30 @@ million against 1.77 million over the 30 seeds that installed at main). CrashInC
 TornWrite 149 times against 460, Takeover 252 against 914, and the outside world's failures on 41 seeds against 60;
 StoreConflict rises, 28 seeds against 15. The focused storms and the installs-under-faults storm win this reach back,
 each with a reach floor the lead set from main's numbers; the storm's STEPS stay as they are.
+
+## A plain status read before the adoption (the setup's asks, DST-FINDINGS 230)
+
+The storm's setup asks each request of the install path once, with every fault held, the outside world's seeded failures
+among them (`SETUP_ASKS_EACH` 1; it was 2 from decision 207's landing, which let any request a second ask). An
+adoption's read is two by its form: a plain read of the status as it is, and, while no node has adopted the deploy, a
+wait on the status's change (`?after=`, S-WORK-04); the plain read, answered, is no ask that failed, and the wait is the
+read's one ask (`Run::install`). Main 422462e97 with the 2, seeds 0-63, each run until its setup's note
+(run/logs/storms/setup-asks-main-422462e97-64.txt in the records, read from each seed's kept stderr): 63 seeds asked
+each request once, seed 9 among them (98 asked, 98 through); seed 33 asked 151 and 147 went through. At 693fb4f3f, the 1
+on that main with every read counted, seeds 0, 1, 2 and 9 set up as on main, and seed 33 failed its setup on its
+teller's adoption read (`Adopted(0, 5)`; run/logs/storms/setup-asks-once-693fb4f3f-c.log). Traced on a scratch print of
+every setup answer over 693fb4f3f's setup (abd8209f2, never to land; run/logs/storms/seed33-trace.log): seed 33's 18
+adoption reads were all plain reads answered 200, and four of them, the teller's of tenant 0 (transition 6392), tenant
+1's counter and waits, and tenant 2's relay, said `"state":"asleep","bundle":null,"adopted_through":null`, the other 14
+adopted through the deploy's position 3, asleep or ready. All 18 deploys were answered with `"nodes_confirmed":false`,
+and these four reads said no node had adopted the app yet. With the plain read counted as no failed ask (the fix, with
+the same print), each one's wait said adopted, and seed 33 set up with 151 requests asked and 147 through, as at main,
+and seeds 0, 1, 2 and 9 as before (run/logs/storms/seed33-green.log, scratch 8df89a407 over the fix); each of the four
+waits said `"adopted_through":3` and named its bundle, as every adopted app's status did, asleep or ready. So the read
+that came back asleep was the setup's first, plain one, which answers the status as it is, not a held read answering
+before its change; the 403 the failure named was the last refused key write the path heard, as it should be refused
+(`not_allowed`). No seed is red on this: with an adoption's plain read counted as no failed ask, seed 33 sets up as on
+main. DST-FINDINGS 230 keeps its one question for Sesh, whether an app no node has adopted yet should name no bundle.
 
 ## The storm committed nothing (B, the suite's base)
 
@@ -254,7 +335,7 @@ scenario=a_storm_holds_every_invariant seed=5 commit=4ac4a967eb0a4db7ed4d1d48bae
 
 At that commit the storm gave `Options::outside`, which turns the simulator's seam on; a later commit (ebb8a3cf6) gives
 the vault the store's world itself, so the seam stays off, as serve runs its node. Neither red's cause is the seam: no
-node kept a vault. Seed 3 passes at ebb8a3cf6 (trace 2dc25ce9a386ed2c), where each node's life keeps the real vault and
+node kept a vault. Seed 3 passes at ebb8a3cf6 (trace 2dc25ce9a386ed2c), where each node's life keeps the production vault and
 the shell carries out on it. On the base this branch had then (744ad35ca, before 198's fix 43ec1e0c7), seeds 0 and 1
 at eede64c9c and seeds 2 and 5 at ebb8a3cf6 ended on `POST /apps/<id>/bundles was refused: 403` (DST-FINDINGS 198, as B
 read it), and seed 4 installs nothing (the draw, above), so none of those counts here. After main 28ad08a22 was merged

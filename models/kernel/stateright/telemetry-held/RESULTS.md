@@ -52,7 +52,7 @@ Against `../telemetry`: `telemetry_never_delays_a_move` fails in 1 step, not 2, 
 | `restart-goes-on-from-the-collectors-count` | `two-restarts` | NOT CAUGHT, explained (864 states; `an_event_comes_twice_under_one_id` and `a_later_life_sends_again` not reached) | the same |
 | `two-records-ids-swapped` (new) | `default` | `each_copy_carries_its_own_records_id` (4), `at_rest_every_confirmed_commit_has_its_event` (6) | (not run there) |
 
-So every plant of the round that breaks a promise SPEC makes is caught by a property, with a run. The two that aren't are the round's own explained ones: `load-reads-the-stored-position` is a real unload's forgetting, which keeps every promise, and `restart-goes-on-from-the-collectors-count` is a stronger node, not a weaker one (before any copy comes, the collector's count is what was delivered); only its two re-send witnesses go unreached, which `checks/79-models-of-the-rest`'s pinned words would catch once this model's rows are in.
+So every plant of the round that breaks a promise SPEC makes is caught by a property, with a run. The two that aren't are the round's own explained ones: `load-reads-the-stored-position` is the forgetting a host's unload does, which keeps every promise, and `restart-goes-on-from-the-collectors-count` is a stronger node, not a weaker one (before any copy comes, the collector's count is what was delivered); only its two re-send witnesses go unreached, which `checks/79-models-of-the-rest`'s pinned words would catch once this model's rows are in.
 
 The shortest runs of the three the round found unguarded, in this model's steps:
 

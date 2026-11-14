@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Identifiers are typed values: kernel code builds and re-splits none with string operations, an action
 # has one identity, a kernel event and an app's action are different types, and a value has one type.
-# It reads every kernel crate's source, and compiles and runs small programs against the real temper-ir.
+# It reads every kernel crate's source, and compiles and runs small programs against temper-ir itself.
 # covers = ["S-IR-05"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
@@ -19,7 +19,7 @@ exit 0
 # ---- the program ----
 //! `checks/48-typed-ids` (S-IR-05).
 //!
-//! From the source of every kernel crate, as tokens so that a comment can't hide or fake a call:
+//! From the source of every kernel crate, as tokens so that a comment can't hide or imitate a call:
 //! - Nothing normalizes a name from its end, as v1 did with `rsplit('.')` before a lookup (L2-109), and
 //!   nothing splits text on `.` or `::`, the separators v1's identifiers were joined with.
 //! - No string operation reads into a value the code calls an identifier, or into `as_str()` of one.
@@ -29,13 +29,13 @@ exit 0
 //!   or an alias of text, and no crate above the IR hands out a value type of its own.
 //! - No kernel code spells a kernel event as text, so a name can't be read as one (L2-021).
 //!
-//! By compiling against the real crate: text can't become an action name but through `parse`, and a name
+//! By compiling against the crate itself: text can't become an action name but through `parse`, and a name
 //! gives out no text but its `Display`. A kernel event and an action can't stand in for each other, and
 //! no name or text becomes a kernel event.
 //!
-//! By running the real crate: `parse` refuses every byte a name can't hold, folds nothing, and `Display`
+//! By running the crate itself: `parse` refuses every byte a name can't hold, folds nothing, and `Display`
 //! writes back what it read. That holds of `ActionName` and of `Name`, which is what the IR's `Action` and a
-//! move's request hold. And on a real app, `App::action`, which the kernel, admission, policy and the API look a
+//! move's request hold. And on an IR app, `App::action`, which the kernel, admission, policy and the API look a
 //! move's action up by, finds each action under its own name and under no other spelling of it. And a record id
 //! has the one rule the entry's default line gives it wherever text becomes one: `OpaqueId::parse`, the IR's decoder
 //! and the JSON reader.
@@ -190,7 +190,7 @@ const SPELLED_AGAIN: [&str; 18] = [
 ];
 
 /// The IR names an action by a `Name`, and the kernel finds a move's action, and through it its input contract, by
-/// `App::action`, as do admission, policy and the API. So this runs that lookup on a real app: each declared action
+/// `App::action`, as do admission, policy and the API. So this runs that lookup on an IR app: each declared action
 /// is found under its own name and no other, and a second spelling is refused where text becomes a name or finds
 /// nothing (L2-109, L2-121).
 fn one_identity_where_a_move_looks(failed: &mut bool) {
@@ -786,7 +786,7 @@ fn events_as_text(source: &str, events: &[String]) -> Vec<String> {
         .collect()
 }
 
-// ---- against the real crate ----
+// ---- against the crate itself ----
 
 fn rustc(root: &Path, args: &[&str]) -> Result<std::process::Output> {
     Command::new("rustc")

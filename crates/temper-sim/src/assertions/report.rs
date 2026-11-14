@@ -1,13 +1,13 @@
-//! What each backend really heard, from real runs of the simulator with every fault on. This package's
+//! What each backend really heard, from actual runs of the simulator with every fault on. This package's
 //! binary prints this, and `checks/45-assertion-backends` reads it.
 //!
 //! Both backends hear one run through the library. Hyp's end of the socket is a buffer here, so what
 //! it heard can be read back and held against what the simulator evaluated.
 //!
 //! A run that keeps every property proves nothing of how a run becomes a sighting, so each property
-//! must also break on a real run. Where it can, a machine here does what breaks it, the kernel's own
+//! must also break on an actual run. Where it can, a machine here does what breaks it, the kernel's own
 //! `MoveMachine` among them. What no machine can do, since the pinned runtime keeps it, shows by the
-//! simulator's plant or by hyp's library hearing the real run's events with one changed or held back,
+//! simulator's plant or by hyp's library hearing the actual run's events with one changed or held back,
 //! so that everything else about the sighting is still what the run really showed.
 //!
 //! A property that broke on one seed may still see little of the rest, so the report also counts what it
@@ -107,7 +107,7 @@ impl ActorMachine for WritesInItsTimers {
     }
 }
 
-/// An actor whose every timer run fails, so each has a real rollback and a library run after it.
+/// An actor whose every timer run fails, so each has an actual rollback and a library run after it.
 #[derive(Debug, Default)]
 struct TimersFail;
 impl ActorMachine for TimersFail {
@@ -238,8 +238,8 @@ fn a_move(id: &str, number: u64) -> Vec<u8> {
     request.to_bytes().unwrap_or_default()
 }
 
-/// The actor a note of this id is in: what the door names for its type and id, the one name a real request reaches it
-/// by (decision 135), so the kernel's machine there holds it.
+/// The actor a note of this id is in: what the door names for its type and id, the one name an actual request reaches
+/// it by (decision 135), so the kernel's machine there holds it.
 fn the_notes_actor(id: &str) -> String {
     name_at_the_door(&name("Note"), id)
 }
@@ -291,7 +291,7 @@ impl ActorMachine for ForgetsWrites {
     }
 }
 
-/// The real machine, for a machine here to go wrong after.
+/// The production machine, for a machine here to go wrong after.
 fn kernel_machine() -> MoveMachine {
     MoveMachine::new(NoteApp::table(), NoteApp::serving())
 }
@@ -345,7 +345,7 @@ impl ActorMachine for ForgetsItsLog {
     }
 }
 
-/// How an event of a real run reaches hyp's library.
+/// How an event of an actual run reaches hyp's library.
 type Doctor = fn(&Event) -> Vec<Event>;
 
 fn as_it_was(event: &Event) -> Vec<Event> {
@@ -385,7 +385,7 @@ fn on_a_second_node(node: &mut u64, _: &mut u64) {
     *node += 1;
 }
 
-/// The next epoch, which the real owner record has not named.
+/// The next epoch, which the actual owner record has not named.
 fn under_the_next_epoch(_: &mut u64, epoch: &mut u64) {
     *epoch += 1;
 }
@@ -432,7 +432,7 @@ fn answered_though_replaced(event: &Event) -> Vec<Event> {
     shown
 }
 
-/// No commit is heard, so what a real restore holds reads as what none made.
+/// No commit is heard, so what an actual restore holds reads as what none made.
 fn no_commit_heard(event: &Event) -> Vec<Event> {
     if matches!(event, Event::Committing { .. }) {
         Vec::new()
@@ -462,7 +462,7 @@ fn timer_runs_replaced(event: &Event) -> Vec<Event> {
     vec![shown]
 }
 
-/// Every real check's read found another owner, which the fence would have stopped there.
+/// Every actual check's read found another owner, which the fence would have stopped there.
 fn checks_found_another_owner(event: &Event) -> Vec<Event> {
     let mut shown = event.clone();
     if let Event::Released { found_own, .. } = &mut shown {
@@ -555,7 +555,7 @@ impl GuestListening {
     fn hearing(doctor: Doctor) -> Self {
         Self { doctor, ..Self::new() }
     }
-    /// Told of an owner record no run can reach, so the real records go back from it.
+    /// Told of an owner record no run can reach, so the actual records go back from it.
     fn told_of_the_records_ahead() -> Self {
         let mut guest = Self::new();
         for sighting in &records_ahead() {
@@ -794,7 +794,7 @@ fn every_property_can_say_broken(report: &mut Report) {
 }
 
 /// Clean runs never reach a broken property, so each backend is told of an owner record no run can
-/// reach, and the real records then go back from it. With hyp listening alone, it must hear what is
+/// reach, and the actual records then go back from it. With hyp listening alone, it must hear what is
 /// broken and the run must go on to its end. A backend returns nothing, so a panic is the one way it
 /// could end a run, and that counts as ending it. With the simulator told too, the run must end on
 /// what is broken.
@@ -900,7 +900,7 @@ fn the_kernels_machine_keeps_and_shows_every_write(report: &mut Report) {
     every_answer_is_owed("the kernel's machine", &seen, report);
 }
 
-/// Real runs that send and then fail, by a request and by a timer. What they sent must stay with them. If it
+/// Actual runs that send and then fail, by a request and by a timer. What they sent must stay with them. If it
 /// left, the message would reach a handler with no commit behind it, and the library says so. A clean run
 /// shows this much only if such runs happened.
 fn what_a_failed_run_sends_reaches_nobody(report: &mut Report) {
@@ -922,7 +922,7 @@ fn what_a_failed_run_sends_reaches_nobody(report: &mut Report) {
     }
 }
 
-/// Whether hyp's library heard this property broken on some seed's real run.
+/// Whether hyp's library heard this property broken on some seed's actual run.
 fn breaks<M: MakesMachine>(property: &str, options: &Options, guest: impl Fn() -> GuestListening) -> bool {
     (0..SEEDS).any(|seed| {
         let mut guest = guest();
@@ -934,7 +934,7 @@ fn breaks<M: MakesMachine>(property: &str, options: &Options, guest: impl Fn() -
     })
 }
 
-/// Every property on the list breaks on a real run, by each route a run takes from the runtime to its
+/// Every property on the list breaks on an actual run, by each route a run takes from the runtime to its
 /// sighting. A judge that only ever saw hand-written sightings says nothing of a route, and a case that
 /// breaks it by one route says nothing of the others.
 fn every_property_breaks_on_a_real_run(report: &mut Report) {
@@ -1046,9 +1046,9 @@ fn every_property_breaks_on_a_real_run(report: &mut Report) {
     }
 }
 
-/// A real rollback undoes what its run wrote, and a library run has no author code, so no machine can make
+/// An actual rollback undoes what its run wrote, and a library run has no author code, so no machine can make
 /// either leave anything for a property to call broken. That each is read at all shows in how often the
-/// property that judges a rollback speaks: a run has real rollbacks, and the same seed with library runs
+/// property that judges a rollback speaks: a run has actual rollbacks, and the same seed with library runs
 /// read as rollbacks too, which changes nothing of what it does, has more.
 fn a_rollback_and_a_library_run_are_judged(report: &mut Report) {
     let judged = |seed: u64, plant: Option<Plant>| {
@@ -1104,7 +1104,7 @@ fn the_library_decides_before_a_scenario(report: &mut Report) {
             .broken
             .push("a run of commits read as rollbacks went to its end".to_owned()),
     }
-    // Told of owner records no run can reach, the library calls the first real one it reads broken, and a
+    // Told of owner records no run can reach, the library calls the first actual one it reads broken, and a
     // claim's record shows in a world before any holder's event shows it. The scenario speaks there too.
     let mut guest = GuestListening {
         says_of_a_world: true,

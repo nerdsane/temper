@@ -43,7 +43,7 @@ def BudgetKind.IsOver (kind : BudgetKind) (sys : System State Move) (store : Sto
 /-- What a report claims. The first four lines hold however the search ended.
 
 The coverage claim is exact: what it stored is everything within `depthReached` moves and nothing
-else, each with a real run to it. An ending can't overstate how far the search got: only
+else, each with an actual run to it. An ending can't overstate how far the search got: only
 `hitDepthBound` claims the bound, and `ranOutOfBudget` must both say it stopped short and be right
 that the next level goes over the budget it names. This search replays nothing, so it never ends in a
 defect: `explore` in `Explorer/RealRun.lean` is what can. -/

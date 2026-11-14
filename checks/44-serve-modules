@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# A real node runs a module, as a real process on a real bucket, by tools/first-run/modules.sh, under a STAND-IN verdict the
-# check writes, labelled so in its basis, so this holds what the node does and nothing of admission. A committed move's
-# module runs off any handler through the real host on what the real program compiled, its answer is the record's next
-# move, one that traps and one only its instruction limit stops take the failed path, a call asked before a kill -9 is run
-# when the node comes back, and an artefact with a changed byte stops its own app alone.
+# A temper-serve node runs a module, as an OS process on a SeaweedFS bucket, by tools/first-run/modules.sh, under a
+# STAND-IN verdict the check writes, labelled so in its basis, so this holds what the node does and nothing of
+# admission. A committed move's module runs off any handler through the production host on what the production program
+# compiled, its answer is the record's next move, one that traps and one only its instruction limit stops take the
+# failed path, a call asked before a kill -9 is run when the node comes back, and an artefact with a changed byte stops
+# its own app alone.
 # The bucket is docker's SeaweedFS, pinned by its digest, so a machine this runs on needs docker and that image or a way
 # to pull it. Exit 1 means a promise is broken, and exit 2 means this could not run.
 # covers = ["S-MODULE-09"]

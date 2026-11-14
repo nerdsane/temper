@@ -284,7 +284,7 @@ def livenessQuestionsOf (everyPath : Bool) (whenever eventually : Expr OneRecord
     else []) ++
   (if action.arms everyPath outline then [] else [cannotStartWaiting whenever eventually action])
 
-/-- The questions about one record: the outline's arrivals must be real actions on the type that move
+/-- The questions about one record: the outline's arrivals must be declared actions on the type that move
 existing records, or nothing can be asked. -/
 def livenessQuestions (everyPath : Bool) (app : App) (recordType : String)
     (whenever eventually : Expr OneRecord .bool) (outline : LeadsToOutline) : Option (List Question) :=

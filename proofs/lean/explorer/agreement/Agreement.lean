@@ -4,7 +4,7 @@ import Explorer
 # What Lean's `explore` says of random systems
 
 `check.sh` runs this over each `agreement/*.systems` file and holds what it prints to `agreement/*.endings`.
-`checks/explorer/src/lean_agreement.rs` runs the real explorer over the same systems and holds that to the
+`checks/explorer/src/lean_agreement.rs` runs the Rust explorer over the same systems and holds that to the
 same file. So this is what ties the model to the Rust, on these systems and nothing more: it's a comparison,
 and the proof that the Rust does this search is still Verus's (C-12).
 

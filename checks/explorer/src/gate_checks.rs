@@ -1,4 +1,4 @@
-//! The install gate's second step on apps the real loader takes, through the real explorer, solvers and small
+//! The install checks' second step on apps the one loader takes, through the production explorer, solvers and small
 //! checker (S-VERIFY-01, S-VERIFY-03, S-VERIFY-04, B-04). The fixtures under `gate_apps/` hold a rule of each ending,
 //! by name, and `checks/admission-binary/app.qnt` holds a state space no budget can hold.
 
@@ -150,7 +150,7 @@ fn each_rule_ends_as_written(tools: &Tools, log: &mut Log) -> Result<(), String>
     );
     log.check(
         judged.rules.iter().any(|one| one.refused.is_some()),
-        "a real proof the checker refuses shows as a refusal, with the rule it refused",
+        "a solver's proof the checker refuses shows as a refusal, with the rule it refused",
     );
     Ok(())
 }
@@ -353,7 +353,7 @@ fn a_stored_proof_goes_with_its_obligation(tools: &Tools, log: &mut Log) -> Resu
     Ok(())
 }
 
-/// What the gate writes: every rule's verdict, the steps not run, and the same bytes each time.
+/// What the install checks write: every rule's verdict, the steps not run, and the same bytes each time.
 fn the_gate_writes_each_verdict(tools: &Tools, log: &mut Log) -> Result<(), String> {
     let spec = spec_of(ALL_PROVEN)?;
     let first = verdict_with(spec.as_bytes(), Vec::new(), tools);
@@ -626,7 +626,7 @@ pub fn a_message_if_any_is_seen(tools: &Tools, log: &mut Log) -> Result<(), Stri
     Ok(())
 }
 
-/// A rule a real run shows false can't also have a proof the checker takes: that would be the two sides of the one
+/// A rule a concrete run shows false can't also have a proof the checker takes: that would be the two sides of the one
 /// step reading an app two ways. And every app a person wrote reads through the step over solver terms.
 fn the_sides_of_the_step_agree(tools: &Tools, log: &mut Log) -> Result<(), String> {
     let open = open_budget();
@@ -637,7 +637,7 @@ fn the_sides_of_the_step_agree(tools: &Tools, log: &mut Log) -> Result<(), Strin
         let same_report = explore_rules(&app, &Budget::CALIBRATED);
         log.check(
             report == same_report,
-            format!("{path}: the gate's search is the explorer's, the same each time"),
+            format!("{path}: the install checks' search is the explorer's, the same each time"),
         );
         let proofs: Vec<RuleQuestions> = questions_of(&app, Asking::OnePerRule)
             .into_iter()

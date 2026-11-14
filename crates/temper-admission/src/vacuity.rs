@@ -1,4 +1,4 @@
-//! The install gate's last step as admission runs it: the vacuity and seed checks (S-VERIFY-10).
+//! The install checks' last step as admission runs it: the vacuity and seed checks (S-VERIFY-10).
 //!
 //! A rule no action can affect and an action no state within the explorer's bounds enables refuse a bundle, the
 //! refusal printing that search's bounds; both read only the app and the explorer over the one step, as the rules'
@@ -131,7 +131,7 @@ pub fn seeds_of(
         input.push_str(&SeedInput::module(&held(line, bytes)?));
     }
     let has_modules = !app.module_contracts.is_empty();
-    let (mut answer, mut passed) = answer_of(&tools.seeds, &[], &input)?;
+    let (mut answer, mut passed) = answer_of(tools, &[], &input)?;
     // A set that passed but did not reach a kind of fault it must runs seeds past it, one at a time, until its runs
     // reach every kind, each of which must pass too (Sesh, decision 202).
     let (set, most) = (SEEDS_AT_ADMISSION.value().0, SEEDS_PAST_THE_SET.value().0);
@@ -145,7 +145,7 @@ pub fn seeds_of(
         && let Some(SeedStepError::FaultNotReached { .. }) = answer.refusal(&hash, ran, any_call, has_modules)
     {
         ran = ran.saturating_add(1);
-        let (more, its) = answer_of(&tools.seeds, &["--seed".to_string(), ran.to_string()], &input)?;
+        let (more, its) = answer_of(tools, &["--seed".to_string(), ran.to_string()], &input)?;
         if more.bundle != hash {
             return Err(SeedStepError::OtherBundle { answered: more.bundle });
         }
@@ -196,9 +196,9 @@ fn held(line: &str, bytes: &[u8]) -> Result<SeedModule, SeedStepError> {
 }
 
 /// What one run of the seed program said, with these arguments, and whether every seed it ran passed. A run that ends
-/// any way but passing or failing a seed is one that could not run.
-fn answer_of(seeds: &str, args: &[String], input: &str) -> Result<(SeedAnswer, bool), SeedStepError> {
-    let finished = run_with_input(seeds, args, input).map_err(|failure| SeedStepError::CouldNotStart {
+/// any way but passing or failing a seed is one that could not run. It runs the program at the path the lock compared.
+fn answer_of(tools: &SeedTools, args: &[String], input: &str) -> Result<(SeedAnswer, bool), SeedStepError> {
+    let finished = run_with_input(&tools.seeds, args, input).map_err(|failure| SeedStepError::CouldNotStart {
         doing: failure.doing,
         kind: failure.kind.to_string(),
     })?;

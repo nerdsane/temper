@@ -1,6 +1,6 @@
-//! `board-tie walk`: seeded walks of the board model's control steps, each asked of the real control actor too, on the one machine a host
-//! makes (`ServedMachine`), over rows in memory. The model and the machine must agree at each step on whether it wrote a row, what the pointer
-//! names and how each admission stands. `README.md` says what this reaches and what it doesn't.
+//! `board-tie walk`: seeded walks of the board model's control steps, each asked of the production control actor too, on the one machine
+//! a host makes (`ServedMachine`), over rows in memory. The model and the machine must agree at each step on whether it wrote a row, what
+//! the pointer names and how each admission stands. `README.md` says what this reaches and what it doesn't.
 #[path = "../../kernel/stateright/board-held/src/model.rs"]
 mod model;
 #[path = "../../kernel/stateright/board-held/src/props.rs"]
@@ -136,7 +136,7 @@ fn verdict(of: &str, admits: bool) -> String {
     )
 }
 
-/// The real control actor on one holder, and what the model's commit steps have done with its rows.
+/// The production control actor on one holder, and what the model's commit steps have done with its rows.
 struct Real {
     machine: ServedMachine,
     /// What the node holds, which a control request reads through.

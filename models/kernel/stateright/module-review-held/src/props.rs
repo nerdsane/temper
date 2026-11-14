@@ -1,4 +1,4 @@
-//! What S-VERIFY-08 promises of the install gate's review step, with S-VERIFY-01's start and end, read off each proposal's
+//! What S-VERIFY-08 promises of the install checks' review step, with S-VERIFY-01's start and end, read off each proposal's
 //! verdict record and what replays and re-admissions came to.
 
 use crate::model::*;
@@ -106,7 +106,7 @@ fn a_fully_heard_admission_can_end(m: &ModuleReview, s: &State) -> bool {
 }
 
 /// MR-R3-2, S-VERIFY-01: only a start with no end is journaled unknown. A proposal whose admission never began has had no
-/// admission run, and a bundle is refused only for a false or unproven claim or a failed gate step.
+/// admission run, and a bundle is refused only for a false or unproven claim or a failed step of the install checks.
 fn a_proposal_ends_unknown_only_from_a_start(_: &ModuleReview, s: &State) -> bool {
     !s.unknown_with_no_start
 }

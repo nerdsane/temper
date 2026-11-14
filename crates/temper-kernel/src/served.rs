@@ -236,36 +236,6 @@ impl NodeBundles {
     }
 }
 
-struct WithItsOwn<'a> {
-    given: &'a dyn FindsTables,
-    own: Option<&'a MoveMachine>,
-}
-
-impl FindsTables for WithItsOwn<'_> {
-    fn held(&self, app: &ScopeHandle<AppScope>) -> Option<&HeldBundle> {
-        self.given.held(app)
-    }
-
-    fn follows(&self, app: &ScopeHandle<AppScope>) -> bool {
-        self.given.follows(app)
-    }
-
-    fn table_of(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Result<TransitionTable, BundleUnreadable>> {
-        match self.own {
-            Some(own) if own.serving().bundle == bundle => Some(Ok(own.table().clone())),
-            Some(_) | None => self.given.table_of(app, bundle),
-        }
-    }
-
-    fn grants_of(&self, app: &ScopeHandle<AppScope>, wants: bool) -> Option<Option<AdoptedGrants>> {
-        self.given.grants_of(app, wants)
-    }
-
-    fn grants_in_their_window(&self, app: &ScopeHandle<AppScope>) -> bool {
-        self.given.grants_in_their_window(app)
-    }
-}
-
 impl FindsTables for NodeBundles {
     fn held(&self, app: &ScopeHandle<AppScope>) -> Option<&HeldBundle> {
         self.of_app(app)
@@ -283,9 +253,9 @@ impl FindsTables for NodeBundles {
 /// What a caller's request its node may no longer decide under the grants it holds is told (DST-FINDINGS 209).
 const PAST_ITS_WINDOW: &str = "this node last asked for its app's grants more than their window ago";
 
-/// The one real machine for an actor of whichever app its name is in, serving what its node was started with for that
-/// app. It decides nothing itself: a request of its app's control actor goes to [`control`](crate::control), and every
-/// other request to a [`MoveMachine`].
+/// The one production machine for an actor of whichever app its name is in, serving what its node was started with for
+/// that app. It decides nothing itself: a request of its app's control actor goes to [`control`](crate::control), and
+/// every other request to a [`MoveMachine`].
 #[derive(Debug, Default)]
 pub struct ServedMachine {
     moves: Option<MoveMachine>,
@@ -523,12 +493,9 @@ impl ActorMachine for ServedMachine {
         let nothing = NodeHolds::nothing();
         let holds = self.holds.as_ref().unwrap_or(&nothing);
         let follows = self.follows;
-        let finds = WithItsOwn {
-            given,
-            own: self.moves.as_ref(),
-        };
+        let own = self.moves.as_ref();
         self.control_read
-            .map(|_| run_control(holds, (&finds, follows), &ByDoors(doors), request, txn))
+            .map(|_| run_control(holds, (given, own, follows), &ByDoors(doors), request, txn))
     }
 
     fn keeps_overdue_to(&mut self, pace: OverduePace) {
@@ -604,7 +571,8 @@ impl ActorMachine for ServedMachine {
             let nothing = NodeHolds::nothing();
             let mut stored = NothingStored { now_ms, wrote: false };
             let holds = self.holds.as_ref().unwrap_or(&nothing);
-            let reply = run_control(holds, (&NodeBundles::default(), false), &NoDoor, request, &mut stored)?;
+            let none = NodeBundles::default();
+            let reply = run_control(holds, (&none, None, false), &NoDoor, request, &mut stored)?;
             return Ok((!stored.wrote).then_some(reply));
         }
         if matches!(self.grants, Some(None)) || self.past_its_window(request).is_some() {
