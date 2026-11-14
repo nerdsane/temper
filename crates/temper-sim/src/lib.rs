@@ -1,4 +1,4 @@
-//! One seeded scheduler over the pinned runtime's real engine and its simulated bucket, disk and
+//! One seeded scheduler over the pinned runtime's production engine and its simulated bucket, disk and
 //! network. Several whole nodes run in one thread, each with its own skewable clock, and each step
 //! is one transition: a handler polled, a file uploaded, a frame carried, a fault.
 //!
@@ -189,7 +189,7 @@ pub enum FaultKind {
     /// An ask a node makes through `Node::ask`, its own or a request's at its door, loses its answer at the I/O boundary:
     /// either the connection its answer waits on breaks (`Step::NetBreak`), so the answer goes with it and the sender's
     /// messaging core hears the break, or the handler it waits on holds its thread (`Step::Block`) past its asker's limit
-    /// (`ASK_HEARD_WITHIN_MS`), so the asker hears a handler may have run, as a real node's `Node::ask` says once its time
+    /// (`ASK_HEARD_WITHIN_MS`), so the asker hears a handler may have run, as `Node::ask` in production says once its time
     /// is up, and the answer that comes after reaches no one. Either way it lands only on an ask that was out then and
     /// heard nothing by its limit, as the simulator's own lost answer did before it moved to the boundary.
     AskAnswerLost,
@@ -197,7 +197,7 @@ pub enum FaultKind {
     /// it comes from the seed as they do, a run can leave it out, and a seed set must reach it.
     RollingUpgrade,
     /// A request to the bucket outlives its sender's patience: the sender hears it timed out, and the request stays on
-    /// its way and may still land (`Step::Timeout`), as a real store's request can land after its client gave up.
+    /// its way and may still land (`Step::Timeout`), as a production store's request can land after its client gave up.
     StoreRequestTimedOut,
     /// A node's disk fails its reads for one poll of a handler at work there (`Step::FailReads`), then reads again.
     DiskReadsFail,
@@ -463,7 +463,7 @@ pub struct Options {
     /// One ordinary move in this many is the elected scanner's next scan, as if its time had come, so a
     /// run of a few simulated minutes sees wakes. None by default.
     pub scan_every: usize,
-    /// A planted defect: the first real step of a run this answers for is followed in the run's
+    /// A planted defect: the first actual step of a run this answers for is followed in the run's
     /// recording by the steps it answers with, as if the program had taken them.
     pub plant_illegal_steps: Option<PlantedSteps>,
     /// Keep the run's steps as the lines a log would hold.
@@ -507,7 +507,7 @@ pub struct Options {
     pub count_bucket: bool,
     /// How many times its usual ceiling the bucket serves at. Time moves per transition and the bucket serves one
     /// request a pick, so by default it serves about 30 a simulated second however many wait, and a request's wait grows
-    /// with the queue, which a real bucket's doesn't (DST findings 50). Each ordinary move of time is divided by this,
+    /// with the queue, which an S3 bucket's doesn't (DST findings 50). Each ordinary move of time is divided by this,
     /// but for one that waits out a stalled holder's lease. 1 by default, which is the schedule every other scenario runs.
     pub bucket_ceiling: u64,
     /// How many ordinary moves come between two draws for a fault, in or out of a recovery, for a workload
@@ -526,8 +526,8 @@ pub struct Options {
     /// default.
     pub root_key: Option<temper_kernel::seal::KeyBytes>,
     /// Where each node keeps the key table and the vault, as a node's program is told (`--vault-store`). With it, each
-    /// life of each node keeps the real vault over the world `VaultAt` names under `root_key` ([`Sim::vault`]), so a run
-    /// with it has a root key too. It turns no seam on. None by default.
+    /// life of each node keeps the production vault over the world `VaultAt` names under `root_key` ([`Sim::vault`]), so
+    /// a run with it has a root key too. It turns no seam on. None by default.
     pub vault: Option<VaultAt>,
 }
 
@@ -714,7 +714,7 @@ impl Debug for Options {
     }
 }
 
-/// What a plant adds to a run's recording after a real step. Nothing, until the step it waits for.
+/// What a plant adds to a run's recording after an actual step. Nothing, until the step it waits for.
 pub type PlantedSteps = fn(&ProtocolStep) -> Vec<ProtocolStep>;
 /// How a run says a plant's last step, and no other, was what the trace check refused.
 pub const LAST_PLANTED_STEP: &str = "the last planted step";
@@ -766,7 +766,7 @@ pub struct Request {
     pub body: Vec<u8>,
 }
 
-/// Does this request's actor come with it? A takeover's fault can't aim it at another actor, as a real caller's
+/// Does this request's actor come with it? A takeover's fault can't aim it at another actor, as a production caller's
 /// routing never would: any move, which its caller sent to the actor of the record it names by whatever name the door
 /// gives it, or an ask of the one platform log it means.
 fn keeps_its_actor(request: &Request) -> bool {
@@ -921,9 +921,9 @@ pub enum Event {
     Unloaded { node: u64, actor: String },
     /// This actor's start ended on this node, as the release runtime tells whoever runs a node.
     StartEnded { node: u64, actor: String },
-    /// This node's program heard a commit of this actor confirmed, as a real node's program hears each commit its node
-    /// confirms once it runs off its handlers (serve's program: `outside::start`'s `hear_commit`), which a status's hold
-    /// wakes on.
+    /// This node's program heard a commit of this actor confirmed, as a production node's program hears each commit its
+    /// node confirms once it runs off its handlers (serve's program: `outside::start`'s `hear_commit`), which a status's
+    /// hold wakes on.
     CommitConfirmed { node: u64, actor: String },
     /// Storage gave up on this actor on this node, as the release runtime tells whoever runs a node.
     StoreFailed { node: u64, actor: String },
@@ -1130,9 +1130,9 @@ pub struct NodeView<'a> {
     boot_ms: Option<u64>,
 }
 impl NodeView<'_> {
-    /// The kernel commit this node says it runs, as a real node's status says it (S-CLUSTER-07): what a release stamped
-    /// into it, or else what its operator names (`Options::kernel_commit`). `None` when neither names one, and then a
-    /// real node gives no status.
+    /// The kernel commit this node says it runs, as a production node's status says it (S-CLUSTER-07): what a release
+    /// stamped into it, or else what its operator names (`Options::kernel_commit`). `None` when neither names one, and
+    /// then a production node gives no status.
     #[must_use]
     pub const fn kernel_commit(&self) -> Option<&KernelCommit> {
         self.kernel_commit
@@ -1295,10 +1295,10 @@ impl NodeView<'_> {
         self.starts
             .map_or_else(Vec::new, |starts| starts.actor_reports(placed.collect()))
     }
-    /// What this node says of each actor it has a place for, as a real node's status says it: how its runtime holds each
-    /// one, by production's rule (`temper_host::status::placed`), read against how its latest start here ended
-    /// (`temper_kernel::start::actor_report`). Like a real node's runtime, it names no earliest timer, and no actor it
-    /// has no place for (docs/NOT-WIRED.md).
+    /// What this node says of each actor it has a place for, as a production node's status says it: how its runtime
+    /// holds each one, by production's rule (`temper_host::status::placed`), read against how its latest start here
+    /// ended (`temper_kernel::start::actor_report`). Like a production node's runtime, it names no earliest timer, and
+    /// no actor it has no place for (docs/NOT-WIRED.md).
     #[must_use]
     pub fn held_reports(&self) -> Vec<ActorReport> {
         self.actors()
@@ -1315,8 +1315,8 @@ impl NodeView<'_> {
     pub fn start_reports(&self) -> Vec<StartReport> {
         self.reports.to_vec()
     }
-    /// This life's program runs off its handlers and hears each commit this node confirms from now on, as a real node's
-    /// program does once its start has ended (`temperd_runtime::node::Node::run_off_handlers`).
+    /// This life's program runs off its handlers and hears each commit this node confirms from now on, as a production
+    /// node's program does once its start has ended (`temperd_runtime::node::Node::run_off_handlers`).
     #[must_use]
     pub const fn hears_its_commits(&self) -> bool {
         self.hears_its_commits
@@ -1434,8 +1434,8 @@ impl World<'_> {
         self.reads_failing.contains(&node)
     }
     /// Each panic of a production handler or start hook so far, in order: the runtime catches it at its poll and fails
-    /// that run alone (`temperd_execution::run::CatchPanic`), and the node goes on, as a real node's operator sees in its
-    /// log.
+    /// that run alone (`temperd_execution::run::CatchPanic`), and the node goes on, as a production node's operator sees
+    /// in its log.
     #[must_use]
     pub fn handler_panics(&self) -> &[HandlerPanic] {
         self.panics
@@ -1687,8 +1687,8 @@ impl PointersOfALife {
 
 /// What a node's turn at its apps' pointers reads of the simulated node and its bucket, its only part of the facts: the
 /// node's clock, what its execution holds, and the bucket's answer to a read (`temperd_execution::facts::NodeReads`). The
-/// rules over those are temperd's own, through `temper_host::pointers::FactsOf`, as a real node's are. A read here takes
-/// no step and can't fail (E-L22 is that step).
+/// rules over those are temperd's own, through `temper_host::pointers::FactsOf`, as a production node's are. A read here
+/// takes no step and can't fail (E-L22 is that step).
 struct OnThisNode<'a, A: SimActor> {
     cluster: &'a Cluster<A>,
     node: u64,
@@ -1721,7 +1721,7 @@ impl<A: SimActor> NodeReads for OnThisNode<'_, A> {
     }
 }
 
-/// How long a real node's `Node::ask` has the core go on with an ask, its goes again included: the budget it sends with,
+/// How long `Node::ask` in production has the core go on with an ask, its goes again included: the budget it sends with,
 /// `temperd_messaging::retry::ASK_WITHIN_MS`, public by v2's patch (decision 188), so a run holds its nodes' asks to the
 /// node's number and keeps no copy of it (DST-FINDINGS 151). A constant of temper-sim's that is that one, not a
 /// re-export, so what a scenario names is temper-sim's, as the determinism linter lets a scenario reach.
@@ -1729,7 +1729,7 @@ pub const ASK_WITHIN_MS: u64 = temperd_messaging::retry::ASK_WITHIN_MS;
 /// How long past that an ask's caller waits to hear so: `temperd_messaging::retry::HEAR_ITS_END_MS`, as above.
 pub const ASK_HEAR_ITS_END_MS: u64 = temperd_messaging::retry::HEAR_ITS_END_MS;
 /// How long an ask a node makes, its own or a request's at its door, waits for its end before its asker hears that a
-/// handler may have run, as a real node's `Node::ask` waits on its channel, and every node of a run (S-WORK-07).
+/// handler may have run, as `Node::ask` in production waits on its channel, and every node of a run (S-WORK-07).
 pub const ASK_HEARD_WITHIN_MS: u64 = ASK_WITHIN_MS.saturating_add(ASK_HEAR_ITS_END_MS);
 
 /// Whether an asker that asked at `asked_at_ms` has waited out its time by `now_ms`, both on its own monotonic clock, as
@@ -1825,7 +1825,7 @@ pub struct Sim<M: MakesMachine> {
     later: Vec<(u64, Step)>,
     /// The fault drew this node's clock to creep past this holder's lease, which takes several steps.
     creep_wanted: Option<(u64, u64)>,
-    /// The nodes whose runtime has just stopped, each with the life that stopped, and which exit as a real node's
+    /// The nodes whose runtime has just stopped, each with the life that stopped, and which exit as a production node's
     /// process does on that (`temperd_runtime::node`: `Event::Stopped` ends in `std::process::exit(1)`).
     exiting: BTreeSet<(u64, u64)>,
     /// The node whose exit is being taken now, so that its crash is no fault's harm.
@@ -1944,7 +1944,7 @@ pub struct Sim<M: MakesMachine> {
     /// What every node serves, each by the name of an actor of its app, for each life that follows some of their grants.
     /// The one app a run may host has no tenant's log to have made it and so no owner, and nothing to follow.
     served: Vec<(String, HeldBundle)>,
-    /// What each life of each node follows of its apps' grants, the following a real node's program runs
+    /// What each life of each node follows of its apps' grants, the following a production node's program runs
     /// (`temper_host::grants::NodeGrants`). A boot starts its node's over.
     grants: BTreeMap<u64, NodeGrants>,
     /// The asks of a control actor out now, by call: the node, its life, the ask, and when on the node's monotonic clock
@@ -2398,7 +2398,7 @@ impl<M: MakesMachine> Sim<M> {
             scanner: true,
             scan_ms: Some(WAKE_SCAN_EVERY.value().0),
             seam: sim.options.seam,
-            // A real node's machine starts on its first snapshot. S-LOG-06's kit holds the host with a sample machine
+            // A production node's machine starts on its first snapshot. S-LOG-06's kit holds the host with a sample one
             // that doesn't, and stages a holder with its first snapshot on its way and a handler's file behind it.
             start_after_snapshot: !sim.options.seam || <M::Machine as ActorMachine>::STARTS_ON_ITS_FIRST_SNAPSHOT,
             waits_for_its_lease: sim.options.waits_for_its_lease,
@@ -2539,7 +2539,7 @@ impl<M: MakesMachine> Sim<M> {
     /// passes, a tick at a time with every node's timers running, its work done and a supervisor bringing back what is
     /// down, and the seed's faults drawn on each transition of it as the schedule draws them, until the ask ends: the
     /// asker has waited as long as `ASK_HEARD_WITHIN_MS` says on its own node's clock and hears that a handler may have
-    /// run, as a real node's `Node::ask` does, or its answer came after all. A node that stalls or goes down meanwhile
+    /// run, as `Node::ask` in production does, or its answer came after all. A node that stalls or goes down meanwhile
     /// takes its asker's wait with it. Another ask held meanwhile ends when its own time comes.
     fn wait_out_an_ask(&mut self, call: u64, scenario: &mut impl Scenario) -> Result<(), Failure> {
         let Some(out) = self.asks_out.get(&call).copied() else {
@@ -2823,7 +2823,7 @@ impl<M: MakesMachine> Sim<M> {
         )))
     }
     /// What a caller whose request its node's listener held, and did not hand on, hears: what a caller of a node that
-    /// died hears, if its node's life ended (`None`), or that it never ran, as a real listener's caller hears
+    /// died hears, if its node's life ended (`None`), or that it never ran, as a production listener's caller hears
     /// `temper_api::http::not_ready` at its deadline, and may ask again. Says the call's id.
     fn told_while_held(
         &mut self,
@@ -2883,11 +2883,11 @@ impl<M: MakesMachine> Sim<M> {
         said.map_err(|message| self.failure(message)).map(|()| call)
     }
 
-    /// A caller's request as a node's door takes it, through what a real node's door runs: `temperd_storage::names::Listing`
-    /// asks the bucket and [`at_the_door`] says what comes of that (S-CLUSTER-02). Only the bucket is the simulator's, so
-    /// whatever the seed does to a request it does to a listing. As production's `Node::has_files`, it lists no actor
-    /// this life of the node has seen a file of (`door_has_files`). A caller of a node that is down hears what a
-    /// connection refused says, and so does one whose node died with its listing out.
+    /// A caller's request as a node's door takes it, through what a production node's door runs:
+    /// `temperd_storage::names::Listing` asks the bucket and [`at_the_door`] says what comes of that (S-CLUSTER-02). Only
+    /// the bucket is the simulator's, so whatever the seed does to a request it does to a listing. As production's
+    /// `Node::has_files`, it lists no actor this life of the node has seen a file of (`door_has_files`). A caller of a
+    /// node that is down hears what a connection refused says, and so does one whose node died with its listing out.
     ///
     /// The node asked takes the call, unless it is lost for good and a node is up: then the first node up takes it, as
     /// a caller whose node's machine is gone asks another, and what the caller hears is that node's door's. Says the
@@ -2919,9 +2919,9 @@ impl<M: MakesMachine> Sim<M> {
         }
         let name = runtime_name(actor);
         let has_files = self.door_has_files(from, &name, scenario)?;
-        // The door reads its node's own clock, as a real node's reads `Node::now_ms` and a handler here reads its node's. A
-        // node whose process is gone by now decides nothing: its caller hears the connection go, as one whose node died
-        // with its listing out does.
+        // The door reads its node's own clock, as a production node's reads `Node::now_ms` and a handler here reads its
+        // node's. A node whose process is gone by now decides nothing: its caller hears the connection go, as one whose
+        // node died with its listing out does.
         let told = match self.wall_on(from) {
             None => Err(SendError::NeverRan(NeverRan::NoConnection)),
             Some(now_ms) => {
@@ -3074,7 +3074,7 @@ impl<M: MakesMachine> Sim<M> {
 
     /// The bucket's copy of this actor's files rots where it lies, so no restore of it can read them, and its owner
     /// record stays. Says how many files did.
-    /// This request reaches this node at the moment a turn of it has decided to move a row and has not, as a real node's can.
+    /// This request reaches this node when a turn of it has decided to move a row and has not, as a production node's can.
     pub fn when_a_row_moves(&mut self, node: u64, actor: &str, body: &[u8]) {
         self.when_a_row_moves.push((node, actor.to_owned(), body.to_vec()));
     }
@@ -3566,8 +3566,8 @@ impl<M: MakesMachine> Sim<M> {
     }
     /// What this run's faults did, as one line: each kind that did harm, how often and how often to a node in its own
     /// recovery; each kind the run had on that did none; how many landed during each window; the outside world's failed
-    /// steps; and every path the real code and the harness recorded taking (the cores' probes, among them their recovery
-    /// paths, and the harness's own coverage names). A
+    /// steps; and every path the production code and the harness recorded taking (the cores' probes, among them their
+    /// recovery paths, and the harness's own coverage names). A
     /// scenario's coverage is the lines of every run it made (C-09: a seed set reports the fault kinds it reached).
     #[must_use]
     pub fn fault_coverage(&self) -> String {
@@ -3593,12 +3593,12 @@ impl<M: MakesMachine> Sim<M> {
         }
         line
     }
-    /// The real code reached this path, by the name the runtime's harness knows it by.
+    /// The production code reached this path, by the name the runtime's harness knows it by.
     #[must_use]
     pub fn reached(&self, path: &str) -> bool {
         self.cluster.coverage.contains(path)
     }
-    /// The run tested what a run is for: real handlers, on several nodes up.
+    /// The run tested what a run is for: production handlers, on several nodes up.
     pub fn self_check(&self) -> Result<(), String> {
         if self.handlers == 0 {
             return Err(format!("{} transitions and no handler ran", self.transitions));
@@ -3984,10 +3984,10 @@ impl<M: MakesMachine> Sim<M> {
         }
     }
     /// A node's executor steps. A start hook that waits for its app's pointer is not woken until its node has it, as a
-    /// real waker does not fire, so a wait does not read as work to do. One that waits for its app's grants is not woken
-    /// while its own entry stands in its app's place (`NodeGrants::holds_a_start_of`). Each entry is kept by its start's
-    /// actor, so only an adoption takes it out, all of them as it wakes them in serve, but for a start's own end, which
-    /// takes out its own alone: so a start here goes on just when serve's would be woken.
+    /// production waker does not fire, so a wait does not read as work to do. One that waits for its app's grants is not
+    /// woken while its own entry stands in its app's place (`NodeGrants::holds_a_start_of`). Each entry is kept by its
+    /// start's actor, so only an adoption takes it out, all of them as it wakes them in serve, but for a start's own
+    /// end, which takes out its own alone: so a start here goes on just when serve's would be woken.
     fn executor_steps(&self, node: u64) -> Vec<Step> {
         let mut steps = self.cluster.executor_steps(node);
         let now_ms = self.cluster.elapsed_ms();
@@ -4142,7 +4142,7 @@ impl<M: MakesMachine> Sim<M> {
             let until = out.asked_at_ms.saturating_add(ASK_HEARD_WITHIN_MS);
             until.saturating_sub(self.cluster.mono_ms(out.node))
         });
-        // A node's program waits on its node's clock too, as a real node's thread sleeps, while its start goes on.
+        // A node's program waits on its node's clock too, as a production node's thread sleeps, during its start.
         let starting = self
             .programs
             .iter()
@@ -4208,7 +4208,7 @@ impl<M: MakesMachine> Sim<M> {
         });
         None
     }
-    /// A node's own ask of this actor, as a real node's `Node::ask` sends it, for its outside work, its pointers, its
+    /// A node's own ask of this actor, as `Node::ask` in production sends it, for its outside work, its pointers, its
     /// start or its grants.
     fn node_ask(&mut self, node: u64, call: u64, asked: (String, Vec<u8>)) -> Step {
         self.ask_step(node, call, asked)
@@ -4236,7 +4236,7 @@ impl<M: MakesMachine> Sim<M> {
             retry_ms: Some(ASK_WITHIN_MS),
         }
     }
-    /// A request a caller makes of this node's door, which a real node's `Shell::ask` asks through `Node::ask`, so it has
+    /// A request a caller makes of this node's door, which `Shell::ask` in production asks through `Node::ask`, so it has
     /// that ask's budget and its caller waits as long as that ask says before it hears that a handler may have run.
     fn send_step(&mut self, node: u64, call: u64, request: Request) -> Step {
         // A held request's ID was taken as it was drawn, so the next is never one taken already.
@@ -4730,10 +4730,10 @@ impl<M: MakesMachine> Sim<M> {
         self.outside_turns(scenario)?;
         self.node_turns(scenario)
     }
-    /// A node whose runtime stopped exits, as a real node's process does (`std::process::exit(1)` on `Event::Stopped`),
-    /// at the end of the `take` that heard the stop at the latest: after that step's checks, its events and its start
-    /// turns, any of whose own `take`s may take the exit sooner. Its engine, program, listings, asks and connections go
-    /// with it.
+    /// A node whose runtime stopped exits, as a production node's process does (`std::process::exit(1)` on
+    /// `Event::Stopped`), at the end of the `take` that heard the stop at the latest: after that step's checks, its
+    /// events and its start turns, any of whose own `take`s may take the exit sooner. Its engine, program, listings,
+    /// asks and connections go with it.
     /// What it already sent goes on, as a request already at the store does. Its work left on its way would otherwise
     /// keep the harness from seeing it stopped, so that nothing would bring it back until that work drained. The crash
     /// is the process's own end, no fault's: none of its harm is counted. Only the life that stopped exits. A step taken
@@ -4775,7 +4775,7 @@ impl<M: MakesMachine> Sim<M> {
             }
         }
     }
-    /// What a node's handlers do between a turn and its work. A real node's driver is a thread of its own (`temper-serve`'s
+    /// What a node's handlers do between a turn and its work. Serve's driver is a thread of its own (`temper-serve`'s
     /// `keep_running`) and its board a call away, so a handler can start here, and read a row a turn has decided to move and
     /// has not moved yet. So when a turn would move a row, the node's executor goes on for as many steps as the seed draws,
     /// and what a script held for this moment reaches its node first. A turn with no row to move has nothing to lose to this.
@@ -5075,8 +5075,8 @@ impl<M: MakesMachine> Sim<M> {
         let outputs = self.cluster.take_outputs();
         for output in &outputs {
             self.trace.absorb(output);
-            // A node hears the commits it confirms only once its program has begun to run off its handlers, as a real
-            // node's does after its start: one confirmed before then is told to no one.
+            // A node hears the commits it confirms only once its program has begun to run off its handlers, as a
+            // production node's does after its start: one confirmed before then is told to no one.
             if let (node, Output::Engine(EngineOutput::Confirmed { activation, .. })) = output
                 && self.runs_off_handlers(*node)
             {
@@ -5269,8 +5269,8 @@ impl<M: MakesMachine> Sim<M> {
         }
         Ok(())
     }
-    /// Whether this node's program has begun its outside work and its hearing of the commits it confirms, as a real
-    /// node's does once its start has ended and its apps' grants have been asked.
+    /// Whether this node's program has begun its outside work and its hearing of the commits it confirms, as a
+    /// production node's does once its start has ended and its apps' grants have been asked.
     fn runs_off_handlers(&self, node: u64) -> bool {
         let boots = self.cluster.boots(node);
         self.programs
@@ -5319,14 +5319,14 @@ impl<M: MakesMachine> Sim<M> {
         self.grants.insert(node, grants);
         self.cluster.start_node_with(node, Arc::new(held));
     }
-    /// This node's own wall clock, skewed as its machine's is, which what a real node runs reads as `Node::now_ms`: its
-    /// door, its start's asks, its following of grants and its pointer turns. It is the node's view's
-    /// (`NodeView::wall_ms`), the one read of it. A node with no process has none, and nothing on it reads one.
+    /// This node's own wall clock, skewed as its machine's is, which what a production node runs reads as
+    /// `Node::now_ms`: its door, its start's asks, its following of grants and its pointer turns. It is the node's
+    /// view's (`NodeView::wall_ms`), the one read of it. A node with no process has none, and nothing on it reads one.
     fn wall_on(&self, node: u64) -> Option<u64> {
         self.world().node(node).and_then(|view| view.wall_ms())
     }
 
-    /// Each node's turn at following its apps' grants, as a real node's program does (`temper_host::grants::NodeGrants`):
+    /// Each node's turn at following its apps' grants, as serve's program does (`temper_host::grants::NodeGrants`):
     /// what came of each ask; what each commit of a control actor it confirms asks again, as serve's `hear_grants` asks;
     /// what a machine left wanting, asked something with none adopted; each by the same steps as a caller's. Nothing asks on a clock alone (S-WORK-04, decision 177): what a caller asks
     /// is asked before at the shell (`before_a_request`, and `asks_of_the_grants` before a door's ask).
@@ -5421,7 +5421,7 @@ impl<M: MakesMachine> Sim<M> {
         }
         Ok(())
     }
-    /// A plant's steps after a real one. Only its last step may be refused, by the rule the plant is
+    /// A plant's steps after an actual one. Only its last step may be refused, by the rule the plant is
     /// about: the steps before it are what make it illegal, and must all be legal themselves. A plant
     /// that all went through ends the run there, so nothing later can pass for catching it.
     fn plant_after(&mut self, step: &ProtocolStep) -> Result<(), String> {
@@ -5604,7 +5604,7 @@ impl<M: MakesMachine> Sim<M> {
         match output {
             Output::Finish { call, result } => {
                 // An end that comes after its asker's limit reaches no one: that asker heard a handler may have run, and
-                // its ask is gone, as a real node's `Node::ask` has dropped its waiter.
+                // its ask is gone, as `Node::ask` in production has dropped its waiter.
                 let asked = self.asks_out.remove(&call).is_some();
                 self.asked_of.remove(&call);
                 self.asks_held.remove(&call);

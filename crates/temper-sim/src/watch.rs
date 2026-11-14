@@ -87,7 +87,7 @@ pub struct CutSeen {
     pub lease_ms: u64,
     pub held: HeldBack,
     pub boots: Vec<BootSeen>,
-    /// What the real code did on nodes this cut cuts off, while it stood: each newly taken code path
+    /// What the production code did on nodes this cut cuts off, while it stood: each newly taken code path
     /// of a process there, and a sender on one side hearing, at keepalive's end, that a connection broke.
     pub heard: BTreeSet<&'static str>,
     /// Callers on nodes this cut cuts off that heard, while it stood, that their send ended.
@@ -347,7 +347,7 @@ impl<M: MakesMachine> Sim<M> {
         crossed.then(|| format!("{step:?} crossed a partition"))
     }
 
-    /// What this partition is keeping apart right now, and what the real code has done behind it.
+    /// What this partition is keeping apart right now, and what the production code has done behind it.
     fn watch_cut_census(&mut self) {
         let Some(mut line) = self.lookout.line.take() else {
             return;
