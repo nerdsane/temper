@@ -17,7 +17,9 @@ use crate::{
 
 pub const ROUTES: [&str; 6] = ["proven", "runtime", "dst", "qa", "structure", "budget"];
 const DECLARED_IN: [&str; 2] = ["checks", "scenarios"];
-const MAY_MENTION_COVERS: [&str; 7] = [
+/// SPEC.md and DECISIONS.md at the root are the build records' own text, copied whole (decision 218 (a)): SPEC shows a
+/// covers line to say how one is written, as docs/VERIFICATION.md does, and that text is not reworded here.
+const MAY_MENTION_COVERS: [&str; 9] = [
     ".",
     ":(exclude)checks",
     ":(exclude)scenarios",
@@ -25,6 +27,8 @@ const MAY_MENTION_COVERS: [&str; 7] = [
     ":(exclude)tools",
     ":(exclude)AGENTS.md",
     ":(exclude)docs/VERIFICATION.md",
+    ":(exclude)SPEC.md",
+    ":(exclude)DECISIONS.md",
 ];
 const CODE: [&str; 2] = ["crates", "vendor"];
 const SCENARIO_CRATE: &str = "crates/temper-scenarios/";

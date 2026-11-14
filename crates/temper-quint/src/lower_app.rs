@@ -12,7 +12,7 @@ use temper_ir::kinds::door::{
     Destination, Door, DoorMark, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, StatusQuery, StreamDecoder,
     Verifier, VerifierKind,
 };
-use temper_ir::kinds::expr::{BinaryOp, BindOp, ManyOp, MatchArm as IrArm, UnaryOp};
+use temper_ir::kinds::expr::{BinaryOp, BindOp, MatchArm as IrArm, UnaryOp};
 use temper_ir::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
 use temper_ir::kinds::module::{Constraint, ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{
@@ -140,6 +140,18 @@ fn is_authored(module: &Indexed<'_>) -> bool {
 
 /// What a function says of one record, read as `Expr::This`, with its type, or where and why it is no one record's.
 type OneRecord = Result<(Name, Ir), (Span, Reason)>;
+
+/// An outline's points, each read of one record, or nothing if the outline's body is no list as written.
+type Points = Option<Vec<Ir>>;
+
+/// One record of this type, as a function of it reads it: `Expr::This`.
+fn as_this<'a>(record: &Name) -> Held<'a> {
+    Held::Value(Lowered {
+        expr: Ir::This,
+        shape: Shape::Record(record.clone()),
+        nodes: 1,
+    })
+}
 
 /// A rule with no helper facts, proof steps or outline.
 fn plain_rule(name: Name, sentence: Sentence, form: RuleForm) -> Rule {
@@ -1031,11 +1043,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     module: index,
                 }
             } else {
-                Held::Value(Lowered {
-                    expr: Ir::This,
-                    shape: Shape::Record(record.clone()),
-                    nodes: 1,
-                })
+                as_this(record)
             };
             env.push((view, held));
         }
@@ -2399,7 +2407,10 @@ impl<'p, 'a> Reading<'p, 'a> {
                 if let [.., outline, _] = arguments
                     && form == "each_leads_to_by"
                 {
-                    let Ir::Many(ManyOp::MakeList, points) = self.read_of_each(index, table, outline, &below)?.1 else {
+                    // The table read again, as the outline's own read of it was, so what the lowering counts and the
+                    // names it draws stay as they were.
+                    let _table = self.lowering.lower(index, table, &Vec::new(), below.child())?;
+                    let Some(points) = self.points_of(index, &record, outline, &below)? else {
                         return self.not_literal(index, outline.span, form);
                     };
                     leads_to_outline = points;
@@ -2442,11 +2453,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             return Ok(Err((table.span, Reason::NotATable)));
         };
         let before = self.lowering.tables_read;
-        let this = Held::Value(Lowered {
-            expr: Ir::This,
-            shape: Shape::Record(record.clone()),
-            nodes: 1,
-        });
+        let this = as_this(&record);
         let Held::Function(held) = self.lowering.lower(index, function, &env, below.child())? else {
             return self.refuse(index, function.span, Reason::FunctionNotLiteral);
         };
@@ -2456,6 +2463,28 @@ impl<'p, 'a> Reading<'p, 'a> {
             return Ok(Err((function.span, Reason::ReadsATable)));
         }
         Ok(Ok((record, holds.expr)))
+    }
+
+    /// The points of an outline of each record: a function of the record whose body lists them as written, each point
+    /// read of the record as `of_each_record` reads a function's value, so no lowered kind is read back. The record is
+    /// the one the rule's `when` read of the same table. Nothing if the body is no list as written.
+    fn points_of(&mut self, index: usize, record: &Name, of: &'a Expr<'a>, below: &Below) -> Result<Points, Refusal> {
+        let before = self.lowering.tables_read;
+        let Held::Function(held) = self.lowering.lower(index, of, &Vec::new(), below.child())? else {
+            return self.refuse(index, of.span, Reason::FunctionNotLiteral);
+        };
+        let Some(points) = self.lowering.each_listed(&held) else {
+            return Ok(None);
+        };
+        let (this, mut read) = (as_this(record), Vec::new());
+        for one in &points {
+            let held = self.lowering.apply(one, vec![this.clone()], of.span, below.child())?;
+            read.push(self.lowering.value(index, of.span, held)?.expr);
+        }
+        if self.lowering.tables_read != before {
+            return self.refuse(index, of.span, Reason::ReadsATable);
+        }
+        Ok(Some(read))
     }
 
     /// A record's own liveness rule reads that one record alone, so a function of it that reads a table is refused,
@@ -2694,11 +2723,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             return self.refuse_named(index, span, Reason::MissingDeclaration, &wait);
         };
         self.lowering.used.insert((index, *name));
-        let this = Held::Value(Lowered {
-            expr: Ir::This,
-            shape: Shape::Record(record.clone()),
-            nodes: 1,
-        });
+        let this = as_this(record);
         self.body_with(index, definition, vec![this])
     }
 
@@ -3133,14 +3158,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             let ExprKind::Record { spread: None, fields } = &body.kind else {
                 return self.refuse_named(index, item.span, Reason::NotLiteral, by);
             };
-            let env: Env<'a> = vec![(
-                *old,
-                Held::Value(Lowered {
-                    expr: Ir::This,
-                    shape: Shape::Record(record.clone()),
-                    nodes: 1,
-                }),
-            )];
+            let env: Env<'a> = vec![(*old, as_this(&record))];
             let mut lowered = BTreeMap::new();
             for field in fields {
                 let wire = self.lowering.wire(owner, field.label.text, field.label.span)?;
@@ -3233,11 +3251,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             return self.refuse_named(index, span, Reason::MissingDeclaration, named);
         };
         self.lowering.used.insert((owner, *name));
-        let this = Held::Value(Lowered {
-            expr: Ir::This,
-            shape: Shape::Record(record.clone()),
-            nodes: 1,
-        });
+        let this = as_this(record);
         self.body_with(owner, definition, vec![this, Held::Context])
     }
 

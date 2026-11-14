@@ -1174,7 +1174,8 @@ impl<A: SimActor> Cluster<A> {
                         None => self.audit.commit_with_no_call(&activation, saved.seq),
                     }
                     if self.audit.opaque && !slot.is_closed() {
-                        let rows = slot.call(true, |txn| txn.list(b""))?;
+                        // An observer's read, which marks nothing, so what the owner finds is its own reads' alone.
+                        let rows = slot.observe(|txn| txn.list(b""))?;
                         let rows = replay::hash_rows(rows.iter());
                         self.audit.owner_rows(&activation, saved.seq, rows);
                     }
@@ -1953,7 +1954,7 @@ impl<A: SimActor> Cluster<A> {
         let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
         // What the audit needs before the handler can change anything.
         let saved = if A::WRITES_PROGRAMS {
-            slot.call(true, replay::read_log)?
+            slot.observe(replay::read_log)?
         } else {
             vec![]
         };
@@ -2042,7 +2043,7 @@ impl<A: SimActor> Cluster<A> {
         let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
         let slot = h.local.slot(&actor)?;
         // What the audit needs before the run can change anything.
-        let saved = slot.call(true, |txn| txn.timers())?;
+        let saved = slot.observe(|txn| txn.timers())?;
         // A delivery the host chose to make, of a row that need not be due or still be there.
         let delivered = match &wanted {
             // A lost branch can have handed its generation to another setting since, and a repeat of one

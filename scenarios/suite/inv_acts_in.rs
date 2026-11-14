@@ -273,13 +273,6 @@ impl ActsSoFar {
             }
         }
         for (node, log) in to_read {
-            if seen.disk_damaged(node) {
-                let why = format!(
-                    "node {node}'s disk was changed by a fault where it lay, so its rows show nothing of what a commit left"
-                );
-                self.platform_unread.insert((node, log), why);
-                continue;
-            }
             let rows = match seen.log_rows(node, &log) {
                 Ok(Some(rows)) => rows,
                 Ok(None) => {

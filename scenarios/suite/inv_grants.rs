@@ -557,14 +557,10 @@ enum Verdict {
 /// A log as a look reads it: its commits, or why a later look must read it again; `Err` where the read breaks this.
 type Read = Result<Result<Vec<CommitRecord>, (Unread, String)>, String>;
 
-/// This node's log of this actor as it serves it, its commits only, or why not now: the read failed or the log sits on
-/// a disk a fault changed, or the node shows none; `Err` where the read failed on a lock a handler's panic poisoned, or
-/// a row doesn't decode.
+/// This node's log of this actor as it serves it, its commits only, or why not now: the read failed (a read that
+/// met what the node's process never wrote among them), or the node shows none; `Err` where the read failed on a
+/// lock a handler's panic poisoned, or a row doesn't decode.
 fn served(seen: &dyn Sees, node: u64, actor: &str) -> Read {
-    if seen.disk_damaged(node) {
-        let why = format!("{actor} on node {node}: a fault changed that node's disk where it lay");
-        return Ok(Err((Unread::Failed, why)));
-    }
     let rows = match seen.log_rows(node, actor) {
         Ok(Some(rows)) => rows,
         Ok(None) => {
