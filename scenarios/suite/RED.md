@@ -39,13 +39,21 @@ left and what it holds is not judged; 3 (38, 43 and 55) failed in the storm on a
 decode. No seed ended any other way.
 
 Its reach floors over those 64 seeds (checks/62-storm-reach's reader, when it lands, over the same files): CrashInCommit
-landed on 6 seeds (23, 39, 42, 51, 53 and 60; 8 times), under its floor of 25 of 64, which decision 213's per-kind
-factor did not reach either (withdrawn; the crash point drawn from the outstanding commit job's own writes is next,
-under decision 208). `a_read_holds_its_log_at_its_position`, one of this storm's home judges, judged no read on any of
-the 64, nor on any of the 38 calibration seeds at 961faf7f0: its floor of 1 seed is not met, and the storm's reads are
-not yet reaching it (not traced). The other floors hold: a write committed under faults on 44 seeds (300 in all),
-key-again's other input and another action each on a committed key on 41, key reuses judged on 46, new records made on
-61 (725, 148 told committed), and each other home judge judging on 51 to 61 seeds.
+landed on 6 seeds (23, 39, 42, 51, 53 and 60; 8 times). Its floor of 25 of 64, measured when the install path's first
+commits ran under faults, is not this storm's to hold (the lead's ruling under decision 213, 14 November): a commit job
+of an actor that has committed before writes nothing to the simulated disk while it runs, so a crash drawn into it has
+no write to come between and lands only on an actor's first commit (over seeds 0-7, 359 of 359 crashes drawn into commit
+jobs found the job landing no write, on scratch 329cbb740, run/logs/storms/cic-diag.log in the records). Neither
+decision 213's per-kind factor (withdrawn) nor a crash armed for the next commit job, its write drawn below that node's
+last commit's, raised it (1 of 40 finished seeds, work/crash-in-commit, not landed). The floor goes with the installs
+storm (the design's 7e), where first commits run under faults again; until that storm is on main, CrashInCommit's 25 of
+64 is met nowhere. This storm's floor is on first commits instead: new records made under its faults (61 of 64 seeds)
+and told committed (31 of 64, 148 in all), and CrashBetweenWrites' reach. `a_read_holds_its_log_at_its_position`, one of
+this storm's home judges, judged no read on any of the 64, nor on any of the 38 calibration seeds at 961faf7f0: its
+floor of 1 seed is not met, and the storm's reads are not yet reaching it (not traced). The other floors hold: a write
+committed under faults on 44 seeds (300 in all), key-again's other input and another action each on a committed key on
+41, key reuses judged on 46, new records made on 61 (725, 148 told committed), and each other home judge judging on 51
+to 61 seeds.
 
 scenario=commits_and_logs_hold_through_a_storm seed=0 commit=a1db72c52 assertion=transition 57342: a_log_has_no_gap () broke at the run's end: teaca29d548843eae4646f3be4859ff31-platform on node 1: its log never read again before the run's end, so what it holds was never judged: node 1's disk was changed by a fault where it lay, so its rows show nothing of what a commit left (21 log(s) unread in all)
 scenario=commits_and_logs_hold_through_a_storm seed=1 commit=a1db72c52 assertion=transition 55178: a_log_has_no_gap () broke at the run's end: cluster-platform on node 1: its log never read again before the run's end, so what it holds was never judged: node 1's disk was changed by a fault where it lay, so its rows show nothing of what a commit left (26 log(s) unread in all)
