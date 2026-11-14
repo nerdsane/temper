@@ -682,7 +682,13 @@ pub fn beside_the_base(
     text: &str,
     judged: (&'static str, String),
 ) -> (&'static str, String) {
-    let last = |said: &str| said.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default().to_string();
+    let last = |said: &str| {
+        said.lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or_default()
+            .to_string()
+    };
     if base_code == 0 || base_code == 1 {
         return judged;
     }
@@ -1033,7 +1039,13 @@ fn seed_cases() -> (usize, Vec<String>) {
     let caught = || ("caught", String::new());
     let beside_cases: [BesideCase<'_>; 4] = [
         ("its check passes without it", 0, 1, caught(), "caught"),
-        ("its check ends without it with no answer, and exits 1 on its line with it", 2, 1, caught(), "caught"),
+        (
+            "its check ends without it with no answer, and exits 1 on its line with it",
+            2,
+            1,
+            caught(),
+            "caught",
+        ),
         (
             "its check ends without it with no answer, and exits 1 not on its line with it",
             2,
@@ -1049,6 +1061,7 @@ fn seed_cases() -> (usize, Vec<String>) {
             NO_ANSWER,
         ),
     ];
+    let beside_count = beside_cases.len();
     for (what, base_code, code, judged, want) in beside_cases {
         let (got, _) = beside_the_base(base_code, "the program: a seed failed another way", code, line, judged);
         if got != want {
@@ -1057,7 +1070,7 @@ fn seed_cases() -> (usize, Vec<String>) {
             ));
         }
     }
-    (cases.len() + first_cases.len() + beside_cases.len(), broken)
+    (cases.len() + first_cases.len() + beside_count, broken)
 }
 
 type BaseCase<'a> = (&'a str, Option<&'a str>, bool, i32, &'a str, bool);
