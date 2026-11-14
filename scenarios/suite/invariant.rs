@@ -57,6 +57,12 @@ pub trait Invariant {
     fn name(&self) -> &'static str;
     /// The SPEC promises it holds.
     fn covers(&self) -> &'static [SpecId];
+    /// Whether what this transition brought, each thing once (`Seen`), keeps it, beside what an observer sees now: what
+    /// an invariant that hears each commit and each answer once, as it comes, judges (decision 208). Called after every
+    /// transition, just before `check`.
+    fn saw(&self, _new: &Seen<'_>, _now: &Observed<'_>) -> Result<(), Broken> {
+        Ok(())
+    }
     /// Whether what an observer sees now keeps it.
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken>;
     /// Whether what an observer saw once the run was over, after its quiet phase, keeps it: what had to wait for a look
@@ -78,6 +84,31 @@ pub trait Invariant {
     fn judged(&self) -> Vec<(&'static str, u64)> {
         vec![]
     }
+}
+
+/// What one transition brought an observer, each thing once (decision 208, as temperd's audit hears each store
+/// operation once, as it is applied): each commit a node's report said committed in it, and where the client's records,
+/// which only ever grow, begin to be new since the last look.
+pub struct Seen<'a> {
+    /// Each commit of the transition, in the order their reports came.
+    pub commits: &'a [Committed],
+    /// How many of the asks the one client finished (`Sees::heard`), of the tries at the nodes' fronts (`Sees::tried`)
+    /// and of the ends the shells took (`Sees::taken`) the last look had: those past them are new.
+    pub heard_before: usize,
+    pub tried_before: usize,
+    pub taken_before: usize,
+}
+
+/// One commit, as its node's report said it committed (`temper_sim::Event::Committed`), with the life of its node it
+/// came in (`NodeView::boots`), so what an observer keeps of a node's log is that life's.
+#[derive(Clone, Debug)]
+pub struct Committed {
+    pub node: u64,
+    pub life: u64,
+    pub actor: String,
+    /// Every row the commit left, if they could be read, and the keys of those it wrote.
+    pub rows: Option<Vec<temper_kernel::Row>>,
+    pub made: Vec<Vec<u8>>,
 }
 
 /// One invariant's line of the run's report: how many events of each kind it judged, and what else it counts, or, if

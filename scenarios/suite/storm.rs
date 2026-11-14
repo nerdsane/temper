@@ -366,6 +366,10 @@ pub struct Judge {
     /// What the invariants' looks while the run goes on have decoded of each node's log of each actor, so a look decodes
     /// again only the rows that are not as they were (`invariant::commits_of`).
     decoded: invariant::DecodedLogs,
+    /// Each commit a node's report said committed since the last look, for the invariants to hear once (`Seen`).
+    committed: Vec<invariant::Committed>,
+    /// How many of `heard`, `tried` and `taken` the last look had.
+    looked: (usize, usize, usize),
 }
 
 impl Judge {
@@ -471,6 +475,25 @@ impl Scenario for Judge {
         if let Some(watch) = self.watch.as_mut() {
             watch.heard(event, world.transition());
         }
+        // A commit, kept with the life of its node it came in, for the next look's invariants to hear once.
+        if let Event::Committed {
+            node,
+            actor,
+            rows,
+            made,
+        } = event
+        {
+            let nodes = world.nodes();
+            let life = nodes.iter().find(|view| view.id() == *node).map_or(0, NodeView::boots);
+            self.committed.push(invariant::Committed {
+                node: *node,
+                life,
+                actor: actor.clone(),
+                rows: rows.clone(),
+                made: made.clone(),
+            });
+            return Ok(());
+        }
         let (Event::Answered { call, .. } | Event::NotAnswered { call, .. }) = event else {
             return Ok(());
         };
@@ -509,12 +532,22 @@ impl Scenario for Judge {
         )
         .trying(&self.tried, &self.taken)
         .decoding(&self.decoded);
+        let commits = std::mem::take(&mut self.committed);
+        let (heard_before, tried_before, taken_before) = self.looked;
+        let new = invariant::Seen {
+            commits: &commits,
+            heard_before,
+            tried_before,
+            taken_before,
+        };
         for invariant in &self.invariants {
             let covers = invariant.covers().join(", ");
             invariant
-                .check(&seen)
+                .saw(&new, &seen)
+                .and_then(|()| invariant.check(&seen))
                 .map_err(|broken| format!("{} ({covers}) broke: {}", broken.invariant, broken.what))?;
         }
+        self.looked = (self.heard.len(), self.tried.len(), self.taken.len());
         Ok(())
     }
 }
@@ -943,6 +976,8 @@ impl Run {
             tried: vec![],
             taken: vec![],
             decoded: invariant::DecodedLogs::default(),
+            committed: vec![],
+            looked: (0, 0, 0),
         };
         let started = if faults_held {
             Sim::<PlatformMachine>::start_with_faults_held(seed, options, &mut judge)
