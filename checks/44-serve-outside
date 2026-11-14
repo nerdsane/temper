@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# A real node's outside work, as a real process on a real bucket (S-DOOR-01), by tools/first-run/outside.sh: a committed
-# move's call reaches the door off any handler, the door refuses a destination whose name answers on loopback before any
-# socket opens, and that refusal is the record's next move, on the path the app declares, through a kill -9 as well. Nothing
-# leaves this machine, so what a far side answers is the simulator's to say, and that script's, run by hand.
+# A temper-serve node's outside work, as an OS process on a SeaweedFS bucket (S-DOOR-01), by tools/first-run/outside.sh:
+# a committed move's call reaches the door off any handler, the door refuses a destination whose name answers on
+# loopback before any socket opens, and that refusal is the record's next move, on the path the app declares, through a
+# kill -9 as well. Nothing leaves this machine, so what a far side answers is the simulator's to say, and that script's,
+# run by hand.
 # The bucket is docker's SeaweedFS, pinned by its digest, so a machine this runs on needs docker and that image or a way
 # to pull it. Exit 1 means a promise is broken, and exit 2 means this could not run.
 # covers = ["S-DOOR-01"]

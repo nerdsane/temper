@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The way in (S-DOOR-06), by a real listener and a real caller, as far as it is built: what names only a port binds to
+# The way in (S-DOOR-06), by a TCP listener and a TCP caller, as far as it is built: what names only a port binds to
 # loopback and to nothing else, the process opens no other socket, a head or a body past its cap is refused for that, a
 # request two readers would frame two ways is refused, a body arrives whole however it comes, a request that stops
 # sending is let go at its deadline, and with as many connections open and silent as the listener takes at once a

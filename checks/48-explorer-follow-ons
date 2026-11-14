@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Follow-ons as the runtime delivers them, an exhaustive model check on small step functions of its own and
-# on small apps through the real step (checks/explorer): every timer fire, intent and message is a separate
+# on small apps through the production step (checks/explorer): every timer fire, intent and message is a separate
 # later move that any other allowed move may precede, and the explorer, Stateright and TLC reach one state
 # set on each. A rule that holds only when follow-ons land first must be found false, a state in between
 # must be stored, and may_go_next must say what it should on every small list of rows. Admission must read a false

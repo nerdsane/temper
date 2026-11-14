@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # An app installed from a local git directory through an app source (decision 190), by tools/first-run/source.sh on a
-# real node with no --app, a real bucket and real disk, with the source and admission programs of their own. temper-source
-# pins main of a bare git directory to its commit and writes that commit's bundle, claiming the hash admission then gives
-# those bytes. Main moves after it was pinned: the source resolves main to another commit and hash, the pinned commit to
-# the same bytes, and a branch that isn't there to nothing; with a replace ref that puts main's new tree in place of the
-# pinned commit's, the pinned commit still gives its own bytes. The pinned bytes go to the one bundle route (S-VERIFY-01):
+# temper-serve node with no --app, a SeaweedFS bucket and the host's disk, with the source and admission programs of
+# their own. temper-source pins main of a bare git directory to its commit and writes that commit's bundle, claiming the
+# hash admission then gives those bytes. Main moves after it was pinned: the source resolves main to another commit and
+# hash, the pinned commit to the same bytes, and a branch that isn't there to nothing; with a replace ref that puts
+# main's new tree in place of the pinned commit's, the pinned commit still gives its own bytes. The pinned bytes go to
+# the one bundle route (S-VERIFY-01):
 # claiming the moved main's hash, they are refused `claimed_hash_differs` and nothing is deployed; claiming their own,
 # they are deployed through the app's control log as a plain upload is, and the app's first write and read are answered
 # under them, while main names another commit.
@@ -73,7 +74,7 @@ pinned=$(pinned_of pinned) claimed=$(claimed_of pinned)
 grep -qxF "exit 0" <(sed -n '/^\$ temper-source .* main .*pinned.bundle$/,/^exit /p' "$printed") ||
     wrong "the source did not end 0 when it pinned main"
 
-# The source's claim is the hash the gate gives the same bytes.
+# The source's claim is the hash the install checks give the same bytes.
 case "$(grep '^admission: ' "$out/admission" | tail -n 1)" in
 "admission: admitted $claimed: "*) ;;
 *) wrong "admission did not admit the pinned bytes under the hash the source claimed: $(tail -n 1 "$out/admission" | cut -c1-200)" ;;

@@ -1,4 +1,4 @@
-wrong: under one order, the line is claimed for as many real moves as the reduced depth
+wrong: under one order, the line is claimed for as many actual moves as the reduced depth
 must-break: one_order_never_enabled_is_true
 --- a/Explorer/OneOrder.lean
 +++ b/Explorer/OneOrder.lean

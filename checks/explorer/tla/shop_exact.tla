@@ -1,5 +1,5 @@
 ---- MODULE shop_exact ----
-\* The module shop, but for what a refusal on its way back remembers: which id refused it, as the real step's row does. So
+\* The module shop, but for what a refusal on its way back remembers: which id refused it, as the step's own row does. So
 \* this one has the same number of states as the step, where shop has the same states only once that is left out.
 \* An order paid queues its shipping for itself and its bill for an invoice, each a later move, and a bill can
 \* reach an invoice that isn't open, which sends a refusal back to the order.

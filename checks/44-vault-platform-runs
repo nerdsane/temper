@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# The operator's control plane, acting as the platform principal, writes an app's vault key over real HTTP (S-DOOR-03):
-# the real temper-serve, on a real bucket, keeping the key table and the vault's sealed values on a store of its own over
-# the kernel's one client. Bucket, store and node are separate processes. The platform's route is
+# The operator's control plane, acting as the platform principal, writes an app's vault key over HTTP on a socket
+# (S-DOOR-03):
+# temper-serve itself, on a SeaweedFS bucket, keeping the key table and the vault's sealed values on a store of its own
+# over the kernel's one client. Bucket, store and node are separate processes. The platform's route is
 # POST /tenants/{tenant}/apps/{app}/vault/{handle}, taking the person route's headers and raw body. The app's maker first
 # deploys a bundle whose policy permits a person to write its keys (S-POLICY-09). On that route the platform's write of an
 # app key takes its version by compare-and-set and its sealed value is on the store at that version; a write against an
