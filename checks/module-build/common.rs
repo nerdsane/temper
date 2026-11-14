@@ -1,4 +1,4 @@
-//! What `checks/49-module-proofs` and `checks/49-module-build` share: a contract, the real tools, and a real small app.
+//! What `checks/49-module-proofs` and `checks/49-module-build` share: a contract, the tools, and a complete small app.
 
 use std::path::Path;
 
@@ -46,7 +46,7 @@ pub struct Found {
 }
 
 impl Found {
-    /// The real builder over a store of this name.
+    /// The production builder over a store of this name.
     pub fn builder(&self, store: &str) -> ModuleBuilder {
         ModuleBuilder {
             tools: ModuleToolPaths {
@@ -76,7 +76,7 @@ impl Reviewer for PassesAll {
     }
 }
 
-/// A small real app that takes a module's answer into a record, whose guard and rules a fixture writes.
+/// A small complete app that takes a module's answer into a record, whose guard and rules a fixture writes.
 fn app_text(guard: &str, rule: &str, contract_constraints: &str, more: &str, source: &str) -> String {
     let hash = sha256(source.as_bytes()).hex();
     let text = format!(

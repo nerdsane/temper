@@ -1,7 +1,7 @@
-//! What makes the explorer's search on the real step cheap must leave it the same search, each held here to what it
+//! What makes the explorer's search on the one step cheap must leave it the same search, each held here to what it
 //! saves the search from asking (S-VERIFY-04). A refusal at a move's source must be the step's refusal, and bytes written
 //! under a renaming with no copy of the state must be the bytes of the state that renaming reaches. And the number of
-//! states the real step reaches must be what TLC reaches, by count and by depth, on a module that keeps all a state keeps.
+//! states the one step reaches must be what TLC reaches, by count and by depth, on a module that keeps all a state keeps.
 
 use std::collections::BTreeSet;
 

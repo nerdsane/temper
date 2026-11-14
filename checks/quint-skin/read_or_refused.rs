@@ -8,7 +8,7 @@
 //!
 //! This reaches as far as what the skin reads: a key stored in the IR and read by nothing at run time passes it. An
 //! edit this makes that no longer parses says nothing of the reader, so it stops this with exit 2. The script builds
-//! this against the real crates.
+//! this against v2's crates.
 
 use std::collections::BTreeSet;
 use std::fs;
