@@ -1045,7 +1045,30 @@ impl Event {
 /// Committed rows under a prefix. `None` while a handler has the database open.
 pub type Rows = Result<Option<Vec<Row>>, String>;
 /// As [`Rows`], with the storage's own failure, whose kind says whether the disk refused the read.
-pub type RowsOrFailure = Result<Option<Vec<Row>>, ReadFailed>;
+pub type RowsOrFailure = Result<Option<Vec<Row>>, ReadFailure>;
+
+/// How a node's committed read failed, as the runtime said it (`temperd_dst::ReadFailed`), case for case and with the
+/// storage's own failure in each, so the suite's judges read it through the simulator's crate.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReadFailure {
+    /// A handler's panic poisoned the database's lock: a bug of what ran.
+    Poisoned(StoreFailure),
+    /// The storage's own failure, whose kind says whether the disk refused the read.
+    Storage(StoreFailure),
+    /// The database read back what its process never wrote to it (DST-FINDINGS 6): its activation fails, and the next
+    /// claim restores the actor from the bucket.
+    Damaged(StoreFailure),
+}
+
+impl From<ReadFailed> for ReadFailure {
+    fn from(failed: ReadFailed) -> Self {
+        match failed {
+            ReadFailed::Poisoned(failure) => Self::Poisoned(failure),
+            ReadFailed::Storage(failure) => Self::Storage(failure),
+            ReadFailed::Damaged(failure) => Self::Damaged(failure),
+        }
+    }
+}
 
 /// The name this actor's files sit under in the bucket, whichever machine a run serves (`Sim::bucket_prefix`).
 fn bucket_prefix(actor: &str) -> String {
@@ -1168,6 +1191,7 @@ impl<A: SimActor> Peek for Peeked<A> {
     /// The same, saying how a read the disk fails now fails (`Cluster::observed_rows_or_failure`).
     fn rows_or_failure(&self, node: u64, actor: &str, prefix: &[u8]) -> RowsOrFailure {
         self.observed_rows_or_failure(node, &self.runtime(actor), prefix)
+            .map_err(ReadFailure::from)
     }
     fn timers(&self, node: u64, actor: &str) -> Result<Option<Vec<String>>, String> {
         self.committed_timers(node, &self.runtime(actor))
