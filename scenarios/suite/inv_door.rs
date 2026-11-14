@@ -442,7 +442,7 @@ impl DoorHolds {
                     continue;
                 }
             }
-            walk.came_to(rows, on_from, &log, stood);
+            walk.came_to(&rows, on_from, &log, stood);
         }
         Ok(())
     }
@@ -470,7 +470,7 @@ impl Walked {
     }
 
     /// A walk of these rows, from `from` on, holding these commits, has come to their end and left `stood`.
-    fn came_to(&mut self, rows: Vec<temper_kernel::Row>, from: usize, log: &[CommitRecord], stood: Stood) {
+    fn came_to(&mut self, rows: &[temper_kernel::Row], from: usize, log: &[CommitRecord], stood: Stood) {
         let (mut rose, mut last) = if from == 0 {
             (true, None)
         } else {
@@ -482,12 +482,12 @@ impl Walked {
             }
             last = Some(commit.position);
         }
-        *self = Self {
-            rows,
-            stood,
-            rose,
-            last,
-        };
+        if self.rows[..] != *rows {
+            self.rows = rows.to_vec();
+        }
+        self.stood = stood;
+        self.rose = rose;
+        self.last = last;
     }
 }
 
@@ -501,14 +501,14 @@ struct Decoded {
 impl Decoded {
     /// The commits these rows of this node's log of this control actor hold, decoded again only if they are not the rows
     /// last decoded; what `served_log` says of the first that does not decode.
-    fn of(&mut self, node: u64, actor: &str, rows: Vec<temper_kernel::Row>) -> Result<Arc<Vec<CommitRecord>>, String> {
-        if rows != self.rows {
+    fn of(&mut self, node: u64, actor: &str, rows: &[temper_kernel::Row]) -> Result<Arc<Vec<CommitRecord>>, String> {
+        if *rows != self.rows[..] {
             let mut commits = Vec::with_capacity(rows.len());
-            for (_, row) in &rows {
+            for (_, row) in rows {
                 commits.push(decoded_row(node, actor, row)?);
             }
             self.commits = Arc::new(commits);
-            self.rows = rows;
+            self.rows = rows.to_vec();
         }
         Ok(Arc::clone(&self.commits))
     }
@@ -626,7 +626,7 @@ fn control_log_of(
             let log = decoded
                 .entry((*node, control.clone()))
                 .or_default()
-                .of(*node, control, rows)?;
+                .of(*node, control, &rows)?;
             if longest.as_ref().is_none_or(|longest| log.len() > longest.len()) {
                 longest = Some(log);
             }

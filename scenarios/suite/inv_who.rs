@@ -336,9 +336,13 @@ impl MovesRecordTheirCaller {
         let mut new = vec![];
         for (node, actor, rows) in read {
             let mut log = kept.logs.remove(&(node, actor.clone())).unwrap_or_default();
-            let same = log.iter().zip(&rows).take_while(|((row, _), now)| row == *now).count();
+            let same = log
+                .iter()
+                .zip(rows.iter())
+                .take_while(|((row, _), now)| row == *now)
+                .count();
             log.truncate(same);
-            for row in rows.into_iter().skip(same) {
+            for row in rows.iter().skip(same) {
                 let commit = decoded_row(node, &actor, &row.1).map_err(|what| self.broken(what))?;
                 for key in &commit.follow_on_keys {
                     let senders = kept.sent.entry(key.clone()).or_default();
@@ -347,7 +351,7 @@ impl MovesRecordTheirCaller {
                     }
                 }
                 new.push((node, actor.clone(), commit.position));
-                log.push((row, commit));
+                log.push((row.clone(), commit));
             }
             kept.logs.insert((node, actor), log);
         }

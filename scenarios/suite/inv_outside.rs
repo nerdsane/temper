@@ -564,7 +564,7 @@ fn served(seen: &dyn Sees, unread: &Unread) -> Result<Vec<(Log, App)>, String> {
         if let Some((at, why)) = failed {
             return Err(format!("{actor} on node {node}: row {at} does not decode: {why:?}"));
         }
-        let rows = rows.into_iter().map(|(_, row)| row).collect();
+        let rows = rows.iter().map(|(_, row)| row.clone()).collect();
         logs.push((
             Log {
                 node: Some(node),

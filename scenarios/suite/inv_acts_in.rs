@@ -290,13 +290,17 @@ impl ActsSoFar {
             self.platform_unread.remove(&(node, log.clone()));
             shown.read(seen, (node, &log), true)?;
             let mut kept = self.platform_logs.remove(&(node, log.clone())).unwrap_or_default();
-            let same = kept.iter().zip(&rows).take_while(|(one, other)| one == other).count();
+            let same = kept
+                .iter()
+                .zip(rows.iter())
+                .take_while(|(one, other)| one == other)
+                .count();
             kept.truncate(same);
-            for row in rows.into_iter().skip(same) {
+            for row in rows.iter().skip(same) {
                 let commit = CommitRecord::from_row(&row.1)
                     .map_err(|why| format!("{log} on node {node}: a row of its log does not read: {why:?}"))?;
                 self.held_in(&log, &commit)?;
-                kept.push(row);
+                kept.push(row.clone());
             }
             self.platform_logs.insert((node, log), kept);
         }
