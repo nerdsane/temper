@@ -542,7 +542,7 @@ fn note(
     }
     watching.moves_out.insert(ticket.actor.clone(), sim.world().elapsed_ms());
     let body = move_of("Note", &ticket.record, &format!("note-{key}"));
-    sim.send(node, &ticket.actor, &body, watching)
+    sim.send(node, &ticket.actor, &body, watching).map(drop)
 }
 
 /// What the runs of the backlog came to, on each node.

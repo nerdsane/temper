@@ -261,15 +261,22 @@ pub struct Judge {
     pub asking: Vec<Heard>,
     /// The end heard of each of `asking` in the transition going on, by its id, with the moment it was heard, for the
     /// front to take once the transition is over (`settle`), as the one client hears an ask's end once the transition
-    /// that brought it is over: the last end a transition brings an ask is the one it heard.
+    /// that brought it is over.
     ends: Vec<(u64, Event, usize)>,
     /// How many sends and ends the client has had, each its own moment.
     moments: usize,
-    /// The node each ask in `asking` was sent from, by its id: an end comes back to the node its ask was sent from, as
-    /// a connection's answer comes back on it.
+    /// The node each ask in `asking` was sent from, by its id, on whose monotonic clock its end's coming is read
+    /// (`ends_heard_at`).
     sent_from: BTreeMap<u64, u64>,
     /// When on its asking node's monotonic clock each end in `ends` came, by the ask's id, for the front.
     ends_heard_at: BTreeMap<u64, u64>,
+    /// Which of `asking` each call the front sent went as, by the call's id (`sent_as`): an end is its call's.
+    calls: BTreeMap<u64, u64>,
+    /// The ask being sent now, until its call's id comes back.
+    sending_now: Option<u64>,
+    /// Each end heard while an ask was being sent, of a call whose id had not come back, by that id, with the moment it
+    /// was heard and when on the asking node's clock: it is that ask's if the ask went as that call.
+    heard_while_sending: Vec<(u64, Event, usize, Option<u64>)>,
     /// Each actor a caller has asked of.
     pub actors: Vec<String>,
     /// Each app the storm loaded, by the hash of the bundle it is served under.
@@ -292,6 +299,10 @@ pub struct Judge {
     /// What each node heard in the transitions since the front last took them that may move a status, for the front to
     /// take once a transition is over (`settle`), as a held status wait hears it.
     moves: Vec<(u64, temper_api::StatusMoved)>,
+    /// Each try at a node's front, as its caller sees it, and each ask whose end its shell has taken, with the shells'
+    /// moment it was taken at (front.rs).
+    pub tried: Vec<invariant::FrontTry>,
+    pub taken: Vec<(u64, u64)>,
 }
 
 impl Judge {
@@ -307,7 +318,34 @@ impl Judge {
     pub fn sending(&mut self, mut heard: Heard, from: u64) {
         heard.sent_at = self.a_moment();
         self.sent_from.insert(heard.id, from);
+        self.sending_now = Some(heard.id);
         self.asking.push(heard);
+    }
+
+    /// The ask being sent went as this call: the end of that call is its end, whenever it comes, and one heard while it
+    /// was being sent is its end now.
+    pub fn sent_as(&mut self, call: u64) {
+        let heard = std::mem::take(&mut self.heard_while_sending);
+        let Some(id) = self.sending_now.take() else {
+            return;
+        };
+        self.calls.insert(call, id);
+        for (one, event, at, mono_ms) in heard {
+            if one == call {
+                self.ended(id, event, at, mono_ms);
+            }
+        }
+    }
+
+    /// This is the end heard of this ask's call, at this moment, and when on its asking node's clock, if it was up. It
+    /// goes among the ends of this transition by its moment, so the heard log keeps the order the ends were heard in,
+    /// one held while its ask was being sent among them.
+    fn ended(&mut self, id: u64, event: Event, at: usize, mono_ms: Option<u64>) {
+        let place = self.ends.partition_point(|(_, _, heard_at)| *heard_at < at);
+        self.ends.insert(place, (id, event, at));
+        if let Some(mono_ms) = mono_ms {
+            self.ends_heard_at.insert(id, mono_ms);
+        }
     }
 
     /// Whether this ask is still going on, its end not heard.
@@ -326,9 +364,11 @@ impl Judge {
             };
             let mut heard = self.asking.remove(place);
             self.sent_from.remove(&id);
+            self.calls.retain(|_, ask| *ask != id);
             book.ended(id, front::ask_ended(Some(&event)));
             if let Some(mono_ms) = self.ends_heard_at.remove(&id) {
                 book.heard_at(id, mono_ms);
+                heard.ended_mono = Some(mono_ms);
             }
             heard.ended = Some(event);
             heard.ended_at = Some(at);
@@ -344,6 +384,7 @@ impl Judge {
         };
         let mut heard = self.asking.remove(place);
         self.sent_from.remove(&id);
+        self.calls.retain(|_, ask| *ask != id);
         heard.ended_at = Some(self.a_moment());
         self.by_a_shell.push(self.heard.len());
         self.heard.push(heard);
@@ -351,11 +392,12 @@ impl Judge {
 }
 
 impl Scenario for Judge {
-    /// An end of an ask the client is making, by its actor and what it was asked, as the one client hears one
-    /// (`client::ask_to`), at the node it came back to: of those still waiting, the earliest sent from that node, or
-    /// else the earliest sent, since a node lost meanwhile sends from another; or, where every one has an end this
-    /// transition, the last of them, whose end this replaces. Several shells can ask one actor the same bytes at once
-    /// (a control actor's grants, say), each from its own node, and each hears its own node's answer.
+    /// An end of an ask the client is making, by the call it went as (`sent_as`), as a client hears its own call's end on
+    /// its own connection: several shells can ask one actor the same bytes at once (a control actor's grants, say), from
+    /// one node or several, and each hears its own call's end. An end heard while its ask is being sent, before the
+    /// call's id has come back, is that ask's once the id says so, in its place among the ends by when it was heard.
+    /// The end of a call no ask in `asking` went as is no one's: a late end of an ask whose time ran out, or the end of
+    /// an ask a node's outside work made, whose asker is a caller too (`Sim`'s outside turns).
     fn heard(&mut self, event: &Event, world: &World<'_>) -> Result<(), String> {
         if let Some(moved) = front::moved_by(event) {
             self.moves.push(moved);
@@ -366,23 +408,17 @@ impl Scenario for Judge {
         if let Some(watch) = self.watch.as_mut() {
             watch.heard(event, world.transition());
         }
-        let (Event::Answered { node, actor, body, .. } | Event::NotAnswered { node, actor, body, .. }) = event else {
+        let (Event::Answered { call, .. } | Event::NotAnswered { call, .. }) = event else {
             return Ok(());
         };
-        let alike = |heard: &&Heard| heard.actor == *actor && heard.body == *body;
-        let ended = |id: u64| self.ends.iter().any(|(one, ..)| *one == id);
-        let from = |id: u64| self.sent_from.get(&id) == Some(node);
-        let waiting = || self.asking.iter().filter(alike).filter(|heard| !ended(heard.id));
-        let id = match waiting().find(|heard| from(heard.id)).or_else(|| waiting().next()) {
-            Some(heard) => heard.id,
-            None => match self.asking.iter().rfind(alike) {
-                Some(heard) => heard.id,
-                None => return Ok(()),
-            },
+        let known = self.calls.get(call).copied();
+        let Some(id) = known.or(self.sending_now) else {
+            return Ok(());
         };
-        self.ends.retain(|(one, ..)| *one != id);
+        if !self.asking.iter().any(|heard| heard.id == id) {
+            return Ok(());
+        }
         let at = self.a_moment();
-        self.ends.push((id, event.clone(), at));
         // When on the asking node's monotonic clock this end came, as serve's shell stamps the answer it hears: a held
         // send or a wait for the next poll moves the run on, and the window counts from here (finding 202, decision 200).
         let asking_node = self.sent_from.get(&id).copied();
@@ -391,8 +427,9 @@ impl Scenario for Judge {
             .iter()
             .find(|view| Some(view.id()) == asking_node)
             .and_then(NodeView::mono_ms);
-        if let Some(mono_ms) = mono_ms {
-            self.ends_heard_at.insert(id, mono_ms);
+        match known {
+            Some(_) => self.ended(id, event.clone(), at, mono_ms),
+            None => self.heard_while_sending.push((*call, event.clone(), at, mono_ms)),
         }
         Ok(())
     }
@@ -406,7 +443,8 @@ impl Scenario for Judge {
             (&self.heard, &self.asking),
             &self.actors,
             (&self.apps, &self.served),
-        );
+        )
+        .trying(&self.tried, &self.taken);
         for invariant in &self.invariants {
             let covers = invariant.covers().join(", ");
             invariant
@@ -541,7 +579,7 @@ fn a_kernel_commit(seed: u64) -> String {
 }
 
 /// The audience a tenant's people's credentials are for.
-const AUDIENCE: &str = "records";
+pub const AUDIENCE: &str = "records";
 /// The apps the storm makes in each tenant, by readable name.
 const APP_NAMES: [&str; 6] = ["counter", "relay", "pager", "waits", "keyed", "teller"];
 /// The pager, among `APP_NAMES`: each tenant's requests to make and deploy it go after the counter's, the relay's and
@@ -710,6 +748,8 @@ pub struct Run {
     pagers_after_the_first_pass: Vec<usize>,
     /// Whether the start's first pass at the install path is over.
     first_pass_over: bool,
+    /// The draws of callers who ask across what they may (callers_across.rs).
+    pub across: super::callers_across::Draws,
 }
 
 impl Run {
@@ -796,6 +836,9 @@ impl Run {
             moments: 0,
             sent_from: BTreeMap::new(),
             ends_heard_at: BTreeMap::new(),
+            calls: BTreeMap::new(),
+            sending_now: None,
+            heard_while_sending: vec![],
             actors: vec![],
             apps: [&counter, &relay, &pager, &waits, &keyed, &teller]
                 .into_iter()
@@ -809,6 +852,8 @@ impl Run {
             listened: None,
             watch: None,
             moves: vec![],
+            tried: vec![],
+            taken: vec![],
         };
         let mut sim = Sim::<PlatformMachine>::start(seed, options, &mut judge)
             .map_err(|failure| Ending::failed(failure.trace, failure.message))?;
@@ -851,6 +896,7 @@ impl Run {
             asked_as: BTreeMap::new(),
             pagers_after_the_first_pass: vec![],
             first_pass_over: false,
+            across: super::callers_across::Draws::of(seed),
             swarm,
         };
         for _ in 0..run.swarm.tenants {
@@ -1364,6 +1410,20 @@ impl Run {
         self.front.begin_tries(first, None, request, now_ms)
     }
 
+    /// One caller's request at the fronts, each try made by `request` at that moment of the run's clock, its first at the
+    /// node `first` names, driven until it is over: its last try's answer, or none. For callers_across.rs, whose
+    /// callers sign and name what the storm's own don't.
+    pub fn at_a_front(
+        &mut self,
+        first: To,
+        moves: Option<&str>,
+        request: Box<dyn Fn(u64) -> temper_api::ApiRequest>,
+    ) -> Result<Option<temper_api::ApiAnswer>, Failure> {
+        let now_ms = self.sim.world().elapsed_ms();
+        let caller = self.front.begin_tries(first, moves, request, now_ms);
+        self.until_over(caller)
+    }
+
     /// The run driven until this caller is over: its last try's answer.
     fn until_over(&mut self, caller: u64) -> Result<Option<temper_api::ApiAnswer>, Failure> {
         let mut answer = None;
@@ -1796,9 +1856,11 @@ impl Run {
     /// under its faults, so nothing was tested.
     pub fn storm(&mut self) -> Result<(), Failure> {
         self.set_up()?;
+        self.across.begin();
         for _ in 0..self.swarm.steps {
             self.a_step()?;
         }
+        eprintln!("note: seed {} callers across: {}", self.swarm.seed, self.across.said());
         // What is still in flight goes on to its end, under the faults, before anything looks at the run as the storm
         // left it.
         self.drain()
@@ -1917,13 +1979,13 @@ impl Run {
                 let to = nodes
                     .get(self.draw.choose(nodes.len().max(1)))
                     .map_or(To::Any, |node| To::Prefer(*node));
-                match request {
+                match &request {
                     // A seed's callers that ask one at a time wait for each answer, as the storm always asked.
-                    Some(request) if self.swarm.flying == 1 => drop(self.ask(to, &request)?),
+                    Some(request) if self.swarm.flying == 1 => drop(self.ask(to, request)?),
                     // Others ask at once, each request left in flight, until as many are as the seed draws: then the run
                     // goes on until one is over.
                     Some(request) => {
-                        self.begin(to, &request)?;
+                        self.begin(to, request)?;
                         while self.front.in_flight() >= self.swarm.flying {
                             if let Some(over) = self.drive()?.0.first() {
                                 return Err(self.unawaited(over));
@@ -1931,6 +1993,10 @@ impl Run {
                         }
                     }
                     None => {}
+                }
+                // Now and then a caller asks across what it may, from this request's move (callers_across.rs).
+                if let Some(request) = &request {
+                    super::callers_across::now_and_then(self, request)?;
                 }
             }
             Kind::Schedule => self.steps(1)?,
@@ -2318,7 +2384,8 @@ impl Run {
             (&judge.heard, &judge.asking),
             &judge.actors,
             (&judge.apps, &judge.served),
-        );
+        )
+        .trying(&judge.tried, &judge.taken);
         // Each actor a client asked of, and each app's control actor, as the bucket's files rebuild it, for the audit's
         // look after the quiet phase and grants_reach_in_time's at the end.
         let rebuilt = judge
@@ -2364,7 +2431,7 @@ pub fn move_of(body: &[u8]) -> Option<MoveRequest> {
 }
 
 /// The subject a tenant's person signs in as, the tenant by the id the API named it by: person 0 is its apps' maker.
-fn person_of(person: usize, tenant: &str) -> String {
+pub fn person_of(person: usize, tenant: &str) -> String {
     format!("person-{person}-of-{tenant}")
 }
 
