@@ -259,11 +259,8 @@ fn write_record_part(program: &Program<'_>, module: &Indexed<'_>, out: &mut Stri
                 return refuse_missing(child, "record");
             };
             // Its own type's names are its module's own, which it can't qualify.
-            let of = if child.name == module.name { "" } else { "::" };
-            let at = if of.is_empty() { "" } else { child.name };
-            out.extend([
-                "    ", child.name, "_rows: ", at, of, child_wire, "Id -> ", at, of, "Row,\n",
-            ]);
+            let at = (child.name != module.name).then(|| format!("{}::", child.name)).unwrap_or_default();
+            out.extend(["    ", child.name, "_rows: ", at.as_str(), child_wire, "Id -> ", at.as_str(), "Row,\n"]);
         }
         out.push_str("  }\n");
     }
@@ -594,15 +591,8 @@ fn write_step(
         return Ok(());
     }
     // A child's id is its parent's and a part, so Quint picks one among the children its parent made too.
-    if parent_of(module).is_some() {
-        out.extend([
-            "{\n    nondet id = oneOf(wrapper_ids.union(",
-            table,
-            "_rows.keys()))\n    any {\n",
-        ]);
-    } else {
-        out.push_str("{\n    nondet id = oneOf(wrapper_ids)\n    any {\n");
-    }
+    let union = parent_of(module).map_or(String::new(), |_| format!(".union({table}_rows.keys())"));
+    out.extend(["{\n    nondet id = oneOf(wrapper_ids", union.as_str(), ")\n    any {\n"]);
     let index = program.module_named(module.name).unwrap_or_default();
     for (one, (name, _)) in moves.iter().zip(inputs) {
         write_move_pick(program, index, module, name, "", out)?;
