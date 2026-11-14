@@ -1964,6 +1964,7 @@ impl Run {
         }
         Ok(Asked {
             ended: if told { ended } else { None },
+            told: answer.filter(|_| told).map(|answer| answer.status),
         })
     }
 
