@@ -3,7 +3,7 @@
 //! node's shell asks. Each request begins as serve's does, once: held at its node until the node is ready, then past
 //! what the node asks of its grants before a request (`Sim::before_a_request`). Its nonces are serve's derivation
 //! (`temper_host::request_nonce`). The listener and the HTTP framing are not run here (AGENTS.md, docs/DST-CLAIMS.md).
-//! The verdicts it reads of a bundle are what the real admission program journaled on it in that app's place in the
+//! The verdicts it reads of a bundle are what the admission program journaled on it in that app's place in the
 //! storm's store (apps.rs), as temper-serve's program reads its store: nothing of the route, of the shell's loop or of
 //! admission's verdict is the suite's.
 //!
