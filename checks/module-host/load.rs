@@ -1,7 +1,7 @@
 //! `checks/49-module-load` (C-15): a node loads exactly what a verdict named by hash, and only what its own engine can run.
 //!
-//! The script builds this file against the real crates and hands it the real program that compiles. Exit 1 is a broken
-//! promise, and exit 2 means this fixture could not get as far as asking.
+//! The script builds this file against v2's crates and hands it the production program that compiles. Exit 1 is a
+//! broken promise, and exit 2 means this fixture could not get as far as asking.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, exit};

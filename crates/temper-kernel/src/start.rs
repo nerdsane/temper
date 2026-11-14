@@ -675,7 +675,7 @@ fn stored_issuer(fact: &BTreeMap<Name, Value>) -> Option<ConfiguredIssuer> {
 }
 
 /// A transaction on an actor with no files, for what a door asks a machine before anything claims it. It holds no row
-/// and takes none, and says whether the machine tried to leave one, which only a real holder can.
+/// and takes none, and says whether the machine tried to leave one, which only an actual holder can.
 #[derive(Debug)]
 pub struct NothingStored {
     pub now_ms: u64,

@@ -1,7 +1,8 @@
 #!/bin/bash
 # A user's run of the authoring pilot's path: an app of one's own, written from a plain description against the library and
-# small app the pilot's sessions get, tried through `checks/authoring-pilot/admit` (the real generator, then the real
-# admission), then served by a real `temper-serve` over real HTTP, with one of the pilot's own bundles, `pages`, beside it.
+# small app the pilot's sessions get, tried through `checks/authoring-pilot/admit` (the production generator, then the
+# production admission), then served by a running `temper-serve` over HTTP from another process, with one of the pilot's own
+# bundles, `pages`, beside it.
 # From a checkout's root, with temper-serve and temper-admission built, docker and the bucket's image.
 # usage: use.sh <the authored app> [the same with a rule] [seconds to wait for a page's escalation, 330 by default]
 set -u
@@ -28,7 +29,8 @@ try() { # <name> <authored file>
     "$fill" "$2" "$base/apps/$1.qnt" "$base/apps/$1.read" || { echo "the generator refused $2"; exit 1; }
 }
 try shelf "$authored"
-# A rule gets real verdicts, and admission stops a bundle with one at the step that has not landed, so it is tried and not served.
+# A rule gets verdicts from admission itself, and admission stops a bundle with one at the step that has not landed, so it is
+# tried and not served.
 [ -n "$with_rule" ] && try shelf-rules "$with_rule"
 try pages checks/authoring-pilot/apps/pages/spec.qnt
 try pages-readable docs/used-as-a-user/authoring-pilot/pages-readable.qnt

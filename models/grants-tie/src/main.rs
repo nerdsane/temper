@@ -1,4 +1,4 @@
-//! `grants-tie walk`: seeded walks of the grants-held model's steps, each asked of the real code too: the control actor on the
+//! `grants-tie walk`: seeded walks of the grants-held model's steps, each asked of production code too: the control actor on the
 //! one machine a host makes (`ServedMachine`), over rows in memory, and each node's adoption of what that actor answers of
 //! its grants (`AdoptedGrants::heard`, the rule a node's program runs). At each step the two must agree on whether a change
 //! was written or refused, which grants count, which decisions wait, and what each node has heard and decides under. Then
@@ -232,7 +232,7 @@ struct Node {
     reads: [Option<Vec<u8>>; 2],
 }
 
-/// The real control actor on one holder, what the model's steps have done with its rows, and the nodes that follow it.
+/// The production control actor on one holder, what the model's steps did with its rows, and the nodes that follow it.
 struct Real {
     machine: ServedMachine,
     /// What the node holds, which a control request reads through.

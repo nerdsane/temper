@@ -6,7 +6,7 @@
 # found-a-run line is a rule the explorer found a run for, and the verdict that must come of it. A
 # lemma-not-held line names a proof in refused/ and the question it tries to prove, as a refused line
 # does, the agent's proof above whose acceptance it cites, and the question handed in with that
-# acceptance, its own or this one, or its own held as another checker would hold it. A real acceptance must
+# acceptance, its own or this one, or its own held as another checker would hold it. A genuine acceptance must
 # still count for nothing here. A lemma-refused line names a proof in refused/, the question it tries to prove,
 # a lemma's proof and question that the checker must refuse, and why: a question it can't read must count for
 # nothing as a lemma either, and the proof can't then hold it. A lemma-held line names a proof in refused/ and the

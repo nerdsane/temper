@@ -5,7 +5,7 @@
 //! so what a caller hears of it is a typed failure and never absent.
 //!
 //! That listing is `temperd_storage::names::Listing`, which does no I/O: a node asks the bucket what it says and tells it
-//! what came, on a real bucket or on the simulator's, so what a node makes of the answer is one piece of code.
+//! what came, on an S3 bucket or on the simulator's, so what a node makes of the answer is one piece of code.
 
 use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::scope::{ActorScope, InputError, RunningScope, ScopeHandle};

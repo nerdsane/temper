@@ -1,4 +1,4 @@
-//! `checks/49-no-waits-in-a-step` (S-WORK-08): long work as a workflow record, on the real step.
+//! `checks/49-no-waits-in-a-step` (S-WORK-08): long work as a workflow record, on the one step.
 //!
 //! An order goes through a human approval, an outside charge with its compensation, a wait with its
 //! expiry, a child it owns, a message to an actor it does not own and a module's answer. Each move is one
@@ -9,7 +9,7 @@
 //! started by whatever carried the follow-on out, takes the record on. The loader admits this app, so all
 //! of it is declared.
 //!
-//! The script builds this file against the real crates and runs it.
+//! The script builds this file against v2's crates and runs it.
 
 use std::collections::BTreeSet;
 use std::process::ExitCode;

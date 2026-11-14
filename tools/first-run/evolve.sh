@@ -1,11 +1,11 @@
 #!/bin/bash
-# A new version of a deployed app, on a real node, as checks/44-serve-evolves reads it: tools/first-run/evolve.sh <run
+# A new version of a deployed app, on a running node, as checks/44-serve-evolves reads it: tools/first-run/evolve.sh <run
 # directory> <bucket endpoint> <bucket name> <file of the bucket's keys>. From a checkout with temper-serve,
 # temper-admission, temper-seeds and temper-check built. Bucket, admission and node are separate processes. Every key is
 # made here, for this run, and nothing prints one.
 #
 # The owner deploys docs/first-run/spec.qnt and stores a note under it. Then each later version goes as an author's tool
-# sends one: its marked part written by the real generator, and a bundle of files holding its spec and a `parent` file
+# sends one: its marked part written by the production generator, and a bundle of files holding its spec and a `parent` file
 # naming the version it replaces by its hash (S-EVOLVE-08). Admission is given that bundle with the files of the
 # version it replaces beside it, under `parent/`, as that version was proposed, and the bundle alone goes over HTTP.
 # notes-signed.qnt adds a move and is admitted and deployed, and the stored note takes that move. notes-tagged.qnt gives
@@ -42,7 +42,7 @@ $token sign "$keys/site.pem" k1 "$site" records subject-ann >"$keys/ann.token"
 "$root/tools/first-run/node-keys.sh" "$keys"
 umask 022
 
-# ---- the author's tool: each later version's marked part, by the real generator ----
+# ---- the author's tool: each later version's marked part, by the production generator ----
 rustc --edition 2024 -o "$base/fill" -L "dependency=$deps" --extern "temper_check=$built/libtemper_check.rlib" \
     --extern "temper_ir=$built/libtemper_ir.rlib" "$root/checks/authoring-pilot/fill.rs" || exit 1
 for later in notes-signed notes-tagged notes-reopened notes-split; do

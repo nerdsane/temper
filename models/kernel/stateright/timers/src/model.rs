@@ -277,7 +277,7 @@ impl TimersModel {
         Some(t)
     }
 
-    /// Recheck(n, a, p), 4.9: the reply gate. G-RECHECK: the record is stored, and only now the
+    /// Recheck(n, a, p), 4.9: the recheck. G-RECHECK: the record is stored, and only now the
     /// node reads the epoch record and finds its own epoch. A replaced holder's reply stays
     /// here for good, so this model needs no Sync: a step-down would change nothing later.
     fn recheck(&self, s: &State, n: Node) -> Option<State> {

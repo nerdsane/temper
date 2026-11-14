@@ -1,8 +1,8 @@
 #!/bin/bash
-# An app with rules, as its author would take it to a real node: tools/first-run/with-rules.sh <authored spec> <run directory>
+# An app with rules, as its author would take it to a running node: tools/first-run/with-rules.sh <authored spec> <run directory>
 # From a checkout, on a machine with docker, the bucket's image and admission's pinned tools where a workspace keeps them.
-# It starts its own bucket, the real temper-serve and the real temper-admission as separate processes, makes a tenant, an
-# issuer and an app over HTTP, writes the spec's marked part with the real generator, and asks admission. What admission says
+# It starts its own bucket, the production temper-serve and temper-admission as separate processes, makes a tenant, an issuer
+# and an app over HTTP, writes the spec's marked part with the production generator, and asks admission. What admission says
 # is printed whichever way it goes. Only if it admits does the node start again told of the app, and the script then opens a
 # Show and sells its seats over HTTP, one sale past what is left included. Every key is made here, for this run.
 set -u

@@ -1,4 +1,4 @@
-//! The real journal and the real load decision on fixture verdicts (C-15), and what a tool run for admission
+//! The production journal and load decision on fixture verdicts (C-15), and what a tool run for admission
 //! is given (S-VERIFY-07). Today's admission gives no bundle an admitting record, since the steps after its rules'
 //! verdicts have not landed, so these records are made here, and then go through the only code that writes one
 //! and the only code that decides on one. The serving binary has no crate yet, so this reads the store as it
@@ -71,7 +71,7 @@ const LIBRARY_RELEASES: [(u64, &str); 17] = [
     (17, "4c6b4157afa4522f5f4014131e2031117c8667b4aa66683ad5ab6ff3c9c37a42"),
 ];
 
-/// An app the one loader takes, before the real generator writes its marked part.
+/// An app the one loader takes, before the one generator writes its marked part.
 const APP: &str = include_str!("app.qnt");
 const BUNDLE: &str = "ab01";
 const OTHER: &str = "cd02";
@@ -112,7 +112,7 @@ fn main() {
     exit(if findings.is_empty() { 0 } else { 1 });
 }
 
-/// Where a verdict on these bytes belongs under a store, by the real hash and this release's versions.
+/// Where a verdict on these bytes belongs under a store, by `bundle_hash` and this release's versions.
 fn this_releases_key(bundle: &[u8]) -> String {
     let key = VerdictKey {
         bundle: bundle_hash(bundle),
@@ -121,7 +121,7 @@ fn this_releases_key(bundle: &[u8]) -> String {
     format!("{}/{}", key.bundle, key.file_name())
 }
 
-/// Whether the gate's first step ran and took this bundle: a record refused there, or that says the step did
+/// Whether the install checks' first step ran and took this bundle: a record refused there, or that says the step did
 /// not run, holds nothing of what comes after it.
 fn is_past_the_first_step(record: &VerdictRecord) -> bool {
     let Some(first) = STEPS.first() else {
@@ -132,7 +132,7 @@ fn is_past_the_first_step(record: &VerdictRecord) -> bool {
     !refused_there && !not_run
 }
 
-/// Writes an app's marked part with the real generator, as its author would before proposing it.
+/// Writes an app's marked part with the one generator, as its author would before proposing it.
 fn write_app(app: &str, bundle: &str) -> ! {
     let written = fs::read_to_string(app).map_err(|e| format!("{e:?}")).and_then(|text| {
         let written = generate_marked_part(&text).map_err(|refusal| format!("{refusal:?}"))?;
@@ -224,8 +224,8 @@ fn no_modes(built: &Path, findings: &mut Vec<String>) {
 }
 
 /// The search path's link to a tool is followed to the file it names, so what sits beside a tool is what sits beside
-/// that build of it (decision 164 (y)): a tool linked into a directory of links is found at its real file, in its real
-/// directory, and a tool that is no link is found where it is.
+/// that build of it (decision 164 (y)): a tool linked into a directory of links is found at the file its link names,
+/// in that file's directory, and a tool that is no link is found where it is.
 fn a_link_on_the_path_is_followed(built: &Path, findings: &mut Vec<String>) {
     let (real, links) = (built.join("real-tools"), built.join("linked-tools"));
     let made = fs::create_dir_all(&real)
@@ -660,8 +660,8 @@ fn another_bundles_verdict(own: Versions, findings: &mut Vec<String>) {
     }
 }
 
-/// What the real gate is run on: a bundle the loader refuses and the app it takes, where only steps that can't
-/// run stop it.
+/// What the install checks themselves are run on: a bundle the loader refuses and the app it takes, where only
+/// steps that can't run stop them.
 fn gate_bundles() -> [Vec<u8>; 2] {
     let app = match generate_marked_part(APP) {
         Ok(app) => app,
@@ -673,8 +673,8 @@ fn gate_bundles() -> [Vec<u8>; 2] {
     [b"module fixture { }\n".to_vec(), app.into_bytes()]
 }
 
-/// What the real gate writes for a bundle does not load while it names a step that did not run: a step that
-/// can't run counts as failed.
+/// What the install checks themselves write for a bundle does not load while it names a step that did not run: a
+/// step that can't run counts as failed.
 fn the_gate_admits_no_step_it_did_not_run(top: &Path, findings: &mut Vec<String>) {
     for (index, bytes) in gate_bundles().iter().enumerate() {
         let store = top.join(format!("the-gate-{index}")).to_string_lossy().into_owned();
@@ -704,7 +704,7 @@ fn the_gate_admits_no_step_it_did_not_run(top: &Path, findings: &mut Vec<String>
     }
 }
 
-/// What the real gate writes carries its whole basis, tools and all, and the store gives it back as written: what
+/// What the install checks write carries its whole basis, tools and all, and the store gives it back as written: what
 /// of C-12's trusted base it rests on and what C-12 has not yet proven, each list as the kernel's proofs state it.
 fn the_gates_record_keeps_its_basis(top: &Path, findings: &mut Vec<String>) {
     let lines = |list: &[&str]| list.iter().map(ToString::to_string).collect::<Vec<_>>();
@@ -832,7 +832,7 @@ fn out_of_serve(built: &Path, findings: &mut Vec<String>) {
         }
     }
 
-    // What the real gate writes goes in under this release's key, where a serving node looks.
+    // What the install checks themselves write goes in under this release's key, where a serving node looks.
     let bytes = b"module fixture { }\n";
     let store = top.join("the-gate").to_string_lossy().into_owned();
     match journal(&store, &verdict_on(bytes, Vec::new())) {

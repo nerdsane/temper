@@ -21,7 +21,7 @@ const SKIN: &str = "temper-quint";
 const PARSER: &str = "temper-quint-parser";
 const CHECKING: &str = "temper-check";
 const ADMISSION: &str = "temper-admission";
-/// The scenarios' binary, which the checks run: real apps reach the simulator only through the one loader.
+/// The scenarios' binary, which the checks run: authors' apps reach the simulator only through the one loader.
 const SCENARIOS: &str = "temper-scenarios";
 /// The one file of the checking crate that calls a skin.
 const THE_LOADER: &str = "crates/temper-check/src/loader.rs";

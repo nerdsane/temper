@@ -26,7 +26,7 @@ The same copy fails L-3 as quiescence in 20 steps. The model adds `GiveUp(j)`, i
 
 Way forward, for Sesh to confirm: add `GiveUp(j)` to 3.2, with key `digest(a, j, give-up)`, and name it in L-3; and a conformance scenario checks that the host's give-up can be made one commit in the actor's own log. If the host records it elsewhere, the kernel needs a step that reads the record and commits this one, and NX-2 holds only after that step.
 
-### F-T2: a fire can take effect with no holder passing its gate
+### F-T2: a fire can take effect with no holder passing its recheck
 
 This is the log model's F-L1 for timers. A replaced holder's fire can reach the store after the epoch moved and before the next owner's load, and be restored (`W-late`, `--mode=shortest`, BFS, 3,256 states), 10 steps with one steal and no crash:
 
@@ -38,7 +38,7 @@ This is the log model's F-L1 for timers. A replaced holder's fire can reach the 
 10. StoreReceive(1, 2)                                                the Fire lands and is in restore(a)
 ```
 
-No property breaks: SC-4 and S-5(a) read the restored list, and the arming is consumed once. But whatever a fire does must live in its commit. A send the fire's handler left with the host dies at the replaced holder's gate while the fire stays (the log model's F-L4), so a fire's follow-on messages must come from the fold. Its other side, `W-dead`, takes 16 steps: the late Fire lands behind the new holder's `Snap`, the new holder fires the arming itself, and the restore holds one fire.
+No property breaks: SC-4 and S-5(a) read the restored list, and the arming is consumed once. But whatever a fire does must live in its commit. A send the fire's handler left with the host dies at the replaced holder's recheck while the fire stays (the log model's F-L4), so a fire's follow-on messages must come from the fold. Its other side, `W-dead`, takes 16 steps: the late Fire lands behind the new holder's `Snap`, the new holder fires the arming itself, and the restore holds one fire.
 
 ### F-T3: with one live arming, G-DUE has no work to do
 

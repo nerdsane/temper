@@ -5,7 +5,7 @@
 //! it, and [`write_outcome`] and [`read_outcome`] are the one reading of those. A failure's answer holds its
 //! [`FailureCode`] and that code's fixed sentence, so no call site can leak a backend's words.
 //!
-//! A reply reaches [`CallEnded::Replied`] only past the runtime's gate, so everything its handler read and
+//! A reply reaches [`CallEnded::Replied`] only past the runtime's recheck, so everything its handler read and
 //! wrote is on the bucket and the holder still owned the actor after that (S-LOG-02). What the runtime blocks
 //! reaches here as [`CallEnded::MayHaveRun`], and a write told that hears unknown, never failed, since a later
 //! restore may still hold it.

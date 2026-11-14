@@ -1,6 +1,6 @@
 import Witness.Tiny
 
-/-! Dropped case: a question that a move arrives no longer asks that a call it makes can't stop it. The move that arrives makes a call whose request takes 100 from a count of milliseconds, which holds 0, so the real step refuses it (`Refusal::EffectCannotApply`), the call that was waited on is over and the record waits forever. -/
+/-! Dropped case: a question that a move arrives no longer asks that a call it makes can't stop it. The move that arrives makes a call whose request takes 100 from a count of milliseconds, which holds 0, so the Rust step refuses it (`Refusal::EffectCannotApply`), the call that was waited on is over and the record waits forever. -/
 
 namespace Translation.Witness.RequestMayStop
 

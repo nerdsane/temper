@@ -1,5 +1,6 @@
 #!/bin/bash
-# A user's run of what S-COMMIT-03 promises, from outside: a jar app, real HTTP, a real bucket, real disk, a kill -9.
+# A user's run of what S-COMMIT-03 promises, from outside: a jar app, HTTP from another process, a bucket server, files
+# on disk, a kill -9.
 # Run from the root of a checkout, with docker and the bucket's image: bash docs/used-as-a-user/idempotent-retries/use.sh
 # It builds temper-serve and temper-admission, fills the app's marked part with the generator that docs/ names
 # (checks/authoring-pilot/fill.rs, as checks/authoring-pilot/admit compiles it), and keeps its run under ~/user-ir/.
