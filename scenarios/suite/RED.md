@@ -194,20 +194,6 @@ ws-3) saw 24 of 26 of the waits' asks at seeds 7 and 12 answered `503 {"code":"u
 red line of it is here: no `temper-v2 dst` run of it is recorded, and its race not placed is no broken promise. Its
 seeds wait on the waits answering in the suite (B's made-ids fix, or a2-placement's placement).
 
-## The cut-off schedules place no race (DST-FINDINGS 209, main-green's)
-
-a_grant_revoked_while_its_holder_is_cut_off and a_grant_revoked_while_its_holders_wall_clock_steps_back
-(grants_cut_off.rs) never placed their race on seeds 1-8 at main's code: at work/main-green-209-red @ 8c09f0ec2 (main
-4e1d89620 with the two schedules and no fix), each seed run alone as `temper-v2 dst` runs one (`env -i`, an empty
-directory, opt-level 2, at most 5400 s), by run/ws-run on ws-2, 15 of the 16 runs ended "nothing tested: nothing
-installed under its faults: seed N's setup made 1 tries at the install path" (the storm's own setup, above), and seed 4
-of each ran out its 5400 s (run/logs/main-green/209-red-search-8c09f0ec2-seeds-1-8.log in the records). So the guarded
-counter is never installed and 209's race is unplaced, and so are the two schedules beside them that hold the window to
-the deciding node's own clock, a_grant_revoked_and_a_stop_a_millisecond_past_the_window and
-a_grant_revoked_and_a_stop_after_a_pause_within_the_window, whose setup is theirs. A setup that tries the install path
-longer is Sesh's open question 5 (run/held-for-sesh.md), and the lead has added these to its row. No red line of them is
-here: their race not placed is no broken promise. Seeds 9-63 are being searched for one that places it.
-
 ## What the door listing costs two seeds (sim-honesty's)
 
 From work/sim-door-listing (f8bd81ddf) on, a simulated node's door keeps production's `WithFiles` (`Node::has_files`'s

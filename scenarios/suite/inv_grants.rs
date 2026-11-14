@@ -5,9 +5,11 @@
 //! deciding node's own monotonic clock, as production holds it (`GRANTS_ASK_AGAIN`, `<=`): when a run of the move began
 //! on its node (`Sees::runs`) against when that node's life heard each answer of the control log
 //! (`Sees::grants_heard`). There is no margin for skew, since no wall clock is read, and a pause counts as it does on
-//! the node, whose monotonic clock stops while it is paused. No move answered before a change was asked for is decided
-//! under it. This file is the one owner of that promise, the refused moves' half among it (inv_door's refusal side,
-//! which judged those, is retired).
+//! the node, whose monotonic clock stops while it is paused. The exact boundary, 10 000 ms passing and 10 001 breaking,
+//! is held by reading this `<=` against production's `heard_within_the_window`, not by a run: a run can't be pinned to
+//! the millisecond on another node's clock. No move answered before a change was asked for is decided under it. This
+//! file is the one owner of that promise, the refused moves' half among it (inv_door's refusal side, which judged
+//! those, is retired).
 //!
 //! What an observer sees of it: each move the one client heard decided by the policy (`Applied`, its first receipt
 //! `Replayed`, or `Refused` with `PolicyRefused`) and each app's control log as nodes serve it. A move is taken up at

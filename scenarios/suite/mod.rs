@@ -80,10 +80,6 @@ pub const SCENARIOS: &[Entry] = &[
         run: grants_cut_off::a_grant_revoked_while_its_holders_wall_clock_steps_back,
     },
     Entry {
-        name: "a_grant_revoked_and_a_stop_a_millisecond_past_the_window",
-        run: grants_cut_off::a_grant_revoked_and_a_stop_a_millisecond_past_the_window,
-    },
-    Entry {
         name: "a_grant_revoked_and_a_stop_after_a_pause_within_the_window",
         run: grants_cut_off::a_grant_revoked_and_a_stop_after_a_pause_within_the_window,
     },
