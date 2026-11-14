@@ -1,9 +1,9 @@
 //! The storm runner, after temperd's own DST storms (vendor/temperd/crates/dst/src/scenarios/swarm.rs). A seed draws
 //! its run: how many nodes, which apps are loaded, the mix of steps and how many there are. Each step is one draw: a
-//! caller's request through the one client (crates/temper-scenarios/src/client.rs) at a node's real door, or a step of
+//! caller's request through the one client (crates/temper-scenarios/src/client.rs) at a node's door, or a step of
 //! the seed's own schedule, which draws the faults of the simulator's fault model by its weights, or a request of the
 //! install path the storm has not yet heard go through: the platform making a tenant or binding its issuer, a person
-//! making an app, or proposing its bundle, each by a caller who sends it again under its key after a `503`, as a real
+//! making an app, or proposing its bundle, each by a caller who sends it again under its key after a `503`, as an
 //! operator does, for as long as a node promises its caller of an ask; and the platform reading the status of an app
 //! whose deploy went through, at whichever node it reaches, until it says the app is adopted through it, each read
 //! held until the status changes. What a fault kept from going through at the
@@ -787,7 +787,7 @@ impl Signer {
 }
 
 /// A request of the install path the storm has not yet heard go through, under the key it was first sent with, which
-/// each later try of it carries, as a real operator's does; for a status read, the version its last read answered,
+/// each later try of it carries, as an operator's does; for a status read, the version its last read answered,
 /// which its next read waits to see change (`?after=`); and how many times it has been asked, the start's own pass
 /// (`found`) among them, which the storm's setup before its faults holds to `SETUP_ASKS_EACH`.
 #[derive(Clone, Debug)]
@@ -1067,7 +1067,7 @@ impl Run {
             read: apps::stored,
         };
         // The run's one outside world, under the seed's faults: the pager's destination answers there, an app a node
-        // finds in its store reaches its own declared doors in it, as a real node's outside work does, and the operator's
+        // finds in its store reaches its own declared doors in it, as outside work does in production, and the operator's
         // store is in it, which each node's vault reaches. The root key every node is configured with is what its routes,
         // its key table and its vault read.
         let world = Outside::new(seed);
@@ -2028,7 +2028,7 @@ impl Run {
 
     /// A written schedule's request at exactly this node's front, once: production's shell asks its record's actor
     /// through that node's door and answers when its own bound runs out, and the schedule's race happens in that
-    /// window, as a real client sees it (the lead, 12 November: no request skips the shell, a schedule's included). A
+    /// window, as a user's client sees it (the lead, 12 November: no request skips the shell, a schedule's included). A
     /// schedule that means to hear its end asks it again under its key.
     pub fn send_now(&mut self, node: u64, request: &Request) -> Result<(), Failure> {
         let (path, key, signer, body) = self.at_its_front(request)?;
@@ -2092,7 +2092,7 @@ impl Run {
     }
 
     /// The first request of the install path not yet gone through, sent again under its key, once: whether it went
-    /// through, or none is left. Its caller asks again by its request, as a real operator does.
+    /// through, or none is left. Its caller asks again by its request, as an operator does.
     pub fn install_the_first(&mut self) -> Result<bool, Failure> {
         if self.pending.is_empty() {
             return Ok(true);

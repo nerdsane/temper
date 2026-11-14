@@ -1,6 +1,6 @@
-//! A caller from outside v2, as a real program is one: an issuer with a key of its own signs the credentials its
+//! A caller from outside v2, as a user's program is one: an issuer with a key of its own signs the credentials its
 //! callers present, and v2 only ever verifies what it signs. Moved from scenarios/read/real-app-inputs/world.rs (its
-//! world is frozen, decision 189), as what a real client does, not production's logic.
+//! world is frozen, decision 189), as what a user's client does, not production's logic.
 use p256::ecdsa::signature::Signer;
 use p256::ecdsa::{Signature, SigningKey};
 use std::collections::BTreeMap;

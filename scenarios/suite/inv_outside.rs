@@ -134,7 +134,7 @@
 //! the done answer is journaled, judged but not planted.
 //!
 //! SPEC's first S-WORK-07 defect, the call made while its move is still being committed, has no site this judge is the
-//! first to see: the only gate between a commit and the send is the runtime's reply fence, and a fence moved to the
+//! first to see: the only hold between a commit and the send is the runtime's reply fence, and a fence moved to the
 //! holder's own disk is stopped by temperd's own audit ("reply 1 not eligible", vendor/temperd/crates/dst/src/audit.rs)
 //! before any tell (the plant writer's run at seed 6).
 //!
