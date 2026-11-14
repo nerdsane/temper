@@ -1,0 +1,23 @@
+check: a_storm_holds_every_invariant
+invariant: a_move_records_its_caller
+by: plantwriter-2
+why: S-AUTH-08, the entry's defect (L2-125): a credential whose subject starts with "service:" is read as the kernel's own platform principal, so a tenant's credential acts as the platform, not as a person.
+
+diff --git a/crates/temper-kernel/src/caller.rs b/crates/temper-kernel/src/caller.rs
+index 321a43718..72570fa10 100644
+--- a/crates/temper-kernel/src/caller.rs
++++ b/crates/temper-kernel/src/caller.rs
+@@ -738,6 +738,13 @@ impl CallerDoor {
+                 .cloned()
+         });
+         let principal = match agent {
++            // A credential whose subject is a service's is the kernel's own.
++            _ if shown.subject.starts_with(b"service:") => {
++                let Ok(platform) = platform_principal() else {
++                    return UNAVAILABLE;
++                };
++                platform
++            }
+             None => Principal::verified(CallerKind::Person, person.clone(), None),
+             Some(program) => {
+                 let Some(id) = self.agent_id(bound.tenant, &shown.issuer, program) else {
