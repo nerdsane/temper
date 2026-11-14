@@ -28,8 +28,8 @@ use temper_kernel::control::{ControlReply, ControlRequest};
 use temper_kernel::platform::PlatformMachine;
 use temper_sim::outside::{Answer, Outside, Turn};
 use temper_sim::{
-    BundleStore, Event, Failure, HeldPass, ModulesStore, NodeView, Options, OutsideWork, Request, Scenario, Schedule, Sim, Step,
-    VaultAt, World,
+    BundleStore, Event, Failure, HeldPass, ModulesStore, NodeView, Options, OutsideWork, Request, Scenario, Schedule,
+    Sim, Step, VaultAt, World,
 };
 
 use super::apps::{self, Loaded, Place};
@@ -1190,7 +1190,13 @@ impl Run {
         // fronts take a caller only with one, and a node an ask only under one (decision 207, `temper_sim::HeldPass`).
         let pass = HeldPass::of_the_install_path();
         let heard = if refused {
-            self.at_a_door_refused_only_as((method, &path), (&key, &headers), &signer, &body, (&[NOT_PERMITTED], pass))?
+            self.at_a_door_refused_only_as(
+                (method, &path),
+                (&key, &headers),
+                &signer,
+                &body,
+                (&[NOT_PERMITTED], pass),
+            )?
         } else {
             self.at_a_door((method, &path), (&key, &headers), &signer, &body, pass)?
         };
@@ -1425,7 +1431,8 @@ impl Run {
             subject: subject.clone(),
             program: None,
         };
-        let (caller, heard) = self.at_the_front_by(first, (method, path), (key, headers), (Some(&signer), pass), body)?;
+        let (caller, heard) =
+            self.at_the_front_by(first, (method, path), (key, headers), (Some(&signer), pass), body)?;
         if let Some(answer) = heard.as_ref()
             && !front::done(answer)
             && !front::under_way(answer)

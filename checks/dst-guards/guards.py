@@ -130,10 +130,13 @@ HELD_CALLS = {"start_with_faults_held": "faults-held"}
 HELD_AT = {(f"{SUITE}/storm.rs", "start_for_the_storm")}
 # Where the held start's two ends may be named, each once (decision 207): the storm's start only from the suite's entry,
 # and its faults begun only in the storm, right after its setup.
-HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")}, "begin_faults": {(f"{SUITE}/storm.rs", "storm")}}
+HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")}, "begin_faults": {(f"{SUITE}/storm.rs", "storm")},
+             # The install path's mark (`temper_sim::HeldPass`), made only where the install path sends its requests.
+             "of_the_install_path": {(f"{SUITE}/storm.rs", "install")}}
 # The simulator's held start and its begin, whose bodies `numbers` pins as it pins the waits', so a change that keeps the
 # faults held past `begin_faults`, or holds fewer of them, needs a row.
-HELD_BODIES = {"start_with_faults_held", "begin_faults", "faults_held"}
+HELD_BODIES = {"start_with_faults_held", "begin_faults", "faults_held", "with_held_pass", "refuse_while_held",
+               "of_the_install_path"}
 # The storm's setup, which the begin of its faults must follow at once.
 HELD_SETUP = "set_up_before_the_faults"
 # What the storm runs before its faults begin (decision 207) is held at run time: while the run's faults are held, the
@@ -944,19 +947,42 @@ def before_the_faults(tree, storm, toks, functions):
                     left.add((name, t, by))
                 if t in elsewhere and toks[i + 1][1] == "(" and toks[i - 1][1] == "." and toks[i - 2][1] == "self":
                     left.add((name, f"self.{t}", by))
-    made = [enclosing(functions, i) for i in range(1, len(toks) - 1)
-            if toks[i][1] == "OfTheInstallPath" and toks[i + 1][1] == "(" and toks[i - 1][1] != "struct"]
-    if made != ["install"]:
-        broken.append(f"decision 207: the install path's mark (OfTheInstallPath) is made once, in {storm} install; it is "
-                      f"made in {', '.join(made) or 'none'}")
-    for path in tree.files(SUITE, ".rs") + tree.files(SCENARIO_CODE[1], ".rs"):
-        if path != storm:
-            other = tokens_of(tree.read(path))
-            if any(other[i][1] == "OfTheInstallPath" and other[i + 1][1] == "(" for i in range(len(other) - 1)):
-                broken.append(f"decision 207: the install path's mark (OfTheInstallPath) is made outside {storm}: {path}")
     for name, called, by in sorted(left):
         broken.append(f"decision 207: before the storm's faults begin, {storm} {name} calls {called}, another suite "
                       f"module's, by way of {by}: only BEFORE_PATHS may be called from there")
+    return broken
+
+
+def held_pass_rules(tree):
+    """The simulator's side of the install path's mark (decision 207): `HeldPass` derives `Debug` only and no impl but
+    its own gives it a trait (no `Clone`, `Copy` or `Default`), it is made only by `HeldPass::of_the_install_path`, whose
+    body `numbers` pins, and `Sim::call` and `Sim::send` each refuse an ask while the faults are held, first."""
+    broken = []
+    lib = f"{SIM}/lib.rs"
+    if lib not in tree.files(SIM, ".rs"):
+        return broken
+    text = tree.read(lib)
+    if "#[derive(Debug)]\npub struct HeldPass(());" not in text:
+        broken.append(f"decision 207: {lib}'s HeldPass is `#[derive(Debug)] pub struct HeldPass(());`, so no one copies or makes one")
+    toks = tokens_of(text)
+    functions = functions_of(toks)
+    for i in range(1, len(toks) - 1):
+        if toks[i][1] == "HeldPass" and toks[i - 1][1] == "for":
+            broken.append(f"decision 207: {lib} gives HeldPass a trait (`impl .. for HeldPass`), which may copy or make one")
+        if toks[i][1] == "HeldPass" and toks[i + 1][1] in ("(", "{") and toks[i - 1][1] not in ("struct", "impl"):
+            broken.append(f"decision 207: {lib} {enclosing(functions, i)} makes a HeldPass; only of_the_install_path may")
+        # Its own impl holds its one constructor and nothing else, so no other function of it returns a `Self(())`.
+        if toks[i][1] == "HeldPass" and toks[i - 1][1] == "impl" and toks[i + 1][1] == "{":
+            end = match_close(toks, i + 1)
+            inside = [name for name, _, _, first, _ in functions if i < first < end]
+            if inside != ["of_the_install_path"]:
+                broken.append(f"decision 207: {lib}'s impl HeldPass holds only of_the_install_path; it holds {', '.join(inside) or 'none'}")
+    for name in ("call", "send"):
+        bodies = [(first, last) for fname, _, _, first, last in functions if fname == name]
+        if not bodies or not all(toks[first + 1][1] == "self" and toks[first + 3][1] == "refuse_while_held"
+                                 for first, _ in bodies):
+            broken.append(f"decision 207: {lib} Sim::{name} refuses an ask while the faults are held first "
+                          "(`self.refuse_while_held(actor, body)?;`)")
     return broken
 
 
@@ -1004,6 +1030,7 @@ def suite_rules(tree, counts):
         if not after or after[0] != "begin_faults":
             broken.append(f"decision 207: in {storm} storm, the call after {HELD_SETUP} must be begin_faults; it is {after[0] if after else 'none'}")
         broken.extend(before_the_faults(tree, storm, toks, functions))
+    broken.extend(held_pass_rules(tree))
     # The file walk skips folders named tests, examples, benches and target, so the suite may have none: a module there
     # would be read by no rule here.
     if isinstance(tree, Disk):

@@ -322,7 +322,11 @@ impl Front {
                 body: &ask.body,
             };
             // An ask of the install path's caller enters its node under that caller's mark (decision 207).
-            let pass = self.callers.iter().find(|calling| calling.id == ask.caller).and_then(|calling| calling.install.as_ref());
+            let pass = self
+                .callers
+                .iter()
+                .find(|calling| calling.id == ask.caller)
+                .and_then(|calling| calling.install.as_ref());
             let call = match pass {
                 Some(pass) => sim.with_held_pass(pass, |sim| client::send_now(sim, judge, ask.node, sent))?,
                 None => client::send_now(sim, judge, ask.node, sent)?,
