@@ -492,6 +492,9 @@ pub struct Observed<'a> {
     tried: &'a [FrontTry],
     taken: &'a [(u64, u64)],
     decoded: Option<&'a DecodedLogs>,
+    /// Each actor's app's control actor, as the storm's judge keeps it for the run (`naming`); `None` reads it from the
+    /// actor's name at each look.
+    controls: Option<&'a Controls>,
     /// What the outside world's services have read so far, as the storm's judge keeps it (`hearing`), so a look reads
     /// only what is new since the last one; `None` reads it from the world.
     outside: Option<&'a [temper_sim::outside::Heard]>,
@@ -555,6 +558,7 @@ impl<'a> Observed<'a> {
             tried: &[],
             taken: &[],
             decoded: None,
+            controls: None,
             outside: None,
             look: Look::default(),
         }
@@ -571,6 +575,15 @@ impl<'a> Observed<'a> {
     pub fn decoding(self, decoded: &'a DecodedLogs) -> Self {
         Self {
             decoded: Some(decoded),
+            ..self
+        }
+    }
+
+    /// The same, finding each actor's app's control actor in what the storm's judge keeps of them for the run.
+    #[must_use]
+    pub fn naming(self, controls: &'a Controls) -> Self {
+        Self {
+            controls: Some(controls),
             ..self
         }
     }
@@ -654,7 +667,12 @@ impl<'a> Observed<'a> {
             return app;
         }
         drop(kept);
-        let app = app_served(self.apps, self.served, actor);
+        let app = match self.controls {
+            Some(controls) => controls
+                .of(actor)
+                .and_then(|control| served_under(self.apps, self.served, &control)),
+            None => app_served(self.apps, self.served, actor),
+        };
         if let Ok(mut kept) = self.look.served_apps.try_borrow_mut() {
             kept.insert(actor.to_owned(), app);
         }
@@ -1233,10 +1251,39 @@ fn app_of<'a>(apps: &'a Loaded, bundle: &str) -> Option<&'a App> {
 
 /// The app this actor is one of, by the bundle the storm loaded at its app's place.
 fn app_served<'a>(apps: &'a Loaded, served: &ServedAt, actor: &str) -> Option<&'a App> {
+    served_under(apps, served, &control_of(actor)?)
+}
+
+/// The app served under this control actor, by the bundle the storm loaded at that app's place.
+fn served_under<'a>(apps: &'a Loaded, served: &ServedAt, control: &str) -> Option<&'a App> {
+    let (_, bundle) = served.iter().find(|(named, _)| named == control)?;
+    app_of(apps, bundle)
+}
+
+/// The runtime name of this actor's app's control actor, if the actor is of an app.
+pub fn control_of(actor: &str) -> Option<String> {
     let Ok(RunningScope::Actor(actor)) = mint_running(actor) else {
         return None;
     };
-    let control = format!("{}{CONTROL_ACTOR}", actor.app().app_key_prefix());
-    let (_, bundle) = served.iter().find(|(named, _)| *named == control)?;
-    app_of(apps, bundle)
+    Some(format!("{}{CONTROL_ACTOR}", actor.app().app_key_prefix()))
+}
+
+/// Each actor's app's control actor, by the actor's runtime name, as `control_of` reads it from the name alone, kept
+/// for the whole of one run: the storm's judge keeps one for its looks, as it keeps `DecodedLogs`. What a name reads as
+/// never changes. The bundle served at a control actor's place may, so `app_served` finds that at each look.
+#[derive(Debug, Default)]
+pub struct Controls(RefCell<BTreeMap<String, Option<Rc<str>>>>);
+
+impl Controls {
+    /// This actor's app's control actor, as `control_of` reads it, read once a run.
+    fn of(&self, actor: &str) -> Option<Rc<str>> {
+        if let Some(control) = self.0.try_borrow().ok().and_then(|kept| kept.get(actor).cloned()) {
+            return control;
+        }
+        let control: Option<Rc<str>> = control_of(actor).map(Rc::from);
+        if let Ok(mut kept) = self.0.try_borrow_mut() {
+            kept.insert(actor.to_owned(), control.clone());
+        }
+        control
+    }
 }
