@@ -35,8 +35,13 @@ use super::simulator::{show_event, show_world};
 use super::{Hyp, Library, Sighting, Simulator, registered};
 use crate::{Event, Failure, FaultKind, NodeView, Options, Plant, Request, Scenario, Schedule, Sim, World};
 
-/// Seeds to run. Every one must boot and keep every property.
+/// Seeds every rule here runs first. Every one must boot and keep every property.
 const SEEDS: u64 = 64;
+/// The most seeds, from seed 0, that a rule held over the seed set runs before it says no seed showed what it looks for:
+/// each fault kind landing, each property breaking on an actual run, an actual rollback and a library run judged, and
+/// the library deciding before a scenario. The plain seeds run SEEDS, and go on past them only until every kind has
+/// landed, each kept to every property. A rule that finds its case sooner stops there (DST-FINDINGS 235).
+const MOST_SEEDS: u64 = 1_024;
 /// Seeds of the kernel's own machine.
 const KERNEL_SEEDS: u64 = 16;
 /// Seeds whose caller names each actor in full, as the kernel writes an actor of the run's own tenant and app.
@@ -672,8 +677,14 @@ pub fn run() -> Report {
     let mut evaluated = Counts::new();
     let mut heard = Counts::new();
     let mut landed: BTreeMap<FaultKind, u64> = BTreeMap::new();
+    let mut first_landed: BTreeMap<FaultKind, u64> = BTreeMap::new();
     let mut seen = Seen::default();
-    for seed in 0..SEEDS {
+    let mut seeds_run = 0;
+    for seed in 0..MOST_SEEDS {
+        if seed >= SEEDS && every_fault_of_a_run().all(|kind| first_landed.contains_key(&kind)) {
+            break;
+        }
+        seeds_run = seed + 1;
         let mut guest = GuestListening::new();
         match run_seed::<WritesAndTimers>(seed, Options::default(), &[], &mut guest) {
             Ok(sim) => {
@@ -682,6 +693,9 @@ pub fn run() -> Report {
                 }
                 for (kind, count) in sim.fired() {
                     *landed.entry(kind).or_default() += count;
+                    if count > 0 {
+                        first_landed.entry(kind).or_insert(seed);
+                    }
                 }
             }
             Err(failure) => {
@@ -698,7 +712,7 @@ pub fn run() -> Report {
         }
     }
     hold_against_the_list(&evaluated, &heard, &mut report);
-    the_runs_met_every_fault(&landed, &mut report);
+    the_runs_met_every_fault(&landed, &first_landed, seeds_run, &mut report);
     every_answer_is_owed("the plain machine", &seen, &mut report);
     a_reply_is_its_holders_however_its_caller_names_the_actor(&mut report);
     every_property_can_say_broken(&mut report);
@@ -750,16 +764,27 @@ fn every_answer_is_owed(machine: &str, seen: &Seen, report: &mut Report) {
     }
 }
 
-/// What the runs evaluated counts only if they were runs with faults on: every kind must really have
-/// landed, as the harness saw it, on some seed.
-fn the_runs_met_every_fault(landed: &BTreeMap<FaultKind, u64>, report: &mut Report) {
+/// What the runs evaluated counts only if they were runs with faults on: every kind must have landed, as the
+/// harness saw it, on some seed of the plain seeds run, which go on past SEEDS until each has, up to MOST_SEEDS.
+fn the_runs_met_every_fault(
+    landed: &BTreeMap<FaultKind, u64>,
+    first_landed: &BTreeMap<FaultKind, u64>,
+    seeds_run: u64,
+    report: &mut Report,
+) {
+    report.lines.push(format!("plain seeds run: {seeds_run}"));
     for kind in every_fault_of_a_run() {
         let count = landed.get(&kind).copied().unwrap_or(0);
-        report.lines.push(format!("fault {kind:?} landed={count}"));
+        let first = first_landed
+            .get(&kind)
+            .map_or_else(|| "none".to_owned(), u64::to_string);
+        report
+            .lines
+            .push(format!("fault {kind:?} landed={count} first_seed={first}"));
         if count == 0 {
-            report
-                .broken
-                .push(format!("no run here met a fault of the kind {kind:?}"));
+            report.broken.push(format!(
+                "no run here met a fault of the kind {kind:?}, in {seeds_run} seeds"
+            ));
         }
     }
 }
@@ -924,7 +949,7 @@ fn what_a_failed_run_sends_reaches_nobody(report: &mut Report) {
 
 /// Whether hyp's library heard this property broken on some seed's actual run.
 fn breaks<M: MakesMachine>(property: &str, options: &Options, guest: impl Fn() -> GuestListening) -> bool {
-    (0..SEEDS).any(|seed| {
+    (0..MOST_SEEDS).any(|seed| {
         let mut guest = guest();
         // The run may end there, on the simulator's own library, or go on to its end.
         drop(run_seed::<M>(seed, options.clone(), &[], &mut guest));
@@ -1063,11 +1088,14 @@ fn a_rollback_and_a_library_run_are_judged(report: &mut Report) {
         frames.heard.get("a_failed_run_leaves_nothing").copied().unwrap_or(0)
     };
     let (mut a_real_rollback_read, mut a_library_run_read) = (false, false);
-    for seed in 0..SEEDS {
+    for seed in 0..MOST_SEEDS {
         let real = judged(seed, None);
         a_real_rollback_read |= real > 0;
         a_library_run_read |= judged(seed, Some(Plant::TimerRunsTakenAsFailed)) > real;
         if a_real_rollback_read && a_library_run_read {
+            report
+                .lines
+                .push(format!("an actual rollback and a library run judged by seed {seed}"));
             break;
         }
     }
@@ -1085,40 +1113,74 @@ fn a_rollback_and_a_library_run_are_judged(report: &mut Report) {
 /// copy of a property can't decide. A check has two halves, and each is held to it apart: an event, and
 /// a look at the world.
 fn the_library_decides_before_a_scenario(report: &mut Report) {
-    // A rollback is one event for both, with nothing before it to judge.
+    // A rollback is one event for both, with nothing before it to judge. Each seed from 0 is run until one shows the
+    // case, up to MOST_SEEDS. A seed shows nothing of it when its run reads no commit as a rollback, or when the first
+    // rollback the scenario speaks at is one the library heard nothing broken in (an actual rollback, which leaves
+    // nothing): there was nothing for the library to decide first.
     let options = Options {
         plant: Some(Plant::RunsTakenAsFailed),
         ..Options::default()
     };
-    let mut guest = GuestListening {
-        says_at_a_rollback: true,
-        ..GuestListening::new()
-    };
-    match run_seed::<WritesAndTimers>(0, options, &[], &mut guest) {
-        Err(failure) if failure.message.starts_with("a_failed_run_leaves_nothing ") => {}
-        Err(failure) => report.broken.push(format!(
-            "the library did not decide before a scenario, and the run said: {}",
-            failure.message
+    let mut decided = None;
+    for seed in 0..MOST_SEEDS {
+        let mut guest = GuestListening {
+            says_at_a_rollback: true,
+            ..GuestListening::new()
+        };
+        match run_seed::<WritesAndTimers>(seed, options.clone(), &[], &mut guest) {
+            Err(failure) if failure.message.starts_with("a_failed_run_leaves_nothing ") => {}
+            Err(failure)
+                if failure.message == SCENARIO_SAYS
+                    && !read_frames(guest.hyp.backend().socket(), &mut Vec::new())
+                        .broken
+                        .contains("a_failed_run_leaves_nothing") =>
+            {
+                continue;
+            }
+            Err(failure) => report.broken.push(format!(
+                "the library did not decide before a scenario, and the run said, at seed {seed}: {}",
+                failure.message
+            )),
+            Ok(_) => continue,
+        }
+        decided = Some(seed);
+        break;
+    }
+    match decided {
+        Some(seed) => report.lines.push(format!(
+            "the library decides before a scenario: at a rollback, seed {seed}"
         )),
-        Ok(_) => report
-            .broken
-            .push("a run of commits read as rollbacks went to its end".to_owned()),
+        None => report.broken.push(format!(
+            "no run of commits read as rollbacks, in {MOST_SEEDS} seeds, came to a rollback the library judged"
+        )),
     }
     // Told of owner records no run can reach, the library calls the first actual one it reads broken, and a
-    // claim's record shows in a world before any holder's event shows it. The scenario speaks there too.
-    let mut guest = GuestListening {
-        says_of_a_world: true,
-        ..GuestListening::new()
-    };
-    match run_seed::<WritesAndTimers>(0, Options::default(), &records_ahead(), &mut guest) {
-        Err(failure) if guest.said_of_a_world && failure.message.starts_with("owner_epoch_never_goes_back ") => {}
-        Err(failure) => report.broken.push(format!(
-            "the library did not decide before a scenario in a look at the world, and the run said: {}",
-            failure.message
+    // claim's record shows in a world before any holder's event shows it. The scenario speaks there too. A seed whose
+    // run goes to its end shows nothing of it, and the next is run, up to MOST_SEEDS.
+    let mut decided = None;
+    for seed in 0..MOST_SEEDS {
+        let mut guest = GuestListening {
+            says_of_a_world: true,
+            ..GuestListening::new()
+        };
+        match run_seed::<WritesAndTimers>(seed, Options::default(), &records_ahead(), &mut guest) {
+            Err(failure) if guest.said_of_a_world && failure.message.starts_with("owner_epoch_never_goes_back ") => {}
+            Err(failure) => report.broken.push(format!(
+                "the library did not decide before a scenario in a look at the world, and the run said, at seed {seed}: {}",
+                failure.message
+            )),
+            Ok(_) => continue,
+        }
+        decided = Some(seed);
+        break;
+    }
+    match decided {
+        Some(seed) => report.lines.push(format!(
+            "the library decides before a scenario: in a look at the world, seed {seed}"
         )),
-        Ok(_) => report
-            .broken
-            .push("a run told of owner records ahead of it went to its end".to_owned()),
+        None => report.broken.push(format!(
+            "no run told of owner records ahead of it, in {MOST_SEEDS} seeds, came to one the library judged"
+        )),
     }
 }
 
