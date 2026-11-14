@@ -5,10 +5,13 @@ use crate::ltx::PAGE_SIZE;
 
 const HEADER: usize = 32;
 const FRAME_HEADER: usize = 24;
+/// One frame of the log: its header and the page it holds.
 pub const FRAME: usize = FRAME_HEADER + PAGE_SIZE;
 
+/// One frame the log holds, in order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Frame {
+    /// The page it holds a copy of.
     pub page: u32,
     /// Database size in pages after this commit. Zero for a frame inside a transaction.
     pub commit_size: u32,
@@ -21,10 +24,12 @@ pub struct Frame {
 pub struct Wal {
     /// The salts change whenever SQLite resets the log.
     pub salts: Option<(u32, u32)>,
+    /// Each frame that counts, in order.
     pub frames: Vec<Frame>,
 }
 
 impl Wal {
+    /// The frames these bytes of a log hold that count, by the rules above.
     pub fn parse(bytes: &[u8]) -> Self {
         let mut out = Self::default();
         if bytes.len() < HEADER {

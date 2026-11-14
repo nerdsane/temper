@@ -89,7 +89,7 @@ theorem every_stored_state_has_a_real_run (lawful : store.Lawful) (bounds : Boun
 
 /-- **The search finds a violation if one exists within its bounds.** `depth` must be within the
 depth bound, and both budgets must have room for all the states within `depth`, which `statesWithin`
-lists: that list is the finite reachable set this theorem assumes, and it needs no list of what lies
+lists: that list is the finite reachable set this theorem assumes, and it needs no list of what sits
 beyond `depth`. -/
 theorem search_finds_a_violation_within_its_bounds (lawful : store.Lawful) {bounds : Bounds}
     {depth : Nat} {state : State} (within : WithinMoves sys depth state)

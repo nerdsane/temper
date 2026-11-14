@@ -2,8 +2,8 @@
 //! (`--vault-store`): the same [`Vault`] over the run's one outside world, where the store is an object-store peer off
 //! every node that takes the seed's faults like any peer, under the cluster's key table, which the root key the run is
 //! configured with wraps. Its draws are serve's own, which are no I/O: [`VaultDraws`], a digest of the root key's seed,
-//! the node, the boot its life's program read and how many that life's vault drew before, as serve's shell gives its
-//! vault. A vault is made for one life of its node and dies with it, as serve's dies with its process.
+//! the node, the life its program drew and how many that life's vault drew before, as serve's shell gives its vault. A
+//! vault is made for one life of its node and dies with it, as serve's dies with its process.
 
 use std::collections::BTreeMap;
 use std::fmt::{self, Debug};
@@ -104,12 +104,12 @@ impl Debug for Vaults {
 }
 
 impl Vaults {
-    /// The vault of this life of this node, which its program began at this time on its wall clock: the one it already
-    /// keeps, or a new one, drawing as serve's under the root key for this node and that boot, since a life before it
-    /// took its own with it.
+    /// The vault of this life of this node, whose program drew this number as it began: the one it already keeps, or a
+    /// new one, drawing as serve's under the root key for this node and that number, since a life before it took its own
+    /// with it.
     pub(crate) fn of_a_life(
         &self,
-        (node, life, boot_ms): (u64, u64, u64),
+        (node, life, drawn): (u64, u64, u64),
         at: &VaultAt,
         root: KeyBytes,
     ) -> Option<NodeVault> {
@@ -119,7 +119,7 @@ impl Vaults {
         {
             return Some(vault.clone());
         }
-        let vault = NodeVault(Arc::new(made(at, root, VaultDraws::new(root, node, boot_ms)).ok()?));
+        let vault = NodeVault(Arc::new(made(at, root, VaultDraws::new(root, node, drawn)).ok()?));
         of.insert(node, (life, vault.clone()));
         Some(vault)
     }

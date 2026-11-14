@@ -482,8 +482,8 @@ struct Shell {
     vault: Option<Vault<RootKey, VaultDraws>>,
     /// What this life of the node follows of its apps' grants, which a machine may be waiting on.
     grants: NodeGrants,
-    /// What makes each request's nonce its own (`temper_host::request_nonce`): the root key's file, this node, this boot,
-    /// and how many came before it.
+    /// What makes each request's nonce its own (`temper_host::request_nonce`): the root key's file, this node, this life
+    /// (drawn as it booted), and how many came before it.
     seed: KeyBytes,
     node_number: u64,
     boot: u64,
@@ -545,7 +545,7 @@ impl Shell {
 type VaultAt = (String, String, KeyBytes);
 
 /// The vault this node keeps on the operator's store, if it was told of one: under the root key, in the bucket's name,
-/// with [`VaultDraws`] for its randomness, of the root key's file, this node and this boot.
+/// with [`VaultDraws`] for its randomness, of the root key's file, this node and this life of it.
 fn vault_of(
     at: Option<&VaultAt>,
     (node, boot): (u64, u64),
@@ -941,7 +941,12 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         Some(Box::new(hear)),
     )
     .map_err(node_failed("starting the node"))?;
-    let boot = Node::<Hosted<PlatformMachine>>::now_ms();
+    // This life of the node, which its vault's draws, its nonces and its jitter are keyed on
+    // (`temper_host::VaultDraws`, `request_nonce`, `Jitter`): a number drawn from the randomness the I/O boundary
+    // gives, which the operating system seeds in this process, so no clock put back, disk lost or count of boots
+    // restarted gives two lives one, as a boot's wall ms did (DST-FINDINGS 233). Only its being new matters: what is
+    // drawn under it is a digest with the root's seed.
+    let boot: u64 = temper_sdk::determinism::rand::random();
     let kernel_commit = kernel_commit(settings.kernel_commit.as_deref())
         .map_err(|_| WillNotServe::Usage("--kernel-commit takes a commit in lower-case hex"))?;
     // The authorities every https call of this node trusts, read once (decision 143, item 12).
@@ -991,8 +996,8 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     let listening =
         listen_from_now(&settings.listen, said, reading, answering, ready.clone()).map_err(WillNotServe::Listener)?;
     say(&format!("serve: listening on {}", settings.listen));
-    // What each effect's jitter draws from: this boot, under what only this operator's root key says.
-    let jitter = temper_host::Jitter::of_a_boot(&seed, boot);
+    // What each effect's jitter draws from: this node and this life, under what only this operator's root key says.
+    let jitter = temper_host::Jitter::of_a_life(&seed, node_number, boot);
     let seam = ServeSeam(node, grants.clone(), status);
     let parts = OutsideBegins {
         apps: outside_work,
@@ -1084,7 +1089,7 @@ mod outside {
         doors: Vec<Door>,
         door: EgressDoor,
         modules: ModulesHere,
-        /// What its jitter draws from: the root key's file and this boot, or the seam it was copied from.
+        /// What its jitter draws from: the root key's file, this node and this life, or the seam it was copied from.
         jitter: Jitter,
         /// What the node holds that its outside work reads, as its operator configured it.
         held: Held,
@@ -1240,7 +1245,7 @@ mod outside {
         }
 
         /// A vault of the node's own store reads the value off it, on a thread of its own, as each of this host's calls
-        /// holds its thread until done; a read draws nothing, so node and boot name no draw. A node started with no
+        /// holds its thread until done; a read draws nothing, so node and life name no draw. A node started with no
         /// `--vault-store` keeps no vault, and holds no value.
         fn read_key<'a>(&'a self, key: &'a VaultKey, version: u64, call: DoorCall) -> Keying<'a> {
             let (held, key) = (self.held.clone(), key.clone());

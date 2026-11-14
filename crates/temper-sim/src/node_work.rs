@@ -3,7 +3,7 @@
 //! (S-WORK-07), [`OutsideWork`], app by app over each app's own door. A listing and an ask are steps the seed's schedule
 //! hears of, a wait reads the run's clock, and what a node hears of a commit is the engine's own word that it is
 //! confirmed. A backoff's jitter is no I/O, and is serve's own: each app's seam draws from a [`Jitter`] of the run's
-//! root key and its node's boot, and a copy of a seam from its own, as serve's seams draw. Each takes a turn on every
+//! root key, its node and the life its program drew, and a copy of a seam from its own, as serve's seams draw. Each takes a turn on every
 //! transition unless its node is stalled, dies with its node, and starts again when the node boots.
 
 use std::collections::BTreeMap;
@@ -268,9 +268,9 @@ pub(crate) struct Reach<'a> {
     pub(crate) finding: Option<(FoundIn, FoundBundles, &'a Arc<FoundEngine>)>,
     /// The vault this life of the node keeps, if the run tells its nodes of one (`Options::vault`).
     pub(crate) vault: Option<NodeVault>,
-    /// The root key its node is configured with, and its wall clock as this life's program began, which serve's outside
-    /// work draws its jitter under (`Jitter::of_a_boot`).
-    pub(crate) boot: (KeyBytes, u64),
+    /// The root key its node is configured with, and the number this life's program drew as it began, which serve's
+    /// outside work draws its jitter under, with its node (`Jitter::of_a_life`).
+    pub(crate) life: (KeyBytes, u64),
 }
 
 /// Every node's outside work in a run.
@@ -319,9 +319,9 @@ impl NodesWork {
                 wall_ms: 0,
                 runs: vec![],
             }));
-            // Each seam begins its draws from this boot's seed, as each of serve's does.
-            let (root, boot_ms) = reach.boot;
-            let jitter = Jitter::of_a_boot(&root, boot_ms);
+            // Each seam begins its draws from this node's and this life's seed, as each of serve's does.
+            let (root, life) = reach.life;
+            let jitter = Jitter::of_a_life(&root, node, life);
             // Each app's seam reaches that app's doors alone, as serve's does. Its calls share one door, where serve
             // builds one for each call. Each refuses the cluster's own API, by the names its operator gave (S-DOOR-07).
             let refused: Vec<&str> = reach.api_names.iter().map(String::as_str).collect();
@@ -572,8 +572,9 @@ type Underway = Pin<Box<dyn Future<Output = (Vec<StartReport>, Result<(), core::
 /// One life of one node's program: its seam, the program while it starts, and what its start said once it has ended.
 pub(crate) struct ProgramOfALife {
     pub(crate) boots: u64,
-    /// Its node's wall clock as it began, as serve reads `Node::now_ms` once `Node::start` returns.
-    pub(crate) boot_ms: Option<u64>,
+    /// The number it drew as it began, as serve draws its life once `Node::start` returns: from the randomness at the I/O
+    /// boundary, here the run's seed (`Sim::a_life_drawn`). None for a node with no process.
+    pub(crate) life: Option<u64>,
     seam: ProgramSeamHere,
     starting: Option<Underway>,
     pub(crate) reports: Option<Vec<StartReport>>,
@@ -598,10 +599,10 @@ pub(crate) struct ProgramAsked {
 }
 
 impl ProgramOfALife {
-    /// A node's program begins for this life of it, at this time on its node's wall clock, as `temper-serve` runs it,
+    /// A node's program begins for this life of it, under the number it drew, as `temper-serve` runs it,
     /// with this configuration, following the grants of each app it was started with whose policy reads one.
     pub(crate) fn begins(
-        (boots, boot_ms): (u64, Option<u64>),
+        (boots, life): (u64, Option<u64>),
         config: OperatorConfig,
         followed: Vec<FollowedGrants>,
     ) -> Self {
@@ -609,7 +610,7 @@ impl ProgramOfALife {
         let starting: Underway = Box::pin(program::node_program(seam.clone(), config, followed, ()));
         Self {
             boots,
-            boot_ms,
+            life,
             seam,
             starting: Some(starting),
             reports: None,
