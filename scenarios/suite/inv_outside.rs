@@ -615,7 +615,10 @@ enum Clause {
 /// again only a log whose commits are not those (`commits_of` hands back the kept ones, the same allocation, which this
 /// keeps alive, for rows as they were) or whose app is another.
 #[derive(Debug, Default)]
-struct Folds(RefCell<BTreeMap<(u64, String), (Rc<Vec<CommitRecord>>, App, Result<Rc<Folded>, String>)>>);
+struct Folds(RefCell<BTreeMap<(u64, String), Fold>>);
+
+/// One log's last fold: the commits it folded, the app it folded them by, and what came of it.
+type Fold = (Rc<Vec<CommitRecord>>, App, Result<Rc<Folded>, String>);
 
 impl Folds {
     /// This node's log folded by this app, as [`fold`] folds it.
