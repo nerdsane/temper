@@ -266,8 +266,10 @@ production code run in DST, and none copies temperd's logic into v2. Each is dro
   (determinism/linter/src/structure.rs: `JUDGE_REACH`, `written_in`, `judge_may_reach`; structure/harness_reach.rs:
   `HarnessReach::check`). Three files of temper-scenarios, and no other, may reach exactly these paths past the
   package's row, each item alone (the `$` form): scenarios/suite/invariant.rs `temperd_dst::HandlerPanic`,
-  `temperd_dst::ReadFailed` and its `Poisoned` and `Storage`, `temperd_storage::failure::Failure`, and
-  `temperd_storage::failure::FailureKind` and its `DiskRefused`; scenarios/suite/inv_no_panic.rs
+  `temperd_storage::failure::Failure`, and `temperd_storage::failure::FailureKind` and its `DiskRefused`, as it
+  names a failed read's cases by temper-sim's own `ReadFailure`, which `From<ReadFailed>` gives case for case, and so
+  reaches no `ReadFailed` path (since 89136d882; the rows that let it name `ReadFailed` and its `Poisoned` and
+  `Storage` went unused then, and are gone); scenarios/suite/inv_no_panic.rs
   `temperd_dst::HandlerPanic`; scenarios/suite/inv_vault.rs `temper_egress::vault::object_named`, `opened` and
   `VaultFailed`, and `temper_egress::secret::value::Secret`. A judge holds a run to what the runtime and the vault
   record, read with their own types (decision 189's independent audit), so the reach is by design; a row for the whole
