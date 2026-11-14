@@ -6,7 +6,28 @@ use std::fmt::Write;
 use temperd_execution::Firing;
 use temperd_execution::engine::Done;
 use temperd_ownership::Activation;
-use temperd_storage::db::TimerRow;
+use temperd_storage::db::{TimerRow, Txn, Writer};
+use temperd_storage::failure::Failure;
+
+/// A read of a node's database for the trace check: what its files hold, as main's reader read them, a row the node's
+/// process never wrote among them (C-11 judges the files themselves), but nothing where the read met such a row on a
+/// disk a fault changed where it lay (`changed`): that change is the fault's, made at no step of the protocol, as the
+/// judges' reads hold it (`Cluster::committed_rows_or_failure`). It marks nothing.
+fn read_for_trace<T>(
+    writer: &mut Writer,
+    changed: bool,
+    read: impl Fn(&mut Txn<'_>) -> Result<T, Failure>,
+) -> Option<T> {
+    writer.take_seen();
+    let held = read(&mut writer.observer());
+    let seen = writer.take_seen();
+    match held {
+        Ok(value) => Some(value),
+        Err(_) if seen && changed => None,
+        Err(_) if seen => read(&mut writer.unheld_observer()).ok(),
+        Err(_) => None,
+    }
+}
 
 impl<A: SimActor> Cluster<A> {
     /// What this work reports when `Step::Report` next runs it. `Execution` keeps no record of a
@@ -61,7 +82,12 @@ impl<A: SimActor> Cluster<A> {
             return None;
         }
         let slot = h.local.slot(actor).ok()?;
-        slot.observe_unheld(|txn| txn.timers()).ok()
+        if slot.is_closed() {
+            return None;
+        }
+        read_for_trace(&mut slot.writer().ok()?, self.disk_changed(node), |txn| {
+            txn.timers()
+        })
     }
     /// The rows under a prefix that this node's database shows now, through its own connection, so an
     /// open run's writes count. `None` when the database is not here or has been closed.
@@ -77,7 +103,12 @@ impl<A: SimActor> Cluster<A> {
             return None;
         }
         let slot = h.local.slot(actor).ok()?;
-        slot.observe_unheld(|txn| txn.list(prefix)).ok()
+        if slot.is_closed() {
+            return None;
+        }
+        read_for_trace(&mut slot.writer().ok()?, self.disk_changed(node), |txn| {
+            txn.list(prefix)
+        })
     }
     /// Every row a commit that has not run yet will leave, read through its own slot, which is where it
     /// lands even after a fence has closed that slot to anything else.
@@ -88,7 +119,11 @@ impl<A: SimActor> Cluster<A> {
         work: u64,
     ) -> Option<Vec<(Vec<u8>, Vec<u8>)>> {
         match self.nodes.get(&node)?.exec.jobs.get(&work)? {
-            Job::Commit { slot, .. } => slot.writer().ok()?.unheld_observer().list(b"").ok(),
+            Job::Commit { slot, .. } => {
+                read_for_trace(&mut slot.writer().ok()?, self.disk_changed(node), |txn| {
+                    txn.list(b"")
+                })
+            }
             _ => None,
         }
     }
@@ -101,14 +136,16 @@ impl<A: SimActor> Cluster<A> {
             return None;
         }
         let slot = h.local.slot(actor).ok()?;
-        slot.observe_unheld(|txn| {
+        if slot.is_closed() {
+            return None;
+        }
+        read_for_trace(&mut slot.writer().ok()?, self.disk_changed(node), |txn| {
             let mut digest = ShownDigest(0xcbf2_9ce4_8422_2325);
             digest.rows(&txn.list(b"")?);
             digest.text(b" ");
             write!(digest, "{:?}", txn.timers()?).map_err(|e| e.to_string())?;
             Ok(digest.0)
         })
-        .ok()
     }
 }
 

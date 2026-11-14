@@ -122,14 +122,6 @@ impl Slot {
     pub fn observe<T>(&self, f: impl FnOnce(&mut Txn<'_>) -> Result<T>) -> Result<T> {
         self.observe_seen(f).0
     }
-    /// One read by an observer of the node that is held to nothing (`Writer::unheld_observer`): what the files hold, and
-    /// it marks nothing.
-    pub fn observe_unheld<T>(&self, f: impl FnOnce(&mut Txn<'_>) -> Result<T>) -> Result<T> {
-        if self.is_closed() {
-            return Err("this actor has left the node".into());
-        }
-        f(&mut self.writer()?.unheld_observer())
-    }
     /// As [`Self::observe`], with whether the read met what this process never wrote.
     pub fn observe_seen<T>(&self, f: impl FnOnce(&mut Txn<'_>) -> Result<T>) -> (Result<T>, bool) {
         if self.is_closed() {
