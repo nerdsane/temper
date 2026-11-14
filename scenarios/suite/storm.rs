@@ -1876,8 +1876,8 @@ impl Run {
 
     /// The storm itself (decision 207, as temperd's own storm): its setup, the storm's own mix of steps under no fault
     /// until the whole install path has gone through, and then, the seed's faults begun, each of the seed's steps, one
-    /// draw at a time, under them. The storm's draws are the same either side of the faults' start; only the setup comes
-    /// before it. Installs under faults are the written schedules' setups', which start under the seed's faults
+    /// draw at a time, under them. The storm's draws are the same either side of the faults' start; only the setup
+    /// comes before it. Installs under faults are the written schedules' setups', which start under the seed's faults
     /// (`Run::start`, `Run::start_holding`).
     pub fn storm(&mut self) -> Result<(), Failure> {
         self.set_up_before_the_faults()?;
