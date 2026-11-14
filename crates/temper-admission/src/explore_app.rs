@@ -404,7 +404,11 @@ fn names_a_record(value: &Value, depth: DepthLeft) -> bool {
         return true;
     };
     let is_an_id = matches!(value, Value::Id { .. });
-    is_an_id || value.parts().into_iter().any(|part| names_a_record(part, below.child()))
+    is_an_id
+        || value
+            .parts()
+            .into_iter()
+            .any(|part| names_a_record(part, below.child()))
 }
 
 /// One type's records, each row shared with every other state that holds it.
