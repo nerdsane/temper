@@ -1,6 +1,7 @@
-// An order and its lines, each line a child of its order (decision 191 (o)), with no rule and no send: a line comes only of
-// its order's moves, so the rules' step still searches the two together, as it searches what a record sends.
-// `checks/49-policy-sheet` holds admission to that search and a verdict with no tools named to naming it as not run.
+// An order and its lines, each line a child of its order in one entity group (SPEC section 0, S-IR-04), with no rule
+// and no send: a line comes only of its order's moves, so the rules' step still searches the two together, as it
+// searches what a record sends. `checks/49-policy-sheet` holds admission to that search and a verdict with no tools
+// named to naming it as not run.
 module line_record {
   import temper.* from "./temper"
 
