@@ -1,6 +1,6 @@
 # What is built
 
-What Temper v2 does today, and the evidence behind each claim, for the Temper v1 team. As of Saturday 14 November 2026, main at `14f147f69`.
+What Temper v2 does today, and the evidence behind each claim, for the Temper v1 team. As of Saturday 14 November 2026, main at `05da1ddc0`.
 
 **Where the evidence comes from.**
 - **The background checks** run every check on main's tip after each landing, and block nothing. The outputs quoted here are from their runs at `a1a013eeb`: the after-each-landing part on ws-1 (1,303 s), the heavy part on ws-6 (3,716 s), and the continuous part on ws-6, whose newest answers for `61-no-unrun-code`, `70-plants` and the further seeds are at `28ad08a22`. A row below names a check without a commit when it is that run's answer, and names the commit where a newer run's answer is what it cites. At `a1a013eeb`, 20 of the 123 checks with an answer failed. At 9:10 am New York, by each check's newest answer (after-each-landing at `d5e361552` and `403985be2` on ws-1, heavy at `b7451d1f2` and `8a06974f4` on ws-6), 20 fail again, not quite the same 20: `49-core-proofs` and `60-no-phase-without-faults` pass, and `85-suite-verdicts-are-admissions` fails (the build records' run/background-view.txt).
@@ -110,7 +110,7 @@ The platform makes tenants, and each binds the issuers it accepts. A caller sign
 | Capability | State | Evidence |
 |---|---|---|
 | Runs production code | Works, with differences | `47-sim-runs-production`. Read, not run: unlike a node, the simulator draws nonces and vault values from the seed, and asks for grants before every door ask. No suite file runs the listener or HTTP parsing |
-| One seed gives one trace | In part | `60-dst` runs each scenario's first seed, and each seed scenarios/suite/RED.md names, twice, and no two runs of a seed differed. Red (heavy): `47-determinism`, the linter that keeps outside values out of the code a run reaches, with 187 findings at `a1a013eeb`, 143 of them from its structure lints |
+| One seed gives one trace | In part | `60-dst` runs each scenario's first seed, and each seed scenarios/suite/RED.md names, twice, and no two runs of a seed differed. Red (heavy): `47-determinism`, the linter that keeps outside values out of the code a run reaches. It printed 187 findings at `a1a013eeb` (143 from its structure lints) and 163 at `b7451d1f2`, where its first two landings today took out the loader checks' raw pointers and what the host and the two programs reached of the vault (the background checks' heavy run on ws-6, as its stream's run on ws-9 said). Its stream's run on ws-9 counts 109 at `87835c948`, which landed in `05da1ddc0` (temper-serve's own locks and waits, and temper-source's missing row); in both landings the storm and schedule seeds compared ended as before. What is left needs the linter's lists changed, which waits for Sesh |
 | The storm's invariants | Not shown | Section 6 |
 | The older scenarios | Retired | Decision 204 (a). In the per-commit run at `12d937200` on ws-1, 325 of the 450 had a red seed. docs/DST-CLAIMS.md replaces them |
 | The promises it holds | In part | docs/DST-CLAIMS.md (read, not run): of 71, 1 covered, 6 partly, 64 not yet, 33 of those judged only by the retired scenarios |
