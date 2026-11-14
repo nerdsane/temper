@@ -438,8 +438,8 @@ pub struct Judge {
     /// Which of `heard` are a storm move's own asks whose caller the front told nothing (a 503, or no answer): the move
     /// is open to its caller whatever the shell heard of it, so the quiet phase asks it again under its key.
     pub told_nothing: Vec<usize>,
-    /// Each write the key-again step sent as another write under a key the client heard commit (`Run::a_key_again`), as
-    /// the kernel's form of it: the only writes, however often asked (its quiet phase's repeats among them), the audit
+    /// Each write the key-again step sent as another write under a move's key (`Run::a_key_again`), as the kernel's form
+    /// of it: the only writes, however often asked (its quiet phase's repeats among them), the audit
     /// holds to that other write's commit under their key rather than to one of their own (audit.rs `another_writes`).
     pub other_writes: Vec<Vec<u8>>,
     /// Every event since a written schedule began to listen, in order, each with the transition it came at and the
@@ -2568,12 +2568,11 @@ impl Run {
             .iter()
             .find(|(actor, _)| *actor == same.actor)
             .map(|(_, at)| at.clone());
-        // Whether this is another write under a key the client heard commit: then the write is kept for the audit
-        // (`Judge::other_writes`).
+        // Whether this is another write under the key: then the write is kept for the audit (`Judge::other_writes`).
         let mut another = false;
         let request = match at {
             Some((place, set, record)) if how > 0 && set == COUNTER_SET => {
-                another = on_a_commit;
+                another = true;
                 let action = asked.action.as_str();
                 let number = |name: &str| {
                     asked.input.iter().find_map(|(field, value)| match value {
