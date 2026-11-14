@@ -194,8 +194,9 @@ const RUNNING_CALL: &str = "running_scope";
 const RUNTIME_HOLDER: &str = "Activation";
 const SCOPES: [&str; 4] = ["TenantScope", "AppScope", "ActorScope", "ClusterScope"];
 
-/// What one value is shared through.
-const HOLDERS: [&str; 7] = ["Arc", "Rc", "Mutex", "RwLock", "OnceLock", "LazyLock", "Weak"];
+/// What one value is shared through. `Latest` is the vendored runtime's value a program's threads share
+/// (`temperd_runtime::node::Latest`, an `Arc` over a `Mutex`), which no kernel crate's tokens define.
+const HOLDERS: [&str; 8] = ["Arc", "Rc", "Mutex", "RwLock", "OnceLock", "LazyLock", "Weak", "Latest"];
 /// The IR's two values that hold an `Arc` only so that a copy costs a count, by Sesh's "3 yes" (decision 112): by crate, by
 /// name, and by what each holds, to the token. Each holds plain text that nothing writes once it is made, and has no way to,
 /// and is no holder as long as its body is this. Any other type, crate or body is one, and a static or a holder that keeps
@@ -538,9 +539,9 @@ const CLAIM_ASK_FNS: [(&str, &str, &str); 5] = [
         "ShellsNode for Shell",
         concat!(
             "fn kept ( & self , actor : & str , body : & [ u8 ] , claim : bool ) - > Option < Vec < u8 > > { ",
-            "let claims = self . claims . lock ( ) . ok ( ) ? ; let fresh = | heard_ms | ",
-            "heard_within_the_window ( heard_ms , temper_host :: mono_ms ( ) ) ; claims . reply_to ( actor , ",
-            "body , claim , fresh ) }",
+            "let fresh = | heard_ms | heard_within_the_window ( heard_ms , temper_host :: mono_ms ( ) ) ; self . ",
+            "claims . with_unbroken ( | claims | claims . reply_to ( actor , body , claim , fresh ) ) . flatten ( ",
+            ") }",
         ),
     ),
     (
@@ -548,8 +549,8 @@ const CLAIM_ASK_FNS: [(&str, &str, &str); 5] = [
         "ShellsNode for Shell",
         concat!(
             "fn heard_reply ( & self , actor : & str , body : & [ u8 ] , reply : & [ u8 ] , ( claim , asked_ms ",
-            ") : ( bool , u64 ) ) { if let Ok ( mut claims ) = self . claims . lock ( ) { claims . heard ( ",
-            "actor , body , reply , claim , asked_ms ) ; } }",
+            ") : ( bool , u64 ) ) { self . claims . with_unbroken ( | claims | claims . heard ( actor , body , ",
+            "reply , claim , asked_ms ) ) ; }",
         ),
     ),
 ];

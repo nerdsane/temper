@@ -678,12 +678,13 @@ impl ShellsNode for Shell {
     /// is held, so a wait for the lock can't age the window's check.
     fn kept(&self, actor: &str, body: &[u8], claim: bool) -> Option<Vec<u8>> {
         let fresh = |heard_ms| heard_within_the_window(heard_ms, temper_host::mono_ms());
-        let kept = |claims: &mut NodeClaims| claims.reply_to(actor, body, claim, fresh);
-        self.claims.with_unbroken(kept).flatten()
+        self.claims
+            .with_unbroken(|claims| claims.reply_to(actor, body, claim, fresh))
+            .flatten()
     }
     fn heard_reply(&self, actor: &str, body: &[u8], reply: &[u8], (claim, asked_ms): (bool, u64)) {
-        let heard = |claims: &mut NodeClaims| claims.heard(actor, body, reply, claim, asked_ms);
-        self.claims.with_unbroken(heard);
+        self.claims
+            .with_unbroken(|claims| claims.heard(actor, body, reply, claim, asked_ms));
     }
     fn mono_ms(&self) -> u64 {
         temper_host::mono_ms()
@@ -996,7 +997,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         node_number,
         boot,
         requests: AtomicU64::new(0),
-        claims: Latest::default(),
+        claims: Latest::<NodeClaims>::default(),
     };
     // What the program below reads of the node and of each app's following, its own handles on the same, so the shell
     // goes to the listener now.
