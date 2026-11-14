@@ -110,12 +110,6 @@ impl CommitRecord {
     pub fn effects_asked(&self) -> Vec<AskedEffect> {
         self.asked_effects.clone()
     }
-
-    /// What this commit journals of outside effects. One commit may hold several, such as an attempt's end
-    /// and the outcome it comes to.
-    pub fn effect_entries(&self) -> Vec<EffectEntry> {
-        self.effect_journal.clone()
-    }
 }
 
 impl AttemptEnd {

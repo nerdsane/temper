@@ -45,6 +45,16 @@ pub trait Draws: Send + Sync {
     fn draw(&self) -> u64;
 }
 
+/// A number drawn from this host's randomness, rustls's standard provider's `secure_random` (the operating system's), as
+/// a node's TLS draws its own: none if it gives nothing. A node keys each life's vault draws, nonces and jitter on one
+/// (`temper_host::VaultDraws`, DST-FINDINGS 233).
+#[must_use]
+pub fn drawn_on_this_host() -> Option<u64> {
+    let (mut drawn, provider) = ([0; 8], rustls::crypto::ring::default_provider());
+    provider.secure_random.fill(&mut drawn).ok()?;
+    Some(u64::from_be_bytes(drawn))
+}
+
 /// A vault over the operator's store, as one node's shell holds it. It keeps nothing but what it was made with, so
 /// any node with the cluster's root key reads what any other sealed.
 pub struct Vault<W: KeyWrapper, D: Draws> {

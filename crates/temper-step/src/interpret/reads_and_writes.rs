@@ -183,7 +183,16 @@ pub fn follow_on_exprs(follow_on: &FollowOn) -> Vec<&Expr> {
     }
 }
 
+pub fn outside_destinations(app: &App) -> BTreeSet<&Name> {
+    let mut named = BTreeSet::new();
+    for follow_on in app.actions.iter().flat_map(|action| &action.follow_ons) {
+        if let FollowOn::OutsideCall { destination, .. } = follow_on {
+            named.insert(destination);
+        }
+    }
+    named
+}
+
 pub fn calls_out(app: &App) -> bool {
-    let calls_out = |follow_on: &FollowOn| matches!(follow_on, FollowOn::OutsideCall { .. });
-    app.actions.iter().any(|action| action.follow_ons.iter().any(calls_out))
+    !outside_destinations(app).is_empty()
 }

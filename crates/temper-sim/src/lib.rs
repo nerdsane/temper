@@ -57,7 +57,7 @@ use temper_io::listen::{Held, Ready};
 use temper_ir::encoding::from_ir_bytes;
 use temper_ir::kinds::App;
 use temper_ir::kinds::door::Door;
-use temper_ir::limits::{DepthLeft, RECURSION, WAKE_SCAN_EVERY};
+use temper_ir::limits::{ALLOWED_CLOCK_SKEW, DepthLeft, RECURSION, WAKE_SCAN_EVERY};
 use temper_kernel::asks::Asks;
 use temper_kernel::commit::{MoveRequest, Serving};
 use temper_kernel::control::position_on_board;
@@ -93,7 +93,7 @@ use temperd_ownership::store::{Operation, Response};
 use temperd_ownership::{APP_MARK, Effect, Now, Process, RequestId, Timing};
 pub use temperd_storage::failure::{Failure as StoreFailure, FailureKind as StoreFailureKind};
 use temperd_storage::node::Notice;
-pub use vault::{NodeVault, VaultAt, VaultDraws};
+pub use vault::{NodeVault, VaultAt};
 pub use watch::{
     BootSeen, CutSeen, CutShape, ENDED_EARLY, FullBootSeen, FullSeen, HeldBack, InstallSeen, LossSeen, RollSeen,
     TurnSeen, Watch,
@@ -139,6 +139,11 @@ const STALL_SPREAD_MS: usize = 2_900;
 /// How many small moves a creeping clock takes, a third of a lease each with a renewal between. Then it
 /// reads other nodes' leases as lapsed, and it has kept its own.
 const CREEPS: u64 = 4;
+/// The farthest a creep puts a node's clock ahead: with the widest skew each way on it and on another node, no two
+/// nodes' clocks are further apart than the skew SPEC states, within which the simulator keeps each node's clock (C-09,
+/// S-WORK-02: `ALLOWED_CLOCK_SKEW`). At a lease of 20 s the fourth creep would go 26,666 ms ahead, past it (decision
+/// 208).
+const WIDEST_CREEP_MS: u64 = ALLOWED_CLOCK_SKEW.value().0.saturating_sub(2 * WIDEST_SKEW_MS);
 
 /// A workload's callers wait for this many calls at most, so that work under way is not starved by more.
 const CALLS_OUT: usize = 6;
@@ -562,10 +567,11 @@ impl Default for Options {
         Self {
             nodes: vec![1, 2, 3],
             steps: 1_500,
-            // `DiskCorrupted` is left out of these defaults, and so out of the storm: the pinned runtime lets a
-            // changed byte on a node's disk go unnoticed, and its next snapshot carries the byte to the bucket
-            // (DST-FINDINGS 6, open in the runtime). Until this kind is turned on, C-09's simulator, which "injects
-            // every fault at that boundary", torn writes and other disk faults among them, is not met for it.
+            // `DiskCorrupted` is left out of these defaults, and so out of a storm that does not turn it on. The
+            // vendored storage now fails an actor whose reads, capturer or scrub meet a changed byte on a node's
+            // disk, and its next claim restores it from the bucket (DST-FINDINGS 6); in a storm that leaves this kind
+            // out, C-09's simulator, which "injects every fault at that boundary", torn writes and other disk faults
+            // among them, is not met for it.
             faults: FaultKind::ALL
                 .into_iter()
                 .filter(|kind| *kind != FaultKind::DiskCorrupted)
@@ -1075,64 +1081,120 @@ trait Peek {
     fn rebuilt_rows(&self, actor: &str) -> Rows;
     fn board_rows(&self, node: u64) -> Vec<Row>;
 }
-impl<A: SimActor> Peek for Cluster<A> {
+/// The cluster a run drives, with the runtime form of each name it has been asked of (`runtime_name`), each worked out
+/// once in the run (storm-speed, 14 November): a name's runtime form is a function of the name alone, and parsing a name
+/// the kernel wrote (`mint_running`) at every ask of a node's view was a tenth of a storm seed's run. It is the run's own,
+/// beside its `Sim`, and the vendored cluster is reached through it as it was.
+pub struct Peeked<A: SimActor> {
+    cluster: Cluster<A>,
+    names: std::cell::RefCell<BTreeMap<String, String>>,
+}
+
+impl<A: SimActor> Peeked<A> {
+    fn new(cluster: Cluster<A>) -> Self {
+        Self {
+            cluster,
+            names: std::cell::RefCell::default(),
+        }
+    }
+
+    /// This name's runtime form, as [`runtime_name`] gives it, worked out once in the run.
+    fn runtime(&self, actor: &str) -> String {
+        if let Some(name) = self.names.try_borrow().ok().and_then(|names| names.get(actor).cloned()) {
+            return name;
+        }
+        let name = runtime_name(actor);
+        if let Ok(mut names) = self.names.try_borrow_mut() {
+            names.insert(actor.to_owned(), name.clone());
+        }
+        name
+    }
+}
+
+/// As the cluster it holds shows itself: the names are a cache of `runtime_name`, which says nothing more.
+impl<A: SimActor> Debug for Peeked<A>
+where
+    Cluster<A>: Debug,
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        Debug::fmt(&self.cluster, f)
+    }
+}
+
+impl<A: SimActor> std::ops::Deref for Peeked<A> {
+    type Target = Cluster<A>;
+    fn deref(&self) -> &Cluster<A> {
+        &self.cluster
+    }
+}
+
+impl<A: SimActor> std::ops::DerefMut for Peeked<A> {
+    fn deref_mut(&mut self) -> &mut Cluster<A> {
+        &mut self.cluster
+    }
+}
+
+impl<A: SimActor> Peek for Peeked<A> {
     fn board_rows(&self, node: u64) -> Vec<Row> {
-        Self::board_rows(self, node)
+        Cluster::board_rows(&self.cluster, node)
     }
     fn booted(&self, node: u64) -> bool {
-        Self::booted(self, node)
+        Cluster::booted(&self.cluster, node)
     }
     fn boots(&self, node: u64) -> u64 {
-        Self::boots(self, node)
+        Cluster::boots(&self.cluster, node)
     }
     /// A process that has stopped serving, and waits only to be replaced, is not up.
     fn up(&self, node: u64) -> bool {
-        Self::up(self, node)
+        Cluster::up(&self.cluster, node)
     }
     fn can_serve(&self, node: u64) -> bool {
-        Self::can_serve(self, node)
+        Cluster::can_serve(&self.cluster, node)
     }
     fn paused(&self, node: u64) -> bool {
-        Self::paused(self, node)
+        Cluster::paused(&self.cluster, node)
     }
     fn engine(&self, node: u64) -> Option<&Engine> {
-        Self::engine(self, node)
+        Cluster::engine(&self.cluster, node)
     }
+    /// An observer's read of the node's committed rows (decision 217): from its disk's files, outside every connection
+    /// the node has, so a judge's read changes nothing of the run (`Cluster::observed_rows`).
     fn rows(&self, node: u64, actor: &str, prefix: &[u8]) -> Rows {
-        self.committed_rows(node, &runtime_name(actor), prefix)
+        self.observed_rows(node, &self.runtime(actor), prefix)
     }
     fn commit_now(&self, node: u64, actor: &str) -> Option<u64> {
-        Self::commit_now(self, node, &runtime_name(actor))
+        Cluster::commit_now(&self.cluster, node, &self.runtime(actor))
     }
+    /// The same, saying how a read the disk fails now fails (`Cluster::observed_rows_or_failure`).
     fn rows_or_failure(&self, node: u64, actor: &str, prefix: &[u8]) -> RowsOrFailure {
-        self.committed_rows_or_failure(node, &runtime_name(actor), prefix)
+        self.observed_rows_or_failure(node, &self.runtime(actor), prefix)
     }
     fn timers(&self, node: u64, actor: &str) -> Result<Option<Vec<String>>, String> {
-        self.committed_timers(node, &runtime_name(actor))
+        self.committed_timers(node, &self.runtime(actor))
     }
     fn owner_epoch(&self, actor: &str) -> Option<u64> {
-        self.owner_of(&runtime_name(actor)).map(|owner| owner.epoch)
+        self.owner_of(&self.runtime(actor)).map(|owner| owner.epoch)
     }
     fn owner_node(&self, actor: &str) -> Option<u64> {
-        self.owner_of(&runtime_name(actor))?.holder.map(|process| process.node)
+        self.owner_of(&self.runtime(actor))?.holder.map(|process| process.node)
     }
     fn elapsed_ms(&self) -> u64 {
-        Self::elapsed_ms(self)
+        Cluster::elapsed_ms(&self.cluster)
     }
     fn entries_contended(&self) -> u64 {
-        Self::entries_contended(self)
+        Cluster::entries_contended(&self.cluster)
     }
     fn wall_ms(&self) -> u64 {
         self.wall_now()
     }
     fn bitten(&self) -> Bitten {
-        Self::bitten(self)
+        Cluster::bitten(&self.cluster)
     }
     fn disk_reads(&self, node: u64) -> u64 {
-        Self::disk_reads(self, node)
+        Cluster::disk_reads(&self.cluster, node)
     }
     fn now_on(&self, node: u64) -> Option<Now> {
-        Self::now_on(self, node)
+        Cluster::now_on(&self.cluster, node)
     }
     fn transitions(&self) -> usize {
         self.trace.len()
@@ -1142,10 +1204,10 @@ impl<A: SimActor> Peek for Cluster<A> {
         jobs.into_iter().find(|work| self.job_kind(node, *work) == Some(kind))
     }
     fn ready(&self, node: u64, actor: &str) -> bool {
-        self.booted(node) && self.status(node, &runtime_name(actor)).active
+        self.booted(node) && self.status(node, &self.runtime(actor)).active
     }
     fn stored_keys(&self, actor: &str) -> Vec<String> {
-        Self::stored_keys(self, &runtime_name(actor))
+        Cluster::stored_keys(&self.cluster, &self.runtime(actor))
     }
     fn rebuilt_rows(&self, actor: &str) -> Rows {
         let prefix = bucket_prefix(actor);
@@ -1163,8 +1225,8 @@ pub struct NodeView<'a> {
     /// This life's program has begun its outside work and its hearing of the commits it confirms.
     hears_its_commits: bool,
     kernel_commit: Option<&'a KernelCommit>,
-    /// This life's wall clock when its program began.
-    boot_ms: Option<u64>,
+    /// The number this life's program drew as it began.
+    life: Option<u64>,
 }
 impl NodeView<'_> {
     /// The kernel commit this node says it runs, as a production node's status says it (S-CLUSTER-07): what a release
@@ -1178,12 +1240,12 @@ impl NodeView<'_> {
     pub const fn id(&self) -> u64 {
         self.id
     }
-    /// This life of the node's own wall clock when its program began, as serve reads `Node::now_ms` once `Node::start`
-    /// returns: the boot its shell's nonces are derived under (`temper_host::request_nonce`). `None` until this life's
-    /// program has begun.
+    /// The number this life of the node drew as its program began, as serve draws its life once `Node::start` returns:
+    /// the life its shell's nonces, its vault's draws and its jitter are derived under (`temper_host::request_nonce`,
+    /// `VaultDraws`, `Jitter`). `None` until this life's program has begun.
     #[must_use]
-    pub const fn boot_ms(&self) -> Option<u64> {
-        self.boot_ms
+    pub const fn life(&self) -> Option<u64> {
+        self.life
     }
     /// How many processes this node has had, so this one's life is told from an earlier one's, as whatever a process
     /// holds goes with it.
@@ -1332,6 +1394,23 @@ impl NodeView<'_> {
         self.starts
             .map_or_else(Vec::new, |starts| starts.actor_reports(placed.collect()))
     }
+    /// Each actor [`Self::actor_reports`] says this node serves (`Holding::Serving`), by its runtime name, with the epoch
+    /// it serves it under, in that order: the same reports' holdings, read without the timers and starts a report adds,
+    /// which a holding does not depend on (`temper_host::status::placed`, `temper_kernel::start::actor_report`).
+    #[must_use]
+    pub fn serving(&self) -> Vec<(String, u64)> {
+        if self.starts.is_none() {
+            return Vec::new();
+        }
+        let serving = self.actors().into_iter().filter_map(|actor| {
+            let placed = self.placed(&actor, None)?;
+            match placed.holding {
+                Holding::Serving { epoch } => Some((placed.actor, epoch)),
+                Holding::NotHeld | Holding::InItsHook | Holding::OnItsWay => None,
+            }
+        });
+        serving.collect()
+    }
     /// What this node says of each actor it has a place for, as a production node's status says it: how its runtime
     /// holds each one, by production's rule (`temper_host::status::placed`), read against how its latest start here
     /// ended (`temper_kernel::start::actor_report`). Like a production node's runtime, it names no earliest timer, and
@@ -1377,7 +1456,6 @@ pub struct World<'a> {
     vault: Option<&'a VaultAt>,
     root_key: Option<temper_kernel::seal::KeyBytes>,
     vaults: &'a vault::Vaults,
-    seed: u64,
     /// The nodes a written schedule's cut keeps one from opening a connection to the other now, if one does, and when on
     /// the run's clock the cut ends.
     connections_cut: Option<((u64, u64), u64)>,
@@ -1433,17 +1511,17 @@ impl World<'_> {
         self.vault.is_some()
     }
     /// The vault this node keeps for its life now, as its program made it (`temper-serve`'s `vault_of`): none if the run
-    /// keeps none or the node is down. A life's vault dies with it, and the next life of its node makes its own.
+    /// keeps none or the node is down. A life's vault dies with it, and the next life of its node makes its own. It
+    /// draws as serve's does (`temper_host::VaultDraws`), under the run's root key, for its node and the life this
+    /// life's program drew, so there is none before that program has begun, as serve makes its vault once it has drawn
+    /// its life.
     #[must_use]
     pub fn vault(&self, node: u64) -> Option<NodeVault> {
         let (Some(at), Some(root)) = (self.vault, self.root_key) else {
             return None;
         };
-        if !self.cluster.booted(node) {
-            return None;
-        }
-        self.vaults
-            .of_a_life((self.seed, node, self.cluster.boots(node)), at, root)
+        let life = self.node(node)?.life()?;
+        self.vaults.of_a_life((node, self.cluster.boots(node), life), at, root)
     }
     /// Every whole request the outside world's services have read so far, in order, as each service's own log would show
     /// it: where it reached, what it named, and its headers and body. A scenario reads what a destination received, or how
@@ -1515,11 +1593,11 @@ impl World<'_> {
                 .get(&id)
                 .is_some_and(node_work::ProgramOfALife::runs_off_handlers),
             kernel_commit: self.kernel_commit,
-            boot_ms: self
+            life: self
                 .programs
                 .get(&id)
                 .filter(|program| program.boots == self.cluster.boots(id))
-                .and_then(|program| program.boot_ms),
+                .and_then(|program| program.life),
         })
     }
     /// The epoch the bucket's owner record names, which a claim moves.
@@ -1809,7 +1887,7 @@ struct HeldRequest {
 /// One run of one seed.
 #[derive(Debug)]
 pub struct Sim<M: MakesMachine> {
-    cluster: Cluster<Opaque<Hosted<M>>>,
+    cluster: Peeked<Opaque<Hosted<M>>>,
     seed: u64,
     options: Options,
     /// Each kind of choice has a stream of its own, so more of one moves no draw of another.
@@ -2210,7 +2288,7 @@ impl<M: MakesMachine> Sim<M> {
         // Nothing the simulator runs may read the machine's clock: what reads time does it on a node, under its clock.
         temperd_dst::forbid_clocks_outside_a_node();
         let mut sim = Self {
-            cluster: Cluster::of_actor(),
+            cluster: Peeked::new(Cluster::of_actor()),
             seed,
             class: Schedule::stream(seed, "class"),
             pick: Schedule::stream(seed, "pick"),
@@ -3121,7 +3199,7 @@ impl<M: MakesMachine> Sim<M> {
         Err(self.failure(format!("a listing was still out after {DRIVE_STEPS} steps")))
     }
 
-    /// The bucket's copy of this actor's files rots where it lies, so no restore of it can read them, and its owner
+    /// The bucket's copy of this actor's files rots where it sits, so no restore of it can read them, and its owner
     /// record stays. Says how many files did.
     /// This request reaches this node when a turn of it has decided to move a row and has not, as a production node's can.
     pub fn when_a_row_moves(&mut self, node: u64, actor: &str, body: &[u8]) {
@@ -3580,7 +3658,7 @@ impl<M: MakesMachine> Sim<M> {
     /// The lease this seed drew.
     #[must_use]
     pub const fn lease_ms(&self) -> u64 {
-        self.cluster.timing().lease_ms
+        self.cluster.cluster.timing().lease_ms
     }
     /// How often each kind did harm, and how often a roll began.
     #[must_use]
@@ -3755,7 +3833,6 @@ impl<M: MakesMachine> Sim<M> {
             vault: self.options.vault.as_ref(),
             root_key: self.options.root_key,
             vaults: &self.vaults,
-            seed: self.seed,
             connections_cut: self.cut_now(),
             grants_heard: &self.grants_heard,
             doors_answered: &self.doors_answered,
@@ -4579,7 +4656,8 @@ impl<M: MakesMachine> Sim<M> {
             // The creep is a fault being carried out: no other is drawn inside it.
             self.drive_drawing(scenario, leases_only, |_| false, false)?;
             if self.up().contains(&node) {
-                self.take(Step::ClockAhead(node, creeps * lease / 3), scenario)?;
+                let ahead = (creeps * lease / 3).min(WIDEST_CREEP_MS);
+                self.take(Step::ClockAhead(node, ahead), scenario)?;
             }
         }
         for peer in self.options.nodes.clone() {
@@ -4981,7 +5059,16 @@ impl<M: MakesMachine> Sim<M> {
                 }
             }
             for (node, actor, epoch) in std::mem::take(&mut self.confirmed_heard) {
-                if self.cluster.booted(node) {
+                // Its work draws its jitter under the life this life's program drew, as serve's under the one it drew
+                // once `Node::start` returned. A life whose program has not begun hears no commit.
+                let life = self
+                    .programs
+                    .get(&node)
+                    .filter(|program| program.boots == self.cluster.boots(node))
+                    .and_then(|program| program.life);
+                if self.cluster.booted(node)
+                    && let Some(life) = life
+                {
                     let finding = match (
                         self.found.get(&node),
                         &self.options.store,
@@ -5005,8 +5092,9 @@ impl<M: MakesMachine> Sim<M> {
                         api_names: &self.api_hosts,
                         finding,
                         vault,
+                        life: (self.root_key(), life),
                     };
-                    self.outside_work.heard((node, self.seed), &reach, &actor, epoch);
+                    self.outside_work.heard(node, &reach, &actor, epoch);
                 }
             }
             let mut asked = vec![];
@@ -5275,9 +5363,10 @@ impl<M: MakesMachine> Sim<M> {
         if self.programs.get(&node).is_none_or(|program| program.boots != boots) {
             let followed = self.grants.get(&node).map(NodeGrants::started).unwrap_or_default();
             let config = self.booted_on.get(&node).unwrap_or(&self.options.operator).clone();
-            // Its node's clock as its program begins, as serve reads `Node::now_ms` once `Node::start` returns.
-            let boot_ms = self.wall_on(node);
-            let program = node_work::ProgramOfALife::begins((boots, boot_ms), config, followed);
+            // The number its program draws as it begins, as serve draws its life once `Node::start` returns: none for a
+            // node with no process, as it has no clock either.
+            let life = self.wall_on(node).map(|_| self.a_life_drawn(node, boots));
+            let program = node_work::ProgramOfALife::begins((boots, life), config, followed);
             self.programs.insert(node, program);
         }
     }
@@ -5373,6 +5462,23 @@ impl<M: MakesMachine> Sim<M> {
     /// view's (`NodeView::wall_ms`), the one read of it. A node with no process has none, and nothing on it reads one.
     fn wall_on(&self, node: u64) -> Option<u64> {
         self.world().node(node).and_then(|view| view.wall_ms())
+    }
+
+    /// What this life of this node draws as its program begins, where serve draws its life from the randomness its
+    /// process's I/O boundary gives (`temper_sdk::determinism::rand`): the run's seed's, a stream of its own for each life
+    /// of each node, as the simulator gives every random draw at that boundary. No clock is read, so a life that begins at
+    /// an earlier life's ms on its clock draws a number of its own (DST-FINDINGS 233).
+    fn a_life_drawn(&self, node: u64, boots: u64) -> u64 {
+        let mut drawn = Schedule::stream(self.seed, &format!("the life drawn by boot {boots} of node {node}"));
+        u64::try_from(drawn.choose(usize::MAX)).unwrap_or(u64::MAX)
+    }
+
+    /// The root key's seed each node is configured with, as serve reads its `--root-key`: the run's, or else one of the
+    /// run's own from its seed, since every node of serve has one.
+    fn root_key(&self) -> temper_kernel::seal::KeyBytes {
+        self.options
+            .root_key
+            .unwrap_or_else(|| temper_ir::hash::sha256(&self.seed.to_be_bytes()).0)
     }
 
     /// Each node's turn at following its apps' grants, as serve's program does (`temper_host::grants::NodeGrants`):
@@ -5511,7 +5617,6 @@ impl<M: MakesMachine> Sim<M> {
             vault: self.options.vault.as_ref(),
             root_key: self.options.root_key,
             vaults: &self.vaults,
-            seed: self.seed,
             connections_cut: self.cut_now(),
             grants_heard: &self.grants_heard,
             doors_answered: &self.doors_answered,

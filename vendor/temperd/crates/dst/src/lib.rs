@@ -295,6 +295,17 @@ pub enum Step {
 
 /// One row of an actor's database, as its key and its value.
 pub type Row = (Vec<u8>, Vec<u8>);
+
+/// One actor's database files on a node's disk as an observer last read them (`Cluster::observed_rows_or_failure`):
+/// how many changes the disk had seen then (`SimDisk::changes`), the database file, its write-ahead log, and every row
+/// of `_temperd_kv` they held, in key order.
+#[derive(Debug, Default)]
+struct ObservedFiles {
+    changes: Option<u64>,
+    db: Vec<u8>,
+    log: Vec<u8>,
+    rows: Vec<Row>,
+}
 /// A panic of a handler or a start hook, caught at its poll as the runtime catches it (`run::CatchPanic`), so its run
 /// failed and the node went on: on which node, in which actor, and what it said.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -310,6 +321,9 @@ pub enum ReadFailed {
     Poisoned(temperd_storage::failure::Failure),
     /// The storage's own failure, whose kind says whether the disk refused the read.
     Storage(temperd_storage::failure::Failure),
+    /// The database read back what its process never wrote to it, so nothing more of it is served or stored
+    /// (`temperd_storage::written`): its activation fails, and the next claim restores the actor from the bucket.
+    Damaged(temperd_storage::failure::Failure),
 }
 
 /// What a fault did to the system, recorded where it happened. A fault that changed nothing leaves
@@ -599,6 +613,9 @@ pub struct Cluster<A: SimActor = TestActor> {
     bucket: MemoryBucket,
     /// Each actor's owner record, as it read when the bucket had seen this many changes.
     owners_read: RefCell<BTreeMap<String, (u64, Option<Owner>)>>,
+    /// What an observer last read of each node's database of each actor (`observed_rows_or_failure`): the files it
+    /// read and the rows they held, read again only once a file is not as it was.
+    observed: RefCell<BTreeMap<(u64, String), ObservedFiles>>,
     /// The probe bits `coverage` has the names of, for each node.
     probes_noted: BTreeMap<u64, ProbeBits>,
     boots: BTreeMap<u64, u64>,
@@ -752,6 +769,7 @@ impl<A: SimActor> Cluster<A> {
             given_to: BTreeMap::new(),
             bucket: MemoryBucket::default(),
             owners_read: RefCell::default(),
+            observed: RefCell::default(),
             probes_noted: BTreeMap::new(),
             boots: BTreeMap::new(),
             io: BTreeMap::new(),
@@ -1199,13 +1217,34 @@ impl<A: SimActor> Cluster<A> {
         let Some(slot) = self.slot_to_read(node, actor)? else {
             return Ok(None);
         };
-        Ok(Some(slot.call(true, |txn| txn.list(prefix))?))
+        Ok(Some(slot.observe(|txn| txn.list(prefix))?))
     }
-    /// As [`Self::committed_rows`], with how the read failed as the storage has it: a lock a handler's panic poisoned,
-    /// which fails every call on this database until a rollback, or else the storage's own failure, whose kind says
-    /// whether the disk refused the read. An actor that has left the node, whose files what still runs there may not
-    /// touch, holds no log here now.
-    pub fn committed_rows_or_failure(
+    /// A fault has changed this node's disk where it lay since the disk was last lost, by the records of what landed.
+    #[must_use]
+    pub fn disk_changed(&self, node: u64) -> bool {
+        let mut changed = false;
+        for record in self.landed.iter().filter(|record| record.node == node) {
+            match record.harm {
+                Harm::DiskCorrupted => changed = true,
+                Harm::LostWithDisk => changed = false,
+                _ => {}
+            }
+        }
+        changed
+    }
+    /// As [`Self::committed_rows`], with how the read failed as the storage has it (a lock a handler's panic poisoned,
+    /// which fails every call on this database until a rollback; the storage's own failure, whose kind says whether
+    /// the disk refused the read; or `ReadFailed::Damaged`, below), read as an observer of the node reads it (v2's own
+    /// patch, decision 217):
+    /// from the node's disk, outside every connection the node has, so that no read is counted against the disk, no
+    /// fault is taken, and no page of any connection is read, warmed or pushed out of SQLite's cache, which every
+    /// connection in the process shares. What it reads is the database file and the committed part of its write-ahead
+    /// log, by SQLite's own rules for which frames count (`temperd_storage::wal::Wal`), which is what a reader of the
+    /// database sees, and SQLite reads the rows from that image in memory (`replay::read_rows`). It reads them again
+    /// only once a file is not as it was. A read the disk would fail now fails here too, as SQLite reports a failed
+    /// read (`SimDisk::reads_go_wrong`), though the disk's own cache-less read is all it has: so it fails wherever the
+    /// disk fails reads, where a node's connection fails only on a page it has to fetch.
+    pub fn observed_rows_or_failure(
         &self,
         node: u64,
         actor: &str,
@@ -1223,9 +1262,84 @@ impl<A: SimActor> Cluster<A> {
         if let Err(failure) = slot.writer() {
             return Err(ReadFailed::Poisoned(failure));
         }
-        slot.call(true, |txn| txn.list(prefix))
-            .map(Some)
-            .map_err(ReadFailed::Storage)
+        let (Some(h), Some(disk)) = (self.nodes.get(&node), self.disks.get(&node)) else {
+            return Ok(None);
+        };
+        use temperd_storage::failure::{Failure, FailureKind};
+        match disk.reads_go_wrong() {
+            Some(temperd_simdisk::ReadGoesWrong::Fails | temperd_simdisk::ReadGoesWrong::Tears) => {
+                return Err(ReadFailed::Storage(Failure::new(
+                    FailureKind::DiskRefused,
+                    "disk I/O error".to_owned(),
+                )));
+            }
+            Some(temperd_simdisk::ReadGoesWrong::Refused) => {
+                return Err(ReadFailed::Storage(Failure::new(
+                    FailureKind::Other,
+                    "access permission denied".to_owned(),
+                )));
+            }
+            None => {}
+        }
+        let mut observed = self.observed.borrow_mut();
+        let seen = observed.entry((node, actor.to_owned())).or_default();
+        // The files are as they were when the disk has seen no change since; else they are looked at whole, by their
+        // paths, which only then are worked out.
+        let changes = disk.changes();
+        if seen.changes != Some(changes) {
+            let db = temperd_storage::db::ActorDb::path(&h.local.dir(actor));
+            let log = h.local.log_path(actor);
+            let same = seen.changes.is_some()
+                && disk.image_is(&db, &seen.db)
+                && disk.image_is(&log, &seen.log);
+            if !same {
+                let (db_now, log_now) = (disk.image(&db), disk.image(&log));
+                let rows = replay::read_rows_apart(committed_image(&db_now, &log_now)).map_err(
+                    |said| ReadFailed::Storage(Failure::new(FailureKind::Other, said.to_string())),
+                )?;
+                *seen = ObservedFiles {
+                    changes: None,
+                    db: db_now,
+                    log: log_now,
+                    rows,
+                };
+            }
+            seen.changes = Some(changes);
+        }
+        let rows: Vec<Row> = seen
+            .rows
+            .iter()
+            .filter(|(key, _)| key.starts_with(prefix))
+            .cloned()
+            .collect();
+        drop(observed);
+        // Held to what the node's process committed (DST-FINDINGS 6), from its record in memory, which reads no disk
+        // and no page cache: rows it never wrote, on a disk this run's record says a fault changed, are `Damaged`; on
+        // any other disk they are the program's own doing, and the rows are given as read, as main gave them.
+        let held = slot
+            .writer()
+            .map_err(ReadFailed::Poisoned)?
+            .holds_committed(prefix, &rows);
+        match held {
+            Err(failure) if self.disk_changed(node) => Err(ReadFailed::Damaged(failure)),
+            _ => Ok(Some(rows)),
+        }
+    }
+    /// As [`Self::committed_rows`], read as an observer reads it ([`Self::observed_rows_or_failure`]).
+    pub fn observed_rows(
+        &self,
+        node: u64,
+        actor: &str,
+        prefix: &[u8],
+    ) -> Result<Option<Vec<Row>>, String> {
+        match self.observed_rows_or_failure(node, actor, prefix) {
+            Ok(rows) => Ok(rows),
+            Err(
+                ReadFailed::Poisoned(failure)
+                | ReadFailed::Storage(failure)
+                | ReadFailed::Damaged(failure),
+            ) => Err(failure.to_string()),
+        }
     }
     /// The database of this actor on this node, if it is here and no handler has it open.
     fn slot_to_read(
@@ -1250,7 +1364,7 @@ impl<A: SimActor> Cluster<A> {
         if !h.local.has(actor) || h.local.in_handler(actor) {
             return Ok(None);
         }
-        let rows = h.local.slot(actor)?.call(true, |txn| txn.timers())?;
+        let rows = h.local.slot(actor)?.observe(|txn| txn.timers())?;
         Ok(Some(rows.into_iter().map(|row| row.name).collect()))
     }
     /// This, run under this node's own clock, as what runs on that node reads time. A node that never booted has no clock,
@@ -1524,6 +1638,8 @@ impl<A: SimActor> Cluster<A> {
                     self.die(n, None)?;
                 }
                 self.disks.remove(&n).ok_or("node never booted")?;
+                // What an observer read of the lost disk goes with it: a new disk counts its changes from none.
+                self.observed.borrow_mut().retain(|(node, _), _| *node != n);
                 self.lost_power.remove(&n);
                 self.coverage.insert("a node was lost with its disk");
                 // A new machine comes up in its place, with a clock of its own.
@@ -2579,7 +2695,7 @@ impl<A: SimActor> Cluster<A> {
         let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
         let local = h.local.inspect(actor, replay::read_state)?;
         if self.router_log.is_some() {
-            let rows = h.local.slot(actor)?.call(true, |txn| txn.list(b""))?;
+            let rows = h.local.slot(actor)?.observe(|txn| txn.list(b""))?;
             self.restored_rows.push((activation.clone(), rows));
         }
         let seq = h.node.status(actor).committed_seq;
@@ -2801,4 +2917,37 @@ fn owns(a: &Activation, response: &Response) -> bool {
     };
     serde_json::from_slice::<Owner>(bytes)
         .is_ok_and(|owner| owner.holder == Some(a.holder) && owner.epoch == a.epoch)
+}
+
+/// What a reader of a database finds in it: its file's pages, each overlaid by the last committed frame of that page in
+/// its write-ahead log, as SQLite's recovery counts frames (`temperd_storage::wal::Wal`, its salts and checksums, and
+/// no frame from one of page 0 on), and cut to the size the last commit gives it, or the file's own, rounded up to a
+/// whole page as SQLite rounds it (v2's own patch, decision 217).
+fn committed_image(db: &[u8], log: &[u8]) -> Vec<u8> {
+    use temperd_storage::ltx::PAGE_SIZE;
+    let wal = temperd_storage::wal::Wal::parse(log);
+    let valid = wal
+        .frames
+        .iter()
+        .take_while(|frame| frame.page != 0)
+        .count();
+    let committed = wal.frames[..valid]
+        .iter()
+        .rposition(|frame| frame.commit_size != 0)
+        .map_or(0, |at| at + 1);
+    let frames = &wal.frames[..committed];
+    let mut image = db.to_vec();
+    let mut pages = image.len().div_ceil(PAGE_SIZE);
+    for frame in frames {
+        let at = (frame.page as usize).saturating_sub(1) * PAGE_SIZE;
+        if image.len() < at + PAGE_SIZE {
+            image.resize(at + PAGE_SIZE, 0);
+        }
+        image[at..at + PAGE_SIZE].copy_from_slice(&log[frame.data_at..frame.data_at + PAGE_SIZE]);
+        if frame.commit_size != 0 {
+            pages = frame.commit_size as usize;
+        }
+    }
+    image.resize(pages * PAGE_SIZE, 0);
+    image
 }

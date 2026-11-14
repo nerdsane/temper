@@ -1055,11 +1055,6 @@ impl ClaimFact {
     }
 }
 
-/// What this commit says of claims.
-pub fn claims_in(commit: &CommitRecord) -> Vec<ClaimFact> {
-    commit.claims.clone()
-}
-
 /// The values a commit's facts give up, in the order they stand, each with its place after the step's follow-ons.
 pub fn give_ups_in(commit: &CommitRecord) -> impl Iterator<Item = (u64, &ClaimFact)> {
     let after = u64::try_from(commit.follow_ons.len()).unwrap_or(u64::MAX);

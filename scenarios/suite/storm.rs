@@ -259,12 +259,14 @@ pub const EVERY_INVARIANT: Storm = Storm {
 };
 
 /// The commits and logs storm (decision 208, the design's storm 1: run/audit-13-nov/H-temperd-way-design.md in the
-/// records): one tenant's counter, a few records of it, its callers' moves and reads at the nodes' fronts and the seed's
-/// own schedule, leaning on what moves an actor and its log (crashes, torn writes and lost syncs, stalls, takeovers, the
-/// store's losses, the disk, clock skew and a slow store), and drawing disk corruption with the disk's faults (decision
-/// 209). Every invariant judges it; it is the home of those of one commit and one log.
+/// records): one tenant's counter and waits, a few records of each (the waits, whose moves all take no input, so a key
+/// asked again with another action carries the same params, which S-COMMIT-03 tells from a repeat by its action alone),
+/// its callers' moves and reads at the nodes' fronts and the seed's own schedule, leaning on what moves an actor and
+/// its log (crashes, torn writes and lost syncs, stalls, takeovers, the store's losses, the disk, clock skew and a slow
+/// store), and drawing disk corruption with the disk's faults (decision 209). Every invariant judges it; it is the home
+/// of those of one commit and one log.
 pub const COMMITS_AND_LOGS: Storm = Storm {
-    apps: &["counter"],
+    apps: &["counter", "waits"],
     tenants: &COMMITS_TENANTS,
     records: &COMMITS_RECORDS,
     kinds: &COMMITS_KINDS,
@@ -282,16 +284,23 @@ pub const COMMITS_AND_LOGS: Storm = Storm {
 const COMMITS_STEPS: [usize; 1] = [160];
 /// How many tenants the commits storm's platform makes: one, so its callers' moves land on few actors.
 const COMMITS_TENANTS: [usize; 1] = [1];
-/// How many records of the counter its callers ask of, each as likely: few, so races land on one record.
+/// How many records of each of its apps its callers ask of, each as likely: few, so races land on one record.
 const COMMITS_RECORDS: [usize; 2] = [2, 4];
-/// How often the commits storm draws each kind of step but a read, on `KINDS`' scale: its callers' moves, the seed's own
-/// schedule, a move asked again under its key, and a new record's make; its apps install before any fault, and its
-/// counter reads no grant.
+/// How often the commits storm draws each kind of step but a read, on `KINDS`' scale: its callers' moves, the seed's
+/// own schedule, a move asked again under its key, and a new record's make; its apps install before any fault, and
+/// neither reads a grant. The make is at 1,500, chosen by reach once the waits were beside the counter: with them, more
+/// of a make's asks were answered 503 before they reached the kernel (630 of 933, 67.5%, against 569 of 985, 57.8%,
+/// counter-only, finding 6's fix in; run/logs/storms/trace2-*.log), the extra ones nearly all the API's ask of the
+/// tenant's platform log unanswered under the faults past decision 200's 10 s window (seeds 28-63: 257 such against
+/// 191, run/logs/storms/trace3-*-28-63.log; why that ask goes unanswered more often, not traced), so at 1,000 makes
+/// were told committed under the faults on 30 of 64 seeds, below their floor of 31
+/// (run/logs/storms/reach-commits-storm-ee3f26ed4-64.txt in the records), and at 1,500 on 39
+/// (reach-commits-storm-26069ecda-64.txt, 166 in all).
 const COMMITS_KINDS: [(Kind, u32); 4] = [
     (Kind::Request, 2_000),
     (Kind::Schedule, 8_000),
     (Kind::KeyAgain, 1_000),
-    (Kind::Make, 1_000),
+    (Kind::Make, 1_500),
 ];
 /// How often it draws a read, on the same scale: as often as a move and more, for the reads' judges.
 const COMMITS_READS: u32 = 4_000;
@@ -439,8 +448,9 @@ pub struct Judge {
     /// is open to its caller whatever the shell heard of it, so the quiet phase asks it again under its key.
     pub told_nothing: Vec<usize>,
     /// Each write the key-again step sent as another write under a move's key (`Run::a_key_again`), as the kernel's form
-    /// of it: the only writes, however often asked (its quiet phase's repeats among them), the audit
-    /// holds to that other write's commit under their key rather than to one of their own (audit.rs `another_writes`).
+    /// of it: the only writes, however often asked (its quiet phase's repeats among them), whose refusal as their key's
+    /// conflict the audit holds to a commit of another action under their key by the bucket alone (audit.rs
+    /// `another_writes`).
     pub other_writes: Vec<Vec<u8>>,
     /// Every event since a written schedule began to listen, in order, each with the transition it came at and the
     /// run's clock then: what an observer of the nodes' network and reports heard, for that schedule's own judging.
@@ -2174,6 +2184,17 @@ impl Run {
         Ok(())
     }
 
+    /// A written schedule's request at exactly this node's front, once, with no try after it whatever it hears, as
+    /// `send_now` sends a move: its answer, or none, so what answers is that node's shell.
+    pub fn once_at_a_front(
+        &mut self,
+        node: u64,
+        request: temper_api::ApiRequest,
+    ) -> Result<Option<temper_api::ApiAnswer>, Failure> {
+        let caller = self.front.once_at(node, None, request);
+        self.until_over(caller)
+    }
+
     /// One step of those `allowed` that moves work along, if there is one, with the seed's faults drawn after it while the
     /// run's faults are on, as `Sim::drive` draws them: a schedule holds back one kind of step this way and nothing else.
     /// Returns whether it took one.
@@ -2541,8 +2562,10 @@ impl Run {
     /// not refuse the input first. For a counter, the same action with another input is a bump by one more than the move
     /// bumped, or a start from one more than it started from, and a stop, which takes none, is asked as another action
     /// instead; another action is a stop for a bump, and a bump by one for a start or a stop. No two of the counter's
-    /// actions take one input, so another action always carries other params too. A move of another app is asked again
-    /// the same. With no move finished, a step of the seed's own schedule.
+    /// actions take one input, so another action of a counter's always carries other params too. A wait's moves take
+    /// none, so for a wait both are another action with the same, empty, input, which only the action tells from a
+    /// repeat: a settle for a poke, a poke for a settle or an open, a close for a reopen and a reopen for a close. A move
+    /// of another app is asked again the same. With no move finished, a step of the seed's own schedule.
     fn a_key_again(&mut self) -> Result<(), Failure> {
         // Each storm move the client finished under its key, and whether it heard it committed. A key the client heard
         // commit is asked again whenever there is one, so another body meets the commit under its key, where S-COMMIT-03's
@@ -2605,6 +2628,26 @@ impl Run {
                     reach.again(variant, on_a_commit);
                 }
                 made.map_err(|why| self.failed(format!("another body under {}'s key: {why}", asked.key)))?
+            }
+            Some((place, set, record)) if how > 0 && set == WAIT_SET => {
+                another = true;
+                let action = match asked.action.as_str() {
+                    "poke" => "settle",
+                    "reopen" => "close",
+                    "close" => "reopen",
+                    _ => "poke",
+                };
+                let made = apps::a_move(
+                    place,
+                    (set.as_str(), record.as_str()),
+                    (action, asked.input.clone()),
+                    asked.principal,
+                    &asked.key,
+                );
+                if let Some(reach) = self.reach.as_mut() {
+                    reach.again(2, on_a_commit);
+                }
+                made.map_err(|why| self.failed(format!("another action under {}'s key: {why}", asked.key)))?
             }
             _ => {
                 if let Some(reach) = self.reach.as_mut() {

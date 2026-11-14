@@ -247,10 +247,11 @@ fn fast_check(root: &Path, changed: &[String]) -> Result<bool> {
 
 const DECISIONS: &str = "TEMPER_V2_DECISIONS";
 /// What run/pushf.sh holds of an approval, which this repo can't see unless it is told where the records are.
-const RECORDS: &str = "An approval is read from the records, which are not in this repo: TEMPER_V2_DECISIONS names \
-                       their DECISIONS.md, which must hold decision <N> as Sesh's, and the review must be a file under \
-                       run/reviews beside it. With no records to read, push takes no approval. Main's own landings go \
-                       through the records' run/pushf.sh, which holds the same.";
+const RECORDS: &str = "An approval is read from the records' own DECISIONS.md, the one TEMPER_V2_DECISIONS names, \
+                       never from the copy at this repo's root, which lands after the records change and could be \
+                       changed by the push it would approve. That DECISIONS.md must hold decision <N> as Sesh's, and \
+                       the review must be a file under run/reviews beside it. With no records to read, push takes no \
+                       approval. Main's own landings go through the records' run/pushf.sh, which holds the same.";
 
 fn approval(words: &str, decisions: Option<&str>, has_review: &dyn Fn(&str) -> bool) -> Result<String> {
     let words = words.trim();

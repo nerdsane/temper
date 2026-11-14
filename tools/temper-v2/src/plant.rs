@@ -49,6 +49,13 @@ pub const NO_CLEAN_SEED: &str = "no-clean-seed";
 /// The verdict of a plant whose check script ended with no answer, an exit other than 0 and 1, both on the clean tree
 /// and with the plant in: nothing judged it, so it is never caught and no row counts it.
 pub const NO_ANSWER: &str = "no-answer";
+/// The free disk, in GB, a bench keeps under its builds before it takes its next run (`Bench::room`). Each bench keeps
+/// a build directory of its own, which grows through a run with each crate built again, most of it rustc's incremental
+/// state: on the background checks' ws-6, four held 74 GB on 14 November with that state removed, and the machine's
+/// guard, which stops the plants stage at 8 GB free, stopped it on 13 and 14 November before it wrote a verdict. 32 is
+/// that guard's 8 GB and 24 more, six times the largest directory a slot there keeps for one check (47-determinism's,
+/// 4.0 GB). It sets only how many benches run at once, never what one finds.
+const DISK_RESERVE_GB: u64 = 32;
 
 pub fn slots() -> usize {
     thread::available_parallelism().map_or(1, |n| (n.get() / 4).max(1))
@@ -191,6 +198,39 @@ impl Answers {
         });
         wrote.map_err(|e| format!("{}: {e}", part.display()))?;
         fs::rename(&part, self.dir.join(name)).map_err(|e| e.to_string())
+    }
+}
+
+/// The free space, in GB, of the file system that holds `dir` (or the nearest directory above it that exists), as `df`
+/// says it: `None` when `df` gives no answer, which holds no bench back.
+fn free_gb(dir: &Path) -> Option<u64> {
+    let at = dir.ancestors().find(|dir| dir.is_dir())?;
+    let out = Command::new("df")
+        .arg("-Pk")
+        .arg(at)
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let kb: u64 = text.lines().nth(1)?.split_whitespace().nth(3)?.parse().ok()?;
+    Some(kb / (1024 * 1024))
+}
+
+/// Removes each `incremental` directory in a build directory, down to five levels (a check's own builds keep theirs at
+/// `checks/<check>/debug/incremental`), never inside what cargo keeps of its outputs (`deps`, `build`, `.fingerprint`).
+/// rustc keeps only how to compile again faster there: a build without it builds the same.
+fn forget_incremental(dir: &Path, depth: usize) {
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let Ok(kind) = entry.file_type() else { continue };
+        if !kind.is_dir() {
+            continue;
+        }
+        if name == "incremental" {
+            fs::remove_dir_all(entry.path()).ok();
+        } else if depth < 4 && !matches!(name.to_str(), Some("deps" | "build" | ".fingerprint")) {
+            forget_incremental(&entry.path(), depth + 1);
+        }
     }
 }
 
@@ -344,6 +384,33 @@ impl Bench {
             .env(IN_BOX, "1")
             .stdin(Stdio::null());
         command
+    }
+
+    /// Whether this bench takes its next run: yes while the disk under its builds has `DISK_RESERVE_GB` free. Below
+    /// that, it first empties its own builds' incremental state, which only how fast a later build goes reads; still
+    /// below, it takes no more work, unless it is the last of the benches still working (`working`), so a run always
+    /// ends. Which plant runs on which bench changes no verdict.
+    fn room(&self, slot: usize, working: &AtomicUsize) -> bool {
+        let enough = |free: Option<u64>| free.is_none_or(|free| free >= DISK_RESERVE_GB);
+        if enough(free_gb(&self.target)) {
+            return true;
+        }
+        forget_incremental(&self.target, 0);
+        let free = free_gb(&self.target);
+        if enough(free) {
+            println!("plant: bench {slot} emptied its builds' incremental state, under {DISK_RESERVE_GB} GB free");
+            return true;
+        }
+        let last = working
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n > 1).then(|| n - 1))
+            .is_err();
+        if !last {
+            println!(
+                "plant: bench {slot} takes no more work: {} GB free with its incremental state gone, under {DISK_RESERVE_GB}",
+                free.unwrap_or_default()
+            );
+        }
+        last
     }
 
     fn is_script(&self, check: &str) -> bool {
@@ -1966,12 +2033,15 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
         .collect();
     let next_check = AtomicUsize::new(0);
     let answers = Mutex::new(Vec::new());
+    let working = AtomicUsize::new(benches.len());
     thread::scope(|scope| {
-        for bench in &benches {
-            let (to_run, next_check, answers, results, is_storm, by_line) =
-                (&to_run, &next_check, &answers, &results, &is_storm, &by_line);
+        for (slot, bench) in benches.iter().enumerate() {
+            let (to_run, next_check, answers, results, is_storm, by_line, working) =
+                (&to_run, &next_check, &answers, &results, &is_storm, &by_line, &working);
             scope.spawn(move || {
-                while let Some(check) = to_run.get(next_check.fetch_add(1, Ordering::Relaxed)) {
+                while bench.room(slot, working)
+                    && let Some(check) = to_run.get(next_check.fetch_add(1, Ordering::Relaxed))
+                {
                     let answer = if is_storm(check) {
                         bench.clean_seeds(check).map(Base::Seeds)
                     } else {
@@ -2003,11 +2073,14 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
 
     let next = AtomicUsize::new(0);
     let done = Mutex::new(Vec::new());
+    let working = AtomicUsize::new(benches.len());
     thread::scope(|scope| {
-        for bench in &benches {
-            let (chosen, next, done, bases) = (&chosen, &next, &done, &bases);
+        for (slot, bench) in benches.iter().enumerate() {
+            let (chosen, next, done, bases, working) = (&chosen, &next, &done, &bases, &working);
             scope.spawn(move || {
-                while let Some(plant) = chosen.get(next.fetch_add(1, Ordering::Relaxed)) {
+                while bench.room(slot, working)
+                    && let Some(plant) = chosen.get(next.fetch_add(1, Ordering::Relaxed))
+                {
                     let started = Instant::now();
                     let tried = bench.try_plant(plant, bases);
                     if let Ok((verdict, why)) = &tried {

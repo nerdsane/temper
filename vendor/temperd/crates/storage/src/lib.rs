@@ -16,7 +16,10 @@ pub mod ltx;
 mod lz4_block;
 pub mod names;
 pub mod node;
-mod wal;
+/// Public so that an observer of a node's disk reads which frames of a log count by these rules (v2's own patch,
+/// decision 217).
+pub mod wal;
+pub mod written;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Config {

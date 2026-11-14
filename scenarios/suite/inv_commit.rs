@@ -179,7 +179,7 @@ impl LogWalk {
         mut judge: impl FnMut(&InALog<'_>) -> Result<(), String>,
     ) -> Result<(), String> {
         let mut logs = self.logs.try_borrow_mut().map_err(|_| in_use())?;
-        let no_look = |node| seen.disk_damaged(node).then(|| damaged(node));
+        let no_look = |_| None;
         let read = match new {
             None => self.unread.look(seen, no_look)?,
             Some(new) => self.unread.look_at(new, seen, no_look)?,
@@ -778,11 +778,6 @@ fn spawns(action: &Action, record: &Name) -> bool {
         .spawns
         .iter()
         .any(|(spawned, _)| spawned == record)
-}
-
-/// Why a node's log is no look now: a fault changed its disk where it lay.
-fn damaged(node: u64) -> String {
-    format!("node {node}'s disk was changed by a fault where it lay, so its rows show nothing of what a commit left")
 }
 
 /// What a borrow of a judge's state says when another look already holds it.

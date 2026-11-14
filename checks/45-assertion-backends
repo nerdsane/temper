@@ -8,7 +8,8 @@
 # starts from the one loop over the one list of properties, the simulator shows every kind of sighting,
 # no other type in the harness is named Judged or Property, the library's Judged keeps its fields
 # private, and there is no third backend. Nothing in the checks and no core crate names hyp, and no file in
-# the tree names Antithesis, in its text or its path.
+# the tree names Antithesis in its path, nor in its text but the root's SPEC.md and DECISIONS.md, the build
+# records' own text copied whole, which this search skips (decision 219).
 # What this can't see: a type named Judged or Property that the source spells another way: one a
 # `macro_rules!` builds from a name passed to it, an `as` rename in a `use`, or a raw name (`r#Judged`).
 # Nor a scenario's own copy of a property. A scenario's checks are its own code, and
@@ -132,7 +133,9 @@ if [ -n "$named" ]; then
 fi
 
 # ---- no Antithesis, by any name, in any crate or lock ----
-named="$(search -i antithesis -- . ':!plants/' ":!$this_check")"
+# SPEC.md and DECISIONS.md at the root are the build records' own text, copied whole (decision 218 (a)). SPEC states
+# this rule (C-10), naming Antithesis to leave it out, which puts nothing of it in v2; that text is not reworded here.
+named="$(search -i antithesis -- . ':!plants/' ":!$this_check" ':!SPEC.md' ':!DECISIONS.md')"
 if [ -n "$named" ]; then
     rule_broken "Antithesis is not in v2: $named"
 fi

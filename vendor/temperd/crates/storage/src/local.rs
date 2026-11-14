@@ -16,7 +16,7 @@ use crate::{
     core::Built,
     db::{ActorDb, Capture, Capturer, LocalDisk, Txn, Writer},
     failure::{Failure, FailureKind},
-    ltx::{ChangeFile, checksum},
+    ltx::{ChangeFile, PageSums, checksum},
     names::Plan,
 };
 use sha2::{Digest, Sha256};
@@ -91,6 +91,11 @@ impl Slot {
             closed: AtomicBool::new(false),
         }
     }
+    /// This database has read back what this process never wrote to it, so nothing more of it is served or stored.
+    #[must_use]
+    pub fn damaged(&self) -> bool {
+        self.writer().is_ok_and(|writer| writer.damaged())
+    }
     /// Work still holding this slot may not start anything new on it.
     pub fn mark_closed(&self) {
         self.closed.store(true, Ordering::Relaxed);
@@ -111,6 +116,32 @@ impl Slot {
         } else {
             f(&mut writer.txn()?)
         }
+    }
+    /// One read by an observer of the node, the harness's: as a read-only call, but one that meets what this process
+    /// never wrote fails without marking the database damaged, so the node finds damage by its own reads alone.
+    pub fn observe<T>(&self, f: impl FnOnce(&mut Txn<'_>) -> Result<T>) -> Result<T> {
+        self.observe_seen(f).0
+    }
+    /// One read by an observer of the node that is held to nothing (`Writer::unheld_observer`): what the files hold, and
+    /// it marks nothing.
+    pub fn observe_unheld<T>(&self, f: impl FnOnce(&mut Txn<'_>) -> Result<T>) -> Result<T> {
+        if self.is_closed() {
+            return Err("this actor has left the node".into());
+        }
+        f(&mut self.writer()?.unheld_observer())
+    }
+    /// As [`Self::observe`], with whether the read met what this process never wrote.
+    pub fn observe_seen<T>(&self, f: impl FnOnce(&mut Txn<'_>) -> Result<T>) -> (Result<T>, bool) {
+        if self.is_closed() {
+            return (Err("this actor has left the node".into()), false);
+        }
+        let mut writer = match self.writer() {
+            Ok(writer) => writer,
+            Err(failure) => return (Err(failure), false),
+        };
+        writer.take_seen();
+        let read = f(&mut writer.observer());
+        (read, writer.take_seen())
     }
     /// What this database's connection has cached goes, so that its next read is of the disk.
     pub fn forget_cached_pages(&self) -> Result {
@@ -159,12 +190,19 @@ impl Slot {
     /// Start a read transaction. No commit may land during this call.
     pub fn acquire(&self) -> Result {
         let mut capturer = locked(&self.capturer)?;
-        let log = {
-            let _writer = self.writer()?;
-            capturer.begin_read()?
+        let (log, seq, log_frames, in_handler) = {
+            let writer = self.writer()?;
+            let log = capturer.begin_read()?;
+            (log, writer.seq(), writer.log_frames(), writer.in_handler())
         };
         capturer.note_log(&log);
-        Ok(())
+        capturer.held_to(seq, log_frames, in_handler)
+    }
+    /// What the capturer's files so far make this database, for a reuse of it in this process.
+    fn kept_pages(&self) -> Option<PageSums> {
+        // A pass still going holds the lock: then nothing is kept, and a reuse's first snapshot takes the file as
+        // it is, as before.
+        self.capturer.try_lock().ok()?.pages().cloned()
     }
     /// One pass, with handlers still running.
     pub fn pass(&self, txid: u64, snapshot: bool, timestamp_ms: u64) -> Result<Option<Built>> {
@@ -186,7 +224,7 @@ impl Slot {
         if writer.in_handler() {
             return Ok(false);
         }
-        capturer.compact()
+        capturer.compact(writer.seq(), writer.log_frames())
     }
     /// A passive checkpoint, which no commit may interleave with. Returns whether one ran.
     pub fn checkpoint(&self, now_ms: u64) -> Result<bool> {
@@ -206,6 +244,9 @@ pub struct LocalActors {
     root: String,
     config: Config,
     slots: Mutex<BTreeMap<String, Arc<Slot>>>,
+    /// What each database let go here held, as its capturer's files made it, so that a reuse of its local files is
+    /// held to that at its first snapshot.
+    let_go: Mutex<BTreeMap<String, PageSums>>,
 }
 
 impl LocalActors {
@@ -215,6 +256,7 @@ impl LocalActors {
             root: root.into(),
             config,
             slots: Mutex::new(BTreeMap::new()),
+            let_go: Mutex::new(BTreeMap::new()),
         }
     }
     #[must_use]
@@ -251,14 +293,17 @@ impl LocalActors {
         timestamp_ms: u64,
     ) -> Result<Built> {
         self.close(&a.actor);
+        locked(&self.let_go)?.remove(&a.actor);
         let files = decode_objects(plan, objects)?;
         let db = ActorDb::install(&self.disk, &self.dir(&a.actor), &files, &self.config)?;
         self.first_file(a, db, timestamp_ms)
     }
-    /// Open the local files as they are, which the owner's final snapshot made safe.
+    /// Open the local files as they are, which the owner's final snapshot made safe, held at the first snapshot to
+    /// what that snapshot's database held.
     pub fn reuse(&self, a: &Activation, timestamp_ms: u64) -> Result<Built> {
         self.close(&a.actor);
-        let db = ActorDb::reopen(&self.disk, &self.dir(&a.actor), &self.config)?;
+        let kept = locked(&self.let_go)?.remove(&a.actor);
+        let db = ActorDb::reopen(&self.disk, &self.dir(&a.actor), &self.config, kept)?;
         self.first_file(a, db, timestamp_ms)
     }
     fn first_file(&self, a: &Activation, mut db: ActorDb, timestamp_ms: u64) -> Result<Built> {
@@ -275,6 +320,9 @@ impl LocalActors {
             && let Some(slot) = slots.remove(actor)
         {
             slot.mark_closed();
+            if let (Some(pages), Ok(mut let_go)) = (slot.kept_pages(), locked(&self.let_go)) {
+                let_go.insert(actor.to_owned(), pages);
+            }
         }
     }
     pub fn close_all(&self) {

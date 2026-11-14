@@ -19,16 +19,21 @@
 //!   committed on another node: DST-FINDINGS 201) and in the quiet phase for every keyed write the storm left with no
 //!   answer, which may then commit. A later ask told `Replayed` onto that commit is no such ask: the commit was there
 //!   before it, so the refused or failed answer is held to it. Nor is the commit of another write under the same key
-//!   held against a write refused as that key's conflict (S-COMMIT-03: "the same key with a different action, params or
-//!   principal is a typed conflict"), where the refused write is one the commits storm's key-again step sent as another
-//!   write under a move's key, or a repeat of it (decision 208; `Judge::other_writes`), and only where the bucket and
-//!   the order the client heard show the commit is not the refused write's: it is the one applied commit under the key,
-//!   and it holds another action or another caller than the refused write's; or, of one action and one caller, another
-//!   write under that key was told a receipt at the commit's position, heard before the refused write was sent, so the
-//!   commit was there before it. Two applied commits under one key never pass so (a key commits at most once,
-//!   S-COMMIT-03), and no other refusal does: a repeat of another write's, or a front's later try, refused as its key's
-//!   conflict, or a write refused as bad input under a committed key (the kernel checks input before the key, an open
-//!   question: DST-FINDINGS 232), is held to the bucket as any refusal is.
+//!   (the commits storm's key-again step sends one under a move's key: decision 208) held against a write refused as
+//!   that key's conflict (S-COMMIT-03: "the same key with a different action, params or principal is a typed
+//!   conflict"), and only where the bucket and what the client heard show the commit is not the refused write's and was
+//!   in the log when the conflict was decided: it is the one applied commit under the key, and another write under that
+//!   key, of the commit's action and of the principal the commit and the refused write both hold, was told a receipt at
+//!   the commit's position, either heard before the refused write was sent or with the refusal reflecting that position
+//!   or a later one (the reflected position held first to the rebuilt log, as a read's is), whichever of the two writes
+//!   the key-again step sent (its write may take the key while the move's own is still open, and the move's own, asked
+//!   again, is then the key's conflict: seeds 1 and 33 at 7a and its waits); or the refused write is the one the
+//!   key-again step sent, or a repeat of it (`Judge::other_writes`), and the commit holds another action than its own.
+//!   A refusal of a write that reflects a position reflects one the rebuilt log holds (S-LOG-02), whether or not it is
+//!   a conflict. Two applied commits under one key never pass so (a key commits at most once, S-COMMIT-03), and no
+//!   other refusal does: a conflict with none of these proofs, or a write refused as bad input under a committed key
+//!   (the kernel checks input before the key, an open question: DST-FINDINGS 232), is held to the bucket as any refusal
+//!   is.
 //!   plants/S-COMMIT-02/a-key-conflict-that-commits-anyway.patch puts a conflict's own commit in production, and
 //!   `a_repeat_gets_its_first_receipt` meets it first, as the key's second commit shows (run/logs/storms/plant7a-1*.log
 //!   in the records). Such a conflict, held, counts among the refusals.
@@ -103,13 +108,13 @@ pub struct AuditCounts {
 #[derive(Debug, Default)]
 pub struct Audit {
     judged: BTreeSet<usize>,
-    /// The writes the key-again step sent as another write under a key the client heard commit, in the kernel's form
+    /// The writes the key-again step sent as another write under a move's key, in the kernel's form
     /// (`another_writes`).
     other_writes: Vec<Vec<u8>>,
 }
 
 impl Audit {
-    /// An audit that knows which writes the storm sent as another write under a committed key (`Judge::other_writes`).
+    /// An audit that knows which writes the storm sent as another write under a move's key (`Judge::other_writes`).
     #[must_use]
     pub const fn with_other_writes(other_writes: Vec<Vec<u8>>) -> Self {
         Self {
@@ -173,35 +178,38 @@ fn receipt_at(heard: &Heard) -> Option<u64> {
 }
 
 /// Whether the bucket shows the commit under this key is another write's than this ask's (S-COMMIT-03 keeps each
-/// commit's key with its action, a digest of its params and its principal), where this ask is of a write the key-again
-/// step sent as another write under a move's key, by its record type, action, record, input and principal, however
-/// often it was asked (the quiet phase's repeats of it among them; `other_writes`, `Judge::other_writes`; no storm asked
-/// such a write before that step): it is the one applied commit under the key in this log, and either the commit holds
-/// another action or another principal than this write's, so the bucket itself shows it is not this write's move; or,
-/// with this write's action and principal, some other ask the client sent under that key on that actor, of another
-/// write than this one by its input, was told a receipt (`Applied` or `Replayed`) at that commit's position, heard
-/// before this ask was sent, so the commit was in the log before this ask was. The params' digest is the kernel's
-/// own, which no judge here computes again (inv_commit.rs), so that is how two writes of one action and one caller
-/// are told apart. Any other refusal as the key's conflict, a repeat of another write's or a front's later try of one
-/// among them, is held to the bucket as any refusal is.
+/// commit's key with its action, a digest of its params and its principal): it is the one applied commit under the key
+/// in this log, and either some other ask the client sent under that key on that actor, of another write than this one,
+/// of the commit's action and of its principal, which is this ask's own too, was told a receipt (`Applied` or
+/// `Replayed`) at that commit's position, and the commit was in the log before this ask was decided, by one of two
+/// proofs: that receipt was heard before this ask was sent, or this refusal reflects the commit's position or a later
+/// one (`reflected`, which the audit has held to the rebuilt log before this reads it, so the conflict was decided on a
+/// log that held the commit), whichever of the two writes the key-again step sent (`Run::a_key_again`: its write may
+/// take the key while the move's own is still open); or this ask is of the write the key-again step sent as another
+/// write under the key, by that key and by its record type, action, record, input and principal, however often it was
+/// asked (the quiet phase's repeats of it among them; `other_writes`, `Judge::other_writes`), and the commit holds
+/// another action than this write's (every try and repeat of one write keeps its action, so the bucket itself shows the
+/// commit is not this write's move). A commit of another principal alone shows nothing, and a receipt for one of
+/// another principal than this ask's proves nothing: each try is signed again and resolved by the door it reaches, so
+/// an earlier send of this same write may have committed under another principal. The params' digest is the kernel's
+/// own, which no judge here computes again (inv_commit.rs). The second proof asks no order of the receipt, and that is
+/// no loosening. The order put the commit in the log before this ask was sent. That ruled out a conflict decided before
+/// the commit existed, which the refusal's reflected position, held to the rebuilt log, rules out as well. It also
+/// ruled out a commit made after this ask was sent, by this ask or by an earlier send of its write still on its way,
+/// which the reflected position does not. Such a commit is this write's only if the other write's receipt is not its
+/// own. With that receipt its own, the commit is not this write's move, which is all S-COMMIT-02 asks of a refusal.
+/// Whether a receipt is its own write's rests on the kernel's params digest (inv_commit.rs): the first proof rests on
+/// it for a commit made before this ask was sent, the second for one made after as well. Any other refusal as the key's
+/// conflict is held to the bucket as any refusal is.
 fn another_writes(
     log: &BTreeMap<u64, Vec<u8>>,
     key: &str,
-    (one, heard): (&Heard, &[Heard]),
+    (one, heard, reflected): (&Heard, &[Heard], Option<u64>),
     other_writes: &[Vec<u8>],
 ) -> bool {
     let Some(own) = request_of(&one.body) else {
         return false;
     };
-    // This ask is one the key-again step sent, or a repeat of it, by its write: its record type, action, record, input
-    // and principal.
-    let marked = other_writes
-        .iter()
-        .filter_map(|body| request_of(body))
-        .any(|marked| one_write(&marked, &own));
-    if !marked {
-        return false;
-    }
     let applied: Vec<CommitRecord> = log
         .values()
         .filter_map(|row| CommitRecord::from_row(row).ok())
@@ -210,9 +218,24 @@ fn another_writes(
     let [commit] = applied.as_slice() else {
         return false;
     };
-    if commit.action != own.action || commit.principal != own.principal {
+    // This ask is one the key-again step sent, or a repeat of it, by its write (its record type, action, record, input
+    // and principal) and its key. Each try and repeat of one write keeps its action, so a commit of another action is
+    // not this write's move: the rebuilt bucket itself shows that commit is another write's, and the conflict is right
+    // with no receipt needed. It holds only for the storm's marked key-again writes and their repeats, whose write the
+    // storm knows; any other refusal needs a receipt below. Its principal is not so held: each try is signed again and
+    // resolved by the door it reaches.
+    let marked = other_writes
+        .iter()
+        .filter_map(|body| request_of(body))
+        .any(|marked| marked.key == own.key && one_write(&marked, &own));
+    if marked && commit.action != own.action {
         return true;
     }
+    // Of either write under the key: another write's receipt at the commit's position, heard before this ask was sent,
+    // or heard at any time where this refusal reflects that position or a later one, held to the rebuilt log above; the
+    // commit's principal this ask's own as well as that write's, so a send of this same write that a door resolved to
+    // another principal is never taken for another write.
+    let decided_on_it = reflected.is_some_and(|at| at >= commit.position);
     heard.iter().any(|other| {
         let Some(asked) = request_of(&other.body) else {
             return false;
@@ -222,9 +245,10 @@ fn another_writes(
             && asked.key == key
             && !one_write(&asked, &own)
             && receipt_at(other) == Some(commit.position)
-            && one.sent_after_the_end_of(other)
+            && (one.sent_after_the_end_of(other) || decided_on_it)
             && commit.action == asked.action
             && commit.principal == asked.principal
+            && commit.principal == own.principal
     })
 }
 
@@ -345,6 +369,27 @@ impl Audit {
                         judged.receipts = judged.receipts.saturating_add(1);
                     }
                     WriteOutcome::Refused { .. } | WriteOutcome::Failed { .. } => {
+                        // The position a refusal reflects of its actor's log is held to the rebuilt log, as an answer's
+                        // to a read is (S-LOG-02: no answer reflects a move before it is confirmed), before anything
+                        // below reads it.
+                        let reflected = match &outcome {
+                            WriteOutcome::Refused { reflects, .. } => reflects.position,
+                            _ => None,
+                        };
+                        if let Some(position) = reflected {
+                            let heard =
+                                format!("{actor}: the client heard {key} refused, reflecting position {position}");
+                            if log.is_none() {
+                                return Err(none(heard));
+                            }
+                            if !held.contains_key(&position) {
+                                return Err(format!(
+                                    "{heard}, and the bucket's log holds {} commits, to {:?}",
+                                    held.len(),
+                                    held.keys().next_back()
+                                ));
+                            }
+                        }
                         // The commit under its key may be a later ask's own: one under that key, sent after this one's
                         // end was heard, the client was told Applied at that very position. A later ask told Replayed
                         // onto it is not.
@@ -372,7 +417,10 @@ impl Audit {
                             Some(applied) if made_later(applied) => {
                                 judged.unjudged = judged.unjudged.saturating_add(1);
                             }
-                            Some(_) if a_conflict && another_writes(held, &key, (one, heard), &self.other_writes) => {
+                            Some(_)
+                                if a_conflict
+                                    && another_writes(held, &key, (one, heard, reflected), &self.other_writes) =>
+                            {
                                 judged.refusals = judged.refusals.saturating_add(1);
                             }
                             Some(applied) => {

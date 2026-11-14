@@ -318,22 +318,22 @@ impl DoorHolds {
         let heard = seen.heard();
         let from = asks.len();
         asks.extend(heard.get(from..).unwrap_or_default().iter().map(AskRead::of));
-        let going: Vec<AskRead> = seen.asking().iter().map(AskRead::of).collect();
-        let every_ask = || asks.iter().chain(&going);
         let mut judged = self.judged.try_borrow_mut().map_err(|_| in_use())?;
         let mut unread = self.unread.try_borrow_mut().map_err(|_| in_use())?;
         let mut walked = self.walked.try_borrow_mut().map_err(|_| in_use())?;
         let mut decoded = self.controls.try_borrow_mut().map_err(|_| in_use())?;
         let mut to_read: BTreeSet<(u64, String)> = unread.keys().cloned().collect();
         to_read.extend(self.changed.to_read(new, seen)?);
+        // A look with no log to read judges nothing, so it reads nothing more: what follows is for the logs it reads.
+        if to_read.is_empty() {
+            return Ok(());
+        }
+        let going: Vec<AskRead> = seen.asking().iter().map(AskRead::of).collect();
+        let every_ask = || asks.iter().chain(&going);
         // Each node, and each actor it has a place for, read once for the look, for where each app's control actor is.
         let held: Vec<(u64, Vec<String>)> = seen.nodes().into_iter().map(|node| (node, seen.held(node))).collect();
         let controls = controls_held(&held);
         for (node, actor) in to_read {
-            if seen.disk_damaged(node) {
-                unread.insert((node, actor), damaged(node));
-                continue;
-            }
             let Ok(RunningScope::Actor(handle)) = mint_running(&actor) else {
                 unread.remove(&(node, actor));
                 continue;
@@ -592,11 +592,6 @@ impl Door {
     }
 }
 
-/// Why a node's log is no look at what its commits left: a fault changed its disk where it lay.
-fn damaged(node: u64) -> String {
-    format!("node {node}'s disk was changed by a fault where it lay, so its rows show nothing of what a commit left")
-}
-
 /// Each app's control actor each node has a place for, by the app's key prefix: each node in turn, and each such actor in
 /// the order the node gives them.
 fn controls_held(held: &[(u64, Vec<String>)]) -> BTreeMap<String, Vec<(u64, String)>> {
@@ -615,7 +610,7 @@ fn controls_held(held: &[(u64, Vec<String>)]) -> BTreeMap<String, Vec<(u64, Stri
 }
 
 /// The longest log of this actor's app's control actor that any node serves: a node decides under grants it heard from
-/// that log, as far as it had come. `Err` if one of them doesn't read now, or lies on a disk a fault damaged, so the
+/// that log, as far as it had come. `Err` if one of them doesn't read now, or sits on a disk a fault damaged, so the
 /// longest isn't known; `None` if no node serves it now (DST-FINDINGS 210). Each is read now, in the order `controls`
 /// holds them, and decoded only if its rows changed.
 fn control_log_of(
@@ -627,9 +622,6 @@ fn control_log_of(
     let app = actor.app().app_key_prefix();
     let mut longest: Option<Arc<Vec<CommitRecord>>> = None;
     for (node, control) in controls.get(&app).map(Vec::as_slice).unwrap_or_default() {
-        if seen.disk_damaged(*node) {
-            return Err(damaged(*node));
-        }
         if let Some(rows) = seen.served_rows(*node, control)? {
             let log = decoded
                 .entry((*node, control.clone()))

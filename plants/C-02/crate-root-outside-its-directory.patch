@@ -1,6 +1,6 @@
 check: 40-core-build
 line: models/notes/check.rs, outside its directory
-why: a core crate's source lies outside its directory, where no scan reads.
+why: a core crate's source sits outside its directory, where no scan reads.
 
 diff --git a/crates/temper-check/Cargo.toml b/crates/temper-check/Cargo.toml
 --- a/crates/temper-check/Cargo.toml

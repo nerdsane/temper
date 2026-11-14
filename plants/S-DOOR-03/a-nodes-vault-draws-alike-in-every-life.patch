@@ -1,0 +1,34 @@
+check: commits_and_logs_hold_through_a_storm
+invariant: a_nonce_seals_under_a_key_once
+by: plant-boot-draws
+why: S-DOOR-03, DST-FINDINGS 233 brought back: a node's vault draws its keys and nonces from the root key's seed, the node and a count, and leaves out the life its shell drew as it booted, so every life of a node draws one sequence. A node that seals one of an app's vault keys in a life and another in its next life seals two values under the app's one data key with one nonce, which a_nonce_seals_under_a_key_once says is broken. Caught by the commits storm on 18 of the 61 seeds that pass without it at 26069ecda (run/logs/storms/waits-final-26069ecda-64.log in the records), where a_life_begun_where_its_last_life_began, which keeps its own judge, passes clean on few seeds.
+
+diff --git a/crates/temper-host/src/lib.rs b/crates/temper-host/src/lib.rs
+index 75ee3af85..ec4fe2800 100644
+--- a/crates/temper-host/src/lib.rs
++++ b/crates/temper-host/src/lib.rs
+@@ -235,19 +235,19 @@ pub fn request_nonce(seed: &KeyBytes, node: u64, boot: u64, count: u64) -> Nonce
+ /// holds the root can work it out, and no two lives draw alike, even one that began at an earlier life's millisecond on
+ /// a clock put back (DST-FINDINGS 233). temper-serve's shell gives its vault one for each life, and so does the
+ /// simulator.
+-pub struct VaultDraws(KeyBytes, u64, u64, AtomicU64);
++pub struct VaultDraws(KeyBytes, u64, AtomicU64);
+ 
+ impl VaultDraws {
+     /// The draws under this root key's seed, of this node, in this life of it, none drawn yet.
+-    pub const fn new(seed: KeyBytes, node: u64, boot: u64) -> Self {
+-        Self(seed, node, boot, AtomicU64::new(0))
++    pub const fn new(seed: KeyBytes, node: u64, _boot: u64) -> Self {
++        Self(seed, node, AtomicU64::new(0))
+     }
+ }
+ 
+ impl Draws for VaultDraws {
+     fn draw(&self) -> u64 {
+-        let count = self.3.fetch_add(1, Ordering::Relaxed).saturating_add(1);
+-        let parts = [self.1, self.2, count].map(u64::to_be_bytes).concat();
++        let count = self.2.fetch_add(1, Ordering::Relaxed).saturating_add(1);
++        let parts = [self.1, count].map(u64::to_be_bytes).concat();
+         let framed = [b"vault".as_slice(), self.0.as_slice(), parts.as_slice()].concat();
+         u64::from_be_bytes(sha256(&framed).0.first_chunk().copied().unwrap_or_default())
+     }
