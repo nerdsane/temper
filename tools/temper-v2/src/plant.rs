@@ -16,7 +16,7 @@ use crate::ledger::{Tree, suite_scenarios};
 use crate::source::is_plain_name;
 use crate::{
     IN_BOX, IN_PLANT, Result, STOP_AT_RED, clean_env, git, git_paths, is_build_setting, now, passed_at, repo_root,
-    run_in_box, state_dir, structure, toml, tree_hash,
+    run_in_box, state_dir, structure, toml, tree_hash, tree_is_commit,
 };
 
 const NOT_A_PLANT: [&str; 6] = ["checks/", "tools/", "plants/", "promises/", ".claude/", "AGENTS.md"];
@@ -111,6 +111,11 @@ impl Clean {
             0 => "; it ran no seed here".to_string(),
             _ => format!("; it ran seeds {} here", listed(&self.ran)),
         };
+        let ran = if self.answers.on {
+            ran
+        } else {
+            format!("{ran}, and keeps no answer, since the tree it runs from is not its commit")
+        };
         format!(
             "plant: {check} passes on the clean tree at {} {passed} of the {tried} seeds tried, of the {} in \
              checks/dst-seeds{failed}{known}{ran}; {} s",
@@ -131,17 +136,32 @@ struct Seed {
 /// The clean tree's answers on a storm scenario's seeds, as the plant tool's runs left them, kept in the state directory
 /// under the commit, the scenarios binary's hash and the scenario: one file a seed, its exit code on the first line and
 /// what it said below, a seed stopped at `SEED_MINUTES` too, and `<seed>.again` for the run once more after a catch. An
-/// answer counts only at the commit and with the binary byte for byte that gave it, so nothing stale is taken.
+/// answer counts only at the commit and with the binary byte for byte that gave it, so nothing stale is taken, and only
+/// while the tree the plant tool runs from is its commit (`on`), so the tool that keeps and reads them is that
+/// commit's, as `dst` keeps its records. Only a seed's own answers are kept: a pass (0), a failed assertion (1) and a
+/// stop at the bound (`NO_ENDING`), never a crash or `dst`'s own failure (2) nor a run ended by a signal (-1).
 struct Answers {
     dir: PathBuf,
     binary: String,
+    on: bool,
+}
+
+/// Each kept answer's part file is named by the process and this count, so no two writers share one.
+static PARTS: AtomicUsize = AtomicUsize::new(0);
+
+fn is_an_answer(code: i32) -> bool {
+    code == 0 || code == 1 || code == NO_ENDING
 }
 
 impl Answers {
     fn read(&self, name: &str) -> Option<(i32, String)> {
+        if !self.on {
+            return None;
+        }
         let text = fs::read_to_string(self.dir.join(name)).ok()?;
         let (code, said) = text.split_once('\n')?;
-        Some((code.trim().parse().ok()?, said.to_string()))
+        let code = code.trim().parse().ok().filter(|code| is_an_answer(*code))?;
+        Some((code, said.to_string()))
     }
 
     /// Every seed answered, by its number.
@@ -157,10 +177,19 @@ impl Answers {
         found
     }
 
+    /// Keeps a run's answer, written whole to disk before it takes its name, so a crash never leaves part of one.
     fn keep(&self, name: &str, run: &Seed) -> Result<()> {
+        if !self.on || !is_an_answer(run.code) {
+            return Ok(());
+        }
         fs::create_dir_all(&self.dir).map_err(|e| format!("{}: {e}", self.dir.display()))?;
-        let part = self.dir.join(format!("{name}.part-{}", std::process::id()));
-        fs::write(&part, format!("{}\n{}", run.code, run.text)).map_err(|e| format!("{}: {e}", part.display()))?;
+        let count = PARTS.fetch_add(1, Ordering::Relaxed);
+        let part = self.dir.join(format!("{name}.part-{}-{count}", std::process::id()));
+        let wrote = fs::File::create(&part).and_then(|mut file| {
+            file.write_all(format!("{}\n{}", run.code, run.text).as_bytes())?;
+            file.sync_all()
+        });
+        wrote.map_err(|e| format!("{}: {e}", part.display()))?;
         fs::rename(&part, self.dir.join(name)).map_err(|e| e.to_string())
     }
 }
@@ -276,10 +305,12 @@ struct Bench {
     twice_first: Option<u64>,
     state: PathBuf,
     head: String,
+    /// Whether the tree the plant tool runs from is its commit, so that it keeps and reads clean answers (`Answers`).
+    answers_on: bool,
 }
 
 impl Bench {
-    fn new(root: &Path, slot: usize, head: &str) -> Result<Bench> {
+    fn new(root: &Path, slot: usize, head: &str, answers_on: bool) -> Result<Bench> {
         let (_, build_output) = structure::members(root)?;
         let git_dir = git(root, &["rev-parse", "--absolute-git-dir"])?;
         let worktree = Path::new(&git_dir).join(format!("plant-worktree-{slot}"));
@@ -300,6 +331,7 @@ impl Bench {
             twice_first: twice_first_in(&script).or_else(|| seeds_in(&script)),
             state: state_dir(root)?,
             head: head.to_string(),
+            answers_on,
         })
     }
 
@@ -401,6 +433,7 @@ impl Bench {
         Answers {
             dir: self.state.join("plant-seeds").join(&self.head).join(binary).join(check),
             binary: binary.to_string(),
+            on: self.answers_on,
         }
     }
 
@@ -482,9 +515,7 @@ impl Bench {
                             Ok(None) => return,
                             Err(error) => return failed(error),
                         };
-                        // A run ended by a signal no one here sent (`code` -1) is no answer of the scenario's.
                         if let Some(answers) = keep
-                            && run.code != -1
                             && let Err(error) = self.keep(answers, &seed.to_string(), &run)
                         {
                             return failed(error);
@@ -792,8 +823,11 @@ impl Bench {
             return Ok(verdict);
         };
         let again = format!("{seed}.again");
-        let clean = match clean.answers.read(&again) {
-            Some((code, text)) => vec![Seed { seed, code, text }],
+        let (clean, how) = match clean.answers.read(&again) {
+            Some((code, text)) => (
+                vec![Seed { seed, code, text }],
+                "as a plant run before this one ran it at this commit and scenarios binary",
+            ),
             None => {
                 self.reset()?;
                 self.build_for_seeds()?;
@@ -803,13 +837,13 @@ impl Bench {
                 {
                     clean.answers.keep(&again, run)?;
                 }
-                ran
+                (ran, "run here")
             }
         };
         match clean.first() {
             Some(run) if run.code == 0 => Ok((
                 verdict.0,
-                format!("{} | seed {seed} passed on the clean tree once more", verdict.1),
+                format!("{} | seed {seed} passed on the clean tree once more, {how}", verdict.1),
             )),
             run => {
                 let said = run.map(|run| seed_line(&run.text, &plant.check, seed));
@@ -1901,8 +1935,9 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
     lock.lock().map_err(|e| e.to_string())?;
 
     let slots = slots().min(chosen.len());
+    let answers_on = tree_is_commit(&root)?;
     let benches: Vec<Bench> = (0..slots)
-        .map(|slot| Bench::new(&root, slot, &head))
+        .map(|slot| Bench::new(&root, slot, &head, answers_on))
         .collect::<Result<_>>()?;
     let results: Vec<DstLine> = fs::read_to_string(state.join("dst").join(&head))
         .unwrap_or_default()
