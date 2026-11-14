@@ -221,6 +221,12 @@ pub struct Storm {
     focus: Focus,
     /// The invariants it holds every step of its run to, and the end look.
     judges: fn() -> Vec<Box<dyn Invariant>>,
+    /// Whether it recovers as temperd's storms do (decision 208: storm, quiet, recover): its quiet phase asks again, by
+    /// its request and under its key, every storm move whose caller the front told nothing (a 503, or no answer), its
+    /// shell's asks of its record or not (`Run::open`), and the audit's floor, that its look holds a receipt, is held
+    /// after the quiet phase rather than after the storm. The storm of every invariant and the written schedules keep
+    /// the floor after the storm, until that storm goes (the design's landing 9).
+    recovers: bool,
 }
 
 /// The storm of every app of the suite and every invariant (`a_storm_holds_every_invariant`), and the storm the written
@@ -233,6 +239,7 @@ pub const EVERY_INVARIANT: Storm = Storm {
     reads: READS,
     focus: Focus::NONE,
     judges: invariant::every,
+    recovers: false,
 };
 
 /// The commits and logs storm (decision 208, the design's storm 1: run/audit-13-nov/H-temperd-way-design.md in the
@@ -251,6 +258,7 @@ pub const COMMITS_AND_LOGS: Storm = Storm {
         corrupts_disks: true,
     },
     judges: invariant::every,
+    recovers: true,
 };
 /// How many tenants the commits storm's platform makes: one, so its callers' moves land on few actors.
 const COMMITS_TENANTS: [usize; 1] = [1];
@@ -430,6 +438,9 @@ pub struct Judge {
     commits_at: BTreeMap<(u64, String), u64>,
     /// How many of `heard`, `tried` and `taken` the last look had.
     looked: (usize, usize, usize),
+    /// Whether the audit's floor is held at the run's end, after the quiet phase, as a storm that recovers holds it
+    /// (`Storm::recovers`), and not after the storm.
+    floor_at_the_end: bool,
 }
 
 impl Judge {
@@ -846,13 +857,17 @@ impl Judge {
         // The audit looks again, by its same rules, at every answer the client heard, the quiet phase's among them, and
         // says how much it judged by each rule, as the invariants that count do: a line on stderr the trace holds
         // nothing of.
-        let judged = super::audit::after_the_quiet_phase(&seen).map_err(|message| Failure {
+        let fails = |message| Failure {
             seed: seen.seed,
             transition: seen.transition,
             message,
             trace: seen.trace.clone(),
-        })?;
+        };
+        let judged = super::audit::after_the_quiet_phase(&seen).map_err(fails)?;
         eprintln!("note: seed {} audit judged: {judged:?}", seen.seed);
+        if self.floor_at_the_end {
+            super::audit::the_floor_after_the_quiet_phase(judged).map_err(fails)?;
+        }
         Ok(())
     }
 
@@ -950,6 +965,10 @@ pub struct Run {
     /// Each of the storm's moves begun and left in flight at the fronts (`begin`), by its caller's number, with where its
     /// first try went.
     flying: Vec<(u64, Request, To)>,
+    /// Each keyed move at a node's front whose caller the front told nothing (a 503, or no answer), by its request and
+    /// where it was sent, in the order its caller's tries ended: what a storm that recovers asks again in its quiet
+    /// phase (`Storm::recovers`), its shell's asks of its record or not.
+    told_nothing: Vec<(To, Request)>,
     /// Which of its tenant's people first asked each move under its key, as the front signs it in.
     asked_as: BTreeMap<String, usize>,
     /// Each made tenant whose pager is to be made once the start's first pass at the install path is over.
@@ -1091,6 +1110,7 @@ impl Run {
             restoring: BTreeSet::new(),
             commits_at: BTreeMap::new(),
             looked: (0, 0, 0),
+            floor_at_the_end: storm.recovers,
         };
         let started = if faults_held {
             Sim::<PlatformMachine>::start_with_faults_held(seed, options, &mut judge)
@@ -1136,6 +1156,7 @@ impl Run {
             installs_through: 0,
             last_install_heard: None,
             flying: vec![],
+            told_nothing: vec![],
             asked_as: BTreeMap::new(),
             pagers_after_the_first_pass: vec![],
             first_pass_over: false,
@@ -1862,10 +1883,13 @@ impl Run {
     fn the_callers(
         &mut self,
         request: &Request,
-        (caller, _to): (u64, To),
+        (caller, to): (u64, To),
         answer: Option<&temper_api::ApiAnswer>,
     ) -> Result<Asked, Failure> {
         let told = answer.is_some_and(|answer| !front::unavailable(answer));
+        if !told && Asks::of(&request.body) == Asks::UnderItsKey {
+            self.told_nothing.push((to, request.clone()));
+        }
         let its_own = |heard: &Heard| heard.front_request == Some(caller) && heard.actor == request.actor;
         if let Some(answer) = answer.filter(|_| told) {
             let last = self.judge.heard.iter().rev().find(|heard| its_own(heard));
@@ -2015,16 +2039,37 @@ impl Run {
     /// Each keyed ask a caller made at a node's door whose last try ended with no answer, or with one that stopped before
     /// its key was looked up: it may have run, or nothing was heard of it (DST findings 185); and each storm move's ask
     /// whose caller the front told nothing (`told_nothing`). A node's shell's ask for a request at its front is its
-    /// caller's request's, which that caller sends again under its key (`install_the_first`).
+    /// caller's request's, which that caller sends again under its key (`install_the_first`). Of a storm that recovers
+    /// (`Storm::recovers`), also each keyed move at a node's front whose caller the front told nothing and that none of
+    /// these asks under its key on its actor already: one whose shell never reached its record left no ask of its own.
+    /// Each by where it was sent, its request and what it asks.
     #[must_use]
-    pub fn open(&self) -> Vec<Heard> {
+    pub fn open(&self) -> Vec<(To, Request, Asks)> {
         let (by_a_shell, told_nothing) = (&self.judge.by_a_shell, &self.judge.told_nothing);
         let open = self.judge.heard.iter().enumerate().filter(|(at, heard)| {
             heard.is == Asks::UnderItsKey
                 && (!heard.answered() || stopped_before_its_key(heard) || told_nothing.contains(at))
                 && !by_a_shell.contains(at)
         });
-        open.map(|(_, heard)| heard.clone()).collect()
+        let mut open: Vec<(To, Request, Asks)> = open.map(|(_, heard)| (heard.to, heard.request(), heard.is)).collect();
+        if self.storm.recovers {
+            for (to, request) in &self.told_nothing {
+                let key = move_of(&request.body).map(|asked| asked.key);
+                let asked_already = open.iter().any(|(_, other, _)| {
+                    other.actor == request.actor && move_of(&other.body).map(|asked| asked.key) == key
+                });
+                if !asked_already {
+                    open.push((*to, request.clone(), Asks::of(&request.body)));
+                }
+            }
+        }
+        open
+    }
+
+    /// Whether this run's storm recovers (`Storm::recovers`): the audit's floor is held after its quiet phase.
+    #[must_use]
+    pub const fn recovers(&self) -> bool {
+        self.storm.recovers
     }
 
     /// The first request of the install path not yet gone through, sent again under its key, once: whether it went

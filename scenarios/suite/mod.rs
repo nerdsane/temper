@@ -91,7 +91,8 @@ fn a_storm(seed: u64) -> Ending {
 }
 
 /// One seed of the commits and logs storm (decision 208): one tenant's counter, as `a_storm` runs the storm of every
-/// invariant, its audit after it and then its quiet phase.
+/// invariant, its audit after it and then its quiet phase, which recovers as temperd's storms do (`Storm::recovers`): it
+/// asks again every storm move whose caller was told nothing, and the audit's floor is held after it.
 fn commits_and_logs(seed: u64) -> Ending {
     match storm::Run::start_for(seed, &storm::COMMITS_AND_LOGS) {
         Ok(run) => then_quiet(run, |run| run.storm().and_then(|()| audit::after_the_storm(run))),

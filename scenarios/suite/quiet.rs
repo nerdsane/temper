@@ -113,18 +113,17 @@ pub fn settle(run: &mut Run) -> Result<(), Failure> {
             ));
         }
     }
-    for heard in run.open() {
-        let request = heard.request();
+    for (to, request, is) in run.open() {
         let said = format!(
             "the keyed ask of {} the storm left with no answer was not answered",
-            heard.actor
+            request.actor
         );
         let mut first = None;
         within(run, bound, &said, |run| {
-            first = decided(heard.is, run.ask(heard.to, &request)?.ended.as_ref());
+            first = decided(is, run.ask(to, &request)?.ended.as_ref());
             Ok(first.is_some())
         })?;
-        let again = decided(heard.is, run.ask(heard.to, &request)?.ended.as_ref());
+        let again = decided(is, run.ask(to, &request)?.ended.as_ref());
         // A commit's repeat returns its receipt. A key another write's commit holds, or no key, refuses every repeat
         // for that same reason, or for the policy's, which may be heard first (S-COMMIT-03: a typed conflict; a key
         // commits at most once in its window; decision 99). Any other refusal stored nothing and keeps no key, so its
@@ -144,7 +143,7 @@ pub fn settle(run: &mut Run) -> Result<(), Failure> {
         if !held {
             let says = format!(
                 "a repeat of {}'s keyed ask was answered {again:?}, and its first {first:?}",
-                heard.actor
+                request.actor
             );
             return Err(broke(run, says));
         }
