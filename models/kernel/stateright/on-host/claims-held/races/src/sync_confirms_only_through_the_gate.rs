@@ -1,6 +1,6 @@
 //! G-RECHECK in Sync (4.1, 4.9, the replaced SC-5). 4.1's Sync confirms a part it finds at its position,
 //! before it tests the epoch. Read over restore(a), a replaced holder's late part is at its position
-//! until the next owner's Snap lands, so that test passes for a part no gate released.
+//! until the next owner's Snap lands, so that test passes for a part no recheck released.
 //! Removed: Sync confirms as 4.1 writes it. The receipt names a record the Snap then drops.
 
 use stateright::{Model, Property};

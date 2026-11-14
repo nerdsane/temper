@@ -90,7 +90,7 @@ fn at_rest_no_arming_is_live(m: &TimersModel, s: &State) -> bool {
 }
 
 /// SC-5t (TM-1), S-CLUSTER-05's "a change of holder never loses a confirmed move" and S-WORK-03's
-/// "through restarts and failovers", over the ghost of the truth: every write whose reply the gate
+/// "through restarts and failovers", over the ghost of the truth: every write whose reply the recheck
 /// released, a fire's commit too, is in every later restore. A takeover that restores from its own
 /// memory, not the bucket, fails it; SC-4, S-5a, NX-1, NX-2 and L-3q read only the restore as it is.
 fn every_confirmed_write_is_in_every_later_restore(_: &TimersModel, s: &State) -> bool {

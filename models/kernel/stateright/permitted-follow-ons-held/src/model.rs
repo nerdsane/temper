@@ -1,7 +1,7 @@
 //! A family of small bundles of one shape: an action armed by whoever the policy lets, whose timer later runs a follow-on that needs some role,
 //! with a declared path if refused, or none. `admits` is the obligation under test. The search takes each bundle it admits and runs it, with grants
 //! changing, and the properties look for a record stuck: unable to move again although its state has an outgoing action. This is L2-045's shape.
-//! S-AUTH-06 is admission's proof of each real bundle, which no check covers yet, so this holds what that proof has to say and not that it says it.
+//! S-AUTH-06 is admission's proof of each bundle proposed, which no check covers yet, so this holds what that proof must say, not that it says it.
 //!
 //! Beside `permitted-follow-ons`, as C-11's default puts anything new, with what the second plant round found it doesn't read
 //! (P-1 to P-4): the door at fire is read through what the fire met, a record stuck is read by its shape and not by a label, an

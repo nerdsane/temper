@@ -1,6 +1,6 @@
 //! TM-1 (timers-held), S-CLUSTER-05 "a change of holder never loses a confirmed move", S-LOG-06's
 //! restore from the bucket. n0 held the actor and was replaced while it kept its view in memory; n1
-//! committed an arming and its reply left the gate. n0 takes the actor back: it stages a Snap of
+//! committed an arming and its reply passed the recheck. n0 takes the actor back: it stages a Snap of
 //! `restore(a)`, read from the bucket after it won the epoch. Removed: it stages its own memory,
 //! which never saw n1's commit, so the confirmed arming is gone from every later restore.
 

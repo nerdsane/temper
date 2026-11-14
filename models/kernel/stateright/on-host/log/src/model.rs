@@ -178,7 +178,7 @@ impl LogModel {
         Some(t)
     }
 
-    /// Recheck(n, a, p), 4.9: the reply gate. G-RECHECK: the write is stored, and only now the
+    /// Recheck(n, a, p), 4.9: the recheck. G-RECHECK: the write is stored, and only now the
     /// node reads the epoch record and finds its own epoch. G-ACK: the reply names that record.
     fn recheck(&self, s: &State, n: Node) -> Option<State> {
         let x = &s.nodes[n as usize];
@@ -205,7 +205,7 @@ impl LogModel {
     }
 
     /// Sync(n, a), 4.1: a node that reads the epoch record and finds another's steps down. A
-    /// reply still waiting at the gate is refused for good.
+    /// reply still waiting at the recheck is refused for good.
     fn sync(&self, s: &State, n: Node) -> Option<State> {
         let x = &s.nodes[n as usize];
         if !x.up || x.role == Role::Follower || x.epoch == s.store.epoch {
@@ -232,7 +232,7 @@ impl LogModel {
     }
 
     /// Request(n, k, op, who), 4.1, one handler at a time. A key already in the view is a repeat
-    /// and gets its first receipt, through the same gate (G-DEDUP, G-FP). Any other key is staged.
+    /// and gets its first receipt, through the same recheck (G-DEDUP, G-FP). Any other key is staged.
     fn request(&self, s: &State, n: Node, key: Key) -> Option<State> {
         let x = &s.nodes[n as usize];
         if !serving(x) {
@@ -254,7 +254,7 @@ impl LogModel {
         Some(t)
     }
 
-    /// A read, answered from the view and only through the gate: the epoch is read after the view.
+    /// A read, answered from the view and only through the recheck: the epoch is read after the view.
     fn read(&self, s: &State, n: Node) -> Option<State> {
         let x = &s.nodes[n as usize];
         if !serving(x) || x.epoch != s.store.epoch || s.spent.reads >= self.size.max_reads {
@@ -282,7 +282,7 @@ impl LogModel {
     }
 
     /// Load(n, a), 4.2, with G-LOAD and no epoch check: a replaced holder may load a later
-    /// owner's list, and may then serve from it only as far as the gate lets it.
+    /// owner's list, and may then serve from it only as far as the recheck lets it.
     fn load(&self, s: &State, n: Node) -> Option<State> {
         let x = &s.nodes[n as usize];
         if !x.up || x.role != Role::Holder || x.loaded {
