@@ -501,7 +501,10 @@ impl NoTenantCrossed {
         kept.answers_judged = kept.heard.asks().len();
         let mut held: Vec<ReadNow> = vec![];
         for node in seen.nodes() {
-            let actors = seen.held(node).into_iter().filter(|actor| kept.logs.contains_key(&(node, actor.clone())));
+            let actors = seen
+                .held(node)
+                .into_iter()
+                .filter(|actor| kept.logs.contains_key(&(node, actor.clone())));
             held.extend(actors.map(|actor| (node, actor)));
         }
         let logs = if new.is_none() || kept.judged_under.as_ref() != Some(&tenants) {
