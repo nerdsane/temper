@@ -1953,6 +1953,15 @@ impl Run {
         while !self.pending.is_empty() && self.install_requests < asks {
             self.a_step()?;
         }
+        // How many of the install path's requests the setup asked again, which no fault made it: one line on stderr,
+        // which `temper-v2 dst` reads past as a note, and which the trace holds nothing of.
+        eprintln!(
+            "note: seed {} setup with no faults: {} requests of the install path asked, {} through, {} still to go",
+            self.swarm.seed,
+            self.install_requests,
+            self.installs_through,
+            self.pending.len()
+        );
         if !self.pending.is_empty() {
             return Err(self.failed(format!(
                 "the setup failed, with no faults: seed {}'s setup made {} requests of the install path, at most {} \
