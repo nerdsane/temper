@@ -41,7 +41,7 @@ module desk_record {
   import temper.* from "./temper"
 
   type DeskId = Id
-  type Status = Ready
+  type Status = | Ready
   type Row = { status: Status }
   type Msg = NoMsgs
   type Ask = NoAsks
