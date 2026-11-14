@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# The install gate's last step as an author meets it (S-VERIFY-10): bundles written for it in checks/vacuity-and-seeds/,
-# each with its marked part written by the real generator, through the real `temper-admission` with its pinned tools and
-# the seed program built beside it on the search path, which the lock pins by admission's own source tree.
+# The install checks' last step as an author meets it (S-VERIFY-10): bundles written for it in
+# checks/vacuity-and-seeds/, each with its marked part written by the production generator, through the production
+# `temper-admission` with its pinned tools and the seed program built beside it on the search path, which the lock pins
+# by admission's own source tree.
 #
 # - lamp.qnt, every move of which some state enables: admitted, its basis naming the explorer's search for each set of
 #   record types, every seed of the fixed set passing with its trace, the seed set reaching each kind of fault it must

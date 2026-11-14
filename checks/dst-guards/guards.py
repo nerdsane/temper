@@ -31,7 +31,7 @@ each simulator function named `weight...` (the fault weights, arm by arm) and of
 `as_a_node_runs` (a run's defaults), and holds each to its pin.
 
 Each guard's list sits beside this file. A line of `copies.txt` or a row of `fault-free.txt` marked `owed` is a
-pathology found on main at `BASE` that may only shrink: it must still be found at `BASE`, as many times or more, so no
+violation found on main at `BASE` that may only shrink: it must still be found at `BASE`, as many times or more, so no
 line can be written in for a new copy or phase, and a line no longer found fails, saying "a listed violation is
 gone; delete its row" (for a pin, "a pinned number is gone"), until the change that removed its thing removes it too.
 A row of `fault-free.txt` that names a SPEC ID and says why is a phase that draws no faults on purpose. A pin of `numbers.txt` marked `base` must hold how the number was written at `BASE`; anything else takes

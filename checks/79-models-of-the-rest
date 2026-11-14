@@ -8,11 +8,12 @@
 # Like checks/76-models-on-host-every-rule, this builds a copy of the models outside any tree, so a plant of one can be
 # caught at a plant's bench.
 #
-# Each tie checks/models-of-the-rest/walks.txt names then walks its model against the real code, so a guard changed on either side
-# fails: models/board-tie walks the board model against the real control actor, and each row there names another. A tie compiles
-# its model's own source beside the crates it walks, and each rule a row says it walks must be a rule of that model. The tie is
-# handed those rules, takes each out of the model in turn, and must find the model and the code apart without it, so a rule
-# named there is one the walk really holds the code to.
+# Each tie checks/models-of-the-rest/walks.txt names then walks its model against the production code, so a guard
+# changed on either side fails: models/board-tie walks the board model against the production control actor, and each
+# row there names another.
+# A tie compiles its model's own source beside the crates it walks, and each rule a row says it walks must be a rule of
+# that model. The tie is handed those rules, takes each out of the model in turn, and must find the model and the code
+# apart without it, so a rule named there is one the walk actually holds the code to.
 # `docs/MODELS.md` says what each one reaches and what's next.
 #
 # checks/models-of-the-rest/ties.txt names which scenario holds the program to which rule, and a name there that no longer
@@ -153,7 +154,8 @@ def rules_of(crate, copy, target, known):
 
 
 def judge_walk(tie, crate, rules, copy, target, tie_target, known):
-    """One tie's model's own source against the real code it names. It is built where it stands, since it needs our crates."""
+    """One tie's model's own source against the production code it names. It is built where it stands, since it needs
+    our crates."""
     for rule in rules:
         if rule not in rules_of(crate, copy, target, known):
             stop(1, f"{WALKS}: {rule} is no rule of {crate}")
@@ -173,11 +175,11 @@ def judge_walk(tie, crate, rules, copy, target, tie_target, known):
         stop(2, f"{tie} stopped at {LIMIT_SECONDS} s: no result")
     print(out.stdout.strip(), flush=True)
     if out.returncode != 0:
-        stop(1 if out.returncode == 1 else 2, f"the {crate} model and the real code {tie} walks differ")
+        stop(1 if out.returncode == 1 else 2, f"the {crate} model and the production code {tie} walks differ")
 
 
 def judge_walks(copy, target, tie_target, known):
-    """Each tie's model's own source against the real code it names, each kept apart by what it reads."""
+    """Each tie's model's own source against the production code it names, each kept apart by what it reads."""
     rows = [line for line in WALKS.read_text().splitlines() if line.strip() and not line.startswith("#")]
     if not rows:
         stop(2, f"{WALKS} names no tie")
@@ -188,7 +190,7 @@ def judge_walks(copy, target, tie_target, known):
         reads = package_reads(Path("models") / tie, model_folder(crate))
         once(f"walk {row}", reads, lambda: judge_walk(tie, crate, rules, copy, target, tie_target, known))
         walked += len(rules)
-    print(f"79-models-of-the-rest: {walked} rules of {len(rows)} models walked against the real code", flush=True)
+    print(f"79-models-of-the-rest: {walked} rules of {len(rows)} models walked against the production code", flush=True)
 
 
 def judge_ties(copy, target, known):

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# What a start, a read and an idle stretch cost, measured on the real machine on real nodes over the pinned runtime's
-# real engine, by what its bucket and transaction were asked and what its machine keeps. A start reads only the end of
-# one actor's log, whatever that actor's history, its other records or its app's other actors come to, with the
+# What a start, a read and an idle stretch cost, measured on the production machine on production nodes over the pinned
+# runtime's own engine, by what its bucket and transaction were asked and what its machine keeps. A start reads only the
+# end of one actor's log, whatever that actor's history, its other records or its app's other actors come to, with the
 # runtime's restore of that actor's database shown apart. A read of an actor, cold or warm, is held to B-06 by what the
 # bucket was asked of that actor's own keys, and what else it was asked meanwhile is printed apart, since the idle
 # stretch budgets it (decision 157). An idle actor causes nothing, loaded or not, and an idle
