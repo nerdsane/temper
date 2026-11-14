@@ -2538,7 +2538,8 @@ impl Run {
         let committed: Vec<(Request, MoveRequest, bool)> =
             earlier.iter().filter(|(_, _, committed)| *committed).cloned().collect();
         let earlier = if committed.is_empty() { earlier } else { committed };
-        let Some((same, asked, on_a_commit)) = earlier.get(self.again_draw.choose(earlier.len().max(1))).cloned() else {
+        let Some((same, asked, on_a_commit)) = earlier.get(self.again_draw.choose(earlier.len().max(1))).cloned()
+        else {
             return self.steps(1);
         };
         let how = self.again_draw.choose(3);
@@ -2589,7 +2590,13 @@ impl Run {
                 same
             }
         };
-        let nodes = self.sim.world().nodes().iter().map(temper_sim::NodeView::id).collect::<Vec<_>>();
+        let nodes = self
+            .sim
+            .world()
+            .nodes()
+            .iter()
+            .map(temper_sim::NodeView::id)
+            .collect::<Vec<_>>();
         let to = nodes
             .get(self.again_draw.choose(nodes.len().max(1)))
             .map_or(To::Any, |node| To::Prefer(*node));
@@ -2629,7 +2636,13 @@ impl Run {
             reach.makes = reach.makes.saturating_add(1);
             reach.make_keys.insert(key);
         }
-        let nodes = self.sim.world().nodes().iter().map(temper_sim::NodeView::id).collect::<Vec<_>>();
+        let nodes = self
+            .sim
+            .world()
+            .nodes()
+            .iter()
+            .map(temper_sim::NodeView::id)
+            .collect::<Vec<_>>();
         let to = nodes
             .get(self.make_draw.choose(nodes.len().max(1)))
             .map_or(To::Any, |node| To::Prefer(*node));

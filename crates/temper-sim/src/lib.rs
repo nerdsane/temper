@@ -643,7 +643,8 @@ impl Focus {
     /// The factor this focus gives a kind on top of its family's: its own, for a kind that lands on pending work, else 1.
     fn of_kind(&self, kind: FaultKind) -> u32 {
         let own = self.on_pending_work.iter().find(|(of, _)| *of == kind);
-        own.filter(|_| kind.lands_on_pending_work()).map_or(1, |(_, factor)| *factor)
+        own.filter(|_| kind.lands_on_pending_work())
+            .map_or(1, |(_, factor)| *factor)
     }
 }
 
