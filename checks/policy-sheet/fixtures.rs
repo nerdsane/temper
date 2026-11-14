@@ -1,4 +1,4 @@
-//! `checks/49-policy-sheet` (S-POLICY-08): what the sheet holds, read back from the real loader, door, gate and journal.
+//! `checks/49-policy-sheet` (S-POLICY-08): the sheet, read back from the loader, door, install checks and journal.
 //!
 //! What this can't see: the route that serves the sheet, which waits on `crates/temper-api`, and the checks off the
 //! admission path, of which neither runs yet. Their findings are held only to how the sheet shows them.
@@ -74,7 +74,7 @@ fn id(text: &str) -> OpaqueId {
     OpaqueId::new(text.to_owned())
 }
 
-/// A spec's text, with its marked part written by the real generator, as an author's tool does.
+/// A spec's text, with its marked part written by the one generator, as an author's tool does.
 fn spec_of(path: &str) -> Result<String, String> {
     let text = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     generate_marked_part(&text).map_err(|refusal| format!("{path}: {refusal:?}"))
@@ -635,7 +635,7 @@ fn sheet_decides<'a>(rows: impl Iterator<Item = (Option<&'a Who>, Decision, bool
     Some(permitted)
 }
 
-/// Each cell of the tables decides what the real door does: the reason anyone can read the sheet instead of the spec.
+/// Each cell of the tables decides what the one door does: the reason anyone can read the sheet instead of the spec.
 fn the_tables_decide_what_the_door_does(path: &str, found: &mut Findings) -> Result<(), String> {
     let admitted = loaded(path)?;
     let app = &admitted.ir;
@@ -750,7 +750,7 @@ fn no_sentence_no_admission(found: &mut Findings) -> Result<(), String> {
         let judged = verdict_on(written.as_bytes(), Vec::new());
         found.check(
             judged.refused_at.as_deref().is_some_and(|step| step.contains("NoSentence")) && !judged.is_admitting(),
-            format!("the gate does not refuse {what} for it: {:?}", judged.refused_at),
+            format!("the install checks do not refuse {what} for it: {:?}", judged.refused_at),
         );
         found.check(
             judged.sheet.is_empty() && judged.published.is_empty(),
@@ -760,7 +760,7 @@ fn no_sentence_no_admission(found: &mut Findings) -> Result<(), String> {
     Ok(())
 }
 
-/// The real gate puts the sheet in its one record, which a serving node reads back.
+/// The install checks themselves put the sheet in their one record, which a serving node reads back.
 fn the_gate_journals_the_sheet(found: &mut Findings) -> Result<(), String> {
     let spec = spec_of(COUNTER)?;
     // A record that names no tool is no whole record to whoever reads it.
@@ -774,7 +774,7 @@ fn the_gate_journals_the_sheet(found: &mut Findings) -> Result<(), String> {
     let record = verdict_on(spec.as_bytes(), tools());
     found.check(
         record.sheet.first().is_some_and(|line| line.contains(&record.key.bundle)),
-        format!("the gate's record has no sheet of its bundle: {:?}", record.sheet.first()),
+        format!("the install checks' record has no sheet of its bundle: {:?}", record.sheet.first()),
     );
     found.check(
         has_row(&record.sheet, &[
@@ -809,7 +809,7 @@ fn the_gate_journals_the_sheet(found: &mut Findings) -> Result<(), String> {
     Ok(())
 }
 
-/// The sheet with each rule's real verdict, from the real solvers and small checker, where they are.
+/// The sheet with each rule's actual verdict, from the solvers and small checker themselves, where they are.
 fn the_sheet_shows_each_real_verdict(found: &mut Findings) -> Result<(), String> {
     let solvers = env::var("TEMPER_V2_SOLVERS").map_err(|_| "TEMPER_V2_SOLVERS names no solvers".to_owned())?;
     let tools = Tools {
@@ -848,7 +848,7 @@ fn module_rows(sheet: &[String]) -> Vec<Vec<&str>> {
 }
 
 /// What the sheet says a module proves is what this verdict proved, and a module it holds no build of proves nothing,
-/// whatever its contract claims (S-MODULE-08): here no tool ran, since the gate stopped at the rules for want of a solver.
+/// whatever its contract claims (S-MODULE-08): no tool ran, the install checks having no solver and stopping at the rules.
 fn a_module_not_built_proves_nothing(found: &mut Findings) -> Result<(), String> {
     let files = bundle_at(CONTACTS)?;
     let record = verdict_on(&bundle_of_files(&files), Vec::new());

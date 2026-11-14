@@ -18,7 +18,7 @@ variable {State Code : Type} [DecidableEq Code]
 /-- A hash table of encoded states: a bucket per hash, each bucket a list of whole encodings.
 `encode` is the canonical encoding and `hash` is any function. As a function from bucket to list this
 is a model of the table, and resizing or probing doesn't change what it holds. `bytes` is whatever
-the budget counts for it: what the table's real layout costs isn't modelled, and no proof needs it. -/
+the budget counts for it: what the table's layout in memory costs isn't modelled, and no proof needs it. -/
 def hashTable (encode : State → Code) (hash : Code → Nat) (bytes : (Nat → List Code) → Nat) :
     Store State (Nat → List Code) where
   empty := fun _ => []

@@ -1,7 +1,7 @@
-//! `checks/49-module-candidates` (S-MODULE-06's reading on the real machine, decision 191 (g)): each outcome of a module
-//! call names an ordered list of candidate moves, and the first whose guard holds over the result is taken.
+//! `checks/49-module-candidates` (S-MODULE-06's reading on the kernel machine, decision 191 (g)): each outcome of a
+//! module call names an ordered list of candidate moves, and the first whose guard holds over the result is taken.
 //!
-//! The fixture's app goes through the real generator and the one loader, and runs on the real machine under the real
+//! The fixture's app goes through the one generator and the one loader, and runs on the kernel machine under the one
 //! Cedar door, one machine per actor. Each record's first move asks the module; the module's answer is handed to its
 //! actor as the node-local task that ran it hands it (`EffectAsk::ModuleEnded`), and what that answer came to is read
 //! from the commit it left:
@@ -99,7 +99,7 @@ struct Came {
     status: String,
 }
 
-/// One move of one record, by ann, on the real machine under the real door: where it was applied.
+/// One move of one record, by ann, on the kernel machine under the one door: where it was applied.
 fn move_by_ann(
     (machine, rows): (&mut MoveMachine, &mut Rows),
     (set, id, action): (&str, &str, &str),
@@ -128,7 +128,7 @@ fn move_by_ann(
     }
 }
 
-/// One record's first move, by ann, on the real machine under the real door, then each of these moves of ann's; then
+/// One record's first move, by ann, on the kernel machine under the one door, then each of these moves of ann's; then
 /// the module's answer, as the task that ran it hands it to the actor.
 fn ask_and_answer(app: &App, (set, id): (&str, &str), then: &[&str], answer: Value) -> Result<Came, String> {
     let serving = Serving {

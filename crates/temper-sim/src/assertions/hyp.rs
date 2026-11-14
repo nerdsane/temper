@@ -1,5 +1,5 @@
 //! The guest socket of hyp, an outside whole-system rig, as a backend. It only hears: no outcome here
-//! can fail a run, and only the simulator gates a change.
+//! can fail a run, and only the simulator can stop a change.
 //!
 //! This needs std, so it stays out of the core crates. It writes to any `Write` and opens nothing,
 //! since only the I/O crate may touch a socket: a rig's guest program opens the guest socket and hands
@@ -26,7 +26,7 @@ impl<S: Write> Hyp<S> {
     pub const fn socket(&self) -> &S {
         &self.socket
     }
-    /// How many frames the socket refused. They fail nothing, since hyp gates nothing, but a rig that
+    /// How many frames the socket refused. They fail nothing, since hyp stops nothing, but a rig that
     /// lost its frames has seen less than it thinks.
     #[must_use]
     pub const fn unsent(&self) -> u64 {

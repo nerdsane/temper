@@ -1,16 +1,16 @@
 //! The one assertion library (C-10). Every kernel property that whole-system DST checks is written
 //! once, in `properties`, as a judge of what the system under test shows. Each judgement goes to one
-//! of two backends: [`Simulator`], v2's own simulator and the only one that gates a change, or
+//! of two backends: [`Simulator`], v2's own simulator and the only one that can stop a change, or
 //! [`Hyp`], the guest socket of hyp, an outside whole-system rig, which only hears.
 //!
 //! So that hyp never checks a property the simulator cannot see, a backend invents nothing: only
 //! `properties` can make a [`Judged`], and only from a property on its list. Whatever a rig shows
-//! the library goes through the same judges. `checks/45-assertion-backends` runs the real simulator
+//! the library goes through the same judges. `checks/45-assertion-backends` runs the simulator itself
 //! and fails if a registered property went unevaluated by it, can't say broken, or if hyp heard
 //! anything it did not.
 //!
 //! Every run of the simulator evaluates the whole list on every transition, whatever its scenario, and
-//! the library decides before the scenario does. So each property is held to break on a real run too: the
+//! the library decides before the scenario does. So each property is held to break on an actual run too: the
 //! simulator's own route from a run to a sighting is part of what it promises.
 //!
 //! A scenario's checks are its own code, so this holds of this list and not of a rule a scenario keeps for

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Admission's last step over real HTTP: tools/first-run/vacuity.sh <run directory> <bucket endpoint> <bucket name> <file of the bucket's keys>
+# Admission's last step over HTTP between processes: tools/first-run/vacuity.sh <run directory> <bucket endpoint> <bucket name> <file of the bucket's keys>
 # From a checkout with temper-serve, temper-admission and temper-seeds built, as tools/first-run/run.sh is run, in a bucket no
 # earlier run used. A person makes three apps and proposes each a bundle from checks/vacuity-and-seeds/: a lamp one move of which
 # no state enables, a lamp whose rule reads only a field no move changes, and a lamp every move of which some state enables.
@@ -22,7 +22,7 @@ keys=$base/keys
 chmod 700 "$keys"
 pid=
 
-# ---- each bundle's marked part, written by the real generator, as an author's tool writes it ----
+# ---- each bundle's marked part, written by the production generator, as an author's tool writes it ----
 rustc --edition 2024 -o "$base/fill" -L "dependency=$deps" \
     --extern "temper_check=$built/libtemper_check.rlib" --extern "temper_ir=$built/libtemper_ir.rlib" \
     "$root/checks/authoring-pilot/fill.rs" || exit 1

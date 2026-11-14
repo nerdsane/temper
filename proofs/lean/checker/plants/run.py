@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Plants bugs in the rule table and the checker. Each must break the proof it names.
 
-A plant is an edit to the Lean source: a rule made wrong, or a condition or case dropped. Most are real
+A plant is an edit to the Lean source: a rule made wrong, or a condition or case dropped. Most are actual
 bugs: there is a formula the planted version would prove and should not. It is caught only if the
 definition still compiles and the named theorem no longer does, so a typo in a plant counts as a failure
 of the plant and not as a catch. A rule's check of a sort the conclusion's own sort check already implies

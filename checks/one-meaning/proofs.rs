@@ -1,4 +1,4 @@
-//! Ethos and Logos on an app's stored proofs. `judge_rules` is the real thing that proves an app, and the store it fills
+//! Ethos and Logos on an app's stored proofs. `judge_rules` is what in fact proves an app, and the store it fills
 //! keeps each proof as the checker reads it, in the one proof language, which neither of them reads. So each question is
 //! put to the pinned cvc5 again, which writes the same proof each run, and what it wrote counts only if it translates to
 //! the very proof the store holds. Every proof in the store has to be found that way, and then both must accept what
@@ -35,7 +35,7 @@ pub fn stored_proofs_through_the_judges(
     tally: &mut ProofTally,
 ) -> Result<(), String> {
     let mut store = ProofStore::default();
-    judge_rules(app, tools, &mut store).map_err(|why| format!("{file}: the gate's rule step stopped: {why:?}"))?;
+    judge_rules(app, tools, &mut store).map_err(|why| format!("{file}: the rule step stopped: {why:?}"))?;
     let stored = store.text();
     let held = proofs_in(&stored);
     tally.stored = tally.stored.saturating_add(held);

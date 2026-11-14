@@ -1,6 +1,6 @@
-//! `checks/49-evolution-check` (S-EVOLVE-02): the gate's evolution step, `temper_check::gate::compared_with`, the one
-//! admission runs over a version's parent, against every single change of a fixture version, each told what the
-//! strand definition says of it. Every status of every type dropped, every field's type changed, every action and
+//! `checks/49-evolution-check` (S-EVOLVE-02): the install checks' evolution step, `temper_check::gate::compared_with`,
+//! the one admission runs over a version's parent, against every single change of a fixture version, each told what
+//! the strand definition says of it. Every status of every type dropped, every field's type changed, every action and
 //! timer that work its moves leave names taken away, every type's group changed, every type given a unique key, every
 //! type dropped and every rule changed: each must be refused naming the type and the part of the definition it fails,
 //! and the converter that would fix a status or a field must take that refusal away. Additive changes, and the version

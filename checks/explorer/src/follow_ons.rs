@@ -1,7 +1,7 @@
 //! S-WORK-12: every follow-on is a separate later move that any other allowed move may precede, no step runs
 //! a chain, and which one may go next is the one pure function, compared here exhaustively and against TLC's
 //! reading of the same apps, on small step functions of its own and, through `on_the_step`, on small apps
-//! through the real step.
+//! through the one step.
 
 use temper_check::explorer::bounds::instance_for;
 use temper_check::explorer::report::{BudgetKind, Ending};

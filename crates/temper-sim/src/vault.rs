@@ -1,5 +1,5 @@
 //! Each node's vault in a run, as `temper-serve`'s `vault_of` makes one when its node is told of a store
-//! (`--vault-store`): the real [`Vault`] over the run's one outside world, where the store is an object-store peer off
+//! (`--vault-store`): the same [`Vault`] over the run's one outside world, where the store is an object-store peer off
 //! every node that takes the seed's faults like any peer, under the cluster's key table, which the root key the run is
 //! configured with wraps. Its draws are not serve's: serve's are no I/O but a derivation of its own (`ShellDraws` in
 //! temper-serve.rs, a SHA-256 of the root key's seed, the node, its boot and a count), which no run here makes. Here they

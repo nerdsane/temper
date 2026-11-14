@@ -1,6 +1,6 @@
 check: 47-determinism
 line: crates/temper-host/src/lib.rs:6:13: nondeterministic_timed_wait: call to nondeterministic `std::sync::mpsc::Receiver::<T>::recv_timeout`
-why: whether it times out depends on real time, and the scan counts sync as pure: a clock read
+why: whether it times out depends on wall-clock time, and the scan counts sync as pure: a clock read
 with no clock in sight.
 
 diff --git a/crates/temper-host/src/lib.rs b/crates/temper-host/src/lib.rs

@@ -1,6 +1,6 @@
 //! No production handler or start hook panics during a run. The runtime catches a handler's panic at its poll, fails that
 //! run alone and goes on (`temperd_execution::run::CatchPanic`), so a run carried on past one and only a later look's
-//! consequence, if any, broke it. A panic is a bug whoever sees it, and a real node's operator sees each in its log, so
+//! consequence, if any, broke it. A panic is a bug whoever sees it, and a node's operator sees each in its log, so
 //! this breaks at the first look after one, naming the node, the actor and what it said; the failure line names the
 //! transition (the lead, 11 November). It names no SPEC promise until a plant shows it failing
 //! (run/unit-notes/new-dst-design.md).

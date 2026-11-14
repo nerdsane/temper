@@ -1,9 +1,9 @@
-//! `checks/49-one-loader`, second half (S-IR-01): the real loader on fixture bundles.
+//! `checks/49-one-loader`, second half (S-IR-01): the one loader on fixture bundles.
 //!
 //! The whole-form fixture is `shop/`. Each break is what a bundle must not be, and is refused for its own
 //! reason, so a loader that takes one more file shows up here. Admission's verdict is read too, since nothing else
 //! holds admission to the one loader: what only the loader's module rules or its check of the IR refuse must stop
-//! at the loader's step there, and a bundle it takes must get past it. The script builds this against the real crates.
+//! at the loader's step there, and a bundle it takes must get past it. The script builds this against v2's crates.
 
 use std::fs;
 use std::path::Path;

@@ -1,5 +1,5 @@
-//! `checks/49-module-proofs` (S-MODULE-08), through the real proof step, real Verus and the real gate. Exit 1 is a broken
-//! rule, and exit 2 means this could not run.
+//! `checks/49-module-proofs` (S-MODULE-08), through the production proof step, the pinned Verus and the install
+//! checks themselves. Exit 1 is a broken rule, and exit 2 means this could not run.
 
 use std::process::ExitCode;
 
@@ -261,7 +261,7 @@ const THE_RULE: &str =
 const SCORES: &str = "pub fn call(input: Input) -> (answer: Option<Answer>)\n    ensures answer matches Some(a) ==> a < 100,\n{\n    Some(1)\n}\n";
 const SCORES_TOO_HIGH: &str = "pub fn call(input: Input) -> (answer: Option<Answer>)\n    ensures true,\n{\n    Some(1000)\n}\n";
 
-/// The gate's verdict with these tools and a reviewer that passes each module.
+/// The install checks' verdict with these tools and a reviewer that passes each module.
 fn reviewed(bundle: &[u8], builder: &mut ModuleBuilder) -> VerdictRecord {
     let mut reviewer = PassesAll;
     let steps = ModuleSteps {
@@ -272,7 +272,7 @@ fn reviewed(bundle: &[u8], builder: &mut ModuleBuilder) -> VerdictRecord {
     verdict_with_modules(bundle, Vec::new(), steps)
 }
 
-/// What the steps do to a whole bundle: a module's refusal stops the gate at its step, and the
+/// What the steps do to a whole bundle: a module's refusal stops the install checks at its step, and the
 /// review comes only after it. A rule that rests on what no guard or contract says is refused, as a false claim.
 fn through_the_gate(found: &Found, solvers: &str, broken: &mut Vec<String>) {
     let tools = Tools {

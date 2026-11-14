@@ -466,7 +466,7 @@ pub fn phases(shape: &str, rule: &str, renaming: bool) -> Result<(), String> {
     }
 }
 
-// ---- real rules across records, on what apps hold ----
+// ---- an app's own rules across records, on what apps hold ----
 
 use std::path::Path;
 

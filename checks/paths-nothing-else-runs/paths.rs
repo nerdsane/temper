@@ -1,5 +1,5 @@
 //! What no scenario or other check reaches, under `checks/49-paths-nothing-else-runs`, each held to what it
-//! must do. The script builds this against the real crates.
+//! must do. The script builds this against v2's crates.
 use std::collections::BTreeMap;
 use std::fs;
 use std::process::ExitCode;
@@ -48,7 +48,7 @@ fn name(text: &str) -> Name {
     Name::parse(text).expect("a fixture's name is a name")
 }
 
-/// A machine that says nothing of a request on no rows, as most but a node's real machines do.
+/// A machine that says nothing of a request on no rows, as most but a node's production machines do.
 struct SaysNothing;
 
 impl ActorMachine for SaysNothing {
@@ -60,7 +60,7 @@ impl ActorMachine for SaysNothing {
     }
 }
 
-/// The one real machine, serving an app with no records.
+/// The one kernel machine, serving an app with no records.
 struct NoRecords;
 
 impl MoveTable for NoRecords {

@@ -1,6 +1,6 @@
-//! Whether the install gate's second step works and is fast on real apps: `explorer-check gate-times <solvers>
+//! Whether the install checks' second step works and is fast on users' apps: `explorer-check gate-times <solvers>
 //! <out.json or -> <names|counts>[+further] <app>..`. Each app is a spec file, or a directory holding one with the module
-//! sources it names. It runs the real step and says, per app, what its rules got and what it cost, in B-04's units
+//! sources it names. It runs the one step and says, per app, what its rules got and what it cost, in B-04's units
 //! and by the clock, which is only ever read here. `counts` prints no name out of an app, which is how a private
 //! app runs: its table holds its file's stem and numbers. A budget here is B-04's unless it says otherwise, and
 //! what runs past one is a measurement of what an app would need, which decides nothing.
@@ -202,7 +202,7 @@ fn measure(
     row.add("liveness", liveness);
     row.add("step_rules", step);
 
-    // The gate itself, under B-04's budgets, a few times for the clock.
+    // The install checks' rule step itself, under B-04's budgets, a few times for the clock.
     let mut walls = Vec::new();
     let mut judged = None;
     for _ in 0..RUNS {
@@ -312,7 +312,7 @@ fn measure(
         let mut words = BTreeMap::new();
         for rule in &proved.rules {
             tally(&mut words, word_of(&rule.outcome));
-            // A real run shows it false and the checker took a proof of it: the two sides of the one step differ.
+            // A concrete run shows it false and the checker took a proof of it: the two sides of the one step differ.
             if name == "wide" && matches!(rule.outcome, ProofOutcome::Accepted(_)) && found_false.contains(&rule.rule.as_str()) {
                 false_yet_accepted += 1;
             }

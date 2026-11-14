@@ -517,7 +517,7 @@ no (suppose @c (or p r)) (step @n cnf_or_neg () (false p (or q))) (step @s resol
 no (suppose @f p) (step @a bool-impl-false2 () ((or p q))) (step @i true_elim (@a) ()) (step @s modus_ponens (@f @i) ())
 no (suppose @c (or p q)) (step @e aci_norm () ((= (or p q) (or p q)))) (step @s eq_resolve (@c @e) () (or q p))
 
-; ---- what an audit of the gate found no case for ----
+; ---- what an audit of the proof check found no case for ----
 no (suppose @about (> (var u Int) 5)) (suppose @other p) (step @e refl () ((> (var u Int) 0))) (step @s cong (@e) ((forall ((u Int)) (> u 0))))
 ok (suppose @f (forall ((d Status)) (is waiting d))) (step @s instantiate (@f) ((list s)) (is waiting s))
 ok (suppose @f (forall ((v Int)) (> (purify v) 0))) (step @s instantiate (@f) ((list x)) (> (purify x) 0))
