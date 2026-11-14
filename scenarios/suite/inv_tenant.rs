@@ -85,8 +85,8 @@ struct Carried {
     heard: HeardSoFar,
     /// Each actor a finished ask was sent to, and each tenant told (by its place) that one of those asks' requests names.
     asked: BTreeMap<String, BTreeSet<usize>>,
-    /// Each node's log of each actor, as a look last read it (`RowRead`).
-    logs: BTreeMap<(u64, String), Vec<RowRead>>,
+    /// Each node's log of each actor, as a look last read it (`RowRead`), by the node, then the actor.
+    logs: BTreeMap<u64, BTreeMap<String, Vec<RowRead>>>,
     /// The tenant each actor's name looked up so far names, and how the runtime writes it, if its name names a scope.
     named: BTreeMap<String, Option<(Tenant, Written)>>,
     /// What it judged, each once: how many of the client's finished asks it held to the tenants told, and each commit,
@@ -226,7 +226,7 @@ impl Carried {
                 self.asked.entry(heard.actor.clone()).or_default().insert(place);
             }
         }
-        for rows in self.logs.values_mut() {
+        for rows in self.logs.values_mut().flat_map(BTreeMap::values_mut) {
             for row in rows {
                 if written.in_bytes(&row.row.1) {
                     row.names.insert(place);
@@ -262,7 +262,11 @@ impl Carried {
     /// and each after them is decoded and read for the tenants it names; the first that does not decode is `Err`.
     fn read(&mut self, (node, actor): (u64, &str), rows: &[temper_kernel::Row]) -> Result<(), String> {
         let own = self.tenant_of(actor);
-        let mut kept = self.logs.remove(&(node, actor.to_owned())).unwrap_or_default();
+        let mut kept = self
+            .logs
+            .get_mut(&node)
+            .and_then(|of_node| of_node.remove(actor))
+            .unwrap_or_default();
         let same = kept
             .iter()
             .zip(rows)
@@ -288,13 +292,16 @@ impl Carried {
                 names,
             });
         }
-        self.logs.insert((node, actor.to_owned()), kept);
+        self.logs.entry(node).or_default().insert(actor.to_owned(), kept);
         Ok(())
     }
 
     /// This node's log of this actor as last read.
     fn log(&self, (node, actor): (u64, &str)) -> &[RowRead] {
-        self.logs.get(&(node, actor.to_owned())).map_or(&[], Vec::as_slice)
+        self.logs
+            .get(&node)
+            .and_then(|of_node| of_node.get(actor))
+            .map_or(&[], Vec::as_slice)
     }
 }
 
@@ -519,7 +526,7 @@ impl NoTenantCrossed {
             let actors = seen
                 .held(node)
                 .into_iter()
-                .filter(|actor| kept.logs.contains_key(&(node, actor.clone())));
+                .filter(|actor| kept.logs.get(&node).is_some_and(|of_node| of_node.contains_key(actor)));
             held.extend(actors.map(|actor| (node, actor)));
         }
         let logs = if new.is_none() || kept.judged_under.as_ref() != Some(&tenants) {
