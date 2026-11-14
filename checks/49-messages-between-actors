@@ -24,9 +24,9 @@
 # whose invariant messages_in_their_senders_order (scenarios/suite/inv_timers_messages.rs) holds that a receiver's
 # log decides each message once, and a sender's messages in its log order. What the old ones held beyond that (a
 # refusal committing its key, a resend meeting the dedup index, a restored commit delivering what it holds) no suite
-# invariant names yet, and no plant of this ID is filed against this one. No app the storm installs chains intents, so
-# the program on the production machine, through a seam, on checks/messages-between-actors/chain.qnt: a move an intent
-# ran that asks another intent of its record leaves that one to run after it.
+# invariant names yet, and no plant of this ID is filed against this one. No app the storm installs asks an intent, so a
+# program also runs, on the production machine through a seam, on checks/messages-between-actors/chain.qnt: a move an
+# intent ran that asks another intent of its record leaves that one to run after it.
 #
 # Exit 1 means the proof or the model failed, the program on the production machine found a broken promise, or that
 # invariant found one on a seed. Anything else that stops this is no finding, and exits 2.

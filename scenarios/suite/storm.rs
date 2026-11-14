@@ -303,6 +303,9 @@ pub struct Judge {
     /// moment it was taken at (front.rs).
     pub tried: Vec<invariant::FrontTry>,
     pub taken: Vec<(u64, u64)>,
+    /// What the invariants' looks while the run goes on have decoded of each node's log of each actor, so a look decodes
+    /// again only the rows that are not as they were (`invariant::commits_of`).
+    decoded: invariant::DecodedLogs,
 }
 
 impl Judge {
@@ -444,7 +447,8 @@ impl Scenario for Judge {
             &self.actors,
             (&self.apps, &self.served),
         )
-        .trying(&self.tried, &self.taken);
+        .trying(&self.tried, &self.taken)
+        .decoding(&self.decoded);
         for invariant in &self.invariants {
             let covers = invariant.covers().join(", ");
             invariant
@@ -703,15 +707,12 @@ pub struct Run {
     grants_draw: Schedule,
     /// What each read step asks, on a stream of its own.
     reads_draw: Schedule,
-    /// Which tell an again asks of, on a stream of its own.
-    tells_draw: Schedule,
-    /// Each tell a caller has asked, by its app's place and its record's id, whether or not it committed.
-    told: Vec<(Place, String)>,
     asked: u64,
     /// Each actor a caller has written to, with its app's place, its record's type and its id.
     written: Vec<(String, (Place, String, String))>,
-    /// Each wait a caller has asked to open, by its app's place and its record's id, whether or not it opened.
-    opened: Vec<(Place, String)>,
+    /// Each actor the client heard one of its moves commit on, so a record that is there: what a move but a make is drawn
+    /// on, beside one slot for a record asked of and not heard made, or a fresh one.
+    committed_on: BTreeSet<String>,
     /// Each tenant's installed apps, which the storm's callers ask of.
     pub places: Vec<Tenant>,
     /// Where each app a written schedule installs beyond the storm's own was installed, in the first tenant made, by
@@ -854,6 +855,7 @@ impl Run {
             moves: vec![],
             tried: vec![],
             taken: vec![],
+            decoded: invariant::DecodedLogs::default(),
         };
         let mut sim = Sim::<PlatformMachine>::start(seed, options, &mut judge)
             .map_err(|failure| Ending::failed(failure.trace, failure.message))?;
@@ -872,11 +874,9 @@ impl Run {
             people_draw: Schedule::stream(seed, "suite storm people"),
             grants_draw: Schedule::stream(seed, "suite storm grants"),
             reads_draw: Schedule::stream(seed, "suite storm reads"),
-            tells_draw: Schedule::stream(seed, "suite storm tells"),
-            told: vec![],
             asked: 0,
             written: vec![],
-            opened: vec![],
+            committed_on: BTreeSet::new(),
             places: vec![],
             more: vec![None; more.len()],
             more_names,
@@ -1647,6 +1647,9 @@ impl Run {
                     }
                 )));
             }
+            if committed_at.is_some() {
+                self.committed_on.insert(request.actor.clone());
+            }
         }
         let mut ended = None;
         let own: Vec<usize> = (0..self.judge.heard.len())
@@ -2050,28 +2053,66 @@ impl Run {
         .flat_map(|(_, moves)| moves.iter().copied())
         .collect();
         let drawn = moves.get(self.draw.choose(moves.len().max(1))).copied()?;
-        // A wait's move but its open names a wait its tenant's callers asked to open, each as likely as the fresh
-        // record: settled, reopened and settled again, closed, each while its timer may be armed, is a life only an
-        // open wait has, and a fresh record each time reached it on no seed (the plant run at 1f6337fec: 46 seeds to
-        // the run's end, 28 waits opened, none left waiting by a move before its timer).
-        let record = match (drawn, tenant.waits) {
-            (8..=11, Some(waits)) => {
-                let open: Vec<&String> = self
-                    .opened
-                    .iter()
-                    .filter(|(at, _)| *at == waits)
-                    .map(|(_, id)| id)
-                    .collect();
-                open.get(self.draw.choose(open.len().saturating_add(1)))
-                    .map_or(record, |id| (*id).clone())
-            }
-            (7, Some(waits)) => {
-                if !self.opened.iter().any(|(at, id)| *at == waits && *id == record) {
-                    self.opened.push((waits, record.clone()));
+        // A move but a make names, as likely as each record of its type its tenant's callers made (one the client heard a
+        // move of commit), one more: a record of the type they asked of and heard no commit on, which may be one whose make
+        // is still in flight or was told nothing, or the fresh id when there is none, so a move racing its record's make,
+        // or on one never made, is still asked. Drawn on a fresh id every time, nearly every such move was refused as of no
+        // such record (storm seed 1 at 642b58a63: 4 moves, each a page's ask_again on a page no one asked, each refused
+        // NoSuchRecord). With none of its type made yet, that type's make is asked instead, on the fresh id.
+        let made_of = |place: Option<Place>, set: &'static str, make: usize| place.map(|place| (place, set, make));
+        let needs = match drawn {
+            1 | 2 => made_of(tenant.counter, COUNTER_SET, 0),
+            6 => made_of(tenant.pager, PAGE_SET, 5),
+            8..=11 => made_of(tenant.waits, WAIT_SET, 7),
+            14 => made_of(tenant.teller, TELL_SET, 13),
+            _ => None,
+        };
+        let (drawn, record) = match needs {
+            Some((place, set, make)) => {
+                let made = self.made_records(place, set);
+                if made.is_empty() {
+                    (make, record)
+                } else {
+                    let at = self.draw.choose(made.len().saturating_add(1));
+                    // A tell's id is its own, `t<asked>`, as its make names it, not a `r<n>`.
+                    let fresh = if set == TELL_SET {
+                        format!("t{}", self.asked)
+                    } else {
+                        record
+                    };
+                    let id = match made.get(at) {
+                        Some(id) => id.clone(),
+                        None => self.one_not_heard_made(place, set).unwrap_or(fresh),
+                    };
+                    (drawn, id)
                 }
-                record
             }
-            _ => record,
+            None => (drawn, record),
+        };
+        // A make names a record of its type no one made yet, so it isn't refused as one there already, which would starve
+        // the run of commits the other way; with every one of the run's records of that type made, it names a made one,
+        // which its app refuses.
+        let make_of = match drawn {
+            0 => tenant.counter.map(|place| (place, COUNTER_SET)),
+            3 => tenant.relay.map(|place| (place, DESK_SET)),
+            4 => tenant.relay.map(|place| (place, RUNNER_SET)),
+            5 => tenant.pager.map(|place| (place, PAGE_SET)),
+            7 => tenant.waits.map(|place| (place, WAIT_SET)),
+            _ => None,
+        };
+        let record = match make_of {
+            Some((place, set)) => {
+                let made = self.made_records(place, set);
+                let fresh: Vec<String> = (0..self.swarm.records.max(1))
+                    .map(|n| format!("r{n}"))
+                    .filter(|id| !made.contains(id))
+                    .collect();
+                fresh
+                    .get(self.draw.choose(fresh.len().max(1)))
+                    .cloned()
+                    .unwrap_or(record)
+            }
+            None => record,
         };
         let (place, set, action, input) = match drawn {
             0 => (
@@ -2128,39 +2169,66 @@ impl Run {
                 let asked = ("path".to_owned(), apps::text(&path));
                 let request = apps::a_move(place, (TELL_SET, &tell), ("tell", vec![asked]), principal, &key).ok()?;
                 self.wrote(&request.actor, (place, TELL_SET, &tell));
-                self.told.push((place, tell));
                 return Some(request);
             }
-            // An again asks a second effect of a tell its tenant's callers asked, which waits behind any of its record's
-            // still in flight.
+            // An again asks a second effect of a tell its tenant's callers made, which waits behind any of its record's
+            // still in flight; or, by the slot beside the made ones, a tell not heard made or a fresh one.
             14 => {
                 let place = tenant.teller?;
-                let tells: Vec<&String> = self
-                    .told
+                let tell = record.clone();
+                // A tell no caller asked yet, the slot's fresh one, has its targets follow their destinations' scripts as a
+                // first tell's do, so the quiet phase's first tell of it, and any effect it asks, meets the far side's
+                // faults and is not answered at once.
+                if !self
+                    .written
                     .iter()
-                    .filter(|(at, _)| *at == place)
-                    .map(|(_, id)| id)
-                    .collect();
-                let tell = (*tells.get(self.tells_draw.choose(tells.len().max(1)))?).clone();
+                    .any(|(_, (at, of, id))| *at == place && of == TELL_SET && *id == tell)
+                {
+                    let path = format!("tell/{tell}");
+                    for (at, (_, [a, b, c, d])) in TELLER_DESTINATIONS.into_iter().enumerate() {
+                        let address = IpAddr::V4(Ipv4Addr::new(a, b, c, d));
+                        self.outside.turns(address, &format!("/v1/{path}"), tell_turns(at));
+                    }
+                }
                 let request = apps::a_move(place, (TELL_SET, &tell), ("tell_again", vec![]), principal, &key).ok()?;
                 self.wrote(&request.actor, (place, TELL_SET, &tell));
                 return Some(request);
             }
             _ => {
-                // A runner's desk is one of its own app's, or now and then another tenant's, by its whole name.
-                let desk = format!("r{}", self.draw.choose(self.swarm.records.max(1)));
-                let other = if self.draw.choose(ONE_IN) == 0 {
-                    self.a_tenant().and_then(|other| other.relay)
-                } else {
+                // A runner's desk is one its own app's callers made, or as likely one more, a desk they asked of and heard
+                // no commit on or a fresh one, or now and then another tenant's, by its whole name; with no desk made yet,
+                // a desk's open is asked instead.
+                let relay = tenant.relay?;
+                let desks = self.made_records(relay, DESK_SET);
+                let desk = if desks.is_empty() {
                     None
+                } else {
+                    let at = self.draw.choose(desks.len().saturating_add(1));
+                    let fresh = format!("r{}", self.draw.choose(self.swarm.records.max(1)));
+                    Some(
+                        desks
+                            .get(at)
+                            .cloned()
+                            .unwrap_or_else(|| self.one_not_heard_made(relay, DESK_SET).unwrap_or(fresh)),
+                    )
                 };
-                let desk = other.map_or_else(|| desk.clone(), |relay| relay.record(DESK_SET, &desk));
-                (
-                    tenant.relay?,
-                    RUNNER_SET,
-                    "send_run",
-                    vec![("desk".to_owned(), apps::id(DESK_SET, &desk)?)],
-                )
+                match desk {
+                    None => (relay, DESK_SET, "open_desk", vec![]),
+                    Some(desk) => {
+                        let other = if self.draw.choose(ONE_IN) == 0 {
+                            self.a_tenant().and_then(|other| other.relay)
+                        } else {
+                            None
+                        };
+                        let desk = other.map_or_else(|| desk.clone(), |other| other.record(DESK_SET, &desk));
+                        (
+                            relay,
+                            RUNNER_SET,
+                            "send_run",
+                            vec![("desk".to_owned(), apps::id(DESK_SET, &desk)?)],
+                        )
+                    }
+                }
             }
         };
         let request = apps::a_move(place, (set, &record), (action, input), principal, &key).ok()?;
@@ -2366,6 +2434,31 @@ impl Run {
             self.written
                 .push((actor.to_owned(), (place, set.to_owned(), record.to_owned())));
         }
+    }
+
+    /// One of the records of this type in this app a caller asked of and the client heard no move of commit on, each as
+    /// likely, on the storm's steps stream, if there is one: one whose make is still in flight, was told 503 or was
+    /// refused, so each such make can be raced and none pins the slot.
+    fn one_not_heard_made(&mut self, place: Place, set: &str) -> Option<String> {
+        let mut ids: Vec<String> = vec![];
+        for (actor, (at, of, id)) in &self.written {
+            if *at == place && of == set && !self.committed_on.contains(actor) && !ids.contains(id) {
+                ids.push(id.clone());
+            }
+        }
+        let at = self.draw.choose(ids.len().max(1));
+        ids.get(at).cloned()
+    }
+
+    /// The records of this type in this app that a move of the client's was heard to commit on, each once, by id.
+    fn made_records(&self, place: Place, set: &str) -> Vec<String> {
+        let mut ids: Vec<String> = vec![];
+        for (actor, (at, of, id)) in &self.written {
+            if *at == place && of == set && self.committed_on.contains(actor) && !ids.contains(id) {
+                ids.push(id.clone());
+            }
+        }
+        ids
     }
 
     /// One of the storm's tenants, each as likely.
