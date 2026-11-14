@@ -37,8 +37,7 @@ use temper_kernel::outside::Journaled;
 use temper_kernel::platform::PlatformMachine;
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce};
 use temper_kernel::status::{ActorReport, AppServed, KernelCommit, NodeReport};
-use temper_sim::doorway::Held;
-use temper_sim::{ASK_HEAR_ITS_END_MS, ASK_WITHIN_MS, Event, Failure, NodeVault, Schedule, Sim};
+use temper_sim::{ASK_HEAR_ITS_END_MS, ASK_WITHIN_MS, Begun, Event, Failure, NodeVault, Schedule, Sim};
 
 use super::apps;
 use super::invariant::Heard;
@@ -422,9 +421,10 @@ impl Front {
             // As serve's listener hands a whole request to its shell, which asks its grants before it answers
             // (`Shell::answer`); one its listener held to its deadline is told so (`temper_api::http::not_ready`).
             calling.shell = Some(Box::pin(async move {
-                match on.begun().await {
-                    Held::Goes => shell::answer(&api, &on, &request).await,
-                    Held::NeverRuns => failed(FailureCode::Runtime),
+                if on.begun().await {
+                    shell::answer(&api, &on, &request).await
+                } else {
+                    failed(FailureCode::Runtime)
                 }
             }));
             moved = true;
@@ -504,9 +504,8 @@ pub struct Book {
     just_heard: Option<(u64, u64)>,
     /// Each try whose shell is to begin, by the front's count of tries, at its node, in the order they came.
     beginning: Vec<(u64, u64)>,
-    /// How each try's beginning ended, by the front's count of tries, until its shell takes it: `None` if its node's life
-    /// ended first.
-    begun: BTreeMap<u64, Option<Held>>,
+    /// How each try's beginning ended, by the front's count of tries, until its shell takes it.
+    begun: BTreeMap<u64, Begun>,
     /// How many nonces each life of each node has made, by the node and its count of processes, as serve's shell counts
     /// its requests.
     nonces_made: BTreeMap<(u64, u64), u64>,
@@ -701,12 +700,14 @@ struct Beginning {
 }
 
 impl Future for Beginning {
-    type Output = Held;
-    fn poll(self: Pin<&mut Self>, _context: &mut Context<'_>) -> Poll<Held> {
+    /// Whether its node's listener handed it on, or else held it to its deadline.
+    type Output = bool;
+    fn poll(self: Pin<&mut Self>, _context: &mut Context<'_>) -> Poll<bool> {
         let mut book = self.book.borrow_mut();
         match book.begun.remove(&self.try_of) {
-            Some(Some(held)) => Poll::Ready(held),
-            Some(None) => {
+            Some(Begun::Goes) => Poll::Ready(true),
+            Some(Begun::NotReady) => Poll::Ready(false),
+            Some(Begun::Gone) => {
                 book.dropped.insert(self.caller);
                 Poll::Pending
             }

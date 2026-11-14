@@ -779,6 +779,18 @@ fn names_its_actor_whole(request: &Request) -> bool {
     runtime_name(&request.actor) == request.actor
 }
 
+/// How a request's beginning at its node ended (`Sim::before_a_request`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Begun {
+    /// Its node's listener handed it on, and the node's asks of its grants before a request have ended.
+    Goes,
+    /// Its node's listener held it to its deadline, so its caller is told the node is not ready
+    /// (`temper_api::http::not_ready`).
+    NotReady,
+    /// Its node was down, or its life ended first and took the request's connection with it.
+    Gone,
+}
+
 /// Something a scenario hears of, as it happens.
 #[derive(Clone, Debug)]
 pub enum Event {
@@ -2513,20 +2525,19 @@ impl<M: MakesMachine> Sim<M> {
 
     /// What a node's shell does once for each request, before it answers it, as serve's does: the request waits at its
     /// node's listener until that node's program has ended its start (`held_at_its_node`), and then the node asks what
-    /// `temper_host::grants::NodeGrants::before_a_request` says (serve's `Shell::answer`, S-POLICY-04). How the hold
-    /// ended, `Held::Goes` once those asks have ended too; or `None` if the node was down, or its life ended first and
-    /// took the request's connection with it.
-    pub fn before_a_request(&mut self, node: u64, scenario: &mut impl Scenario) -> Result<Option<Held>, Failure> {
+    /// `temper_host::grants::NodeGrants::before_a_request` says (serve's `Shell::answer`, S-POLICY-04): how that ended.
+    pub fn before_a_request(&mut self, node: u64, scenario: &mut impl Scenario) -> Result<Begun, Failure> {
         self.until_it_runs(node, scenario)?;
         if !self.cluster.booted(node) {
-            return Ok(None);
+            return Ok(Begun::Gone);
         }
-        let held = self.held_at_its_node(node, scenario)?;
-        if held != Some(Held::Goes) {
-            return Ok(held);
+        match self.held_at_its_node(node, scenario)? {
+            None => return Ok(Begun::Gone),
+            Some(Held::NeverRuns) => return Ok(Begun::NotReady),
+            Some(Held::Goes) => {}
         }
         let asked = self.asks_of_the_grants(node, |grants, now_ms| grants.before_a_request(now_ms), scenario)?;
-        Ok(asked.then_some(Held::Goes))
+        Ok(if asked { Begun::Goes } else { Begun::Gone })
     }
 
     /// What a node's shell hands its actor once it has done what it does before a request: the request, sent as the
