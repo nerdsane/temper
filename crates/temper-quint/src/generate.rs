@@ -132,6 +132,14 @@ fn imports(program: &Program<'_>, module: &Indexed<'_>, other: &Indexed<'_>) -> 
     all.chain(&module.everything_of).any(|index| Some(*index) == at)
 }
 
+/// The modules that declare a record of this wire name.
+fn records_named<'p, 'a>(program: &'p Program<'a>, wire: &str) -> impl Iterator<Item = &'p Indexed<'a>> {
+    program
+        .modules
+        .iter()
+        .filter(move |other| record_of(other).is_some_and(|(named, _)| named == wire))
+}
+
 /// The records whose tables a View holds: a parent's children, or a child's parent and siblings, that its module imports,
 /// so a child that reads its parent imports it and the parent leaves that child out, and a child's own type, which it
 /// needs no import for (S-IR-04, decision 204 (c)).
@@ -141,12 +149,7 @@ fn viewed<'p, 'a>(program: &'p Program<'a>, module: &Indexed<'a>, wire_name: &st
         && let Some(parent) = parent_of(module)
     {
         viewed = children_of(program, parent);
-        viewed.extend(
-            program
-                .modules
-                .iter()
-                .filter(|other| record_of(other).is_some_and(|(wire, _)| wire == parent)),
-        );
+        viewed.extend(records_named(program, parent));
     }
     viewed.retain(|other| other.name == module.name || imports(program, module, other));
     viewed
@@ -286,11 +289,7 @@ fn write_record_part(program: &Program<'_>, module: &Indexed<'_>, out: &mut Stri
         })
         .collect();
     let parents = core::iter::successors(parent_of(module), |parent| {
-        let above = program
-            .modules
-            .iter()
-            .find(|other| record_of(other).is_some_and(|(wire, _)| wire == *parent));
-        above.and_then(|above| parent_of(above))
+        records_named(program, parent).next().and_then(parent_of)
     });
     let part = RecordPart {
         module,
