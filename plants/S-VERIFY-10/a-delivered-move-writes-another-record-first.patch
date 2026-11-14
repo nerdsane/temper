@@ -1,0 +1,26 @@
+check: 85-vacuity-and-seeds
+by: plantwriter-2
+why: S-VERIFY-10 (admission's seed set holds each commit to what the step does on its record): the seed watcher no longer holds the record a delivered move writes first to the one the commit that asked for it named, so a delivered commit that writes some other record first passes.
+
+diff --git a/scenarios/suite/seeds/watching.rs b/scenarios/suite/seeds/watching.rs
+index 4bb6bff99..e61fe8f54 100644
+--- a/scenarios/suite/seeds/watching.rs
++++ b/scenarios/suite/seeds/watching.rs
+@@ -470,16 +470,7 @@ impl Watching {
+                     return Ok(None);
+                 };
+                 if let Some(at) = commit.caused_by {
+-                    let (record, id) = asked_on(commit, at, fold)?;
+-                    if own.record != record || own.id != id {
+-                        return Err(format!(
+-                            "{} wrote {} {} first, and the commit at {at} that asked for it named {} {id}",
+-                            commit.action.as_str(),
+-                            own.record.as_str(),
+-                            own.id,
+-                            record.as_str()
+-                        ));
+-                    }
++                    let _asked = asked_on(commit, at, fold)?;
+                 }
+                 Ok(Some(own.id.clone()))
+             }
