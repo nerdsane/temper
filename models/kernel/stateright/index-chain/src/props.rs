@@ -142,7 +142,7 @@ fn each_tamper(m: &IndexModel, log: &Log, mut check: impl FnMut(Pos, Tamper, Vec
     })
 }
 
-/// S-LOG-07: an honest log verifies against every head it ever gave, after compaction and after erasure, which
+/// S-LOG-07: an untampered log verifies against every head it ever gave, after compaction and after erasure, which
 /// rewrites nothing, since what the chain covers is sealed.
 fn an_honest_log_verifies(m: &IndexModel, s: &State) -> bool {
     s.logs.iter().all(|log| {

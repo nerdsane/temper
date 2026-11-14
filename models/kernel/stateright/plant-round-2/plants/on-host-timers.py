@@ -1,5 +1,5 @@
 """on-host/timers: one actor's timers on the host with the fence at the reply. Round 1 (../../plant-round/) planted G-LIVE,
-G-DUE, G-WAKE, the stored `next`, a failed delivery, a give-up, a cancel, the restore and the reply gate; these aim at what it
+G-DUE, G-WAKE, the stored `next`, a failed delivery, a give-up, a cancel, the restore and the recheck; these aim at what it
 did not: S-WORK-01's arming named by its log position and set in the commit's own transaction, S-WORK-03's "through ...
 failovers", S-LOG-06's restore from the bucket and one handler at a time, and a takeover's next due time.
 
@@ -83,7 +83,7 @@ PLANTS += [
 ]
 
 # The proposed property for the reclaim plant: SC-5r, which this model leaves to the log model although its steps are its own
-# copy. A ghost keeps every record a reply gate released, and SC-5t says each is in every later restore.
+# copy. A ghost keeps every record the recheck released, and SC-5t says each is in every later restore.
 P = "src/props.rs"
 PROBE = [
     (M, "    pub now: Time,\n", "    pub now: Time,\n    pub answered: BTreeSet<Record>,\n"),

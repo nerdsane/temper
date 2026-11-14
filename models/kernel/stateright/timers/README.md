@@ -29,7 +29,7 @@ No property reads the fold the steps use: `armings_live_after` works the live ar
 
 ## What is left out, and why
 
-- **`Drop`, `Resend`, `Restart`, `Sync`, `Skew`.** Each is left out by argument, not by a run. A write may wait on the wire for any number of steps, which is all a late fire needs. A restarted node acts as a Follower does. A replaced holder's reply simply stays at the gate, and a step-down would change nothing later. G-DUE reads the clock in the step that fires, so a clock that moves adds no new kind of fire. Offsets are fixed by each size.
+- **`Drop`, `Resend`, `Restart`, `Sync`, `Skew`.** Each is left out by argument, not by a run. A write may wait on the wire for any number of steps, which is all a late fire needs. A restarted node acts as a Follower does. A replaced holder's reply simply stays at the recheck, and a step-down would change nothing later. G-DUE reads the clock in the step that fires, so a clock that moves adds no new kind of fire. Offsets are fixed by each size.
 - **S-5(b).** It follows from S-5(a) and the offset: a record staged at `at >= T` on a clock within SKEW lands at or after `T - SKEW`.
 - **`Touch` refused.** No client move closes a record here. FIRE_FAILS' rule is a race model.
 - **`at` on a client move.** Only S-5 reads `at` here.

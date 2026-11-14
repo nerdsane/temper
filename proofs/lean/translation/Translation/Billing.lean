@@ -3,7 +3,7 @@ import Translation.Questions
 /-!
 # The worked app's definitions: invoices and accounts
 
-`Example` proves rules of all four kinds about this app, and `RealRuns` shows runs of it do real work.
+`Example` proves rules of all four kinds about this app, and `RealRuns` shows runs of it do actual work.
 -/
 
 namespace Translation.Example

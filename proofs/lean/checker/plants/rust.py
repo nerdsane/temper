@@ -3,13 +3,13 @@
 stale check of the generated rows, and `translate/both.py`, which stops on a verdict that moved.
 
 So this holds the cases to account, as `run.py` holds the Lean proofs. A plant is one text edit of the Rust.
-It is caught only if the edit applies once, the gate's program still builds, and what `check.sh` compares
+It is caught only if the edit applies once, the proof check's program still builds, and what `check.sh` compares
 then differs or stops. The first 102 are the independent check's of these proofs, and the rest the agent's
-that wrote the fixes, so those want another reader, as AGENTS.md asks. The gate's own plant for S-VERIFY-03
+that wrote the fixes, so those want another reader, as AGENTS.md asks. The proof check's own plant for S-VERIFY-03
 is under `plants/`.
 
-With `--gate` a plant is held to the gate instead: what `checks/43-small-checker` runs must see it, with no Lean
-and no `check.sh`, which no gate check runs. It takes TEMPER_V2_SOLVERS as that check does.
+With `--gate` a plant is held to the proof check instead: what `checks/43-small-checker` runs must see it, with no Lean
+and no `check.sh`, which the proof check does not run. It takes TEMPER_V2_SOLVERS as that check does.
 
 usage: plants/rust.py [--gate] [--workers n] [plant name ...]
 (writes plants_rust.out, or plants_gate.out with --gate, when run on all of them)
@@ -226,7 +226,7 @@ PLANTS = [
 GATE = "crates/temper-admission/src/bin/proof_gate.rs"
 SOLVERS = "crates/temper-admission/src/solvers.rs"
 BASIS = "crates/temper-check/src/checker/basis.rs"
-# What only the gate holds, each from an audit of it: `check.sh` has no reason to see these.
+# What only the proof check holds, each from an audit of it: `check.sh` has no reason to see these.
 GATE_PLANTS = [
     ("ethos-is-handed-no-proof", SOLVERS,
      'let text = format!("(include \\"{}\\")\\n{solver_proof}\\n", tools.calculus);',
@@ -274,7 +274,7 @@ def run_plant(worker_root, target, name, file, old, new):
 
 
 def what_the_gate_sees(worker_root, target):
-    """The gate's program as `checks/43-small-checker` runs it, stopped at the first thing it says is wrong, and
+    """The proof check's program as `checks/43-small-checker` runs it, stopped at the first thing it says is wrong, and
     then that whole check, for what only the script reads: its floors and its own commands."""
     tools = os.environ["TEMPER_V2_SOLVERS"]
     with tempfile.TemporaryDirectory() as tmp:

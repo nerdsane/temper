@@ -15,6 +15,7 @@ use temper_check::explorer::report::{Ending, Report};
 use temper_check::explorer::{AppReport, Budget, explore_app};
 use temper_check::obligation::{Asking, NoQuestion, kind_of, obligations_of, reach_of};
 use temper_ir::kinds::App;
+use temper_ir::kinds::principal::Cause;
 use temper_ir::kinds::rule::{Rule, RuleForm};
 use temper_ir::verdict_record::{RuleOutcome, RuleVerdict};
 
@@ -114,6 +115,22 @@ fn no_question_text(why: NoQuestion) -> &'static str {
         NoQuestion::PolicyIsReadByItsOwnCheck => "a rule about the policy is its own check's, which is not joined yet",
         NoQuestion::ReadsWhatHasNoForm => "it reads what the proof language has no form for",
         NoQuestion::StepCouldNotRun => "the step could not run over solver terms",
+    }
+}
+
+/// What fixes a rule whose search found a send its receiver refuses, where the send names no path for a refusal. A
+/// message or a make may be given one; an intent has none, so only a guard is open to it. A refused send's run always
+/// ends on its delivery (`refuse_send` is the `Deliver` arm's).
+const MESSAGE_FIX: &str = "its search found a message or a make its receiver refuses, where it names no path for a \
+    refusal: guard the move that sends it, or give it a path for a refusal";
+const GUARD_FIX: &str = "its search found an intent its receiver refuses, and an intent has no path for a refusal: \
+    guard the move that asks for it";
+
+/// The fix for a run that ends on this refused send, by what the send is.
+fn send_fix(run: &[AppMove]) -> &'static str {
+    match run.last() {
+        Some(AppMove::Deliver { row, .. }) if row.cause == Cause::Message => MESSAGE_FIX,
+        Some(_) | None => GUARD_FIX,
     }
 }
 
@@ -266,7 +283,12 @@ pub fn judge_rules_under(
             spent,
             not_asked,
             refused,
-            fix: issued.suggested_fix(),
+            // A run that ends on a send its receiver refuses shows the send's claim false, so the fix is the send's.
+            fix: if let Ending::SendRefused(run) = &searched.ending {
+                Some(send_fix(&run.moves))
+            } else {
+                issued.suggested_fix()
+            },
             follows: match &rule.form {
                 RuleForm::RecordLiveness { record, .. } => Some(record.as_str().to_string()),
                 RuleForm::SingleRecord { .. }

@@ -614,7 +614,9 @@ impl Options {
     /// kinds' usual weights times 1, 2 or 4. A seed that drew no fault family on gets one (a roll is none), so no seed
     /// runs without faults.
     /// The kinds are `default`'s, and a family that is off has its kinds off and weighed nothing. Only the suite's
-    /// storm runs this: the frozen scenarios keep `default`'s faults at their usual weights and the seed's rate.
+    /// storm and its written schedules run this. temper-sim's own seeds (admission's, the assertion library's report)
+    /// keep `default`'s faults at their usual weights and the seed's rate, and the suite's model replay draws none (its
+    /// row in checks/dst-guards/fault-free.txt).
     #[must_use]
     pub fn weighted_for_a_storm(seed: u64) -> Self {
         // Each kind's family, as temperd's storm groups its own kinds of step (crashes, power loss, pauses, handoffs,
