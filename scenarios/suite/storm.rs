@@ -372,14 +372,17 @@ pub struct Judge {
     /// What the invariants' looks while the run goes on have decoded of each node's log of each actor, so a look decodes
     /// again only the rows that are not as they were (`invariant::commits_of`).
     decoded: invariant::DecodedLogs,
-    /// Each commit a node's report said committed since the last look, and each restore that made a holder's database
-    /// ready, for the invariants to hear once (`Seen`).
+    /// Each commit a node's report said committed since the last look, for the invariants to hear once (`Seen`).
     committed: Vec<invariant::Committed>,
-    restored: Vec<invariant::Restored>,
     /// Each node's log of an actor an event since the last look changed or may have (`Seen::changed`).
     changed: BTreeSet<(u64, String)>,
-    /// The commit each node's database of each actor it has a place for stood at, as its writer counts them, at the last
-    /// look: a log whose number moved since is changed, whatever moved it (a run of the kernel's own as much as a
+    /// Each node's log of an actor whose restore began there (`Event::RestoreBegan`) and has not been heard to make its
+    /// database ready (`Event::Restored`), while that node has a place for the actor: read at every look, as a restore
+    /// puts its rows in the node's place for them at the step that installs them, which no event names, and the report
+    /// that names it may never come (its node crashes, is lost or is fenced first).
+    restoring: BTreeSet<(u64, String)>,
+    /// The commit each node's database of each actor it has a place for stood at, as its writer counts them, at the
+    /// last look: a log whose number moved since is changed, whatever moved it (a run of the kernel's own as much as a
     /// caller's), and is read again (`Seen::changed`).
     commits_at: BTreeMap<(u64, String), u64>,
     /// How many of `heard`, `tried` and `taken` the last look had.
@@ -497,6 +500,16 @@ impl Scenario for Judge {
         {
             self.changed.insert((*node, actor.clone()));
         }
+        // A restore, from its start until its database is ready: its log is read at every look in between.
+        match event {
+            Event::RestoreBegan { node, actor, .. } => {
+                self.restoring.insert((*node, actor.clone()));
+            }
+            Event::Restored { node, actor, .. } => {
+                self.restoring.remove(&(*node, actor.clone()));
+            }
+            _ => {}
+        }
         // A commit, kept with the life of its node it came in, for the next look's invariants to hear once.
         if let Event::Committed { node, actor, made } = event {
             let nodes = world.nodes();
@@ -511,22 +524,6 @@ impl Scenario for Judge {
                 life,
                 actor: actor.clone(),
                 made: made.clone(),
-            });
-            return Ok(());
-        }
-        // A restore that made a holder's database ready, kept the same way.
-        if let Event::Restored { node, actor, .. } = event {
-            let nodes = world.nodes();
-            let Some(life) = nodes.iter().find(|view| view.id() == *node).map(NodeView::boots) else {
-                return Err(format!(
-                    "a restore of {actor} on node {node} came while no node up is node {node}, so it is of no life \
-                     an observer can name"
-                ));
-            };
-            self.restored.push(invariant::Restored {
-                node: *node,
-                life,
-                actor: actor.clone(),
             });
             return Ok(());
         }
@@ -569,17 +566,26 @@ impl Scenario for Judge {
         .trying(&self.tried, &self.taken)
         .decoding(&self.decoded);
         let commits = std::mem::take(&mut self.committed);
-        let restored = std::mem::take(&mut self.restored);
         let mut changed = std::mem::take(&mut self.changed);
-        // Each log whose database's commit number moved since the last look, or that a node newly has a place for.
+        // Each log whose database's commit number moved since the last look, or that a node newly has a place for; each
+        // log whose restore is going on there; and each log of a node a fault changed the disk of where it lay
+        // (`World::disk_damaged`), which no event names: every log such a node has a place for, at every look.
         let mut now = BTreeMap::new();
+        let mut places = BTreeSet::new();
         for view in world.nodes() {
+            let damaged = world.disk_damaged(view.id());
             for actor in view.actors() {
                 if let Some(at) = view.commit_now(&actor) {
-                    now.insert((view.id(), actor), at);
+                    now.insert((view.id(), actor.clone()), at);
                 }
+                if damaged {
+                    changed.insert((view.id(), actor.clone()));
+                }
+                places.insert((view.id(), actor));
             }
         }
+        self.restoring.retain(|log| places.contains(log));
+        changed.extend(self.restoring.iter().cloned());
         for (log, at) in &now {
             if self.commits_at.get(log) != Some(at) {
                 changed.insert(log.clone());
@@ -589,7 +595,6 @@ impl Scenario for Judge {
         let (heard_before, tried_before, taken_before) = self.looked;
         let new = invariant::Seen {
             commits: &commits,
-            restored: &restored,
             changed: &changed,
             heard_before,
             tried_before,
@@ -1032,8 +1037,8 @@ impl Run {
             taken: vec![],
             decoded: invariant::DecodedLogs::default(),
             committed: vec![],
-            restored: vec![],
             changed: BTreeSet::new(),
+            restoring: BTreeSet::new(),
             commits_at: BTreeMap::new(),
             looked: (0, 0, 0),
         };
