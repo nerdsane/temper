@@ -113,7 +113,7 @@ pub fn settle(run: &mut Run) -> Result<(), Failure> {
             ));
         }
     }
-    for (to, request, is) in run.open() {
+    for (to, request, is, unasked) in run.open() {
         let said = format!(
             "the keyed ask of {} the storm left with no answer was not answered",
             request.actor
@@ -123,7 +123,9 @@ pub fn settle(run: &mut Run) -> Result<(), Failure> {
         within(run, bound, &said, |run| {
             let asked = run.ask(to, &request)?;
             first = decided(is, asked.ended.as_ref());
-            at_the_door = refused_at_the_door(&asked);
+            // A front's refusal ends only a move whose shell never asked its record (`Run::open`'s last field): one
+            // whose shell did may have committed, and a refusal answers only the attempt it ran for (S-COMMIT-03).
+            at_the_door = if unasked { refused_at_the_door(&asked) } else { None };
             Ok(first.is_some() || at_the_door.is_some())
         })?;
         // A move its node's front refused before its shell asked its record was told its move committed nothing

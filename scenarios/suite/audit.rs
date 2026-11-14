@@ -159,9 +159,11 @@ fn receipt_at(heard: &Heard) -> Option<u64> {
 
 /// Whether the bucket shows the commit under this key is another write's than this ask's (S-COMMIT-03 keeps each
 /// commit's key with its action, a digest of its params and its principal): it is the one applied commit under the key in
-/// this log, and some other ask the client sent under that key on that actor, before this one's end was heard, is of
-/// another write, whose principal and action the commit holds; and the commit is not this ask's own write, by its action
-/// or its principal, which are not this ask's, or by that other ask's receipt at the commit's position. The params'
+/// this log, and some other ask the client sent under that key on that actor is of another write, whose principal and
+/// action the commit holds; that ask is another caller's request at a node's front than this one's (never a try of this
+/// one's own request, whose tries may differ), and its end was heard before this one was sent, so a commit of its, there
+/// at its end, came before this ask; and the commit is not this ask's own write, by its action or its principal, which
+/// are not this ask's, or by that other ask's receipt at the commit's position, heard before this ask was sent. The params'
 /// digest is the kernel's own, which no judge here computes again (inv_commit.rs), so two writes of one action and one
 /// caller under one key are told apart only by the receipt. Two applied commits under one key are never another's: a key
 /// commits at most once, and one of them may be this ask's own.
@@ -183,7 +185,9 @@ fn another_writes(log: &BTreeMap<u64, Vec<u8>>, key: &str, one: &Heard, heard: &
         };
         other.id != one.id
             && other.actor == one.actor
-            && !other.sent_after_the_end_of(one)
+            && other.front_request.is_some()
+            && other.front_request != one.front_request
+            && one.sent_after_the_end_of(other)
             && asked.key == key
             && !one_write(&asked, &own)
             && commit.action == asked.action

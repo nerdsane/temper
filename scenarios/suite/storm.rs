@@ -2193,24 +2193,27 @@ impl Run {
     /// is its caller's request's, which that caller sends again under its key (`install_the_first`). Of a storm that
     /// asks again in its quiet phase (`Storm::asks_again_in_the_quiet`), also each keyed move at a node's front whose
     /// caller the front told nothing and that none of these asks under its key on its actor already: one whose shell
-    /// never reached its record left no ask of its own. Each by where it was sent, its request and what it asks.
+    /// never reached its record left no ask of its own. Each by where it was sent, its request, what it asks, and
+    /// whether its shell never asked its record (true only for those last moves), which is when a front's refusal of its
+    /// repeat ends it (quiet.rs).
     #[must_use]
-    pub fn open(&self) -> Vec<(To, Request, Asks)> {
+    pub fn open(&self) -> Vec<(To, Request, Asks, bool)> {
         let (by_a_shell, told_nothing) = (&self.judge.by_a_shell, &self.judge.told_nothing);
         let open = self.judge.heard.iter().enumerate().filter(|(at, heard)| {
             heard.is == Asks::UnderItsKey
                 && (!heard.answered() || stopped_before_its_key(heard) || told_nothing.contains(at))
                 && !by_a_shell.contains(at)
         });
-        let mut open: Vec<(To, Request, Asks)> = open.map(|(_, heard)| (heard.to, heard.request(), heard.is)).collect();
+        let mut open: Vec<(To, Request, Asks, bool)> =
+            open.map(|(_, heard)| (heard.to, heard.request(), heard.is, false)).collect();
         if self.shape.asks_again_in_the_quiet {
             for (to, request) in &self.told_nothing {
                 let key = move_of(&request.body).map(|asked| asked.key);
-                let asked_already = open.iter().any(|(_, other, _)| {
+                let asked_already = open.iter().any(|(_, other, _, _)| {
                     other.actor == request.actor && move_of(&other.body).map(|asked| asked.key) == key
                 });
                 if !asked_already {
-                    open.push((*to, request.clone(), Asks::of(&request.body)));
+                    open.push((*to, request.clone(), Asks::of(&request.body), true));
                 }
             }
         }
