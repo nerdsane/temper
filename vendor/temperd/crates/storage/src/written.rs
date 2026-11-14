@@ -115,7 +115,9 @@ impl Written {
             .prepare("SELECT key, value FROM _temperd_kv ORDER BY key")
             .map_err(Failure::from)?;
         let rows = query
-            .query_map([], |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?)))
+            .query_map([], |r| {
+                Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?))
+            })
             .map_err(Failure::from)?;
         for row in rows {
             let (key, value) = row.map_err(Failure::from)?;
@@ -130,7 +132,10 @@ impl Written {
             .map_err(Failure::from)?;
         Ok(Self {
             kv,
-            timers: timers.into_iter().map(|row| (row.name.clone(), row)).collect(),
+            timers: timers
+                .into_iter()
+                .map(|row| (row.name.clone(), row))
+                .collect(),
             current,
             next_generation,
             staged: Staged::default(),
@@ -185,9 +190,15 @@ impl Written {
             return Ok(());
         }
         Err(match (found, written) {
-            (Some(_), Some(_)) => format!("the row under key {key:?} holds a value this process never wrote there"),
-            (Some(_), None) => format!("a row under key {key:?} was found, which this process never wrote or deleted"),
-            (None, _) => format!("the row under key {key:?} read as absent, and this process wrote it"),
+            (Some(_), Some(_)) => {
+                format!("the row under key {key:?} holds a value this process never wrote there")
+            }
+            (Some(_), None) => format!(
+                "a row under key {key:?} was found, which this process never wrote or deleted"
+            ),
+            (None, _) => {
+                format!("the row under key {key:?} read as absent, and this process wrote it")
+            }
         })
     }
     /// Every row written under a prefix, from `start` on, in key order, with its value's sum.
@@ -248,7 +259,11 @@ impl Written {
     }
     /// Every timer written, in firing order.
     fn timers_now(&self) -> Vec<TimerRow> {
-        let mut rows: BTreeMap<&str, &TimerRow> = self.timers.iter().map(|(name, row)| (name.as_str(), row)).collect();
+        let mut rows: BTreeMap<&str, &TimerRow> = self
+            .timers
+            .iter()
+            .map(|(name, row)| (name.as_str(), row))
+            .collect();
         for (name, staged) in &self.staged.timers {
             match staged {
                 Some(row) => drop(rows.insert(name.as_str(), row)),
@@ -268,32 +283,55 @@ impl Written {
     /// This timer's row as written, if it is this setting of it.
     #[must_use]
     pub fn timer_of(&self, name: &str, generation: u64) -> Option<TimerRow> {
-        self.timer_now(name).filter(|row| row.generation == generation).cloned()
+        self.timer_now(name)
+            .filter(|row| row.generation == generation)
+            .cloned()
     }
-    pub fn check_timer(&self, name: &str, found: Option<&TimerRow>) -> std::result::Result<(), String> {
+    pub fn check_timer(
+        &self,
+        name: &str,
+        found: Option<&TimerRow>,
+    ) -> std::result::Result<(), String> {
         if found == self.timer_now(name) {
             return Ok(());
         }
-        Err(format!("timer {name:?} read as {found:?}, and was written as {:?}", self.timer_now(name)))
+        Err(format!(
+            "timer {name:?} read as {found:?}, and was written as {:?}",
+            self.timer_now(name)
+        ))
     }
     pub fn check_timers(&self, found: &[TimerRow]) -> std::result::Result<(), String> {
         let written = self.timers_now();
         if found == written.as_slice() {
             return Ok(());
         }
-        Err(format!("the timers read as {} rows, and {} were written", found.len(), written.len()))
+        Err(format!(
+            "the timers read as {} rows, and {} were written",
+            found.len(),
+            written.len()
+        ))
     }
     /// The first timer due by `now_ms`, in firing order, read as this.
-    pub fn check_next_due(&self, now_ms: u64, found: Option<&TimerRow>) -> std::result::Result<(), String> {
+    pub fn check_next_due(
+        &self,
+        now_ms: u64,
+        found: Option<&TimerRow>,
+    ) -> std::result::Result<(), String> {
         let written = self.timers_now();
         let due = written.iter().find(|row| row.deadline_ms <= now_ms);
         if found == due {
             return Ok(());
         }
-        Err(format!("the next timer due read as {found:?}, and the one written was {due:?}"))
+        Err(format!(
+            "the next timer due read as {found:?}, and the one written was {due:?}"
+        ))
     }
     /// The earliest deadline and the current entry, read as these.
-    pub fn check_summary(&self, earliest: Option<u64>, current: Option<&str>) -> std::result::Result<(), String> {
+    pub fn check_summary(
+        &self,
+        earliest: Option<u64>,
+        current: Option<&str>,
+    ) -> std::result::Result<(), String> {
         let written = self.timers_now().iter().map(|row| row.deadline_ms).min();
         let current_written = self.current_now();
         if earliest == written && current == current_written.as_deref() {
@@ -320,7 +358,9 @@ impl Written {
     pub fn take_generation(&mut self, found: i64) -> std::result::Result<(), String> {
         let written = self.next_generation_now();
         if found != written {
-            return Err(format!("the next timer generation read as {found}, and was written as {written}"));
+            return Err(format!(
+                "the next timer generation read as {found}, and was written as {written}"
+            ));
         }
         self.staged.next_generation = Some(written.saturating_add(1));
         Ok(())

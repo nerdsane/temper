@@ -92,7 +92,9 @@ pub trait LocalFiles: fmt::Debug + Send + Sync {
     /// `len` bytes of a file from `offset`, or fewer where it ends.
     fn read_range(&self, path: &str, offset: usize, len: usize) -> Vec<u8> {
         let bytes = self.read(path);
-        bytes.get(offset..).map_or_else(Vec::new, |rest| rest[..rest.len().min(len)].to_vec())
+        bytes
+            .get(offset..)
+            .map_or_else(Vec::new, |rest| rest[..rest.len().min(len)].to_vec())
     }
     fn write(&self, path: &str, bytes: &[u8]) -> Result;
     fn create_dir_all(&self, path: &str) -> Result;
@@ -388,8 +390,11 @@ impl ActorDb {
     }
     pub fn acquire(&mut self) -> Result {
         self.capturer.acquire()?;
-        self.capturer
-            .held_to(self.writer.seq(), self.writer.log_frames(), self.writer.in_handler())
+        self.capturer.held_to(
+            self.writer.seq(),
+            self.writer.log_frames(),
+            self.writer.in_handler(),
+        )
     }
     pub fn pass(
         &mut self,
@@ -480,6 +485,7 @@ impl Writer {
             db: self,
             read_only: false,
             observing: false,
+            unheld: false,
         })
     }
     /// What this connection has cached goes, so that its next read is of the disk. Nothing but what a read would
@@ -497,6 +503,7 @@ impl Writer {
             db: self,
             read_only: true,
             observing: false,
+            unheld: false,
         }
     }
     /// Reads as [`Self::reader`]'s, for an observer of the node rather than the node itself: one that meets what this
@@ -506,6 +513,18 @@ impl Writer {
             db: self,
             read_only: true,
             observing: true,
+            unheld: false,
+        }
+    }
+    /// Reads as an observer's, but held to nothing: what the database holds, as a reader read it before reads were held
+    /// to what this process wrote. For an observer that judges the files themselves, a row this process never wrote
+    /// among them (the trace check, C-11).
+    pub const fn unheld_observer(&mut self) -> Txn<'_> {
+        Txn {
+            db: self,
+            read_only: true,
+            observing: true,
+            unheld: true,
         }
     }
     /// Save the handler's changes together and return the sequence number its reply
@@ -841,10 +860,10 @@ impl Capturer {
             .map(|f| f.page)
             .collect();
         let at = (first as usize - 1).saturating_mul(PAGE_SIZE);
-        let bytes = self
-            .disk
-            .files
-            .read_range(&ActorDb::path(&self.dir), at, count as usize * PAGE_SIZE);
+        let bytes =
+            self.disk
+                .files
+                .read_range(&ActorDb::path(&self.dir), at, count as usize * PAGE_SIZE);
         for (number, page) in (first..first + count).zip(bytes.chunks_exact(PAGE_SIZE)) {
             if !in_the_log.contains(&number) && sums.holds(number, page) == Some(false) {
                 return Err(self.damage.found(format!(
@@ -854,7 +873,9 @@ impl Capturer {
         }
         // The pages this read reached are checked: the next scrub starts past them, or over from the first page when it
         // reached none (the file ends before them, so they are in the log alone, or the read was torn).
-        let reached = u32::try_from(bytes.len() / PAGE_SIZE).unwrap_or(count).min(count);
+        let reached = u32::try_from(bytes.len() / PAGE_SIZE)
+            .unwrap_or(count)
+            .min(count);
         self.scrub_next = if reached == 0 { 1 } else { first + reached };
         Ok(())
     }
@@ -874,7 +895,9 @@ impl Capturer {
             if !in_the_log.insert(f.page) {
                 continue;
             }
-            let at = (f.page as usize).saturating_sub(1).saturating_mul(PAGE_SIZE);
+            let at = (f.page as usize)
+                .saturating_sub(1)
+                .saturating_mul(PAGE_SIZE);
             let page = self.disk.files.read_range(&path, at, PAGE_SIZE);
             if page.len() == PAGE_SIZE && sums.holds(f.page, &page) == Some(false) {
                 return Err(self.damage.found(format!(
@@ -1081,11 +1104,16 @@ pub struct Txn<'a> {
     /// database as it was, so what finds damage is production's own reads alone. It reads a database those reads found
     /// damaged too, each read held to what this process wrote, so what it judges is what was written.
     observing: bool,
+    /// An observer's read held to nothing (`Writer::unheld_observer`).
+    unheld: bool,
 }
 
 impl Txn<'_> {
     /// A read held to what this process wrote (`Writer::held`), an observer's marking nothing.
     fn held(&self, read: impl FnOnce(&Written) -> std::result::Result<(), String>) -> Result {
+        if self.unheld {
+            return Ok(());
+        }
         if !self.observing {
             return self.db.held(read);
         }
@@ -1191,7 +1219,8 @@ impl Txn<'_> {
             if !key.starts_with(prefix) {
                 break;
             }
-            page.rows.push((key, row.get(1).map_err(|e| self.failed(e))?));
+            page.rows
+                .push((key, row.get(1).map_err(|e| self.failed(e))?));
             if page.rows.len() == limit {
                 break;
             }
