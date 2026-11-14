@@ -89,7 +89,7 @@ pub struct Decl {
 
 pub const SUITE: &str = "scenarios/suite/";
 
-fn suite_scenarios(root: &Path, tree: &Tree) -> Vec<String> {
+pub fn suite_scenarios(root: &Path, tree: &Tree) -> Vec<String> {
     let text = tree.read(root, &format!("{SUITE}mod.rs")).unwrap_or_default();
     let named = text.lines().filter_map(|line| line.trim().strip_prefix("name:"));
     named

@@ -36,7 +36,11 @@
 //!   credential's subject was verified as.
 //! - (b'') Each move a try's shell asks is asked as (a) and (b) hold a request's commit, before any commit holds it and
 //!   whatever its policy decides; and a credential of an issuer no try verified as the platform's never asks as the
-//!   platform (S-AUTH-08: no credential id prefix, tenant name, field value or label yields the platform kind).
+//!   platform (S-AUTH-08: no credential id prefix, tenant name, field value or label yields the platform kind). That is
+//!   held only where a try is matched to the move: a request's commit in an app's records, and a move a shell asks of
+//!   one (`asked_move`), once a try has shown which issuer is the platform's. Each such request and move is counted,
+//!   and that count is the one `judged` gives (S-AUTH-08's); what it judges for S-AUTH-01 and S-AUTH-07 is counted
+//!   beside it, in `counted`, since it claims neither yet.
 //! - (c) A follow-on in one of an app's record actors (a fire, a module's or an effect's answer, an intent, a message, a
 //!   message's outcome) acts as the commit that caused it stored: the commit at the position its row names (`caused_by`,
 //!   or a message's outcome's `sent_at`) in its own log, or else the commit, in any log read, whose follow-on keys hold
@@ -59,13 +63,28 @@
 //! - a decision under a kept binding (`ReadBinding`) or a kept app (`ReadApp`), which production keeps within the same
 //!   window: (b, kept) holds only a person's standing;
 //! - a request to a control actor (a deploy, a grant, a key's write) or to a platform log, held to (a) alone and counted
-//!   apart, since neither is a move a shell asks (`asked_move`); an app's maker is S-TENANT-09's;
+//!   apart, since neither is a move a shell asks (`asked_move`), so a tenant's credential acting as the platform there,
+//!   where the platform kind holds its built-in permits, is not seen; an app's maker is S-TENANT-09's;
+//! - that a caller's kind is carried in every policy request, so a policy can reserve an action for a person and refuse
+//!   an agent acting for that person (S-AUTH-08): it reads the commits and the shells' asks, and no policy request;
+//! - that a node's certificate proves only which member node is speaking and yields no caller kind (S-AUTH-08): it reads
+//!   nothing of a node's certificate;
 //! - a follow-on of a control actor or a platform log.
 //!
 //! S-AUTH-01's planted defect, an `X-Acting-For` header or a record field named `acting_for` copied into the move's
 //! acting_for, is reached by callers_across.rs's header; no storm app has a field named `acting_for`.
 //!
-//! It names no SPEC promise in `covers()` until another hand's plant of S-AUTH-01's own defect is caught against it.
+//! It names S-AUTH-08 in `covers()`, of which it holds (a) and (b''), and not the kind carried in every policy request,
+//! a node's certificate, a tenant's credential acting as the platform in a control actor or a platform log, or the
+//! "signs people in" mark (above). plantwriter-2's plant of that entry's defect, a credential whose subject starts
+//! `service:` read as the kernel's own principal (plants/S-AUTH-08/a-service-subject-acts-as-the-platform.patch), broke
+//! it first on storm seeds 16, 35 and 54 at e60b278ae (main 7c73ca3e3); seeds 1 and 56 passed, and 0, 2 and 6 ended as
+//! the clean tree's do there (0 installing nothing, 2 and 6 failing the audit's floor). S-AUTH-01 waits for a plant of
+//! its own defect caught against it.
+//! check = "a_storm_holds_every_invariant"
+//! invariant = "a_move_records_its_caller"
+//! covers = ["S-AUTH-08"] owner = "suite-tenant-auth"
+//! route = "dst"
 //!
 //! While the run goes on a look reads, after each transition, each log a commit or a restore of it changed (decision
 //! 208: `Seen::shown`, `Unread::look_at`), and at the run's end every log a node serves. A log a look can't read,
@@ -223,6 +242,9 @@ struct WhoCounts {
     follow_ons: u64,
     /// Moves the kernel made on its own, (d).
     kernel: u64,
+    /// Requests and moves a shell asked whose tries presented a credential that (b'') held to the platform's issuers,
+    /// with those known: S-AUTH-08's judgment, and the one count `judged` gives.
+    platform_checked: u64,
 }
 
 impl Invariant for MovesRecordTheirCaller {
@@ -230,7 +252,7 @@ impl Invariant for MovesRecordTheirCaller {
         "a_move_records_its_caller"
     }
     fn covers(&self) -> &'static [SpecId] {
-        &[]
+        &["S-AUTH-08"]
     }
     fn saw(&self, new: &Seen<'_>, now: &Observed<'_>) -> Result<(), Broken> {
         self.look(Some(new), now)
@@ -242,26 +264,16 @@ impl Invariant for MovesRecordTheirCaller {
         self.look(None, seen)?;
         self.unread.none_left().map_err(|what| self.broken(what))
     }
+    /// Only S-AUTH-08's judgment, the one ID it names in `covers()`: what the storm's `judged:` line sums, and the ledger
+    /// reads for that ID's claim. What it judges for S-AUTH-01 and S-AUTH-07, which it names nothing of, is in `counted`.
     fn judged(&self) -> Vec<(&'static str, u64)> {
         let Ok(kept) = self.kept.try_borrow() else {
             return vec![];
         };
-        let counts = kept.counts;
-        vec![
-            ("requests held to the caller their try verified", counts.verified),
-            (
-                "requests held to an answer their try's node kept within decision 200's window",
-                counts.kept,
-            ),
-            ("moves a shell asked held to whom its try verified", counts.asks),
-            (
-                "moves a shell asked held to a kept answer within the window",
-                counts.asks_kept,
-            ),
-            ("persons told who they are", counts.told),
-            ("follow-ons held to their cause", counts.follow_ons),
-            ("moves the kernel made on its own", counts.kernel),
-        ]
+        vec![(
+            "requests and moves a shell asked whose credential was held to the platform's issuers",
+            kept.counts.platform_checked,
+        )]
     }
     fn counted(&self) -> Option<String> {
         let Ok(kept) = self.kept.try_borrow() else {
@@ -269,16 +281,27 @@ impl Invariant for MovesRecordTheirCaller {
         };
         let WhoCounts {
             requests,
+            verified,
+            kept: kept_answers,
             unverified,
             elsewhere,
+            told,
+            asks,
+            asks_kept,
             asks_unverified,
+            follow_ons,
+            kernel,
             ..
         } = kept.counts;
         Some(format!(
-            "of {requests} request(s) as each node serves them, {unverified} of an app's records whose caller's \
-             verifying it could not see and {elsewhere} of a control actor or platform log held to their kind alone; \
-             {asks_unverified} move(s) a shell asked whose verifying it could not see; {} follow-on(s) whose cause no \
-             log it read held",
+            "for S-AUTH-01 and S-AUTH-07, which it claims neither of: {verified} request(s) held to the caller their try \
+             verified and {kept_answers} to an answer their try's node kept within decision 200's window, {asks} \
+             move(s) a shell asked held to whom its try verified and {asks_kept} to a kept answer within the window, \
+             {told} person(s) told who they are, {follow_ons} follow-on(s) held to their cause and {kernel} move(s) the \
+             kernel made on its own; of {requests} request(s) as each node serves them, {unverified} of an app's records \
+             whose caller's verifying it could not see and {elsewhere} of a control actor or platform log held to their \
+             kind alone; {asks_unverified} move(s) a shell asked whose verifying it could not see; {} follow-on(s) whose \
+             cause no log it read held",
             kept.waiting.len()
         ))
     }
@@ -459,9 +482,12 @@ impl WhoSoFar {
                 .filter(|heard| heard.actor == actor && asked_key(&heard.body).as_deref() == Some(key.as_str()))
                 .filter_map(|heard| heard.front_try),
         );
-        let held = self
+        let (held, checked) = self
             .as_verified((asking, tried), &tries, (actor, principal))
             .map_err(|what| format!("is a request under {key}, {what}"))?;
+        if checked {
+            self.counts.platform_checked = self.counts.platform_checked.saturating_add(1);
+        }
         if held == HeldTo::Own {
             self.counts.verified = self.counts.verified.saturating_add(1);
         } else if held == HeldTo::FromWhatItKept {
@@ -478,21 +504,24 @@ impl WhoSoFar {
 
     /// (b): whether this principal, of a move asked of this actor by these tries, is held to whom they verified: each
     /// try's own verifying, or, where none of them shows any, as a node that answered from what it kept shows none
-    /// (decision 200), whom a try presenting the same issuer, audience and subject was verified as. `Ok(false)` if
-    /// neither is known. And a credential of an issuer that no try verified as the platform's never acts as the platform.
+    /// (decision 200), whom a try presenting the same issuer, audience and subject was verified as. `HeldTo::Unseen` if
+    /// neither is known. And a credential of an issuer that no try verified as the platform's never acts as the platform
+    /// (b''): beside how it was held, whether these tries presented a credential that this held to the platform's issuers,
+    /// with those known, which is S-AUTH-08's judgment.
     fn as_verified(
         &self,
         (asking, tried): (&[Heard], &[FrontTry]),
         tries: &BTreeSet<u64>,
         (actor, principal): (&str, &Principal),
-    ) -> Result<HeldTo, String> {
+    ) -> Result<(HeldTo, bool), String> {
         let shown: Vec<Shown> = tries
             .iter()
             .filter_map(|one| tried.get(*self.tries.get(one)?))
             .filter_map(|one| shown_in(&one.request))
             .collect();
+        let checked = !shown.is_empty() && !self.platform_issuers.is_empty();
         if principal.kind() == CallerKind::Platform
-            && !self.platform_issuers.is_empty()
+            && checked
             && let Some(other) = shown.iter().find(|one| !self.platform_issuers.contains(&one.issuer))
         {
             return Err(format!(
@@ -505,7 +534,9 @@ impl WhoSoFar {
             .filter_map(|one| self.verifying.get(one)?.verified.as_ref())
             .collect();
         if verified.is_empty() {
-            return self.as_kept((asking, tried), tries, (actor, principal));
+            return self
+                .as_kept((asking, tried), tries, (actor, principal))
+                .map(|held| (held, checked));
         }
         for one in verified {
             match one {
@@ -535,7 +566,7 @@ impl WhoSoFar {
                 Verified::Platform | Verified::Person { .. } => {}
             }
         }
-        Ok(HeldTo::Own)
+        Ok((HeldTo::Own, checked))
     }
 
     /// (b) for a move none of whose tries shows its verifying, as a node that answered from what it kept shows none
@@ -731,9 +762,12 @@ impl WhoSoFar {
             };
             a_callers_kind(&asked.principal).map_err(|what| said(format!("a principal {what}")))?;
             let tries = BTreeSet::from([at]);
-            let held = self
+            let (held, checked) = self
                 .as_verified((&[], tried), &tries, (&one.actor, &asked.principal))
                 .map_err(|what| said(format!("one {what}")))?;
+            if checked {
+                self.counts.platform_checked = self.counts.platform_checked.saturating_add(1);
+            }
             match held {
                 HeldTo::Own => self.counts.asks = self.counts.asks.saturating_add(1),
                 HeldTo::FromWhatItKept => self.counts.asks_kept = self.counts.asks_kept.saturating_add(1),

@@ -952,10 +952,12 @@ impl<'p, 'a> Reading<'p, 'a> {
         let Some(moves) = moves_of(module) else {
             return self.not_literal(index, module.module.span, "moves");
         };
+        self.lowering.moves_a_child = crate::forms::parent_of(module).is_some();
         let mut actions = Vec::new();
         for one in &moves {
             actions.push(self.read_action(index, module, &record, one)?);
         }
+        self.lowering.moves_a_child = false;
         self.refuse_marks_of_no_move(index, module, &actions)?;
         Ok(actions)
     }
@@ -1023,7 +1025,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         };
         let mut env: Env<'a> = Vec::new();
         if let Some(view) = view {
-            let held = if self.has_children(record) {
+            let held = if self.has_children(record) || crate::forms::takes_a_view(definition) {
                 Held::View {
                     record: record.clone(),
                     module: index,

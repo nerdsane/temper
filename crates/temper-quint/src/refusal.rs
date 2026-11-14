@@ -136,6 +136,8 @@ pub enum Reason {
     AmbiguousMove,
     MoveNotLowerCase,
     OwnIdRead,
+    /// `parent_of` of anything but the move's own id, or in a move of a type with no parent (decision 204 (c)).
+    ParentOfOutsideAChild,
     /// A module call's input is neither its contract's input type nor the variant of its record's `Ask` whose payload
     /// is, so no call of it could be given its declared input (DST findings 195).
     ModuleInputNotItsContract,

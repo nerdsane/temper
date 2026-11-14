@@ -2037,20 +2037,27 @@ impl<M: MakesMachine> Sim<M> {
     pub fn start_with_faults_held(seed: u64, options: Options, scenario: &mut impl Scenario) -> Result<Self, Failure> {
         let mut options = options;
         let held = std::mem::take(&mut options.faults);
+        // The outside world's own seeded failures are held with them: its far sides answer as scripted until then.
+        if let Some(outside) = &options.outside {
+            outside.world.end_seeded_faults();
+        }
         let mut sim = Self::start(seed, options, scenario)?;
         sim.kinds_on.clone_from(&held);
         sim.held_faults = Some(held);
         Ok(sim)
     }
 
-    /// The held faults begin: from the next step on, the run draws the seed's faults by the rates it was started with.
-    /// An error if the run held none, or has begun them already.
+    /// The held faults begin: from the next step on, the run draws the seed's faults by the rates it was started with,
+    /// and its outside world fails by the seed again. An error if the run held none, or has begun them already.
     pub fn begin_faults(&mut self) -> Result<(), String> {
         let held = self
             .held_faults
             .take()
             .ok_or_else(|| "begin_faults: this run holds no faults to begin".to_owned())?;
         self.options.faults = held;
+        if let Some(outside) = &self.options.outside {
+            outside.world.resume_seeded_faults();
+        }
         Ok(())
     }
 

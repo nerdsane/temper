@@ -243,7 +243,7 @@ const NO_CATCH_ALL: [&str; 19] = [
 
 /// Each operator and form the library lists, and the one thing it lowers to. A word with no `::` is what
 /// the skin reads whole, with no operator of the IR's own: a value it computes as it lowers, or a form.
-const LIBRARY_OPERATORS: [(&str, &str); 97] = [
+const LIBRARY_OPERATORS: [(&str, &str); 98] = [
     ("and", "ManyOp::And"),
     ("or", "ManyOp::Or"),
     ("not", "UnaryOp::Not"),
@@ -305,6 +305,7 @@ const LIBRARY_OPERATORS: [(&str, &str); 97] = [
     ("as_text", "a place in a format"),
     ("child_id", "BinaryOp::ChildId"),
     ("person_of", "UnaryOp::PersonOf"),
+    ("parent_of", "UnaryOp::ParentOf"),
     ("acting_for", "Expr::Context"),
     ("own_id", "Expr::OwnId"),
     ("sender", "Expr::Sender"),

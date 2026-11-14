@@ -29,7 +29,7 @@ const CEILINGS: Ceilings = Ceilings {
     destination_deadline: Milliseconds(30_000),
 };
 /// The samples walked, each with its own file, and how many seeds and steps each takes.
-const SAMPLES: [(&str, &[&str]); 9] = [
+const SAMPLES: [(&str, &[&str]); 10] = [
     ("checks/quint-skin/apps/parcels.qnt", &[]),
     ("checks/quint-skin/apps/shelves.qnt", &[]),
     ("checks/quint-skin/apps/pagers.qnt", &[]),
@@ -39,6 +39,8 @@ const SAMPLES: [(&str, &[&str]); 9] = [
     ("checks/quint-skin/apps/watchers.qnt", &[]),
     ("checks/admission-binary/app.qnt", &[]),
     ("checks/kernel-generic/registry/registry.qnt", &[]),
+    // A child a request makes, whose move names its parent's id: none is made under an id that names no parent.
+    ("checks/group-reads/peg.qnt", &[]),
     // A timer on a status, whose arming and cancel the step works out and the generator's wrapper writes too.
     ("checks/status-timers/waits.qnt", &[]),
     (
