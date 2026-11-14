@@ -1,8 +1,8 @@
-# wire-way-in: a message between two actors, on real nodes
+# wire-way-in: a message between two actors, on running nodes
 
 Recorded on 9 November 2026, at the commits named below. "Today" and "now" here mean then, and main has moved since: see `README.md` in this folder.
 
-One agent, using Temper as a person would, from `docs/FIRST-RUN.md`, `docs/first-run/errands.qnt` and `tools/first-run/errands.sh`. Everything below is real HTTP from a separate process to a real `temper-serve`, on a real SeaweedFS bucket in docker (`chrislusf/seaweedfs@sha256:ccad23e1...`, version 4.53 `4ab66fb76`), real disk and real admission, on `workspace-temper-v2-7`, 9 November 2026, about 18:45 to 19:00 UTC, whose load was between 41 and 112 on 16 threads. Keys were made for the run, in files, and never printed. The app, `errands`, is invented: an errand is sent to a desk, which is an actor of its own, so only a message reaches it, and the message's end comes back to the errand as its next move. A desk tidies itself by a timer.
+One agent, using Temper as a person would, from `docs/FIRST-RUN.md`, `docs/first-run/errands.qnt` and `tools/first-run/errands.sh`. Everything below is HTTP over TCP from a separate process to a running `temper-serve`, on a SeaweedFS bucket in docker (`chrislusf/seaweedfs@sha256:ccad23e1...`, version 4.53 `4ab66fb76`), the host's disk and the built admission, on `workspace-temper-v2-7`, 9 November 2026, about 18:45 to 19:00 UTC, whose load was between 41 and 112 on 16 threads. Keys were made for the run, in files, and never printed. The app, `errands`, is invented: an errand is sent to a desk, which is an actor of its own, so only a message reaches it, and the message's end comes back to the errand as its next move. A desk tidies itself by a timer.
 
 What this wires: a node used to start the engine alone, and its event loop dropped `Event::Deliver`, so nothing a handler sent left its node (`docs/NOT-WIRED.md`, "The way in and the node"). Now `temperd_runtime::node::Node::start` starts the router and its transport, over mutual TLS under the operator's own authority, and `temper-serve` takes `--messaging <port>`, `--node-authority`, `--node-certificate` and `--node-key`, and won't start without them. `tools/first-run/node-keys.sh` makes a node's certificate for a run, under an authority made for that run.
 
@@ -12,7 +12,7 @@ What this wires: a node used to start the engine alone, and its event loop dropp
 |---|---|
 | Commit | `e3832f8e`, the green below, with `temper-serve` and `temper-admission` from `cargo build --workspace` there |
 | Model | `models/on-host/messages`, M-1 to M-5 and L-4 (`docs/MODELS.md`): at most once in the receiver, in log order, at or after the sender's position. Nothing new: it covers what a node now runs. Not run again here |
-| Simulator | `a_quint_message_reaches_another_actor` (`scenarios/kernel/quint-apps/`), the app's own text through the one loader on the real machine, as a node's program is configured, under the seed's faults: three errands, each ending `Landed`, with a follow-on committed for each. Red at `cf2f99a5` seed 1, where the router drops what a handler sends: `3 errands were sent to Desk-d1 and no message landed`. Green at `e3832f8e`, seeds 0, 1 and 2, each twice, the same trace both times |
+| Simulator | `a_quint_message_reaches_another_actor` (`scenarios/kernel/quint-apps/`), the app's own text through the one loader on the production machine, as a node's program is configured, under the seed's faults: three errands, each ending `Landed`, with a follow-on committed for each. Red at `cf2f99a5` seed 1, where the router drops what a handler sends: `3 errands were sent to Desk-d1 and no message landed`. Green at `e3832f8e`, seeds 0, 1 and 2, each twice, the same trace both times |
 | One node | `tools/first-run/errands.sh`, its node killed with `kill -9` twice |
 | Two nodes | by hand, below, on the bucket and verdict the one-node run left |
 
@@ -54,8 +54,8 @@ An earlier try at this, before the script waited out a node's start probe, had n
 
 ## What did not run
 
-- Not a gate. At `de00532e`, a merge with main after the runs above, on the same workspace: `checks/44-serve-messages` (this run, by `errands.sh`, as a check), `44-serve-runs` and `44-vault-runs` each passed, and `a_quint_message_reaches_another_actor` passed seeds 0 to 2 twice at `5c834b74`, the merge before it. That merge took main's fix for finding 62, which explains the start-probe stops seen above, and those three checks ran with it.
+- Not the full checks. At `de00532e`, a merge with main after the runs above, on the same workspace: `checks/44-serve-messages` (this run, by `errands.sh`, as a check), `44-serve-runs` and `44-vault-runs` each passed, and `a_quint_message_reaches_another_actor` passed seeds 0 to 2 twice at `5c834b74`, the merge before it. That merge took main's fix for finding 62, which explains the start-probe stops seen above, and those three checks ran with it.
 - No fault but `kill -9` and a slow bucket: the simulator is where the faults are.
 - More than two nodes, or nodes on two machines. No TLS on the HTTP way in, as `NOT-WIRED.md` says.
 - An outside effect: no node-local work runs one yet (`NOT-WIRED.md`).
-- `temperd-runtime --test messaging`, temperd's own real-gRPC tests.
+- `temperd-runtime --test messaging`, temperd's own tests over gRPC with mutual TLS on loopback.

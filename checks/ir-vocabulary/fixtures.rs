@@ -587,7 +587,14 @@ fn whole_app() -> App {
         ),
         sentence: sentence("A part three levels down is inside what a guard may read."),
     }];
-    add_part.effects = vec![Effect::Spawn {
+    // A part is its item's child, so its item spawns it, under the item's own id.
+    let mut fit_part = action(
+        "FitPart",
+        "Item",
+        from(&["Held"]),
+        vec![caller_key("part", Type::Text), caller_key("size", Type::Int)],
+    );
+    fit_part.effects = vec![Effect::Spawn {
         record: name("Part"),
         id: binary(BinaryOp::ChildId, Expr::This, input("part")),
         fields: [(name("status"), status("Fitted")), (name("size"), input("size"))].into(),
@@ -654,6 +661,7 @@ fn whole_app() -> App {
             change_item,
             attach,
             add_part,
+            fit_part,
             greet,
         ],
         rules: vec![
@@ -1877,6 +1885,26 @@ fn action_breaks() -> Vec<Break> {
             },
             kind: Kind::Action,
             problem: Problem::FieldLeftUnset(name("quantity")),
+        },
+        Break {
+            what: "a spawn under an id that names another record as its parent",
+            change: |app| {
+                let Effect::Spawn { id, .. } = &mut the_action(app, "AddItem").effects[0] else {
+                    unreachable!("the fixture's effect is a spawn")
+                };
+                *id = binary(BinaryOp::ChildId, id.clone(), input("part"));
+            },
+            kind: Kind::Action,
+            problem: Problem::SpawnsNonChild(name("Item")),
+        },
+        Break {
+            what: "a spawn of its group's grandchild type, under its own id",
+            change: |app| {
+                let fit = the_action(app, "FitPart").effects.clone();
+                the_action(app, "AddPart").effects = fit;
+            },
+            kind: Kind::Action,
+            problem: Problem::SpawnsNonChild(name("Part")),
         },
         Break {
             what: "a spawn of a type outside the entity group",
@@ -3752,11 +3780,12 @@ fn action_places() -> Vec<Place> {
                 id: expr,
             };
         }),
+        // In the part, since a spawn's id is its own record's and a part (S-COMMIT-04).
         ("a spawn's id", |app, expr| {
             let Effect::Spawn { id, .. } = &mut the_action(app, "AddItem").effects[0] else {
                 unreachable!("the fixture's effect is a spawn")
             };
-            *id = expr;
+            *id = binary(BinaryOp::ChildId, Expr::This, expr);
         }),
         ("a spawn's field", |app, expr| {
             let Effect::Spawn { fields, .. } = &mut the_action(app, "AddItem").effects[0] else {
