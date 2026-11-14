@@ -219,25 +219,31 @@ production code run in DST, and none copies temperd's logic into v2. Each is dro
   fixed on 8 November by skipping that round, before decision 169 dropped it. Red first: start-path's
   `first_start_records_the_platform_issuer_once` seed 102 on main 1b1dc1a13, "node 1 broke a core rule: 2 scanner
   writes at once", trace 899c745fba3c6f5b as at f2592f90d; with the patch it passes, and `cargo test -p temperd-timers` passes (76 and 8).
-- **A committed read says how it failed**: `Cluster::committed_rows_or_failure` and `ReadFailed` (crates/dst/src/lib.rs;
-  since decision 217 the judges read through `Cluster::observed_rows_or_failure`, which gives the same `ReadFailed`, and
-  `committed_rows_or_failure`, with no caller left, is gone),
-  beside `committed_rows`, which reads the same through the same private `slot_to_read` and still says a failure as
-  text. It hands back a lock a handler's panic poisoned as `ReadFailed::Poisoned`, seen by the slot's own `writer`, and
-  any other failure as the storage's own `Failure`, whose `FailureKind::DiskRefused` says the disk refused the read; an
-  actor that has left the node (`Slot::is_closed`) holds no log there. `committed_rows` turned the `Failure` into its
-  text with `?`, so an observer could not tell a disk the run's faults refused from a poisoned lock. Three of the
-  suite's invariants, inv_no_gap, inv_timers_messages and inv_tenant, read logs through it (`Observed::log_rows`,
-  scenarios/suite/invariant.rs); inv_door reads through `committed_rows`. None of them weighs a failure's kind or
-  cause: every failed read is `Err`, and each keeps that log for its later looks and the run's end, after the quiet
-  phase, where a read that still fails breaks it (scenarios/suite/unread.rs, and inv_door's own list). inv_no_gap,
-  inv_tenant and inv_door keep every log of a node whose disk a fault changed the same way, by the run's record of that
-  damage. The kind only says, in what is kept, which way the read failed. inv_grants reads through `log_rows` too, and
-  keeps each move it can't judge for a log it can't read, or a node whose disk a fault changed, for its later looks
-  and the run's end, breaking on a lock a handler's panic poisoned at once. The suite's schedules read through
-  `Observed::log`, which reads as main read before the deferral: it skips a `DiskRefused` read while the run's record
-  (`World::reads_failing`) says a drawn `DiskReadsFail` has that node's reads fail, and any storage failure on a
-  damaged disk, and breaks on any other, until their owner defers as well. Red first: on main b70040d29 (ws-10),
+- **A committed read says how it failed**: `ReadFailed` (crates/dst/src/lib.rs), the kind of a failed read of a node's
+  committed rows. `Cluster::committed_rows_or_failure` first handed it back, beside `committed_rows`, which read the
+  same through the same private `slot_to_read` and turned the storage's `Failure` into its text with `?`, so an observer
+  could not tell a disk the run's faults refused from a poisoned lock. Since decision 217 the judges read through
+  `Cluster::observed_rows_or_failure` instead, which gives the same `ReadFailed`, and `committed_rows_or_failure`, with
+  no caller left, is gone (ffe4c5155); `committed_rows` stays, and only the observer's test
+  (crates/dst/tests/observer.rs) reads it, to hold the observer's read to the node's own. `observed_rows_or_failure`
+  hands back a lock a handler's panic poisoned as `ReadFailed::Poisoned`, seen by the slot's own `writer`; a read the
+  disk would fail now, or images that don't read, as the storage's own `Failure` (`ReadFailed::Storage`), whose
+  `FailureKind::DiskRefused` says the disk refused the read; and rows the node's process never committed, on a disk a
+  landed fault changed, as `ReadFailed::Damaged` (DST-FINDINGS 6); an actor that has left the node (`Slot::is_closed`)
+  holds no log there. Every judge of the suite reads a node's log through it, once a look (`Observed::log_read`,
+  scenarios/suite/invariant.rs, through temper-sim's `NodeView::rows_or_failure`): through `Observed::log_rows`,
+  directly or by scenarios/suite/unread.rs, or, for inv_door's walk of the logs, through `Observed::served_rows`, which
+  says a failure as text. None of them weighs a failure's kind or cause: every failed read is `Err`, and each keeps that
+  log for its later looks and the run's end, after the quiet phase, where a read that still fails breaks it
+  (scenarios/suite/unread.rs, and inv_door's own list); a `Damaged` read is kept as any failed read is, until that copy
+  reads again. No judge keeps a log by the run's record of a changed disk any more: the storm reads every log of such a
+  node at every look. The kind only says, in what is kept, which way the read failed. inv_grants keeps each move it
+  can't judge for a log it can't read, for its later looks and the run's end, breaking on a lock a handler's panic
+  poisoned at once. The suite's schedules read through `Observed::log`, which reads as main read before the deferral: it
+  skips a `DiskRefused` read while the run's record (`World::reads_failing`) says a drawn `DiskReadsFail` has that
+  node's reads fail, and a `Damaged` read on a node the run's record says a fault changed the disk of
+  (`World::disk_damaged`), and breaks on any other, until their owner defers as well.
+  Red first: on main b70040d29 (ws-10),
   `a_storm_holds_every_invariant` broke at all 26 of the seeds of its first 200 that the plant writer found red, each on
   "disk I/O error" (seed 15 at transition 12515, seed 37 at 185): door_holds read the refused read as a finding, and
   no_tenant_crossed did behind it. With inv_door deferring (972e2eefb, ws-10), seeds 0-63 still broke at 10, each
