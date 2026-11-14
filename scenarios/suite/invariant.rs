@@ -106,8 +106,10 @@ pub struct Committed {
     pub node: u64,
     pub life: u64,
     pub actor: String,
-    /// Every row the commit left, if they could be read, and the keys of those it wrote.
-    pub rows: Option<Vec<temper_kernel::Row>>,
+    /// Every row the commit left, if they could be read, and the keys of those it wrote. Each row is a key and a value,
+    /// as `temper_kernel::Row` is, spelled out, as `LogRows` is: checks/dst-guards reads a type the end look holds by its
+    /// last name, and inv_policy.rs has a `Row` of its own.
+    pub rows: Option<Vec<(Vec<u8>, Vec<u8>)>>,
     pub made: Vec<Vec<u8>>,
 }
 
