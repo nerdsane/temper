@@ -9,9 +9,10 @@
 //! destinations, one whose target keeps keys for ten seconds (first, and again last, so the last is first sent after
 //! its record's others), one with a status query, one at most once and one that honours no keys, each of whose targets
 //! follows its destination's script (storm.rs, `tell_turns`); the seed's faults come on top. A calling module's door calls are inv_modules.rs's: their resend and status query are not built
-//! (docs/NOT-WIRED.md), and the outside world's requests at a host no app asking plain effects declares beside its
-//! calling modules' destinations, and no commit's effect asks, are not read here, but one that carries a plain effect's
-//! key is.
+//! (docs/NOT-WIRED.md), and the outside world's requests at a host that no app asking plain effects declares, other
+//! than its calling modules' destinations, are not read here, but one that carries a plain effect's key is. A plain
+//! effect at a destination a calling module also runs through is broken where its commit is read, since the two are
+//! told apart by host.
 //!
 //! [`EffectsRunAfterTheCommit`] holds S-WORK-07's sentences:
 //! - "performed only after its move's commit is confirmed ... each attempt is journaled when it starts ... takes the
@@ -345,27 +346,30 @@ fn declared<'a>(app: &'a App, name: &Name) -> Option<(&'a Destination, Option<St
     })
 }
 
-/// The hosts an app's plain effects may reach, for an app whose moves ask any (`calls_out`): those of the destinations
-/// its bundle declares, other than one a calling module of it runs through, whose door calls `inv_modules` judges. A
-/// destination both a module and a plain effect run through counts from the first commit asking an effect of it
-/// (`hosts_of`).
-fn effect_hosts(app: &App) -> Vec<String> {
-    if !calls_out(app) {
-        return vec![];
-    }
-    let of_a_module: BTreeSet<&Name> = app
-        .module_contracts
+/// The destinations a calling module of this app runs through, whose door calls `inv_modules` judges.
+fn of_a_module(app: &App) -> BTreeSet<&Name> {
+    app.module_contracts
         .iter()
         .filter_map(|contract| match &contract.form {
             ModuleForm::Calling { destinations } => Some(destinations),
             ModuleForm::Pure => None,
         })
         .flatten()
-        .collect();
+        .collect()
+}
+
+/// The hosts an app's plain effects may reach, for an app whose moves ask any (`calls_out`): those of the destinations
+/// its bundle declares, other than one a calling module of it runs through. A plain effect at such a destination is
+/// broken where a commit asks it (`asked_in`), so every effect a commit asks goes to one of these hosts.
+fn effect_hosts(app: &App) -> Vec<String> {
+    if !calls_out(app) {
+        return vec![];
+    }
+    let modules = of_a_module(app);
     app.doors
         .iter()
         .filter_map(|door| match door {
-            Door::Destination(destination) if !of_a_module.contains(&destination.name) => {
+            Door::Destination(destination) if !modules.contains(&destination.name) => {
                 declared(app, &destination.name).and_then(|(_, host, _)| host)
             }
             _ => None,
@@ -424,6 +428,16 @@ fn asked_in(actor: &str, app: &App, commit: &CommitRecord) -> Result<Vec<Effect>
             return Err(format!(
                 "{actor} at position {}: its effect {} goes to {}, which a connection service reaches: this judge reads \
                  the outside world's requests at a destination's own endpoint, and judges none of these",
+                commit.position,
+                one.key,
+                destination.as_str()
+            ));
+        }
+        if of_a_module(app).contains(destination) {
+            return Err(format!(
+                "{actor} at position {}: its effect {} goes to {}, which a calling module of its app runs through too: \
+                 this judge tells a plain effect's requests from a module's door calls by their host, and judges none \
+                 at such a destination",
                 commit.position,
                 one.key,
                 destination.as_str()
@@ -1148,7 +1162,7 @@ impl Invariant for EffectsRunAfterTheCommit {
         if new.is_empty() {
             return Ok(());
         }
-        let hosts = hosts_of(seen, &so_far.effects);
+        let hosts = hosts_of(seen);
         // Each actor's log as the bucket rebuilds it at this step, read once, and only for a request that needs it.
         let mut bucket: BTreeMap<String, Folded> = BTreeMap::new();
         for request in &new {
@@ -1370,16 +1384,12 @@ impl EffectsRunAfterTheCommit {
     }
 }
 
-/// The hosts plain effects reach: those every app a caller asked of declares for them (`effect_hosts`), and that of
-/// each effect a commit read so far asks.
-fn hosts_of(seen: &dyn Sees, known: &BTreeMap<String, Effect>) -> BTreeSet<String> {
-    let declared = seen
-        .actors()
+/// The hosts plain effects reach: those every app a caller asked of declares for them (`effect_hosts`).
+fn hosts_of(seen: &dyn Sees) -> BTreeSet<String> {
+    seen.actors()
         .iter()
         .filter_map(|actor| seen.app_served(actor))
-        .flat_map(effect_hosts);
-    declared
-        .chain(known.values().filter_map(|effect| effect.host.clone()))
+        .flat_map(effect_hosts)
         .collect()
 }
 
@@ -1405,7 +1415,7 @@ impl Invariant for EffectsThatMayRepeatSaySo {
         let hosts = if fresh.is_empty() {
             BTreeSet::new()
         } else {
-            hosts_of(seen, &so_far.effects)
+            hosts_of(seen)
         };
         for request in fresh {
             so_far.judged = so_far.judged.saturating_add(1);
