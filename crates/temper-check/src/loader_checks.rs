@@ -329,9 +329,8 @@ impl<'a> Site<'a> {
         matches!(table, Expr::Table(record) if self.parent == Some(record))
     }
 
-    fn parent_target(&self, follow_on: &FollowOn, expr: &Expr) -> bool {
-        let on_parent = |record: &Name, id: &Expr| core::ptr::eq(id, expr) && self.parent == Some(record);
-        matches!(follow_on, FollowOn::Intent { on: Target::Child { record, id }, .. } if on_parent(record, id))
+    fn parent_target(&self, follow_on: &FollowOn) -> bool {
+        matches!(follow_on, FollowOn::Intent { on: Target::Child { record, .. }, .. } if self.parent == Some(record))
     }
 
     fn check_with_bound(&self, expr: &Expr, bound: &Name) -> Result<(), LoaderRefusal> {
@@ -1336,9 +1335,10 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
         }
         FollowOn::WhenLeft { .. } | FollowOn::WhenHolds { .. } => {}
     }
+    // A made record's id, a module call's input and a child intent's target are each the first of `follow_on_exprs`.
     let (made_under, module_input) = match follow_on {
-        FollowOn::Make { id, .. } => (id.as_ref(), None),
-        FollowOn::ModuleCall { input, .. } => (None, Some(input)),
+        FollowOn::Make { id, .. } => (id.is_some(), false),
+        FollowOn::ModuleCall { .. } => (false, true),
         FollowOn::Message { .. }
         | FollowOn::Intent { .. }
         | FollowOn::ToOtherApp(_)
@@ -1347,17 +1347,17 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
         | FollowOn::OutsideCall { .. }
         | FollowOn::Grant(_)
         | FollowOn::WhenLeft { .. }
-        | FollowOn::WhenHolds { .. } => (None, None),
+        | FollowOn::WhenHolds { .. } => (false, false),
     };
     let own = Site { own_id: true, ..*site };
-    for expr in follow_on_exprs(follow_on) {
+    for (at, expr) in follow_on_exprs(follow_on).into_iter().enumerate() {
         // A child's intent on its parent names it by the parent's id, which only the kernel reads (decision 204 (c)).
-        if is_the_parent_id(expr) && site.parent_target(follow_on, expr) {
+        if at == 0 && is_the_parent_id(expr) && site.parent_target(follow_on) {
             continue;
         }
-        if made_under.is_some_and(|id| core::ptr::eq(id, expr)) {
+        if at == 0 && made_under {
             own.check(expr)?;
-        } else if module_input.is_some_and(|input| core::ptr::eq(input, expr)) {
+        } else if at == 0 && module_input {
             check_module_input(site, &own, expr)?;
         } else {
             site.check(expr)?;
