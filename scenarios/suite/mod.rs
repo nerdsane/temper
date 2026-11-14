@@ -52,6 +52,10 @@ pub const SCENARIOS: &[Entry] = &[
         run: |seed| a_storm(seed, &storm::COMMITS_AND_LOGS),
     },
     Entry {
+        name: "follow_ons_hold_through_a_storm",
+        run: |seed| a_storm(seed, &storm::FOLLOW_ONS),
+    },
+    Entry {
         name: "the_log_models_traces_replay_on_the_cluster",
         run: mbt::run,
     },
@@ -96,8 +100,8 @@ pub const SCENARIOS: &[Entry] = &[
 /// One seed of a storm (decision 208: each storm is data, `storm::Storm`, run the same way): judged after every step,
 /// then its audit (audit.rs), and then its quiet phase (quiet.rs). The suite's phases after the storm come here, in
 /// their order, so that storm.rs never names one, and every storm takes the same ones. The storm of every invariant
-/// holds the audit's floor after the storm; the commits and logs storm, whose quiet phase asks again every storm move
-/// whose caller was told nothing (`Storm::asks_again_in_the_quiet`), holds it after the quiet phase.
+/// holds the audit's floor after the storm; a focused storm, whose quiet phase asks again every storm move whose caller
+/// was told nothing (`Storm::asks_again_in_the_quiet`), holds it after the quiet phase.
 fn a_storm(seed: u64, shape: &'static storm::Storm) -> Ending {
     match storm::Run::start_for_the_storm(seed, shape) {
         // The audit holds what the client heard to the bucket as the storm left it (audit.rs), before the quiet phase.
