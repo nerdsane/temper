@@ -26,7 +26,9 @@
 //!   holds the action and the caller of another write the client sent under that key on that actor, that write was told a
 //!   receipt at the commit's position, and that receipt was heard before the refused write was sent, so the commit was
 //!   there before it. Two applied commits under one key never pass so (a key commits at most once, S-COMMIT-03), and no
-//!   other refusal does: a repeat of the quiet phase's, or a front's later try, refused as its key's conflict is held to
+//!   other refusal does: a repeat of the quiet phase's, or a front's later try, refused as its key's conflict, or a write
+//!   refused as bad input under a committed key (the kernel checks input before the key, an open question: DST-FINDINGS
+//!   232), is held to
 //!   the bucket as any refusal is. plants/S-COMMIT-02/a-key-conflict-that-commits-anyway.patch puts a conflict's own
 //!   commit in production, and `a_repeat_gets_its_first_receipt` meets it first, as the key's second commit shows (on 15
 //!   of the commits storm's 19 clean seeds, run/logs/storms/plant7a-1.log in the records). Such a conflict, held, counts
